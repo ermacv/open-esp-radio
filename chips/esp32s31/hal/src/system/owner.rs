@@ -236,6 +236,10 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         phy_pac_mut(self).tie_baseband_i2c_power();
     }
 
+    fn clear_immediate_clock_power(&mut self) {
+        phy_pac_mut(self).clear_immediate_clock_power();
+    }
+
     fn enable_frontend_baseband_power(&mut self) {
         phy_pac_mut(self).enable_frontend_baseband_power();
     }

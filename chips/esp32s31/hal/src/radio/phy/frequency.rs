@@ -81,7 +81,7 @@ pub use ops::{FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses};
 /// Pinned `libphy.a[phy_init.o]::register_chipv7_phy`, size `0x1e6`, performs
 /// this update before `phy_force_txrx_off`.
 pub fn prepare_common_phy_control(registers: &mut impl PhyInitializationAccess) {
-    crate::radio::ieee80211::baseband::prepare_cold_start(phy_pac_mut(registers));
+    super::wifi_baseband::prepare_cold_start(phy_pac_mut(registers));
 }
 
 /// Select the two-bit baseband mode used by the Rust cold-init transition.
@@ -205,7 +205,7 @@ pub fn initialize_nrx_baseband(registers: &mut impl SharedPhyAccess) {
 
 /// Set the shared Wi-Fi baseband bit used by `phy_bb_reg_init`.
 pub fn set_baseband_init_control(registers: &mut impl SharedPhyAccess) {
-    crate::radio::ieee80211::baseband::set_baseband_init_control(phy_pac_mut(registers));
+    super::wifi_baseband::set_baseband_init_control(phy_pac_mut(registers));
 }
 
 /// A channel's width as the vendor's channel procedures take it: the
@@ -268,17 +268,17 @@ pub fn configure_channel_cbw(registers: &mut impl SharedPhyAccess, width: PhyCha
 
 /// Apply complete rev0 ROM `phy_wifi_enable_set`.
 pub fn enable_wifi(registers: &mut impl PhyInitializationAccess) {
-    crate::radio::ieee80211::baseband::enable_wifi(phy_pac_mut(registers));
+    super::wifi_baseband::enable_wifi(phy_pac_mut(registers));
 }
 
 /// Clear the Wi-Fi baseband enable.
 pub fn disable_wifi(registers: &mut impl PhyInitializationAccess) {
-    crate::radio::ieee80211::baseband::disable_wifi(phy_pac_mut(registers));
+    super::wifi_baseband::disable_wifi(phy_pac_mut(registers));
 }
 
 /// Apply complete rev0 ROM `phy_mac_enable_bb`.
 pub fn enable_mac_baseband(registers: &mut impl PhyInitializationAccess) {
-    crate::radio::ieee80211::baseband::enable_mac_baseband(phy_pac_mut(registers));
+    super::wifi_baseband::enable_mac_baseband(phy_pac_mut(registers));
 }
 
 /// Apply complete rev0 ROM `phy_bt_filter_reg`.

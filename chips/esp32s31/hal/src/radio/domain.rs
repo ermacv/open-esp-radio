@@ -169,16 +169,6 @@ impl RadioDomain {
         crate::system::owner::PhyRegistrationGrant::new(self.state.phy.begin_registration_epoch())
     }
 
-    /// Enable the Wi-Fi receive path on this owned domain.
-    pub fn enable_wifi_rx(&mut self) {
-        crate::radio::ieee80211::baseband::enable_wifi(self.state.registers.radio_phy_mut());
-    }
-
-    /// Disable the Wi-Fi receive path on this owned domain.
-    pub fn disable_wifi_rx(&mut self) {
-        crate::radio::ieee80211::baseband::disable_wifi(self.state.registers.radio_phy_mut());
-    }
-
     /// Record a programmed PHY grant-protect request without register
     /// access, so a host test or a probe image can check the release alone.
     #[cfg(test)]

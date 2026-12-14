@@ -127,7 +127,6 @@ mod analog;
 mod calibration;
 mod channel;
 mod hardware;
-mod lifecycle;
 
 mod rx;
 mod scope;
@@ -175,8 +174,8 @@ pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, measure_temperature,
-    register, select_channel, switch_channel, track, wake,
+    TrackingFailure, WakeFailure, close, measure_temperature, register, select_channel,
+    switch_channel, track, wake,
 };
 pub use target_port::{
     NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,

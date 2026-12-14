@@ -95,7 +95,11 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
                 | super::PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => error,
             })
             .and_then(|()| {
-                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(&timer, hardware)
+                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
+                    &timer,
+                    hardware,
+                    state.record_mut(),
+                )
             });
         let woken = run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
             &timer,
@@ -273,19 +277,28 @@ fn the_close_observes_the_temperature_through_its_procedure() {
     assert_eq!(difference, None);
 }
 
-/// The close's edges in the vendor's order, each an operation of the HAL
-/// or the PHY's direct analog write with its literal address and value.
+/// The close's edges in the vendor's order (`phy_close_rf`), each an
+/// operation of the HAL or a bus write with its literal address and value;
+/// the PMU's immediate ties written zero inside `phy_xpd_rf_new`.
 ///
-/// SOURCE: the vendor's `phy_close_rf` as `lifecycle`'s close graph
-/// recovered it (no evidence record names the function yet); the
-/// immediate clock power's write of zero writes nothing
-/// (BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907, S31_PMU_HEADERS).
+/// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
 fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
     use oer_chips_esp32s31_hal::{
         radio::phy::{agc, analog_i2c as rf, clock, frequency, i2c},
         types::{PhyBbpllCalibration, PhyFrequencyControl},
     };
+    let mut record = crate::record::PhyRecord::CLEAN;
     let written = on(log, |timer, hardware| {
+        let mut bus = |hardware: &mut _, byte, value| {
+            crate::analog::i2c::write_byte(
+                timer,
+                hardware,
+                byte,
+                value,
+                &mut record,
+                crate::record::WaitSite::CloseI2c,
+            )
+        };
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
         <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
@@ -298,23 +311,21 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
             timer,
             crate::executor::wait::SETTLE_ONE_MICRO,
         );
-        crate::target_executor::write_i2c_direct(
-            timer,
+        bus(
             hardware,
             routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
             0x07,
         )?;
         rf::power_off_rf_circuits(hardware);
+        rf::clear_immediate_clock_power(hardware);
         clock::close_frontend_baseband(hardware);
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-        crate::target_executor::write_i2c_direct(
-            timer,
+        bus(
             hardware,
             routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
             0x77,
         )?;
-        crate::target_executor::write_i2c_direct(
-            timer,
+        bus(
             hardware,
             routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
             0x77,
@@ -328,8 +339,13 @@ fn the_close_s_order_is_the_vendor_s() {
     let difference = compare_runs(
         ready_at_once,
         |log| {
+            let mut record = crate::record::PhyRecord::CLEAN;
             let closed = on(log, |timer, hardware| {
-                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(timer, hardware)
+                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
+                    timer,
+                    hardware,
+                    &mut record,
+                )
             });
             assert_eq!(closed, Ok(()));
         },
@@ -693,6 +709,91 @@ fn the_wake_opens_its_three_levels_first_and_closes_them_last() {
     let all = places(&log);
     assert!(all.starts_with(&wake_set_ups()), "the set-ups first");
     assert!(all.ends_with(&wake_take_downs()), "the take-downs last");
+}
+
+/// The wake holds 2 µs right after its three set-ups, the frequency's
+/// leaving the hardware last of them, before the master's reset: the
+/// vendor's `ets_delay_us(2)` in `phy_wakeup_init`
+/// (BLOB_LIBPHY_PHY_WAKEUP_INIT).
+#[test]
+fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
+    let set_ups = wake_set_ups().len();
+    let mut log = JournalLog::marked(ready_at_once());
+    wake(&mut log);
+    let entries = log.entries();
+    let mut accesses = 0;
+    let after = entries.iter().position(|entry| {
+        if matches!(entry, oer_tools_test_journal::Entry::Access(_)) {
+            accesses += 1;
+        }
+        accesses == set_ups
+    });
+    let next_access = after.and_then(|at| {
+        entries
+            .get(at + 1..)
+            .and_then(|rest| {
+                rest.iter()
+                    .position(|e| matches!(e, oer_tools_test_journal::Entry::Access(_)))
+            })
+            .map(|offset| at + 1 + offset)
+    });
+    let between: std::vec::Vec<_> = match (after, next_access) {
+        (Some(at), Some(next)) => entries[at + 1..next].to_vec(),
+        _ => std::vec::Vec::new(),
+    };
+    assert_eq!(
+        between,
+        [oer_tools_test_journal::Entry::Mark(Mark::Settle(2))],
+        "one hold of 2 µs between the set-ups and the master's reset"
+    );
+}
+
+/// A close whose bus never goes idle still makes every write of its own
+/// off the bus, as the vendor's close has no exit; the record keeps the
+/// bus write that ran out at the close's site, and the close answers its
+/// edge's timeout.
+#[test]
+fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
+    let off_the_bus = |log: &JournalLog<Devices, Mark>| -> std::vec::Vec<Place> {
+        places(log)
+            .into_iter()
+            .filter(|(region, _, direction)| {
+                region.name() != "i2c_ana_mst"
+                    && *direction == oer_tools_test_journal::Direction::Write
+            })
+            .collect()
+    };
+    let close = |devices: Devices| {
+        let mut log = JournalLog::marked(devices);
+        let mut record = crate::record::PhyRecord::CLEAN;
+        let closed = on(&mut log, |timer, hardware| {
+            radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
+                timer,
+                hardware,
+                &mut record,
+            )
+        });
+        (closed, record, off_the_bus(&log))
+    };
+    let (idle, clean, written) = close(ready_at_once());
+    assert_eq!(idle, Ok(()));
+    assert_eq!(clean, crate::record::PhyRecord::CLEAN);
+    let stuck = with_frequency(
+        PhyDevices::with_analog(
+            PbusScript::Idle(HostIdle::AtFirstRead),
+            WifiBaseband::Enabled,
+            AnalogMaster::new(HostScript::StuckFrom(0), SdmStable(AnalogAsWritten::new(0))),
+            AsWritten,
+        ),
+        FrequencyReadiness::After(0),
+    );
+    let (failed, record, written_stuck) = close(stuck);
+    assert_eq!(failed, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(
+        record.last().map(|last| last.site),
+        Some(crate::record::WaitSite::CloseI2c)
+    );
+    assert_eq!(written_stuck, written, "every write off the bus is made");
 }
 
 /// A frequency never ready ends the wake at its edge's timeout, after the

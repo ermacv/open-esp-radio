@@ -7,30 +7,6 @@
 
 use crate::executor::wait::PhyShortDelay;
 
-use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
-
-/// `phy_chip_i2c_writeReg`: one byte, the analog bus's write transaction,
-/// its two polls an observation settle each on `clock` (40 µs at most).
-///
-/// # Errors
-///
-/// A wait ran out: its edge's timeout.
-#[inline]
-pub(crate) fn write_i2c_direct<C: oer_portable_settle::SettleCounter + ?Sized>(
-    clock: &C,
-    registers: &mut impl SharedPhyAccess,
-    byte: crate::analog::i2c::Byte,
-    value: u8,
-) -> Result<(), PhyTargetPortError> {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::write_byte(
-        oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        byte,
-        value,
-        crate::executor::wait::poll::observation_settle(clock),
-    )
-    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
-}
-
 /// Production PHY delay provider: a named settle on the adopted rate's
 /// counter.
 #[derive(Clone, Copy, Debug, Default)]

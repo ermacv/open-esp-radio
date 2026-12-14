@@ -493,6 +493,16 @@ pub(crate) fn tie_baseband_i2c_power<P: Placement>(
     registers.trigger_imm_hp_ck_power_0_tie_high_xpd_bb_i2c();
 }
 
+/// Write `IMM_HP_CK_POWER_0` whole as zero, as `phy_xpd_rf_new` does at
+/// the close: every field is a write trigger, so a zero starts nothing.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907, S31_PMU_HEADERS.
+pub(crate) fn clear_immediate_clock_power<P: Placement>(
+    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
+) {
+    registers.trigger_imm_hp_ck_power_0(|_| {});
+}
+
 // SOURCE: S31_MODEM_LPCON_STRUCT, ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP.
 pub(crate) fn initialize_shared_modem_power_state_map<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,

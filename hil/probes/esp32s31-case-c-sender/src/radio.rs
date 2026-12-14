@@ -31,7 +31,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyChannelWidth, PhyState, PhyTargetObserver,
-    PhyTxTargetPowerProfile, RomShortDelay, TableFrequency, enable_wifi_rx,
+    PhyTxTargetPowerProfile, RomShortDelay, TableFrequency,
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
@@ -826,7 +826,6 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     held.coex = Some(coexisting);
     let dac = FirstDac::default();
     let (mut open, _pass) = track_if_due(open, sensor, timer, &dac)?;
-    enable_wifi_rx(&mut open);
     let channel = CHANNEL;
     let (open, channel_micros) = apart!(tune(
         open,

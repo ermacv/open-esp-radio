@@ -37,7 +37,9 @@ use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 /// take-down is the core's destructor; the module's release follows it.
 pub struct PhyParts<'a, T, D>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
     module: PhyModule<'a>,
@@ -48,7 +50,9 @@ where
 
 impl<T, D> Parts for PhyParts<'_, T, D>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
     type ClockOn = PhyClockOn;
@@ -73,7 +77,9 @@ macro_rules! domain_through_the_guard {
     ($guard:ident) => {
         impl<'a, T, D> crate::owner::$guard<PhyParts<'a, T, D>>
         where
-            T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+            T: oer_portable_clock::Clock
+                + oer_portable_settle::SettleCounter
+                + crate::executor::wait::WaitTally,
             D: PhyShortDelay,
         {
             /// The radio's domain, reached through the guard while the PHY is
@@ -90,7 +96,9 @@ domain_through_the_guard!(RfClosed);
 
 impl<'a, T, D> RfOpen<'a, T, D>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
     /// The PHY's registers, lent by the module against the open state's
@@ -107,7 +115,9 @@ where
 #[must_use = "letting the guard go takes the PHY down"]
 pub struct Registered<'a, T, D>
 where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + crate::executor::wait::WaitTally,
     D: PhyShortDelay,
 {
     /// RF is open.
@@ -211,6 +221,17 @@ where
     )
     .await;
     parts.module.release_calibration_clocks();
+    if result.is_ok() {
+        // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
+        // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
+        // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
+        // (the registration) and `phy_wakeup_init` (the wake) each call
+        // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
+        // `cargo vendor-run registration` and `wake`). Not known: whether the
+        // second write of a held value has an effect; it stays until a stand run
+        // shows the open without it.
+        oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut parts.module.hardware(&on));
+    }
     match result {
         Ok(channel) => Ok(Registered {
             open: crate::owner::RfOpen(core, channel, on),
@@ -239,6 +260,15 @@ where
         let timer = parts.timer;
         let closed = {
             let mut registers = parts.module.sensed(&on, sensor);
+            // REDUNDANT: `WIFI_ENABLE` written 0 at the close's start, as
+            // ESP-IDF's adapter does before `esp_phy_disable`
+            // (`esp_phy_disable_wrapper`: `phy_wifi_enable_set(0)`). The close
+            // writes it 0 again inside `phy_xpd_rf_new` (the RF baseband
+            // control's clear; oer-notes research/685, the addendum). Not
+            // known: whether the first write, before the close's temperature
+            // read, has an effect the second does not; it stays until a stand
+            // run shows the close without it.
+            oer_chips_esp32s31_hal::radio::phy::frequency::disable_wifi(&mut registers);
             let observed =
                 radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
             match observed {
@@ -246,7 +276,11 @@ where
                     // The override's release of the sensor after
                     // `phy_close_rf` is the sensor's owner's, after this
                     // close.
-                    radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers)
+                    radio_lifecycle::execute_rf_close_with_hal::<D, _>(
+                        timer,
+                        &mut registers,
+                        parts.state.record_mut(),
+                    )
                 }
                 Err(
                     PhyRfCloseTemperatureFailure::Recoverable(error)
@@ -289,6 +323,19 @@ where
             )
             .await;
             parts.module.release_calibration_clocks();
+            if woken.is_ok() {
+                // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
+                // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
+                // `phy_wifi_enable_set(1)`). The open has set it already: `phy_bb_init`
+                // (the registration) and `phy_wakeup_init` (the wake) each call
+                // `phy_wifi_enable_set(1)` (oer-notes research/685, the addendum;
+                // `cargo vendor-run registration` and `wake`). Not known: whether the
+                // second write of a held value has an effect; it stays until a stand run
+                // shows the open without it.
+                oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(
+                    &mut parts.module.hardware(&on),
+                );
+            }
             woken.map(|()| on).map_err(|error| WakeFailure { error })
         })
         .await
@@ -455,27 +502,6 @@ where
     }
 }
 
-/// Enable the Wi-Fi baseband receive path: the vendor `phy_wifi_enable_set`
-/// with `true`, which ESP-IDF's `enable_phy_with_wifi_rx` runs after the PHY
-/// is enabled.
-pub fn enable_wifi_rx<T, D>(open: &mut RfOpen<'_, T, D>)
-where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
-    D: PhyShortDelay,
-{
-    open.radio().enable_wifi_rx();
-}
-
-/// Disable the Wi-Fi baseband receive path: `phy_wifi_enable_set` with
-/// `false`, before Wi-Fi leaves the PHY.
-pub fn disable_wifi_rx<T, D>(open: &mut RfOpen<'_, T, D>)
-where
-    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter,
-    D: PhyShortDelay,
-{
-    open.radio().disable_wifi_rx();
-}
-
 /// The take-down's hardware, the core's destructor, in the reverse of the
 /// set-up's order:
 ///
@@ -495,7 +521,12 @@ where
 /// No wait but the bounded settles of its writes, and no refusal: a write
 /// that misses its bound is in the answer, and the rest goes on.
 fn take_down_hardware<D: PhyShortDelay>(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
+    timer: &(
+         impl oer_portable_clock::Clock
+         + oer_portable_settle::SettleCounter
+         + crate::executor::wait::WaitTally
+         + ?Sized
+     ),
     module: &mut PhyModule<'_>,
 ) -> PhyTakeDown {
     let on = module.open_clock();
@@ -514,15 +545,22 @@ pub(in crate::target_port) fn take_down_phy_registers<
     D: PhyShortDelay,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 >(
-    timer: &(impl oer_portable_clock::Clock + oer_portable_settle::SettleCounter + ?Sized),
+    timer: &(
+         impl oer_portable_clock::Clock
+         + oer_portable_settle::SettleCounter
+         + crate::executor::wait::WaitTally
+         + ?Sized
+     ),
     registers: &mut R,
 ) -> Written {
-    let mut close_control = Written::Made;
-    for operation in crate::lifecycle::PHY_RF_CLOSE_OPERATIONS {
-        if radio_lifecycle::execute_rf_close_step::<D, _>(timer, registers, operation).is_err() {
-            close_control = Written::Missed;
-        }
-    }
+    // The take-down's own record: a bus write that missed its bound is in
+    // its answer; the close's writes all run whatever one of them met.
+    let mut record = crate::record::PhyRecord::CLEAN;
+    let close_control =
+        match radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, registers, &mut record) {
+            Ok(()) => Written::Made,
+            Err(_) => Written::Missed,
+        };
     oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
     close_control
 }

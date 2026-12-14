@@ -43,6 +43,11 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     }
 
     #[doc(hidden)]
+    pub fn clear_immediate_clock_power(&mut self) {
+        super::ops::clear_immediate_clock_power(&mut self.peripherals.pmu_radio);
+    }
+
+    #[doc(hidden)]
     pub fn enable_frontend_baseband_power(&mut self) {
         self.peripherals
             .active_power

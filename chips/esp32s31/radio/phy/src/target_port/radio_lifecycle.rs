@@ -2,9 +2,8 @@
 
 use super::{
     Kind, PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetPortError, SharedPhyAccess,
-    delay, write_i2c_direct,
+    delay,
 };
-use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
 use crate::scope::within_waiting;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
@@ -69,72 +68,89 @@ pub fn observe_temperature_with_hal<
     }
 }
 
+/// `phy_close_rf`, whole, after its temperature's read, in the vendor's
+/// order: the frequency to the software (with its 2 µs), the AGC off, the
+/// baseband's RF control cleared, a settle of 1 µs, the RF close control on
+/// the bus, the RF circuits' power off and the PMU's immediate ties written
+/// zero (`phy_xpd_rf_new`), the front end's and the baseband's clocks
+/// closed, the BBPLL calibration enabled, then the two bias registers on the
+/// bus.
+///
+/// The vendor's close runs between two critical-section callbacks that the
+/// S31 library installs empty (SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF: its
+/// `phy_enter_critical` and `phy_exit_critical` calls; the callbacks are
+/// empty functions in the pinned library), so the close has no lock.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF; `cargo vendor-run close` compares it.
+///
+/// # Errors
+///
+/// A bus write whose wait ran out: [`PhyTargetPortError::HardwareEdgeTimedOut`],
+/// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
+/// close's other writes run all the same: a stop writes known values.
 pub fn execute_rf_close_with_hal<
     D: PhyShortDelay,
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
+    C: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
 >(
-    clock: &C,
+    counter: &C,
     registers: &mut impl SharedPhyAccess,
+    record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyTargetPortError> {
-    drive_rf_close(|operation| execute_rf_close_step::<D, C>(clock, registers, operation))
-}
-
-/// One edge of `phy_close_rf`. Only the analog write can miss its bound.
-pub(super) fn execute_rf_close_step<
-    D: PhyShortDelay,
-    C: oer_portable_clock::Clock + ?Sized + oer_portable_settle::SettleCounter,
->(
-    clock: &C,
-    registers: &mut impl SharedPhyAccess,
-    operation: PhyRfCloseOperation,
-) -> Result<(), PhyTargetPortError> {
-    match operation {
-        // The current ESP32-S31 library installs empty critical-section
-        // callbacks. Preserve the boundaries in the graph without
-        // inventing a CPU interrupt lock as an RF ownership proof.
-        PhyRfCloseOperation::EnterCritical | PhyRfCloseOperation::ExitCritical => {}
-        PhyRfCloseOperation::DisableHardwareFrequencyControl => {
-            oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-                registers,
-                oer_chips_esp32s31_hal::types::PhyFrequencyControl::Software,
-            );
-            // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control
-            // word's bit 31 set, then `ets_delay_us(2)` as its tail call.
-            D::settle(clock, crate::executor::wait::SETTLE_TWO_MICROS);
+    use crate::analog::i2c::analog_i2c;
+    use oer_chips_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock, frequency, i2c};
+    // Every write of the close runs, as the vendor's has no exit: a bus
+    // write whose wait ran out is kept in `record` and answered after the
+    // close's last write.
+    let mut first: Result<(), PhyTargetPortError> = Ok(());
+    let mut bus = |registers: &mut _, byte, value, record: &mut _| {
+        let written = crate::analog::i2c::write_byte(
+            counter,
+            registers,
+            byte,
+            value,
+            record,
+            crate::record::WaitSite::CloseI2c,
+        );
+        if written.is_err() && first.is_ok() {
+            first = Err(PhyTargetPortError::HardwareEdgeTimedOut);
         }
-        PhyRfCloseOperation::SettleOneMicrosecond => {
-            D::settle(clock, crate::executor::wait::SETTLE_ONE_MICRO);
-        }
-        PhyRfCloseOperation::DisableAgc => {
-            oer_chips_esp32s31_hal::radio::phy::agc::disable(registers);
-        }
-        PhyRfCloseOperation::ClearBasebandControl => {
-            oer_chips_esp32s31_hal::radio::phy::clock::clear_rf_baseband_control(registers);
-        }
-        PhyRfCloseOperation::WriteI2c { byte, value } => {
-            write_i2c_direct(clock, registers, byte, value)?;
-        }
-        PhyRfCloseOperation::PowerOffRfCircuits => {
-            oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_off_rf_circuits(registers);
-        }
-        PhyRfCloseOperation::ClearImmediateClockPower => {
-            // The vendor writes 0 to `PMU.IMM_HP_CK_POWER_0` here
-            // (SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907). Every field
-            // of that register is write-trigger by the PMU header
-            // (S31_PMU_HEADERS), so a write of zero starts no action:
-            // the step writes nothing.
-        }
-        PhyRfCloseOperation::CloseFrontendBasebandClocks => {
-            oer_chips_esp32s31_hal::radio::phy::clock::close_frontend_baseband(registers);
-        }
-        PhyRfCloseOperation::EnableBbpllCalibration => {
-            oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-                registers,
-                oer_chips_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
-            );
-        }
-    }
-    Ok(())
+    };
+    frequency::set_hardware_control(
+        registers,
+        oer_chips_esp32s31_hal::types::PhyFrequencyControl::Software,
+    );
+    // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control word's
+    // bit 31 set, then `ets_delay_us(2)` as its tail call.
+    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    agc::disable(registers);
+    clock::clear_rf_baseband_control(registers);
+    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+    bus(
+        registers,
+        routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
+        0x07,
+        record,
+    );
+    power::power_off_rf_circuits(registers);
+    power::clear_immediate_clock_power(registers);
+    clock::close_frontend_baseband(registers);
+    i2c::configure_bbpll_calibration(
+        registers,
+        oer_chips_esp32s31_hal::types::PhyBbpllCalibration::Enabled,
+    );
+    bus(
+        registers,
+        routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p6::ADDRESS),
+        0x77,
+        record,
+    );
+    bus(
+        registers,
+        routed_byte!(analog_i2c::bias::i2c_bias_dreg_1p1_pvt::ADDRESS),
+        0x77,
+        record,
+    );
+    first
 }
 
 /// The wake's reset of the analog master: each busy host pulsed and polled

@@ -8,6 +8,11 @@ pub mod baseband;
 
 pub mod clock;
 
+/// The PHY's writes of `MODEM_SYSCON.WIFI_BB_CFG`: the word is the PHY's
+/// (its `WIFI_ENABLE`, the MAC's baseband interface bit and the AGC update
+/// mode), as at the vendor, whose every writer of it is a `phy_*` function.
+pub(crate) mod wifi_baseband;
+
 pub mod frequency;
 
 pub mod i2c;
