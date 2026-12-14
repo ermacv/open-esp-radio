@@ -649,6 +649,41 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
     places(&log)
 }
 
+/// The wake writes the TX capacitance twice, as the vendor's: first as
+/// `phy_set_chan_reg`'s `phy_set_txcap_reg` writes it (the channel
+/// group's low nibble under `0xc0`), then as `phy_set_txcap_reset` writes
+/// it (both nibbles of the group).
+#[test]
+fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{OnTheBus, ReadWrite, bus_view};
+    let mut log = JournalLog::marked(ready_at_once());
+    let state = PhyState::new(PhyConfig::production());
+    let capacitance = state.tx_results().capacitance().capacitance;
+    wake(&mut log);
+    let tuned = crate::channel::REGISTRATION_CHANNEL.frequency;
+    let written: std::vec::Vec<u8> = bus_view(&log.entries())
+        .into_iter()
+        .filter_map(|(_, entry)| match entry {
+            oer_tools_test_journal::Entry::Mark(OnTheBus::Command(command))
+                if command.direction == ReadWrite::Write
+                    && command.address == crate::channel::TX_CAP_ADDRESS =>
+            {
+                Some(command.byte)
+            }
+            _ => None,
+        })
+        .collect();
+    // The second I2C stage's parallel pair writes the register first; the
+    // channel's two writes are the wake's last.
+    let first = crate::channel::tx_cap_value(tuned, capacitance);
+    let reset = crate::channel::retained_tx_cap_value(tuned, capacitance);
+    assert_ne!(first, reset, "the two values differ on these models");
+    assert_eq!(
+        written.get(written.len().saturating_sub(2)..),
+        Some(&[first, reset][..])
+    );
+}
+
 /// The wake on the models: its three set-ups first, its three
 /// take-downs last, in the vendor's order.
 #[test]
