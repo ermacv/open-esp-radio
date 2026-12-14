@@ -128,6 +128,9 @@ pub enum WaitSite {
     TxIqTemperature,
     /// The close's temperature read.
     CloseTemperature,
+    /// A bus write of the close (`phy_close_rf`'s RF control and its two
+    /// bias registers).
+    CloseI2c,
     /// A bus call of a tracking pass's RFPLL capacitor search.
     TrackingRfpll,
 }

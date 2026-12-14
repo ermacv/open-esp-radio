@@ -461,6 +461,14 @@ id = "BLOB_LIBPHY_PHY_I2C_INIT2_20260907"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_i2c.o phy_i2c_init2 body, size 0x2b8. The leaf constructs six 22-byte source arrays from fixed values and retained phy_param inputs, applies three saturated derived values, selects the combined I2C master-zero block mask, performs one six-bank phy_i2c_paral_write_num transaction inside the vendor PHY-I2C critical boundary, and restores the master mask afterward. Binary origin does not exclude these required constants or derived inputs from source-owned retained wake."
 
 [[sources]]
+id = "BLOB_LIBPHY_PHY_CLOSE_RF"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_close_rf body, size 0x8c (Blobray symbols and function records). Between the library's critical-section callbacks, installed empty: the frequency control to software, phy_xpd_rf_new, phy_bbpll_cal(1) and the two bias registers on the analog bus. Run whole by cargo vendor-run close."
+
+[[sources]]
+id = "BLOB_LIBPHY_PHY_WAKEUP_INIT"
+description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_wakeup_init body, size 0x188 (Blobray symbols and function records): the retained wake's 35 steps, among them ets_delay_us(2) after phy_dis_hw_set_freq and the end phy_en_hw_set_freq, then phy_bbpll_cal(0). Run whole by cargo vendor-run wake."
+
+[[sources]]
 id = "BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907"
 description = "espressif/esp-phy-lib commit b88e4b76e090ae59c51cb00b916d38def895b396, esp32s31/libphy.a, sha256 d4218e359b9716c616cbf116172f44d9195d4f2e020fad73279067e92d08e580; complete phy_init.o phy_xpd_rf_new body, size 0x62. The leaf disables AGC, clears only bit one of MODEM_SYSCON_RADIO.WIFI_BB_CFG (andi -3) in one fresh-read RMW, delays one microsecond, writes 0x07 to PHY-I2C block 0x67 register two, clears PMU_RADIO.RF_PWC bits 31:16, clears only bit 28 of PMU_RADIO.IMM_HP_CK_POWER_0 (and 0xefffffff) in one fresh-read RMW, and tail-calls phy_close_fe_bb_clk. The pinned esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0 (libphy.a sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2) carries the identical body."
 

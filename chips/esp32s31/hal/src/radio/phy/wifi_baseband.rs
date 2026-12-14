@@ -1,7 +1,7 @@
-//! ESP32-S31 system Wi-Fi/baseband control used by the open PHY.
-//!
-//! `MODEM_SYSCON` is owned by the custom affine radio route. This module owns
-//! the instruction-evidenced operation order over that closed PAC capability.
+//! The PHY's writes of `MODEM_SYSCON.WIFI_BB_CFG`, each a vendor `phy_*`
+//! function's. At the vendor every writer of the word is the PHY's; the
+//! Wi-Fi layer reaches it only through the PHY (oer-notes
+//! `research/685-the-chip-s-devices-2026-12-14.md`, the addendum).
 
 use crate::{radio::modem::WifiBasebandAgcUpdate, radio::phy::RadioPhyRegisters};
 
@@ -39,13 +39,6 @@ pub fn disable_wifi<P: crate::radio::phy::registers::RadioPlacement>(
     registers.set_wifi_baseband_enabled(
         oer_chips_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled,
     );
-}
-
-/// Apply the final system-register update from ROM `phy_bb_agc_reg_update`.
-pub fn enable_agc_register_update<P: crate::radio::phy::registers::RadioPlacement>(
-    registers: &mut RadioPhyRegisters<P>,
-) {
-    registers.set_bb_agc_update_mode(WifiBasebandAgcUpdate::RegisterUpdatesEnabled);
 }
 
 /// Apply complete ROM `phy_mac_enable_bb`.

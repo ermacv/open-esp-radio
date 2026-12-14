@@ -12,6 +12,6 @@ where
     let _ = open.radio();
     let pass = oer_chips_esp32s31_radio_phy::track(open, sensor, NoopPhyTargetObserver, decided);
     #[cfg(ui_reject)]
-    open.radio().enable_wifi_rx(); // ui-error: E0382
+    let _ = open.radio(); // ui-error: E0382
     drop(pass);
 }

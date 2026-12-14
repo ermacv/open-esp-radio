@@ -624,9 +624,10 @@ fn close(
             }
         })
         .and_then(|()| {
-            execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
+            let mut record = PhyRecord::CLEAN;
+            execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware, &mut record)
                 .map(|()| "()".to_owned())
-                .map_err(|error| format!("{error:?}"))
+                .map_err(|error| format!("{error:?}, record {record:?}"))
         })
 }
 

@@ -1,7 +1,5 @@
 //! IEEE 802.11 MAC, baseband and channel hardware operations.
 
-pub mod baseband;
-
 pub mod channel;
 
 pub mod client;

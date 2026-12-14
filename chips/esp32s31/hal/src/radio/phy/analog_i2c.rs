@@ -47,6 +47,20 @@ pub fn power_off_rf_circuits(registers: &mut impl SharedPhyAccess) {
     SharedPhyAccess::power_off_rf_circuits(registers);
 }
 
+/// `phy_xpd_rf_new`'s write of zero to the PMU's immediate clock ties.
+// REDUNDANT: the vendor's write of `IMM_HP_CK_POWER_0` as zero after the RF
+// circuits' power, at the close (`phy_xpd_rf_new`). Every field of the word
+// is a write trigger (S31_PMU_HEADERS) and the word read zero after the
+// vendor's clearing write (HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212), so a
+// zero looks to start nothing. Not known: whether a write of zero has an
+// effect the header does not name; it stays until a stand run shows the
+// close without it. The vendor's read of the word before it, whose value
+// nothing uses, is not repeated: the model has no read of a word of write
+// triggers.
+pub fn clear_immediate_clock_power(registers: &mut impl SharedPhyAccess) {
+    SharedPhyAccess::clear_immediate_clock_power(registers);
+}
+
 /// Complete the ROM frontend/baseband clock leaf after internal radio gates.
 ///
 /// SOURCE\[complete rev0 ROM `phy_open_fe_bb_clk`]. The PMU update is the
