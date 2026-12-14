@@ -207,6 +207,22 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   state inside its level, not a guard. A level its owner must
   remember to take down, and a record of how far a set-up came,
   are debt to remove, never a precedent to repeat.
+- **A device is lent.** A peripheral is a device with two types, the
+  one that is off and the one that is on: the second is made from the
+  first, switches it off at its end, and alone has the operations
+  that need it on. The image's composition owns a device and lends it
+  to an operation by reference: its user neither switches on a device
+  that is not its own nor keeps a record that it is on. A device that
+  must be on for another is borrowed by that other's guard. Where the
+  order of its users cannot be known at compile time, one owner holds
+  the set of its named holders, each with a proof it gives back; when
+  to switch off what idles is the application's policy value. The HAL
+  gives a device and its atoms; a procedure with a table or a
+  decision is a driver's, never the HAL's. A field of a shared word
+  has one writer. A device reached only through its user's partition,
+  a user that switches on a device it does not own, a field with two
+  writers and a record that a device is on are debt to remove, never
+  a precedent to repeat.
 - **Runtime panics.** Runtime code has zero panics; a change adds no runtime
   panic site. Compile-time panics and test assertions are allowed; a
   compile-time check is `const { if !cond { panic!("…") } }` as a const item
@@ -438,6 +454,24 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   stays until a stand run shows the hardware without it, and its removal is
   a departure with the owner's word. A mark without its evidence is not
   written; the marks are the list (`git grep -n "REDUNDANT:"`).
+- **A departure has its pair.** Our code is compared with the
+  vendor's by running both over the same device models
+  ([tools/vendor/run/README.md](tools/vendor/run/README.md)). A
+  procedure in which we depart from the vendor by decision has a
+  pair: the vendor's function against ours, from a stated start, the
+  difference stated in the pair's test as an expectation computed
+  from the vendor's steps, each item with its reason and its
+  `SOURCE:`, every other step the vendor's exactly; an item taken
+  from a cited source and not from steps that were run says so.
+  Nothing of the comparison lies in product code: no mark, no tally's
+  call and no reader made for the tool. The whole-run comparisons are
+  the safety net of a rewrite: they explain nothing and admit only
+  what lies inside a vendor's procedure that has a pair. A procedure
+  that is the vendor's exactly has no pair. What the models cannot
+  tell (they answer what was written) is a stand's to show. An
+  existing mark of the comparison in product code and a kind of
+  admission in the whole run are debt to remove, never a precedent to
+  repeat.
 - **Where code goes** ([docs/repository-layout.md](docs/repository-layout.md)):
   `tools/<domain>/` the developer's machine, `portable/` libraries bound to
   no chip, no vendor, no radio and no image: values and time, formats and
