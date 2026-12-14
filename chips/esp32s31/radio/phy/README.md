@@ -126,8 +126,9 @@ started failure consumes the view.
 The PHY is a guard (the rule *A level is a guard*). Its parts rest in the
 owner's frame: the one right the radio's split hands out
 (`PhyStateRight<P>`, which the reunion takes back) and the memory of its
-state. `register` borrows them with the radio's domain and the timer for
-the life of RF's guards. A taken PHY is made from its module: the HAL's
+state. `register` borrows them with the radio's domain, the analog bus
+and the timer for the life of RF's guards: the bus for the registration's
+whole life, because the take-down writes over it. A taken PHY is made from its module: the HAL's
 `PhyModule` holds the domain and the right, its constructor
 (`RadioDomain::take_phy_module`) is the first write, the hold of `PHY`, and
 its drop is the last release; the core (`owner::Core`, over the target's

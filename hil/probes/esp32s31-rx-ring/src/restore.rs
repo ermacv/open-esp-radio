@@ -17,6 +17,7 @@
 
 use crate::radio::{BringUpObserver, Failure, Radio, RadioTimer, RfOpen, Unobserved};
 use oer_chips_esp32s31_hal::radio::phy::power_words::ModemBus;
+use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 use oer_chips_esp32s31_radio_phy::owner::{ChipPhy, PhyStateRight};
@@ -36,17 +37,34 @@ pub(crate) type Observer = Unobserved;
 /// boot's point, each take-down's, and the table asked for.
 pub(crate) trait Restore: BringUpObserver + Default {
     /// The radio split, before any request.
-    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>);
+    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus);
     /// The PHY's guard ended by a take-down.
-    fn taken_down(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>);
+    fn taken_down(
+        &mut self,
+        radio: &mut Radio,
+        right: &mut PhyStateRight<ChipPhy>,
+        bus: &mut AnalogBus,
+    );
     /// The answer to [`service::RestoreFields`].
     fn table(&self) -> RestoreTable;
 }
 
 impl Restore for Unobserved {
-    fn boot(&mut self, _radio: &mut Radio, _right: &mut PhyStateRight<ChipPhy>) {}
+    fn boot(
+        &mut self,
+        _radio: &mut Radio,
+        _right: &mut PhyStateRight<ChipPhy>,
+        _bus: &mut AnalogBus,
+    ) {
+    }
 
-    fn taken_down(&mut self, _radio: &mut Radio, _right: &mut PhyStateRight<ChipPhy>) {}
+    fn taken_down(
+        &mut self,
+        _radio: &mut Radio,
+        _right: &mut PhyStateRight<ChipPhy>,
+        _bus: &mut AnalogBus,
+    ) {
+    }
 
     fn table(&self) -> RestoreTable {
         RestoreTable::Refused(service::Refusal::NotBuilt)
@@ -77,9 +95,14 @@ impl Book {
 }
 
 impl BringUpObserver for Book {
-    fn before_registration(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) {
+    fn before_registration(
+        &mut self,
+        radio: &mut Radio,
+        right: &mut PhyStateRight<ChipPhy>,
+        bus: &mut AnalogBus,
+    ) {
         self.starts = self.starts.saturating_add(1);
-        self.keep(RestoreAt::BeforeRegistration, at_rest(radio, right));
+        self.keep(RestoreAt::BeforeRegistration, at_rest(radio, right, bus));
     }
 
     fn registered(&mut self, open: &mut RfOpen<'_, '_>) {
@@ -115,12 +138,17 @@ impl BringUpObserver for Book {
 }
 
 impl Restore for Book {
-    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) {
-        self.keep(RestoreAt::Boot, at_rest(radio, right));
+    fn boot(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>, bus: &mut AnalogBus) {
+        self.keep(RestoreAt::Boot, at_rest(radio, right, bus));
     }
 
-    fn taken_down(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) {
-        self.keep(RestoreAt::TakenDown, at_rest(radio, right));
+    fn taken_down(
+        &mut self,
+        radio: &mut Radio,
+        right: &mut PhyStateRight<ChipPhy>,
+        bus: &mut AnalogBus,
+    ) {
+        self.keep(RestoreAt::TakenDown, at_rest(radio, right, bus));
     }
 
     fn table(&self) -> RestoreTable {
@@ -133,7 +161,11 @@ impl Restore for Book {
 
 /// The fields at rest, no registration alive: the modem's domain read
 /// first, its bus clock opened for the read alone when closed.
-fn at_rest(radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) -> FieldsRead {
+fn at_rest(
+    radio: &mut Radio,
+    right: &mut PhyStateRight<ChipPhy>,
+    analog: &mut AnalogBus,
+) -> FieldsRead {
     let mut clock = crate::image::modem_bus_clock();
     let conf = clock.read_modem_conf();
     if !conf.modem_apb_clk_en() || conf.modem_rst_en() {
@@ -148,7 +180,7 @@ fn at_rest(radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>) -> FieldsRead 
             w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
         });
     }
-    let fields = values(&radio.phy_registers_at_rest(right));
+    let fields = values(&radio.phy_registers_at_rest(right, analog));
     if let BusForRead::Opened = bus {
         clock.modify_modem_ctrl0(|w| {
             w.set_reg_modem_clk_en(RegModemClkEn::Disabled);

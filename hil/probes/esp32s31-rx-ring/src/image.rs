@@ -1943,10 +1943,11 @@ async fn worker(
     let Placed {
         mut radio,
         mut right,
+        mut bus,
         rest,
     } = place(parts, &mut radio_memory);
     let mut fields = crate::restore::Observer::default();
-    fields.boot(&mut radio, &mut right);
+    fields.boot(&mut radio, &mut right, &mut bus);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
     // The radio level's task's own level, made by its entry from its proof
@@ -1957,6 +1958,7 @@ async fn worker(
                 timer: &timer,
                 radio: &mut radio,
                 right: &mut right,
+                bus: &mut bus,
                 memory: &mut phy_memory,
                 platform: &mut platform,
                 inbox: &mut inbox,
@@ -1975,7 +1977,15 @@ async fn worker(
             }
             Ok(Lived::Ending(at_rest)) => {
                 let (rest, ring) = at_rest.into_parts();
-                let parts = reunite(Placed { radio, right, rest }, cycles);
+                let parts = reunite(
+                    Placed {
+                        radio,
+                        right,
+                        bus,
+                        rest,
+                    },
+                    cycles,
+                );
                 return Ok(Returned {
                     parts,
                     ring,
@@ -1996,6 +2006,7 @@ struct Session<'a, 't, 'i> {
     timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
     platform: &'a mut (),
     inbox: &'i mut RadioWork,
@@ -2017,7 +2028,12 @@ fn reunite(
     placed: Placed<'_>,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> SessionParts {
-    let Placed { radio, right, rest } = placed;
+    let Placed {
+        radio,
+        right,
+        bus,
+        rest,
+    } = placed;
     let crate::radio::Rest {
         wifi,
         coex,
@@ -2034,6 +2050,7 @@ fn reunite(
                 wifi,
                 wifi_coex: coex,
                 phy: right,
+                analog: bus,
             },
         ),
         mac_irq,
@@ -2222,6 +2239,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         timer,
         radio,
         right,
+        bus,
         memory,
         platform,
         inbox,
@@ -2269,7 +2287,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let mut held = crate::radio::Held::new();
     let up = async {
         let brought = apart!(bring_up(
-            timer, radio, right, memory, rest, platform, fields, &mut held
+            timer, radio, right, bus, memory, rest, platform, fields, &mut held
         ))?;
         let Brought {
             open,
@@ -2567,7 +2585,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Taken::Registration { polls } => {
                         let (ended, taken, began) = {
                             let register = core::pin::pin!(crate::radio::register(
-                                timer, radio, right, memory
+                                timer, radio, right, bus, memory
                             ));
                             let (ended, taken) = polled_at_most(register, polls).await;
                             (ended, taken, cycles.sample())
@@ -2596,7 +2614,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Taken::Registration { polls } => (0, polls, false),
                 };
                 taken_down_words_into(taken_down, radio);
-                fields.taken_down(radio, right);
+                fields.taken_down(radio, right, bus);
                 answer(id, || service::TakenDown::Down {
                     record: radio.last_phy_take_down().map(record_of),
                     cycles: taken_cycles,

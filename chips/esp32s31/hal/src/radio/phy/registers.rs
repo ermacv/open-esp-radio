@@ -231,8 +231,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_fedata_wifi_recovered: oer_chips_esp32s31_pac::fe::PhyFedataWifiRecovered<P::Fe>,
-    pub(crate) phy_i2c_command_ram:
-        oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam<P::I2cRam>,
     pub(crate) phy_iq_estimator_oracle: oer_chips_esp32s31_pac::fe::PhyIqEstimatorOracle<P::Fe>,
     pub(crate) bluetooth_lp_timer_clock:
         oer_chips_esp32s31_pac::modem_lpcon::BluetoothLpTimerClock<P::ModemLpcon>,
@@ -245,7 +243,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) lp_aon_clkrst: oer_chips_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::LpAon>,
     pub(crate) lp_periclkrst: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
     pub(crate) lp_tsens: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
-    pub(crate) i2c_ana_mst: oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P::I2c>,
     pub(crate) phy_memory: oer_chips_esp32s31_pac::fe::PhyMemory<P::Fe>,
     #[expect(
         dead_code,
@@ -264,11 +261,10 @@ pub struct RadioPhyRegisters<P: RadioPlacement = ChipPlacement> {
 }
 
 impl RadioPhyRegisters {
-    /// Consume the generated ownership partitions of the PHY and the
-    /// analog-I2C bus, with a copy of the MAC local-time read.
+    /// Consume the generated ownership partition of the PHY, with a copy
+    /// of the MAC local-time read.
     pub(crate) fn new(
         parts: oer_chips_esp32s31_pac::ownership::RadioPhyPeripherals,
-        analog_bus: oer_chips_esp32s31_pac::ownership::AnalogBusPeripherals,
         mac_local_time: crate::radio::ieee80211::registers::MacLocalTime,
     ) -> Self {
         Self {
@@ -310,7 +306,6 @@ impl RadioPhyRegisters {
                 phy_adc_dump_recovered_modem_datadump: parts.phy_adc_dump_recovered_modem_datadump,
                 phy_fedata_recovered: parts.phy_fedata_recovered,
                 phy_fedata_wifi_recovered: parts.phy_fedata_wifi_recovered,
-                phy_i2c_command_ram: analog_bus.phy_i2c_command_ram,
                 phy_iq_estimator_oracle: parts.phy_iq_estimator_oracle,
                 bluetooth_lp_timer_clock: parts.bluetooth_lp_timer_clock,
                 coex_lp_clock: parts.coex_lp_clock,
@@ -320,7 +315,6 @@ impl RadioPhyRegisters {
                 lp_aon_clkrst: parts.lp_aon_clkrst,
                 lp_periclkrst: parts.lp_periclkrst,
                 lp_tsens: parts.lp_tsens,
-                i2c_ana_mst: analog_bus.i2c_ana_mst,
                 phy_memory: parts.phy_memory,
                 phy_nrx_recovered_gaps: parts.phy_nrx_recovered_gaps,
                 phy_pbus: parts.phy_pbus,
@@ -338,12 +332,31 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
     }
 }
 
-/// Lend the analog bus's master the PHY holds to one whole transaction of
-/// [`crate::peripherals::analog_bus`].
+/// The analog bus: its master (`I2C_ANA_MST`) and the PHY's command memory
+/// (`I2C_ANA_MST_MEM`), a device beside the radio's partitions. The split
+/// hands it out; a PHY's registration is lent it for the registration's
+/// life, because the PHY's take-down writes over it.
+pub struct AnalogBus<P: RadioPlacement = ChipPlacement> {
+    pub(crate) master: oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P::I2c>,
+    pub(crate) command_memory: oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam<P::I2cRam>,
+}
+
+impl AnalogBus {
+    /// The bus of the generated ownership partition. No MMIO.
+    pub(crate) fn new(parts: oer_chips_esp32s31_pac::ownership::AnalogBusPeripherals) -> Self {
+        Self {
+            master: parts.i2c_ana_mst,
+            command_memory: parts.phy_i2c_command_ram,
+        }
+    }
+}
+
+/// Lend the analog bus's master the PHY is lent to one whole transaction
+/// of [`crate::peripherals::analog_bus`].
 pub fn analog_master<A: crate::system::owner::SharedPhyAccess + ?Sized>(
     registers: &mut A,
 ) -> crate::peripherals::analog_bus::Master<'_, <A::Placement as RadioPlacement>::I2c> {
     crate::peripherals::analog_bus::Master::new(
-        &mut crate::system::owner::phy_blocks_mut(registers).i2c_ana_mst,
+        &mut crate::system::owner::analog_bus_mut(registers).master,
     )
 }

@@ -809,6 +809,7 @@ async fn worker(
     let Placed {
         mut radio,
         mut right,
+        mut bus,
         rest,
     } = place(parts, &mut radio_memory);
     let mut unobserved = crate::radio::Unobserved;
@@ -819,6 +820,7 @@ async fn worker(
             &timer,
             &mut radio,
             &mut right,
+            &mut bus,
             &mut phy_memory,
             rest,
             &mut platform,

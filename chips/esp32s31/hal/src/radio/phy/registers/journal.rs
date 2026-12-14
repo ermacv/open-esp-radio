@@ -186,7 +186,6 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
             phy_adc_dump_recovered_modem_datadump,
             phy_fedata_recovered,
             phy_fedata_wifi_recovered,
-            phy_i2c_command_ram,
             phy_iq_estimator_oracle,
             bluetooth_lp_timer_clock,
             coex_lp_clock,
@@ -196,7 +195,6 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
             lp_aon_clkrst,
             lp_periclkrst,
             lp_tsens,
-            i2c_ana_mst,
             phy_memory,
             phy_nrx_recovered_gaps,
             phy_pbus,
@@ -205,9 +203,14 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
         mac_local_time,
     };
     let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
+    let mut bus = super::AnalogBus {
+        master: i2c_ana_mst,
+        command_memory: phy_i2c_command_ram,
+    };
     Ok(run(&mut PhyHardware {
         registers: &mut registers,
         restore: &mut restore,
+        bus: &mut bus,
     }))
 }
 

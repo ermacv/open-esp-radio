@@ -368,6 +368,7 @@ struct RadioParts {
 pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
+    pub(crate) analog: crate::radio::phy::registers::AnalogBus,
 }
 
 impl RadioPartitions {
@@ -400,7 +401,7 @@ impl RadioPartitions {
         } = parts;
         let local_time = MacLocalTime::new(mac_local_time);
         let shared = SharedRadioRegisters::new(
-            RadioPhyRegisters::new(radio_phy, analog_bus, local_time),
+            RadioPhyRegisters::new(radio_phy, local_time),
             coexistence,
             shared_radio,
             chip_clocks,
@@ -411,6 +412,7 @@ impl RadioPartitions {
                 mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
+            analog: crate::radio::phy::registers::AnalogBus::new(analog_bus),
         }
     }
 }
@@ -591,6 +593,8 @@ pub struct ProtocolPartitions {
     /// The right to the PHY's one state place, and to hold the PHY's
     /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
+    /// The analog bus: a PHY's registration is lent it for its life.
+    pub analog: crate::radio::phy::registers::AnalogBus,
 }
 
 /// A test's place for a split's domain, its own memory for the test's
@@ -615,7 +619,11 @@ impl RadioHardware {
         self,
         place: &'d mut MaybeUninit<RadioDomain>,
     ) -> (Occupied<'d, RadioDomain>, ProtocolPartitions) {
-        let RadioPartitions { shared, wifi } = self.partitions;
+        let RadioPartitions {
+            shared,
+            wifi,
+            analog,
+        } = self.partitions;
         (
             Occupied::fill(
                 place,
@@ -625,6 +633,7 @@ impl RadioHardware {
                 wifi,
                 wifi_coex: CoexAbsent::issued(),
                 phy: crate::radio::domain::PhyStateRight::issued(),
+                analog,
             },
         )
     }
@@ -644,12 +653,14 @@ impl RadioHardware {
             wifi,
             wifi_coex: _,
             phy: right,
+            analog,
         } = partitions;
         right.returned();
         Self::returned(
             RadioPartitions {
                 shared: registers,
                 wifi,
+                analog,
             },
             phy,
         )

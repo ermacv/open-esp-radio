@@ -21,8 +21,7 @@ pub use crate::radio::phy::restore::{
 };
 use crate::{
     peripherals::analog_bus,
-    phy_blocks, phy_blocks_mut,
-    system::owner::{SharedPhyAccess, phy_parts_mut},
+    system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut},
 };
 use oer_portable_mmio::Placement;
 
@@ -131,8 +130,8 @@ pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
     operation: BluetoothTxPowerControlOperation,
     wait: W,
 ) -> Result<BluetoothTxPowerControlCompletion, BluetoothTxPowerControlFailure<W::Exhausted>> {
-    let (phy, restore) = phy_parts_mut(registers);
-    let master = &mut phy.peripherals.i2c_ana_mst;
+    let (restore, bus) = crate::system::owner::restore_and_bus_mut(registers);
+    let master = &mut bus.master;
     let restore_error = |error| match error {
         BluetoothTxPowerControlRestoreError::RestoreNotPending => {
             BluetoothTxPowerControlFailure::RestoreNotPending
@@ -216,12 +215,12 @@ fn write_bluetooth_tx_power_control<P: Placement, W: crate::wait::Wait>(
 /// bit 25. This finite method publishes that one edge; retry and timeout
 /// ownership remain in the Rust transition.
 pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
-    analog_bus::pulse_master_reset(&mut phy_blocks_mut(registers).i2c_ana_mst, host);
+    analog_bus::pulse_master_reset(&mut bus_mut(registers).master, host);
 }
 
 /// Sample one PHY-I2C master reset busy edge without retrying.
 pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) -> bool {
-    analog_bus::is_busy(&phy_blocks(registers).i2c_ana_mst, host)
+    analog_bus::is_busy(&bus(registers).master, host)
 }
 
 /// Apply all six writes of the recovered PHY-I2C clock selection.
@@ -231,7 +230,7 @@ pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) ->
 /// read and low-field update, preserving all instruction-evidenced
 /// intermediate states.
 pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
-    analog_bus::configure_clock_selection(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_clock_selection(&mut bus_mut(registers).master);
 }
 
 /// Configure the PHY-I2C master register mode and enable bit.
@@ -240,7 +239,7 @@ pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
 /// `0x22`. It writes `MASTER_CONTROL.REGISTER_MODE = 2`, then sets
 /// `REGISTER_ENABLE`, using a fresh read for each update.
 pub fn configure_master_registers(registers: &mut impl SharedPhyAccess) {
-    analog_bus::configure_master_registers(&mut phy_blocks_mut(registers).i2c_ana_mst);
+    analog_bus::configure_master_registers(&mut bus_mut(registers).master);
 }
 
 /// Select the complete rev0 ROM `phy_bbpll_cal` mode.
@@ -254,7 +253,7 @@ pub fn configure_bbpll_calibration(
     registers: &mut impl SharedPhyAccess,
     mode: crate::types::PhyBbpllCalibration,
 ) {
-    analog_bus::set_bbpll_calibration(&mut phy_blocks_mut(registers).i2c_ana_mst, mode);
+    analog_bus::set_bbpll_calibration(&mut bus_mut(registers).master, mode);
 }
 
 /// Program the complete PHY-I²C command memory.
@@ -268,7 +267,7 @@ pub fn configure_command_memory(
     inputs: PhyI2cCommandMemoryInputs,
 ) {
     let entry = |slot| inputs.command_memory_entry(slot);
-    analog_bus::load_command_memory(&mut phy_blocks_mut(registers).phy_i2c_command_ram, entry);
+    analog_bus::load_command_memory(&mut bus_mut(registers).command_memory, entry);
 }
 
 #[cfg(test)]
