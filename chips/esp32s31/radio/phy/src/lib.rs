@@ -134,6 +134,7 @@ mod scope;
 pub mod state;
 pub mod tracking;
 mod tx;
+pub mod wake;
 
 mod diagnostic_path;
 mod division;

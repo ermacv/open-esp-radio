@@ -145,8 +145,9 @@ pub struct ParallelPair {
 /// for host zero's idle and one for host one's, each a copy of `wait`; the
 /// normal host map again at the end, whatever the end.
 ///
-/// SOURCE: rev0 ROM `phy_i2c_paral_write` (0x2f82a150): both host words
-/// stored, then host zero's busy bit polled, then host one's; it waits
+/// SOURCE: ROM_REV0_PHY_I2C_PARAL_WRITE (rev0 ROM `phy_i2c_paral_write`,
+/// 0x2f82a150): both host words stored, without the start-or-reset bit,
+/// then host zero's busy bit polled, then host one's; it waits
 /// nowhere before the start. BLOB_LIBPHY_PHY_I2C_INIT2_20260907 (the
 /// parallel map and its restore). The restore after a failed wait is ours:
 /// the vendor's loop has no failure.
@@ -172,8 +173,8 @@ fn write_pairs<P: Placement, W: Wait>(
     wait: W,
 ) -> Result<(), Fault<W::Exhausted>> {
     for ParallelPair { host_0, host_1 } in pairs {
-        publish_command(master, Host::Host0, host_0.0, host_0.1, ReadWrite::Write);
-        publish_command(master, Host::Host1, host_1.0, host_1.1, ReadWrite::Write);
+        publish_parallel_write(master, Host::Host0, host_0.0, host_0.1);
+        publish_parallel_write(master, Host::Host1, host_1.0, host_1.1);
         for (host, address) in [(Host::Host0, host_0.0), (Host::Host1, host_1.0)] {
             wait.until_idle(|| !is_busy(master, host))
                 .map_err(|exhausted| Fault { address, exhausted })?;
@@ -352,6 +353,34 @@ pub(crate) fn publish_command<P: Placement>(
                 .set_data(value)
                 .set_read_write(direction)
                 .set_start_or_reset();
+        }),
+    }
+}
+
+/// Publish one host's write of the parallel map: the word without its
+/// start-or-reset bit.
+///
+/// SOURCE: ROM_REV0_PHY_I2C_PARAL_WRITE (rev0 ROM `phy_i2c_paral_write` at
+/// `0x2f82a150`, size `0x50`: each host word is its block, its register
+/// and its byte ORed with `0x1000000`, the write bit, alone).
+fn publish_parallel_write<P: Placement>(
+    master: &mut I2cAnaMst<P>,
+    host: Host,
+    address: Address,
+    value: u8,
+) {
+    match host {
+        Host::Host0 => master.write_i2c0_ctrl(|w| {
+            w.set_slave_addr(address.block())
+                .set_slave_reg_addr(address.index())
+                .set_data(value)
+                .set_read_write(ReadWrite::Write);
+        }),
+        Host::Host1 => master.write_i2c1_ctrl(|w| {
+            w.set_slave_addr(address.block())
+                .set_slave_reg_addr(address.index())
+                .set_data(value)
+                .set_read_write(ReadWrite::Write);
         }),
     }
 }

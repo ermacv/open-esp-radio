@@ -73,6 +73,29 @@ fn the_work_mode_s_pulse_ends_with_the_force_disabled() {
     );
 }
 
+/// The two RX 11b path words are stored whole, without a read, with the
+/// ROM's values (SOURCE: ROM_REV0_PHY_AGC).
+#[test]
+fn the_baseband_update_stores_the_rx_11b_path_words_whole() {
+    let mut log = oer_tools_test_journal::JournalLog::new(oer_tools_test_journal::AsWritten);
+    crate::radio::phy::on_journal::on_journal(&mut log, 0, |hardware| {
+        super::update_baseband_registers(hardware);
+    });
+    let touched: std::vec::Vec<_> = log
+        .accesses()
+        .iter()
+        .filter(|access| {
+            access.region.name() == "wifi_bb" && [0x044, 0x124].contains(&access.offset)
+        })
+        .map(|access| (access.offset, access.direction, access.value))
+        .collect();
+    let write = oer_tools_test_journal::Direction::Write;
+    assert_eq!(
+        touched,
+        [(0x044, write, 0xfe3f_e1fe), (0x124, write, 0xb220_8553)]
+    );
+}
+
 #[test]
 fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
     // SOURCE: ROM_REV0_PHY_AGC (`phy_bb_agc_reg_update`).
@@ -95,21 +118,10 @@ fn the_baseband_update_writes_its_images_and_fields_in_the_rom_s_order() {
             agc.wifi_bb_brx.modify_agc_update_8078_control(|w| {
                 w.set_bits_20_22_opaque(U32::constant::<0x7>());
             });
-            agc.wifi_bb.modify_rx_11b_path_control_0(|w| {
-                w.set_rx_sense(0xfe)
-                    .set_bits_8_13_opaque(U32::constant::<0x21>())
-                    .set_bits_14_15_opaque(U32::constant::<0x3>())
-                    .set_bits_16_21_opaque(U32::constant::<0x3f>())
-                    .set_bits_22_31_opaque(U32::constant::<0x3f8>());
-            });
+            agc.wifi_bb.update_rx_11b_path_control_0();
             agc.wifi_bb.initialize_agc_update_7048();
             agc.wifi_bb.initialize_rx_11b_window_control();
-            agc.wifi_bb.modify_rx_11b_path_control_1(|w| {
-                w.set_bits_0_3_opaque(U32::constant::<0x3>())
-                    .set_bits_4_9_opaque(U32::constant::<0x15>())
-                    .set_bits_10_15_opaque(U32::constant::<0x21>())
-                    .set_bits_16_31_opaque(0xb220);
-            });
+            agc.wifi_bb.update_rx_11b_path_control_1();
         },
     );
 }

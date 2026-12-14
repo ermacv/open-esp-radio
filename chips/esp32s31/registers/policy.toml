@@ -2718,3 +2718,59 @@ sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_
 register = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL"
 reason = "The radio pair's cold snapshot keeps the console's PHY clock and reset as the ROM and the bootloader hand them over, after each kind of start."
 sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE", "HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_0"
+register = "FE.GROUP_BOUNDARY0"
+value = 0x0c080700
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_1"
+register = "FE.GROUP_BOUNDARY1"
+value = 0x1915140d
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_2"
+register = "FE.GROUP_BOUNDARY2"
+value = 0x1d1d1c1a
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_3"
+register = "FE.GROUP_BOUNDARY3"
+value = 0x2a26251e
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_4"
+register = "FE.GROUP_BOUNDARY4"
+value = 0x3733322b
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "restore_pbus_group_boundary_5"
+register = "FE.GROUP_BOUNDARY5"
+value = 0x3b3b3a38
+whole-word = true
+sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
+
+[[fixed-register-images]]
+name = "update_rx_11b_path_control_0"
+register = "WIFI_BB.RX_11B_PATH_CONTROL_0"
+value = 0xfe3fe1fe
+whole-word = true
+sources = ["ROM_REV0_PHY_AGC"]
+
+[[fixed-register-images]]
+name = "update_rx_11b_path_control_1"
+register = "WIFI_BB.RX_11B_PATH_CONTROL_1"
+value = 0xb2208553
+whole-word = true
+sources = ["ROM_REV0_PHY_AGC"]

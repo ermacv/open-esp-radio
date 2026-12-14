@@ -226,17 +226,5 @@ pub(crate) fn pbus_memory(
     }
 }
 
-/// `phy_set_pbus_reg` of the retained wake, whole: the twelve boundaries
-/// the table's programming published, regenerated.
-pub(crate) fn pbus_boundary_restore(
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-) {
-    for &boundary in &BOUNDARIES {
-        oer_chips_esp32s31_hal::radio::phy::memory::configure_pbus_memory_group_boundary(
-            registers, boundary,
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests;

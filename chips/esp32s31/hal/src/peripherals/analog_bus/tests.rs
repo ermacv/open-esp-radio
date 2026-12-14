@@ -1025,6 +1025,31 @@ fn the_register_file_gives_every_register_written_with_its_last_byte() {
     assert!(written.contains(&(Address::new(0x69, 4), 3)));
 }
 
+/// One host word of the parallel map as ROM `phy_i2c_paral_write` stores
+/// it: block, register, byte and the write bit, without the
+/// start-or-reset bit (SOURCE: ROM_REV0_PHY_I2C_PARAL_WRITE).
+fn parallel_write<P: oer_portable_mmio::Placement>(
+    master: &mut I2cAnaMst<P>,
+    host: Host,
+    address: Address,
+    value: u8,
+) {
+    match host {
+        Host::Host0 => master.write_i2c0_ctrl(|w| {
+            w.set_slave_addr(address.block())
+                .set_slave_reg_addr(address.index())
+                .set_data(value)
+                .set_read_write(ReadWrite::Write);
+        }),
+        Host::Host1 => master.write_i2c1_ctrl(|w| {
+            w.set_slave_addr(address.block())
+                .set_slave_reg_addr(address.index())
+                .set_data(value)
+                .set_read_write(ReadWrite::Write);
+        }),
+    }
+}
+
 /// Two pairs of the retained wake's parallel writes.
 const PAIRS: [ParallelPair; 2] = [
     ParallelPair {
@@ -1048,20 +1073,8 @@ fn the_parallel_writes_are_the_map_each_pair_and_its_two_waits_then_the_map_agai
         |master, _| {
             select_parallel_host_map(master);
             for pair in PAIRS {
-                publish_command(
-                    master,
-                    Host::Host0,
-                    pair.host_0.0,
-                    pair.host_0.1,
-                    ReadWrite::Write,
-                );
-                publish_command(
-                    master,
-                    Host::Host1,
-                    pair.host_1.0,
-                    pair.host_1.1,
-                    ReadWrite::Write,
-                );
+                parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
+                parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
                 let _ = is_busy(master, Host::Host0);
                 let _ = is_busy(master, Host::Host1);
             }
@@ -1085,20 +1098,8 @@ fn a_parallel_wait_that_runs_out_stops_the_pairs_and_restores_the_map() {
         },
         |master, counter| {
             select_parallel_host_map(master);
-            publish_command(
-                master,
-                Host::Host0,
-                pair.host_0.0,
-                pair.host_0.1,
-                ReadWrite::Write,
-            );
-            publish_command(
-                master,
-                Host::Host1,
-                pair.host_1.0,
-                pair.host_1.1,
-                ReadWrite::Write,
-            );
+            parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
+            parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
             let waited =
                 crate::wait::Wait::until_idle(settle(counter), || !is_busy(master, Host::Host0));
             configure_host_map(master);

@@ -211,6 +211,18 @@ pub(crate) fn configure_pbus_memory_group_boundary<P: Placement>(
     }
 }
 
+/// The six packed boundary words, each a whole store of its image.
+///
+/// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+pub(crate) fn restore_pbus_memory_group_boundaries<P: Placement>(memory: &mut PhyMemory<P>) {
+    memory.restore_pbus_group_boundary_0();
+    memory.restore_pbus_group_boundary_1();
+    memory.restore_pbus_group_boundary_2();
+    memory.restore_pbus_group_boundary_3();
+    memory.restore_pbus_group_boundary_4();
+    memory.restore_pbus_group_boundary_5();
+}
+
 /// Publish one PBUS-memory entry in complete rev0 ROM access order.
 ///
 /// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM. The command is ten bits: its low byte

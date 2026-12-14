@@ -33,18 +33,15 @@ pub fn program_pbus_memory_entry(
     )
 }
 
-/// Restore one retained PBUS-memory group boundary without rewriting the
-/// table entries.
+/// `phy_set_pbus_reg`, whole: the six packed boundary words of the
+/// PBUS memory's twelve groups, each stored whole, without a read, in
+/// their order, without rewriting the table's entries.
 ///
-/// Basis: current S31 `libphy.a[phy_init.o]::phy_wakeup_init` calls
-/// `phy_set_pbus_reg`, which restores the six packed boundary words saved by
-/// cold `phy_set_pbus_mem`. Source-owned code regenerates the same twelve
-/// semantic boundaries instead of retaining opaque register images.
-pub fn configure_pbus_memory_group_boundary(
-    registers: &mut impl SharedPhyAccess,
-    boundary: PbusMemoryGroupBoundary,
-) {
-    ops::configure_pbus_memory_group_boundary(&mut phy_blocks_mut(registers).phy_memory, boundary)
+/// SOURCE: ROM_REV0_PHY_SET_PBUS_REG (the retained wake's call; six whole
+/// stores of the boundaries the table's programming published). The
+/// images are the policy's `restore_pbus_group_boundary_0..5`.
+pub fn restore_pbus_memory_group_boundaries(registers: &mut impl SharedPhyAccess) {
+    ops::restore_pbus_memory_group_boundaries(&mut phy_blocks_mut(registers).phy_memory)
 }
 
 /// Sample the shared CFR/gain-memory base index once.

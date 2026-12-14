@@ -5,8 +5,8 @@ use oer_portable_bounded::Index;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{
-    PbusMemoryCommand, PbusMemoryGroupBoundary, configure_pbus_memory_group_boundary,
-    program_pbus_memory_entry,
+    PbusMemoryCommand, PbusMemoryGroupBoundary, ops::configure_pbus_memory_group_boundary,
+    program_pbus_memory_entry, restore_pbus_memory_group_boundaries,
 };
 use crate::{
     phy_blocks_mut,
@@ -51,7 +51,12 @@ fn a_group_boundary_takes_the_even_or_the_odd_half_of_its_pair_s_word() {
     // SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM: group 2k in the even half of
     // boundary word k, group 2k + 1 in its odd half, one read-modify-write.
     same_accesses(
-        |hardware| configure_pbus_memory_group_boundary(hardware, boundary(6, 30, 37)),
+        |hardware| {
+            configure_pbus_memory_group_boundary(
+                &mut phy_blocks_mut(hardware).phy_memory,
+                boundary(6, 30, 37),
+            )
+        },
         |hardware| {
             phy_blocks_mut(hardware).phy_memory.modify_group_boundary(
                 Index::new(3).expect("one of six words"),
@@ -63,7 +68,12 @@ fn a_group_boundary_takes_the_even_or_the_odd_half_of_its_pair_s_word() {
         },
     );
     same_accesses(
-        |hardware| configure_pbus_memory_group_boundary(hardware, boundary(11, 59, 59)),
+        |hardware| {
+            configure_pbus_memory_group_boundary(
+                &mut phy_blocks_mut(hardware).phy_memory,
+                boundary(11, 59, 59),
+            )
+        },
         |hardware| {
             phy_blocks_mut(hardware).phy_memory.modify_group_boundary(
                 Index::new(5).expect("one of six words"),
@@ -72,6 +82,32 @@ fn a_group_boundary_takes_the_even_or_the_odd_half_of_its_pair_s_word() {
                 },
             );
         },
+    );
+}
+
+#[test]
+fn the_boundaries_restore_stores_six_whole_words_in_order_without_a_read() {
+    // SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+    let mut log = JournalLog::new(AsWritten);
+    on_journal(&mut log, |hardware| {
+        restore_pbus_memory_group_boundaries(hardware)
+    });
+    let stores: std::vec::Vec<_> = log
+        .accesses()
+        .iter()
+        .map(|access| (access.offset, access.direction, access.value))
+        .collect();
+    let write = oer_tools_test_journal::Direction::Write;
+    assert_eq!(
+        stores,
+        [
+            (0x854, write, 0x0c08_0700),
+            (0x858, write, 0x1915_140d),
+            (0x85c, write, 0x1d1d_1c1a),
+            (0x860, write, 0x2a26_251e),
+            (0x864, write, 0x3733_322b),
+            (0x868, write, 0x3b3b_3a38),
+        ]
     );
 }
 
