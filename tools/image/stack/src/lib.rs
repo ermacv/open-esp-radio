@@ -111,7 +111,7 @@ mod trap;
 mod trap_semantics;
 mod wakers;
 
-use oer_tools_analysis_riscv_decode::{Address, Image, Reg};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset, Reg};
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,
 };
@@ -197,10 +197,10 @@ pub enum FrameSource {
 pub struct FunctionFacts {
     pub function: Function,
     /// Bytes below the entry `sp`, or `None` when no source establishes it.
-    pub frame: Option<u64>,
+    pub frame: Option<Offset>,
     pub source: Option<FrameSource>,
     /// The deepest entry-relative `sp` the value analysis observed.
-    pub observed: Option<u64>,
+    pub observed: Option<Offset>,
     /// Whether the control-flow graph covered the function without gaps.
     pub complete: bool,
     /// This function reached its local expression capacity.
@@ -217,7 +217,7 @@ pub struct FunctionFacts {
     pub code_facts: BTreeMap<Address<Image>, CodeFact>,
     /// Bytes below the entry `sp` at each transfer the value analysis
     /// reached; a transfer it did not reach is taken at the whole frame.
-    pub site_depths: BTreeMap<Address<Image>, u64>,
+    pub site_depths: BTreeMap<Address<Image>, Offset>,
     /// The exact argument registers `a0..a7` at each direct call the value
     /// analysis reached, by site; `None` where a value is not exact.
     pub call_arguments: BTreeMap<Address<Image>, [Option<u32>; 8]>,
@@ -512,18 +512,18 @@ pub struct Bound {
     pub root: Address<Image>,
     /// Bytes below the root's entry `sp` on its deepest path; `None` unless
     /// nothing the root reaches is unresolved.
-    pub bytes: Option<u64>,
+    pub bytes: Option<Offset>,
     /// Bytes on the deepest path over what is resolved: the bound when
     /// nothing is unresolved, otherwise neither an upper nor a lower bound
     /// (`partial + ?`), since a hole may reach deeper and a path may be
     /// infeasible.
-    pub partial: u64,
+    pub partial: Offset,
     /// What the root reaches that is unresolved: the site (or, for an
     /// unframed function or a cycle, the function) and its reason.
     pub unresolved: Vec<(Address<Image>, Reason)>,
     /// Deepest path over what is resolved, root first, with each function's
     /// frame. A partial path when [`Self::bytes`] is `None`.
-    pub path: Vec<(Address<Image>, u64)>,
+    pub path: Vec<(Address<Image>, Offset)>,
     /// Instructions that can lower the interrupt level in every function the
     /// root reaches over what is resolved.
     pub level_drops: Vec<(Address<Image>, LevelDrop)>,
@@ -767,7 +767,7 @@ fn table_jump(function: &Function, site: Address<Image>, entries: &[Address<Imag
 fn inside(function: &Function, target: Address<Image>) -> bool {
     target
         .checked_sub(function.address)
-        .is_some_and(|offset| offset.get() < function.size)
+        .is_some_and(|offset| offset < function.size)
 }
 
 /// Inspect one function with the same swept and common-engine table proofs
@@ -835,7 +835,7 @@ fn inspect_function_as(
             section: function.section.get() as u32,
             extent: CodeRange {
                 start: function.address.get().into(),
-                length: function.size.into(),
+                length: u64::from(function.size.get()),
             },
             bytes: image::function_bytes(image.file(), function)?,
             relocations: &references,
@@ -899,11 +899,11 @@ impl JumpTableSource for DispatchTables<'_> {
 fn function_facts(
     elf: &ImageFacts<'_>,
     function: Function,
-    sizes: &BTreeMap<Address<Image>, u64>,
+    sizes: &BTreeMap<Address<Image>, Offset>,
     observe: &mut image::Observe<'_>,
     control: &mut Work,
 ) -> Result<FunctionFacts> {
-    control.checkpoint(u64::from(function.size))?;
+    control.checkpoint(u64::from(function.size.get()))?;
     let swept = sweep::transfers(elf, &function, control)?;
     let inside = |target: Address<Image>| inside(&function, target);
     let mut jumps: Vec<KnownJump> = Vec::new();
@@ -1056,8 +1056,10 @@ fn function_facts(
             return Err(Error::new(
                 ErrorCode::Integrity,
                 format!(
-                    "{}: observed sp depth {depth} exceeds its .stack_sizes {recorded}",
-                    function.label()
+                    "{}: observed sp depth {} exceeds its .stack_sizes {}",
+                    function.label(),
+                    depth.get(),
+                    recorded.get()
                 ),
             ));
         }
@@ -1069,8 +1071,9 @@ fn function_facts(
                 Error::new(
                     ErrorCode::Integrity,
                     format!(
-                        "{}: .stack_sizes {recorded} and its realignment overflow",
-                        function.label()
+                        "{}: .stack_sizes {} and its realignment overflow",
+                        function.label(),
+                        recorded.get()
                     ),
                 )
             })?),
@@ -1381,7 +1384,7 @@ impl Analysis {
             .is_some_and(|(&start, facts)| {
                 address
                     .checked_sub(start)
-                    .is_some_and(|offset| offset.get() < facts.function.size)
+                    .is_some_and(|offset| offset < facts.function.size)
             })
     }
 
@@ -1392,7 +1395,7 @@ impl Analysis {
     }
 }
 
-type DepthPath = (u64, Vec<(Address<Image>, u64)>);
+type DepthPath = (Offset, Vec<(Address<Image>, Offset)>);
 
 struct Walk<'a> {
     analysis: &'a Analysis,
@@ -1425,7 +1428,7 @@ impl Walk<'_> {
             && !(terminal && self.stack.last() == Some(&(address, false)))
         {
             self.unresolved.insert((address, Reason::Recursion));
-            return Ok((0, Vec::new()));
+            return Ok((Offset::new(0), Vec::new()));
         }
         if let Some(known) = self.memo.get(&key) {
             return Ok(known.clone());
@@ -1439,7 +1442,7 @@ impl Walk<'_> {
         );
         let frame = facts.frame.unwrap_or_else(|| {
             self.unresolved.insert((address, Reason::Unframed));
-            0
+            Offset::new(0)
         });
         self.unresolved.extend(facts.holes.iter().copied());
         self.stack.push(key);
@@ -1561,8 +1564,18 @@ impl Walk<'_> {
                 } else {
                     self.visit(target)
                 }?;
-                if at + below.0 > deepest.0 {
-                    deepest = (at + below.0, below.1);
+                let depth = at.checked_add(below.0).ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::Integrity,
+                        format!(
+                            "the depth below {} passes 32 bits at {:#010x}",
+                            facts.function.label(),
+                            transfer.site
+                        ),
+                    )
+                })?;
+                if depth > deepest.0 {
+                    deepest = (depth, below.1);
                 }
             }
         }

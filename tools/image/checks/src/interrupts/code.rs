@@ -2,7 +2,7 @@
 
 use super::Result;
 use oer_chips_family_facts::{Memory, RegionKind};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_image_stack::{
     Analysis, Class, Function, HartStack, Resolutions, Stacks, task_poll_sites,
 };
@@ -43,10 +43,10 @@ impl Location {
         memory: &Memory,
         own: &BTreeSet<Address<Space>>,
         address: Address<Space>,
-        size: u32,
+        size: Offset,
     ) -> Self {
         let start = u64::from(address.get());
-        let end = start + u64::from(size.max(1));
+        let end = start + u64::from(size.get().max(1));
         match memory.region_of(start, end).map(|at| at.attributes) {
             Some(at) if at.kind == RegionKind::Dma => Self::Sram,
             Some(at) if at.cached() && !at.writable() => Self::Flash,
@@ -88,7 +88,7 @@ impl fmt::Display for Location {
 
 #[derive(Debug)]
 pub(super) struct PlacedFunction {
-    pub size: u32,
+    pub size: Offset,
     pub role: Role,
     pub location: Location,
 }
@@ -163,7 +163,7 @@ impl CodePlacement {
 
     /// The resolved strict functions still in cached memory, by address and size.
     /// The image linker consumes this same partition as the final check.
-    pub fn strict_cached(&self) -> impl Iterator<Item = (Address<Space>, u32)> + '_ {
+    pub fn strict_cached(&self) -> impl Iterator<Item = (Address<Space>, Offset)> + '_ {
         self.functions.iter().filter_map(|(&address, function)| {
             (function.role == Role::Strict && function.location.cached())
                 .then_some((address, function.size))
@@ -307,7 +307,7 @@ impl CodePlacement {
                 .fold((0_usize, 0_u64), |(functions, bytes), function| {
                     (
                         functions.saturating_add(1),
-                        bytes.saturating_add(u64::from(function.size)),
+                        bytes.saturating_add(u64::from(function.size.get())),
                     )
                 })
         };
@@ -318,7 +318,7 @@ impl CodePlacement {
                 .fold((0_usize, 0_u64), |(functions, bytes), function| {
                     (
                         functions.saturating_add(1),
-                        bytes.saturating_add(u64::from(function.size)),
+                        bytes.saturating_add(u64::from(function.size.get())),
                     )
                 })
         };
@@ -379,7 +379,7 @@ impl CodePlacement {
                 .fold((0_usize, 0_u64), |(functions, bytes), function| {
                     (
                         functions.saturating_add(1),
-                        bytes.saturating_add(u64::from(function.size)),
+                        bytes.saturating_add(u64::from(function.size.get())),
                     )
                 });
             (location.place(), functions, bytes)
@@ -408,7 +408,7 @@ impl CodePlacement {
                     size: self
                         .functions
                         .get(&address)
-                        .map_or(0, |function| function.size),
+                        .map_or(0, |function| function.size.get()),
                     context: context.to_string(),
                     path: path.iter().map(|&step| (name(step), step.get())).collect(),
                     function: label,

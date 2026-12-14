@@ -5,7 +5,7 @@ use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
 use oer_chips_family_facts::Region;
 use oer_tools_analysis_elf::{Executable, SymbolKind};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,7 +39,7 @@ struct Total {
 #[derive(Debug)]
 struct CachedFunction {
     address: Address<Space>,
-    size: u32,
+    size: Offset,
     name: String,
     krate: String,
     levels: Vec<Level>,
@@ -252,7 +252,7 @@ impl InterruptPlacement {
                 .map(|function| recorded::CachedFunction {
                     name: function.name.clone(),
                     address: function.address.get(),
-                    size: function.size,
+                    size: function.size.get(),
                     levels: function.levels.iter().map(ToString::to_string).collect(),
                     krate: function.krate.clone(),
                     role: match function.role {
@@ -368,7 +368,7 @@ fn cached_functions(
         for level in &membership {
             let total = levels.entry(*level).or_default();
             total.functions += 1;
-            total.bytes += u64::from(size);
+            total.bytes += u64::from(size.get());
         }
         functions.push(CachedFunction {
             address,

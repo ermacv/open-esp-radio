@@ -47,7 +47,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_riscv_decode::{Address, Image, Reg};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset, Reg};
 
 use crate::Reason;
 use crate::archive::{self, Exit};
@@ -79,13 +79,13 @@ impl View {
     fn holder(
         &self,
         address: Address<Image>,
-        sizes: &BTreeMap<Address<Image>, u32>,
+        sizes: &BTreeMap<Address<Image>, Offset>,
     ) -> Option<Address<Image>> {
         let (&entry, _) = self.functions.range(..=address).next_back()?;
-        let size = sizes.get(&entry).copied().unwrap_or(0);
+        let size = sizes.get(&entry).copied().unwrap_or(Offset::new(0));
         address
             .checked_sub(entry)
-            .is_some_and(|offset| offset.get() < size)
+            .is_some_and(|offset| offset < size)
             .then_some(entry)
     }
 }
@@ -96,7 +96,7 @@ pub fn view(
     analysis: &crate::Analysis,
     declared: BTreeSet<Address<Image>>,
     declared_holders: Vec<(Address<Image>, Address<Image>)>,
-) -> (View, BTreeMap<Address<Image>, u32>) {
+) -> (View, BTreeMap<Address<Image>, Offset>) {
     let mut view = View {
         declared,
         declared_holders,
@@ -325,7 +325,7 @@ fn describe(classes: &BTreeSet<&Class>) -> String {
 /// function's size by entry).
 pub fn resolutions(
     view: &View,
-    sizes: &BTreeMap<Address<Image>, u32>,
+    sizes: &BTreeMap<Address<Image>, Offset>,
     fact: &taken::Fact,
 ) -> Resolutions {
     let mut resolutions = Resolutions::new();

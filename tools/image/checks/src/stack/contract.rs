@@ -2,6 +2,7 @@
 //! `[memory]` map, the `[interrupts]` contract and the interrupt stacks'
 //! margin.
 
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_chip_profile::Profile;
 
 use oer_chips_family_facts::generate::{Root, Stage};
@@ -57,8 +58,13 @@ impl Contract {
 
     /// What an interrupt stack whose bound is `bound` must hold above its
     /// guard: the bound plus the policy's margin.
-    pub fn irq_stack_with_margin(&self, bound: u64) -> oer_chips_family_facts::Result<u64> {
-        oer_chips_family_facts::irq_stack_with_margin(bound, self.irq_margin_percent)
+    pub fn irq_stack_with_margin(&self, bound: Offset) -> oer_chips_family_facts::Result<u64> {
+        // The reported bound leaves the analysis here: the chip's sizing
+        // counts the margin in its own width.
+        oer_chips_family_facts::irq_stack_with_margin(
+            u64::from(bound.get()),
+            self.irq_margin_percent,
+        )
     }
 }
 

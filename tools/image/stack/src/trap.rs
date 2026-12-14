@@ -68,7 +68,7 @@ pub struct TrapEntry {
     /// Bytes the entry and exit keep below the interrupt stack's position:
     /// the deepest `sp` of every path, which the handler's frames start
     /// from.
-    pub frame: u64,
+    pub frame: Offset,
     /// The function the entry calls.
     pub handler: Address<Image>,
 }
@@ -234,7 +234,8 @@ fn check(
                             "calls its handler before it moves sp to the interrupt stack",
                         )
                     })?;
-                    let frame = state.deepest;
+                    let frame = Offset::of_field("trap entry's frame", state.deepest)
+                        .map_err(|wider| fail(pc, &wider.to_string()))?;
                     if !state.mstatus.fpu_off {
                         return Err(fail(pc, "calls its handler with the FPU on"));
                     }

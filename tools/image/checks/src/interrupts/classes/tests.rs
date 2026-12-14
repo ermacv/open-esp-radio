@@ -147,7 +147,10 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         code: Vec::new(),
         summaries: BTreeSet::new(),
     };
-    let mut dequeue_facts = crate::interrupts::placement::tests::facts(Address::new(dequeue), 32);
+    let mut dequeue_facts = crate::interrupts::placement::tests::facts(
+        Address::new(dequeue),
+        oer_tools_analysis_riscv_decode::Offset::new(32),
+    );
     dequeue_facts.transfers = vec![oer_tools_image_stack::Transfer {
         site: Address::new(dequeue),
         target: Some(Address::new(shared)),

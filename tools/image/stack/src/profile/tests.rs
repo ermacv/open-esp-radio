@@ -5,6 +5,7 @@ use crate::tests::{
     LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_DOWN_32, SP_UP_16, SP_UP_32, Symbol, TEXT, analyze, call,
     executable,
 };
+use oer_tools_analysis_riscv_decode::Offset;
 
 const ROOT: u32 = TEXT;
 const BIG: u32 = ROOT + 28;
@@ -62,7 +63,7 @@ fn a_bound_s_profile_names_its_chain_costs_next_chains_and_shares() {
     let analysis = fixture();
     let resolutions = Resolutions::new();
     let bound = analysis.bound_with(at(ROOT), &resolutions).unwrap();
-    assert_eq!(bound.bytes, Some(80));
+    assert_eq!(bound.bytes, Some(Offset::new(80)));
     let Profile::Read {
         bound,
         worst,
@@ -119,7 +120,7 @@ fn a_walk_that_does_not_find_the_bound_again_gives_nothing_more() {
     let analysis = fixture();
     let resolutions = Resolutions::new();
     let mut bound = analysis.bound_with(at(ROOT), &resolutions).unwrap();
-    bound.partial = 96;
+    bound.partial = Offset::new(96);
     assert_eq!(
         analysis.profile(&bound, &resolutions).unwrap(),
         Profile::Differs {

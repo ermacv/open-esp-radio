@@ -24,7 +24,7 @@ fn inventory() -> (InterruptStacks, Analysis) {
     stacks.harts.push(other);
     stacks.contract.interrupts.harts.push(1);
     let mut linked = stacks.allocations[&0].clone();
-    linked.guard_bytes = 1024;
+    linked.guard_bytes = Offset::new(1024);
     stacks.allocations.insert(1, linked);
     stacks
         .contract
@@ -41,11 +41,11 @@ fn inventory() -> (InterruptStacks, Analysis) {
         functions: BTreeMap::from([
             (
                 Address::new(0x5000_1000),
-                facts(Address::new(0x5000_1000), 12),
+                facts(Address::new(0x5000_1000), Offset::new(12)),
             ),
             (
                 Address::new(0x5000_2000),
-                facts(Address::new(0x5000_2000), 28),
+                facts(Address::new(0x5000_2000), Offset::new(28)),
             ),
         ]),
         code: Vec::new(),
@@ -65,7 +65,10 @@ fn shared_cached_functions_count_once_in_the_image_and_once_at_each_level() {
     let (functions, levels) = cached_functions(&analysis, &stacks);
     assert_eq!(functions.len(), 2);
     assert_eq!(
-        functions.iter().map(|function| function.size).sum::<u32>(),
+        functions
+            .iter()
+            .map(|function| function.size.get())
+            .sum::<u32>(),
         40
     );
     assert_eq!(
@@ -201,7 +204,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
         &elf,
         &[Function {
             address: oer_tools_analysis_riscv_decode::Address::new(0),
-            size: 32,
+            size: Offset::new(32),
             names: vec!["handler".into()],
             section: oer_tools_analysis_elf::SectionIndex::new(1),
         }],
@@ -539,7 +542,7 @@ mod terminal {
         .into_iter()
         .map(|(offset, name)| Function {
             address: oer_tools_analysis_riscv_decode::Address::new(address(offset)),
-            size: 8,
+            size: Offset::new(8),
             names: vec![name.to_owned()],
             section: oer_tools_analysis_elf::SectionIndex::new(1),
         })
@@ -549,7 +552,8 @@ mod terminal {
             functions: functions
                 .iter()
                 .map(|function| {
-                    let mut facts = crate::interrupts::fixture::facts(function.address, 8);
+                    let mut facts =
+                        crate::interrupts::fixture::facts(function.address, Offset::new(8));
                     facts.function = function.clone();
                     (function.address, facts)
                 })

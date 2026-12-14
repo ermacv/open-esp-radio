@@ -257,7 +257,10 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
         (Address::new(0x5000), 1)
     );
     let bound = boot_bound(&image);
-    assert_eq!((bound.bytes, bound.unresolved.len()), (Some(0), 0));
+    assert_eq!(
+        (bound.bytes, bound.unresolved.len()),
+        (Some(Offset::new(0)), 0)
+    );
     assert!(handoff.render().contains("`entry`"));
 }
 

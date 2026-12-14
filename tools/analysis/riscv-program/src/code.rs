@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Function {
     pub address: Address<Image>,
-    pub size: u32,
+    pub size: Offset,
     /// Every symbol name at `address`, raw and sorted.
     pub names: Vec<String>,
     /// Index of the section that holds it.
@@ -103,7 +103,7 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
         .collect::<Result<Vec<(u64, u64)>>>()?;
     let mut by_address: BTreeMap<
         Address<Image>,
-        (u32, Vec<String>, oer_tools_analysis_elf::SectionIndex),
+        (Offset, Vec<String>, oer_tools_analysis_elf::SectionIndex),
     > = BTreeMap::new();
     for s in file.symbols() {
         let untyped_entry = s.kind == SymbolKind::Unknown
@@ -124,10 +124,11 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
         let Some(section) = s.section else { continue };
         let address = Address::of_field("symbol value", s.address)
             .map_err(|wider| Error::new(wider.to_string()))?;
-        let size = u32::try_from(s.size).map_err(|_| Error::new("symbol size beyond RV32"))?;
+        let size = Offset::of_field("symbol size", s.size)
+            .map_err(|_| Error::new("symbol size beyond RV32"))?;
         let entry = by_address
             .entry(address)
-            .or_insert((0, Vec::new(), section));
+            .or_insert((Offset::new(0), Vec::new(), section));
         entry.0 = entry.0.max(size);
         entry.1.push(s.name.to_owned());
     }
@@ -136,7 +137,7 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
     while let Some((address, (size, mut names, section))) = by_address.next() {
         names.sort();
         names.dedup();
-        let size = if size != 0 {
+        let size = if size != Offset::new(0) {
             size
         } else {
             let header = sections
@@ -151,10 +152,13 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
             let next = by_address
                 .peek()
                 .map_or(end, |&(next, _)| u64::from(next.get()).min(end));
-            u32::try_from(next.saturating_sub(u64::from(address.get())))
-                .map_err(|_| Error::new("function extent beyond RV32"))?
+            Offset::of_field(
+                "function extent",
+                next.saturating_sub(u64::from(address.get())),
+            )
+            .map_err(|_| Error::new("function extent beyond RV32"))?
         };
-        if size == 0 {
+        if size == Offset::new(0) {
             continue;
         }
         functions.push(Function {

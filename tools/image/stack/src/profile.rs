@@ -21,7 +21,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 
 use crate::{Analysis, Bound, Resolutions, TransferKind};
@@ -160,9 +160,12 @@ impl Analysis {
         let total =
             |graph: &Graph<'_>, scenario| graph.deepest(root, scenario).0.saturating_add(installed);
         let found = total(&graph, plain);
-        if found != bound.partial {
+        // The profile's own walk counts in a host's width; the bound it
+        // finds again is the analysis's extent.
+        let partial = u64::from(bound.partial.get());
+        if found != partial {
             return Ok(Profile::Differs {
-                bound: bound.partial,
+                bound: partial,
                 found,
             });
         }
@@ -285,7 +288,7 @@ impl Graph<'_> {
         let Some(facts) = self.analysis.functions.get(&address) else {
             return Vec::new();
         };
-        let frame = facts.frame.unwrap_or(0);
+        let frame = facts.frame.unwrap_or(Offset::new(0));
         let mut calls = Vec::new();
         for transfer in &facts.transfers {
             let direct_self = transfer.kind == TransferKind::Call
@@ -318,6 +321,7 @@ impl Graph<'_> {
                 .get(&transfer.site)
                 .copied()
                 .unwrap_or(frame);
+            let at = u64::from(at.get());
             for target in targets {
                 if self.resolutions.is_exit(target) {
                     calls.push((at, Call::Exit));
@@ -338,7 +342,7 @@ impl Graph<'_> {
             .functions
             .get(&address)
             .and_then(|facts| facts.frame)
-            .unwrap_or(0)
+            .map_or(0, |frame| u64::from(frame.get()))
     }
 
     /// The depth in `node` at a call `at` bytes below its entry.

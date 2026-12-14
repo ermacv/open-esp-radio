@@ -11,6 +11,7 @@
 //! limits the allocation is the SRAM it is placed in.
 
 use crate::{Result, interrupts::InterruptStacks};
+use oer_tools_analysis_riscv_decode::Offset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -129,9 +130,10 @@ pub(crate) fn select(
             let usable = match (proven, declaration) {
                 (Some(bound), Some(declaration)) => {
                     return Err(format!(
-                        "hart {name}'s interrupt stack has a proven bound of {bound} bytes, which \
+                        "hart {name}'s interrupt stack has a proven bound of {} bytes, which \
                          sizes it; its declared size {} in `[package.metadata.open-radio] \
                          {DECLARATION}` is a second source: remove `{name}` from it",
+                        bound.get(),
                         declaration.bytes
                     )
                     .into());
@@ -147,7 +149,7 @@ pub(crate) fn select(
                          `{DECLARATION} = {{ {name} = <bytes> }}` under \
                          `[package.metadata.open-radio]`, or close the sites and review the \
                          functions",
-                        hart.bytes.unwrap_or(hart.partial),
+                        hart.bytes.unwrap_or(hart.partial).get(),
                         if hart.bytes.is_some() { "" } else { " + ?" },
                         sites.len(),
                         frames.len(),
@@ -165,7 +167,7 @@ pub(crate) fn select(
                 hart: hart.core,
                 bytes: physical.bytes,
                 guard_bytes: physical.guard_bytes,
-                first_bound: hart.bytes,
+                first_bound: hart.bytes.map(|bytes| u64::from(bytes.get())),
                 from_bound: proven.is_some(),
             })
         })
@@ -186,15 +188,19 @@ pub(super) fn verify(stacks: &InterruptStacks, planned: &[Allocation]) -> Result
             .allocations
             .get(&hart.core)
             .ok_or("the final ELF lacks an IRQ stack allocation")?;
-        if linked.guard_bytes != allocation.guard_bytes {
+        if linked.guard_bytes != Offset::new(allocation.guard_bytes) {
             return Err(format!(
                 "hart {}'s final IRQ guard is {} bytes, expected {}",
-                hart.core, linked.guard_bytes, allocation.guard_bytes
+                hart.core,
+                linked.guard_bytes.get(),
+                allocation.guard_bytes
             )
             .into());
         }
-        if linked.bytes != allocation.bytes || linked.from_bound != allocation.from_bound {
-            return Err(format!("hart {}'s final IRQ stack is {} bytes (from_bound={}), expected {} (from_bound={})", hart.core, linked.bytes, linked.from_bound, allocation.bytes, allocation.from_bound).into());
+        if linked.bytes != Offset::new(allocation.bytes)
+            || linked.from_bound != allocation.from_bound
+        {
+            return Err(format!("hart {}'s final IRQ stack is {} bytes (from_bound={}), expected {} (from_bound={})", hart.core, linked.bytes.get(), linked.from_bound, allocation.bytes, allocation.from_bound).into());
         }
         verify_bound(allocation, hart.bytes, &stacks.contract).map_err(|error| {
             // A refusal names its sites: what the final link leaves
@@ -223,18 +229,20 @@ pub(super) fn verify(stacks: &InterruptStacks, planned: &[Allocation]) -> Result
 /// and a stack sized from its bound holds it with the margin.
 fn verify_bound(
     allocation: &Allocation,
-    bound: Option<u64>,
+    bound: Option<Offset>,
     contract: &crate::stack::contract::Contract,
 ) -> Result<()> {
     let hart = allocation.hart;
+    // The record's number against the final link's bound.
     let figure = |bound: Option<u64>| bound.map_or("no proven".to_owned(), |b| b.to_string());
-    if allocation.first_bound != bound {
+    let final_bound = bound.map(|bound| u64::from(bound.get()));
+    if allocation.first_bound != final_bound {
         return Err(format!(
             "hart {hart}'s IRQ stack bound changed after relinking: first link {} bytes, final \
              link {} bytes; the two links' bounds must be equal; allocated {} bytes; no further \
              link attempted",
             figure(allocation.first_bound),
-            figure(bound),
+            figure(final_bound),
             allocation.bytes
         )
         .into());
@@ -244,9 +252,17 @@ fn verify_bound(
     };
     let needed = contract.irq_stack_with_margin(bound)?;
     let guard = allocation.guard_bytes;
-    let usable = allocation.bytes - guard;
-    if needed > u64::from(usable) {
-        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {bound} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {usable} usable bytes; no further link attempted", contract.irq_margin_percent, allocation.bytes).into());
+    // A guard larger than its stack leaves none: a refusal, not zero.
+    let usable = Offset::new(allocation.bytes)
+        .checked_sub(Offset::new(guard))
+        .ok_or_else(|| {
+            format!(
+                "hart {hart}'s IRQ guard of {guard} bytes exceeds its {}-byte allocation",
+                allocation.bytes
+            )
+        })?;
+    if needed > u64::from(usable.get()) {
+        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {} usable bytes; no further link attempted", bound.get(), contract.irq_margin_percent, allocation.bytes, usable.get()).into());
     }
     Ok(())
 }
@@ -264,8 +280,8 @@ mod tests {
                 allocation.hart,
                 LinkedStack {
                     bottom,
-                    bytes: allocation.bytes,
-                    guard_bytes: allocation.guard_bytes,
+                    bytes: Offset::new(allocation.bytes),
+                    guard_bytes: Offset::new(allocation.guard_bytes),
                     from_bound: allocation.from_bound,
                 },
             );
@@ -277,12 +293,12 @@ mod tests {
     fn a_proven_bound_sizes_the_stack_with_its_guard_and_no_maximum() -> Result<()> {
         for bound in [1000, 29000, 29789, 40000] {
             let mut stacks = partial(bound);
-            stacks.harts[0].bytes = Some(bound);
+            stacks.harts[0].bytes = Some(Offset::new(bound));
             let planned = select(&stacks, &[], &BTreeMap::new())?;
             let allocation = &planned[0];
             assert!(allocation.from_bound);
             assert_eq!(allocation.guard_bytes, 4096);
-            let usable = stacks.contract.irq_stack_with_margin(bound)?;
+            let usable = stacks.contract.irq_stack_with_margin(Offset::new(bound))?;
             assert_eq!(
                 allocation.bytes,
                 stacks
@@ -300,7 +316,7 @@ mod tests {
     #[test]
     fn a_bound_that_reaches_a_function_of_unknown_frame_is_not_proven() -> Result<()> {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         // A function the exception's bound reaches, of unknown frame.
         stacks.harts[0]
             .exception
@@ -335,7 +351,7 @@ mod tests {
     #[test]
     fn a_bound_whose_handler_may_lower_the_level_is_not_proven() -> Result<()> {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         assert!(select(&stacks, &[], &BTreeMap::new())?[0].from_bound);
         // A trap return in the exception's code: the sum over levels the
         // bound is breaks, and the bound sizes nothing.
@@ -410,7 +426,7 @@ mod tests {
     #[test]
     fn a_declared_size_where_the_bound_is_proven_fails_naming_the_proof() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let error = select(
             &stacks,
             &[DeclaredIrqStack {
@@ -443,14 +459,33 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_larger_than_its_allocation_is_refused_not_taken_as_no_stack() {
+        let stacks = partial(100);
+        let allocation = Allocation {
+            hart: 0,
+            bytes: 1024,
+            guard_bytes: 4096,
+            first_bound: Some(100),
+            from_bound: true,
+        };
+        let error = verify_bound(&allocation, Some(Offset::new(100)), &stacks.contract)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("IRQ guard of 4096 bytes exceeds its 1024-byte allocation"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_final_bound_one_byte_apart_fails_with_both_bounds() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let planned = select(&stacks, &[], &BTreeMap::new()).unwrap();
         link(&mut stacks, &planned);
         verify(&stacks, &planned).unwrap();
         for changed in [999, 1001] {
-            stacks.harts[0].bytes = Some(changed);
+            stacks.harts[0].bytes = Some(Offset::new(changed));
             let error = verify(&stacks, &planned).unwrap_err().to_string();
             for figure in [
                 "first link 1000 bytes",
@@ -468,7 +503,7 @@ mod tests {
     #[test]
     fn hart_zero_is_rounded_to_hart_one_s_guard_and_both_guards_are_placed() -> Result<()> {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let mut second = stacks.harts[0].clone();
         second.core = 1;
         stacks.harts.push(second);
@@ -483,7 +518,7 @@ mod tests {
     #[test]
     fn declined_guards_place_no_bytes_and_hart_zero_is_not_rounded() -> Result<()> {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let mut second = stacks.harts[0].clone();
         second.core = 1;
         stacks.harts.push(second);
@@ -508,10 +543,10 @@ mod tests {
         let mut outcomes = Vec::new();
         for placeholder in [0x8000_u32, 0x2000] {
             let mut stacks = partial(1000);
-            stacks.harts[0].bytes = Some(1000);
+            stacks.harts[0].bytes = Some(Offset::new(1000));
             let mut second = stacks.harts[0].clone();
             second.core = 1;
-            second.bytes = Some(700);
+            second.bytes = Some(Offset::new(700));
             stacks.harts.push(second);
             // The first link: every used stack at the placeholder.
             let first: Vec<Allocation> = [0, 1]
@@ -542,7 +577,7 @@ mod tests {
     #[test]
     fn stacks_beyond_the_sram_fail_with_their_figures() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let first = [Allocation {
             hart: 0,
             bytes: 0x100,
@@ -566,7 +601,7 @@ mod tests {
     #[test]
     fn the_image_s_margin_sizes_the_stack_and_a_declared_size_takes_none() -> Result<()> {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         stacks.contract.irq_margin_percent = 0;
         let planned = select(&stacks, &[], &BTreeMap::new())?;
         assert_eq!(
@@ -616,7 +651,7 @@ mod tests {
     #[test]
     fn a_plan_too_small_for_its_bound_fails_the_final_check_with_figures() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let small = [Allocation {
             hart: 0,
             bytes: 4096 + 512,

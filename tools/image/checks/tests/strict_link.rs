@@ -198,7 +198,8 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 address: oer_tools_analysis_riscv_decode::Address::new(
                     u32::try_from(function.address).unwrap(),
                 ),
-                size: u32::try_from(function.size).unwrap(),
+                size: oer_tools_analysis_riscv_decode::Offset::of_field("size", function.size)
+                    .unwrap(),
                 names: vec![name.into()],
                 section: oer_tools_analysis_elf::SectionIndex::new(0),
             }
@@ -223,7 +224,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 Requested {
                     name: function.names[0].clone(),
                     symbols: function.names.clone(),
-                    size: u64::from(size),
+                    size,
                 }
             })
             .collect();

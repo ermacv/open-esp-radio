@@ -41,11 +41,11 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
     FunctionFacts {
         function: Function {
             address: oer_tools_analysis_riscv_decode::Address::new(entry),
-            size: 0x40,
+            size: oer_tools_analysis_riscv_decode::Offset::new(0x40),
             names: vec![name.to_owned()],
             section: oer_tools_analysis_elf::SectionIndex::new(1),
         },
-        frame: Some(0),
+        frame: Some(oer_tools_analysis_riscv_decode::Offset::new(0)),
         source: None,
         observed: None,
         complete: dispatcher.complete,

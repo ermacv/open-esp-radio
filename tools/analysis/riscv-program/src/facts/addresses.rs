@@ -127,7 +127,7 @@ impl<'f> FunctionLookup<'f> {
         let mut end = 0;
         for function in functions {
             control.checkpoint(1)?;
-            end = end.max(u64::from(function.address.get()) + u64::from(function.size));
+            end = end.max(u64::from(function.address.get()) + u64::from(function.size.get()));
             ends.push(end);
         }
         Ok(Self { functions, ends })
@@ -148,7 +148,9 @@ impl<'f> FunctionLookup<'f> {
             if end <= u64::from(canonical) {
                 break;
             }
-            if u64::from(canonical) < u64::from(function.address.get()) + u64::from(function.size) {
+            if u64::from(canonical)
+                < u64::from(function.address.get()) + u64::from(function.size.get())
+            {
                 relation.matches += 1;
                 // The function starts at or below `canonical`, so at or
                 // below `raw`.

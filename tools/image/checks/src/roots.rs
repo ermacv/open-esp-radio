@@ -81,9 +81,9 @@ impl View {
         for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
             // Its end, the address past its last byte; the top of the
             // space where its size would pass it.
-            let end = Offset::of_field("symbol size", u64::from(function.size))
-                .ok()
-                .and_then(|size| function.address.checked_add(size))
+            let end = function
+                .address
+                .checked_add(function.size)
                 .unwrap_or(Address::new(u32::MAX));
             for name in function.names {
                 functions.insert(name, (function.address, end));

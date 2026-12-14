@@ -102,3 +102,18 @@ fn an_address_less_an_offset_is_an_earlier_address_within_the_space() {
     // Before 0 there is no address.
     assert_eq!(At::new(5).checked_sub_offset(six), None);
 }
+
+#[test]
+fn extents_add_subtract_and_multiply_within_32_bits() {
+    let at = Offset::new;
+    assert_eq!(at(16).checked_add(at(32)), Some(at(48)));
+    assert_eq!(at(u32::MAX).checked_add(at(0)), Some(at(u32::MAX)));
+    assert_eq!(at(u32::MAX).checked_add(at(1)), None);
+    assert_eq!(at(48).checked_sub(at(16)), Some(at(32)));
+    assert_eq!(at(16).checked_sub(at(16)), Some(at(0)));
+    // A guard larger than its stack leaves no stack, not an empty one.
+    assert_eq!(at(16).checked_sub(at(17)), None);
+    assert_eq!(at(48).checked_mul(3), Some(at(144)));
+    assert_eq!(at(48).checked_mul(0), Some(at(0)));
+    assert_eq!(at(0x8000_0000).checked_mul(2), None);
+}

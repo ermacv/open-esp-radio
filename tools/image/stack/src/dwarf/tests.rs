@@ -3,6 +3,7 @@ use super::*;
 use crate::tests::at;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_model::Callee;
 
 /// Tiny DWARF4 fixtures. Attribute values are already encoded in their
@@ -238,14 +239,14 @@ fn independent_missing_and_unsupported_pieces_keep_object_byte_offsets() {
             locals.registers[&10][0].offset,
             locals.registers[&10][0].bytes
         ),
-        (0, Some(4))
+        (0, Some(Offset::WORD))
     );
     assert_eq!(
         (
             locals.registers[&2][0].offset,
             locals.registers[&2][0].bytes
         ),
-        (12, Some(4))
+        (12, Some(Offset::WORD))
     );
     assert_eq!(locals.registers[&12][0].offset, 0);
     assert!(!locals.registers.contains_key(&11));
@@ -713,13 +714,13 @@ fn a_second_location_read_is_refused() {
     assert_eq!(types.locations.unwrap().registers[&10].len(), 1);
 }
 
-fn located(start: u32, end: u32, bytes: Option<u64>, place: Place) -> Location {
+fn located(start: u32, end: u32, bytes: Option<u32>, place: Place) -> Location {
     Location {
         start: at(start),
         end: at(end),
         owner: 0,
         offset: 0,
-        bytes,
+        bytes: bytes.map(Offset::new),
         place,
     }
 }

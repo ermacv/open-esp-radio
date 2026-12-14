@@ -23,7 +23,7 @@ use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 
 /// The tool's stack: 64 KiB, eight times a stack of 8 KiB that a base
 /// image's own code may assume.
-pub const STACK_BYTES: u32 = 0x1_0000;
+pub const STACK_BYTES: Offset = Offset::new(0x1_0000);
 
 /// One function of a symbol table.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -311,9 +311,7 @@ impl Image {
         // The stack's base: the base image's RAM less the stack's bytes,
         // the tool's own placement, refused below the RAM given.
         let stack_base = ram_base
-            .get()
-            .checked_sub(STACK_BYTES)
-            .map(Address::new)
+            .checked_sub_offset(STACK_BYTES)
             .filter(|&base| base >= ram.0)
             .ok_or(LoadError::NoRoomForStack)?;
         segments.push(Segment::stack(stack_base, STACK_BYTES));
@@ -593,8 +591,14 @@ mod tests {
                 Contents::ReadOnly(vec![7, 8]),
             ))
             .unwrap();
-        assert_eq!(image.memory.read(Address::new(0x200), 2), Some(vec![7, 8]));
-        assert_eq!(image.memory.read(Address::new(0x100), 1), Some(vec![0]));
+        assert_eq!(
+            image.memory.read(Address::new(0x200), Offset::new(2)),
+            Some(vec![7, 8])
+        );
+        assert_eq!(
+            image.memory.read(Address::new(0x100), Offset::new(1)),
+            Some(vec![0])
+        );
         assert_eq!(
             image.give(Segment::new(
                 Address::new(0x102),

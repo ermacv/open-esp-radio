@@ -62,7 +62,7 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
     let complete = analysis.bound_with(at(TEXT), &resolutions).unwrap();
     assert_eq!(complete.witness(at(TEXT + 36)).unwrap().len(), 3);
     assert_eq!(complete.witness(at(TEXT + 32)).unwrap().len(), 3); // first discovery through task
-    assert_eq!(complete.path, vec![(at(TEXT), 0)]); // equal-depth branches do not replace the critical path
+    assert_eq!(complete.path, vec![(at(TEXT), Offset::new(0))]); // equal-depth branches do not replace the critical path
     for &target in &complete.reached {
         let mut caller = TEXT;
         for (callee, parent) in complete.witness(target).unwrap() {

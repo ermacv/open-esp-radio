@@ -3,7 +3,7 @@
 
 use crate::Width;
 use oer_portable_bounded::bits::{U8, U16};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 
 /// What a segment holds and what may be done with it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,8 +42,8 @@ impl Segment {
     }
 
     /// A stack of `bytes` bytes at `base`, none written yet.
-    pub fn stack(base: Address<Image>, bytes: u32) -> Self {
-        let length = usize::try_from(bytes).unwrap_or(usize::MAX);
+    pub fn stack(base: Address<Image>, bytes: Offset) -> Self {
+        let length = usize::try_from(bytes.get()).unwrap_or(usize::MAX);
         Self::new(base, Contents::Stack(vec![None; length]))
     }
 
@@ -141,12 +141,12 @@ impl Memory {
 
     /// The `length` bytes from `address` as they stand: none where a byte
     /// is not held or is a stack byte never written.
-    pub fn read(&self, address: Address<Image>, length: u32) -> Option<Vec<u8>> {
-        (0..length)
+    pub fn read(&self, address: Address<Image>, length: Offset) -> Option<Vec<u8>> {
+        (0..length.get())
             .map(|index| {
                 // The byte's address: the machine's word, refused past the
                 // 32-bit space.
-                let address = Address::new(address.get().checked_add(index)?);
+                let address = address.checked_add(Offset::new(index))?;
                 let (segment, offset) = self.segment(address)?;
                 match &segment.contents {
                     Contents::Code(bytes) | Contents::ReadOnly(bytes) | Contents::Data(bytes) => {

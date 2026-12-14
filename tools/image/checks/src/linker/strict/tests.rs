@@ -4,7 +4,7 @@ fn requested(name: &str) -> Requested {
     Requested {
         name: name.into(),
         symbols: vec![name.into()],
-        size: 4,
+        size: Offset::new(4),
     }
 }
 
@@ -13,7 +13,7 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
         file: "actual.o".into(),
         index: oer_tools_analysis_elf::SectionIndex::new(1),
         name: name.into(),
-        size: bytes,
+        size: Offset::of_field("fixture size", bytes).unwrap(),
         fill: Fill::ReadOnly,
         pieces: Pieces::Whole,
         symbols: symbols
@@ -21,7 +21,7 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
             .map(|name| InputSymbol {
                 name: (*name).into(),
                 offset: 0,
-                size: 0,
+                size: Offset::new(0),
             })
             .collect(),
     }

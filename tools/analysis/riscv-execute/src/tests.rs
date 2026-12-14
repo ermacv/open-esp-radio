@@ -6,7 +6,7 @@ use super::{
     Attempt, Bus, C as Compressed, Called, Contents, End, Layout, Loaded, M, Machine, Memory, Reg,
     Registers, Repeat, Runs, Segment, SentinelHeld, Stop, Stored, Trap, Width,
 };
-use oer_tools_analysis_riscv_decode::{Address, Extension, Image};
+use oer_tools_analysis_riscv_decode::{Address, Extension, Image, Offset};
 use oer_tools_analysis_riscv_decode::{
     AmoOp, AmoOrdering, Atomic, Base, Fence, FenceSet, Imm, Instruction, Multiply, ShiftAmount,
 };
@@ -80,7 +80,7 @@ fn memory(code: Vec<u8>, data: Vec<u8>) -> Memory {
         Segment::new(at(CODE), Contents::Code(code)),
         Segment::new(at(DATA), Contents::Data(data)),
         Segment::new(at(READ_ONLY), Contents::ReadOnly(vec![0x11; 16])),
-        Segment::stack(at(STACK), STACK_BYTES),
+        Segment::stack(at(STACK), Offset::new(STACK_BYTES)),
     ])
     .expect("the test's segments are apart")
 }
@@ -1216,7 +1216,7 @@ fn each_store_writes_its_width_s_low_bytes() {
         End::Returned { steps: 4, .. }
     ));
     assert_eq!(
-        machine.memory().read(at(DATA), 8),
+        machine.memory().read(at(DATA), Offset::new(8)),
         Some(vec![0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0xee, 0x78])
     );
 }
@@ -2281,12 +2281,18 @@ fn segments_make_a_memory_only_apart_and_inside_the_address_space() {
 #[test]
 fn the_memory_reads_what_it_holds_and_nothing_else() {
     let memory = memory(vec![0x13, 0, 0, 0], vec![1, 2, 3, 4]);
-    assert_eq!(memory.read(at(DATA + 1), 3), Some(vec![2, 3, 4]));
-    assert_eq!(memory.read(at(DATA + 1), 4), None);
-    assert_eq!(memory.read(at(CODE), 1), Some(vec![0x13]));
-    assert_eq!(memory.read(at(READ_ONLY), 2), Some(vec![0x11, 0x11]));
-    assert_eq!(memory.read(at(STACK), 1), None);
-    assert_eq!(memory.read(at(u32::MAX), 2), None);
+    assert_eq!(
+        memory.read(at(DATA + 1), Offset::new(3)),
+        Some(vec![2, 3, 4])
+    );
+    assert_eq!(memory.read(at(DATA + 1), Offset::new(4)), None);
+    assert_eq!(memory.read(at(CODE), Offset::new(1)), Some(vec![0x13]));
+    assert_eq!(
+        memory.read(at(READ_ONLY), Offset::new(2)),
+        Some(vec![0x11, 0x11])
+    );
+    assert_eq!(memory.read(at(STACK), Offset::new(1)), None);
+    assert_eq!(memory.read(at(u32::MAX), Offset::new(2)), None);
     assert!(matches!(
         memory.segments().first().map(Segment::contents),
         Some(Contents::Code(_))

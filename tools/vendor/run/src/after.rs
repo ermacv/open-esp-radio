@@ -79,7 +79,7 @@ pub fn resolve(
                     offset,
                 } => object(name)
                     .and_then(|at| at.checked_add(offset))
-                    .and_then(|at| memory.read(at, 1))
+                    .and_then(|at| memory.read(at, Offset::new(1)))
                     .and_then(|bytes| bytes.first().copied())
                     .map(u32::from),
             };

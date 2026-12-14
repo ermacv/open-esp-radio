@@ -224,7 +224,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
         entry: TrapEntry {
             entry: Address::new(TEXT),
             handler,
-            frame: 0,
+            frame: Offset::new(0),
         },
     };
     let inputs = Stacks {

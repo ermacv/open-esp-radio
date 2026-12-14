@@ -47,7 +47,7 @@ pub mod mapping;
 pub mod rv32;
 pub mod tables;
 use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 /// `PF_X` of an [`ImageSegment`]'s raw ELF permissions.
@@ -106,11 +106,12 @@ impl<'a> ProgramView<'a> {
     pub fn executable_bytes(
         &self,
         address: Address<Image>,
-        length: u8,
+        length: oer_tools_analysis_riscv_decode::Length,
         c: &mut Work,
     ) -> Result<&'a [u8]> {
         let address = address.get();
-        if !matches!(length, 2 | 4) || address & 1 != 0 {
+        let length = Offset::from(length).get();
+        if address & 1 != 0 {
             return Err(invalid("invalid instruction prefix"));
         }
         let region = self
@@ -119,7 +120,7 @@ impl<'a> ProgramView<'a> {
             .ok_or_else(|| invalid("instruction outside executable captured mapping"))?;
         let start = (region.file_offset + u64::from(address) - region.address) as usize;
         self.bytes
-            .get(start..start + usize::from(length))
+            .get(start..start + length as usize)
             .ok_or_else(|| invalid("instruction outside captured image"))
     }
 
@@ -204,7 +205,11 @@ impl<'a> ProgramView<'a> {
                 writable: section.writable,
                 constant: !section.executable
                     && (!section.writable
-                        || ReadOnlyWindow::cover(read_only, section.address, section.size)),
+                        || ReadOnlyWindow::cover(
+                            read_only,
+                            section.address,
+                            Offset::of_field("section size", section.size)?,
+                        )),
             });
         }
         if regions.is_empty() {
@@ -272,10 +277,10 @@ impl<'a> ProgramView<'a> {
                     }
                 }
             }
-            let (start, end) = declaration.declared.range();
+            let (start, _) = declaration.declared.range();
             for other in &self.declarations[..index] {
                 c.checkpoint(1)?;
-                if other.declared.touches(start, end - start) {
+                if other.declared.touches(start, declaration.declared.length()) {
                     return Err(refused(format!(
                         "declarations `{}` and `{}` overlap",
                         other.source, declaration.source
@@ -291,12 +296,12 @@ impl<'a> ProgramView<'a> {
         &self,
         address: Address<Image>,
         file_offset: u64,
-        length: u64,
+        length: Offset,
         c: &mut Work,
     ) -> Result<bool> {
         let address = u64::from(address.get());
         let region = self
-            .region(address, length.max(1), c)?
+            .region(address, u64::from(length.get()).max(1), c)?
             .ok_or_else(|| invalid("data range has no loaded section"))?;
         if region.file_offset.checked_add(address - region.address) != Some(file_offset) {
             return Err(invalid("section data differs from its loaded bytes"));
@@ -324,7 +329,7 @@ impl ImageMemory for ProgramView<'_> {
     fn declaration(
         &self,
         address: Address<Image>,
-        length: u64,
+        length: Offset,
     ) -> Option<oer_tools_analysis_riscv_model::DeclarationIndex> {
         self.declarations
             .iter()
@@ -341,16 +346,18 @@ impl ImageMemory for ProgramView<'_> {
         bytes: &mut [u8],
         c: &mut Work,
     ) -> Result<bool> {
-        let (address, length) = (u64::from(address.get()), bytes.len() as u64);
+        let address = u64::from(address.get());
+        let extent = Offset::of_field("read length", bytes.len() as u64)?;
+        let length = u64::from(extent.get());
         // A declaration is read before the file's bytes; a load that only
         // partly lies in one reads nothing constant.
         for declaration in self.declarations {
             c.checkpoint(1)?;
             let declared = declaration.declared;
-            if !declared.touches(address, length) {
+            if !declared.touches(address, extent) {
                 continue;
             }
-            if !declared.covers(address, length) {
+            if !declared.covers(address, extent) {
                 return Ok(false);
             }
             match declared {
@@ -560,7 +567,10 @@ pub(crate) mod tests {
                 view.read_constant(Address::new(address), &mut buffer, &mut Work::new(u64::MAX))?;
             Ok::<_, Error>((
                 known.then_some(buffer),
-                view.declaration(Address::new(address), length as u64),
+                view.declaration(
+                    Address::new(address),
+                    Offset::of_field("length", length as u64)?,
+                ),
             ))
         };
         let word = |address, value| Declaration {
@@ -591,6 +601,17 @@ pub(crate) mod tests {
         assert_eq!(read(&declared, 0x3002, 4).unwrap(), (None, None));
         // Outside it the section stays writable.
         assert_eq!(read(&declared, 0x3000, 4).unwrap(), (None, None));
+        // A word's extent is its four bytes: the next word is not it, and a
+        // word declared there beside it is no overlap.
+        assert_eq!(read(&declared, 0x3008, 4).unwrap(), (None, None));
+        let adjacent = [word(0x3004, 1), word(0x3008, 2)];
+        assert_eq!(
+            read(&adjacent, 0x3008, 4).unwrap(),
+            (
+                Some(vec![2, 0, 0, 0]),
+                Some(oer_tools_analysis_riscv_model::DeclarationIndex::new(1))
+            )
+        );
         // A declared range reads the file's bytes, as the second declaration.
         let both = [word(0x3004, 7), range(0x3000, 4)];
         assert_eq!(
@@ -658,8 +679,12 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         let fetch = |at| {
-            view.executable_bytes(Address::new(at), 4, &mut Work::new(u64::MAX))
-                .map(<[u8]>::to_vec)
+            view.executable_bytes(
+                Address::new(at),
+                oer_tools_analysis_riscv_decode::Length::Bits32,
+                &mut Work::new(u64::MAX),
+            )
+            .map(<[u8]>::to_vec)
         };
         assert_eq!(fetch(0x2000).unwrap(), [0x13, 0, 0, 0]);
         assert_eq!(fetch(0x4000).unwrap(), [0x13, 0, 0, 0]);

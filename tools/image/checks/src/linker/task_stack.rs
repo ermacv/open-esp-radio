@@ -13,6 +13,7 @@
 //! stacks lie in.
 
 use crate::{Result, stack::StackAudit};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_chip_profile::policy::StackPolicy;
 use serde::{Deserialize, Serialize};
 
@@ -94,9 +95,10 @@ pub(super) fn select(
             let bytes = match (proven, declaration) {
                 (Some(bound), Some(declaration)) => {
                     return Err(format!(
-                        "hart {name}'s task stack has a proven bound of {bound} bytes, which \
+                        "hart {name}'s task stack has a proven bound of {} bytes, which \
                          sizes it; its declared size {} in `[package.metadata.open-radio] \
                          {DECLARATION}` is a second source: remove `{name}` from it",
+                        bound.get(),
                         declaration.bytes
                     )
                     .into());
@@ -104,8 +106,10 @@ pub(super) fn select(
                 (Some(bound), None) => {
                     // A frameless root still takes the stack pointer's
                     // aligned word: a used stack is never empty.
+                    // The reported bound leaves the analysis here: the
+                    // policy counts the margin in its own width.
                     oer_tools_chip_profile::policy::with_margin(
-                        bound,
+                        u64::from(bound.get()),
                         policy.stack_margin_percent()?,
                     )?
                     .max(16)
@@ -127,7 +131,7 @@ pub(super) fn select(
                          {name} = <bytes> }}` under `[package.metadata.open-radio]`, or close \
                          the sites and review the functions; no further link attempted:\n{}",
                         stack.root,
-                        stack.linked.1.bytes.unwrap_or(stack.linked.1.partial),
+                        stack.linked.1.bytes.unwrap_or(stack.linked.1.partial).get(),
                         if stack.linked.1.bytes.is_some() {
                             ""
                         } else {
@@ -146,7 +150,7 @@ pub(super) fn select(
                 bytes: u32::try_from(bytes)
                     .map_err(|_| format!("hart {name}'s task stack of {bytes} bytes"))?,
                 guard_bytes: policy.task_stack_guard_bytes(hart)?,
-                first_bound: proven,
+                first_bound: proven.map(|bound| u64::from(bound.get())),
             })
         })
         .collect()
@@ -160,7 +164,7 @@ pub(super) fn select(
 /// when its walk left nothing unresolved (`oer_tools_image_stack`'s one
 /// constructor of `Bound`), and the stack's sites are that walk's. Every
 /// assumption is admitted (`crate::stack::ADMITTED`, held at compile time).
-fn proven(stack: &crate::stack::StackBound, coverage: &crate::stack::Coverage) -> Option<u64> {
+fn proven(stack: &crate::stack::StackBound, coverage: &crate::stack::Coverage) -> Option<Offset> {
     let bound = &stack.linked.1;
     bound.bytes.filter(|_| {
         !bound
@@ -186,10 +190,12 @@ pub(super) fn verify(audit: &StackAudit, planned: &[Allocation]) -> Result<()> {
             return Err("duplicate task allocation hart".into());
         }
         let stack = stack_of(audit, allocation.hart)?;
-        if stack.linked.0 != u64::from(allocation.bytes) {
+        if stack.linked.0 != Offset::new(allocation.bytes) {
             return Err(format!(
                 "hart {} final task allocation {} differs from planned {}",
-                allocation.hart, stack.linked.0, allocation.bytes
+                allocation.hart,
+                stack.linked.0.get(),
+                allocation.bytes
             )
             .into());
         }
@@ -215,7 +221,9 @@ fn stack_of(audit: &StackAudit, hart: u32) -> Result<&crate::stack::StackBound> 
 /// (`irq_stacks::verify_bound`): the second link changes only the stack's
 /// size and its symbols, no frame or edge, so a difference is a fault of
 /// the analysis.
-fn verify_bound(planned: &Allocation, first: u64, last: Option<u64>) -> Result<()> {
+fn verify_bound(planned: &Allocation, first: u64, last: Option<Offset>) -> Result<()> {
+    // The record's number against the final link's bound.
+    let last = last.map(|bound| u64::from(bound.get()));
     if last != Some(first) {
         return Err(format!(
             "the task stack bound changed after relinking: first link {first} bytes, final \
@@ -280,9 +288,9 @@ mod tests {
 
     #[test]
     fn an_equal_bound_passes_and_one_byte_apart_fails_with_both_bounds() {
-        verify_bound(&planned(), 880, Some(880)).unwrap();
+        verify_bound(&planned(), 880, Some(Offset::new(880))).unwrap();
         for changed in [879, 881] {
-            let error = verify_bound(&planned(), 880, Some(changed))
+            let error = verify_bound(&planned(), 880, Some(Offset::new(changed)))
                 .unwrap_err()
                 .to_string();
             for figure in [
@@ -302,7 +310,7 @@ mod tests {
     fn an_equal_bound_that_does_not_fit_its_allocation_stops_with_figures() {
         let mut planned = planned();
         planned.bytes = 800;
-        let error = verify_bound(&planned, 880, Some(880))
+        let error = verify_bound(&planned, 880, Some(Offset::new(880)))
             .unwrap_err()
             .to_string();
         for figure in ["880", "800", "no further link"] {
@@ -419,7 +427,7 @@ mod hart_tests {
         );
         let image = image(&program(true), &[("task_0", 0, 1024)]);
         let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
-        let bound = audit.stacks[0].linked.1.bytes.unwrap();
+        let bound = u64::from(audit.stacks[0].linked.1.bytes.unwrap().get());
         let planned = select(&audit, &policy, &[]).unwrap();
         assert_eq!(
             u64::from(planned[0].bytes),

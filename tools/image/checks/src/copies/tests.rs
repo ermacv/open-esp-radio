@@ -83,7 +83,7 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
         .map(|site| {
             (
                 image.names.label(site.caller).unwrap().to_owned(),
-                site.bytes,
+                site.bytes.map(Offset::get),
             )
         })
         .collect();
@@ -263,7 +263,11 @@ fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
     assert_eq!(
         sites
             .iter()
-            .map(|site| (site.caller.get(), site.entry.get(), site.bytes))
+            .map(|site| (
+                site.caller.get(),
+                site.entry.get(),
+                site.bytes.map(Offset::get)
+            ))
             .collect::<Vec<_>>(),
         [(LARGE, SMALL, Some(64))]
     );

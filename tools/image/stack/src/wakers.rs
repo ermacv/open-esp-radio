@@ -195,7 +195,8 @@ pub fn waker_vtable(
             };
             let function = &facts.function;
             let start = u64::from(function.address.get());
-            if (start..start + u64::from(function.size)).contains(&address_use.relocation.at) {
+            if (start..start + u64::from(function.size.get())).contains(&address_use.relocation.at)
+            {
                 referenced.insert(target);
             }
         }

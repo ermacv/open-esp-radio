@@ -9,6 +9,7 @@
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
+    clippy::unwrap_used,
     reason = "test code: a test may panic"
 )]
 
@@ -17,10 +18,12 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
+use oer_tools_analysis_elf::SymbolIndex;
 use oer_tools_analysis_function_identity::{
     correspond::{self, Evidence, Names, Outcome, Policy},
     fingerprint::Function,
 };
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},
@@ -44,18 +47,19 @@ fn function(name: &str, bytes: &[u8], callees: &[&str]) -> Function {
         .iter()
         .enumerate()
         .map(|(index, callee)| Site {
-            offset: index * 8,
+            offset: Offset::new(u32::try_from(index * 8).unwrap()),
             r_type: R_RISCV_CALL,
             reference: Reference::Symbol((*callee).to_owned()),
         })
         .collect();
     Function::of(&Code {
         member: "0.o".to_owned(),
-        symbol: 1,
+        symbol: SymbolIndex::new(1),
         name,
         bytes,
         sites,
     })
+    .unwrap()
 }
 
 /// One pair by the places of its functions. Its `Debug` text is the one
@@ -307,7 +311,10 @@ fn archive_reader_extracts_functions_and_their_calls() {
         ("0.o", "r_caller")
     );
     assert_eq!(function.calls, ["r_callee"]);
-    assert_eq!(function.size, bytes.len());
+    assert_eq!(
+        function.size,
+        Offset::new(u32::try_from(bytes.len()).unwrap())
+    );
 }
 
 /// A caller body with `calls` call sites, each followed by distinct filler.
@@ -495,9 +502,9 @@ fn the_pairing_chain_crosses_revisions_without_source_names() {
 fn body(name: &str, tokens: &[u64], calls: &[&str]) -> Function {
     Function {
         member: "0.o".to_owned(),
-        symbol: 1,
+        symbol: SymbolIndex::new(1),
         name: name.to_owned(),
-        size: 2 * tokens.len(),
+        size: Offset::new(u32::try_from(2 * tokens.len()).unwrap()),
         code: format!("{tokens:?}"),
         named: format!("{tokens:?} {calls:?}"),
         tokens: tokens.to_vec(),
@@ -718,8 +725,8 @@ fn a_similar_pair_is_a_mutual_best_with_a_lead_among_bodies_of_comparable_size()
     );
     // The candidate's size: twice the other's and sixteen bytes is
     // comparable, a byte more is not.
-    let sized = |size: usize| Function {
-        size,
+    let sized = |size: u32| Function {
+        size: Offset::new(size),
         ..body("new", &edit(2, 100), &[])
     };
     assert_eq!(pairs(vec![sized(96)]).len(), 1);

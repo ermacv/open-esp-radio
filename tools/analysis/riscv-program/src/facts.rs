@@ -6,7 +6,7 @@
 use crate::code::Function;
 use crate::rv32::{self, Role};
 use oer_tools_analysis_elf::SymbolKind;
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 pub mod addresses;
@@ -135,7 +135,12 @@ impl<'a> ImageFacts<'a> {
             if section.allocated
                 && !section.executable
                 && (!section.writable
-                    || ReadOnlyWindow::cover(read_only, section.address, section.size))
+                    || ReadOnlyWindow::cover(
+                        read_only,
+                        section.address,
+                        Offset::of_field("section size", section.size)
+                            .map_err(|_| invalid("section beyond RV32"))?,
+                    ))
             {
                 self.read_only
                     .push((section.address, section.size, section.data));

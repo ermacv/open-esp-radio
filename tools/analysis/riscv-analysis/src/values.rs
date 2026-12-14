@@ -4,7 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use oer_tools_analysis_riscv_decode::{Address, IntegerOp, Width};
+use oer_tools_analysis_riscv_decode::{Address, IntegerOp, Offset, Width};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
@@ -1477,7 +1477,7 @@ fn analyze_with_symbols(
                     for &at in address.concrete().values() {
                         control.checkpoint(1)?;
                         if let Some(declaration) =
-                            image.declaration(Address::new(at), u64::from(width))
+                            image.declaration(Address::new(at), Offset::new(u32::from(width)))
                         {
                             read.insert(declaration);
                         }

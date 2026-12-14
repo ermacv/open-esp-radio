@@ -65,14 +65,17 @@ fn fact() -> taken::Fact {
     }
 }
 
-fn view() -> (View, BTreeMap<Address<Image>, u32>) {
+fn view() -> (View, BTreeMap<Address<Image>, Offset>) {
     let functions = BTreeMap::from([
         (at(WAKE), Vec::from(["wake".to_owned()])),
         (at(DROP), Vec::from(["drop_waker".to_owned()])),
         (at(POLL), Vec::from(["poll".to_owned()])),
         (at(OTHER), Vec::from(["other".to_owned()])),
     ]);
-    let sizes = functions.keys().map(|&entry| (entry, 0x40)).collect();
+    let sizes = functions
+        .keys()
+        .map(|&entry| (entry, Offset::new(0x40)))
+        .collect();
     (
         View {
             functions,
@@ -86,7 +89,7 @@ fn view() -> (View, BTreeMap<Address<Image>, u32>) {
     )
 }
 
-fn of(view: &(View, BTreeMap<Address<Image>, u32>), fact: &taken::Fact) -> Resolutions {
+fn of(view: &(View, BTreeMap<Address<Image>, Offset>), fact: &taken::Fact) -> Resolutions {
     resolutions(&view.0, &view.1, fact)
 }
 
@@ -311,7 +314,7 @@ fn an_archive_function_the_image_holds_is_refused_where_reached() {
     view.0
         .functions
         .insert(at(OUTLINED), Vec::from(["outlined".to_owned()]));
-    view.1.insert(at(OUTLINED), 0x40);
+    view.1.insert(at(OUTLINED), Offset::new(0x40));
     let resolutions = of(&view, &fact);
     assert_eq!(resolutions.refused_function(at(OUTLINED)).len(), 1);
     assert!(resolutions.refused_function(at(POLL)).is_empty());
@@ -347,7 +350,7 @@ fn the_census_refuses_an_address_no_class_root_or_archive_explains() {
     view.0
         .functions
         .insert(at(OUTLINED), Vec::from(["outlined".to_owned()]));
-    view.1.insert(at(OUTLINED), 0x40);
+    view.1.insert(at(OUTLINED), Offset::new(0x40));
     let fact = with_archive(outlined(Vec::new(), Vec::new(), false));
     assert!(reasons(&of(&view, &fact)).is_empty());
 }

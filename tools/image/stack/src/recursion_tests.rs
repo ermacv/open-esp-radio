@@ -78,15 +78,21 @@ fn a_recursive_stack_byte_selects_a_terminal_branch() {
     let analysis = analyze(&elf, &[], &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let bound = analysis.bound(at(TEXT)).unwrap();
-    assert_eq!(bound.bytes, Some(64));
-    assert_eq!(bound.path, [(at(TEXT), 32), (at(TEXT), 32)]);
+    assert_eq!(bound.bytes, Some(Offset::new(64)));
+    assert_eq!(
+        bound.path,
+        [(at(TEXT), Offset::new(32)), (at(TEXT), Offset::new(32))]
+    );
 }
 
 #[test]
 fn a_recursive_stack_word_selects_a_terminal_jump_table_arm() {
     let analysis = analyze(&tagged_dispatch(2, 2), &[], &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
-    assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, Some(64));
+    assert_eq!(
+        analysis.bound(at(TEXT)).unwrap().bytes,
+        Some(Offset::new(64))
+    );
 }
 
 #[test]
@@ -109,10 +115,16 @@ fn a_partial_payload_write_leaves_the_unwritten_bytes_unknown() {
 fn every_unfolded_frame_keeps_its_nonrecursive_callees() {
     let elf = executable(&[byte_phase(1, true), leaf(Some(96))]);
     let analysis = analyze(&elf, &[], &[]).unwrap();
-    assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, Some(160));
+    assert_eq!(
+        analysis.bound(at(TEXT)).unwrap().bytes,
+        Some(Offset::new(160))
+    );
     // A second root must use the ordinary entry context, not a memoized
     // terminal invocation with only one frame.
-    assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, Some(160));
+    assert_eq!(
+        analysis.bound(at(TEXT)).unwrap().bytes,
+        Some(Offset::new(160))
+    );
 }
 
 /// `byte_phase` with its self-call at `TEXT + 28`, and its child call at
@@ -420,7 +432,11 @@ fn answer(elf: &[u8]) -> (bool, Option<u64>) {
     let analysis = analyze(elf, &[], &[]).unwrap();
     (
         analysis.functions[&at(TEXT)].terminal_recursive_callees,
-        analysis.bound(at(TEXT)).unwrap().bytes,
+        analysis
+            .bound(at(TEXT))
+            .unwrap()
+            .bytes
+            .map(|bytes| u64::from(bytes.get())),
     )
 }
 

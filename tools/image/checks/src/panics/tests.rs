@@ -342,7 +342,10 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
     }
     let profile = oer_tools_chip_profile::Profile::load(&fs, directory, "esp32s31").unwrap();
     let mut image = program();
-    image.stack_sizes.insert(Address::new(UNREACHED), 4097);
+    image.stack_sizes.insert(
+        Address::new(UNREACHED),
+        oer_tools_analysis_riscv_decode::Offset::new(4097),
+    );
     let mut contract = Contract::default();
     let mut names = BTreeMap::new();
     let mut sites = BTreeSet::new();

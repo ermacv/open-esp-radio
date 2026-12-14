@@ -125,7 +125,10 @@ fn split_dispatch_unites_every_proved_base_and_closes_the_common_cfg() {
     );
     let analysis = analyze(&elf, &[], &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].complete);
-    assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, Some(0));
+    assert_eq!(
+        analysis.bound(at(TEXT)).unwrap().bytes,
+        Some(Offset::new(0))
+    );
 }
 
 #[test]
@@ -293,7 +296,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
                 section: function.section.get() as u32,
                 extent: CodeRange {
                     start: u64::from(function.address.get()),
-                    length: function.size.into(),
+                    length: u64::from(function.size.get()),
                 },
                 bytes: image::function_bytes(facts.file(), function)?,
                 relocations: &references,
@@ -347,7 +350,7 @@ fn the_displaced_state_dispatch_proves_a_table_and_closes_the_stack_graph() {
             .bound(at(TEXT))
             .unwrap()
             .bytes,
-        Some(0)
+        Some(Offset::new(0))
     );
 }
 

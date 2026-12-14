@@ -146,7 +146,7 @@ fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
 pub fn stack_sizes(
     image: &ImageFacts<'_>,
     control: &mut Work,
-) -> Result<BTreeMap<Address<Image>, u64>> {
+) -> Result<BTreeMap<Address<Image>, Offset>> {
     let file = image.file();
     let mut sizes = BTreeMap::new();
     let Some(section) = file.section_by_name(".stack_sizes") else {
@@ -163,12 +163,15 @@ pub fn stack_sizes(
         // The section's word, one step inside: the function's address.
         let address = Address::new(u32::from_le_bytes(address.try_into().unwrap()));
         at += 4;
-        let size = uleb128(bytes, &mut at)?;
+        // The record's number, one step inside: the frame's extent.
+        let size = Offset::of_field(".stack_sizes record", uleb128(bytes, &mut at)?)?;
         if let Some(previous) = sizes.insert(address, size)
             && previous != size
         {
             return Err(invalid(format!(
-                "{address:#010x} has .stack_sizes {previous} and {size}"
+                "{address:#010x} has .stack_sizes {} and {}",
+                previous.get(),
+                size.get()
             )));
         }
     }
@@ -188,16 +191,14 @@ pub(crate) fn function_bytes<'a>(
         .ok_or_else(|| invalid("function before its section"))? as usize;
     section
         .data
-        .get(start..start + function.size as usize)
+        .get(start..start + function.size.get() as usize)
         .ok_or_else(|| invalid(format!("{} exceeds its section", function.label())))
 }
 
 /// The address past `function`'s last byte: its first address and its
 /// symbol's size; none past the address space.
 pub(crate) fn code_end(function: &Function) -> Option<Address<Image>> {
-    function
-        .address
-        .checked_add(Offset::of_field("symbol size", u64::from(function.size)).ok()?)
+    function.address.checked_add(function.size)
 }
 
 /// The length of an instruction the lifter reads as `bytes` bytes: 2 or
@@ -245,7 +246,7 @@ impl Walk {
 /// What the value analysis observed in one function.
 pub(crate) struct Observation {
     /// The deepest entry-relative `sp`, unless some `sp` value is not entry-relative.
-    pub depth: Option<u64>,
+    pub depth: Option<Offset>,
     pub complete: bool,
     /// The complete graph never moves `sp` from its entry value: every
     /// return leaves it there, whichever register it returns through.
@@ -259,7 +260,7 @@ pub(crate) struct Observation {
     /// entries all lie inside it: code the linear sweep already covers.
     pub local_jumps: Vec<Address<Image>>,
     /// Bytes below the entry `sp` at each transfer the analysis reached.
-    pub site_depths: BTreeMap<Address<Image>, u64>,
+    pub site_depths: BTreeMap<Address<Image>, Offset>,
     /// The exact integer registers at each transfer the analysis reached.
     pub site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
     pub predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
@@ -347,7 +348,7 @@ struct Observer {
     dynamic: Option<u64>,
     expression_limited: bool,
     unexpanded: Vec<Address<Image>>,
-    site_depths: BTreeMap<Address<Image>, u64>,
+    site_depths: BTreeMap<Address<Image>, Offset>,
     site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
     transfers: Vec<(Address<Image>, Address<Image>, TransferKind)>,
     predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
@@ -434,7 +435,9 @@ impl FunctionSink for Observer {
             } => self.expression_limited = true,
             FunctionRecord::CallInputs { offset, registers } => {
                 if let Some(AbstractValue::EntryStack { offset: sp }) = registers.get(SP as usize) {
-                    self.site_depths.insert(widened(*offset), sp.unsigned_abs());
+                    // The record's number, one step inside: the site's depth.
+                    let depth = Offset::of_field("call site's sp", sp.unsigned_abs())?;
+                    self.site_depths.insert(widened(*offset), depth);
                 }
                 self.site_registers
                     .insert(widened(*offset), exact_registers(registers));
@@ -587,7 +590,7 @@ pub(crate) fn observing<R>(
                 section: function.section.get() as u32,
                 extent: CodeRange {
                     start: u64::from(function.address.get()),
-                    length: u64::from(function.size),
+                    length: u64::from(function.size.get()),
                 },
                 bytes: code,
                 relocations: &references,
@@ -617,7 +620,9 @@ pub(crate) fn observing<R>(
             && observer.unexpanded.is_empty()
             && !dynamic
             && !observer.expression_limited;
-        let depth = (!dynamic).then_some(observer.deepest.unsigned_abs());
+        let depth = (!dynamic)
+            .then(|| Offset::of_field("deepest sp", observer.deepest.unsigned_abs()))
+            .transpose()?;
         let mut local_jumps = observer.unexpanded;
         for table in &followed.tables {
             local_jumps.push(widened(table.site()));

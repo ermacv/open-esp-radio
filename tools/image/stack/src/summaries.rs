@@ -2,7 +2,7 @@
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
 use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -98,6 +98,8 @@ pub(crate) fn apply(
         if let Some(summary) = summaries.iter().find(|s| s.address == address)
             && !used.contains(&summary.name)
         {
+            // The reviewed table's number, one step inside: the frame's extent.
+            let frame = Offset::of_field("summary frame", summary.frame)?;
             let mut calls = BTreeSet::new();
             for name in &summary.calls {
                 let call = address_of(analysis, name).ok_or_else(|| {
@@ -135,7 +137,7 @@ pub(crate) fn apply(
                 for target in facts.transfers.iter().filter_map(|t| t.target) {
                     targets.insert(target);
                 }
-                if facts.frame != Some(summary.frame) || targets != calls {
+                if facts.frame != Some(frame) || targets != calls {
                     let words = |set: &BTreeSet<Address<Image>>| {
                         set.iter().map(|a| a.get()).collect::<BTreeSet<u32>>()
                     };
@@ -143,7 +145,9 @@ pub(crate) fn apply(
                     return Err(integrity(format!(
                         "summary of {} disagrees with its machine code: frame {:?} and calls \
                          {targets:x?}, summarized as {} and {calls:x?}",
-                        summary.name, facts.frame, summary.frame
+                        summary.name,
+                        facts.frame.map(Offset::get),
+                        summary.frame
                     )));
                 }
                 used.insert(summary.name.clone());
@@ -163,7 +167,7 @@ pub(crate) fn apply(
                 facts.holes = Vec::new();
                 facts.alternate_links = Vec::new();
                 facts.site_depths = std::collections::BTreeMap::new();
-                facts.frame = Some(summary.frame);
+                facts.frame = Some(frame);
                 facts.source = Some(FrameSource::Summary);
                 facts.transfers = calls
                     .into_iter()

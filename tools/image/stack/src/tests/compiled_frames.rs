@@ -98,8 +98,8 @@ fn a_realigned_frame_counts_its_realignment_slack() {
     // realignment, runs below all of it.
     assert_eq!(
         (facts.frame, facts.source),
-        (Some(176), Some(FrameSource::StackSizes))
+        (Some(Offset::new(176)), Some(FrameSource::StackSizes))
     );
     let bound = analysis.bound(at(realigned)).unwrap();
-    assert_eq!(bound.bytes, Some(176));
+    assert_eq!(bound.bytes, Some(Offset::new(176)));
 }

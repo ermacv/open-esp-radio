@@ -31,7 +31,7 @@
 //! every site with its return address, its caller's code range and its
 //! roots, and the copy entries' code ranges, and prints the report.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
@@ -73,7 +73,7 @@ pub struct Site {
     pub caller: Address<Space>,
     pub site: Address<Space>,
     pub entry: Address<Space>,
-    pub bytes: Option<u32>,
+    pub bytes: Option<Offset>,
     /// A tail jump: the entry returns to the caller's caller.
     pub tail: bool,
     pub repeated: Repeated,
@@ -300,7 +300,8 @@ pub fn sites(
             let bytes = call
                 .then(|| facts.call_arguments.get(&transfer.site))
                 .flatten()
-                .and_then(|arguments| arguments[2]);
+                .and_then(|arguments| arguments[2])
+                .map(Offset::new);
             sites.push(Site {
                 caller,
                 site: transfer.site,
@@ -398,7 +399,7 @@ pub fn copies(
             .analysis
             .functions
             .get(&address)
-            .map_or(0, |facts| facts.function.size),
+            .map_or(0, |facts| facts.function.size.get()),
     };
     let named = |address: Address<Space>| recorded::Function {
         name: code(address).name,
@@ -421,7 +422,7 @@ pub fn copies(
                 .and_then(|length| site.site.get().checked_add(length)),
             entry: code(site.entry).name,
             caller: code(site.caller),
-            bytes: site.bytes,
+            bytes: site.bytes.map(Offset::get),
             source: source(locate, site.site, root),
             roots: roots.map_or_else(Vec::new, |roots| reaching(roots, site.caller)),
             repeated: match site.repeated {

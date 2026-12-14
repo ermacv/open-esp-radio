@@ -22,7 +22,7 @@
 //! the image's configuration: the firmware gate checks where its writers run
 //! ([`crate::instances`]).
 use crate::{Analysis, Assumption, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -76,12 +76,12 @@ pub struct Vector {
 pub struct LevelStack {
     pub level: u32,
     /// Bytes the level adds; `None` when its bound is unknown.
-    pub bytes: Option<u64>,
+    pub bytes: Option<Offset>,
     /// Bytes the level adds over what is resolved (`partial + ?` when
     /// [`Self::bytes`] is unknown).
-    pub partial: u64,
+    pub partial: Offset,
     /// The worst entry's frame and its handler's bound.
-    pub frame: u64,
+    pub frame: Offset,
     pub bound: Bound,
 }
 
@@ -94,10 +94,10 @@ pub struct HartStack {
     pub exception: LevelStack,
     pub exception_copies: u32,
     /// The sum of every level and all exception copies; `None` when one is unknown.
-    pub bytes: Option<u64>,
+    pub bytes: Option<Offset>,
     /// The sum over what is resolved (`partial + ?` when [`Self::bytes`] is
     /// unknown).
-    pub partial: u64,
+    pub partial: Offset,
 }
 
 impl HartStack {
@@ -197,7 +197,7 @@ pub fn interrupt_stacks(analysis: &Analysis, stacks: &Stacks<'_>) -> Result<Vec<
         }
         let exception = worst(analysis, 0, &[stacks.exception], stacks.resolutions)?;
         let overflow = || Error::new(ErrorCode::Integrity, "interrupt stack sum overflow");
-        let scale = u64::from(stacks.exception_copies);
+        let scale = stacks.exception_copies;
         let exception_bytes = exception
             .bytes
             .map(|bytes| bytes.checked_mul(scale).ok_or_else(overflow))
@@ -243,10 +243,25 @@ fn worst(
                 bound
             }
         };
+        let overflow = || {
+            Error::new(
+                ErrorCode::Integrity,
+                format!(
+                    "the trap entry {:#010x}'s frame and its handler's bound pass 32 bits",
+                    entry.entry
+                ),
+            )
+        };
         let candidate = LevelStack {
             level,
-            bytes: bound.bytes.map(|bytes| entry.frame + bytes),
-            partial: entry.frame + bound.partial,
+            bytes: bound
+                .bytes
+                .map(|bytes| entry.frame.checked_add(bytes).ok_or_else(overflow))
+                .transpose()?,
+            partial: entry
+                .frame
+                .checked_add(bound.partial)
+                .ok_or_else(overflow)?,
             frame: entry.frame,
             bound,
         };

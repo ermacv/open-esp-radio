@@ -1,5 +1,6 @@
 //! Static RV32 image values: load segments and executable mappings. No
 //! loading or relocation.
+use oer_tools_analysis_riscv_decode::Offset;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -25,8 +26,8 @@ pub struct ReadOnlyWindow {
 
 impl ReadOnlyWindow {
     /// Whether one of `windows` holds all of `[start, start + length)`.
-    pub fn cover(windows: &[ReadOnlyWindow], start: u64, length: u64) -> bool {
-        let Some(end) = start.checked_add(length) else {
+    pub fn cover(windows: &[ReadOnlyWindow], start: u64, length: Offset) -> bool {
+        let Some(end) = start.checked_add(u64::from(length.get())) else {
             return false;
         };
         windows.iter().any(|window| {
@@ -54,24 +55,34 @@ pub enum Declared {
 impl Declared {
     /// The bytes it covers: `[start, end)`.
     pub fn range(self) -> (u64, u64) {
+        let start = match self {
+            Self::Word { address, .. } => address,
+            Self::Bytes { start, .. } => start,
+        };
+        (
+            u64::from(start),
+            u64::from(start) + u64::from(self.length().get()),
+        )
+    }
+
+    /// The extent it covers.
+    pub fn length(self) -> Offset {
         match self {
-            Self::Word { address, .. } => (u64::from(address), u64::from(address) + 4),
-            Self::Bytes { start, length } => {
-                (u64::from(start), u64::from(start) + u64::from(length))
-            }
+            Self::Word { .. } => Offset::WORD,
+            Self::Bytes { length, .. } => Offset::new(length),
         }
     }
 
     /// Whether it covers all of `[start, start + length)`.
-    pub fn covers(self, start: u64, length: u64) -> bool {
+    pub fn covers(self, start: u64, length: Offset) -> bool {
         let (first, end) = self.range();
-        start >= first && start.saturating_add(length) <= end
+        start >= first && start.saturating_add(u64::from(length.get())) <= end
     }
 
     /// Whether it covers any byte of `[start, start + length)`.
-    pub fn touches(self, start: u64, length: u64) -> bool {
+    pub fn touches(self, start: u64, length: Offset) -> bool {
         let (first, end) = self.range();
-        start < end && start.saturating_add(length) > first
+        start < end && start.saturating_add(u64::from(length.get())) > first
     }
 }
 

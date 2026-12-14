@@ -68,7 +68,10 @@ fn symbols_at_one_address_are_one_function_with_every_name() {
     let functions = functions(&elf).unwrap();
     assert_eq!(functions.len(), 2);
     assert_eq!(functions[0].names, ["f", "g"]);
-    assert_eq!((functions[0].address.get(), functions[0].size), (0, 8));
+    assert_eq!(
+        (functions[0].address.get(), functions[0].size.get()),
+        (0, 8)
+    );
     assert_eq!(functions[1].names, ["h"]);
     assert_eq!(functions[1].label(), "h");
 }
@@ -223,7 +226,11 @@ fn a_function_whose_extent_passes_the_address_space_is_refused_by_name() {
     assert_eq!(
         functions
             .iter()
-            .map(|function| (function.label(), function.address.get(), function.size))
+            .map(|function| (
+                function.label(),
+                function.address.get(),
+                function.size.get()
+            ))
             .collect::<Vec<_>>(),
         [("entry".to_owned(), 0, 8), ("f".to_owned(), 8, 8)]
     );

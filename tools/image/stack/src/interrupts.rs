@@ -13,7 +13,7 @@ use oer_tools_analysis_riscv_program::facts::ImageFacts;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Field {
     pub offset: u32,
-    pub size: u32,
+    pub size: Offset,
 }
 
 /// The layout of a chip's table entry: the platform's contract, which its
@@ -246,13 +246,13 @@ fn slice(
     let field = |entry: Address<Image>, field: Field| -> Result<u32> {
         let address = after(entry, field.offset)?;
         let within = address.get() % 4;
-        if within + field.size > 4 {
+        if within + field.size.get() > 4 {
             return Err(invalid(format!(
                 "a field at {address:#010x} spans two words"
             )));
         }
         let value = word(Address::new(address.get() & !3))? >> (8 * within);
-        Ok(match field.size {
+        Ok(match field.size.get() {
             4 => value,
             size => value & ((1 << (8 * size)) - 1),
         })

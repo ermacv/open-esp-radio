@@ -157,7 +157,7 @@ pub(crate) fn sites(image: &Image) -> Result<Vec<(Site, String)>> {
             .checked_sub(section.address)
             .ok_or("a function before its section")?;
         let start = usize::try_from(start)?;
-        let end = start.saturating_add(usize::try_from(function.size)?);
+        let end = start.saturating_add(usize::try_from(function.size.get())?);
         let Some(code) = section.data.get(start..end) else {
             continue;
         };

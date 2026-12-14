@@ -6,7 +6,7 @@ use super::{
     Analysis, BTreeMap, BTreeSet, Class, Contract, HandlerCode, HartStack, InterruptStacks,
     LinkedStack,
 };
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_riscv_decode::{Address, Offset};
 use oer_tools_image_stack::{Function, FunctionFacts, Resolutions, Stacks, TableEntry, TrapEntry};
 
 pub(crate) fn contract() -> Contract {
@@ -25,7 +25,8 @@ pub(crate) fn contract() -> Contract {
         .expect("a chip names an interrupt contract")
 }
 
-pub(crate) fn partial(partial: u64) -> InterruptStacks {
+pub(crate) fn partial(partial: u32) -> InterruptStacks {
+    let partial = Offset::new(partial);
     let bound = oer_tools_image_stack::Bound {
         root: Address::new(0),
         bytes: None,
@@ -42,7 +43,7 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
         level: 0,
         bytes: None,
         partial,
-        frame: 0,
+        frame: Offset::new(0),
         bound,
     };
     InterruptStacks {
@@ -53,8 +54,8 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
             0,
             LinkedStack {
                 bottom: u64::from(contract().memory.sram.origin()),
-                bytes: 0x8000 + 4096,
-                guard_bytes: 4096,
+                bytes: Offset::new(0x8000 + 4096),
+                guard_bytes: Offset::new(4096),
                 from_bound: false,
             },
         )]),
@@ -88,7 +89,7 @@ pub(crate) fn partial(partial: u64) -> InterruptStacks {
 
 pub(crate) fn facts(
     address: Address<oer_tools_analysis_riscv_decode::Image>,
-    size: u32,
+    size: oer_tools_analysis_riscv_decode::Offset,
 ) -> FunctionFacts {
     FunctionFacts {
         function: Function {
@@ -97,9 +98,9 @@ pub(crate) fn facts(
             names: Vec::new(),
             section: oer_tools_analysis_elf::SectionIndex::new(0),
         },
-        frame: Some(0),
+        frame: Some(Offset::new(0)),
         source: None,
-        observed: Some(0),
+        observed: Some(Offset::new(0)),
         complete: true,
         expression_limited: false,
         limit_events: [0; 2],
@@ -127,12 +128,14 @@ pub(crate) fn facts(
 pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlacement {
     let mut stacks = partial(0);
     let exception = stacks.contract.memory.sram.origin() + 0x1000;
-    let mut functions =
-        BTreeMap::from([(Address::new(exception), facts(Address::new(exception), 4))]);
+    let mut functions = BTreeMap::from([(
+        Address::new(exception),
+        facts(Address::new(exception), Offset::new(4)),
+    )]);
     for (index, handler) in handlers.iter().enumerate() {
         let mut value = facts(handler.address, handler.size);
         value.function = handler.clone();
-        value.frame = Some(if index == 0 { 32 } else { 0 });
+        value.frame = Some(Offset::new(if index == 0 { 32 } else { 0 }));
         functions.insert(handler.address, value);
     }
     let analysis = Analysis {
@@ -172,7 +175,7 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
         exception: TrapEntry {
             entry: Address::new(exception),
             handler: Address::new(exception),
-            frame: 0,
+            frame: Offset::new(0),
         },
         exception_copies: 1,
         resolutions: &resolutions,

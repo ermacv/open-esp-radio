@@ -51,7 +51,11 @@ impl FrameAudit {
                 ));
                 continue;
             };
-            let Some(&bytes) = image.stack_sizes.get(&Address::new(address)) else {
+            let Some(bytes) = image
+                .stack_sizes
+                .get(&Address::new(address))
+                .map(|bytes| u64::from(bytes.get()))
+            else {
                 audit.errors.push(format!(
                     "frame exception `{}` has no compiler frame record to except",
                     exception.function
@@ -77,7 +81,9 @@ impl FrameAudit {
                 ));
             }
         }
-        for (&address, &bytes) in &image.stack_sizes {
+        for (&address, bytes) in &image.stack_sizes {
+            // The audit's report counts against the policy's limit.
+            let bytes = u64::from(bytes.get());
             if bytes > audit.limit {
                 let function = image
                     .names

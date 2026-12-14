@@ -2,6 +2,7 @@
 //! they neither run an analysis nor decide a check's verdict. What they
 //! measure is the record's ([`oer_tools_image_report::memory`]).
 use crate::{Result, stack::Image};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_chip_profile::{Profile, policy::Storage};
 use oer_tools_image_report::memory::{
     Filler, Hole, Measurements, Memory, Resources, Section, SectionClass, StackBound,
@@ -131,7 +132,7 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
             out.frames
                 .entry(oer_tools_analysis_elf::demangle(name))
                 .or_default()
-                .push(bytes);
+                .push(u64::from(bytes.get()));
         }
     }
     for frames in out.frames.values_mut() {
@@ -159,8 +160,14 @@ pub(crate) fn task(
 ) -> Result<()> {
     measurements
         .allocated_stacks
-        .insert(stack.name.clone(), stack.linked.0);
-    bound(measurements, image, &stack.name, &stack.linked.1, 0)
+        .insert(stack.name.clone(), u64::from(stack.linked.0.get()));
+    bound(
+        measurements,
+        image,
+        &stack.name,
+        &stack.linked.1,
+        Offset::new(0),
+    )
 }
 
 pub(crate) fn interrupts(
@@ -195,7 +202,7 @@ pub(crate) fn interrupts(
             name,
             StackBound {
                 root: "nested IRQ levels + exception".into(),
-                bytes: hart.bytes.unwrap_or(hart.partial),
+                bytes: u64::from(hart.bytes.unwrap_or(hart.partial).get()),
                 complete: hart.bytes.is_some(),
                 holes,
                 assumptions: hart.assumptions().iter().map(ToString::to_string).collect(),
@@ -211,7 +218,7 @@ fn bound(
     image: &Image,
     name: &str,
     bound: &Bound,
-    entry_frame: u64,
+    entry_frame: Offset,
 ) -> Result<()> {
     let mut holes = BTreeSet::new();
     // A reader of lines of its own, where a hole asks for one.
@@ -225,7 +232,7 @@ fn bound(
             Some((&start, facts))
                 if site
                     .checked_sub(start)
-                    .is_some_and(|offset| offset.get() < facts.function.size) =>
+                    .is_some_and(|offset| offset < facts.function.size) =>
             {
                 (
                     oer_tools_analysis_elf::demangle(&facts.function.label()),
@@ -255,17 +262,29 @@ fn bound(
         name.into(),
         StackBound {
             root,
-            bytes: bound.bytes.unwrap_or(bound.partial) + entry_frame,
+            bytes: u64::from(
+                bound
+                    .bytes
+                    .unwrap_or(bound.partial)
+                    .checked_add(entry_frame)
+                    .ok_or_else(|| {
+                        format!("sizes: {name}'s bound and its entry frame pass 32 bits")
+                    })?
+                    .get(),
+            ),
             complete: bound.bytes.is_some(),
             holes,
             assumptions: bound.assumptions.iter().map(ToString::to_string).collect(),
-            maximum_frame: bound
-                .reached
-                .iter()
-                .filter_map(|address| image.analysis.functions.get(address)?.frame)
-                .max()
-                .unwrap_or(0)
-                .max(entry_frame),
+            maximum_frame: u64::from(
+                bound
+                    .reached
+                    .iter()
+                    .filter_map(|address| image.analysis.functions.get(address)?.frame)
+                    .max()
+                    .unwrap_or(Offset::new(0))
+                    .max(entry_frame)
+                    .get(),
+            ),
         },
     );
     Ok(())
@@ -276,4 +295,32 @@ fn insert_bound(measurements: &mut Measurements, name: String, bound: StackBound
         measurements.resources.partial_bounds += 1;
     }
     measurements.bounds.insert(name, bound);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stack::tests::{Code, RET, SP_DOWN_16, SP_UP_16, image};
+
+    #[test]
+    fn a_level_s_bound_counts_its_trap_entry_s_frame() {
+        let image = image(
+            &[Code {
+                name: "handler",
+                words: vec![SP_DOWN_16, SP_UP_16, RET],
+                frame: Some(16),
+            }],
+            &[],
+        );
+        let handler = image.symbol("handler").unwrap();
+        let walked = image
+            .analysis
+            .bound_with(handler, &image.resolutions)
+            .unwrap();
+        let mut measurements = Measurements::default();
+        bound(&mut measurements, &image, "level", &walked, Offset::new(96)).unwrap();
+        let level = &measurements.bounds["level"];
+        assert_eq!(level.bytes, 16 + 96);
+        assert_eq!(level.maximum_frame, 96);
+    }
 }
