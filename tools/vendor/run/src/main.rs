@@ -24,9 +24,9 @@
 
 mod after;
 mod blocks;
-mod derived;
 mod init_data;
 mod ours;
+mod pairs;
 mod pbus_clear;
 mod procedures;
 mod registration;
@@ -102,6 +102,15 @@ enum Command {
     /// The pinned artifacts the comparisons read, one id a line (for
     /// `cargo pins fetch --chip esp32s31`).
     Pins,
+    /// A pair, or every pair: the vendor's function against ours from a
+    /// stated start, each case read at the bus's level with its time, and
+    /// whether ours is what the pair's expectation computes from the
+    /// vendor's steps. Exit 0 where every case holds, 1 where one parts, 2
+    /// where the tool could not run.
+    Pair {
+        /// The pair; every pair when none is named.
+        pair: Option<pairs::Paired>,
+    },
 }
 
 /// The comparisons: each names the vendor's function, our procedure and
@@ -469,6 +478,36 @@ fn all(
             ran,
         });
     }
+    // The pairs: one row each, its report beside the comparisons'.
+    match pair_runs(root, None) {
+        Ok(runs) => {
+            for (pair, text, parted, cases) in runs {
+                if let Some(out) = out {
+                    write(&out.join(format!("pair-{}.txt", pair.name())), &text)?;
+                }
+                rows.push(table::Row {
+                    name: format!("{}{}", table::PAIR, pair.name()),
+                    ran: table::Ran::Paired {
+                        code: u8::from(parted > 0),
+                        cases,
+                        parted,
+                        differences: pair.differences(),
+                    },
+                });
+            }
+        }
+        Err(error) => {
+            if let Some(out) = out {
+                write(&out.join("pairs.txt"), &format!("vendor-run: {error}\n"))?;
+            }
+            for pair in pairs::Paired::ALL {
+                rows.push(table::Row {
+                    name: format!("{}{}", table::PAIR, pair.name()),
+                    ran: table::Ran::Failed,
+                });
+            }
+        }
+    }
     if let Some(out) = out {
         write(&out.join("table.tsv"), &table::rows(&rows))?;
     }
@@ -480,6 +519,83 @@ fn all(
         None => None,
     };
     Ok((table::markdown(&rows, base.as_ref()), 0))
+}
+
+/// The library-linked image a pair of [`pairs::Start::RomInLibrary`] runs
+/// in, its PHY state pointer on the pair's block, its pins' lines, and the
+/// installer's address.
+fn pair_image(root: &std::path::Path) -> Result<(Image, String, u32), String> {
+    let sram = oer_tools_chip_profile::Profile::tracked(CHIP)
+        .map_err(|error| error.to_string())?
+        .facts
+        .memory
+        .map(|memory| (memory.internal_sram.origin(), memory.internal_sram.end()))
+        .ok_or("the chip's facts state no memory")?;
+    let (rom_path, rom_pin) = pinned(root, ROM)?;
+    let rom_bytes = read(&rom_path)?;
+    let (library_path, library_pin) = pinned(root, LIBRARY)?;
+    let elf = oer_tools_analysis_riscv_program::rv32::executable(&rom_bytes)
+        .map_err(|error| format!("the ROM: {error}"))?;
+    let script = link::script(
+        link::defined(&elf),
+        &registration::OUTSIDE,
+        sram.0,
+        registration::FUNCTION,
+        LINKED_FAMILIES,
+    )
+    .map_err(|error| error.to_string())?;
+    let directory = root.join("target/vendor-run/registration");
+    let library =
+        link::link(&library_path, &script, &directory).map_err(|error| error.to_string())?;
+    let image = pairs::with_state_block(
+        Image::load(&rom_bytes, Some(&library), sram, &RAM_FAMILIES)
+            .map_err(|error| error.to_string())?,
+    )?;
+    let installer = image
+        .function(pairs::INSTALLER)
+        .ok_or_else(|| format!("the image has no `{}`", pairs::INSTALLER))?;
+    Ok((image, format!("{rom_pin}{library_pin}"), installer))
+}
+
+/// Each pair of `which` (every pair when none): its report, and per pair
+/// how many of its cases part.
+fn pair_runs(
+    root: Option<&std::path::Path>,
+    which: Option<pairs::Paired>,
+) -> Result<Vec<(pairs::Paired, String, usize, usize)>, String> {
+    let checkout = match root {
+        Some(root) => Checkout::new(root),
+        None => Checkout::discover("vendor-run"),
+    }
+    .map_err(|error| error.to_string())?;
+    let (image, pins, installer) = pair_image(&checkout.root)?;
+    let mut out = Vec::new();
+    for pair in which.map_or_else(|| pairs::Paired::ALL.to_vec(), |pair| vec![pair]) {
+        let entry = image
+            .function(pair.vendor())
+            .ok_or_else(|| format!("the image has no `{}`", pair.vendor()))?;
+        let (text, parted, cases) = pair.report(&image, (installer, entry), image.function(HOLD));
+        out.push((
+            pair,
+            format!("vendor-run pair {}\n{pins}{text}", pair.name()),
+            parted,
+            cases,
+        ));
+    }
+    Ok(out)
+}
+
+/// The reports of the pairs of `which`, and how many cases parted in all.
+fn pair_reports(
+    root: Option<&std::path::Path>,
+    which: Option<pairs::Paired>,
+) -> Result<(String, usize), String> {
+    let runs = pair_runs(root, which)?;
+    let parted = runs.iter().map(|(_, _, parted, _)| *parted).sum();
+    Ok((
+        runs.into_iter().map(|(_, text, _, _)| text).collect(),
+        parted,
+    ))
 }
 
 fn write(path: &std::path::Path, text: &str) -> Result<(), String> {
@@ -496,6 +612,8 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             .map(|(text, judged)| (text, report::code(judged.verdict))),
         Command::All { out, since } => all(cli.root.as_deref(), out.as_deref(), since.as_deref()),
         Command::Pins => Ok((format!("{ROM}\n{LIBRARY}\n{}\n", init_data::ARTIFACT), 0)),
+        Command::Pair { pair } => pair_reports(cli.root.as_deref(), *pair)
+            .map(|(text, parted)| (text, u8::from(parted > 0))),
     }
 }
 

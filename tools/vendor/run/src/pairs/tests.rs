@@ -1,0 +1,112 @@
+use super::*;
+use oer_chips_esp32s31_hal::regions;
+use oer_tools_analysis_journal_run::planes::Word;
+use oer_tools_test_journal::{Direction, Width};
+
+fn access(
+    region: oer_tools_test_journal::Region,
+    offset: usize,
+    direction: Direction,
+    value: u32,
+) -> Access {
+    Access {
+        region,
+        offset,
+        width: Width::Word,
+        direction,
+        value,
+    }
+}
+
+/// A host's control word's write is its command, the busy polls of that
+/// word leave, every other access stays, and time stays where it is asked.
+#[test]
+fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
+    let bus = regions::i2c_ana_mst::REGION;
+    let sensor = regions::lp_tsens::REGION;
+    // A write command of register 0x69/6, byte 0x05: as the master's model
+    // reads the word (the trial's recorded value).
+    let entries = [
+        Entry::Access(access(bus, 0x20, Direction::Read, 0)),
+        Entry::Access(access(bus, 0, Direction::Write, 0x0505_0669)),
+        Entry::Access(access(bus, 0, Direction::Read, 0x0100_0669)),
+        Entry::Mark(Mark::Hold(2)),
+        Entry::Access(access(sensor, 0, Direction::Read, 7)),
+    ];
+    let steps = steps(&entries);
+    assert_eq!(steps.len(), 4, "{steps:?}");
+    assert!(matches!(steps.first(), Some(Step::Access(first)) if first.offset == 0x20));
+    assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
+    assert_eq!(steps.get(2), Some(&Step::Time(Time::Hold(2))));
+    assert!(matches!(steps.get(3), Some(Step::Access(read)) if read.region == sensor));
+}
+
+#[test]
+fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
+    let word = Word {
+        region: regions::i2c_ana_mst::REGION,
+        offset: 0,
+    };
+    let wait = |bound| {
+        Step::Time(Time::Wait {
+            word,
+            bound,
+            ended: planes::Ended::Ready,
+        })
+    };
+    // A hold and a timer's wait of one length ask the same.
+    assert!(Step::Time(Time::Hold(2)).same(&Step::Time(Time::Timer(2))));
+    assert!(!Step::Time(Time::Hold(2)).same(&Step::Time(Time::Hold(3))));
+    // A wait's bound is compared only where both state one.
+    assert!(wait(Some(20)).same(&wait(None)));
+    assert!(!wait(Some(20)).same(&wait(Some(10))));
+    let one = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 1));
+    let two = Step::Access(access(regions::lp_tsens::REGION, 0, Direction::Read, 2));
+    assert!(one.same(&one) && !one.same(&two));
+    assert!(holds(&[one], &[one]));
+    assert!(!holds(&[one], &[one, one]));
+}
+
+#[test]
+fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
+    let entries = [
+        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::PairedBegan(0x40)),
+        Entry::Mark(Mark::Hold(1)),
+        Entry::Mark(Mark::PairedEnded(0x40)),
+        Entry::Mark(Mark::PairedBegan(0x40)),
+        Entry::Mark(Mark::Hold(1)),
+    ];
+    let extents = extents(&entries);
+    assert_eq!(
+        extents,
+        [
+            Extent {
+                begins: 1,
+                ends: 3,
+                function: 0x40
+            },
+            // A call the record does not see return runs to its end.
+            Extent {
+                begins: 4,
+                ends: 6,
+                function: 0x40
+            },
+        ]
+    );
+    // Inside: strictly between the marks.
+    assert_eq!(held(&extents, &[2], (None, None)), extents.first().copied());
+    assert_eq!(held(&extents, &[2, 3], (None, None)), None);
+    assert_eq!(
+        held(&extents, &[2, 5], (None, None)),
+        None,
+        "two calls hold no one parting"
+    );
+    // Ours alone: the vendor's accesses around it, both inside one call.
+    assert_eq!(
+        held(&extents, &[], (Some(2), Some(2))),
+        extents.first().copied()
+    );
+    assert_eq!(held(&extents, &[], (Some(2), Some(4))), None);
+    assert_eq!(held(&extents, &[], (None, Some(2))), None);
+}

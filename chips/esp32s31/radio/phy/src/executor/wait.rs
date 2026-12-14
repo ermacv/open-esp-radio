@@ -175,24 +175,6 @@ pub enum Departure {
     ///
     /// SOURCE: as [`Self::BbI2cTieReleasedBeforeOpen`].
     BbI2cTieReadBeforeSet,
-    /// A cold start's DAC 0 primed to the first range's, DAC 5: one field
-    /// write of ours the vendor's `phy_tsens_temp_read` does not make (it
-    /// reads its five-entry table past its end).
-    ///
-    /// SOURCE: the stand record HIL_OPEN_PHY_COLD_2026_07_28 (a cold start
-    /// reaches the first temperature pass with DAC 0), ROM_REV0_PHY_TSENS
-    /// (the index past the table) and VENDOR_ORACLE_OPEN_TEMPERATURE_POWER
-    /// (the vendor's handoff writes DAC 5 first), at
-    /// `crate::analog::temperature`'s site; the owner's word, 2026-12-13:
-    /// oer-notes `tasks/671`, "The four departures decided" (block 5); the
-    /// comparison: `cargo vendor-run registration`.
-    TsensDacPrimedAtReset,
-    /// After that prime, the range's field write: ours selects from DAC 5,
-    /// the vendor from the entry it read past its table, so the two field
-    /// writes read and write other values.
-    ///
-    /// SOURCE: as [`Self::TsensDacPrimedAtReset`].
-    TsensDacSelectedAfterPrime,
 }
 
 /// The accesses a comparison admits at a [`Departure`]'s place.
@@ -238,15 +220,6 @@ impl Departure {
             // One read of the word, after the RF circuits' power word
             // is read and written.
             Self::BbI2cTieReadBeforeSet => ("phy_open_i2c_xpd_new", Kinds::Reads, 1, 0, 2),
-            // Ours: a field write after the field's read, the host's
-            // two accesses and the bus's three.
-            Self::TsensDacPrimedAtReset => ("phy_tsens_temp_read", Kinds::ReadsAndWrites, 0, 5, 0),
-            // Both: the field read again (the host's two accesses, the
-            // command's two, its two reads) and its write (the host's
-            // two, the bus's three).
-            Self::TsensDacSelectedAfterPrime => {
-                ("phy_tsens_temp_read", Kinds::ReadsAndWrites, 11, 11, 0)
-            }
         };
         Admits {
             vendor_function,

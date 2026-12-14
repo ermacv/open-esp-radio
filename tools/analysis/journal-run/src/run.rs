@@ -97,6 +97,10 @@ pub struct Calls<'c> {
     /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
     /// [`Mark::SpanEnded`].
     pub span: Option<u32>,
+    /// The first address of each function a pair of the caller's holds:
+    /// a call to it is marked [`Mark::PairedBegan`], its return
+    /// [`Mark::PairedEnded`], so that a parting is placed in it.
+    pub paired: &'c [u32],
     /// The first address of each weak function the product's link
     /// replaces by its own, with its name: a call to it is marked
     /// [`Mark::Overridden`], and its own code runs.
@@ -127,6 +131,9 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     marked_return: Vec<Option<u32>>,
     /// The return address of the span's call, while it runs.
     span_return: Option<u32>,
+    /// The paired function called and that call's return address, while
+    /// it runs.
+    paired_return: Option<(u32, u32)>,
 }
 
 impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
@@ -143,6 +150,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
             labels: Vec::new(),
             marked_return: vec![None; calls.marked.len()],
             span_return: None,
+            paired_return: None,
         }
     }
 
@@ -244,6 +252,22 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             (Some(_), Some(back)) if target == back => {
                 self.span_return = None;
                 self.edge(Mark::SpanEnded);
+            }
+            _ => {}
+        }
+        // A paired function's call, as a span's: to that call's return.
+        match self.paired_return {
+            None if self.calls.paired.contains(&target) => {
+                if let Some(back) = registers.get(Reg::RA) {
+                    self.paired_return = Some((target, back));
+                    self.flush();
+                    self.mark(Mark::PairedBegan(target));
+                }
+            }
+            Some((entry, back)) if target == back => {
+                self.paired_return = None;
+                self.flush();
+                self.mark(Mark::PairedEnded(entry));
             }
             _ => {}
         }

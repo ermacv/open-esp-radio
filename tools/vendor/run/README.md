@@ -141,10 +141,55 @@ same as well. Nothing names a register or a range exempt: what a span
 leaves out is what its procedure does. A case that names no span is
 compared as before.
 
+## Pairs
+
+A pair exists for a procedure in which ours departs from the vendor by
+decision, and for no other (`src/pairs.rs`, one module a pair under
+`src/pairs/`). It is a value: the vendor's function by its symbol, our
+procedure, the vendor's start, its cases (each the models' script), the
+names of its stated differences, and its expectation.
+
+- **The start** of a ROM function (`Start::RomInLibrary`): the
+  library-linked image, the library's `phy_get_romfunc_addr` run first (it
+  writes the library's bus leaves into the ROM's function table,
+  `rom_phyFuns`), and the ROM's PHY state pointer `phy_param_rom` on a
+  zeroed block of the pair's. Each pair says, with its `SOURCE:`, which
+  fields of that block its function reads, and that it writes them first.
+- **The steps** of each side: the journal's view with each write of a host's
+  control word read as its command of the analog bus (`bus_view`), the
+  busy polls of that word left out, every other access, and the time asked
+  between them (holds, timers' waits, waits for a device). Time is compared
+  by what it asks, as the time plane compares it. The hosts answer idle at
+  their first read: a host busy for a time is each side's clock's
+  convention (ours samples its settle before its first read, the vendor's
+  machine reads at once), and a wait would show on one side alone.
+- **The expectation** (`Pair::expected`) is computed from the vendor's
+  steps: each stated difference with its reason and its `SOURCE:` in the
+  pair's module, every other step the vendor's exactly. It is never a list
+  written out by hand, and nothing of a pair lies in the product: the
+  procedure carries no mark.
+
+`cargo vendor-run pair [NAME]` runs one pair or every pair: per case,
+whether ours is the expectation, and where not, the vendor's steps, ours
+and the expectation. Exit 0 where every case holds, 1 where one parts.
+
+| Pair | Vendor | Ours | Stated differences |
+| --- | --- | --- | --- |
+| `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | the DAC at reset (0) primed to DAC 5; each side selects from the range it entered with |
+
+**The one rule of the whole run.** The vendor's run marks each call of a
+pair's function (`Mark::PairedBegan`, `Mark::PairedEnded`). A block whose
+vendor accesses all lie inside one such call, or, where only ours's
+accesses part, whose vendor accesses just before and just after it both
+do, is held by that pair: it is printed as held and is no parting. A
+consequence of a departure outside the paired function's call (a later
+procedure that reads what the departure left) is not held: it parts and is
+named.
+
 ## Declarations
 
-Two kinds of difference are declared where they arise, and what they
-explain is not compared.
+The kinds of difference below are declared where they arise, and what they
+explain is not compared. Each goes as its procedure gets a pair.
 
 **A departure of ours.** Where ours departs from the vendor's operations by
 the owner's word (an operation left out under `CLAUDE.md`'s `REDUNDANT:`
@@ -157,20 +202,6 @@ for an operation left out), and how many of our accesses lie between the
 mark and that place. Ours calls `WaitTally::departed` there, which does
 nothing on hardware; our counter marks `Mark::Departed`. No address is in
 this tool.
-
-**A value derived from a departure.** Where a departure leaves the two
-sides in another state, and the same accesses that follow differ only in a
-value that state gives, the difference is declared here
-(`src/derived.rs`), not in our code: our code cannot know what the vendor
-holds. One is declared, the TSENS DAC after `TsensDacPrimedAtReset`. A
-pair of the analog bus's control words naming the DAC's register and
-differing only in the DAC field's bits (the places are the register
-model's) is explained where each side's write is the selection
-(`oer_chips_esp32s31_radio_phy::selected_from`) from the DAC that side
-last read and the code it last read, the code the same on both; where
-each side's read is the DAC that side last wrote; and where both lie after
-our admitted mark of the departure. Any other difference, or the same one
-before the departure, stays a block. The explained pairs leave both views.
 
 **A fault of the vendor's model.** A weak function of the vendor's library
 that the product's link replaces by its own, and the vendor's model runs
@@ -239,9 +270,12 @@ of each plane where they part, and the time plane over the whole run.
 
 `cargo vendor-run all` runs every comparison, each with its arguments'
 defaults (the comparisons are the command line's subcommands, so a new one
-joins), and prints one Markdown table: each comparison's exit code, its
-access blocks, its write blocks and its time's partings (a pbus-clear's
-cases added). `--out DIR` writes each comparison's report
+joins), and every pair, and prints two Markdown tables: each comparison's
+exit code, its access blocks, its write blocks and its time's partings (a
+pbus-clear's cases added); each pair's exit code, its cases, how many part
+and its stated differences, counted, so that the list of pairs and what it
+lets through is seen. A pair's row in `table.tsv` is named
+`pair:<name>`; its report is `pair-<name>.txt`. `--out DIR` writes each comparison's report
 (`<comparison>.txt`) and the table's rows (`table.tsv`, a line each:
 comparison, exit code and the three counts, `-` where a comparison could
 not run) into `DIR`. `--since FILE` reads the rows of an earlier run and

@@ -8,7 +8,7 @@ fn every_comparison_is_each_subcommand_with_its_defaults() {
     let subcommands: Vec<String> = Cli::command()
         .get_subcommands()
         .map(|subcommand| subcommand.get_name().to_owned())
-        .filter(|name| !matches!(name.as_str(), "all" | "pins" | "help"))
+        .filter(|name| !matches!(name.as_str(), "all" | "pins" | "pair" | "help"))
         .collect();
     assert_eq!(names, subcommands);
     assert!(every.iter().any(|comparison| matches!(

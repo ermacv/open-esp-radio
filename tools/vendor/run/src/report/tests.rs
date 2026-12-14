@@ -157,6 +157,7 @@ fn registration_of(
         vendor_state: Default::default(),
         procedures: None,
         vendor_calls: crate::blocks::calls(vendor),
+        vendor_paired: crate::pairs::extents(vendor),
         marks: crate::blocks::marks(ours, vendor, &OVERRIDES),
         spans: None,
     }
@@ -617,7 +618,6 @@ const fn departed_after(
     before: usize,
 ) -> Entry<Mark> {
     Entry::Mark(Mark::Departed(Departure {
-        name: "test",
         vendor_function: function,
         vendor_kinds: kinds,
         vendor_at_most: vendor,
@@ -936,4 +936,78 @@ fn the_counts_of_several_cases_add() {
             time_partings: 33
         }
     );
+}
+
+/// A parting whose vendor side lies wholly inside a call of a pair's
+/// function is held by the pair: the verdict is the same where nothing
+/// else parts, and a parting outside the call still parts.
+#[test]
+fn a_parting_inside_a_paired_call_is_held_by_its_pair() {
+    let paired = |value: u32| {
+        vec![
+            write(1),
+            Entry::Mark(Mark::PairedBegan(CODE)),
+            write(value),
+            Entry::Mark(Mark::PairedEnded(CODE)),
+            write(3),
+        ]
+    };
+    let ours = [write(1), write(9), write(3)];
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &ours,
+        &paired(2),
+        returned(),
+    ));
+    assert_eq!(verdict, Verdict::Same, "{out}");
+    assert!(out.contains("held by its pair"), "{out}");
+    // Ours alone writes inside the call: held where the vendor's accesses
+    // on both sides of it lie in the call.
+    let ours_more = [write(1), write(2), write(8), write(3)];
+    let vendor_inside = [
+        write(1),
+        Entry::Mark(Mark::PairedBegan(CODE)),
+        write(2),
+        Entry::Mark(Mark::PairedEnded(CODE)),
+        write(3),
+    ];
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &ours_more,
+        &vendor_inside,
+        returned(),
+    ));
+    assert_eq!(
+        verdict,
+        Verdict::Differs,
+        "the extra write lies after the call's last access: {out}"
+    );
+    let vendor_around = [
+        write(1),
+        Entry::Mark(Mark::PairedBegan(CODE)),
+        write(2),
+        write(4),
+        Entry::Mark(Mark::PairedEnded(CODE)),
+        write(3),
+    ];
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &[write(1), write(2), write(8), write(4), write(3)],
+        &vendor_around,
+        returned(),
+    ));
+    assert_eq!(
+        verdict,
+        Verdict::Same,
+        "the extra write lies between two of the call's: {out}"
+    );
+    // The same parting outside any paired call parts.
+    let (out, verdict) = registered(&registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &ours,
+        &[write(1), write(2), write(3)],
+        returned(),
+    ));
+    assert_eq!(verdict, Verdict::Differs, "{out}");
+    assert!(!out.contains("held by its pair"), "{out}");
 }
