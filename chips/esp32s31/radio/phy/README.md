@@ -178,15 +178,18 @@ The operations (`target_port::owner`):
   grant-protect request. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
   to 511 is not written, and the pass's RFPLL outcome counts it
   (`entries_out_of_range`): that entry keeps the tuning it had;
-- `enable_wifi_rx` and `disable_wifi_rx` are lent `&mut RfOpen`.
+- `enable_wifi_rx` and `disable_wifi_rx` are lent `&mut RfOpen`;
+- `measure_temperature` is lent `&mut RfOpen`: a sensor read whose wait ran
+  out leaves the PHY up, and nothing of the pass has run.
 
-Every operation that can fail takes the guard by value (the receive path's
-switch, which cannot, is lent it):
+Every other operation that can fail takes the guard by value (the receive
+path's switch, which cannot, is lent it):
 its failure gives its leaf cause, and the core it took was dropped inside
 it, so the PHY is down and the place that saw the failure is gone, by
 types.
-A guard reads the registered state (`state`, `calibration_snapshot`) and sets
-the tracking's threshold.
+A guard reads the registered state (`state`, `calibration_snapshot`). A
+tracking pass is measured, decided by the application's policy on the
+measurement, and executed by `track` (`src/tracking/README.md`).
 
 The take-down, the core's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order

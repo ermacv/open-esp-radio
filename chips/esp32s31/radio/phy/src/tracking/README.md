@@ -69,30 +69,44 @@ Full cold registration and cache replay belong to
 pass. A serializable calibration snapshot does not certify hardware
 restoration.
 
-`PhyCalibrationTrackingParameters::decision()` is the single read-only
-thermal decision the calibration tracking's program
-(`target_port::tracking`) reads before each branch. It exposes independent
-RX and shared TX demand, their reference samples, absolute deltas
-and thresholds in sensor units. Equality is due; a zero diagnostic threshold
-forces both branches. It does not commit references, certify sample freshness
-or provide RF authority. The common branch can obtain a new temperature during
-channel restoration. TX demand is evaluated again after that restoration and
-gain cleanup, so it can become due or cease to be due. An initial decision is
-not an immutable list of jobs for an entire maintenance pass.
+A pass is three steps, each its own call:
+
+1. **Measure.** `measure_temperature` reads the sensor once. That read is
+   the vendor's last child of `phy_param_track_tot`; here it comes before
+   the pass. The value and its window go into the state as the record of
+   what was measured and when, and come back as `tracking::Measured`.
+2. **Decide.** The application's policy decides; the PHY holds no
+   threshold. The policy reads `PhyState::tracking_inputs`: the measured
+   temperature, each branch's shift from the temperature it last ran at
+   (`TemperatureShift`, in sensor units), and the time since the last pass.
+   It answers a `TrackingDecision`, a `Branch::{Run, Keep}` for each of the
+   RFPLL, the TX power's recomputation, the common branch and the transmit
+   branch. `Measured::decide` joins the decision to its measurement. It
+   uses the measurement once, so no decision can be made on a value kept
+   from before.
+3. **Execute.** `track` takes the `Decided` and runs the vendor's children
+   in their order, each as the decision names it. The Wi-Fi PHY-I2C band is
+   not part of the decision: it is a table of the temperature, written on
+   every pass where the band changed.
+
+Both calibration branches are decided before either runs, on the same
+measurement. Each branch commits that measurement as its reference. The
+common branch's channel restore still reads the sensor where the vendor's
+does, but that reading decides nothing. The vendor commits it as the
+transmit reference and decides the transmit branch on it; that difference
+is stated in the pass's comparison.
 
 ```mermaid
 flowchart TD
-    retained[Retained temperature and independent references] --> common{Common demand due?}
-    common -- yes --> rx[DCODE and RX gain calibration]
-    rx --> restore[Restore channel and obtain temperature]
-    restore --> cleanup[Restore baseband and gain compensation]
-    cleanup --> tx{Reevaluate shared TX demand}
-    common -- no --> tx
-    tx -- yes --> transmit[Wi-Fi TXDC and gain publication, then one cleanup]
-    tx -- no --> outcome[Return typed calibration outcome]
-    transmit --> outcome
-    rx -. each branch's end .-> refs[Its reference written at the temperature]
-    transmit -. its end .-> refs
+    measure[Measure the temperature] --> decide[The policy decides on the measurement]
+    decide --> rfpll{RFPLL?}
+    rfpll --> band[Wi-Fi PHY-I2C band, by its table]
+    band --> power{TX power?}
+    power --> common{Common branch?}
+    common -- run --> rx[D-code, RX gain, channel restore]
+    rx --> tx{Transmit branch?}
+    common -- keep --> tx
+    tx -- run --> txdc[TX DC through the power detector, gain]
 ```
 
 ## Current parent and grant boundaries
@@ -160,10 +174,9 @@ The PHY keeps no recorder of its own: a measurement is an event under `oer_trace
 with its reader in a probe, added in one change with it. Default observers
 require no clock or storage.
 
-The vendor's temperature-tracking debug
-policy is a value of the state (`PhyState::set_temperature_tracking_debug`),
-which the tracking tests set to force branches. The PHY has no code under the
-debug-control class (`cfg(oer_debug_control)`).
+The vendor's temperature-tracking debug policy has no counterpart: a test
+that forces a branch decides `Branch::Run` for it. The PHY has no code under
+the debug-control class (`cfg(oer_debug_control)`).
 
 The RX gain's recalibration calls the one procedure `rx::gain::rx_gain`
 whole, under the exclusive PHY owner, over the state's tables in their place,

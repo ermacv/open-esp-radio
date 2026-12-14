@@ -10,11 +10,14 @@ use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
     PhyRfCloseTemperatureFailure, PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop,
-    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, observe_temperature_with_hal,
-    pass,
+    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, measure,
+    observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
-    tracking::{PhyParamTrackingPolicy, i2c},
+    tracking::{
+        Branch, CalibrationBranches, Measured, Temperature, TemperatureShift, TrackingDecision,
+        TrackingInputs, i2c,
+    },
     tx_dc, tx_power,
 };
 use oer_tools_analysis_journal_run::{
@@ -161,10 +164,49 @@ const PHY_PARAM_9: Argument = Argument::Byte {
     offset: Offset::new(9),
 };
 
-/// The debug policy's two bytes of the forced pass and the forced
+/// The vendor's debug policy's two bytes of the forced pass and the forced
 /// calibration track: the calibration's own threshold (bit 1 of the
-/// first), zero.
+/// first), zero. Ours is told the calibration's two branches run.
 const FORCED_DEBUG: [u8; 2] = [2, 0];
+
+/// The vendor's thresholds, as the policy our side is decided by: the
+/// RFPLL at 15 (`phy_rfpll_cap_track_new`'s default), the TX power at 10
+/// (`phy_txpwr_cal_track_new`'s relaxed threshold, `phy_param[0x1ab]` = 1;
+/// oer-notes `research/671-registration-path-table-2026-12-13.md` §3), the
+/// calibration at 30 (`phy_cal_param_track`'s default), each a shift of at
+/// least that.
+const VENDOR_RFPLL: u16 = 15;
+const VENDOR_TX_POWER: u16 = 10;
+const VENDOR_CALIBRATION: u16 = 30;
+
+/// Whether a branch runs at `shift` for `threshold`, as the vendor decides.
+fn at(shift: TemperatureShift, threshold: u16) -> Branch {
+    if shift >= TemperatureShift::from_sensor_units(threshold) {
+        Branch::Run
+    } else {
+        Branch::Keep
+    }
+}
+
+/// The vendor's decision over `inputs`, the calibration's two branches run
+/// where `forced` (its debug threshold of zero).
+fn vendor_decision(inputs: &TrackingInputs, forced: bool) -> TrackingDecision {
+    let calibration = if forced { 0 } else { VENDOR_CALIBRATION };
+    TrackingDecision {
+        rfpll: at(inputs.rfpll, VENDOR_RFPLL),
+        tx_power: at(inputs.tx_power, VENDOR_TX_POWER),
+        common: at(inputs.common, calibration),
+        transmit: at(inputs.transmit, calibration),
+    }
+}
+
+/// The inputs at the state's temperature now, for a child run alone.
+fn inputs_now(state: &PhyState) -> TrackingInputs {
+    state.tracking_inputs_at(
+        Temperature::from_sensor_units(state.temperature_observation().value),
+        oer_portable_time::Instant::from_micros(0),
+    )
+}
 
 /// The debug policy's two bytes of the forced RFPLL track: the RFPLL's own
 /// threshold (bit 0 of the first), zero.
@@ -230,21 +272,19 @@ impl Family {
                 "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
             }
             Self::Channel(_) => "oer_chips_esp32s31_radio_phy::channel",
-            Self::Pass => "oer_chips_esp32s31_radio_phy::pass",
+            Self::Pass => "oer_chips_esp32s31_radio_phy::{measure, pass}",
             Self::PassForced => {
-                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, pass"
+                "oer_chips_esp32s31_radio_phy::{measure, pass}, the calibration's branches run"
             }
             Self::TxDc => "oer_chips_esp32s31_radio_phy::tx_dc",
             Self::Dcode => "oer_chips_esp32s31_radio_phy::dcode",
             Self::TrackRfpll => "oer_chips_esp32s31_radio_phy::rfpll",
-            Self::TrackRfpllForced => {
-                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, rfpll"
-            }
+            Self::TrackRfpllForced => "oer_chips_esp32s31_radio_phy::rfpll, told to run",
             Self::TrackWifiI2c => "oer_chips_esp32s31_radio_phy::tracking::i2c::track",
             Self::TrackTxPower => "oer_chips_esp32s31_radio_phy::tx_power",
             Self::TrackCalibration => "oer_chips_esp32s31_radio_phy::calibration",
             Self::TrackCalibrationForced => {
-                "oer_chips_esp32s31_radio_phy::PhyState::set_temperature_tracking_debug, calibration"
+                "oer_chips_esp32s31_radio_phy::calibration, both branches told to run"
             }
         }
     }
@@ -374,12 +414,34 @@ impl Family {
 
     /// Our procedure over `hardware`, the `state` our registration left
     /// and the `tuned` channel it answered, its waits on `counter`.
+    /// What our side does before its compared part: for the pass, the
+    /// measurement, an operation of its own that the pass's owner makes
+    /// before the pass (tasks/682), so that only `pass` is compared with
+    /// `phy_param_track_tot`. The vendor's read at that function's end lies
+    /// inside its call of `phy_tsens_temp_read`, held by that pair.
+    fn before(
+        self,
+        counter: &Counting<'_, Devices>,
+        hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        state: &mut PhyState,
+    ) -> Result<Option<Measured>, String> {
+        match self {
+            Self::Pass | Self::PassForced => {
+                measure(counter, hardware, state, &mut NoopPhyTargetObserver)
+                    .map(Some)
+                    .map_err(|error| format!("our measurement before the pass: {error:?}"))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn ours(
         self,
         counter: &Counting<'_, Devices>,
         hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
         state: &mut PhyState,
         tuned: oer_chips_esp32s31_radio_phy::ChannelRequest,
+        measured: Option<Measured>,
     ) -> Option<Result<String, String>> {
         let mut grant = Grant::default();
         match self {
@@ -433,18 +495,14 @@ impl Family {
                 )
             }
             Self::TrackRfpll | Self::TrackRfpllForced => {
-                if self == Self::TrackRfpllForced {
-                    state.set_temperature_tracking_debug(
-                        FORCED_RFPLL_DEBUG[0],
-                        FORCED_RFPLL_DEBUG[1],
-                    );
-                }
-                let threshold = state
-                    .temperature_tracking_debug()
-                    .rfpll_threshold_override();
+                let branch = if self == Self::TrackRfpllForced {
+                    Branch::Run
+                } else {
+                    at(inputs_now(state).rfpll, VENDOR_RFPLL)
+                };
                 Some(
                     rfpll::<RomShortDelay, _, _, _>(
-                        counter, hardware, &mut grant, state, tuned, threshold,
+                        counter, hardware, &mut grant, state, tuned, branch,
                     )
                     .map(|corrected| {
                         format!("corrected {corrected}, grant edges {:?}", grant.edges)
@@ -471,17 +529,20 @@ impl Family {
                     .map_err(|fault| format!("{fault:?}")),
             ),
             Self::TrackTxPower => Some(
-                tx_power::<RomShortDelay, _, _, _>(counter, hardware, &mut grant, state, tuned)
-                    .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
-                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+                tx_power::<RomShortDelay, _, _, _>(
+                    counter,
+                    hardware,
+                    &mut grant,
+                    state,
+                    tuned,
+                    at(inputs_now(state).tx_power, VENDOR_TX_POWER),
+                )
+                .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
+                .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
             ),
             Self::TrackCalibration | Self::TrackCalibrationForced => {
-                if self == Self::TrackCalibrationForced {
-                    state.set_temperature_tracking_debug(FORCED_DEBUG[0], FORCED_DEBUG[1]);
-                }
-                let threshold = state
-                    .temperature_tracking_debug()
-                    .calibration_threshold_override();
+                let inputs = inputs_now(state);
+                let decision = vendor_decision(&inputs, self == Self::TrackCalibrationForced);
                 Some(
                     calibration::<RomShortDelay, _, _, _, _>(
                         counter,
@@ -490,31 +551,42 @@ impl Family {
                         &mut NoopPhyTargetObserver,
                         state,
                         tuned,
-                        threshold,
+                        CalibrationBranches {
+                            common: decision.common,
+                            transmit: decision.transmit,
+                            decided_at: inputs.temperature,
+                        },
                     )
                     .map(|progress| format!("{progress:?}, grant edges {:?}", grant.edges))
                     .map_err(|stop: Stop| format!("{stop:?}, grant edges {:?}", grant.edges)),
                 )
             }
-            Self::Pass | Self::PassForced => {
-                if self == Self::PassForced {
-                    state.set_temperature_tracking_debug(FORCED_DEBUG[0], FORCED_DEBUG[1]);
-                }
-                let policy = PhyParamTrackingPolicy::for_registered_state(state);
-                Some(
-                    pass::<RomShortDelay, _, _, _, _>(
-                        counter,
-                        hardware,
-                        &mut grant,
-                        &mut NoopPhyTargetObserver,
-                        state,
-                        tuned,
-                        policy,
-                    )
-                    .map(|outcome| format!("{outcome:?}, grant edges {:?}", grant.edges))
-                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
-                )
-            }
+            // Ours measures first, then decides by the vendor's numbers,
+            // then runs the pass (tasks/682): the vendor's last child, the
+            // temperature, is ours's first step.
+            // Ours decides by the vendor's numbers on the measurement made
+            // before the compared part, then runs the pass (tasks/682).
+            Self::Pass | Self::PassForced => Some(
+                measured
+                    .ok_or_else(|| "no measurement before the pass".to_owned())
+                    .and_then(|measured| {
+                        let inputs = state
+                            .tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
+                        let decided =
+                            measured.decide(vendor_decision(&inputs, self == Self::PassForced));
+                        pass::<RomShortDelay, _, _, _, _>(
+                            counter,
+                            hardware,
+                            &mut grant,
+                            &mut NoopPhyTargetObserver,
+                            state,
+                            tuned,
+                            decided,
+                        )
+                        .map(|outcome| format!("{outcome:?}, grant edges {:?}", grant.edges))
+                        .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges))
+                    }),
+            ),
         }
     }
 }
@@ -528,7 +600,7 @@ impl Family {
 /// stubs run and the vendor's side has no coexistence write that a whole
 /// image has.
 #[derive(Debug, Default)]
-struct Grant {
+pub(crate) struct Grant {
     held: bool,
     edges: Vec<bool>,
 }
@@ -574,14 +646,17 @@ pub fn compare(
             memories,
             SensorPower::ForRegistration,
             |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
-                Some(Ok(tuned)) => {
-                    begins = ours_log.entries().len();
-                    ours_start = registration::state(&ours_log);
-                    let ended = family.ours(&counter, hardware, &mut state, tuned);
-                    ends = ours_log.entries().len();
-                    ours_end = registration::state(&ours_log);
-                    ended
-                }
+                Some(Ok(tuned)) => match family.before(&counter, hardware, &mut state) {
+                    Err(failed) => Some(Err(failed)),
+                    Ok(measured) => {
+                        begins = ours_log.entries().len();
+                        ours_start = registration::state(&ours_log);
+                        let ended = family.ours(&counter, hardware, &mut state, tuned, measured);
+                        ends = ours_log.entries().len();
+                        ours_end = registration::state(&ours_log);
+                        ended
+                    }
+                },
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
                 None => Some(Err(format!(
                     "our registration did not end within {POLLS} polls"

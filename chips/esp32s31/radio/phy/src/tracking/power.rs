@@ -8,24 +8,16 @@
 //! is deliberately absent.
 
 use crate::{
-    calibration::math::{absolute_temperature, saturate_signed},
-    tracking::parameters::temperature_to_tracking_power,
+    calibration::math::saturate_signed, tracking::parameters::temperature_to_tracking_power,
 };
 
-/// The tracking's threshold, in degrees: the relaxed one, selected by the
-/// byte `phy_txpwr_cal_track_new` reads, which is set; the strict pair
-/// (4 beyond a reference delta of 7, else 2) is never selected.
-///
-/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
-/// `phy_param[0x1ab]` = 1 (oer-notes/research/620-step2-2026-12-07.md,
-/// section 2); its one access in libphy and the rev0 ROM is the load in
-/// `phy_txpwr_cal_track_new` (+68) that selects the threshold, and nothing
-/// writes it (Blobray `field-accesses --offset 427 --width 1`, pins
-/// `esp32s31/libphy` and `esp32s31/rom`, `--abi riscv-integer
-/// --call-summaries`; oer-notes/research/671-registration-path-table-2026-12-13.md,
-/// section 3). The analysis leaves 2 544 accesses with an unknown address,
-/// so a write it cannot place is not excluded.
-const RELAXED_THRESHOLD: u8 = 10;
+/// The temperature the tracking computes from: Wi-Fi's, bounded to
+/// [−60, 80]. The policy's shift for the TX power is this one's from the
+/// temperature the gain base was last computed at
+/// ([`crate::PhyState::tracking_inputs`]).
+pub(crate) const fn bounded_temperature(temperature: i16) -> i16 {
+    saturate_signed(temperature as i32, 80, -60) as i16
+}
 
 /// Caller-owned inputs that the vendor reads from the shared `phy_param` image.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,24 +39,23 @@ pub struct PhyTxPowerTrackingRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingDecision {
     pub bounded_temperature: i16,
-    pub threshold: u8,
     pub gain_base: i8,
     pub recomputed: bool,
     pub update_required: bool,
 }
 
-/// Compute the exact branch decision of `phy_txpwr_cal_track_new`.
+/// What `phy_txpwr_cal_track_new` does, its recomputation told by
+/// `recompute` (the policy's choice; the vendor's is its relaxed threshold
+/// of 10 on the bounded temperature's shift from the last tracking): the
+/// gain base recomputed from the bounded temperature, or kept, and whether
+/// it differs from the published one.
 pub const fn decide_tx_power_tracking(
     request: PhyTxPowerTrackingRequest,
     parameters: PhyTxPowerTrackingParameters,
+    recompute: crate::tracking::decision::Branch,
 ) -> PhyTxPowerTrackingDecision {
-    let threshold = RELAXED_THRESHOLD;
-    // Wi-Fi's upper bound.
-    let bounded_temperature =
-        saturate_signed(parameters.current_temperature as i32, 80, -60) as i16;
-    let tracking_delta =
-        (bounded_temperature as i32).wrapping_sub(parameters.previous_tracking_temperature as i32);
-    let recomputed = absolute_temperature(tracking_delta) >= threshold as u32;
+    let bounded_temperature = bounded_temperature(parameters.current_temperature);
+    let recomputed = matches!(recompute, crate::tracking::decision::Branch::Run);
     let gain_base = if recomputed {
         temperature_to_tracking_power(bounded_temperature, parameters.reference_temperature)
     } else {
@@ -74,7 +65,6 @@ pub const fn decide_tx_power_tracking(
 
     PhyTxPowerTrackingDecision {
         bounded_temperature,
-        threshold,
         gain_base,
         recomputed,
         update_required: request.enabled && gain_base != published_gain_base,

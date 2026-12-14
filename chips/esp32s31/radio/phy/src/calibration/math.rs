@@ -3,15 +3,6 @@
 //! These functions are kept separate from protocol state machines because
 //! they neither access hardware nor retain vendor parameter-image state.
 
-/// Exact non-I/O arithmetic of complete rev0 ROM `phy_abs_temp` at
-/// `0x2f82_5fa2`.
-///
-/// The RV32 sequence computes a wrapping absolute value, so `i32::MIN`
-/// remains `0x8000_0000` rather than trapping or saturating.
-pub const fn absolute_temperature(value: i32) -> u32 {
-    value.wrapping_abs() as u32
-}
-
 /// Exact signed bounds selection of complete rev0 ROM `phy_get_data_sat` at
 /// `0x2f82_6024`.
 ///

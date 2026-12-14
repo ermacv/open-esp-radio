@@ -1,13 +1,6 @@
 use super::*;
 
 #[test]
-fn absolute_temperature_matches_rv32_wrapping_abs() {
-    assert_eq!(absolute_temperature(0), 0);
-    assert_eq!(absolute_temperature(-123), 123);
-    assert_eq!(absolute_temperature(i32::MIN), 0x8000_0000);
-}
-
-#[test]
 fn signed_saturation_preserves_rom_comparison_order() {
     for raw in 0..=u16::MAX {
         let value = i32::from(raw as i16);

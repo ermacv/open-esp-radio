@@ -118,22 +118,19 @@ impl BringUpObserver for Book {
         &mut self,
         mut open: RfOpen<'a, 't>,
         sensor: &PoweredTemperature<'_>,
-        _timer: &RadioTimer<'_>,
+        timer: &RadioTimer<'_>,
     ) -> Result<RfOpen<'a, 't>, Failure> {
         self.keep(RestoreAt::Tuned, with_rf_open(&mut open));
-        open.set_calibration_threshold(
-            oer_chips_esp32s31_radio_phy::CalibrationThreshold::Diagnostic(0),
-        );
-        let tracked = oer_chips_esp32s31_radio_phy::track(
+        let (mut open, pass) = crate::radio::track(
             open,
             sensor,
+            timer,
             oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver,
-        );
-        let (mut open, outcome) = tracked.map_err(|_| (crate::radio::phase::MAINTAIN, 1))?;
-        open.set_calibration_threshold(oer_chips_esp32s31_radio_phy::CalibrationThreshold::Vendor);
+            crate::radio::Policy::CalibrationForced,
+        )?;
         self.keep(
             RestoreAt::Tracked {
-                common: outcome.calibration.common,
+                common: matches!(pass.calibration_common, service::Branch::Committed),
             },
             with_rf_open(&mut open),
         );

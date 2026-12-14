@@ -15,7 +15,6 @@ use crate::{
     rx::gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
     rx::iq::PhyRxIqInitParameters,
     rx::saturation::PhyRxSaturation,
-    tracking::calibration::PhyCalibrationTrackingParameters,
     tracking::i2c::PhyWifiI2cTrackingBand,
     tracking::power::PhyTxPowerTrackingParameters,
     tx::chain::TxResults,
@@ -180,7 +179,6 @@ struct CommonPhyState {
     /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
     /// registration.
     cold: crate::calibration::cold::ColdResults,
-    temperature_debug: [u8; 2],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -269,44 +267,6 @@ pub struct PhyWifiCalibration {
     pub shared_index_dc: [[u16; 2]; 11],
 }
 
-/// The calibration tracking's thermal threshold, in PHY sensor units.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CalibrationThreshold {
-    /// The vendor's: a branch is due when the temperature left its
-    /// reference by 30 units.
-    Vendor,
-    /// A diagnostic threshold. Zero makes the common and the transmit
-    /// branches due at every pass, the temperature unchanged.
-    Diagnostic(u8),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTemperatureTrackingDebug {
-    pub first: u8,
-    pub second: u8,
-}
-
-impl PhyTemperatureTrackingDebug {
-    /// Optional RFPLL-cap threshold selected by the debug policy's first flag.
-    pub const fn rfpll_threshold_override(self) -> Option<u8> {
-        if self.first & 1 != 0 {
-            Some(self.second)
-        } else {
-            None
-        }
-    }
-
-    /// Optional calibration threshold selected independently by the second
-    /// debug-policy flag. Both children intentionally share the same value.
-    pub const fn calibration_threshold_override(self) -> Option<u8> {
-        if self.first & 2 != 0 {
-            Some(self.second)
-        } else {
-            None
-        }
-    }
-}
-
 impl PhyState {
     pub const fn new(config: PhyConfig) -> Self {
         let wifi_tracking_gain_base = INITIAL_WIFI_TX_GAIN_BASE;
@@ -320,7 +280,6 @@ impl PhyState {
                 tracking_gain_base: 0,
                 sensor_index: 2,
                 cold: crate::calibration::cold::ColdResults::UNMEASURED,
-                temperature_debug: [0; 2],
             },
             wifi: WifiPhyState {
                 tracking_gain_base: wifi_tracking_gain_base,
@@ -418,28 +377,6 @@ impl PhyState {
         self.apply_temperature_outcome(self.wifi.tx.iq().temperature);
     }
 
-    pub fn set_temperature_tracking_debug(&mut self, first: u8, second: u8) {
-        self.common.temperature_debug = [first, second];
-    }
-
-    /// Select the calibration tracking's thermal threshold: the debug
-    /// policy's second flag with its value. The RFPLL flag is kept; the two
-    /// children share the value, as the policy's one byte does.
-    pub fn set_calibration_threshold(&mut self, threshold: CalibrationThreshold) {
-        let [first, second] = self.common.temperature_debug;
-        self.common.temperature_debug = match threshold {
-            CalibrationThreshold::Vendor => [first & !2, second],
-            CalibrationThreshold::Diagnostic(value) => [first | 2, value],
-        };
-    }
-
-    pub const fn temperature_tracking_debug(&self) -> PhyTemperatureTrackingDebug {
-        PhyTemperatureTrackingDebug {
-            first: self.common.temperature_debug[0],
-            second: self.common.temperature_debug[1],
-        }
-    }
-
     pub const fn rx_gain_memory_parameters(&self) -> PhyRxGainMemoryParameters {
         PhyRxGainMemoryParameters {
             wifi_auxiliary: self.wifi.rx_iq_coefficient,
@@ -519,13 +456,51 @@ impl PhyState {
     pub(crate) const fn rfpll_tracking_request(
         &self,
         channel: ChannelRequest,
-        threshold_override: Option<u8>,
     ) -> crate::tracking::rfpll::Request {
         crate::tracking::rfpll::Request {
             current_temperature: self.common.temperature,
             reference_temperature: self.common.references.rfpll(),
             current: channel.frequency,
-            threshold_override,
+        }
+    }
+
+    /// What a decision on `measured` is made from: each branch's shift from
+    /// the temperature it last ran at (the TX power's from the bounded
+    /// temperature, as `phy_txpwr_cal_track_new` compares), and the time
+    /// since the last pass at `now`. Changes nothing.
+    pub const fn tracking_inputs(
+        &self,
+        measured: &crate::tracking::decision::Measured,
+        now: oer_portable_time::Instant,
+    ) -> crate::tracking::decision::TrackingInputs {
+        self.tracking_inputs_at(measured.temperature(), now)
+    }
+
+    /// [`Self::tracking_inputs`] at `temperature`: the shifts a decision
+    /// would see there, for a tool that runs one child of the pass alone.
+    /// A pass is still decided only on a measurement
+    /// ([`crate::tracking::decision::Measured::decide`]).
+    pub const fn tracking_inputs_at(
+        &self,
+        temperature: crate::tracking::temperature::Temperature,
+        now: oer_portable_time::Instant,
+    ) -> crate::tracking::decision::TrackingInputs {
+        use crate::tracking::temperature::Temperature;
+        let references = &self.common.references;
+        let bounded = Temperature::from_sensor_units(crate::tracking::power::bounded_temperature(
+            temperature.sensor_units(),
+        ));
+        crate::tracking::decision::TrackingInputs {
+            temperature,
+            rfpll: temperature.shift_from(Temperature::from_sensor_units(references.rfpll())),
+            tx_power: bounded
+                .shift_from(Temperature::from_sensor_units(references.power_tracking())),
+            common: temperature.shift_from(Temperature::from_sensor_units(references.common())),
+            transmit: temperature.shift_from(Temperature::from_sensor_units(references.transmit())),
+            since: match self.tracked_at {
+                Some(at) => now.checked_duration_since(at),
+                None => None,
+            },
         }
     }
 
@@ -535,34 +510,38 @@ impl PhyState {
         self.common.references.commit_rfpll(reference);
     }
 
-    /// Project the RX and shared TX semantic references consumed by
-    /// `phy_cal_param_track`.
-    pub const fn calibration_tracking_parameters(
-        &self,
-        threshold_override: Option<u8>,
-    ) -> PhyCalibrationTrackingParameters {
-        PhyCalibrationTrackingParameters {
-            current_temperature: self.common.temperature,
-            common_reference_temperature: self.common.references.common(),
-            transmit_reference_temperature: self.common.references.transmit(),
-            threshold_override,
-        }
+    /// The temperature and the calibration's two references, for a test
+    /// that reads what a pass committed.
+    #[cfg(test)]
+    pub(crate) const fn calibration_references(&self) -> (i16, i16, i16) {
+        (
+            self.common.temperature,
+            self.common.references.common(),
+            self.common.references.transmit(),
+        )
     }
 
     /// The calibration tracking's common branch ended in success: its
-    /// reference is the temperature now, which its channel read.
-    pub(crate) const fn commit_common_reference(&mut self) {
+    /// reference is the temperature that decided it.
+    pub(crate) const fn commit_common_reference(
+        &mut self,
+        decided_at: crate::tracking::temperature::Temperature,
+    ) {
         self.common
             .references
-            .commit_common(self.common.temperature);
+            .commit_common(decided_at.sensor_units());
     }
 
     /// The calibration tracking's transmit branch ended in success: its
-    /// reference is the temperature now.
-    pub(crate) const fn commit_transmit_reference(&mut self) {
+    /// reference is the temperature that decided it, not the reading the
+    /// common branch's channel made after it (the vendor's; tasks/682).
+    pub(crate) const fn commit_transmit_reference(
+        &mut self,
+        decided_at: crate::tracking::temperature::Temperature,
+    ) {
         self.common
             .references
-            .commit_transmit(self.common.temperature);
+            .commit_transmit(decided_at.sensor_units());
     }
 
     /// Project the semantic state consumed by periodic TX-power tracking.

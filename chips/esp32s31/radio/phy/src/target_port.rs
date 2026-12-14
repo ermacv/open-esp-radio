@@ -25,14 +25,13 @@ use crate::{
     channel::ChannelRequest,
     state::PhyState,
     target_executor::{PhyTargetPortError, write_i2c_direct},
-    tracking::parameters::PhyParamTrackingOutcome,
 };
 
 mod owner;
 pub use owner::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, register, select_channel,
-    switch_channel, track, wake,
+    TrackingFailure, WakeFailure, close, disable_wifi_rx, enable_wifi_rx, measure_temperature,
+    register, select_channel, switch_channel, track, wake,
 };
 mod domain;
 pub use domain::register_state;

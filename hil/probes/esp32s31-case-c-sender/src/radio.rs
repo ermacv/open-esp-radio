@@ -35,6 +35,7 @@ use oer_chips_esp32s31_radio_phy::{
     executor::wait::{Polled, WaitTally, Waited},
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
+    tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -486,17 +487,77 @@ pub(crate) fn track_if_due<'a, 't>(
     if let Tracking::NotBefore(_) = tracking_due(open.state(), timer.now()) {
         return Ok((open, None));
     }
-    track(open, sensor, dac).map(|(open, pass)| (open, Some(pass)))
+    track(open, sensor, timer, dac, Policy::Vendor).map(|(open, pass)| (open, Some(pass)))
 }
 
-/// The PHY's tracking pass, observed by `observer`: RF's proof, and the
-/// pass as the PHY answered it with the temperature it left in the state.
+/// The probes' tracking policy: the application's, which the PHY does not
+/// hold (tasks/682). The vendor's numbers, as policy values: a branch runs
+/// when the temperature has moved from its reference by at least its
+/// threshold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Policy {
+    /// The vendor's thresholds for every branch.
+    Vendor,
+    /// The vendor's for the RFPLL and the TX power, and the calibration's
+    /// two branches run whatever the temperature (the vendor's debug
+    /// policy's threshold of zero).
+    CalibrationForced,
+}
+
+/// The RFPLL's threshold. SOURCE: libphy `phy_rfpll_cap_track_new`'s
+/// default, 15 sensor units.
+const RFPLL_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(15);
+
+/// The TX power's threshold, on the bounded temperature's shift from its
+/// last tracking. SOURCE: libphy `phy_txpwr_cal_track_new`'s relaxed
+/// threshold, selected by `phy_param[0x1ab]` = 1 of the initial data
+/// (oer-notes `research/671-registration-path-table-2026-12-13.md` §3).
+const TX_POWER_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(10);
+
+/// The calibration's threshold. SOURCE: libphy `phy_cal_param_track`'s
+/// default, 30 sensor units.
+const CALIBRATION_THRESHOLD: TemperatureShift = TemperatureShift::from_sensor_units(30);
+
+impl Policy {
+    /// The decision on `inputs`.
+    fn decide(self, inputs: &TrackingInputs) -> TrackingDecision {
+        let at = |shift: TemperatureShift, threshold: TemperatureShift| {
+            if shift >= threshold {
+                Branch::Run
+            } else {
+                Branch::Keep
+            }
+        };
+        let calibration = |shift| match self {
+            Self::Vendor => at(shift, CALIBRATION_THRESHOLD),
+            Self::CalibrationForced => Branch::Run,
+        };
+        TrackingDecision {
+            rfpll: at(inputs.rfpll, RFPLL_THRESHOLD),
+            tx_power: at(inputs.tx_power, TX_POWER_THRESHOLD),
+            common: calibration(inputs.common),
+            transmit: calibration(inputs.transmit),
+        }
+    }
+}
+
+/// The PHY's tracking pass, observed by `observer`: the temperature
+/// measured, `policy`'s decision on it, the pass that executes it; RF's
+/// proof, and the pass as the PHY answered it with the temperature it
+/// left in the state.
 pub(crate) fn track<'a, 't>(
-    open: RfOpen<'a, 't>,
+    mut open: RfOpen<'a, 't>,
     sensor: &PoweredTemperature<'_>,
-    observer: impl PhyTargetObserver,
+    timer: &RadioTimer<'_>,
+    mut observer: impl PhyTargetObserver,
+    policy: Policy,
 ) -> Result<(RfOpen<'a, 't>, service::TrackingPass), Failure> {
-    let (open, outcome) = oer_chips_esp32s31_radio_phy::track(open, sensor, observer)
+    let measured =
+        oer_chips_esp32s31_radio_phy::measure_temperature(&mut open, sensor, &mut observer)
+            .map_err(|_| (phase::MAINTAIN, 2))?;
+    let inputs = open.state().tracking_inputs(&measured, timer.now());
+    let decided = measured.decide(policy.decide(&inputs));
+    let (open, outcome) = oer_chips_esp32s31_radio_phy::track(open, sensor, observer, decided)
         .map_err(|_| (phase::MAINTAIN, 0))?;
     let child = |updated: bool| {
         if updated {
