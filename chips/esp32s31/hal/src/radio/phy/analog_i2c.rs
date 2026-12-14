@@ -36,30 +36,6 @@ impl<T: SharedPhyAccess + ?Sized> AnalogI2cPowerAccess for PowerPort<'_, T> {
             SharedPhyAccess::tie_baseband_i2c_power(self.0);
         }
     }
-
-    fn analog_i2c_is_powered(&self) -> bool {
-        SharedPhyAccess::analog_i2c_is_powered(self.0)
-    }
-
-    fn set_analog_i2c_power(&mut self, enabled: bool) {
-        if enabled {
-            SharedPhyAccess::power_on_analog_i2c(self.0);
-        } else {
-            SharedPhyAccess::power_off_analog_i2c(self.0);
-        }
-    }
-
-    fn analog_i2c_reset_is_released(&self) -> bool {
-        SharedPhyAccess::analog_i2c_reset_is_released(self.0)
-    }
-
-    fn set_analog_i2c_reset_released(&mut self, released: bool) {
-        if released {
-            SharedPhyAccess::release_analog_i2c_reset(self.0);
-        } else {
-            SharedPhyAccess::assert_analog_i2c_reset(self.0);
-        }
-    }
 }
 
 /// Clear the RF-circuit power image inside complete `phy_xpd_rf_new`.

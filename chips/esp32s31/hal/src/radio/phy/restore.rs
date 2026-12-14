@@ -14,8 +14,6 @@ use crate::radio::phy::i2c::Placed;
 /// Preparing TX-DC PWDET was rejected before any register access.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TxDcPwdetPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
-    TemperatureUnavailable,
     /// Another calibration still owns the one pending restore operation.
     RestorePending,
 }
@@ -36,8 +34,6 @@ pub enum TxDcPwdetLifecycleError {
 /// Preparing the Bluetooth TX-power analog-control restore was rejected.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlPrepareError {
-    /// The physical temperature/SAR-I2C owner is idle (`TemperatureIdle`).
-    TemperatureUnavailable,
     /// Another calibration still owns the shared restore slot.
     RestorePending,
 }
@@ -51,11 +47,9 @@ pub enum BluetoothTxPowerControlRestoreError {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Restore {
+    /// No calibration's restore is pending.
     #[default]
-    TemperatureIdle,
-    /// Acquired TSENS/SAR-I2C with no pending calibration restore. The other
-    /// payload variants retain that acquisition while a calibration borrows it.
-    Empty,
+    Idle,
     TxDcPwdet(TxDcPwdetFields),
     BluetoothTxPowerControl {
         low: u8,
@@ -87,7 +81,7 @@ impl PhyRouteState {
     /// Enter a route with the root's registration counter and no restore.
     pub(crate) const fn new(registration: PhyRegistration) -> Self {
         Self {
-            restore: Restore::TemperatureIdle,
+            restore: Restore::Idle,
             registration,
         }
     }
@@ -99,27 +93,10 @@ impl PhyRouteState {
     }
 
     /// Leave the route: retire the current registration and return the
-    /// counter to the neutral root. The caller has checked that no restore
-    /// obligation remains.
+    /// counter to the neutral root. The PHY's take-down, which gives the
+    /// right back for the reunion, ended every restore obligation.
     pub(crate) fn into_registration(self) -> PhyRegistration {
-        debug_assert_eq!(self.restore, Restore::TemperatureIdle);
         self.registration.retired()
-    }
-
-    pub(super) fn resources_mut(&mut self) -> &mut Restore {
-        &mut self.restore
-    }
-
-    const fn temperature_unavailable(&self) -> bool {
-        matches!(self.restore, Restore::TemperatureIdle)
-    }
-
-    /// A powered route fixture; no MMIO is performed by this test owner.
-    #[cfg(test)]
-    fn powered_for_test() -> Self {
-        let mut route = Self::for_host_test();
-        route.restore = Restore::Empty;
-        route
     }
 
     /// The registration that currently describes the route's PHY, if any.
@@ -137,17 +114,16 @@ impl PhyRouteState {
     }
 
     /// What must be restored, with the saved fields: the take-down's one
-    /// question. After it the slot holds no obligation; TSENS's
-    /// acquisition stays as it was.
+    /// question. After it the slot holds no obligation.
     pub(crate) fn take_owed(&mut self) -> Owed {
         let owed = match self.restore {
-            Restore::TemperatureIdle | Restore::Empty => return Owed::Nothing,
+            Restore::Idle => return Owed::Nothing,
             Restore::TxDcPwdet(fields) => Owed::TxDcPwdet(fields),
             Restore::BluetoothTxPowerControl { low, high } => {
                 Owed::BluetoothTxPowerControl { low, high }
             }
         };
-        self.restore = Restore::Empty;
+        self.restore = Restore::Idle;
         owed
     }
 
@@ -166,10 +142,7 @@ impl PhyRouteState {
         capture: impl FnOnce(&Port) -> TxDcPwdetFields,
         apply: impl FnOnce(&mut Port),
     ) -> Result<(), TxDcPwdetPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(TxDcPwdetPrepareError::TemperatureUnavailable);
-        }
-        if self.restore != Restore::Empty {
+        if self.restore != Restore::Idle {
             return Err(TxDcPwdetPrepareError::RestorePending);
         }
         self.restore = Restore::TxDcPwdet(capture(port));
@@ -186,17 +159,14 @@ impl PhyRouteState {
             return Err(TxDcPwdetRestoreError::RestoreNotPending);
         };
         restore(fields);
-        self.restore = Restore::Empty;
+        self.restore = Restore::Idle;
         Ok(())
     }
 
     pub(crate) fn prepare_bluetooth_tx_power_control(
         &mut self,
     ) -> Result<(), BluetoothTxPowerControlPrepareError> {
-        if self.temperature_unavailable() {
-            return Err(BluetoothTxPowerControlPrepareError::TemperatureUnavailable);
-        }
-        if self.restore != Restore::Empty {
+        if self.restore != Restore::Idle {
             return Err(BluetoothTxPowerControlPrepareError::RestorePending);
         }
         self.restore = Restore::BluetoothTxPowerControl {
@@ -243,7 +213,7 @@ impl PhyRouteState {
         if !self.bluetooth_tx_power_control_pending() {
             return Err(BluetoothTxPowerControlRestoreError::RestoreNotPending);
         }
-        self.restore = Restore::Empty;
+        self.restore = Restore::Idle;
         Ok(())
     }
 }

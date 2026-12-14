@@ -14,6 +14,7 @@ struct ChannelRegisters<'radio> {
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
     bus: &'radio mut crate::radio::phy::registers::AnalogBus,
+    sensor: &'radio crate::radio::phy::temperature::PoweredTemperature<'radio>,
 }
 
 impl ChannelRegisters<'_> {
@@ -49,6 +50,7 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
         phy: &'radio mut RadioPhyRegisters,
         restore: &'radio mut PhyRouteState,
         bus: &'radio mut crate::radio::phy::registers::AnalogBus,
+        sensor: &'radio crate::radio::phy::temperature::PoweredTemperature<'radio>,
     ) -> Self {
         Self {
             platform,
@@ -57,6 +59,7 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
                 phy,
                 restore,
                 bus,
+                sensor,
             },
         }
     }
@@ -96,6 +99,21 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 }
 
 impl<P> SharedPhyAccess for RadioChannelHal<'_, P> {}
+
+impl<P> crate::system::owner::SensorAccess for RadioChannelHal<'_, P> {
+    fn read_temperature<W: crate::wait::Wait>(
+        &mut self,
+        wait: W,
+    ) -> Result<
+        crate::radio::phy::temperature::Reading,
+        crate::radio::phy::temperature::SensorFault<W::Exhausted>,
+    > {
+        self.registers.sensor.read(
+            crate::peripherals::analog_bus::Master::new(&mut self.registers.bus.master),
+            wait,
+        )
+    }
+}
 
 impl<P> RadioChannelHal<'_, P> {
     /// Borrow the platform through the channel transaction.

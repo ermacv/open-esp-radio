@@ -872,7 +872,7 @@ registers = ["MODEM_CTRL0", "MODEM_CONF"]
 [[partitions.parts]]
 name = "PmuRadio"
 instance = "PMU"
-registers = ["HP_ACTIVE_ICG_MODEM", "IMM_HP_CK_POWER_0", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG", "RF_PWC", "ANA_PERI_PWR_CTRL"]
+registers = ["HP_ACTIVE_ICG_MODEM", "IMM_HP_CK_POWER_0", "IMM_SLEEP_SYSCLK", "IMM_MODEM_ICG", "RF_PWC"]
 
 [[partitions.parts]]
 name = "PmuActiveCkPower"
@@ -1041,16 +1041,6 @@ name = "LpAonClkrst"
 instance = "LP_AON_CLKRST"
 registers = ["LP_AONCLKRST_RTC_SAR2_PWDET_CCT"]
 description = "PHY power-detector circuit mode."
-
-[[partitions.parts]]
-name = "LpPericlkrst"
-instance = "LP_PERICLKRST"
-registers = ["TSENS_CTRL"]
-
-[[partitions.parts]]
-name = "LpTsens"
-instance = "LP_TSENS"
-registers = ["CTRL", "CLK_CONF"]
 
 [[partitions.parts]]
 name = "PhyMemory"
@@ -1392,6 +1382,26 @@ registers = ["PSRAM_D_PIN0", "PSRAM_Q_PIN0", "PSRAM_WP_PIN0", "PSRAM_HOLD_PIN0",
 name = "LpAnaBrownout"
 instance = "LP_ANA_PERI"
 registers = ["LP_ANA_BOD_MODE0_CNTL", "LP_ANA_BOD_MODE1_CNTL", "LP_ANA_FIB_ENABLE"]
+
+[[partitions]]
+name = "TemperatureSensorPeripherals"
+member = "temperature_sensor"
+description = "The temperature sensor: its block, its clock and reset, and the peripheral (SAR) analog I2C's power and reset, whose SAR block holds the sensor's range. A device above the radio: its owner powers it and lends the powered sensor."
+
+[[partitions.parts]]
+name = "LpPericlkrst"
+instance = "LP_PERICLKRST"
+registers = ["TSENS_CTRL"]
+
+[[partitions.parts]]
+name = "LpTsens"
+instance = "LP_TSENS"
+registers = ["CTRL", "CLK_CONF"]
+
+[[partitions.parts]]
+name = "PmuSarI2c"
+instance = "PMU"
+registers = ["ANA_PERI_PWR_CTRL"]
 
 [[partitions]]
 name = "AnalogBusPeripherals"

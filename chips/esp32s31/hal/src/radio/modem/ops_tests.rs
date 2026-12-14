@@ -879,46 +879,6 @@ golden!(
 );
 
 golden!(
-    power_on_analog_i2c,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::power_on_analog_i2c(&mut b);
-    },
-    [(0, &[(0x0208, 0x40000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    power_off_analog_i2c,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::power_off_analog_i2c(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0208, 0xbfffffff)])]
-);
-
-golden!(
-    release_analog_i2c_reset,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::release_analog_i2c_reset(&mut b);
-    },
-    [(0, &[(0x0208, 0x80000000)]), (u32::MAX, &[])]
-);
-
-golden!(
-    assert_analog_i2c_reset,
-    PmuRadio,
-    pmu,
-    |b| {
-        ops::assert_analog_i2c_reset(&mut b);
-    },
-    [(0, &[]), (u32::MAX, &[(0x0208, 0x7fffffff)])]
-);
-
-golden!(
     initialize_shared_modem_power_state_map,
     ModemLpconPower,
     modem_lpcon,
@@ -1340,22 +1300,6 @@ owner_golden!(
 );
 
 owner_golden!(
-    owner_power_off_analog_i2c,
-    |r| {
-        r.power_off_analog_i2c();
-    },
-    [(0, &[]), (u32::MAX, &[("pmu_radio", 0x0208, 0xbfffffff)])]
-);
-
-owner_golden!(
-    owner_assert_analog_i2c_reset,
-    |r| {
-        r.assert_analog_i2c_reset();
-    },
-    [(0, &[]), (u32::MAX, &[("pmu_radio", 0x0208, 0x7fffffff)])]
-);
-
-owner_golden!(
     owner_power_on_rf_circuits,
     |r| {
         r.power_on_rf_circuits();
@@ -1372,22 +1316,6 @@ owner_golden!(
         (0, &[("pmu_radio", 0x00f0, 0x10000000)]),
         (u32::MAX, &[("pmu_radio", 0x00f0, 0x10000000)])
     ]
-);
-
-owner_golden!(
-    owner_power_on_analog_i2c,
-    |r| {
-        r.power_on_analog_i2c();
-    },
-    [(0, &[("pmu_radio", 0x0208, 0x40000000)]), (u32::MAX, &[])]
-);
-
-owner_golden!(
-    owner_release_analog_i2c_reset,
-    |r| {
-        r.release_analog_i2c_reset();
-    },
-    [(0, &[("pmu_radio", 0x0208, 0x80000000)]), (u32::MAX, &[])]
 );
 
 owner_golden!(

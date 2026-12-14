@@ -1,16 +1,32 @@
-//! Route-owned TSENS and peripheral SAR-I2C resources.
+//! The temperature sensor: a device beside the analog bus, above the PHY.
+//!
+//! Its words are its block (`LP_TSENS`), its clock and reset
+//! (`LP_PERICLKRST.TSENS_CTRL`) and the peripheral (SAR) analog I2C's power
+//! and reset (`PMU.ANA_PERI_PWR_CTRL`), whose SAR block holds the sensor's
+//! range. The split hands the device to the composition, which powers it
+//! and lends the powered sensor to what reads it.
+//!
+//! Two types: [`TemperatureDevice`], the device off, and
+//! [`PoweredTemperature`], made from it by a power-on and switching it off
+//! at its end. The reading ([`PoweredTemperature::read`], rev0 ROM
+//! `phy_tsens_temp_read`) is the powered sensor's, over the analog bus's
+//! master lent for its transactions.
 //!
 //! SOURCE: pinned IDF `phy_override.c::phy_set_tsens_power`,
 //! `sar_tsens_ctrl.c`, `sar_periph_ctrl_common.c` and S31
-//! `regi2c_ctrl_ll.h`. The linked override, rather than the MMIO-only
-//! libphy/ROM leaf, owns the last-release/first-acquire power/reset edges.
+//! `regi2c_ctrl_ll.h` (the power and reset edges), complete
+//! `phy_tsens_read_init` (the readout path), rev0 ROM `phy_tsens_temp_read`
+//! (the reading).
+#![forbid(unsafe_code)]
 
-use super::restore::Restore;
-use crate::radio::phy::RadioPhyRegisters;
-use crate::system::owner::{SharedPhyAccess, phy_parts_mut};
 use oer_chips_esp32s31_pac::{
-    dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
+    analog_i2c, dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
 };
+
+use crate::peripherals::analog_bus::{self, Master, Request};
+use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use crate::wait::Wait;
+use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 
 pub mod ops;
 
@@ -18,139 +34,329 @@ pub mod ops;
 pub const SAR_I2C_RESET_SETTLE: oer_portable_settle::SettleLimit =
     oer_portable_settle::SettleLimit::constant::<1>();
 
-/// Why the physical temperature/SAR-I2C owner could not change epoch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TemperaturePowerError {
-    AlreadyAcquired,
+/// The temperature sensor's device, off: its three words.
+pub struct TemperatureDevice<P: RadioPlacement = ChipPlacement> {
+    clock_reset: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
+    sensor: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+    sar: oer_chips_esp32s31_pac::pmu::PmuSarI2c<P::Pmu>,
 }
 
-/// Whether an acquisition first configures the cold readout path.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Acquisition {
-    /// RF initialization: the readout path is configured first.
-    Cold,
-    /// After an RF close: the path is configured already.
-    Warm,
-}
-
-trait TemperaturePort {
-    fn cold_readout_prefix(&mut self);
-    fn hold_sar_reset(&mut self);
-    fn release_sar_reset(&mut self);
-    fn power_on_sar(&mut self);
-    fn power_off_sar(&mut self);
-    fn sensor_clock(&mut self, clock: LpTsensClkEn);
-    fn sensor_reset(&mut self, reset: Reset);
-    fn sensor_power(&mut self, power: PowerUp);
-}
-
-impl<P: crate::radio::phy::registers::RadioPlacement> TemperaturePort for RadioPhyRegisters<P> {
-    fn cold_readout_prefix(&mut self) {
-        // SOURCE: complete phy_tsens_read_init, before its tail call to the
-        // linked IDF phy_set_tsens_power override. Preserve all four RMWs.
-        let blocks = &mut self.peripherals;
-        ops::enable_register_bank(&mut blocks.lp_tsens);
-        ops::set_clock(&mut blocks.lp_periclkrst, LpTsensClkEn::Enabled);
-        ops::enable_phy_readout(&mut blocks.lp_tsens);
-        ops::enable_phy_conversion(&mut blocks.lp_tsens);
-    }
-    fn hold_sar_reset(&mut self) {
-        self.assert_analog_i2c_reset();
-    }
-    fn release_sar_reset(&mut self) {
-        self.release_analog_i2c_reset();
-    }
-    fn power_on_sar(&mut self) {
-        self.power_on_analog_i2c();
-    }
-    fn power_off_sar(&mut self) {
-        self.power_off_analog_i2c();
-    }
-    fn sensor_clock(&mut self, clock: LpTsensClkEn) {
-        ops::set_clock(&mut self.peripherals.lp_periclkrst, clock);
-    }
-    fn sensor_reset(&mut self, reset: Reset) {
-        ops::set_reset(&mut self.peripherals.lp_periclkrst, reset);
-    }
-    fn sensor_power(&mut self, power: PowerUp) {
-        ops::set_power(&mut self.peripherals.lp_tsens, power);
+impl TemperatureDevice {
+    /// The device of the generated ownership partition. No MMIO.
+    pub(crate) fn new(
+        parts: oer_chips_esp32s31_pac::ownership::TemperatureSensorPeripherals,
+    ) -> Self {
+        Self {
+            clock_reset: parts.lp_periclkrst,
+            sensor: parts.lp_tsens,
+            sar: parts.pmu_sar_i2c,
+        }
     }
 }
 
-// Cold RF init acquires TSENS before calibration can own a restore slot.
-// Keeping the restore payload inside the acquired state expresses that
-// lifetime without a second field or an independent SAR-I2C reference count.
-impl Restore {
-    fn acquire_with(
+impl<P: RadioPlacement> TemperatureDevice<P> {
+    /// The device over a journal's or a test's blocks.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn of_parts(
+        clock_reset: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
+        sensor: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
+        sar: oer_chips_esp32s31_pac::pmu::PmuSarI2c<P::Pmu>,
+    ) -> Self {
+        Self {
+            clock_reset,
+            sensor,
+            sar,
+        }
+    }
+
+    /// Power the sensor on for a registration: the readout path first
+    /// (complete `phy_tsens_read_init`'s four read-modify-writes: the
+    /// register bank, the clock, the readout and the conversion), then the
+    /// power-on of [`Self::power_on`]. `settle` completes the named 1 µs
+    /// settle between the SAR's reset and its power.
+    pub fn power_on_for_registration(
         &mut self,
-        port: &mut impl TemperaturePort,
-        settle_reset: impl FnOnce(),
-        acquisition: Acquisition,
-    ) -> Result<(), TemperaturePowerError> {
+        settle: impl FnOnce(),
+    ) -> PoweredTemperature<'_, P> {
+        ops::enable_register_bank(&mut self.sensor);
+        ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Enabled);
+        ops::enable_phy_readout(&mut self.sensor);
+        ops::enable_phy_conversion(&mut self.sensor);
+        self.power_on(settle)
+    }
+
+    /// Power the sensor on, the override's first acquire: the SAR's reset
+    /// held, the settle, its power, its reset released; then the sensor's
+    /// clock, its reset pulsed, its power.
+    pub fn power_on(&mut self, settle: impl FnOnce()) -> PoweredTemperature<'_, P> {
+        ops::hold_sar_reset(&mut self.sar);
+        settle();
+        ops::power_on_sar(&mut self.sar);
+        ops::release_sar_reset(&mut self.sar);
+        ops::set_clock(&mut self.clock_reset, LpTsensClkEn::Enabled);
+        ops::set_reset(&mut self.clock_reset, Reset::Asserted);
+        ops::set_reset(&mut self.clock_reset, Reset::Released);
+        ops::set_power(&mut self.sensor, PowerUp::Enabled);
+        PoweredTemperature { device: self }
+    }
+
+    /// The SAR's power and reset word as the record keeps it: a
+    /// diagnostic's reading. Writes nothing.
+    pub fn observe_power_word(&self) -> u32 {
+        self.sar.read_ana_peri_pwr_ctrl().record_word()
+    }
+}
+
+/// The temperature sensor powered: made from the device by a power-on;
+/// its drop switches it off.
+#[must_use = "letting the powered sensor go switches it off"]
+pub struct PoweredTemperature<'s, P: RadioPlacement = ChipPlacement> {
+    device: &'s mut TemperatureDevice<P>,
+}
+
+impl<P: RadioPlacement> PoweredTemperature<'_, P> {
+    /// A device taken as powered without a write: a journal's comparison of
+    /// a procedure that reads the sensor, whose power is not its own.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn taken_as_powered(device: &mut TemperatureDevice<P>) -> PoweredTemperature<'_, P> {
+        PoweredTemperature { device }
+    }
+
+    /// Rev0 ROM `phy_tsens_temp_read`, whole: the range's DAC read over the
+    /// bus, the sensor's code sampled, the temperature computed in that
+    /// range, and the range the temperature names written where the range
+    /// does not hold it. The vendor writes the range's DAC on every sample
+    /// outside the range, even when it selects the same DAC again; so does
+    /// this. Each transaction's wait is a copy of `wait`.
+    ///
+    /// # Errors
+    ///
+    /// - [`SensorFault::Bus`]: a wait ran out; the fault keeps its byte.
+    /// - [`SensorFault::Dac`]: the DAC read from the bus is none of the
+    ///   table's; nothing was sampled or written.
+    pub fn read<W: Wait>(
+        &self,
+        mut master: Master<'_, P::I2c>,
+        wait: W,
+    ) -> Result<Reading, SensorFault<W::Exhausted>> {
+        let dac = analog_bus::read_field(master.renew(), DAC, wait).map_err(SensorFault::Bus)?;
+        let current = if dac == RESET_DAC {
+            // The vendor reads its table past its end here; ours primes the
+            // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
+            // 2026-12-13: the departure is accepted (tasks/671); its pair is
+            // `cargo vendor-run pair tsens-temp-read`.
+            analog_bus::write_field(master.renew(), TemperatureRange::Dac5.dac_value(), wait)
+                .map_err(SensorFault::Bus)?;
+            TemperatureRange::Dac5
+        } else {
+            match TemperatureRange::of_dac(dac) {
+                Some(range) => range,
+                None => return Err(SensorFault::Dac(dac)),
+            }
+        };
+        let code = ops::read_code(&self.device.sensor);
+        let temperature = temperature_from_code(code, current.calibration());
+        let next = selected_from(current, code);
+        if !current.holds(temperature) {
+            analog_bus::write_field(master, next.dac_value(), wait).map_err(SensorFault::Bus)?;
+        }
+        Ok(Reading {
+            temperature,
+            sensor_index: current.index(),
+            next_dac: next.dac(),
+            found_dac: dac,
+        })
+    }
+}
+
+impl<P: RadioPlacement> Drop for PoweredTemperature<'_, P> {
+    /// The switch-off: the sensor's power, its clock, the SAR's power, the
+    /// SAR's reset held. The override's last release writes the first
+    /// three; the reset held leaves the word as the power-on's first write
+    /// begins from.
+    fn drop(&mut self) {
+        let device = &mut *self.device;
+        ops::set_power(&mut device.sensor, PowerUp::Disabled);
+        ops::set_clock(&mut device.clock_reset, LpTsensClkEn::Disabled);
+        ops::power_off_sar(&mut device.sar);
+        ops::hold_sar_reset(&mut device.sar);
+    }
+}
+
+/// A reading: the temperature in the sensor's units, the range it was
+/// read in, the DAC the read selected and the DAC it found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Reading {
+    pub temperature: i16,
+    pub sensor_index: u8,
+    pub next_dac: u8,
+    pub found_dac: u8,
+}
+
+/// Why a reading did not end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SensorFault<E> {
+    /// A transaction's wait ran out: its byte and exhaustion.
+    Bus(analog_bus::Fault<E>),
+    /// The DAC read from the bus is none of the table's.
+    Dac(u8),
+}
+
+/// The sensor's DAC field on its routed byte.
+const DAC: AnalogField<Request> = match analog_bus::routed_field(
+    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
+) {
+    Some(field) => field,
+    None => panic!("a host serves the field's block"),
+};
+
+/// The DAC's reset value: a cold start reaches the first temperature pass
+/// with it.
+///
+/// SOURCE[HIL_OPEN_PHY_COLD_2026_07_28]: rev0 cold start reaches the first
+/// baseband temperature pass with DAC 0. SOURCE[ROM_REV0_PHY_TSENS]:
+/// `phy_tsens_dac_to_index(0)` returns index 5 for the five-entry table at
+/// 0x2f84_d9ec, so following the ROM literally would read out of bounds.
+/// SOURCE[VENDOR_ORACLE_OPEN_TEMPERATURE_POWER]: the vendor-to-open handoff
+/// writes DAC 5 before its first open temperature sample.
+const RESET_DAC: u8 = 0;
+
+/// The DAC `value` in its field, built at compile time.
+const fn dac(value: u8) -> FieldValue<Request> {
+    match DAC.place(value) {
+        Some(placed) => placed,
+        None => panic!("the constant fits its analog field"),
+    }
+}
+
+/// One range of the sensor's table, the 30-byte `phy_tsens_attribute`
+/// object at ROM address 0x2f84_d9ec, named by its DAC.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TemperatureRange {
+    Dac5,
+    Dac7,
+    Dac15,
+    Dac11,
+    Dac10,
+}
+
+impl TemperatureRange {
+    /// The range a DAC read from the bus selects, if it is the table's:
+    /// the one translation of the field's code.
+    pub const fn of_dac(dac: u8) -> Option<Self> {
+        match dac {
+            5 => Some(Self::Dac5),
+            7 => Some(Self::Dac7),
+            15 => Some(Self::Dac15),
+            11 => Some(Self::Dac11),
+            10 => Some(Self::Dac10),
+            _ => None,
+        }
+    }
+
+    /// The range's index in the table.
+    pub const fn index(self) -> u8 {
         match self {
-            Self::TemperatureIdle => {}
-            _ => return Err(TemperaturePowerError::AlreadyAcquired),
-        }
-        if acquisition == Acquisition::Cold {
-            port.cold_readout_prefix();
-        }
-        port.hold_sar_reset();
-        settle_reset();
-        port.power_on_sar();
-        port.release_sar_reset();
-        port.sensor_clock(LpTsensClkEn::Enabled);
-        port.sensor_reset(Reset::Asserted);
-        port.sensor_reset(Reset::Released);
-        port.sensor_power(PowerUp::Enabled);
-        *self = Self::Empty;
-        Ok(())
-    }
-
-    fn release_with(&mut self, port: &mut impl TemperaturePort) {
-        if let Self::Empty = self {
-            port.sensor_power(PowerUp::Disabled);
-            port.sensor_clock(LpTsensClkEn::Disabled);
-            port.power_off_sar();
-            *self = Self::TemperatureIdle;
+            Self::Dac5 => 0,
+            Self::Dac7 => 1,
+            Self::Dac15 => 2,
+            Self::Dac11 => 3,
+            Self::Dac10 => 4,
         }
     }
+
+    /// The range's DAC, the field's code.
+    pub const fn dac(self) -> u8 {
+        match self {
+            Self::Dac5 => 5,
+            Self::Dac7 => 7,
+            Self::Dac15 => 15,
+            Self::Dac11 => 11,
+            Self::Dac10 => 10,
+        }
+    }
+
+    /// The range's DAC in its field, built at compile time.
+    pub const fn dac_value(self) -> FieldValue<Request> {
+        const DAC5: FieldValue<Request> = dac(5);
+        const DAC7: FieldValue<Request> = dac(7);
+        const DAC15: FieldValue<Request> = dac(15);
+        const DAC11: FieldValue<Request> = dac(11);
+        const DAC10: FieldValue<Request> = dac(10);
+        match self {
+            Self::Dac5 => DAC5,
+            Self::Dac7 => DAC7,
+            Self::Dac15 => DAC15,
+            Self::Dac11 => DAC11,
+            Self::Dac10 => DAC10,
+        }
+    }
+
+    /// The range's calibration offset.
+    const fn calibration(self) -> i8 {
+        match self {
+            Self::Dac5 => -2,
+            Self::Dac7 => -1,
+            Self::Dac15 => 0,
+            Self::Dac11 => 1,
+            Self::Dac10 => 2,
+        }
+    }
+
+    /// Whether `temperature` lies in the range, its ends included.
+    const fn holds(self, temperature: i16) -> bool {
+        let (low, high) = match self {
+            Self::Dac5 => (50, 125),
+            Self::Dac7 => (20, 100),
+            Self::Dac15 => (-10, 80),
+            Self::Dac11 => (-30, 50),
+            Self::Dac10 => (-40, 20),
+        };
+        temperature >= low && temperature <= high
+    }
+
+    /// `phy_tsens_dac_cal`'s selection: this range while it holds
+    /// `temperature`, else the range the temperature names.
+    pub const fn selected(self, temperature: i16) -> Self {
+        if self.holds(temperature) {
+            self
+        } else if temperature > 99 {
+            Self::Dac5
+        } else if temperature > 79 {
+            Self::Dac7
+        } else if temperature >= -9 {
+            Self::Dac15
+        } else if temperature < -29 {
+            Self::Dac10
+        } else {
+            Self::Dac11
+        }
+    }
 }
 
-/// Configure the cold read path and acquire TSENS/SAR-I2C at the existing
-/// RF-init action. `settle_reset` completes the named 1 µs hardware settle.
-pub fn initialize(
-    registers: &mut impl SharedPhyAccess,
-    settle_reset: impl FnOnce(),
-) -> Result<(), TemperaturePowerError> {
-    let (phy, state) = phy_parts_mut(registers);
-    state
-        .resources_mut()
-        .acquire_with(phy, settle_reset, Acquisition::Cold)
+/// The range the read selects after it reads `code` in `found`, the range
+/// whose DAC it found: `found` while it holds the temperature `code` gives
+/// there, else the range that temperature names (`phy_tsens_dac_cal`).
+pub const fn selected_from(found: TemperatureRange, code: u8) -> TemperatureRange {
+    found.selected(temperature_from_code(code, found.calibration()))
 }
 
-/// First acquire after RF close: reset SAR-I2C, then clock/reset/enable TSENS.
-pub fn acquire(
-    registers: &mut impl SharedPhyAccess,
-    settle_reset: impl FnOnce(),
-) -> Result<(), TemperaturePowerError> {
-    let (phy, state) = phy_parts_mut(registers);
-    state
-        .resources_mut()
-        .acquire_with(phy, settle_reset, Acquisition::Warm)
+/// The ROM's conversion of a code read in a range of calibration
+/// `calibration` to the sensor's units.
+pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
+    // The ROM's 32-bit arithmetic: a byte times 44 and a signed byte times
+    // 2 788 cannot wrap.
+    let scaled = (code as i32)
+        .wrapping_mul(44)
+        .wrapping_add((calibration as i32).wrapping_mul(-2_788));
+    if scaled > 27_151 {
+        250
+    } else {
+        let temperature = scaled.wrapping_sub(2_052) / 100;
+        if temperature < -200 {
+            -200
+        } else {
+            temperature as i16
+        }
+    }
 }
-
-/// Last release after RF close, and the PHY's take-down's step: where
-/// TSENS is held with no calibration's obligation, disable it, its clock,
-/// then SAR-I2C power; otherwise nothing.
-pub fn release(registers: &mut impl SharedPhyAccess) {
-    let (phy, state) = phy_parts_mut(registers);
-    state.resources_mut().release_with(phy);
-}
-
-/// Sample one unsigned sensor code.
-pub fn read_code(registers: &impl SharedPhyAccess) -> u8 {
-    ops::read_code(&crate::phy_blocks(registers).lp_tsens)
-}
-
-#[cfg(test)]
-mod tests;

@@ -493,42 +493,6 @@ pub(crate) fn tie_baseband_i2c_power<P: Placement>(
     registers.trigger_imm_hp_ck_power_0_tie_high_xpd_bb_i2c();
 }
 
-// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
-pub(crate) fn power_on_analog_i2c<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
-) {
-    registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_xpd_perif_i2c();
-    });
-}
-
-// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
-pub(crate) fn power_off_analog_i2c<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
-) {
-    registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.clear_xpd_perif_i2c();
-    });
-}
-
-// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
-pub(crate) fn release_analog_i2c_reset<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
-) {
-    registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.set_rstb_perif_i2c();
-    });
-}
-
-// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
-pub(crate) fn assert_analog_i2c_reset<P: Placement>(
-    registers: &mut oer_chips_esp32s31_pac::pmu::PmuRadio<P>,
-) {
-    registers.modify_ana_peri_pwr_ctrl(|w| {
-        w.clear_rstb_perif_i2c();
-    });
-}
-
 // SOURCE: S31_MODEM_LPCON_STRUCT, ESP_HAL_63E97BE_S31_MODEM_CLOCK_MAP.
 pub(crate) fn initialize_shared_modem_power_state_map<P: Placement>(
     registers: &mut oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPower<P>,

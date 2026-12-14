@@ -241,8 +241,6 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         oer_chips_esp32s31_pac::modem_lpcon::ModemLpconPhyTick<P::ModemLpcon>,
     pub(crate) lp_aon_radio_clock: oer_chips_esp32s31_pac::lp_aonclkrst::LpAonRadioClock<P::LpAon>,
     pub(crate) lp_aon_clkrst: oer_chips_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::LpAon>,
-    pub(crate) lp_periclkrst: oer_chips_esp32s31_pac::lp_peri_clkrst::LpPericlkrst<P::LpPeri>,
-    pub(crate) lp_tsens: oer_chips_esp32s31_pac::tsens::LpTsens<P::Tsens>,
     pub(crate) phy_memory: oer_chips_esp32s31_pac::fe::PhyMemory<P::Fe>,
     #[expect(
         dead_code,
@@ -313,8 +311,6 @@ impl RadioPhyRegisters {
                 modem_lpcon_phy_tick: parts.modem_lpcon_phy_tick,
                 lp_aon_radio_clock: parts.lp_aon_radio_clock,
                 lp_aon_clkrst: parts.lp_aon_clkrst,
-                lp_periclkrst: parts.lp_periclkrst,
-                lp_tsens: parts.lp_tsens,
                 phy_memory: parts.phy_memory,
                 phy_nrx_recovered_gaps: parts.phy_nrx_recovered_gaps,
                 phy_pbus: parts.phy_pbus,
