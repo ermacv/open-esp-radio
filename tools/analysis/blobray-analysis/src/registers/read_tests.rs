@@ -53,7 +53,7 @@ impl FunctionSemantics for Decoder {
                     kind: MemoryKind::Load,
                     base: 5,
                     displacement: 0,
-                    width: 4,
+                    width: Width::Word,
                     dest: Some(6),
                     source: None,
                     signed: false,
@@ -69,7 +69,7 @@ impl FunctionSemantics for Decoder {
                     kind: MemoryKind::Load,
                     base: 5,
                     displacement: 0,
-                    width: 4,
+                    width: Width::Word,
                     dest: Some(7),
                     source: None,
                     signed: false,
@@ -85,7 +85,7 @@ impl FunctionSemantics for Decoder {
                     kind: MemoryKind::Store,
                     base: 5,
                     displacement: 0,
-                    width: 4,
+                    width: Width::Word,
                     dest: None,
                     source: Some(6),
                     signed: false,
@@ -199,7 +199,7 @@ fn read_states_and_sink_storage_are_reused() {
             .reads(
                 0,
                 &number(0x20000),
-                4,
+                Width::Word,
                 MemoryKind::Load,
                 &mut Work::new(u64::MAX),
             )
@@ -270,7 +270,8 @@ fn conflicting_mappings_demote_but_a_missing_source_does_not_demote() {
         limits: [0; 4],
         event: 0,
     });
-    let original = Reads::seed(&mut reads, 0, 4, false, u32::MAX, &mut c).expect("load seed");
+    let original =
+        Reads::seed(&mut reads, 0, Width::Word, false, u32::MAX, &mut c).expect("load seed");
     assert_eq!(
         Reads::join(&mut reads, original, 0, &mut c).expect("join absent"),
         original
@@ -312,7 +313,7 @@ fn a_large_straight_line_function_gets_a_size_proportional_budget() {
         .reads(
             0,
             &number(0x20000),
-            4,
+            Width::Word,
             MemoryKind::Load,
             &mut Work::new(u64::MAX),
         )
@@ -374,7 +375,13 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             "a function cannot spend the entire operation budget"
         );
         let result = reads
-            .reads(0, &number(0x20000), 4, MemoryKind::Load, &mut budget)
+            .reads(
+                0,
+                &number(0x20000),
+                Width::Word,
+                MemoryKind::Load,
+                &mut budget,
+            )
             .expect("limited result");
         assert_eq!(
             result.unknown,
@@ -402,7 +409,13 @@ fn a_function_work_limit_leaves_budget_for_the_next_function() {
             )
             .expect("next function still analyzed");
         let result = reads
-            .reads(0, &number(0x20000), 4, MemoryKind::Load, &mut budget)
+            .reads(
+                0,
+                &number(0x20000),
+                Width::Word,
+                MemoryKind::Load,
+                &mut budget,
+            )
             .expect("next result");
         assert!(result.unknown.is_empty());
         assert_eq!(result.uses.first().expect("branch use").bits, u32::MAX);
@@ -485,7 +498,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 .reads(
                     oer_tools_analysis_riscv_decode::Address::new(site),
                     &number(0x20000),
-                    4,
+                    Width::Word,
                     MemoryKind::Load,
                     &mut Work::new(u64::MAX),
                 )
@@ -504,7 +517,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                 .stored(
                     oer_tools_analysis_riscv_decode::Address::new(16),
                     &number(0x20000),
-                    4,
+                    Width::Word,
                     None,
                     &mut Work::new(u64::MAX)
                 )
@@ -606,7 +619,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
                 .reads(
                     oer_tools_analysis_riscv_decode::Address::new(site),
                     &number(0x20000),
-                    4,
+                    Width::Word,
                     MemoryKind::Load,
                     &mut Work::new(u64::MAX)
                 )
@@ -624,7 +637,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
         .stored(
             oer_tools_analysis_riscv_decode::Address::new(24),
             &number(0x20000),
-            4,
+            Width::Word,
             None,
             &mut Work::new(u64::MAX),
         )
@@ -650,12 +663,37 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
         ]
     );
     assert_eq!(
-        write_mask(4, &stored),
+        write_mask(Width::Word, &stored),
         Some(RegisterMask {
             kind: RegisterMaskKind::WriteReplacement,
             bits: 3
         })
     );
+}
+
+#[test]
+fn a_write_replaces_the_bits_of_its_width_that_it_does_not_copy() {
+    let copied = |low: u8, width: u8| StoredBits {
+        low,
+        width,
+        source: StoredBitsSource::Load {
+            address: Some(0x20000),
+            width: 4,
+            low,
+            same_word: true,
+        },
+    };
+    let replaced = |bits: u32| {
+        Some(RegisterMask {
+            kind: RegisterMaskKind::WriteReplacement,
+            bits,
+        })
+    };
+    assert_eq!(write_mask(Width::Byte, &[copied(4, 4)]), replaced(0x0f));
+    assert_eq!(write_mask(Width::Half, &[copied(8, 8)]), replaced(0x00ff));
+    assert_eq!(write_mask(Width::Word, &[copied(16, 16)]), replaced(0xffff));
+    // Bits copied above the write's width preserve nothing it writes.
+    assert_eq!(write_mask(Width::Byte, &[copied(8, 8)]), None);
 }
 
 #[test]

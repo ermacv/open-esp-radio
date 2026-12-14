@@ -46,7 +46,7 @@ pub(super) fn prove(
         kind: MemoryKind::Store,
         base: pointer,
         displacement,
-        width: 1,
+        width: oer_tools_analysis_riscv_decode::Width::Byte,
         ..
     } = operations[store].op()
     else {

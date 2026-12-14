@@ -60,7 +60,7 @@ pub struct FieldAccess {
 pub fn field_accesses<S>(
     facts: &FunctionIndex<'_, S>,
     offset: i64,
-    width: Option<u8>,
+    width: Option<oer_tools_analysis_riscv_decode::Width>,
     absolute_roots: bool,
     c: &mut Work,
 ) -> Result<Vec<FieldAccess>> {
@@ -89,7 +89,7 @@ pub fn field_accesses<S>(
         accesses.push(FieldAccess {
             offset: u64::from(access.offset.get()),
             access: access.access,
-            width: access.width,
+            width: access.width.bytes(),
             root,
             path,
         });

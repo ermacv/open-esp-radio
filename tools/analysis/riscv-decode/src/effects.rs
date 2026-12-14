@@ -128,6 +128,17 @@ pub enum Width {
     Word,
 }
 
+impl Width {
+    /// Its bytes.
+    pub const fn bytes(self) -> u8 {
+        match self {
+            Self::Byte => 1,
+            Self::Half => 2,
+            Self::Word => 4,
+        }
+    }
+}
+
 /// The width of a load, and how a narrower value fills the register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LoadWidth {

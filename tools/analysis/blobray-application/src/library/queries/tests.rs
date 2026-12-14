@@ -62,7 +62,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
             &inputs,
             assumptions,
             148,
-            Some(1),
+            Some(oer_tools_analysis_riscv_decode::Width::Byte),
             &crate::sets::Riscv,
             &mut Work::new(u64::MAX),
             &mut |result, _| {

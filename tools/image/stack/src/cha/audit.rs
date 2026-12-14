@@ -682,7 +682,7 @@ pub(super) fn lifetime(
                     kind: MemoryKind::Store,
                     base,
                     displacement,
-                    width: 4,
+                    width: oer_tools_analysis_riscv_decode::Width::Word,
                     source: Some(source),
                     ..
                 } if source == register && base != register => {

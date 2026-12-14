@@ -201,7 +201,7 @@ impl Memory {
             }
             Contents::Stack(bytes) => {
                 let mut value = 0_u32;
-                for index in 0..width.bytes() {
+                for index in 0..u32::from(width.bytes()) {
                     let at = Address::new(address.get().wrapping_add(index));
                     let byte = offset
                         .checked_add(usize::try_from(index).unwrap_or(usize::MAX))
@@ -230,7 +230,7 @@ impl Memory {
         let (segment, offset) = self.segment_mut(address)?;
         let past = first_past(segment, address);
         let fits = offset
-            .checked_add(usize::try_from(width.bytes()).unwrap_or(usize::MAX))
+            .checked_add(usize::from(width.bytes()))
             .is_some_and(|end| end <= segment.contents.len());
         if !fits && !matches!(segment.contents, Contents::Code(_) | Contents::ReadOnly(_)) {
             return Some(Err(Fault::Unmapped(past)));
@@ -273,7 +273,7 @@ impl Memory {
 /// The `width` bytes of `bytes` from `offset`, little-endian; none if they
 /// run past its end.
 fn gather(bytes: &[u8], offset: usize, width: Width) -> Option<u32> {
-    let length = usize::try_from(width.bytes()).ok()?;
+    let length = usize::from(width.bytes());
     let slice = bytes.get(offset..offset.checked_add(length)?)?;
     Some(
         slice

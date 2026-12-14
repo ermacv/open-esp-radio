@@ -22,10 +22,6 @@ pub enum MemoryKind {
     FloatStore,
 }
 
-/// The widths in bytes of an RV32IMAFC load or store: a byte, a halfword
-/// and a word. A `Memory` operation's `width` is one of them.
-pub const ACCESS_WIDTHS: [u8; 3] = [1, 2, 4];
-
 /// An instruction's bounded local effect, before abstract interpretation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SemanticOp {
@@ -52,7 +48,7 @@ pub enum SemanticOp {
         kind: MemoryKind,
         base: u8,
         displacement: i32,
-        width: u8,
+        width: Width,
         dest: Option<u8>,
         source: Option<u8>,
         swap: bool,
@@ -718,7 +714,7 @@ mod tests {
                     kind,
                     base: 11,
                     displacement: 10,
-                    width: 4,
+                    width: Width::Word,
                     dest,
                     source,
                     swap: false,
@@ -733,7 +729,7 @@ mod tests {
                 kind: MemoryKind::Load,
                 base: 0,
                 displacement: 12,
-                width: 4,
+                width: Width::Word,
                 dest: Some(10),
                 source: None,
                 swap: false,

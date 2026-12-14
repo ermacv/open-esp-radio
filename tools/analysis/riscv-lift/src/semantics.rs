@@ -222,7 +222,7 @@ fn accesses(memory: Memory) -> impl Iterator<Item = SemanticOp> {
                 kind,
                 base: Reg::SP.number(),
                 displacement,
-                width: 4,
+                width: Width::Word,
                 dest: (kind == MemoryKind::Load).then_some(register.number()),
                 source: (kind == MemoryKind::Store).then_some(register.number()),
                 swap: false,
@@ -239,18 +239,13 @@ fn access_of(access: Access) -> SemanticOp {
         Register::Integer(register) => Some(register.number()),
         Register::Float(_) => None,
     };
-    let bytes = |width| match width {
-        Width::Byte => 1,
-        Width::Half => 2,
-        Width::Word => 4,
-    };
     let (kind, width, dest, source, swap, signed) = match access.kind {
         AccessKind::Load { into, width } => (
             match into {
                 Register::Integer(_) => MemoryKind::Load,
                 Register::Float(_) => MemoryKind::FloatLoad,
             },
-            bytes(width.width()),
+            width.width(),
             integer(into),
             None,
             false,
@@ -264,7 +259,7 @@ fn access_of(access: Access) -> SemanticOp {
                 Register::Integer(_) => MemoryKind::Store,
                 Register::Float(_) => MemoryKind::FloatStore,
             },
-            bytes(width),
+            width,
             None,
             integer(from),
             false,
@@ -272,7 +267,7 @@ fn access_of(access: Access) -> SemanticOp {
         ),
         AccessKind::LoadReserved { into } => (
             MemoryKind::LoadReserved,
-            4,
+            Width::Word,
             Some(into.number()),
             None,
             false,
@@ -280,7 +275,7 @@ fn access_of(access: Access) -> SemanticOp {
         ),
         AccessKind::StoreConditional { from, result } => (
             MemoryKind::StoreConditional,
-            4,
+            Width::Word,
             Some(result.number()),
             Some(from.number()),
             false,
@@ -288,7 +283,7 @@ fn access_of(access: Access) -> SemanticOp {
         ),
         AccessKind::Atomic { op, from, into } => (
             MemoryKind::Atomic,
-            4,
+            Width::Word,
             Some(into.number()),
             Some(from.number()),
             op == AmoOp::Swap,

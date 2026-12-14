@@ -163,7 +163,7 @@ fn access(
         reads: reads
             .as_ref()
             .zip(width)
-            .map(|(reads, width)| MmioReadUses::new(reads, width)),
+            .map(|(reads, _)| MmioReadUses::new(reads, observation.width)),
         stored,
     })
 }
@@ -390,15 +390,16 @@ fn collect(
                         None
                     };
                     let reads = if o.address.is_some() || o.indexed.is_some() {
-                        flow.reads(o.fact, c)?
+                        flow.reads(&o, c)?
                     } else {
                         None
                     };
-                    if let FunctionRecord::MemoryAccess { width, .. } = o.fact {
+                    if let FunctionRecord::MemoryAccess { .. } = o.fact {
+                        let width = o.width;
                         o.mask = o.mask.or_else(|| {
                             stored.as_deref().and_then(|stored| {
                                 oer_tools_analysis_blobray_analysis::registers::write_mask(
-                                    *width, stored,
+                                    width, stored,
                                 )
                             })
                         });

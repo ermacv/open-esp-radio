@@ -263,9 +263,8 @@ impl Execution<'_, '_> {
                 signed,
                 ..
             } => {
-                if !matches!(width, 1 | 2 | 4) {
-                    return Ok(false);
-                }
+                // The access's bytes: its width is the decoder's type.
+                let width = width.bytes();
                 let address = integer(
                     IntegerOp::Add,
                     state.register(base),

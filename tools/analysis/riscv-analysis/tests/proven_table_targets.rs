@@ -112,7 +112,7 @@ impl FunctionSemantics for Fixture {
                     kind: MemoryKind::Load,
                     base: 14,
                     displacement: 0,
-                    width: 4,
+                    width: oer_tools_analysis_riscv_decode::Width::Word,
                     dest: Some(15),
                     source: None,
                     swap: false,

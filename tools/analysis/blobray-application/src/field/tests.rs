@@ -110,7 +110,11 @@ fn records() -> Vec<FunctionRecord> {
 
 #[test]
 fn accesses_fold_into_a_named_root_and_a_path() {
-    let accesses = field_accesses(&records(), 148, Some(1));
+    let accesses = field_accesses(
+        &records(),
+        148,
+        Some(oer_tools_analysis_riscv_decode::Width::Byte),
+    );
     // Both byte stores land on the same field; the word store has another
     // width and the absolute store is no field.
     assert_eq!(accesses.len(), 2);
@@ -159,7 +163,11 @@ fn an_unresolved_base_keeps_its_exact_displacements() {
             relocation: None,
         },
     ];
-    let accesses = field_accesses(&records, 148, Some(1));
+    let accesses = field_accesses(
+        &records,
+        148,
+        Some(oer_tools_analysis_riscv_decode::Width::Byte),
+    );
     assert_eq!(accesses.len(), 1);
     assert_eq!(accesses[0].offset, 54);
     assert_eq!(accesses[0].root, FieldRoot::Unknown);
@@ -241,7 +249,7 @@ fn late_names_use_the_last_reference_and_missing_names_stay_absent() {
 fn field_accesses(
     records: &[FunctionRecord],
     offset: i64,
-    width: Option<u8>,
+    width: Option<oer_tools_analysis_riscv_decode::Width>,
 ) -> Vec<super::FieldAccess> {
     let facts = oer_tools_analysis_riscv_model::FunctionIndex::<
         oer_tools_analysis_riscv_decode::Section,

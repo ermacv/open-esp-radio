@@ -20,9 +20,9 @@
 //! - Every other call runs as the image's code.
 
 use oer_portable_mmio::hook::Hook;
+use oer_tools_analysis_riscv_decode::Width;
 use oer_tools_analysis_riscv_execute::{
     Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
-    Width,
 };
 use oer_tools_test_journal::{Answers, JournalLog};
 
