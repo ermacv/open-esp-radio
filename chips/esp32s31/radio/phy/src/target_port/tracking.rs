@@ -500,10 +500,11 @@ fn publish_wifi_gain<R: SharedPhyContext>(
     Ok(())
 }
 
-/// One pass of the calibration tracking over `state`'s places: the
-/// branches `decided` names, both decided before either runs, on the
-/// measurement `decided` carries, which each commits as its reference. The
-/// branches that ran to their end.
+/// One pass of the calibration tracking over `state`'s places: the common
+/// branch when `common` says it runs, then the transmit branch when
+/// `transmit` does, both decided before either runs on the measurement
+/// `decided_at`, which each commits as its reference. The branches that
+/// ran to their end.
 ///
 /// SOURCE: libphy `phy_cal_param_track`. The vendor decides the transmit
 /// branch after the common one, on the reading its channel's restore made,
@@ -522,7 +523,11 @@ pub fn calibration<D, K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-    decided: &crate::tracking::decision::Decided,
+    (common, transmit): (
+        crate::tracking::decision::Branch,
+        crate::tracking::decision::Branch,
+    ),
+    decided_at: crate::tracking::temperature::Temperature,
 ) -> Result<CalibrationProgress, Stop>
 where
     D: PhyShortDelay,
@@ -534,16 +539,15 @@ where
     O: PhyTargetObserver,
 {
     use crate::tracking::decision::Branch;
-    let decision = decided.decision();
     let mut progress = CalibrationProgress::default();
-    if let Branch::Run = decision.common {
-        common::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
-        state.commit_common_reference(decided.temperature());
+    if let Branch::Run = common {
+        self::common::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
+        state.commit_common_reference(decided_at);
         progress.common = true;
     }
-    if let Branch::Run = decision.transmit {
-        transmit::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
-        state.commit_transmit_reference(decided.temperature());
+    if let Branch::Run = transmit {
+        self::transmit::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;
+        state.commit_transmit_reference(decided_at);
         progress.transmit = true;
     }
     Ok(progress)

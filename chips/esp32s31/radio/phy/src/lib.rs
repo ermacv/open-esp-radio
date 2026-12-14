@@ -170,7 +170,7 @@ pub use target_executor::RomShortDelay;
 pub use target_port::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
 pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
-pub use target_port::pass::pass;
+pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{
     ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,

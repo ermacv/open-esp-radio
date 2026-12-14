@@ -473,8 +473,19 @@ impl PhyState {
         measured: &crate::tracking::decision::Measured,
         now: oer_portable_time::Instant,
     ) -> crate::tracking::decision::TrackingInputs {
+        self.tracking_inputs_at(measured.temperature(), now)
+    }
+
+    /// [`Self::tracking_inputs`] at `temperature`: the shifts a decision
+    /// would see there, for a tool that runs one child of the pass alone.
+    /// A pass is still decided only on a measurement
+    /// ([`crate::tracking::decision::Measured::decide`]).
+    pub const fn tracking_inputs_at(
+        &self,
+        temperature: crate::tracking::temperature::Temperature,
+        now: oer_portable_time::Instant,
+    ) -> crate::tracking::decision::TrackingInputs {
         use crate::tracking::temperature::Temperature;
-        let temperature = measured.temperature();
         let references = &self.common.references;
         let bounded = Temperature::from_sensor_units(crate::tracking::power::bounded_temperature(
             temperature.sensor_units(),

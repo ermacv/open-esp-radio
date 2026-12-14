@@ -51,7 +51,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
-    CalibrationThreshold, PhyShortDelay, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
+    PhyShortDelay, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -1812,15 +1812,14 @@ async fn track_now<'a, 't>(
     Failure,
 > {
     let mut tally = ConversionTally(service::Conversions::default(), dac);
-    open.set_calibration_threshold(match threshold {
-        service::PassThreshold::Zero => CalibrationThreshold::Diagnostic(0),
-        service::PassThreshold::Vendor => CalibrationThreshold::Vendor,
-    });
+    let policy = match threshold {
+        service::PassThreshold::Zero => crate::radio::Policy::CalibrationForced,
+        service::PassThreshold::Vendor => crate::radio::Policy::Vendor,
+    };
     let began = timer.now();
-    let tracked = crate::radio::track(open, sensor, &mut tally);
+    let tracked = crate::radio::track(open, sensor, timer, &mut tally, policy);
     let track_micros = crate::radio::micros_between(began, timer.now());
-    let (mut open, pass) = tracked?;
-    open.set_calibration_threshold(CalibrationThreshold::Vendor);
+    let (open, pass) = tracked?;
     Ok((open, track_micros, tally.conversions(), pass))
 }
 

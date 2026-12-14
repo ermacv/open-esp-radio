@@ -143,7 +143,14 @@ where
         decision.tx_power,
     )?;
     let calibration = super::tracking::calibration::<D, _, _, _, _>(
-        timer, registers, grant, observer, state, channel, &decided,
+        timer,
+        registers,
+        grant,
+        observer,
+        state,
+        channel,
+        (decision.common, decision.transmit),
+        decided.temperature(),
     )
     .map_err(|stop| match stop {
         super::tracking::Stop::Failure(failure) => {
