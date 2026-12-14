@@ -1,7 +1,8 @@
 //! The Bluetooth TX power inside its level against the vendor's text
 //! written out, over the same models, ready, never ready and with PBUS
-//! busy. And the TX DC through the power detector's wrapper: the restore
-//! slot's two fields prepared before the procedure and restored after it.
+//! busy. And the TX DC through the power detector's level: its two fields
+//! set before the procedure and written back to the registration's values
+//! after it.
 
 use oer_tools_test_journal::compare_runs;
 
@@ -38,15 +39,16 @@ fn control(
         operation,
         crate::executor::wait::poll::observed(timer, crate::executor::wait::Polled::BusCommand),
     )
-    .map(|_| ())
     .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
 }
 
-/// `phy_bt_tx_pwctrl_init` as the vendor's text runs it, written out: the
-/// control's restore prepared and its calibration configured, the
-/// environment entered, the forces, the four DC codes and the TX power;
-/// then the control restored and the environment left. A fault skips the
-/// rest of the body, not the two at the end.
+/// `phy_bt_tx_pwctrl_init` as ours runs it, written out: the control's
+/// calibration configured, the environment entered, the forces, the four
+/// DC codes and the TX power; then the control written back to the
+/// registration's value and the environment left. A fault skips the rest
+/// of the body, not the two at the end. (The vendor reads the control's
+/// bytes first to write them back: its pair in `tools/vendor/run` holds
+/// that difference.)
 fn vendor_power(
     timer: &super::super::Stepping<'_>,
     registers: &mut Hardware<'_, '_, Devices>,
@@ -61,7 +63,6 @@ fn vendor_power(
     use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
     use crate::calibration::bluetooth::PhyBluetoothTxPowerFailure as Failure;
     use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
-    control(timer, registers, Control::PrepareRestore)?;
     control(timer, registers, Control::ConfigureCalibration)?;
     let mut body = || {
         crate::tx::calibration::enter_tx_calibration(
@@ -147,7 +148,13 @@ fn vendor_power(
         .map_err(Failure::Calibration)
     };
     let body = body();
-    let restored = control(timer, registers, Control::Restore);
+    let restored = control(
+        timer,
+        registers,
+        Control::Restore {
+            registration: REGISTRATION,
+        },
+    );
     let exited = crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
         timer,
         registers,
@@ -162,6 +169,9 @@ fn vendor_power(
         }
     }
 }
+
+/// The registration's byte of the four control registers.
+const REGISTRATION: u8 = 0x25;
 
 /// The four DC codes the TX power programs.
 const DCO: [u16; 4] = [0x101, 0x0ff, 0x102, 0x0fe];
@@ -206,7 +216,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
                         _,
                         _,
                     >(
-                        timer, registers, record, TX_POWER, DCO
+                        timer, registers, record, TX_POWER, REGISTRATION, DCO
                     ))
                 }));
             },
@@ -260,7 +270,9 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
             RomShortDelay,
             _,
             _,
-        >(timer, registers, record, TX_POWER, DCO))
+        >(
+            timer, registers, record, TX_POWER, REGISTRATION, DCO
+        ))
     });
     assert_eq!(answer, Err(PhyTargetPortError::HardwareEdgeTimedOut));
     assert_eq!(record.count(), 2, "{record:?}");
@@ -274,21 +286,28 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 }
 
 /// The TX power's level's take-down when both its parts fail: the
-/// control's restore (no restore prepared: the slot refuses) and the
-/// environment's exit (PBUS busy from its first command). The control's
-/// refusal is the answer, the first of the two in the take-down's order;
-/// the environment's fault is in the record all the same.
+/// control's write-back (the analog bus's hosts busy from their first
+/// command) and the environment's exit (PBUS busy from its first command).
+/// The control's fault is the answer, the first of the two in the
+/// take-down's order; the environment's fault is in the record all the
+/// same.
 #[test]
 fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
     use super::super::super::bluetooth::{PowerControl, PowerFault};
     use crate::scope::Level as _;
-    let mut log = JournalLog::new(devices(Conversion::After(0), PbusScript::StuckFrom(0)));
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, HostScript,
+    };
+    let mut models = devices(Conversion::After(0), PbusScript::StuckFrom(0));
+    models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+    let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
         let mut level = PowerControl::<RomShortDelay, _, _> {
             timer,
             registers,
             record,
             environment: ENVIRONMENT,
+            registration: REGISTRATION,
             short: core::marker::PhantomData,
         };
         level.take_down()
@@ -352,14 +371,15 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
 }
 
 /// `phy_txdc_cal_pwdet_init`'s two fields around the procedure, ready
-/// or not: the preparation before the procedure's first access, the
-/// restore after its last. The two operations' values are the HAL's
-/// (`power_detector`'s tests); the procedure between them is its own
-/// subject (`order`).
+/// or not: the level's set-up before the procedure's first access, its
+/// take-down after its last, on the failure's way out too. The two
+/// operations' values are the HAL's (`power_detector`'s tests); the
+/// procedure between them is its own subject (`order`); the vendor's
+/// reads of the two fields are its pair's (`tools/vendor/run`).
 ///
 /// SOURCE: phy_txdc_cal_pwdet_init (pinned esp-phy-lib).
 #[test]
-fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
+fn the_level_sets_the_fields_and_writes_them_back() {
     for ready in [Conversion::After(0), Conversion::Never] {
         let mut wrapped = None;
         let difference = compare_runs(
@@ -381,8 +401,7 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
             |log| {
                 let _vendor = on(log, |timer, registers, record| {
                     use oer_chips_esp32s31_hal::radio::phy::power_detector;
-                    power_detector::prepare_txdc_calibration(registers)
-                        .expect("no calibration is pending");
+                    power_detector::prepare_txdc_calibration(registers);
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
                     let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
@@ -394,22 +413,21 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
                         record,
                         WaitSite::TxDcPowerDetector,
                     );
-                    power_detector::restore_txdc_calibration(registers)
-                        .expect("the preparation is pending");
+                    power_detector::restore_txdc_calibration(registers);
                 });
             },
         );
         assert_eq!(difference, None, "{ready:?}");
-        let (result, record) = wrapped.expect("the wrapper ran");
+        let (result, record) = wrapped.expect("the level ran");
         match ready {
             Conversion::Never => {
-                assert_eq!(result, Ok(Err(PhyFault::SarReady)));
+                assert_eq!(result, Err(PhyFault::SarReady));
                 assert_eq!(
                     record.last().map(|wait| wait.site),
                     Some(WaitSite::TxDcPowerDetectorSearch)
                 );
             }
-            Conversion::After(_) => assert!(matches!(result, Ok(Ok(_))), "{result:?}"),
+            Conversion::After(_) => assert!(matches!(result, Ok(_)), "{result:?}"),
         }
     }
 }

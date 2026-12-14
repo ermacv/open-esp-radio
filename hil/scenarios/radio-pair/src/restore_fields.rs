@@ -1,5 +1,5 @@
 //! `restore-fields`, on the receiver built with `restore-fields`: the
-//! restore slot's fields (the RX DCO control, TX-DC PWDET's two fields and
+//! fields the PHY's calibrations change and write back (the RX DCO control, TX-DC PWDET's two fields and
 //! the first tone path's control) as the receiver read them at each point
 //! of a boot. In this boot and in the next after a harness reset: two
 //! starts, each a bring-up (its points before the registration, after it,

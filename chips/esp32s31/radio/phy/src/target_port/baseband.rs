@@ -194,9 +194,8 @@ where
     let (results, record) = state.tx_results_and_record();
     let done =
         match super::calibration::tx_chain::<D, _>(completer.timer, registers, results, record) {
-            Ok(Ok(done)) => done,
-            Ok(Err(failure)) => return Err(Stop::Failure(failure)),
-            Err(error) => return Err(Stop::Port(error)),
+            Ok(done) => done,
+            Err(failure) => return Err(Stop::Failure(failure)),
         };
     state.apply_tx_chain_temperature();
     tx_cfr(registers)?;

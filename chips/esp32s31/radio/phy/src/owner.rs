@@ -206,66 +206,6 @@ impl Parts for Counted<'_> {
     }
 }
 
-/// The writes that give back what the restore slot owed: the HAL's atoms
-/// on the target, a record in a test.
-pub(crate) trait WriteBackPort {
-    type Error;
-    fn txdc(&mut self, fields: oer_chips_esp32s31_hal::radio::phy::baseband::TxDcPwdetFields);
-    fn read(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-    ) -> Result<u8, Self::Error>;
-    fn write(
-        &mut self,
-        register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-        value: u8,
-    ) -> Result<(), Self::Error>;
-}
-
-/// Write back what the restore slot owed (the take-down's step after it
-/// asked): register fields as they were saved; the Bluetooth TX-power control's low byte to both low registers
-/// and its high field into each high register as it reads, every register
-/// attempted (one whose read missed has no byte to merge and is not
-/// written). The answer is the analog writes' outcome.
-pub(crate) fn write_back(
-    port: &mut impl WriteBackPort,
-    owed: oer_chips_esp32s31_hal::radio::domain::Owed,
-) -> oer_chips_esp32s31_hal::radio::domain::Written {
-    use oer_chips_esp32s31_hal::radio::domain::Owed;
-    use oer_chips_esp32s31_hal::radio::domain::Written;
-    use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
-    match owed {
-        Owed::Nothing => Written::NotNeeded,
-        Owed::TxDcPwdet(fields) => {
-            port.txdc(fields);
-            Written::NotNeeded
-        }
-        Owed::BluetoothTxPowerControl { low, high } => {
-            let written = [
-                port.write(Register::Low0, low),
-                port.write(Register::Low1, low),
-                high_into(port, Register::High0, high),
-                high_into(port, Register::High1, high),
-            ];
-            if written.iter().all(Result::is_ok) {
-                Written::Made
-            } else {
-                Written::Missed
-            }
-        }
-    }
-}
-
-/// Write `high` into `register`'s field, keeping its other lanes as read.
-fn high_into<P: WriteBackPort>(
-    port: &mut P,
-    register: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister,
-    high: oer_chips_esp32s31_hal::radio::phy::i2c::Placed,
-) -> Result<(), P::Error> {
-    let byte = port.read(register)?;
-    port.write(register, high.apply(byte))
-}
-
 /// The period of Wi-Fi's tracking.
 ///
 /// SOURCE: ESP-IDF `components/esp_phy/src/phy_common.c` (the pinned

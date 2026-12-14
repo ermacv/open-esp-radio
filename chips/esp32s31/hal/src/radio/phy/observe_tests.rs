@@ -1,5 +1,5 @@
-//! The probes' read-only observers of the restore slot's fields: each reads
-//! its own word and writes nothing.
+//! The probes' read-only observers of the fields a calibration changes and
+//! writes back: each reads its own word and writes nothing.
 
 use core::cell::Cell;
 

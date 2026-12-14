@@ -338,7 +338,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             encoded_length(&TakenDown::Down {
                 record: Some(TakeDownRecord {
                     close_control: Written::Missed,
-                    bluetooth_restore: Written::NotNeeded,
                 }),
                 cycles: u32::MAX,
                 polls: u32::MAX,

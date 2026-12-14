@@ -1647,7 +1647,7 @@ fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio, 
 
 /// The modem's register bus clock word, `HP_SYS_CLKRST.MODEM_CTRL0`, taken
 /// by the probe to read the modem's words after a take-down, and the
-/// restore slot's fields at rest (`crate::restore`, which reads
+/// written-back fields at rest (`crate::restore`, which reads
 /// `MODEM_CONF` through it first): a probe's means, outside every owner's
 /// contract.
 pub(crate) fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio {
@@ -2046,7 +2046,7 @@ struct Session<'a, 't, 'i> {
     /// The radio task's own level, made in its future from its entry's
     /// proof of the hart.
     own: &'a oer_chips_family_platform_executor::OwnLevel,
-    /// The observer of the bring-ups and take-downs: the restore slot's
+    /// The observer of the bring-ups and take-downs: the written-back
     /// fields at their points.
     fields: &'i mut crate::restore::Observer,
 }
@@ -2253,13 +2253,11 @@ fn record_of(
 ) -> service::TakeDownRecord {
     use oer_chips_esp32s31_hal::radio::domain::Written;
     let written = |written: Written| match written {
-        Written::NotNeeded => service::Written::NotNeeded,
         Written::Made => service::Written::Made,
         Written::Missed => service::Written::Missed,
     };
     service::TakeDownRecord {
         close_control: written(record.close_control),
-        bluetooth_restore: written(record.bluetooth_restore),
     }
 }
 

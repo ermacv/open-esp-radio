@@ -360,12 +360,14 @@ state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
 at rest, while no module is taken, the holder of the right and the bus
 reads them through `phy_registers_at_rest`. The PHY's take-down ends what such loans left:
 `PhyModule::end_obligations` withdraws the
-grant-protect request and answers what the restore slot owed (`Owed`, with
-the saved fields), holding none after it; the take-down writes it back
-through the HAL's atoms (`baseband::write_back_*`, the Bluetooth control's
-analog registers). The RX-DCO control field is not in the slot: a
-calibration clears it and leaves it at the value a stand run found it to
-hold (`rx_dco::clear_control`, `rx_dco::leave_control`).
+grant-protect request. No loan leaves a field to write back: a calibration
+that changes a field the registration set writes the registration's value
+back at its own end (`power_detector::restore_txdc_calibration` writes
+`baseband::POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
+Bluetooth TX-power control's `Restore` writes the byte the registration's
+analog configuration wrote), and the RX-DCO control field is cleared and
+left at the value a stand run found it to hold (`rx_dco::clear_control`,
+`rx_dco::leave_control`).
 The right comes back for the reunion only through that take-down. A channel operation takes the client's
 `channel_hal`, a borrow of the PHY's module (against its proof) and the MAC. Letting a loan go gives
 nothing back, because nothing left the domain.

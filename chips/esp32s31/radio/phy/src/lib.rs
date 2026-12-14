@@ -52,8 +52,8 @@
 //! of RF. The lifecycle and tracking futures consume the radio domain and
 //! return it with their typed result. A failure, or a future let go before
 //! its end, drops the PHY's core, whose destructor takes the PHY down
-//! ([`owner`]): the take-down asks the restore slot what it owed and writes
-//! it back.
+//! ([`owner`]). A calibration that changes a field the registration set is
+//! a level whose take-down writes the registration's value back.
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
 //! their owning API. The chip Wi-Fi and Bluetooth drivers are the

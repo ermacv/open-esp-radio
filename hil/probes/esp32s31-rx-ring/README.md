@@ -17,8 +17,8 @@ walker's list five of them, one held; the other 26 buffers are spares), for
 the scenario's cases of a chain over the whole list: the sender's broadcast
 of 1 150 octets spans the five.
 
-Built with the feature `restore-fields`, the receiver reads the HAL
-restore slot's fields (the RX DCO control, TX-DC PWDET's two fields and the
+Built with the feature `restore-fields`, the receiver reads the fields
+the PHY's calibrations change and write back (the RX DCO control, TX-DC PWDET's two fields and the
 first tone path's control) at each point of its boot, through the HAL's
 read-only observers (`radio::phy::rx_dco::observe_control`,
 `radio::phy::baseband::observe_tx_dc_pwdet`,
@@ -65,7 +65,7 @@ The cases, their thresholds and the verdict are
 | `warm-reset` | with the radio up, answers, then resets the chip by the fatal path's software reset or, for the watchdog's kind, keeps the radio level's task on the CPU so that the feeding task below it never runs and the armed watchdog expires |
 | `stop` | the stop; afterwards every step but the cold snapshot is refused until the next boot |
 | `level-wait` | before the bring-up: the radio level's task waits on its timer as asked, each wait read on both clocks, with hart 0's idle account (`cpu-load`, which the probe's manifest declares) over the request |
-| `restore-fields` | the boot's table of the restore slot's fields (above): each point in its order, its start and what it read; with the feature only, in every state but after the stop |
+| `restore-fields` | the boot's table of the written-back fields (above): each point in its order, its start and what it read; with the feature only, in every state but after the stop |
 | `level-restart` | at rest (before a bring-up, or after a take-down): the radio level's task answers the end, reunites the radio and returns its start whole, the ring's parts with it (the composition claims them once; the descriptor table holds its descriptors exclusively, so the parts cross to the task by their type); the owner retires its line and starts it again, and answers the task's polls. With the radio up it is refused (`AlreadyUp`) |
 
 A step that fails answers its phase and index; the probe then refuses

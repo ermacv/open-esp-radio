@@ -290,7 +290,6 @@ fn transmit_inner<A: Answers>(
         &mut crate::target_port::calibration::Conversions(&slot),
         record,
     )
-    .expect("the power detector's restore slot is free")
     .map_err(Failure::TxDcPwdet)?;
     let image = state.wifi_tracking_gain_image(TUNED.frequency, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(hardware, &image);

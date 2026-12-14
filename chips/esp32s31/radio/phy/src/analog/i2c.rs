@@ -272,6 +272,13 @@ impl FilterDcapParameters {
         }
     }
 
+    /// Parameter `0xf0`: the byte the analog I2C configuration writes into
+    /// the four Bluetooth TX-power control registers (BBTOP `0x1c`, `0x1d`
+    /// and both high registers, bit 6 set in the first).
+    pub const fn bluetooth_tx_power_control(self) -> u8 {
+        self.parameter_f0
+    }
+
     /// The five codes, in their parameters' order.
     pub const fn codes(self) -> [u8; 5] {
         [

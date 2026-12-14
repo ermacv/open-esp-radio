@@ -24,7 +24,7 @@ pub(crate) mod tracking;
 use crate::{
     channel::ChannelRequest,
     state::PhyState,
-    target_executor::{PhyTargetPortError, read_i2c_direct, write_i2c_direct},
+    target_executor::{PhyTargetPortError, write_i2c_direct},
     tracking::parameters::PhyParamTrackingOutcome,
 };
 
