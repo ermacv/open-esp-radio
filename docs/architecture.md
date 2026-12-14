@@ -134,7 +134,7 @@ contract) and `HilImage`, an application of the entry (`Sdk`) with
 the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
 layer tests that only shrinks, and so are the HAL's files and directories
 that decide (the Wi-Fi DMA's machines, the PHY's
-calibration machines and temperature resource, the domain's transactions),
+calibration machines, the domain's transactions),
 by their lines ([HAL](../chips/esp32s31/hal/README.md)).
 
 Wi-Fi is split into `wire` (over-the-air formats), `contracts/` (the
