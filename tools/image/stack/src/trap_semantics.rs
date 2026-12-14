@@ -238,7 +238,7 @@ fn non_returning(
         let isa = crate::set::decoder(image)?;
         let extent = CodeRange {
             start: address.get().into(),
-            length: function.size.into(),
+            length: u64::from(function.size.get()),
         };
         let options = ResearchOptions {
             abi: Some(CallAbi::RiscvInteger),

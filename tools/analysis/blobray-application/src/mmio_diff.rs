@@ -293,7 +293,7 @@ fn identities(inputs: &[Executable], control: &mut Work) -> Result<Identities> {
                 })?;
             for code in &codes {
                 c.checkpoint(u64::try_from(code.bytes.len()).unwrap_or(u64::MAX))?;
-                let function = Function::of(code);
+                let function = Function::of(code)?;
                 c.checkpoint(1)?;
                 let symbol = u64::try_from(code.symbol.get())
                     .map_err(|_| Error::new(ErrorCode::Integrity, "symbol index overflow"))?;
@@ -482,7 +482,7 @@ fn collect(
                 name: &found.function.name,
                 bytes: &[],
                 sites: Vec::new(),
-            }),
+            })?,
             (None, true) => {
                 return Err(Error::new(
                     ErrorCode::Incompatible,
@@ -1263,7 +1263,8 @@ mod tests {
                 name,
                 bytes: &bytes,
                 sites: vec![],
-            }),
+            })
+            .unwrap(),
         }
     }
 

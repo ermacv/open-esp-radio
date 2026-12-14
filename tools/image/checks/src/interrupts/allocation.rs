@@ -3,13 +3,14 @@
 use super::{InterruptStacks, Result};
 use oer_chips_family_facts::{InterruptContract, Memory};
 use oer_tools_analysis_elf::{Executable, StorageBounds};
+use oer_tools_analysis_riscv_decode::Offset;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub struct LinkedStack {
     pub bottom: u64,
-    pub bytes: u32,
-    pub guard_bytes: u32,
+    pub bytes: Offset,
+    pub guard_bytes: Offset,
     pub from_bound: bool,
 }
 
@@ -33,28 +34,31 @@ pub(crate) fn read(
             || !memory.sram.contains_range(bounds.start, bounds.end) {
             return Err(format!("hart {hart}'s IRQ stack {:#010x}..{:#010x} ({} bytes) must be in SRAM, aligned to 16 bytes and its {guard}-byte guard", bounds.start, bounds.end, bounds.capacity).into());
         }
-        let bytes = u32::try_from(bounds.capacity)?;
+        // The linked file's numbers, one step inside: the stack's and its
+        // guard's extents.
+        let bytes = Offset::of_field("IRQ stack", bounds.capacity)?;
+        let guard_bytes = Offset::of_field("IRQ stack guard", guard)?;
         let from_bound = elf.address(&format!("__runtime_cpu{hart}_irq_stack_sized_from_bound")).unwrap_or(0) == 1;
-        Ok((hart, LinkedStack { bottom: bounds.start, bytes, guard_bytes: u32::try_from(guard)?, from_bound }))
+        Ok((hart, LinkedStack { bottom: bounds.start, bytes, guard_bytes, from_bound }))
     }).collect()
 }
 
 impl InterruptStacks {
     /// The bytes the ELF allocates to `hart`'s interrupt stack.
-    pub fn allocated_bytes(&self, hart: u32) -> Result<u32> {
+    pub fn allocated_bytes(&self, hart: u32) -> Result<Offset> {
         self.allocations
             .get(&hart)
             .map(|stack| stack.bytes)
             .ok_or_else(|| format!("hart {hart} has no linked interrupt stack").into())
     }
 
-    pub fn usable_bytes(&self, hart: u32) -> Result<u32> {
+    pub fn usable_bytes(&self, hart: u32) -> Result<Offset> {
         self.allocated_bytes(hart)?
             .checked_sub(self.guard_bytes(hart)?)
             .ok_or_else(|| format!("hart {hart}'s IRQ guard exceeds its allocation").into())
     }
 
-    pub(crate) fn guard_bytes(&self, hart: u32) -> Result<u32> {
+    pub(crate) fn guard_bytes(&self, hart: u32) -> Result<Offset> {
         if let Some(stack) = self.allocations.get(&hart) {
             return Ok(stack.guard_bytes);
         }
@@ -62,7 +66,7 @@ impl InterruptStacks {
             .interrupts
             .irq_stack_guard_bytes
             .get(&hart)
-            .copied()
+            .map(|&guard| Offset::new(guard))
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard contract").into())
     }
 
@@ -100,18 +104,18 @@ impl InterruptStacks {
                 Allocation::Allocated {
                     core: hart.core,
                     bound: match hart.bytes {
-                        Some(bytes) => Depth::Bound(bytes),
-                        None => Depth::Partial(hart.partial),
+                        Some(bytes) => Depth::Bound(u64::from(bytes.get())),
+                        None => Depth::Partial(u64::from(hart.partial.get())),
                     },
                     margin: self
                         .contract
                         .irq_stack_with_margin(bytes)
                         .ok()
-                        .map(|total| total.saturating_sub(bytes)),
+                        .map(|total| total.saturating_sub(u64::from(bytes.get()))),
                     margin_percent: self.contract.irq_margin_percent,
-                    guard,
+                    guard: guard.get(),
                     allocated: match self.allocated_bytes(hart.core) {
-                        Ok(bytes) => Measured::Bytes(u64::from(bytes)),
+                        Ok(bytes) => Measured::Bytes(u64::from(bytes.get())),
                         Err(error) => Measured::Unknown(error.to_string()),
                     },
                     source,

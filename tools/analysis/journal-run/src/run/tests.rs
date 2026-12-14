@@ -1,6 +1,7 @@
 //! The bus's rules, through `Bus`, without an image; the run's set-up.
 
 use super::*;
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
 
 /// The image address of a test's word.
@@ -151,7 +152,7 @@ fn the_samples_a_run_ends_in_are_marked_at_its_end() {
         .collect();
     let memory = Memory::new(vec![
         Segment::new(at(CODE), Contents::Code(bytes)),
-        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
     ])
     .unwrap();
     let image = Image::of(memory, at(0x3000_0100));
@@ -308,7 +309,7 @@ fn each_argument_is_given_in_its_register() {
     let load = 0x0006_2283_u32;
     let memory = Memory::new(vec![
         Segment::new(at(CODE), Contents::Code(load.to_le_bytes().to_vec())),
-        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
     ])
     .unwrap();
     let image = Image::of(memory, at(0x3000_0100));
@@ -365,7 +366,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
         Segment::new(at(CODE), Contents::Code(bytes)),
-        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
     ])
     .unwrap();
     let image = Image::of(memory, at(STACK_TOP));
@@ -419,7 +420,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
         Segment::new(at(CODE), Contents::Code(bytes)),
-        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
         Segment::new(at(DATA), Contents::Data(vec![0; 4])),
     ])
     .unwrap();
@@ -434,7 +435,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
         &[],
         (at(SECOND), |memory: &Memory| {
             // The arguments are read from the memory the first left.
-            given.set(memory.read(at(DATA), 4));
+            given.set(memory.read(at(DATA), Offset::new(4)));
             vec![(Reg::A0, DATA), a2]
         }),
         NOTHING,
@@ -459,7 +460,10 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
     assert_eq!(second.begins, 1);
     assert_eq!(log.entries().len(), 2);
     // The image's own memory is as it was: each chain starts from it.
-    assert_eq!(image.memory.read(at(DATA), 4), Some(vec![0; 4]));
+    assert_eq!(
+        image.memory.read(at(DATA), Offset::new(4)),
+        Some(vec![0; 4])
+    );
 
     // A first entry that stops runs no second.
     let stopped = JournalLog::marked(AsWritten);
@@ -502,7 +506,7 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     let bytes = code.iter().flat_map(|word| word.to_le_bytes()).collect();
     let memory = Memory::new(vec![
         Segment::new(at(CODE), Contents::Code(bytes)),
-        Segment::stack(at(0x3000_0000), 0x100),
+        Segment::stack(at(0x3000_0000), Offset::new(0x100)),
         Segment::new(at(DATA), Contents::Data(vec![0; 4])),
     ])
     .unwrap();

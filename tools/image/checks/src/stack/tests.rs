@@ -344,7 +344,7 @@ mod frame_limits {
     use oer_tools_chip_profile::policy::FrameException;
     use oer_tools_image_bundle::CheckedElf;
 
-    fn subject(bytes: u64) -> Image {
+    fn subject(bytes: u32) -> Image {
         let mut image = image(
             &[
                 Code {
@@ -362,7 +362,9 @@ mod frame_limits {
             &[],
         );
         let address = image.symbol("test::large::<u8>").unwrap();
-        image.stack_sizes.insert(address, bytes);
+        image
+            .stack_sizes
+            .insert(address, oer_tools_analysis_riscv_decode::Offset::new(bytes));
         image
     }
 

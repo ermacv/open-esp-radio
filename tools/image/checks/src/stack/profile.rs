@@ -85,7 +85,7 @@ fn frame(image: &Image, address: u32) -> u64 {
         .functions
         .get(&Address::new(address))
         .and_then(|facts| facts.frame)
-        .unwrap_or(0)
+        .map_or(0, |frame| u64::from(frame.get()))
 }
 
 fn chain(image: &Image, chain: &Chain) -> ChainRecord {

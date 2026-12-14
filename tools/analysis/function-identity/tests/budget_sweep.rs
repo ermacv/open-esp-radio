@@ -10,6 +10,7 @@
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     clippy::panic,
+    clippy::unwrap_used,
     reason = "test code: a test may panic"
 )]
 
@@ -78,6 +79,7 @@ fn function(member: &str, symbol: usize, name: &str, tokens: &[u32]) -> Function
         bytes: &bytes,
         sites: vec![],
     })
+    .unwrap()
 }
 
 /// Two revisions whose functions pair by name, by member and name, by a

@@ -19,7 +19,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         observer.record(record, &mut Work::new(u64::MAX)).unwrap();
     }
     Observation {
-        depth: Some(0),
+        depth: Some(Offset::new(0)),
         complete: false,
         keeps_sp: false,
         expression_limited: observer.expression_limited,

@@ -125,7 +125,7 @@ pub(super) fn function_code<'a>(
     let start = usize::try_from(address.checked_sub(section.address)?).ok()?;
     section
         .data
-        .get(start..start.checked_add(function.size as usize)?)
+        .get(start..start.checked_add(function.size.get() as usize)?)
 }
 
 /// A `lui`'s destination and constant: a computation of no register and
@@ -291,9 +291,8 @@ pub(super) fn installs_stack_pointer(
         .find(|function| function.address == entry)
         .ok_or_else(|| format!("{entry:#010x} is not the start of a function"))?;
     let code = function_code(elf, &function).ok_or("the function's bytes are not in the file")?;
-    let end = Offset::of_field("function size", u64::from(function.size))
-        .ok()
-        .and_then(|size| entry.checked_add(size))
+    let end = entry
+        .checked_add(function.size)
         .ok_or_else(|| format!("{entry:#010x} ends past the address space"))?;
     let mut seen = BTreeSet::new();
     let mut pending = vec![(entry, None::<(Reg, u32)>)];

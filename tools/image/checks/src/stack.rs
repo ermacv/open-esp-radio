@@ -89,7 +89,7 @@ pub fn conditions(
 /// A bound's state in a report: `proven` only when it rests on nothing,
 /// `conditional (…)` naming what it rests on, `partial` without a number.
 pub fn bound_state(
-    bytes: Option<u64>,
+    bytes: Option<Offset>,
     assumptions: &BTreeSet<oer_tools_image_stack::Assumption>,
     nesting: bool,
 ) -> String {
@@ -262,7 +262,7 @@ pub struct Image {
     /// The image's own functions.
     pub functions: Vec<Function>,
     /// The compiler's frame record of each function (`.stack_sizes`).
-    pub stack_sizes: BTreeMap<Address<Space>, u64>,
+    pub stack_sizes: BTreeMap<Address<Space>, Offset>,
     /// Every name of each function's address, demangled.
     pub names: Names,
     pub dwarf: Dwarf,
@@ -673,7 +673,7 @@ impl Image {
     /// `address`, and the address's offset in it.
     pub(crate) fn containing(&self, address: Address<Space>) -> Option<(String, u32)> {
         let (&start, facts) = self.analysis.functions.range(..=address).next_back()?;
-        let offset = address.checked_sub(start)?.get();
+        let offset = address.checked_sub(start)?;
         if offset >= facts.function.size {
             return None;
         }
@@ -682,7 +682,7 @@ impl Image {
             .label(start)
             .map(str::to_owned)
             .unwrap_or_else(|| oer_tools_analysis_elf::demangle(&facts.function.label()));
-        Some((name, offset))
+        Some((name, offset.get()))
     }
 
     /// The linked bounds of `storage`, or `None` when the image links
@@ -738,11 +738,11 @@ pub struct StackBound {
     pub root: String,
     /// The storage symbol, or the bottom and top symbols.
     pub storage: String,
-    pub minimum_free_bytes: u64,
+    pub minimum_free_bytes: Offset,
     /// The stack's bytes and its root's bound.
-    pub linked: (u64, Bound),
+    pub linked: (Offset, Bound),
     /// The deepest path, root first: each function's frame and name.
-    pub path: Vec<(u64, String)>,
+    pub path: Vec<(Offset, String)>,
     /// Each unresolved site (or function) the root reaches: its reason, its
     /// address and the function that holds it.
     pub unresolved: Vec<(Reason, Address<Space>, String)>,
@@ -843,8 +843,13 @@ impl StackAudit {
                     hart: root.hart,
                     root: root.root.to_owned(),
                     storage,
-                    minimum_free_bytes: u64::from(root.minimum_free_bytes),
-                    linked: (storage_bounds.capacity, walked),
+                    minimum_free_bytes: Offset::new(root.minimum_free_bytes),
+                    // The linked file's number, one step inside: the
+                    // storage's extent.
+                    linked: (
+                        Offset::of_field("stack storage", storage_bounds.capacity)?,
+                        walked,
+                    ),
                     path,
                     unresolved,
                 });
@@ -905,11 +910,14 @@ impl StackAudit {
             // reserve it keeps free.
             let budget = capacity
                 .checked_sub(stack.minimum_free_bytes)
-                .filter(|budget| *budget != 0 || bound.bytes == Some(0))
+                .filter(|budget| *budget != Offset::new(0) || bound.bytes == Some(Offset::new(0)))
                 .ok_or_else(|| {
                     format!(
-                        "the {} has {capacity} bytes ({}) and cannot keep {} bytes free",
-                        stack.name, stack.storage, stack.minimum_free_bytes
+                        "the {} has {} bytes ({}) and cannot keep {} bytes free",
+                        stack.name,
+                        capacity.get(),
+                        stack.storage,
+                        stack.minimum_free_bytes.get()
                     )
                 })?;
             if let Some(assumption) = bound
@@ -930,17 +938,19 @@ impl StackAudit {
                 ));
             }
             let (bytes, shown) = match bound.bytes {
-                Some(bytes) => (bytes, bytes.to_string()),
-                None => (bound.partial, format!("{} + ?", bound.partial)),
+                Some(bytes) => (bytes, bytes.get().to_string()),
+                None => (bound.partial, format!("{} + ?", bound.partial.get())),
             };
             if bytes > budget {
                 return Err(format!(
-                    "the {} needs {shown} bytes from `{}`, more than its {budget}-byte budget \
-                     ({capacity} bytes of {} less {} bytes free):\n{}",
+                    "the {} needs {shown} bytes from `{}`, more than its {}-byte budget \
+                     ({} bytes of {} less {} bytes free):\n{}",
                     stack.name,
                     stack.root,
+                    budget.get(),
+                    capacity.get(),
                     stack.storage,
-                    stack.minimum_free_bytes,
+                    stack.minimum_free_bytes.get(),
                     stack.render()
                 )
                 .into());
@@ -1041,7 +1051,7 @@ impl StackAudit {
                     let source = self.size_sources.get(&stack.hart?)?;
                     Some(stack::Allocated {
                         stack: stack.name.clone(),
-                        bytes: stack.linked.0,
+                        bytes: u64::from(stack.linked.0.get()),
                         source: source.to_string(),
                     })
                 })
@@ -1070,11 +1080,11 @@ impl StackBound {
             name: self.name.clone(),
             root: self.root.clone(),
             storage: self.storage.clone(),
-            capacity: *capacity,
-            minimum_free_bytes: self.minimum_free_bytes,
+            capacity: u64::from(capacity.get()),
+            minimum_free_bytes: u64::from(self.minimum_free_bytes.get()),
             depth: match bound.bytes {
-                Some(bytes) => stack::Depth::Bound(bytes),
-                None => stack::Depth::Partial(bound.partial),
+                Some(bytes) => stack::Depth::Bound(u64::from(bytes.get())),
+                None => stack::Depth::Partial(u64::from(bound.partial.get())),
             },
             assumptions: bound
                 .assumptions
@@ -1088,7 +1098,7 @@ impl StackBound {
                 .path
                 .iter()
                 .map(|(frame, function)| stack::PathStep {
-                    frame: *frame,
+                    frame: u64::from(frame.get()),
                     function: function.clone(),
                 })
                 .collect(),

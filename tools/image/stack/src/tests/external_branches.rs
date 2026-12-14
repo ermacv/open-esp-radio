@@ -28,8 +28,18 @@ fn an_external_conditional_branch_cannot_hide_the_destinations_frame() {
         ]);
         let analysis = analyze(&image, &[], &[]).unwrap();
         let bound = analysis.bound(at(TEXT)).unwrap();
-        assert_eq!(bound.bytes, Some(48), "{transfer:#x}: must not report 16");
-        assert_eq!(bound.path, [(at(TEXT), 16), (at(TEXT + 12), 32)]);
+        assert_eq!(
+            bound.bytes,
+            Some(Offset::new(48)),
+            "{transfer:#x}: must not report 16"
+        );
+        assert_eq!(
+            bound.path,
+            [
+                (at(TEXT), Offset::new(16)),
+                (at(TEXT + 12), Offset::new(32))
+            ]
+        );
         assert!(bound.unresolved.is_empty());
         assert_eq!(
             analysis.functions[&at(TEXT)].transfers[0].kind,
@@ -50,8 +60,14 @@ fn an_external_conditional_branch_can_reach_an_earlier_function() {
     ]);
     let analysis = analyze(&image, &[], &[]).unwrap();
     let bound = analysis.bound(at(TEXT + 12)).unwrap();
-    assert_eq!(bound.bytes, Some(48));
-    assert_eq!(bound.path, [(at(TEXT + 12), 16), (at(TEXT), 32)]);
+    assert_eq!(bound.bytes, Some(Offset::new(48)));
+    assert_eq!(
+        bound.path,
+        [
+            (at(TEXT + 12), Offset::new(16)),
+            (at(TEXT), Offset::new(32))
+        ]
+    );
 }
 
 #[test]

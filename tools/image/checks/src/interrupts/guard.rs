@@ -2,12 +2,12 @@
 //! and the exception that records the overflow. Guard coverage never gates an image.
 
 use super::{HartStack, InterruptStacks};
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_riscv_decode::{Address, Offset};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct Frames {
-    largest: Option<(u32, u64)>,
+    largest: Option<(u32, Offset)>,
     unknown: Vec<u32>,
 }
 
@@ -69,16 +69,23 @@ impl InterruptStacks {
         }
         let frames = self.hart_frames(hart);
         let guard = match self.guard_bytes(hart.core) {
-            Ok(guard) => u64::from(guard),
+            Ok(guard) => guard,
             Err(error) => return Some(error.to_string()),
         };
         let exception = hart.exception.bytes.unwrap_or(hart.exception.partial);
-        let largest = frames.largest.map_or(0, |(_, bytes)| bytes);
-        if exception.saturating_add(largest) > guard {
+        let largest = frames.largest.map_or(Offset::new(0), |(_, bytes)| bytes);
+        // A sum past 32 bits is more than any guard.
+        if exception
+            .checked_add(largest)
+            .is_none_or(|needed| needed > guard)
+        {
             return Some(format!(
-                "hart {}'s interrupt guard needs exception {exception} + largest frame {largest} \
-                 bytes, more than its {guard} bytes",
-                hart.core
+                "hart {}'s interrupt guard needs exception {} + largest frame {} bytes, more \
+                 than its {} bytes",
+                hart.core,
+                exception.get(),
+                largest.get(),
+                guard.get()
             ));
         }
         if !frames.unknown.is_empty() {
@@ -125,14 +132,14 @@ impl InterruptStacks {
                 };
                 Guard::Measured {
                     core: hart.core,
-                    guard,
+                    guard: guard.get(),
                     exception: match hart.exception.bytes {
-                        Some(bytes) => Depth::Bound(bytes),
-                        None => Depth::Partial(hart.exception.partial),
+                        Some(bytes) => Depth::Bound(u64::from(bytes.get())),
+                        None => Depth::Partial(u64::from(hart.exception.partial.get())),
                     },
-                    largest: frames
-                        .largest
-                        .map(|(address, bytes)| (bytes, self.name(Address::new(address)))),
+                    largest: frames.largest.map(|(address, bytes)| {
+                        (u64::from(bytes.get()), self.name(Address::new(address)))
+                    }),
                     unknown: frames
                         .unknown
                         .into_iter()
@@ -147,16 +154,18 @@ impl InterruptStacks {
 #[cfg(test)]
 mod tests {
     use super::super::{Required, tests::partial};
-    use oer_tools_analysis_riscv_decode::Address;
+    use oer_tools_analysis_riscv_decode::{Address, Offset};
     use std::collections::BTreeSet;
 
-    fn report(frame: Option<u64>) -> super::InterruptStacks {
+    fn report(frame: Option<u32>) -> super::InterruptStacks {
         let mut report = partial(1000);
-        report.harts[0].bytes = Some(1000);
-        report.harts[0].exception.bytes = Some(432);
-        report.harts[0].exception.partial = 432;
+        report.harts[0].bytes = Some(Offset::new(1000));
+        report.harts[0].exception.bytes = Some(Offset::new(432));
+        report.harts[0].exception.partial = Offset::new(432);
         report.harts[0].exception.bound.reached = BTreeSet::from([0x1000].map(Address::new));
-        report.frames.insert(Address::new(0x1000), frame);
+        report
+            .frames
+            .insert(Address::new(0x1000), frame.map(Offset::new));
         report
             .names
             .insert(Address::new(0x1000), "exception_helper".to_owned());
@@ -185,8 +194,8 @@ mod tests {
             .irq_stack_guard_bytes
             .insert(0, 0);
         let linked = report.allocations.get_mut(&0).unwrap();
-        linked.guard_bytes = 0;
-        linked.bytes = 0x8000;
+        linked.guard_bytes = Offset::new(0);
+        linked.bytes = Offset::new(0x8000);
         for policy in [Required::Product, Required::Diagnostic] {
             assert!(report.check(policy).unwrap().is_empty());
         }
@@ -233,12 +242,12 @@ mod tests {
         let mut level = report.harts[0].exception.clone();
         level.level = 2;
         level.bound.reached = BTreeSet::from([0x2000, 0x3000].map(Address::new));
-        level.bound.path = vec![(Address::new(0x2000), 16)];
+        level.bound.path = vec![(Address::new(0x2000), Offset::new(16))];
         report.harts[0].levels.push(level);
         report.frames.extend([
-            (Address::new(0x2000), Some(16)),
-            (Address::new(0x3000), Some(3665)),
-            (Address::new(0x4000), Some(10000)),
+            (Address::new(0x2000), Some(Offset::new(16))),
+            (Address::new(0x3000), Some(Offset::new(3665))),
+            (Address::new(0x4000), Some(Offset::new(10000))),
         ]);
         report
             .names
@@ -249,14 +258,16 @@ mod tests {
                 .iter()
                 .any(|warning| warning.contains("off_path_task"))
         );
-        report.frames.insert(Address::new(0x3000), Some(3664));
+        report
+            .frames
+            .insert(Address::new(0x3000), Some(Offset::new(3664)));
         assert!(report.check(Required::Product)?.is_empty());
         let mut hart1 = report.harts[0].clone();
         hart1.core = 1;
         hart1.levels.clear();
         report.contract.interrupts.harts.push(1);
         let mut linked = report.allocations[&0].clone();
-        linked.guard_bytes = 1024;
+        linked.guard_bytes = Offset::new(1024);
         report.allocations.insert(1, linked);
         report
             .contract

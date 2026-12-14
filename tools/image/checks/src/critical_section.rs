@@ -36,7 +36,7 @@ fn callers(image: &Image) -> BTreeSet<Address<Space>> {
         if let Some((&address, facts)) = image.analysis.functions.range(..=*start).next_back()
             && start
                 .checked_sub(address)
-                .is_some_and(|offset| offset.get() < facts.function.size)
+                .is_some_and(|offset| offset < facts.function.size)
         {
             owners.insert(address);
         }

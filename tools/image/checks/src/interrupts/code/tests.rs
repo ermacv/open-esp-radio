@@ -23,7 +23,7 @@ pub(in crate::interrupts) fn fixture(
     class: Class,
 ) -> (super::super::InterruptStacks, u32, u32) {
     let mut stacks = partial(0);
-    stacks.harts[0].bytes = Some(0);
+    stacks.harts[0].bytes = Some(Offset::new(0));
     let memory = &stacks.contract.memory;
     let root = memory.sram.origin() + 0x1000;
     let dequeue = root + 0x40;
@@ -37,22 +37,28 @@ pub(in crate::interrupts) fn fixture(
     };
     let shared = address(strict, 0x2000);
     let task = address(task, 0x3000);
-    let mut root_facts = facts(Address::new(root), 32);
+    let mut root_facts = facts(Address::new(root), Offset::new(32));
     root_facts.transfers = vec![
         transfer(root, Some(dequeue)),
         transfer(root + 4, Some(shared)),
     ];
-    let mut dequeue_facts = facts(Address::new(dequeue), 32);
+    let mut dequeue_facts = facts(Address::new(dequeue), Offset::new(32));
     dequeue_facts.transfers = vec![transfer(dequeue, Some(task))];
-    let mut task_facts = facts(Address::new(task), 32);
+    let mut task_facts = facts(Address::new(task), Offset::new(32));
     task_facts.transfers = vec![transfer(task, Some(shared))];
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
             (Address::new(root), root_facts),
             (Address::new(dequeue), dequeue_facts),
-            (Address::new(exception), facts(Address::new(exception), 4)),
-            (Address::new(shared), facts(Address::new(shared), 16)),
+            (
+                Address::new(exception),
+                facts(Address::new(exception), Offset::new(4)),
+            ),
+            (
+                Address::new(shared),
+                facts(Address::new(shared), Offset::new(16)),
+            ),
             (Address::new(task), task_facts),
         ]),
         code: Vec::new(),
@@ -95,7 +101,7 @@ pub(in crate::interrupts) fn fixture(
         exception: TrapEntry {
             entry: Address::new(exception),
             handler: Address::new(exception),
-            frame: 0,
+            frame: Offset::new(0),
         },
         exception_copies: 1,
         resolutions: &resolutions,
@@ -257,7 +263,7 @@ fn diagnostic_warnings_group_functions_by_violation_and_context() {
     stacks.code_placement.functions.insert(
         Address::new(shared + 0x40),
         PlacedFunction {
-            size: 24,
+            size: Offset::new(24),
             role: Role::Strict,
             location: Location::Flash,
         },
@@ -313,7 +319,7 @@ impl MultipleHandlers {
                 traps: Default::default(),
                 functions: BTreeMap::from([(
                     Address::new(exception),
-                    facts(Address::new(exception), 4),
+                    facts(Address::new(exception), Offset::new(4)),
                 )]),
                 code: Vec::new(),
                 summaries: BTreeSet::new(),
@@ -323,9 +329,9 @@ impl MultipleHandlers {
         }
     }
 
-    fn function(&mut self, address: u32, frame: u64, callees: &[u32]) {
-        let mut value = facts(Address::new(address), 32);
-        value.frame = Some(frame);
+    fn function(&mut self, address: u32, frame: u32, callees: &[u32]) {
+        let mut value = facts(Address::new(address), Offset::new(32));
+        value.frame = Some(Offset::new(frame));
         value.transfers = callees
             .iter()
             .enumerate()
@@ -368,7 +374,7 @@ impl MultipleHandlers {
                     entry: TrapEntry {
                         entry: handler,
                         handler,
-                        frame: 0,
+                        frame: Offset::new(0),
                     },
                 })
             })
@@ -380,7 +386,7 @@ impl MultipleHandlers {
             exception: TrapEntry {
                 entry: Address::new(self.exception),
                 handler: Address::new(self.exception),
-                frame: 0,
+                frame: Offset::new(0),
             },
             exception_copies: 1,
             resolutions: &self.resolutions,
@@ -557,13 +563,16 @@ fn panic_code_behind_an_alias_that_sorts_first_is_still_panic_code() {
     let stacks = partial(0);
     let caller = stacks.contract.memory.sram.origin() + 0x1000;
     let panic = caller + 0x100;
-    let mut calling = facts(Address::new(caller), 32);
+    let mut calling = facts(Address::new(caller), Offset::new(32));
     calling.transfers = vec![transfer(caller, Some(panic))];
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
             (Address::new(caller), calling),
-            (Address::new(panic), facts(Address::new(panic), 4)),
+            (
+                Address::new(panic),
+                facts(Address::new(panic), Offset::new(4)),
+            ),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),

@@ -5,7 +5,7 @@
 //! instructions.
 use super::{Entry, Reader, Unit, dwarf_error, next_operation, origin_reference, reference};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 
 /// Code from its first address to the one past its end.
 type Range = (Address<Image>, Address<Image>);
@@ -29,7 +29,7 @@ pub(crate) struct Location {
     pub(crate) end: Address<Image>,
     pub(crate) owner: usize,
     pub(crate) offset: u64,
-    pub(crate) bytes: Option<u64>,
+    pub(crate) bytes: Option<Offset>,
     pub(crate) place: Place,
 }
 
@@ -165,7 +165,11 @@ impl LocalLocations {
                         // byte offsets ambiguous.
                         return Ok(());
                     }
-                    let bytes = size_in_bits / 8;
+                    // A piece past the address space is unsupported as a
+                    // bit piece is.
+                    let Ok(bytes) = Offset::of_field("piece size", size_in_bits / 8) else {
+                        return Ok(());
+                    };
                     if valid && size_in_bits % 8 == 0 && bit_offset.is_none_or(|bit| bit == 0) {
                         for &(start, end) in ranges {
                             control.checkpoint(1)?;
@@ -182,7 +186,7 @@ impl LocalLocations {
                             );
                         }
                     }
-                    offset = offset.saturating_add(bytes);
+                    offset = offset.saturating_add(u64::from(bytes.get()));
                     place = Place::Unknown;
                     started = false;
                     valid = true;

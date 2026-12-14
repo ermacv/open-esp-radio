@@ -33,7 +33,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
         for owner in functions.iter().take(before).rev() {
             control.checkpoint(1)?;
             // The distance from the owner to the site, within its section.
-            let Some(into) = site.checked_sub(owner.address).map(|into| into.get()) else {
+            let Some(into) = site.checked_sub(owner.address) else {
                 continue;
             };
             if longest.is_none_or(|longest| longest <= into) {
@@ -43,7 +43,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 continue;
             }
             let code = crate::image::function_bytes(image.file(), owner)?;
-            let Some(bytes) = code.get(into as usize..) else {
+            let Some(bytes) = code.get(into.get() as usize..) else {
                 continue;
             };
             let Some(decoded) = isa.decode(bytes) else {

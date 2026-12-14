@@ -13,7 +13,7 @@
 //! through a pointer the code is passed is not seen, so each list is "at
 //! least". A report: it decides nothing and fails no build.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_image_report::hot::{CachedData, HotReach, Reached, Unreached};
@@ -99,7 +99,7 @@ pub(crate) fn part(
             .analysis
             .functions
             .get(&function)
-            .map_or(0, |facts| facts.function.size);
+            .map_or(Offset::new(0), |facts| facts.function.size);
         Location::of(memory, &own, function, size)
     };
     let interrupt_code = stacks
@@ -203,7 +203,7 @@ pub(crate) fn part(
                 .analysis
                 .functions
                 .get(&function)
-                .map_or(0, |facts| facts.function.size),
+                .map_or(0, |facts| facts.function.size.get()),
             isr: within(&isr, function),
         })
         .collect();

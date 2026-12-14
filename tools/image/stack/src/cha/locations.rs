@@ -3,7 +3,7 @@ use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
 use crate::image::{Walk, length};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::{Address, Image, IntegerOp};
+use oer_tools_analysis_riscv_decode::{Address, Image, IntegerOp, Offset};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +58,7 @@ impl Locations {
                         // A register piece of an aggregate is not a pointer to
                         // that aggregate. Only the complete pointer is a base.
                         if location.offset != 0
-                            || location.bytes.is_some_and(|bytes| bytes != 4)
+                            || location.bytes.is_some_and(|bytes| bytes != Offset::WORD)
                             || record.tag != gimli::DW_TAG_pointer_type
                         {
                             continue;
@@ -78,7 +78,11 @@ impl Locations {
                         let Ok(at) = u64::try_from(i64::from(displacement) - shift) else {
                             continue;
                         };
-                        let Some(bytes) = location.bytes.or_else(|| types.size(ty)) else {
+                        let Some(bytes) = location
+                            .bytes
+                            .map(|bytes| u64::from(bytes.get()))
+                            .or_else(|| types.size(ty))
+                        else {
                             continue;
                         };
                         if at.checked_add(4).is_some_and(|end| end <= bytes) {

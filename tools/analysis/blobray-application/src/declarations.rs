@@ -17,6 +17,7 @@
 //! proves nothing.
 use crate::parameter_origins::{Term, term};
 use oer_tools_analysis_blobray_domain::LibraryFunction;
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_model::{
     Concrete, Declaration, DeclarationIndex, Declared, Error, ErrorCode, FunctionIndex,
     FunctionRecord, MemoryKind, Result, Work,
@@ -115,7 +116,7 @@ impl<'d> Checks<'d> {
                     c.checkpoint(1)?;
                     if !declaration
                         .declared
-                        .touches(u64::from(at), u64::from(*width))
+                        .touches(u64::from(at), Offset::new(u32::from(*width)))
                     {
                         continue;
                     }

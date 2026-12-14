@@ -19,7 +19,7 @@ use crate::linker::strict::Placement;
 pub struct Requested {
     pub name: String,
     pub symbols: Vec<String>,
-    pub size: u64,
+    pub size: oer_tools_analysis_riscv_decode::Offset,
 }
 
 /// One input section of the link's inputs, as the selection reads it.

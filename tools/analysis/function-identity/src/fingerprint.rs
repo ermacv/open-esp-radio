@@ -17,6 +17,7 @@
 //! relocations; the token sequence is the similarity feature of changed
 //! functions ([`similarity_ppm`]).
 
+use oer_tools_analysis_riscv_decode::{Offset, Wider};
 use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_tools_analysis_riscv_program::rv32;
 use sha2::{Digest, Sha256};
@@ -33,8 +34,8 @@ pub struct Function {
     /// Index of its symbol in the member's static symbol table.
     pub symbol: oer_tools_analysis_elf::SymbolIndex,
     pub name: String,
-    /// Code bytes.
-    pub size: usize,
+    /// Its code's extent.
+    pub size: Offset,
     /// Code fingerprint: masked bytes and the name-free relocation shape.
     pub code: String,
     /// Code fingerprint plus external relocation target names.
@@ -48,7 +49,12 @@ pub struct Function {
 
 impl Function {
     /// The fingerprints of one relocatable function.
-    pub fn of(code: &Code<'_>) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`Wider`]: its code passes the RV32 address space.
+    pub fn of(code: &Code<'_>) -> Result<Self, Wider> {
+        let size = Offset::of_field("code size", code.bytes.len() as u64)?;
         let mut bytes = code.bytes.to_vec();
         for site in &code.sites {
             rv32::mask(&mut bytes, site.offset, site.r_type);
@@ -93,16 +99,16 @@ impl Function {
                 _ => None,
             })
             .collect();
-        Self {
+        Ok(Self {
             member: code.member.clone(),
             symbol: code.symbol,
             name: code.name.to_owned(),
-            size: code.bytes.len(),
+            size,
             code: hex(code_hash.finalize()),
             named: hex(named_hash.finalize()),
             tokens,
             calls,
-        }
+        })
     }
 
     /// Hashed runs of instruction tokens, a cheap similarity prefilter: in
@@ -167,11 +173,12 @@ pub fn functions_and_symbols(
     // is an executable whose functions are read as an object's are, at
     // their places in their sections.
     let mut read = |member: &str, elf: &oer_tools_analysis_elf::Contents<'_>| {
-        functions.extend(
-            oer_tools_analysis_riscv_program::code::code(elf, member)?
-                .iter()
-                .map(Function::of),
-        );
+        for code in oer_tools_analysis_riscv_program::code::code(elf, member)? {
+            functions.push(
+                Function::of(&code)
+                    .map_err(|wider| oer_tools_analysis_elf::Error::new(wider.to_string()))?,
+            );
+        }
         symbols.extend(
             elf.symbols()
                 .filter(|s| {

@@ -13,7 +13,7 @@ fn section(
         file: file.into(),
         index: oer_tools_analysis_elf::SectionIndex::new(3),
         name: name.into(),
-        size,
+        size: Offset::of_field("fixture size", size).unwrap(),
         fill,
         pieces,
         symbols: symbols
@@ -21,7 +21,7 @@ fn section(
             .map(|&(name, offset, size)| InputSymbol {
                 name: name.into(),
                 offset,
-                size,
+                size: Offset::of_field("fixture size", size).unwrap(),
             })
             .collect(),
     }
@@ -31,7 +31,7 @@ fn linked(name: &str, address: u64, size: u64) -> LinkedSymbol {
     LinkedSymbol {
         name: name.into(),
         address: Address::of_field("fixture address", address).unwrap(),
-        size,
+        size: Offset::of_field("fixture size", size).unwrap(),
     }
 }
 

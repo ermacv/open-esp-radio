@@ -7,7 +7,7 @@ use oer_tools_analysis_riscv_decode::{
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
     TableJump, Target, Trap, Undecoded, decode, list_registers,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
@@ -457,18 +457,18 @@ pub(crate) struct Swept {
     /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
     /// lower `sp` beyond a 16-byte aligned value, `N - 16`, for the largest
     /// such `N`; zero without one.
-    pub realignment: u64,
+    pub realignment: Offset,
 }
 
 /// `sp`'s alignment at a function's entry, which a realignment's slack is
 /// counted from. SOURCE: RISC-V ELF psABI, RISC-V Calling Conventions,
 /// Integer Calling Convention: "the stack pointer shall be aligned to a
 /// 128-bit boundary upon procedure entry" (the ILP32F ABI of our targets).
-const ENTRY_ALIGNMENT: u64 = 16;
+const ENTRY_ALIGNMENT: Offset = Offset::new(16);
 
 /// The slack of `andi sp, sp, imm` beyond [`ENTRY_ALIGNMENT`], when the
 /// mask is `-N` for a power of two `N` above it.
-fn realignment(instruction: &Instruction) -> Option<u64> {
+fn realignment(instruction: &Instruction) -> Option<Offset> {
     let Some(Computation {
         op: IntegerOp::And,
         dest: Reg::SP,
@@ -479,9 +479,14 @@ fn realignment(instruction: &Instruction) -> Option<u64> {
         return None;
     };
     let imm = imm.cast_signed();
-    let alignment = u64::from(imm.unsigned_abs());
-    (imm < 0 && alignment.is_power_of_two() && alignment > ENTRY_ALIGNMENT)
-        .then(|| alignment - ENTRY_ALIGNMENT)
+    let alignment = Offset::new(imm.unsigned_abs());
+    if imm < 0 && alignment.get().is_power_of_two() {
+        alignment
+            .checked_sub(ENTRY_ALIGNMENT)
+            .filter(|slack| *slack != Offset::new(0))
+    } else {
+        None
+    }
 }
 
 /// Rule 3 (`tasks/628`): a jump through `t0`, the alternate link register,
@@ -535,7 +540,7 @@ pub(crate) fn transfers(
     let mut alternate_links = Vec::new();
     let mut returns = Vec::new();
     let mut writes_t0 = false;
-    let mut realigned = 0;
+    let mut realigned = Offset::new(0);
     while walk.index < bytes.len() {
         let pc = walk.pc;
         if merges.contains(&pc) {

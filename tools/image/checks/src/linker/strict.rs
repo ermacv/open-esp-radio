@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of};
 use crate::stack::{Image, StackAudit};
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_os_durable::inputs::Inputs;
 
@@ -135,7 +135,7 @@ pub(crate) struct InputSection {
     pub file: String,
     pub index: oer_tools_analysis_elf::SectionIndex,
     pub name: String,
-    pub size: u64,
+    pub size: Offset,
     /// What the section's bytes are: a data section moves by it.
     pub fill: Fill,
     /// Whether the link keeps the section whole or merges its pieces.
@@ -156,7 +156,7 @@ pub(crate) struct InputSections<'a> {
 pub(crate) struct InputSymbol {
     pub name: String,
     pub offset: u64,
-    pub size: u64,
+    pub size: Offset,
 }
 
 impl InputSection {
@@ -196,7 +196,7 @@ pub(crate) enum Pieces {
 pub(crate) struct Requested {
     pub(crate) name: String,
     pub(crate) symbols: Vec<String>,
-    pub(crate) size: u64,
+    pub(crate) size: Offset,
 }
 
 /// One strict function moved with its whole defining input section.
@@ -296,7 +296,7 @@ impl Placement {
                 .collect();
             let section_bytes = group.iter().try_fold(0_u64, |total, section| {
                 total
-                    .checked_add(section.size)
+                    .checked_add(u64::from(section.size.get()))
                     .ok_or("strict input section size overflow")
             })?;
             if moved.insert((&section.file, &section.name)) {
@@ -310,7 +310,7 @@ impl Placement {
                 file: section.file.clone(),
                 section: section.name.clone(),
                 section_index: section.index.get(),
-                size: function.size,
+                size: u64::from(function.size.get()),
                 section_bytes,
                 other_symbols: group
                     .iter()
@@ -449,7 +449,8 @@ impl Placement {
                             function.name
                         )
                     })?
-                    .size,
+                    .size
+                    .get(),
             );
         }
         Ok(())
@@ -522,7 +523,7 @@ pub(super) fn analyze(
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("{address:#x}")),
                 symbols: function.names.clone(),
-                size: u64::from(size),
+                size,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -568,7 +569,7 @@ pub(super) fn free_after_stacks(
     let mut placeholders = 0_u64;
     let mut sized = 0_u64;
     for stack in selected {
-        placeholders += u64::from(stacks.allocated_bytes(stack.hart)?);
+        placeholders += u64::from(stacks.allocated_bytes(stack.hart)?.get());
         sized += u64::from(stack.bytes);
     }
     (free_sram + placeholders)

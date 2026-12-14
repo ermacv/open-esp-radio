@@ -4,8 +4,10 @@
 //! An [`Address`] is a position in one space, named by its marker: the
 //! linked image's ([`Image`], its VMAs) or one section's of a relocatable
 //! object ([`Section`], numbered from the section's start, as a relocatable
-//! ELF gives its symbols). An [`Offset`] is the bytes from one position to
-//! a later one in the same space. Both are 32 bits wide: everything
+//! ELF gives its symbols). An [`Offset`] is an offset or an extent: the
+//! bytes from one position to a later one in the same space, such as the
+//! extent of a function, a section, a symbol or a read, a stack's depth or
+//! the size of a variable, a field or a copy. Both are 32 bits wide: everything
 //! analysed is RV32, whose addresses wrap at 2^32. A file's wider field
 //! becomes an address or an offset at its reader ([`Address::of_field`],
 //! [`Offset::of_field`]), which refuses what does not fit.
@@ -16,7 +18,10 @@
 //! it), an address and an offset ([`Address::checked_add`], an address,
 //! or none past the space) and an address less an offset
 //! ([`Address::checked_sub_offset`], an address, or none before the
-//! space). Neither is an operator: an answer that may be
+//! space). Extents have three more: a sum ([`Offset::checked_add`]), a
+//! difference ([`Offset::checked_sub`], none where the second is the
+//! larger) and a count of copies ([`Offset::checked_mul`]), each none past
+//! 32 bits. Neither is an operator: an answer that may be
 //! none is not read as plain arithmetic. A branch's target is a register value the machine
 //! computes; it becomes an address where it is used as one.
 //!
@@ -166,7 +171,8 @@ impl<S> fmt::LowerHex for Address<S> {
     }
 }
 
-/// The bytes from one position to a later one in the same space.
+/// An offset or an extent: the bytes from one position to a later one in
+/// the same space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct Offset(u32);
 
@@ -195,6 +201,33 @@ impl Offset {
     /// The offset as a record or a file writes it.
     pub const fn get(self) -> u32 {
         self.0
+    }
+
+    /// Both extents together, such as two frames on one stack; none past
+    /// 32 bits.
+    pub const fn checked_add(self, other: Self) -> Option<Self> {
+        match self.0.checked_add(other.0) {
+            Some(bytes) => Some(Self(bytes)),
+            None => None,
+        }
+    }
+
+    /// This extent less `other`, such as a stack less its guard; none where
+    /// `other` is the larger.
+    pub const fn checked_sub(self, other: Self) -> Option<Self> {
+        match self.0.checked_sub(other.0) {
+            Some(bytes) => Some(Self(bytes)),
+            None => None,
+        }
+    }
+
+    /// `count` copies of this extent, such as nested exceptions; none past
+    /// 32 bits.
+    pub const fn checked_mul(self, count: u32) -> Option<Self> {
+        match self.0.checked_mul(count) {
+            Some(bytes) => Some(Self(bytes)),
+            None => None,
+        }
     }
 }
 

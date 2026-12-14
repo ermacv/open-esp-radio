@@ -1,5 +1,6 @@
 use super::*;
 use crate::stack::tests::{Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, image};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_image_stack::{Class, HartStack, LevelStack, TableEntry};
 
 const BOOT: u32 = 3;
@@ -136,7 +137,7 @@ fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
         level: 1,
         bytes: bound.bytes,
         partial: bound.partial,
-        frame: 0,
+        frame: Offset::new(0),
         bound,
     };
     let harts = vec![HartStack {
@@ -144,8 +145,8 @@ fn every_handler_and_exception_is_a_root_including_the_shorter_handler() {
         levels: vec![level.clone()],
         exception: level,
         exception_copies: 1,
-        bytes: Some(128),
-        partial: 128,
+        bytes: Some(Offset::new(128)),
+        partial: Offset::new(128),
     }];
     let table = [DEEPEST, SHORT].map(|handler| TableEntry {
         kind: oer_tools_image_stack::Kind::Routed {

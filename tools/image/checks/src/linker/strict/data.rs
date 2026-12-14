@@ -31,7 +31,7 @@ pub(crate) struct Reached {
 pub(crate) struct LinkedSymbol {
     pub(crate) name: String,
     pub(crate) address: Address<Image>,
-    pub(crate) size: u64,
+    pub(crate) size: Offset,
 }
 
 /// The named symbols of the linked ELF `elf`, mapping symbols left out.
@@ -48,7 +48,7 @@ pub(crate) fn linked_symbols(elf: &[u8]) -> Result<Vec<LinkedSymbol>> {
             Ok(LinkedSymbol {
                 name: symbol.name.to_owned(),
                 address: Address::of_field("symbol address", symbol.address)?,
-                size: symbol.size,
+                size: Offset::of_field("symbol size", symbol.size)?,
             })
         })
         .collect()
@@ -96,7 +96,7 @@ pub(crate) fn select(
     symbols: &[LinkedSymbol],
     data: &[InputSection],
 ) -> Result<Selection> {
-    let mut defined: BTreeMap<&str, Vec<(usize, u64, u64)>> = BTreeMap::new();
+    let mut defined: BTreeMap<&str, Vec<(usize, u64, Offset)>> = BTreeMap::new();
     for (position, section) in data.iter().enumerate() {
         for symbol in &section.symbols {
             defined.entry(symbol.name.as_str()).or_default().push((
@@ -133,7 +133,7 @@ pub(crate) fn select(
                 if reach
                     .address
                     .checked_sub(start)
-                    .is_some_and(|into| u64::from(into.get()) < length)
+                    .is_some_and(|into| into < length)
                 {
                     holders.insert(position);
                 }
@@ -183,7 +183,7 @@ pub(crate) fn select(
         };
         let section_bytes = group.iter().try_fold(0_u64, |total, section| {
             total
-                .checked_add(section.size)
+                .checked_add(u64::from(section.size.get()))
                 .ok_or("strict data section size overflow")
         })?;
         objects.push(PlacedObject {

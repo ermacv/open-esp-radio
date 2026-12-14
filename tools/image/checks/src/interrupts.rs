@@ -62,7 +62,7 @@ pub struct InterruptStacks {
     image_refusals: Vec<(oer_tools_image_stack::Reason, String)>,
     /// Own function frames, read from the analysis rather than a bound's
     /// critical path: a shorter path can still contain the largest frame.
-    pub frames: BTreeMap<Address<Space>, Option<u64>>,
+    pub frames: BTreeMap<Address<Space>, Option<Offset>>,
     /// Copies of a CLIC level or route writer outside the functions it may
     /// run inside (the contract's `level-writers`), or a writer of which the
     /// DWARF shows no copy: where a source may take a level other than its
@@ -330,7 +330,7 @@ impl InterruptStacks {
                     Required::Diagnostic => {
                         let bytes: u64 = functions
                             .iter()
-                            .map(|(_, function)| u64::from(function.size))
+                            .map(|(_, function)| u64::from(function.size.get()))
                             .sum();
                         let preposition = if region.starts_with("outside") {
                             ""
@@ -400,20 +400,22 @@ impl InterruptStacks {
                 (None, Required::Diagnostic) => {
                     warnings.push(format!(
                         "hart {}'s interrupt stack is {} + ? bytes: its holes are in the report",
-                        hart.core, hart.partial
+                        hart.core,
+                        hart.partial.get()
                     ));
                     hart.partial
                 }
             };
             let percent = self.contract.irq_margin_percent;
             let usable = self.usable_bytes(hart.core)?;
-            if self.contract.irq_stack_with_margin(bytes)? > u64::from(usable) {
+            if self.contract.irq_stack_with_margin(bytes)? > u64::from(usable.get()) {
                 return Err(format!(
-                    "hart {}'s interrupt stack needs {bytes} bytes and a {}% margin, more than \
+                    "hart {}'s interrupt stack needs {} bytes and a {}% margin, more than \
                      its usable {} bytes:\n{}",
                     hart.core,
+                    bytes.get(),
                     percent,
-                    usable,
+                    usable.get(),
                     self.render()
                 )
                 .into());
@@ -520,9 +522,9 @@ impl InterruptStacks {
                 ));
         }
         let name = |address: Address<Space>| self.name(address);
-        let depth = |bytes: Option<u64>, partial: u64| match bytes {
-            Some(bytes) => recorded::Depth::Bound(bytes),
-            None => recorded::Depth::Partial(partial),
+        let depth = |bytes: Option<Offset>, partial: Offset| match bytes {
+            Some(bytes) => recorded::Depth::Bound(u64::from(bytes.get())),
+            None => recorded::Depth::Partial(u64::from(partial.get())),
         };
         let harts = self
             .harts
@@ -531,7 +533,7 @@ impl InterruptStacks {
                 core: hart.core,
                 bound: depth(hart.bytes, hart.partial),
                 usable: match self.usable_bytes(hart.core) {
-                    Ok(bytes) => recorded::Measured::Bytes(u64::from(bytes)),
+                    Ok(bytes) => recorded::Measured::Bytes(u64::from(bytes.get())),
                     Err(error) => recorded::Measured::Unknown(error.to_string()),
                 },
                 state: crate::stack::bound_state(
@@ -564,12 +566,12 @@ impl InterruptStacks {
                             )
                         },
                         bound: depth(level.bytes, level.partial),
-                        frame: level.frame,
+                        frame: u64::from(level.frame.get()),
                         path: level
                             .bound
                             .path
                             .iter()
-                            .map(|&(function, frame)| (frame, name(function)))
+                            .map(|&(function, frame)| (u64::from(frame.get()), name(function)))
                             .collect(),
                         unresolved: level
                             .bound
@@ -781,7 +783,10 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .as_ref()
         .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let interrupts = &contract.interrupts;
-    let field = |(offset, size): (u32, u32)| Field { offset, size };
+    let field = |(offset, size): (u32, u32)| Field {
+        offset,
+        size: Offset::new(size),
+    };
     let mut control = crate::stack::budget::of_image();
     let facts = ImageFacts::new(elf, &[], &mut control)?;
     let mut table = interrupt_table(
@@ -1015,7 +1020,7 @@ pub(crate) fn cached_hook_references(
             .get(..functions.partition_point(|function| u64::from(function.address.get()) <= at))
             .and_then(|before| before.last())
             .filter(|function| {
-                at < u64::from(function.address.get()) + u64::from(function.size)
+                at < u64::from(function.address.get()) + u64::from(function.size.get())
                     && reached.contains(&function.address)
             })
     };
@@ -1431,7 +1436,7 @@ pub(crate) mod tests {
         };
         // No proof and no declaration: no size.
         assert!(select(&stacks).is_err());
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         let product = select(&stacks).unwrap();
         assert!(product.from_bound);
         assert_eq!(product.bytes, 6144);
@@ -1439,19 +1444,19 @@ pub(crate) mod tests {
             0,
             LinkedStack {
                 bottom: u64::from(stacks.contract.memory.sram.origin()),
-                bytes: product.bytes,
-                guard_bytes: product.guard_bytes,
+                bytes: Offset::new(product.bytes),
+                guard_bytes: Offset::new(product.guard_bytes),
                 from_bound: true,
             },
         );
-        assert_eq!(stacks.usable_bytes(0).ok(), Some(2048));
+        assert_eq!(stacks.usable_bytes(0).ok(), Some(Offset::new(2048)));
         assert!(stacks.check(Required::Product).is_ok());
         assert!(
             stacks
                 .render()
                 .contains("0\t1000\t100 (10%)\t4096\t6144\tproven bound")
         );
-        stacks.harts[0].bytes = Some(1900);
+        stacks.harts[0].bytes = Some(Offset::new(1900));
         assert!(stacks.check(Required::Product).is_err());
     }
 
@@ -1489,13 +1494,13 @@ pub(crate) mod tests {
         let facts = |address, name: &str, callee: Option<u32>| FunctionFacts {
             function: Function {
                 address,
-                size: 4,
+                size: Offset::new(4),
                 names: vec![name.to_owned()],
                 section: oer_tools_analysis_elf::SectionIndex::new(0),
             },
-            frame: Some(0),
+            frame: Some(Offset::new(0)),
             source: Some(FrameSource::Observed),
-            observed: Some(0),
+            observed: Some(Offset::new(0)),
             complete: true,
             expression_limited: false,
             limit_events: [0; 2],
@@ -1752,7 +1757,7 @@ pub(crate) mod tests {
             "{warnings:?}"
         );
         // The proven part alone must fit the usable stack with the margin.
-        let over = u64::from(partial(0).usable_bytes(0).unwrap());
+        let over = partial(0).usable_bytes(0).unwrap().get();
         assert!(partial(over).check(Required::Diagnostic).is_err());
     }
 
@@ -1771,7 +1776,7 @@ pub(crate) mod tests {
         );
         let root = image.symbol("indirect").unwrap();
         let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
-        let mut report = partial(bound.partial);
+        let mut report = partial(bound.partial.get());
         let mut level = report.harts[0].exception.clone();
         level.level = 2;
         level.bound = bound;
@@ -1820,7 +1825,7 @@ pub(crate) mod tests {
         let root = image.symbol("indirect").unwrap();
         let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
         let &(site, reason) = bound.unresolved.first().unwrap();
-        let mut report = partial(bound.partial);
+        let mut report = partial(bound.partial.get());
         let mut level = report.harts[0].exception.clone();
         level.level = 2;
         level.bound = bound;
@@ -1856,7 +1861,7 @@ pub(crate) mod tests {
         let root = image.symbol("indirect").unwrap();
         let bound = image.analysis.bound_with(root, &image.resolutions).unwrap();
         let &(site, reason) = bound.unresolved.first().unwrap();
-        let mut report = partial(bound.partial);
+        let mut report = partial(bound.partial.get());
         let mut level = report.harts[0].exception.clone();
         level.level = 2;
         level.bound = bound;
@@ -1887,13 +1892,13 @@ pub(crate) mod tests {
     #[test]
     fn a_bound_on_an_admitted_assumption_passes_conditional() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         stacks.allocations.insert(
             0,
             LinkedStack {
                 bottom: 0,
-                bytes: 0x8000 + 4096,
-                guard_bytes: 4096,
+                bytes: Offset::new(0x8000 + 4096),
+                guard_bytes: Offset::new(4096),
                 from_bound: true,
             },
         );
@@ -1931,7 +1936,7 @@ pub(crate) mod tests {
     fn a_handler_that_can_lower_the_level_leaves_its_hart_conditional() {
         // A bound with no instruction that lowers the level is checked.
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         assert!(stacks.check(Required::Product).is_ok());
         assert!(stacks.render().contains("nesting: checked"));
         // One such instruction breaks the sum over levels: no proof, and a
@@ -1950,7 +1955,7 @@ pub(crate) mod tests {
     #[test]
     fn a_level_writer_outside_its_contexts_fails_every_policy() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         assert!(stacks.render().contains("levels: checked"));
         stacks.level_writers =
             vec!["`esp_hal::interrupt::map_raw` at 0x2f001000 runs inside main".into()];
@@ -1964,7 +1969,7 @@ pub(crate) mod tests {
     #[test]
     fn floating_point_in_a_handler_fails_and_the_rest_is_reported() {
         let mut stacks = partial(1000);
-        stacks.harts[0].bytes = Some(1000);
+        stacks.harts[0].bytes = Some(Offset::new(1000));
         stacks.handler_code.panics = vec![(Address::new(0x2f00_1000), Address::new(0x4000_0000))];
         stacks.handler_code.cached = vec![Address::new(0x4000_0000)];
         assert!(stacks.check(Required::Product).is_ok());
@@ -1982,7 +1987,7 @@ pub(crate) mod tests {
     #[test]
     fn the_margin_is_a_share_of_the_bound() {
         assert_eq!(
-            contract().irq_stack_with_margin(1000).unwrap(),
+            contract().irq_stack_with_margin(Offset::new(1000)).unwrap(),
             1000 + 1000 * u64::from(contract().irq_margin_percent) / 100
         );
     }

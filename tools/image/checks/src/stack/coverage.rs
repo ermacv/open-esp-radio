@@ -102,7 +102,7 @@ impl CoveragePolicy {
     pub fn coverage(
         &self,
         functions: &[Function],
-        sizes: &BTreeMap<Address<Space>, u64>,
+        sizes: &BTreeMap<Address<Space>, oer_tools_analysis_riscv_decode::Offset>,
     ) -> Result<Coverage> {
         if sizes.is_empty() {
             return Err(

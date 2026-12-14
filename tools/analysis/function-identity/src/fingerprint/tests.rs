@@ -20,6 +20,7 @@ fn function(bytes: &[u8], sites: Vec<Site>) -> Function {
         bytes,
         sites,
     })
+    .unwrap()
 }
 
 /// `lui a5, IMM; lw a4, IMM(a5)` with both immediates relocated.
@@ -353,7 +354,15 @@ fn the_fingerprints_of_a_space_of_bodies_are_held() {
         let function = function(&bytes, sites);
         // The symbol index is where the function stands, not what it is:
         // left out, the digest holds the fingerprints, tokens and calls.
-        let function = format!("{function:?}").replacen("symbol: SymbolIndex(1), ", "", 1);
+        // The size prints as the offset it is; the digest holds its bytes.
+        let size = function.size.get();
+        let function = format!("{function:?}")
+            .replacen("symbol: SymbolIndex(1), ", "", 1)
+            .replacen(
+                &format!("size: Offset({size})"),
+                &format!("size: {size}"),
+                1,
+            );
         digest = fnv(digest, format!("{bytes:02x?} {function}\n").as_bytes());
     }
     assert_eq!(digest, 0x49f9_5fdb_ac2e_beac, "{digest:#018x}");

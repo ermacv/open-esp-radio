@@ -64,6 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::fingerprint::{Function, similarity_ppm};
+use oer_tools_analysis_riscv_decode::Offset;
 
 /// A function with its four-instruction shingles.
 type Shingled<'a, T> = (Node<'a, T>, Vec<u64>);
@@ -345,7 +346,7 @@ fn named<T: Fingerprinted>(node: &Node<'_, T>) -> bool {
 
 /// Whether a node has a body to compare: bytes of code.
 fn bodied<T: Fingerprinted>(node: &Node<'_, T>) -> bool {
-    node.function().size != 0
+    node.function().size != Offset::new(0)
 }
 
 /// Every function of `functions` as a node.
@@ -1096,14 +1097,12 @@ fn single<'a, T>(set: &BTreeSet<Node<'a, T>>) -> Option<Node<'a, T>> {
 }
 
 /// Whether two bodies of these sizes are compared at all: the larger is at
-/// most twice the smaller and sixteen bytes. A size whose double no `usize`
-/// holds is compared with nothing.
-fn comparable(left: usize, right: usize) -> bool {
-    let (small, large) = if left < right {
-        (left, right)
-    } else {
-        (right, left)
-    };
+/// most twice the smaller and sixteen bytes, in a width that holds both.
+fn comparable(left: Offset, right: Offset) -> bool {
+    let (small, large) = (
+        u64::from(left.get().min(right.get())),
+        u64::from(left.get().max(right.get())),
+    );
     small
         .checked_mul(2)
         .and_then(|twice| twice.checked_add(16))
@@ -1274,6 +1273,7 @@ mod tests {
         jaccard_ppm, rows,
     };
     use crate::fingerprint::Function;
+    use oer_tools_analysis_riscv_decode::Offset;
     use oer_tools_analysis_riscv_program::code::Code;
     use std::convert::Infallible;
 
@@ -1291,6 +1291,7 @@ mod tests {
             bytes: &bytes,
             sites: vec![],
         })
+        .unwrap()
     }
 
     /// A pair by the places of its functions.
@@ -1960,18 +1961,19 @@ mod tests {
             (5, 5, true),
             (0, 0, true),
         ] {
-            assert_eq!(comparable(left, right), expected, "{left} {right}");
-            assert_eq!(comparable(right, left), expected, "{right} {left}");
+            let (left, right) = (Offset::new(left), Offset::new(right));
+            assert_eq!(comparable(left, right), expected, "{left:?} {right:?}");
+            assert_eq!(comparable(right, left), expected, "{right:?} {left:?}");
         }
     }
 
     #[test]
-    fn a_size_whose_double_no_usize_holds_is_compared_with_nothing() {
-        let half = usize::MAX / 2;
-        // Twice this and sixteen is the last sum a `usize` holds.
-        assert!(comparable(half - 8, usize::MAX - 1));
-        assert!(!comparable(half - 7, usize::MAX));
-        assert!(!comparable(half, usize::MAX));
-        assert!(!comparable(usize::MAX, usize::MAX));
+    fn the_largest_sizes_compare_by_the_same_rule() {
+        let at = Offset::new;
+        // Twice the smaller and sixteen pass 32 bits: the sum is taken wider.
+        assert!(comparable(at(u32::MAX / 2 - 7), at(u32::MAX - 1)));
+        assert!(!comparable(at(u32::MAX / 2 - 8), at(u32::MAX)));
+        assert!(comparable(at(u32::MAX / 2), at(u32::MAX)));
+        assert!(comparable(at(u32::MAX), at(u32::MAX)));
     }
 }

@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use toolchain::{Build, OnFailure};
 
 use oer_chips_family_facts::generate::{self, Vectors};
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{TrapEntry, exception_copies};
@@ -313,7 +313,10 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
             match vector {
                 Some(vector) => {
                     assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
-                    assert_eq!((vector.frame, vector.handler), (96, at(handler)));
+                    assert_eq!(
+                        (vector.frame, vector.handler),
+                        (Offset::new(96), at(handler))
+                    );
                 }
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
@@ -321,7 +324,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
         for entry in generate::entry_symbols(&chip) {
             address(&elf, &entry);
         }
-        assert_eq!(exception.frame, 96);
+        assert_eq!(exception.frame, Offset::new(96));
         assert_eq!(
             exception_copies(&oer_tools_analysis_elf::Executable::read(&elf).unwrap()).unwrap(),
             3
@@ -346,7 +349,10 @@ fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
         "every line but 0 of every hart"
     );
     for vector in entries {
-        assert_eq!((vector.frame, vector.handler), (96, at(handler)));
+        assert_eq!(
+            (vector.frame, vector.handler),
+            (Offset::new(96), at(handler))
+        );
     }
     // The traced entries reference the hart words; the plain ones do not.
     let words = |elf: &[u8]| {
@@ -481,7 +487,10 @@ fn an_entry_deeper_before_its_call_reports_its_deepest_frame() {
         "    addi sp, sp, -64\n    sw zero, 0(sp)\n    addi sp, sp, 64\n    csrsi mstatus, {mie}\n",
     );
     let (vectors, _) = checked(&runtime(&deep, &s31())).unwrap();
-    assert_eq!(vectors[16].map(|vector| vector.frame), Some(160));
+    assert_eq!(
+        vectors[16].map(|vector| vector.frame),
+        Some(Offset::new(160))
+    );
 }
 
 #[test]

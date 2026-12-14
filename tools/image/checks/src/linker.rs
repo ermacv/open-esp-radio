@@ -36,6 +36,7 @@ pub mod task_stack;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
 use oer_tools_analysis_elf::{File, Reason};
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_program::attributes::{self, Architecture};
 use oer_tools_analysis_riscv_program::mapping::is_mapping_symbol;
 use oer_tools_os_durable::{FileSystem, Kind};
@@ -873,7 +874,8 @@ fn check_object(
                 .push(strict::InputSymbol {
                     name: symbol.name.to_owned(),
                     offset,
-                    size: symbol.size,
+                    size: Offset::of_field("symbol size", symbol.size)
+                        .map_err(|wider| wider.to_string())?,
                 });
         }
     }
@@ -883,7 +885,8 @@ fn check_object(
                 file: selector.to_owned(),
                 index: section.index,
                 name: section.name.to_owned(),
-                size: section.size,
+                size: Offset::of_field("section size", section.size)
+                    .map_err(|wider| wider.to_string())?,
                 fill: if section.nobits {
                     strict::Fill::Zero
                 } else if section.writable {
