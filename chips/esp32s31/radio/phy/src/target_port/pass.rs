@@ -76,7 +76,9 @@ where
     T: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
         + crate::executor::wait::WaitTally,
-    R: SharedPhyAccess + PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess
+        + SharedPhyAccess
+        + PhyInitializationAccess,
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {

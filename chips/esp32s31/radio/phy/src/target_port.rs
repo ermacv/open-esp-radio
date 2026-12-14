@@ -114,7 +114,7 @@ pub trait PhyTargetObserver {
     /// Emitted only after the sensor child commits its observed temperature.
     fn temperature_completed(
         &mut self,
-        _outcome: crate::analog::temperature::PhyTemperatureOutcome,
+        _outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
     ) {
     }
 }

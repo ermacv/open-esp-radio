@@ -1,9 +1,10 @@
 use super::*;
+use oer_chips_esp32s31_hal::radio::phy::temperature::Reading;
 
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_register_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_register_temperature_outcome(Reading {
         temperature: 20,
         sensor_index: 3,
         next_dac: 4,
@@ -19,7 +20,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
         }
     );
 
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(Reading {
         temperature: 25,
         sensor_index: 3,
         next_dac: 4,
@@ -43,7 +44,7 @@ fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
 #[test]
 fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_register_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_register_temperature_outcome(Reading {
         temperature: 20,
         sensor_index: 2,
         next_dac: 15,
@@ -65,7 +66,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
 
     // Each branch commits its own reference at the current temperature,
     // when it ends; the other's stays.
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(Reading {
         temperature: 50,
         sensor_index: 2,
         next_dac: 15,
@@ -76,7 +77,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
     assert_eq!(common.threshold_override, Some(31));
     assert_eq!(common.common_reference_temperature, 50);
     assert_eq!(common.transmit_reference_temperature, 20);
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(Reading {
         temperature: 60,
         sensor_index: 2,
         next_dac: 15,
@@ -92,7 +93,7 @@ fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
 fn the_tracking_s_gain_base_is_written_with_its_temperature() {
     let mut state = PhyState::new(PhyConfig::production());
     let immutable_config = state.config;
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(Reading {
         temperature: 25,
         sensor_index: 3,
         next_dac: 4,
@@ -186,7 +187,7 @@ fn generated_rx_gain_tables_commit_the_latest_temperature_as_common_reference() 
 
 #[test]
 fn registration_restarts_power_tracking_from_the_power_reference() {
-    let temperature = |temperature| PhyTemperatureOutcome {
+    let temperature = |temperature| Reading {
         temperature,
         sensor_index: 2,
         next_dac: 15,
@@ -208,7 +209,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     state.wifi.tx.iq = crate::tx::iq::PhyTxIqInitOutcome {
         coefficient: [0x0123, 0x0a35],
         external_dcode: [0, 0],
-        temperature: crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
             temperature: 25,
             sensor_index: 2,
             next_dac: 15,
@@ -278,7 +279,7 @@ fn the_saturation_verdict_is_the_last_check_s() {
 #[test]
 fn calibration_outputs_have_named_cache_fields() {
     let mut state = PhyState::default();
-    state.apply_temperature_outcome(PhyTemperatureOutcome {
+    state.apply_temperature_outcome(Reading {
         temperature: -37,
         sensor_index: 3,
         next_dac: 11,

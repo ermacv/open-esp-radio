@@ -173,6 +173,7 @@ pub async fn register<'a, T, D, O>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
@@ -203,7 +204,7 @@ where
     parts.module.enable_calibration_clocks(&on);
     let result = register_state::<_, D, O>(
         timer,
-        &mut parts.module.hardware(&on),
+        &mut parts.module.sensed(&on, sensor),
         parts.state,
         observer,
     )
@@ -224,6 +225,7 @@ where
 /// the temperature observation's among them, takes the PHY down.
 pub async fn close<'a, T, D, P>(
     open: RfOpen<'a, T, D>,
+    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
     _platform: &mut P,
 ) -> Result<RfClosed<'a, T, D>, CloseFailure>
 where
@@ -235,21 +237,15 @@ where
     open.close_with(|parts, on| {
         let timer = parts.timer;
         let closed = {
-            let mut registers = parts.module.hardware(&on);
+            let mut registers = parts.module.sensed(&on, sensor);
             let observed =
                 radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, parts.state);
             match observed {
                 Ok(()) => {
-                    radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers).map(
-                        |()| {
-                            // SOURCE: linked IDF override releases TSENS and the
-                            // last peripheral SAR-I2C reference after
-                            // phy_close_rf.
-                            oer_chips_esp32s31_hal::radio::phy::temperature::release(
-                                &mut registers,
-                            );
-                        },
-                    )
+                    // The override's release of the sensor after
+                    // `phy_close_rf` is the sensor's owner's, after this
+                    // close.
+                    radio_lifecycle::execute_rf_close_with_hal::<D, _>(timer, &mut registers)
                 }
                 Err(
                     PhyRfCloseTemperatureFailure::Recoverable(error)
@@ -303,6 +299,7 @@ where
 pub async fn select_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
+    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
@@ -317,7 +314,7 @@ where
     open.tune(
         request,
         async |parts: &mut PhyParts<'a, T, D>, on, request| {
-            let mut channel = clocked.channel_hal(platform, &mut parts.module, on);
+            let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
             select_phy_channel_with_hal::<D, _, _>(
                 parts.timer,
                 parts.state,
@@ -338,6 +335,7 @@ where
 pub async fn switch_channel<'a, T, D, P, O>(
     mut open: RfOpen<'a, T, D>,
     clocked: &mut WifiClocked,
+    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
@@ -352,7 +350,7 @@ where
     open.tune(
         request,
         async |parts: &mut PhyParts<'a, T, D>, on, request| {
-            let mut channel = clocked.channel_hal(platform, &mut parts.module, on);
+            let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
             switch_phy_channel_with_hal_and_mac_restart::<D, _, _>(
                 parts.timer,
                 parts.state,
@@ -379,6 +377,7 @@ where
 /// length.
 pub fn track<'a, T, D, O>(
     mut open: RfOpen<'a, T, D>,
+    sensor: &oer_chips_esp32s31_hal::radio::phy::temperature::PoweredTemperature<'_>,
     mut observer: O,
 ) -> Result<(RfOpen<'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
@@ -396,6 +395,11 @@ where
     let result: Result<_, TargetPhyParamTrackingError> = {
         let mut loan = parts.module.loan(on);
         let (registers, mut grant) = loan.hardware_and_grant();
+        let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
+            registers.reborrow(),
+            sensor.reader(),
+        );
+        let registers = &mut registers;
         super::pass::pass::<D, _, _, _, _>(
             timer,
             registers,
@@ -452,9 +456,7 @@ fn idle_hal_state(
 ) -> Written {
     let owed = module.end_obligations();
     let mut registers = module.hardware(on);
-    let restore = write_back(timer, &mut registers, owed);
-    oer_chips_esp32s31_hal::radio::phy::temperature::release(&mut registers);
-    restore
+    write_back(timer, &mut registers, owed)
 }
 
 /// The take-down's hardware, the core's destructor, in the reverse of the
@@ -508,7 +510,6 @@ pub(in crate::target_port) fn take_down_phy_registers<
             close_control = Written::Missed;
         }
     }
-    oer_chips_esp32s31_hal::radio::phy::temperature::release(registers);
     oer_chips_esp32s31_hal::radio::phy::own_fields::switch_off(registers);
     close_control
 }

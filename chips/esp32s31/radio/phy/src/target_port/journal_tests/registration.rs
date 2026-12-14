@@ -2,20 +2,18 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::{
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Comparator,
-                Conversion, Estimator, EstimatorScript, FrequencyReadiness, FrequencySynthesizer,
-                HostScript, Measurement, Pbus, PbusScript, PhyDevices, Readiness, Samples, Sar,
-                SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
-            },
-            frequency,
-            i2c::{self as hal_i2c, Address, Host, analog_i2c},
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+    radio::phy::{
+        devices::{
+            Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Comparator,
+            Conversion, Estimator, EstimatorScript, FrequencyReadiness, FrequencySynthesizer,
+            HostScript, Measurement, Pbus, PbusScript, PhyDevices, Readiness, Samples, Sar,
+            SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
         },
+        frequency,
+        i2c::{self as hal_i2c, Address, Host, analog_i2c},
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
     },
     system::owner::SharedPhyAccess,
     types::{PhyBbpllCalibration, PhyFrequencyControl},
@@ -34,7 +32,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// The analog registers as written, but the SDM's sample, which reads
 /// stable at once.
@@ -130,7 +128,7 @@ fn registered_accesses(
     let log = &log;
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         super::run(crate::target_port::register_state::<_, RomShortDelay, _>(
             &timer,
             hardware,
@@ -152,7 +150,7 @@ fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> 
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_hardware(log, memories, writes).expect("each memory holds its block's window");
+    with_sensed_hardware(log, memories, writes).expect("each memory holds its block's window");
     log.accesses()
         .iter()
         .map(|access| (access.region, access.offset, access.direction))
@@ -166,7 +164,7 @@ fn force_down() -> Vec<Place> {
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     let timer = super::Stepping(log.time());
-    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
         force_txrx::<RomShortDelay, _>(&timer, hardware, ForceTxRx::Release);
     })
@@ -301,7 +299,7 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let log = &log;
     let timer = super::Stepping(log.time());
     let start = log.time().now();
-    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         super::run(crate::target_port::registration::before_calibration::<
             RomShortDelay,
             _,
@@ -320,7 +318,7 @@ fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_tools_test_journal::Access
     let mut log = JournalLog::new(models(HostIdle::AtFirstRead));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         hal_i2c::configure_bbpll_calibration(hardware, mode);
     })
     .expect("each memory holds its block's window");

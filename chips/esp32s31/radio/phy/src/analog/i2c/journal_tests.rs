@@ -5,26 +5,24 @@
 //! read from the model, the record and the timer.
 
 use core::cell::{Cell, RefCell};
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::{self, model::bus_view, routed, routed_field},
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
-                WifiBaseband,
-            },
-            i2c::{
-                PhyAdcRate, PhyFilterDcapInputs, PhyI2cConfigurationOperation,
-                PhyI2cInitializationStageOneInputs, RoutedCommand,
-            },
-            registers::{
-                analog_master,
-                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-            },
+    radio::phy::{
+        devices::{
+            AnalogAsWritten, AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices,
+            WifiBaseband,
+        },
+        i2c::{
+            PhyAdcRate, PhyFilterDcapInputs, PhyI2cConfigurationOperation,
+            PhyI2cInitializationStageOneInputs, RoutedCommand,
+        },
+        registers::{
+            analog_master,
+            journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
         },
     },
 };
@@ -124,7 +122,7 @@ fn devices<S: AnalogSpace>(script: HostScript, space: S) -> Devices<S> {
     )
 }
 
-type Hardware<'h, 'a, S, M> = PhyHardware<'h, JournalPlacement<'a, Devices<S>, M>>;
+type Hardware<'h, 'a, S, M> = SensedHardware<'h, JournalPlacement<'a, Devices<S>, M>>;
 
 /// What a run ended in: its result, its record, the timer's microseconds
 /// and delays, and its journal with the models after it.
@@ -178,7 +176,7 @@ fn on<T, S: AnalogSpace>(
     let mut record = PhyRecord::CLEAN;
     let (result, delays) = {
         let timer = Ticking::over(log.time());
-        let result = with_hardware(&log, memories, |hardware| {
+        let result = with_sensed_hardware(&log, memories, |hardware| {
             procedure(&timer, hardware, &mut record)
         })
         .expect("each memory holds its block's window");
@@ -201,7 +199,7 @@ fn marked<T, S: AnalogSpace>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    with_hardware(log, memories, |hardware| body(&counter, hardware))
+    with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window")
 }
 

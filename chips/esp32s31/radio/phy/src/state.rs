@@ -9,7 +9,6 @@ use crate::rx::gain_calibration::FINE_CODES;
 use crate::{
     analog::dcode::PhyDcodeOutcome,
     analog::i2c::PhyRfInitParameterSnapshot,
-    analog::temperature::PhyTemperatureOutcome,
     calibration::baseband::PhyRxGainMemoryParameters,
     channel::{ChannelRequest, PhyWifiTxGainImage},
     rx::gain::PhyRxGainInitParameters,
@@ -483,7 +482,10 @@ impl PhyState {
             .commit_rx_gain_tables(self.common.temperature);
     }
 
-    pub fn apply_temperature_outcome(&mut self, outcome: PhyTemperatureOutcome) {
+    pub fn apply_temperature_outcome(
+        &mut self,
+        outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
+    ) {
         self.common.temperature = outcome.temperature;
         self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
             crate::tracking::temperature::Acquisition::Undated,
@@ -502,7 +504,7 @@ impl PhyState {
 
     pub(crate) fn apply_observed_temperature_outcome(
         &mut self,
-        outcome: PhyTemperatureOutcome,
+        outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
         started: Option<u64>,
         completed: Option<u64>,
     ) {
@@ -743,7 +745,10 @@ impl PhyState {
     /// (`phy_param[4]`). The vendor guards the two references with its
     /// TX-power status bit, which is clear here: the step is read before the
     /// TX chain (`calibration::registration`, its profile step).
-    pub fn apply_register_temperature_outcome(&mut self, outcome: PhyTemperatureOutcome) {
+    pub fn apply_register_temperature_outcome(
+        &mut self,
+        outcome: oer_chips_esp32s31_hal::radio::phy::temperature::Reading,
+    ) {
         self.apply_temperature_outcome(outcome);
         self.common
             .references

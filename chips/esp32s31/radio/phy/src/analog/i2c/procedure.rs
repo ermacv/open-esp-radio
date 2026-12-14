@@ -124,7 +124,7 @@ pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
     // The vendor reads the power word before it writes the tie set, after
     // the RF circuits' power; ours writes the trigger without reading.
     counter.departed(Departure::BbI2cTieReadBeforeSet);
-    super::configure_open_i2c_power_and_pulse(registers);
+    super::configure_open_i2c_power(registers);
     let started = poll_started(counter);
     let mut reads = 0_u32;
     let mut stability = SdmStability::NotSeen;

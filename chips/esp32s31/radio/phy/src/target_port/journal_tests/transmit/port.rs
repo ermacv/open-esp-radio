@@ -21,12 +21,8 @@ fn on<A: Answers, R>(
     let log = &*log;
     let timer = super::super::Stepping(log.time());
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(log, memories, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
-        run(&timer, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    let result = with_sensed_hardware(log, memories, |hardware| run(&timer, hardware, &mut record))
+        .expect("each memory holds its block's window");
     (result, record)
 }
 
@@ -416,33 +412,4 @@ fn the_wrapper_prepares_the_slot_s_fields_and_restores_them() {
             Conversion::After(_) => assert!(matches!(result, Ok(Ok(_))), "{result:?}"),
         }
     }
-}
-
-/// The slot refuses a preparation without the temperature sensor held:
-/// the wrapper answers the slot's refusal, before any write.
-#[test]
-fn the_slot_s_refusal_is_the_wrapper_s_answer_before_any_write() {
-    let mut log = JournalLog::new(devices(Conversion::After(0), IDLE));
-    let memories = RadioMemories::new(&mut log, 0);
-    let timer = super::super::Stepping(log.time());
-    let mut record = PhyRecord::CLEAN;
-    let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
-    let result = with_hardware(&log, memories, |hardware| {
-        super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
-            &timer,
-            hardware,
-            &mut place,
-            crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
-            &mut crate::tx::sar::Unwatched,
-            &mut record,
-        )
-    })
-    .expect("each memory holds its block's window");
-    assert_eq!(result, Err(PhyTargetPortError::HardwareInvariant));
-    assert_eq!(record, PhyRecord::CLEAN);
-    assert!(
-        log.accesses()
-            .iter()
-            .all(|access| access.direction != oer_tools_test_journal::Direction::Write)
-    );
 }

@@ -5,10 +5,10 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+    HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware,
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
@@ -56,7 +56,7 @@ impl crate::executor::wait::WaitTally for Ticking<'_> {
 }
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// `run` over the chip's blocks on `log`, TSENS acquired; the record it
 /// left beside its result.
@@ -68,11 +68,9 @@ fn on<A: Answers, T>(
     let log = &*log;
     let counter = Ticking(log.time());
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(log, memories, |hardware| {
+    let result = with_sensed_hardware(log, memories, |hardware| {
         // TSENS is held from the cold RF-init's acquisition on, as the
         // leaves run under it.
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
         run(&counter, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
@@ -1265,9 +1263,7 @@ mod crystal_duty {
             marks: core::cell::RefCell::new(std::vec::Vec::new()),
         };
         let mut record = PhyRecord::CLEAN;
-        let result = with_hardware(log, memories, |hardware| {
-            oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-                .expect("TSENS is idle");
+        let result = with_sensed_hardware(log, memories, |hardware| {
             crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
                 &counter,
                 hardware,

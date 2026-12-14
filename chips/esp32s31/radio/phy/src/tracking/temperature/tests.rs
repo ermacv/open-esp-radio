@@ -1,5 +1,6 @@
 use super::*;
-use crate::{PhyConfig, PhyState, analog::temperature::PhyTemperatureOutcome};
+use crate::{PhyConfig, PhyState};
+use oer_chips_esp32s31_hal::radio::phy::temperature::Reading;
 
 #[test]
 fn freshness_includes_acquisition_wait_and_rejects_reversed_clocks() {
@@ -39,7 +40,7 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
         state.temperature_observation().acquisition,
         Acquisition::Unobserved
     );
-    let outcome = PhyTemperatureOutcome {
+    let outcome = Reading {
         temperature: 20,
         sensor_index: 2,
         next_dac: 15,
@@ -67,7 +68,7 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
 #[test]
 fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_clock() {
     let mut state = PhyState::new(PhyConfig::production());
-    let outcome = PhyTemperatureOutcome {
+    let outcome = Reading {
         temperature: 20,
         sensor_index: 2,
         next_dac: 15,

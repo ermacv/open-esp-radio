@@ -4,28 +4,25 @@
 //! leaves, read from the analog model; the fault at each command, the DAC
 //! outside the table and the bound, read from the models and the record.
 
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::{self, model::bus_view, routed_field},
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, SensorOutput,
-                TemperatureSensor, WifiBaseband,
-            },
-            registers::{
-                analog_master,
-                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-            },
-            temperature::read_code,
+    radio::phy::{
+        devices::{
+            AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, SensorOutput,
+            TemperatureSensor, WifiBaseband,
+        },
+        registers::{
+            analog_master,
+            journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
         },
     },
 };
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs_by};
 
-use super::{PhyTemperatureOutcome, TEMPERATURE_BOUND, temperature};
+use super::{TEMPERATURE_BOUND, temperature};
 use crate::{
     analog::{
         i2c::{COMMAND_WAITS, analog_i2c},
@@ -35,6 +32,7 @@ use crate::{
     journal_runs::{Mark, Marking, poll},
     record::{PhyRecord, Transaction, WaitSite},
 };
+use oer_chips_esp32s31_hal::radio::phy::temperature::Reading;
 
 const SITE: WaitSite = WaitSite::ChannelTemperature;
 
@@ -71,7 +69,7 @@ fn dac_byte(dac: u8) -> u8 {
 /// What a read ended in: its result, its record, the microseconds its
 /// counter moved, and its journal with the models after it.
 struct Run {
-    result: Result<PhyTemperatureOutcome, PhyFault>,
+    result: Result<Reading, PhyFault>,
     record: PhyRecord,
     micros: u32,
     log: JournalLog<Devices>,
@@ -101,7 +99,7 @@ fn read(devices: Devices) -> Run {
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             temperature(log.time(), hardware, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
@@ -114,7 +112,7 @@ fn read(devices: Devices) -> Run {
     }
 }
 
-type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+type Hardware<'h, 'a> = SensedHardware<'h, JournalPlacement<'a, Devices, Mark>>;
 
 /// One step of the vendor's read, as an expectation writes it.
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +150,7 @@ fn vendor(counter: &Marking<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps
             }
             Step::ReadCode => {
                 counter.label("phy_tsens_temp_read_local: the code's read");
-                read_code(hardware);
+                oer_chips_esp32s31_hal::system::owner::SensorAccess::temperature_code(hardware);
                 true
             }
         };
@@ -171,7 +169,7 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let counter = Marking::new(log);
-        with_hardware(log, memories, |hardware| body(&counter, hardware))
+        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
             .expect("each memory holds its block's window");
     };
     assert_eq!(
@@ -193,8 +191,8 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
 }
 
 /// The outcome of a read that found the DAC its range names.
-const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> PhyTemperatureOutcome {
-    PhyTemperatureOutcome {
+const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> Reading {
+    Reading {
         temperature,
         sensor_index,
         next_dac,
@@ -241,7 +239,7 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
     ] {
         let run = read(idle(dac, code));
         // The outcome names the DAC the read found, the reset one included.
-        let expected = PhyTemperatureOutcome {
+        let expected = Reading {
             found_dac: dac,
             ..expected
         };

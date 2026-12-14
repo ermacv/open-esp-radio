@@ -380,6 +380,9 @@ impl<P: RadioPlacement> PhyInitializationAccess for SensedHardware<'_, P> {}
 /// An access that is lent the powered temperature sensor: the PHY's
 /// readings of it.
 pub trait SensorAccess: SharedPhyAccess {
+    /// The sensor's code alone: one read of its control word.
+    fn temperature_code(&self) -> u8;
+
     /// One reading ([`crate::radio::phy::temperature::PoweredTemperature::read`])
     /// over the access's analog bus, each transaction's wait a copy of
     /// `wait`.
@@ -397,6 +400,10 @@ pub trait SensorAccess: SharedPhyAccess {
 }
 
 impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
+    fn temperature_code(&self) -> u8 {
+        self.sensor.code()
+    }
+
     fn read_temperature<W: crate::wait::Wait>(
         &mut self,
         wait: W,

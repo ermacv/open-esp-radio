@@ -164,6 +164,11 @@ impl<P: RadioPlacement> TemperatureDevice<P> {
 }
 
 impl<P: RadioPlacement> TemperatureReader<'_, P> {
+    /// The sensor's code, its control word's output: one read.
+    pub fn code(self) -> u8 {
+        ops::read_code(self.sensor)
+    }
+
     /// Rev0 ROM `phy_tsens_temp_read`, whole: the range's DAC read over the
     /// bus, the sensor's code sampled, the temperature computed in that
     /// range, and the range the temperature names written where the range

@@ -3,16 +3,14 @@
 //! forced TX/RX its callers hold, and a fault inside its scopes with the
 //! take-downs that follow, which are the vendor's own.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{
-            AnalogAsWritten, AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript,
-            PbusScript, PhyDevices, WifiBaseband,
-        },
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        AnalogAsWritten, AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript,
+        PbusScript, PhyDevices, WifiBaseband,
     },
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
@@ -25,7 +23,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// Channel 11 at the primary bandwidth.
 const REQUEST: ChannelRequest = ChannelRequest {
@@ -83,9 +81,7 @@ fn over_on<A: Answers, T>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(config);
-    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
     })
     .expect("each memory holds its block's window");
@@ -630,7 +626,7 @@ fn the_program_writes_the_temperature_it_read() {
         FrequencyReadiness::Never,
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+        state.apply_temperature_outcome(oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
             temperature: read.wrapping_add(7),
             sensor_index: 2,
             next_dac: 15,
@@ -657,9 +653,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
     let mut state = PhyState::new(PhyConfig::production());
-    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let counter = super::Stepping(log.time());
         let started = oer_portable_clock::Clock::now(&counter).as_micros();
         let answer = channel::<RomShortDelay, _, _, _>(

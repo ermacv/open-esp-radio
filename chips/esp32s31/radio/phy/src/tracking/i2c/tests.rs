@@ -1,15 +1,13 @@
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::{
     peripherals::analog_bus::{self, model::bus_view, routed_field},
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband,
-            },
-            registers::{
-                analog_master,
-                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-            },
+    radio::phy::{
+        devices::{
+            AnalogAsWritten, AnalogMaster, HostScript, PbusScript, PhyDevices, WifiBaseband,
+        },
+        registers::{
+            analog_master,
+            journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
         },
     },
 };
@@ -59,7 +57,7 @@ fn temperature_partition_matches_all_reviewed_boundaries() {
 
 fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+    state.apply_temperature_outcome(oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
         temperature,
         sensor_index: 3,
         next_dac: 4,
@@ -84,12 +82,15 @@ fn devices(idle: HostIdle) -> Devices {
 /// `body` over the chip's blocks on `log`, its settles and waits marked.
 fn marked(
     log: &mut JournalLog<Devices, Mark>,
-    body: impl FnOnce(&Marking<'_, Devices>, &mut PhyHardware<'_, JournalPlacement<'_, Devices, Mark>>),
+    body: impl FnOnce(
+        &Marking<'_, Devices>,
+        &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+    ),
 ) {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    with_hardware(log, memories, |hardware| body(&counter, hardware))
+    with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window");
 }
 
@@ -99,7 +100,7 @@ fn run(state: &mut PhyState, idle: HostIdle) -> (Result<bool, PhyFault>, Journal
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
-    let result = with_hardware(&log, memories, |hardware| track(counter, hardware, state))
+    let result = with_sensed_hardware(&log, memories, |hardware| track(counter, hardware, state))
         .expect("each memory holds its block's window");
     (result, log)
 }

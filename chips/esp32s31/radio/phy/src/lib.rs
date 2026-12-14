@@ -183,11 +183,7 @@ pub use target_port::{
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
 pub use {
-    analog::{
-        dcode::PhyDcodeOutcome,
-        rfpll::TableFrequency,
-        temperature::{PhyTemperatureOutcome, TemperatureRange, selected_from},
-    },
+    analog::{dcode::PhyDcodeOutcome, rfpll::TableFrequency},
     channel::{ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL, channel_number},
     rx::{
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},

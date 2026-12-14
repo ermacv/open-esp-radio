@@ -42,7 +42,7 @@ pub fn observe_temperature_with_hal<
         + ?Sized,
 >(
     clock: &K,
-    registers: &mut impl SharedPhyAccess,
+    registers: &mut (impl SharedPhyAccess + oer_chips_esp32s31_hal::system::owner::SensorAccess),
     state: &mut PhyState,
 ) -> Result<(), PhyRfCloseTemperatureFailure> {
     let started = Some(clock.now().as_micros());
@@ -281,15 +281,6 @@ pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
                         crate::record::WaitSite::WakeI2cConfiguration,
                     )
                     .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::PowerTemperatureSensor => {
-                    oer_chips_esp32s31_hal::radio::phy::temperature::acquire(registers, || {
-                        D::settle(
-                            timer,
-                            oer_chips_esp32s31_hal::radio::phy::temperature::SAR_I2C_RESET_SETTLE,
-                        );
-                    })
-                    .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
                 }
                 PhyRfWakeOperation::ReadXtalFrequency => {
                     oer_chips_esp32s31_hal::radio::phy::prelude::configure_fixed_xtal_40mhz(

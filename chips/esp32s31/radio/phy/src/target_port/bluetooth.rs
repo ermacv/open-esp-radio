@@ -229,8 +229,7 @@ where
                 );
                 PhyTargetPortError::HardwareEdgeTimedOut
             }
-            BluetoothTxPowerControlFailure::TemperatureUnavailable
-            | BluetoothTxPowerControlFailure::RestorePending
+            BluetoothTxPowerControlFailure::RestorePending
             | BluetoothTxPowerControlFailure::RestoreNotPending => {
                 PhyTargetPortError::HardwareInvariant
             }

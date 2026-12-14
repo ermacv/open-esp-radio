@@ -2,24 +2,21 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::{
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            analog_i2c as hal_analog_i2c,
-            devices::{
-                Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Estimator,
-                EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
-                PhyDevices, Readiness, Signal, WifiBaseband,
-            },
-            i2c::{
-                self as hal_i2c, Address, PhyAdcRate,
-                PhyI2cConfigurationOperation as Configuration, analog_i2c,
-            },
-            power_detector,
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-            temperature,
+    radio::phy::{
+        analog_i2c as hal_analog_i2c,
+        devices::{
+            Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Estimator,
+            EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
+            PhyDevices, Readiness, Signal, WifiBaseband,
         },
+        i2c::{
+            self as hal_i2c, Address, PhyAdcRate, PhyI2cConfigurationOperation as Configuration,
+            analog_i2c,
+        },
+        power_detector,
+        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
     },
     system::owner::SharedPhyAccess,
     types::PhyBbpllCalibration,
@@ -46,7 +43,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// The SAR2's initial code the analog space answers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +126,7 @@ fn over<A: Answers, T>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
     })
     .expect("each memory holds its block's window");
@@ -200,13 +197,6 @@ async fn vendor_from_clear<A: Answers>(
     hal_i2c::configure_master_registers(hardware);
     power_detector::initialize_registers(hardware).expect("the power detector initializes");
     crate::hardware::configure_phy_front_end_registers(hardware);
-    temperature::initialize(hardware, || {
-        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
-            timer,
-            temperature::SAR_I2C_RESET_SETTLE,
-        );
-    })
-    .expect("the sensor initializes");
     power_detector::configure_background(hardware);
     i2c_configuration(
         timer,

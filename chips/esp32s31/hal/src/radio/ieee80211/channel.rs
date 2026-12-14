@@ -101,6 +101,10 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 impl<P> SharedPhyAccess for RadioChannelHal<'_, P> {}
 
 impl<P> crate::system::owner::SensorAccess for RadioChannelHal<'_, P> {
+    fn temperature_code(&self) -> u8 {
+        self.registers.sensor.code()
+    }
+
     fn read_temperature<W: crate::wait::Wait>(
         &mut self,
         wait: W,

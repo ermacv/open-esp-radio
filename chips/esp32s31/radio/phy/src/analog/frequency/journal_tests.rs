@@ -4,27 +4,25 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::{
     layouts::{
         PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
         PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
     },
     peripherals::analog_bus::{self, model::bus_view, routed, routed_field},
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencySynthesizer, HostScript,
-                PbusScript, PhyDevices, WifiBaseband,
-            },
-            frequency::{
-                FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
-                configure_i2c_number_addresses, write_memory,
-            },
-            registers::{
-                analog_master,
-                journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-            },
+    radio::phy::{
+        devices::{
+            AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencySynthesizer, HostScript,
+            PbusScript, PhyDevices, WifiBaseband,
+        },
+        frequency::{
+            FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
+            configure_i2c_number_addresses, write_memory,
+        },
+        registers::{
+            analog_master,
+            journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
         },
     },
 };
@@ -87,14 +85,14 @@ fn idle(unwritten: u32) -> Devices<AnalogAsWritten> {
     )
 }
 
-type Hardware<'h, 'a, S> = PhyHardware<'h, JournalPlacement<'a, Devices<S>, Unmarked>>;
+type Hardware<'h, 'a, S> = SensedHardware<'h, JournalPlacement<'a, Devices<S>, Unmarked>>;
 
 fn on_journal<S: AnalogSpace, R>(
     log: &mut JournalLog<Devices<S>>,
     run: impl FnOnce(&mut Hardware<'_, '_, S>) -> R,
 ) -> R {
     let memories = RadioMemories::new(log, 0);
-    with_hardware(&*log, memories, run).expect("each memory holds its block's window")
+    with_sensed_hardware(&*log, memories, run).expect("each memory holds its block's window")
 }
 
 /// The words the synthesizer's memory holds: each address, data word and
@@ -358,7 +356,7 @@ fn publish<S: AnalogSpace>(devices: Devices<S>, request: PhyFrequencyI2cRequest)
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             frequency_i2c(
                 log.time(),
                 hardware,
@@ -527,7 +525,7 @@ fn initialize<S: AnalogSpace>(
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             channel_frequency_init::<RomShortDelay, _>(log.time(), hardware, request, &mut record)
         })
         .expect("each memory holds its block's window")
@@ -795,7 +793,8 @@ fn the_initialization_waits_at_most_its_bound() {
     assert!(done > 1);
 }
 
-type MarkedHardware<'h, 'a, S = Snapshot> = PhyHardware<'h, JournalPlacement<'a, Devices<S>, Mark>>;
+type MarkedHardware<'h, 'a, S = Snapshot> =
+    SensedHardware<'h, JournalPlacement<'a, Devices<S>, Mark>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
@@ -883,7 +882,7 @@ fn marked<S: AnalogSpace>(log: &mut JournalLog<Devices<S>, Mark>, body: &MarkedB
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    with_hardware(log, memories, |hardware| body(&counter, hardware))
+    with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
         .expect("each memory holds its block's window");
 }
 

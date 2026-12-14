@@ -96,11 +96,14 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 
 /// Execute the finite common register suffix of `phy_open_i2c_xpd_new`.
 ///
-/// The family driver preserves the conditional PMU reset edge. Basis:
-/// complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`; PMU field
-/// identities remain private to the custom PAC.
-pub fn configure_open_i2c_power_and_pulse(registers: &mut impl SharedPhyAccess) {
-    oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power_and_reset(
+/// Basis: complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`,
+/// whose reads and writes of the peripheral (SAR) analog I2C's power and
+/// reset this does not make: that word is the temperature sensor's
+/// device's, powered by its owner before a registration (the owner's word,
+/// 2026-12-14, tasks/681; its pair is `cargo vendor-run pair
+/// open-i2c-xpd`).
+pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
+    oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
     );
 }

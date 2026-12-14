@@ -3,16 +3,14 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{
-            AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
-            PhyDevices, WifiBaseband,
-        },
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript, PhyDevices,
+        WifiBaseband,
     },
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
@@ -80,7 +78,7 @@ fn run(devices: Devices) -> Run {
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             dcode::<RomShortDelay, _>(log.time(), hardware, &mut record, WaitSite::BasebandDcode)
         })
         .expect("each memory holds its block's window")
@@ -97,7 +95,7 @@ fn run(devices: Devices) -> Run {
 /// then written, and the two codes' reads.
 const CHANNEL_COMMANDS: usize = 10;
 
-type MarkedHardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+type MarkedHardware<'h, 'a> = SensedHardware<'h, JournalPlacement<'a, Devices, Mark>>;
 
 /// The bus's observation wait of a command, as an expectation writes it:
 /// the vendor's busy poll, 20 µs.
@@ -182,7 +180,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let counter = Marking::new(log);
-        with_hardware(log, memories, |hardware| body(&counter, hardware))
+        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
             .expect("each memory holds its block's window");
     }
     let difference = compare_runs_by(
@@ -332,7 +330,7 @@ fn reset(script: HostScript) -> Reset {
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             reset_ckgen(
                 log.time(),
                 hardware,

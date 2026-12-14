@@ -94,7 +94,10 @@ enum TxChainStop {
 /// its site.
 pub(crate) fn tx_chain<D: PhyShortDelay, K>(
     counter: &K,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut (
+             impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext
+             + oer_chips_esp32s31_hal::system::owner::SensorAccess
+         ),
     results: &mut crate::tx::chain::TxResults,
     record: &mut crate::record::PhyRecord,
 ) -> Result<
@@ -113,7 +116,10 @@ where
 
 fn chain<D: PhyShortDelay, K>(
     counter: &K,
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
+    registers: &mut (
+             impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext
+             + oer_chips_esp32s31_hal::system::owner::SensorAccess
+         ),
     results: &mut crate::tx::chain::TxResults,
     record: &mut crate::record::PhyRecord,
 ) -> Result<crate::tx::chain::TxChainDone, TxChainStop>

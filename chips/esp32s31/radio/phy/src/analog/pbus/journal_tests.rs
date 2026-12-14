@@ -4,16 +4,14 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        agc,
-        devices::{PbusScript, PhyDevices, WifiBaseband},
-        memory::{PbusMemoryGroupBoundary, configure_pbus_memory_group_boundary},
-        pbus::{configure_force_txrx, force_test, port},
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
-    },
+use oer_chips_esp32s31_hal::radio::phy::{
+    agc,
+    devices::{PbusScript, PhyDevices, WifiBaseband},
+    memory::{PbusMemoryGroupBoundary, configure_pbus_memory_group_boundary},
+    pbus::{configure_force_txrx, force_test, port},
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
 use oer_chips_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use oer_portable_time_virtual::VirtualCounter;
@@ -50,7 +48,7 @@ const PAST_LAST_READ: oer_portable_time::Duration =
 const SAMPLE_PAST: u64 = 1;
 
 type Devices = PhyDevices<AsWritten>;
-type Hardware<'h, 'a, M> = PhyHardware<'h, JournalPlacement<'a, Devices, M>>;
+type Hardware<'h, 'a, M> = SensedHardware<'h, JournalPlacement<'a, Devices, M>>;
 
 /// The models: PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn devices(script: PbusScript, baseband: WifiBaseband) -> Devices {
@@ -66,7 +64,7 @@ fn timed<T>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = log.time();
-    let result = with_hardware(log, memories, |hardware| body(counter, hardware))
+    let result = with_sensed_hardware(log, memories, |hardware| body(counter, hardware))
         .expect("each memory holds its block's window");
     (result, counter.now())
 }
@@ -83,7 +81,7 @@ fn marked<T>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let counter = Marking::new(log);
-    with_hardware(log, memories, |hardware| body(&counter, log, hardware))
+    with_sensed_hardware(log, memories, |hardware| body(&counter, log, hardware))
         .expect("each memory holds its block's window")
 }
 

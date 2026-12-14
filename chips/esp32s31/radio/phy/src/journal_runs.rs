@@ -5,7 +5,7 @@
 //! taking part. The vendor's steps that several leaves share are written
 //! here once.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_hardware};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_sensed_hardware};
 use oer_tools_test_journal::{Answers, Entry, JournalLog, compare_runs, compare_runs_by};
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
@@ -126,7 +126,7 @@ pub(crate) fn wait<A: Answers>(counter: &Marking<'_, A>, micros: u64) {
 }
 
 /// The chip's blocks over the models `A`, marked.
-pub(crate) type Marked<'h, 'a, A> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+pub(crate) type Marked<'h, 'a, A> = oer_chips_esp32s31_hal::system::owner::SensedHardware<
     'h,
     oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<'a, A, Mark>,
 >;
@@ -141,9 +141,7 @@ pub(crate) fn marked<A: Answers, T>(
     let log = &*log;
     let counter = Marking::new(log);
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(log, memories, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    let result = with_sensed_hardware(log, memories, |hardware| {
         run(&counter, hardware, &mut record)
     })
     .expect("each memory holds its block's window");

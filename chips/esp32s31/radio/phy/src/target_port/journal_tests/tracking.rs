@@ -4,24 +4,21 @@
 //! each branch's innermost scope with the take-downs that follow, the
 //! compensation's restore and the grant's release last.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{
-            Accumulators, Activity, AnalogAsWritten, AnalogMaster, Conversion, Estimator,
-            EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
-            PhyDevices, Readiness, Samples, Sar, SarScript, Signal, WifiBaseband,
-        },
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        Accumulators, Activity, AnalogAsWritten, AnalogMaster, Conversion, Estimator,
+        EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
+        PhyDevices, Readiness, Samples, Sar, SarScript, Signal, WifiBaseband,
     },
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState, RomShortDelay,
     analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
-    analog::temperature::PhyTemperatureOutcome,
     channel::ChannelRequest,
     record::WaitSite,
     target_executor::PhyTargetPortError,
@@ -34,7 +31,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// The threshold no delta misses: every branch is due.
 const DUE: Option<u8> = Some(0);
@@ -146,9 +143,7 @@ fn over<A: Answers, T>(
         held: false,
         edges: std::vec::Vec::new(),
     };
-    let answer = with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut grant, &mut state))
     })
     .expect("each memory holds its block's window");
@@ -160,8 +155,8 @@ fn over<A: Answers, T>(
 }
 
 /// The temperature `celsius`, as a sensor read gives it.
-const fn at(celsius: i16) -> PhyTemperatureOutcome {
-    PhyTemperatureOutcome {
+const fn at(celsius: i16) -> oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
+    oer_chips_esp32s31_hal::radio::phy::temperature::Reading {
         temperature: celsius,
         sensor_index: 2,
         next_dac: 15,
@@ -503,7 +498,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
         edges: std::vec::Vec::new(),
     };
     let timer = super::Stepping(log.time());
-    let answer = with_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+    let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         calibration::<RomShortDelay, _, _, _, _>(
             &timer,
             hardware,
@@ -1723,9 +1718,7 @@ fn stretch<A: Answers>(
     let counter = Marking::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
-    let (answer, micros) = with_hardware(log, memories, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    let (answer, micros) = with_sensed_hardware(log, memories, |hardware| {
         let began = counter.now().as_micros();
         let answer = crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
             &counter,
