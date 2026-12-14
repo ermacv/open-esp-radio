@@ -10,8 +10,8 @@ use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
     PhyRfCloseTemperatureFailure, PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop,
-    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, measure,
-    observe_temperature_with_hal, pass,
+    TxDc, calibration, channel, dcode, execute_rf_close_with_hal, execute_rf_wake_with_hal,
+    measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
@@ -218,6 +218,10 @@ pub enum Family {
     /// `phy_close_rf` against `observe_temperature_with_hal` then
     /// `execute_rf_close_with_hal`, as our owner's `close` runs them.
     Close,
+    /// `phy_wakeup_init` after `phy_close_rf`, against
+    /// `execute_rf_wake_with_hal` after our close: the wake from the state a
+    /// registration and a close leave.
+    Wake,
     /// `phy_chip_set_chan` against `channel`, at a width.
     Channel(Width),
     /// `phy_param_track_tot` against `pass`.
@@ -254,6 +258,7 @@ impl Family {
     pub const fn function(self) -> &'static str {
         match self {
             Self::Close => "phy_close_rf",
+            Self::Wake => "phy_wakeup_init",
             Self::Channel(_) => "phy_chip_set_chan",
             Self::Pass | Self::PassForced => "phy_param_track_tot",
             Self::TxDc => "phy_txdc_cal_init",
@@ -271,6 +276,7 @@ impl Family {
             Self::Close => {
                 "oer_chips_esp32s31_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
             }
+            Self::Wake => "oer_chips_esp32s31_radio_phy::execute_rf_wake_with_hal, after our close",
             Self::Channel(_) => "oer_chips_esp32s31_radio_phy::channel",
             Self::Pass => "oer_chips_esp32s31_radio_phy::{measure, pass}",
             Self::PassForced => {
@@ -293,6 +299,9 @@ impl Family {
     ///
     /// - `phy_close_rf`: none. SOURCE: ESP-IDF
     ///   `components/esp_phy/src/phy_init.c`, `phy_close_rf();`.
+    /// - `phy_wakeup_init`: none. SOURCE: ESP-IDF
+    ///   `components/esp_phy/src/phy_init.c`, `esp_phy_enable`:
+    ///   `phy_wakeup_init();` once the PHY was calibrated.
     /// - `phy_chip_set_chan`: the width's [`vendor_arguments`].
     /// - `phy_param_track_tot`: Wi-Fi's tracking on, Bluetooth LE's and
     ///   IEEE 802.15.4's off. SOURCE: ESP-IDF
@@ -312,7 +321,7 @@ impl Family {
     ///   own two arguments before `phy_cal_param_track`.
     pub const fn arguments(self) -> &'static [(Reg, Argument)] {
         match self {
-            Self::Close => &[],
+            Self::Close | Self::Wake => &[],
             Self::Channel(Width::Twenty) => &[
                 (Reg::A0, Argument::Value(TWENTY_VENDOR[0])),
                 (Reg::A1, Argument::Value(TWENTY_VENDOR[1])),
@@ -356,8 +365,11 @@ impl Family {
     ///   `function-records`); `phy_cal_param_track` reads the threshold so
     ///   (`tools/lab/peers/esp32s31-wifi-udp-rx/main/udp_rx.c`,
     ///   `TRACK_DEBUG`).
+    /// - `phy_close_rf()` before `phy_wakeup_init`: the PHY is closed
+    ///   before it wakes (ESP-IDF `esp_phy_disable`, then `esp_phy_enable`).
     pub const fn between(self) -> &'static [(&'static str, &'static [(Reg, u32)])] {
         match self {
+            Self::Wake => &[("phy_close_rf", &[])],
             Self::PassForced => &[(
                 "phy_track_temp_debug",
                 &[
@@ -388,6 +400,7 @@ impl Family {
     pub const fn parent(self) -> Option<&'static str> {
         match self {
             Self::PassForced => Some("phy_cal_param_track"),
+            Self::Wake => Some("phy_wakeup_init"),
             Self::TrackCalibrationForced => Some("phy_cal_param_track"),
             _ => None,
         }
@@ -400,6 +413,7 @@ impl Family {
         match self {
             Self::PassForced | Self::TrackCalibrationForced => Some(span::FUNCTION),
             Self::Close
+            | Self::Wake
             | Self::Channel(_)
             | Self::Pass
             | Self::TxDc
@@ -431,6 +445,11 @@ impl Family {
                     .map(Some)
                     .map_err(|error| format!("our measurement before the pass: {error:?}"))
             }
+            // The close the vendor's side runs between (`between`), as our
+            // owner's `close` runs it: the temperature's read, then the close.
+            Self::Wake => close(counter, hardware, state)
+                .map(|_| None)
+                .map_err(|error| format!("our close before the wake: {error}")),
             _ => Ok(None),
         }
     }
@@ -447,21 +466,18 @@ impl Family {
         match self {
             // As our owner's `close` and the vendor's `phy_close_rf`: the
             // temperature's read, then the close.
-            Self::Close => Some(
-                observe_temperature_with_hal(counter, hardware, state)
-                    .map_err(|failure| match failure {
-                        PhyRfCloseTemperatureFailure::Recoverable(error) => {
-                            format!("the temperature, recoverable: {error:?}")
-                        }
-                        PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
-                            format!("the temperature, hardware ambiguous: {error:?}")
-                        }
-                    })
-                    .and_then(|()| {
-                        execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
-                            .map(|()| "()".to_owned())
-                            .map_err(|error| format!("{error:?}"))
-                    }),
+            Self::Close => Some(close(counter, hardware, state)),
+            Self::Wake => Some(
+                to_end(
+                    execute_rf_wake_with_hal::<RomShortDelay>(counter, hardware, state, tuned),
+                    POLLS,
+                )
+                .ok_or_else(|| format!("our wake did not end within {POLLS} polls"))
+                .and_then(|woken| {
+                    woken
+                        .map(|()| "()".to_owned())
+                        .map_err(|error| format!("{error:?}"))
+                }),
             ),
             // The vendor's force count after the registration: no caller
             // holds a force level.
@@ -589,6 +605,29 @@ impl Family {
             ),
         }
     }
+}
+
+/// Our owner's `close`, as the vendor's `phy_close_rf`: the temperature's
+/// read, then the close.
+fn close(
+    counter: &Counting<'_, Devices>,
+    hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+    state: &mut PhyState,
+) -> Result<String, String> {
+    observe_temperature_with_hal(counter, hardware, state)
+        .map_err(|failure| match failure {
+            PhyRfCloseTemperatureFailure::Recoverable(error) => {
+                format!("the temperature, recoverable: {error:?}")
+            }
+            PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
+                format!("the temperature, hardware ambiguous: {error:?}")
+            }
+        })
+        .and_then(|()| {
+            execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware)
+                .map(|()| "()".to_owned())
+                .map_err(|error| format!("{error:?}"))
+        })
 }
 
 /// Our side's grant protect: it keeps each edge it is asked for, and

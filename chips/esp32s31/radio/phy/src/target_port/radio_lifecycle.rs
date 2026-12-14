@@ -204,7 +204,7 @@ pub(crate) fn reset_wake_i2c_master<
 /// The parent transition enforces exact child order. Every child is finite;
 /// completion is published only after frequency control, BBPLL, force-TX/RX
 /// and baseband mode have all returned to their operational values.
-pub(super) async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
+pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     timer: &(
          impl oer_portable_clock::Timer
          + oer_portable_settle::SettleCounter

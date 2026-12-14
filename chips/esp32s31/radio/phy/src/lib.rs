@@ -183,7 +183,8 @@ pub use target_port::{
 };
 pub use target_port::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, PhyRfCloseTemperatureFailure,
-    execute_rf_close_with_hal, observe_temperature_with_hal, register_state,
+    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
+    register_state,
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
