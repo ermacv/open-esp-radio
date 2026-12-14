@@ -572,6 +572,7 @@ pub fn compare(
     let (vendor_log, _memories) = registration::journal(detector);
     let parents = registration::extents(image, family.parent().as_slice());
     let overridden = registration::overridden(image);
+    let paired = crate::pairs::addresses(image);
     let mut vendor_start = State::default();
     let mut vendor_edges = Vec::new();
     let (first, second) = run::run_after(
@@ -586,7 +587,7 @@ pub fn compare(
         }),
         run::Calls {
             marked: &parents,
-            ..registration::calls(hold, span, &overridden)
+            ..registration::calls(hold, span, &paired, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
@@ -612,6 +613,7 @@ pub fn compare(
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
         vendor_calls: crate::blocks::calls(vendor_entries),
+        vendor_paired: crate::pairs::extents(vendor_entries),
         marks: crate::blocks::marks(ours_entries, vendor_entries, &registration::OVERRIDES),
         // The edges each registration marked are before the entry's.
         spans: span.map(|_| {

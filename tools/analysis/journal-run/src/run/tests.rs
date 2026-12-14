@@ -13,6 +13,7 @@ const HELD: Calls<'static> = Calls {
     answered: &[],
     marked: &[],
     span: None,
+    paired: &[],
     overridden: &[],
 };
 /// No call taken.
@@ -21,6 +22,7 @@ const NOTHING: Calls<'static> = Calls {
     answered: &[],
     marked: &[],
     span: None,
+    paired: &[],
     overridden: &[],
 };
 /// An answered function's address in these tests, and its answer.
@@ -226,6 +228,7 @@ fn an_answered_call_gives_its_answer_in_a0_and_marks_nothing() {
             answered: &[ANSWERED],
             marked: &[],
             span: None,
+            paired: &[],
             overridden: &[],
         },
         &mut quiet,
@@ -553,6 +556,7 @@ fn a_call_of_the_marked_function_is_marked_once_and_its_callee_s_transfers_are_n
             answered: &[],
             marked: &[PARENT],
             span: None,
+            paired: &[],
             overridden: &[],
         },
         &mut quiet,
@@ -598,6 +602,7 @@ fn the_calls_of_each_marked_function_are_marked_when_one_calls_another() {
             answered: &[],
             marked: &[OUTER, INNER],
             span: None,
+            paired: &[],
             overridden: &[],
         },
         &mut quiet,
@@ -641,6 +646,7 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
             answered: &[],
             marked: &[],
             span: Some(SPAN),
+            paired: &[],
             overridden: &[],
         },
         &mut at_edge,
@@ -680,6 +686,44 @@ fn a_call_of_the_span_s_function_begins_a_span_and_its_return_ends_it() {
 }
 
 #[test]
+fn a_call_of_a_paired_function_is_marked_to_its_return() {
+    const PAIRED: u32 = 0x4000_9000;
+    const INNER: u32 = 0x4000_a000;
+    const BACK: u32 = CODE + 0x40;
+    let log = log();
+    let mut at_edge = |_: Mark, _: &AsWritten| {};
+    let mut bus = JournalBus::new(
+        &log,
+        Calls {
+            hold: None,
+            answered: &[],
+            marked: &[],
+            span: None,
+            paired: &[PAIRED],
+            overridden: &[],
+        },
+        &mut at_edge,
+    );
+    let mut registers = Registers::new();
+    registers.set(Reg::RA, BACK);
+    assert_eq!(bus.call(PAIRED, &mut registers), Called::NotTaken);
+    // Inside, a call and its return end nothing.
+    registers.set(Reg::RA, PAIRED + 0x10);
+    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(PAIRED + 0x10, &mut registers), Called::NotTaken);
+    // The return to the caller ends the call; another function is none.
+    assert_eq!(bus.call(BACK, &mut registers), Called::NotTaken);
+    assert_eq!(bus.call(INNER, &mut registers), Called::NotTaken);
+    assert_eq!(
+        log.entries(),
+        [
+            Entry::Mark(Mark::PairedBegan(PAIRED)),
+            Entry::Mark(Mark::PairedEnded(PAIRED)),
+        ]
+    );
+}
+
+#[test]
 fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
     const WEAK: u32 = 0x4000_8000;
     const OTHER: u32 = 0x4000_9000;
@@ -692,6 +736,7 @@ fn a_call_of_an_overridden_function_is_marked_and_runs_its_own_code() {
             answered: &[],
             marked: &[],
             span: None,
+            paired: &[],
             overridden: &[(WEAK, "weak")],
         },
         &mut quiet,

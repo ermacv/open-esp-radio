@@ -280,6 +280,9 @@ pub struct Compared {
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
     pub vendor_calls: Vec<(usize, u32)>,
+    /// Each call of a function a pair holds, by its record entries: where a
+    /// parting is held by its pair ([`crate::pairs::Extent`]).
+    pub vendor_paired: Vec<crate::pairs::Extent>,
     /// Each declaration's mark: the operations of the vendor's ours leaves
     /// out by decision, marked by ours, and each call of a function of
     /// [`OVERRIDES`], marked by the vendor's run.
@@ -379,11 +382,12 @@ pub fn overridden(image: &Image) -> Vec<(u32, &'static str)> {
 }
 
 /// The vendor's calls taken: the hold, the answered names, the function
-/// whose calls are spans, where the case names one, and the overridden
-/// functions found in the image.
+/// whose calls are spans, where the case names one, the functions the
+/// pairs hold, and the overridden functions found in the image.
 pub const fn calls<'c>(
     hold: Option<u32>,
     span: Option<u32>,
+    paired: &'c [u32],
     overridden: &'c [(u32, &'static str)],
 ) -> run::Calls<'c> {
     run::Calls {
@@ -391,6 +395,7 @@ pub const fn calls<'c>(
         answered: &ANSWERED,
         marked: &[],
         span,
+        paired,
         overridden,
     }
 }
@@ -452,13 +457,14 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
     let mut vendor_edges = Vec::new();
     let parents = extents(image, &PARENTS);
     let overridden = overridden(image);
+    let paired = crate::pairs::addresses(image);
     let vendor = run::run(
         image,
         entry,
         &ARGUMENTS,
         run::Calls {
             marked: &parents,
-            ..calls(hold, span, &overridden)
+            ..calls(hold, span, &paired, &overridden)
         },
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
@@ -472,6 +478,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, setup: Setup) -> Co
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
+        vendor_paired: crate::pairs::extents(&vendor_entries),
         marks: crate::blocks::marks(&ours_entries, &vendor_entries, &OVERRIDES),
         spans: span.map(|_| {
             Spans::of(

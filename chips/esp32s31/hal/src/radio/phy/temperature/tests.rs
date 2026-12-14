@@ -264,7 +264,7 @@ mod on_the_journal {
     use oer_chips_esp32s31_pac::{dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn};
 
     use super::super::{TemperaturePowerError, acquire, initialize, ops, read_code, release};
-    use crate::radio::phy::devices::{SensorCode, SensorOutput, TemperatureSensor, code_of};
+    use crate::radio::phy::devices::{SensorOutput, TemperatureSensor};
     use crate::{
         phy_blocks, phy_blocks_mut,
         radio::{
@@ -275,8 +275,6 @@ mod on_the_journal {
             },
         },
     };
-    use oer_tools_test_journal::Entry;
-    use std::vec::Vec;
 
     type Devices = PhyDevices<AsWritten>;
     type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
@@ -319,35 +317,6 @@ mod on_the_journal {
                 },
             );
             assert_eq!(difference, None, "{code}");
-        }
-    }
-
-    #[test]
-    fn the_code_a_read_found_is_read_from_its_access_alone() {
-        for code in [0, 0x5a, 0xff] {
-            let mut log = JournalLog::new(devices(SensorOutput::Code(code)));
-            on_journal(&mut log, |hardware| {
-                read_code(hardware);
-                // A write of the control word is no read of a code.
-                phy_blocks_mut(hardware).lp_tsens.modify_ctrl(|w| {
-                    w.set_power_up(PowerUp::Enabled);
-                });
-            });
-            let found: Vec<SensorCode> = log
-                .entries()
-                .iter()
-                .filter_map(|entry| match entry {
-                    Entry::Access(access) => code_of(access),
-                    Entry::Mark(_) => None,
-                })
-                .collect();
-            // The read of the code, and the modify's read: each found the
-            // code; the write found none.
-            assert_eq!(
-                found.iter().map(|one| one.get()).collect::<Vec<_>>(),
-                [code, code],
-                "{code}"
-            );
         }
     }
 

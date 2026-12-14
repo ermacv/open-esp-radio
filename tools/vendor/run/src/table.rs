@@ -1,7 +1,10 @@
 //! Every comparison's outcome in one table: its exit code and its counts
-//! (access blocks, write blocks, time's partings), as rows a later run
-//! reads back (`table.tsv`) and as the Markdown a job's summary shows,
-//! each comparison whose outcome changed since a base run marked.
+//! (access blocks, write blocks, time's partings); and every pair's in a
+//! second: its exit code, its cases, how many part, and its stated
+//! differences counted, so that the list of pairs and what each lets
+//! through is seen. As rows a later run reads back (`table.tsv`, a pair's
+//! row named `pair:<name>`) and as the Markdown a job's summary shows,
+//! each row whose outcome changed since a base run marked.
 
 use std::collections::BTreeMap;
 
@@ -15,7 +18,18 @@ pub enum Ran {
     /// The tool could not run it (its report says why): exit code 2, no
     /// counts.
     Failed,
+    /// A pair ran: its exit code, its cases, how many part, and its stated
+    /// differences.
+    Paired {
+        code: u8,
+        cases: usize,
+        parted: usize,
+        differences: usize,
+    },
 }
+
+/// The prefix of a pair's row's name.
+pub const PAIR: &str = "pair:";
 
 /// One comparison's row.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,6 +54,17 @@ fn fields(ran: Ran) -> [String; 4] {
             counts.access_blocks.to_string(),
             counts.write_blocks.to_string(),
             counts.time_partings.to_string(),
+        ],
+        Ran::Paired {
+            code,
+            cases,
+            parted,
+            differences,
+        } => [
+            code.to_string(),
+            cases.to_string(),
+            parted.to_string(),
+            differences.to_string(),
         ],
         Ran::Failed => [
             "2".to_owned(),
@@ -66,6 +91,12 @@ fn row(line: &str) -> Option<(String, Ran)> {
     let values: Vec<&str> = fields.collect();
     let ran = match values.as_slice() {
         ["2", "-", "-", "-"] => Ran::Failed,
+        [code, cases, parted, differences] if name.starts_with(PAIR) => Ran::Paired {
+            code: code.parse().ok()?,
+            cases: cases.parse().ok()?,
+            parted: parted.parse().ok()?,
+            differences: differences.parse().ok()?,
+        },
         [code, access_blocks, write_blocks, time_partings] => Ran::Judged {
             code: code.parse().ok()?,
             counts: Counts {
@@ -109,7 +140,12 @@ fn change(before: Option<&Ran>, ran: Ran) -> String {
     if before == ran {
         return String::new();
     }
-    let labels = ["exit", "access blocks", "write blocks", "time partings"];
+    let labels = match ran {
+        Ran::Paired { .. } => ["exit", "cases", "parted", "stated differences"],
+        Ran::Judged { .. } | Ran::Failed => {
+            ["exit", "access blocks", "write blocks", "time partings"]
+        }
+    };
     let changed: Vec<String> = labels
         .iter()
         .zip(fields(before).iter().zip(fields(ran).iter()))
@@ -119,31 +155,59 @@ fn change(before: Option<&Ran>, ran: Ran) -> String {
     format!("**{}**", changed.join(", "))
 }
 
-/// The rows as a Markdown table, each marked by what changed since `base`
-/// where one is given.
-pub fn markdown(rows: &[Row], base: Option<&Base>) -> String {
-    let mut out = String::from(
-        "| comparison | exit | access blocks | write blocks | time partings | since the base |\n\
-         |---|---:|---:|---:|---:|---|\n",
-    );
-    for one in rows {
-        let [code, access_blocks, write_blocks, time_partings] = fields(one.ran);
+/// One Markdown table of the `rows` whose names `pairs` selects (a
+/// pair's or a comparison's), under `header`, each marked by what changed
+/// since `base`.
+fn table(out: &mut String, header: &str, rows: &[Row], base: Option<&Base>, pairs: bool) {
+    let selected = |name: &str| name.starts_with(PAIR) == pairs;
+    out.push_str(header);
+    for one in rows.iter().filter(|one| selected(&one.name)) {
+        let [first, second, third, fourth] = fields(one.ran);
         let since = match base {
             None => "no base".to_owned(),
             Some(Base::Unreadable(_)) => "base unread".to_owned(),
             Some(Base::Rows(rows)) => change(rows.get(&one.name), one.ran),
         };
         out.push_str(&format!(
-            "| {} | {code} | {access_blocks} | {write_blocks} | {time_partings} | {since} |\n",
-            one.name
+            "| {} | {first} | {second} | {third} | {fourth} | {since} |\n",
+            one.name.strip_prefix(PAIR).unwrap_or(&one.name)
         ));
     }
     if let Some(Base::Rows(before)) = base {
-        for name in before.keys() {
+        for name in before.keys().filter(|name| selected(name)) {
             if !rows.iter().any(|one| &one.name == name) {
-                out.push_str(&format!("| {name} | | | | | **gone** |\n"));
+                out.push_str(&format!(
+                    "| {} | | | | | **gone** |\n",
+                    name.strip_prefix(PAIR).unwrap_or(name)
+                ));
             }
         }
+    }
+}
+
+/// The rows as two Markdown tables, the comparisons' and the pairs', each
+/// row marked by what changed since `base` where one is given.
+pub fn markdown(rows: &[Row], base: Option<&Base>) -> String {
+    let mut out = String::new();
+    table(
+        &mut out,
+        "| comparison | exit | access blocks | write blocks | time partings | since the base |\n\
+         |---|---:|---:|---:|---:|---|\n",
+        rows,
+        base,
+        false,
+    );
+    let any_pair = rows.iter().any(|one| one.name.starts_with(PAIR))
+        || matches!(base, Some(Base::Rows(before)) if before.keys().any(|name| name.starts_with(PAIR)));
+    if any_pair {
+        table(
+            &mut out,
+            "\n| pair | exit | cases | parted | stated differences | since the base |\n\
+             |---|---:|---:|---:|---:|---|\n",
+            rows,
+            base,
+            true,
+        );
     }
     if let Some(Base::Unreadable(why)) = base {
         out.push_str(&format!("\nThe base's rows could not be read: {why}.\n"));

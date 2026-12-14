@@ -27,7 +27,7 @@ pub use super::{
     pbus::model::{ModemEnables, Pbus, PbusScript, Published, WifiBaseband},
     power_detector::model::{Conversion, Samples, Sar, SarScript},
 };
-pub use temperature::{SensorCode, SensorOutput, TemperatureSensor, code_of};
+pub use temperature::{SensorOutput, TemperatureSensor};
 
 mod temperature;
 

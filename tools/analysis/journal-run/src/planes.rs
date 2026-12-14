@@ -68,6 +68,12 @@ pub enum Mark {
     /// from the vendor's operations by the owner's word. It asks nothing of
     /// time and is no access.
     Departed(Departure),
+    /// The machine: a call of a function a pair holds, at this address
+    /// ([`crate::run::Calls::paired`]). It asks nothing of time and is no
+    /// access: it names where that function's accesses begin.
+    PairedBegan(u32),
+    /// That call's return.
+    PairedEnded(u32),
     /// The machine: a call of a weak function the run names
     /// ([`crate::run::Calls::overridden`]), which the product's link
     /// replaces by its own and the run does not. It asks nothing of time
@@ -79,8 +85,6 @@ pub enum Mark {
 /// comparison admits at its place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Departure {
-    /// The departure's name, as its declaration names it.
-    pub name: &'static str,
     /// The vendor's function, or the procedure, its accesses are made in.
     pub vendor_function: &'static str,
     /// The kinds of the vendor's accesses.
@@ -175,7 +179,9 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
                 | Mark::SpanBegan
                 | Mark::SpanEnded
                 | Mark::Departed(_)
-                | Mark::Overridden(_),
+                | Mark::Overridden(_)
+                | Mark::PairedBegan(_)
+                | Mark::PairedEnded(_),
             ) => at.saturating_add(1),
             // A poll found ready at its first read with no settle before
             // it shows no wait, as a machine's read no repeat follows.

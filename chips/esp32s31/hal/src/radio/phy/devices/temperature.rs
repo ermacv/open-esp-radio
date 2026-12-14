@@ -4,9 +4,7 @@
 //! written.
 
 use oer_chips_esp32s31_pac::tsens::ctrl;
-use oer_tools_test_journal::{Access, Direction, Read};
-
-use crate::regions;
+use oer_tools_test_journal::Read;
 
 /// What the sensor's output reads (made up for a test: the code is the
 /// sensor's measure of a temperature, which no run has).
@@ -51,32 +49,4 @@ impl TemperatureSensor {
                 | (u32::from(code) << ctrl::OUT_MASK.trailing_zeros()),
         )
     }
-}
-
-/// A code of the sensor's output, as a read of its control word found it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SensorCode(u8);
-
-impl SensorCode {
-    /// The code's value, as the PHY's conversion takes it.
-    pub const fn get(self) -> u8 {
-        self.0
-    }
-}
-
-/// The code a read of the sensor's control word found, by the output
-/// field's generated mask; `None` for every other access.
-///
-/// SOURCE: ROM_REV0_PHY_TSENS (`phy_tsens_temp_read_local` takes the low
-/// byte of `TSENS.CTRL`, `OUT`).
-pub fn code_of(access: &Access) -> Option<SensorCode> {
-    if access.region != regions::lp_tsens::REGION
-        || access.offset != ctrl::OFFSET
-        || access.direction != Direction::Read
-    {
-        return None;
-    }
-    u8::try_from((access.value & ctrl::OUT_MASK) >> ctrl::OUT_MASK.trailing_zeros())
-        .ok()
-        .map(SensorCode)
 }

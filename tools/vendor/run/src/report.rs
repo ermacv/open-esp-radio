@@ -236,6 +236,7 @@ pub fn case<'n>(
         &[],
         names,
         &compared.vendor.labels,
+        &[],
     );
     let time_partings = time(
         out,
@@ -291,6 +292,7 @@ fn parts<'n>(
     calls: &[(usize, u32)],
     names: &impl Fn(u32) -> Option<&'n str>,
     vendor_functions: &[(usize, u32)],
+    paired: &[crate::pairs::Extent],
 ) -> Parted {
     let mut parted = Parted::default();
     for plane in [Plane::Accesses, Plane::Writes] {
@@ -299,31 +301,75 @@ fn parts<'n>(
             blocks::items(vendor_view, plane),
         );
         let found = blocks::blocks(&ours, &vendor, calls);
+        // The one rule: a block whose vendor side lies wholly inside one
+        // call of a pair's vendor function is held by that pair
+        // ([`crate::pairs::held`]).
+        let held: Vec<Option<crate::pairs::Extent>> = found
+            .iter()
+            .map(|block| {
+                let inside: Vec<usize> = vendor
+                    .get(block.vendor.clone())
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|(at, _)| *at)
+                    .collect();
+                let around = (
+                    block
+                        .vendor
+                        .start
+                        .checked_sub(1)
+                        .and_then(|index| vendor.get(index))
+                        .map(|(at, _)| *at),
+                    vendor.get(block.vendor.end).map(|(at, _)| *at),
+                );
+                crate::pairs::held(paired, &inside, around)
+            })
+            .collect();
+        let parting = held.iter().filter(|pair| pair.is_none()).count();
+        let held_count = found.len().saturating_sub(parting);
         out.push_str(&format!(
-            "  {:<8} {} (ours {}, vendor {}; the vendor's procedures: {})\n",
+            "  {:<8} {}{} (ours {}, vendor {}; the vendor's procedures: {})\n",
             plane.name(),
-            match found.len() {
+            match parting {
                 0 => "the same".to_owned(),
                 1 => "part in 1 block".to_owned(),
                 count => format!("part in {count} blocks"),
+            },
+            match held_count {
+                0 => String::new(),
+                count => format!(", {count} held by their pairs"),
             },
             ours.len(),
             vendor.len(),
             calls.len().saturating_add(1)
         ));
-        for (number, block) in found.iter().enumerate() {
-            block_text(
-                out,
-                number.saturating_add(1),
-                block,
-                (&ours, &vendor),
-                names,
-                vendor_functions,
-            );
+        for (number, (block, pair)) in found.iter().zip(&held).enumerate() {
+            match pair {
+                Some(extent) => out.push_str(&format!(
+                    "    block {}, in {} (#{} to #{}): held by its pair (`cargo vendor-run pair`); ours {}, vendor {}\n",
+                    number.saturating_add(1),
+                    names(extent.function).unwrap_or("?"),
+                    extent.begins,
+                    extent.ends,
+                    block.ours.len(),
+                    block.vendor.len()
+                )),
+                None => block_text(
+                    out,
+                    number.saturating_add(1),
+                    block,
+                    (&ours, &vendor),
+                    names,
+                    vendor_functions,
+                ),
+            }
         }
         match plane {
-            Plane::Accesses => parted.of_accesses = found,
-            Plane::Writes => parted.write_blocks = found.len(),
+            Plane::Accesses => {
+                parted.accesses_held = held_count;
+                parted.of_accesses = found;
+            }
+            Plane::Writes => parted.write_blocks = parting,
         }
     }
     parted
@@ -333,20 +379,25 @@ fn parts<'n>(
 /// writes' plane has.
 #[derive(Default)]
 struct Parted {
+    /// Every block of the access plane, held or not: the time plane is
+    /// put by them all.
     of_accesses: Vec<Block>,
+    /// Of those, the blocks a pair holds.
+    accesses_held: usize,
+    /// The write plane's blocks no pair holds.
     write_blocks: usize,
 }
 
 impl Parted {
     /// Whether a plane parts in a block.
     const fn any(&self) -> bool {
-        !self.of_accesses.is_empty() || self.write_blocks > 0
+        self.of_accesses.len() > self.accesses_held || self.write_blocks > 0
     }
 
     /// The comparison's counts, with its time's `time_partings`.
     const fn counts(&self, time_partings: usize) -> Counts {
         Counts {
-            access_blocks: self.of_accesses.len(),
+            access_blocks: self.of_accesses.len().saturating_sub(self.accesses_held),
             write_blocks: self.write_blocks,
             time_partings,
         }
@@ -471,10 +522,6 @@ fn time<'n>(
 pub struct Declared {
     /// Each admission, with the plane whose block it explains.
     pub admitted: Vec<(Plane, blocks::Admitted)>,
-    /// Each pair of accesses a derivation explains (ours, the vendor's
-    /// record entries), with its plane: the TSENS DAC's values after its
-    /// departure ([`crate::derived`]).
-    pub derived: Vec<(Plane, (usize, usize))>,
     /// Each mark no block's admission used.
     pub unused: Vec<blocks::Marked>,
 }
@@ -506,11 +553,6 @@ impl Declared {
         // accesses' block other accesses part is explained on its own,
         // by the marks the first left.
         let mut admitted: Vec<(Plane, blocks::Admitted)> = Vec::new();
-        let mut derived: Vec<(Plane, (usize, usize))> = Vec::new();
-        let (ours_all, vendor_all) = (
-            blocks::items(ours_view, Plane::Accesses),
-            blocks::items(vendor_view, Plane::Accesses),
-        );
         for plane in [Plane::Accesses, Plane::Writes] {
             let left: Vec<blocks::Marked> = marks
                 .iter()
@@ -519,7 +561,6 @@ impl Declared {
                 .collect();
             let declared_so_far = Self {
                 admitted: admitted.clone(),
-                derived: derived.clone(),
                 unused: Vec::new(),
             };
 
@@ -532,18 +573,9 @@ impl Declared {
                     blocks::declared(&block, (&ours, &vendor), (&left, plane), made_in)
                 {
                     admitted.extend(found.into_iter().map(|one| (plane, one)));
-                } else if let Some(after) = following(&admitted)
-                    && let Some(pairs) = crate::derived::explained(
-                        &block,
-                        (&ours, &vendor),
-                        (&ours_all, &vendor_all),
-                        after,
-                    )
-                {
-                    derived.extend(pairs.into_iter().map(|pair| (plane, pair)));
                 } else {
-                    // The block stays a parting: neither a departure's
-                    // marks nor a derivation explain it.
+                    // The block stays a parting: no departure's marks
+                    // explain it.
                 }
             }
         }
@@ -552,11 +584,7 @@ impl Declared {
             .filter(|mark| !admitted.iter().any(|(_, one)| one.mark == **mark))
             .copied()
             .collect();
-        Self {
-            admitted,
-            derived,
-            unused,
-        }
+        Self { admitted, unused }
     }
 
     /// `view` of ours (`ours`) or of the vendor's without what the
@@ -580,17 +608,11 @@ impl Declared {
                 }
             })
             .collect();
-        let derived: std::collections::BTreeSet<usize> = self
-            .derived
-            .iter()
-            .map(|(_, (ours_at, vendor_at))| if ours { *ours_at } else { *vendor_at })
-            .collect();
         view.iter()
             .filter(|viewed| {
-                !derived.contains(&viewed.at)
-                    && !ranges
-                        .iter()
-                        .any(|(first, last)| (*first..=*last).contains(&viewed.at))
+                !ranges
+                    .iter()
+                    .any(|(first, last)| (*first..=*last).contains(&viewed.at))
             })
             .cloned()
             .collect()
@@ -629,15 +651,6 @@ impl Declared {
                 "  departed: ours departs from the vendor's {function} at {marks} marks, the owner's word given (the vendor's {vendor} accesses and ours {ours}, not compared)\n"
             ));
         }
-        let derived: std::collections::BTreeSet<(usize, usize)> =
-            self.derived.iter().map(|(_, pair)| *pair).collect();
-        if !derived.is_empty() {
-            out.push_str(&format!(
-                "  derived: the TSENS DAC after {}: {} pairs of accesses differ only in the DAC, each side's the selection from its own range (not compared)\n",
-                crate::derived::AFTER,
-                derived.len()
-            ));
-        }
         for ((function, replaced_by), (calls, accesses)) in &overridden {
             out.push_str(&format!(
                 "  overridden: the vendor's model runs libphy's weak {function}, ours {replaced_by}: at {calls} calls ours made {accesses} accesses, not compared\n"
@@ -663,19 +676,6 @@ impl Declared {
         }
         unused_departed
     }
-}
-
-/// Our admitted mark of the departure a derivation follows, as far as the
-/// walk has admitted: a block before it explains nothing by it.
-fn following(admitted: &[(Plane, blocks::Admitted)]) -> Option<usize> {
-    admitted
-        .iter()
-        .find_map(|(_, one)| match one.mark.declaration {
-            blocks::Declaration::Departed(departure) if departure.name == crate::derived::AFTER => {
-                Some(one.mark.at)
-            }
-            _ => None,
-        })
 }
 
 /// One block: where it lies, its counts and kind, how its border after it
@@ -826,7 +826,9 @@ pub fn registration<'n>(
     );
     let (ours_view, vendor_view) = (ours_kept.as_slice(), vendor_kept.as_slice());
     let held_by_declarations = declared.report(out);
-    let planes = planes_report::access_plane(
+    // The first parting is printed; the verdict is the blocks', some of
+    // which a pair may hold.
+    let _first_parting = planes_report::access_plane(
         out,
         Side {
             label: "ours",
@@ -851,6 +853,7 @@ pub fn registration<'n>(
         &compared.vendor_calls,
         names,
         &compared.vendor.labels,
+        &compared.vendor_paired,
     );
     let time_partings = time(
         out,
@@ -873,7 +876,7 @@ pub fn registration<'n>(
         && time_partings == 0
         && !held_by_declarations
     {
-        planes
+        Verdict::Same
     } else {
         Verdict::Differs
     };

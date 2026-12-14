@@ -93,3 +93,41 @@ fn without_a_base_nothing_is_marked() {
         "{table}"
     );
 }
+
+#[test]
+fn a_pair_s_row_is_read_back_and_shown_in_the_pairs_table() {
+    let pair = Row {
+        name: format!("{PAIR}tsens-temp-read"),
+        ran: Ran::Paired {
+            code: 0,
+            cases: 12,
+            parted: 0,
+            differences: 2,
+        },
+    };
+    let written = [row("registration", judged(1, 8, 1, 0)), pair.clone()];
+    let text = rows(&written);
+    assert!(
+        text.ends_with("pair:tsens-temp-read\t0\t12\t0\t2\n"),
+        "{text}"
+    );
+    let base = Base::of(&text.replace(
+        "pair:tsens-temp-read\t0\t12\t0\t2",
+        "pair:tsens-temp-read\t0\t12\t0\t1",
+    ));
+    let table = markdown(&written, Some(&base));
+    assert!(
+        table.contains(
+            "\n| pair | exit | cases | parted | stated differences | since the base |\n\
+             |---|---:|---:|---:|---:|---|\n\
+             | tsens-temp-read | 0 | 12 | 0 | 2 | **stated differences 1 → 2** |\n"
+        ),
+        "{table}"
+    );
+    assert!(
+        table.starts_with("| comparison |") && !table.contains("| pair:tsens"),
+        "{table}"
+    );
+    // Without a pair, no pairs' table.
+    assert!(!markdown(&[row("channel", judged(0, 0, 0, 0))], None).contains("| pair |"));
+}

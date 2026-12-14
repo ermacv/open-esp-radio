@@ -114,6 +114,7 @@ pub fn compare(image: &Image, entry: u32, hold: Option<u32>, case: Case) -> Comp
             answered: &[],
             marked: &[],
             span: None,
+            paired: &[],
             overridden: &[],
         },
         &vendor_log,
