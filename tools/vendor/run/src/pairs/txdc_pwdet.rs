@@ -1,17 +1,18 @@
 //! The pair of `phy_txdc_cal_pwdet_init`: the library's TX DC through the
-//! power detector against ours (`tx_dc_pwdet`, the procedure inside its
-//! fields' level), from the same models.
+//! power detector against ours, as a frame: the vendor's function runs
+//! with every call it makes answered, ours is its fields' level
+//! (`TxDcPwdetFields`) set up and taken down around the one access of the
+//! vendor's own between the edges, from the same models.
 
 use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{Conversion, PbusScript, PhyDevices, Samples, Sar, SarScript, WifiBaseband},
+    devices::{PbusScript, PhyDevices, WifiBaseband},
+    power_detector,
     registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
 };
-use oer_chips_esp32s31_radio_phy::{
-    PhyTxDcPwdetMode, RomShortDelay, TxDc, Unwatched, record::PhyRecord,
-};
+use oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within};
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
-use oer_tools_test_journal::{AsWritten, JournalLog};
+use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog};
 
 use super::{Devices, Pair, Start, Step};
 
@@ -31,15 +32,44 @@ const CASES: [Use; 2] = [Use::Registration, Use::Bluetooth];
 pub const PAIR: Pair<Use> = Pair {
     name: "txdc-pwdet",
     vendor: "phy_txdc_cal_pwdet_init",
-    ours: "oer_chips_esp32s31_radio_phy::tx_dc_pwdet",
+    ours: "oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within}",
     start: Start::InLibrary,
     arguments,
     cases: &CASES,
     models,
     run_ours,
-    differences: &[],
+    answered: &CALLEES,
+    differences: &[
+        "the two fields are not read at the entry",
+        "the exit writes the registration's values in place of the read ones",
+    ],
     expected,
 };
+
+/// Every function `phy_txdc_cal_pwdet_init` calls, answered: the pair is
+/// the level's frame, the function's own accesses; what it calls (the
+/// forces, the tone, the search `phy_txdc_cal_pwdet_new`) is the procedure
+/// between the frame's edges, the same on both sides and not the pair's
+/// subject. SOURCE: Blobray `function-records --function
+/// phy_txdc_cal_pwdet_init` over `pin:esp32s31/libphy` (its call
+/// relocations).
+const CALLEES: [(&str, u32); 15] = [
+    ("phy_set_txclk_en", 0),
+    ("phy_en_pwdet", 0),
+    ("phy_pbus_debugmode", 0),
+    ("phy_pbus_xpd_tx_off", 0),
+    ("phy_pbus_xpd_rx_off", 0),
+    ("phy_start_tx_tone_step_new", 0),
+    ("ets_delay_us", 0),
+    ("phy_pbus_xpd_tx_on", 0),
+    ("phy_pbus_rd", 0),
+    ("phy_pbus_force_test", 0),
+    ("phy_bt_index_to_bb", 0),
+    ("phy_txdc_cal_pwdet_new", 0),
+    ("phy_pbus_set_dco", 0),
+    ("phy_pbus_workmode", 0),
+    ("phy_index_to_txbbgain", 0),
+];
 
 /// The vendor's arguments, as its callers pass them. SOURCE: Blobray
 /// `call-arguments --symbol phy_txdc_cal_pwdet_init` over
@@ -53,55 +83,30 @@ fn arguments(case: Use) -> Vec<(Reg, u32)> {
     vec![(Reg::A0, 1), (Reg::A1, 0), (Reg::constant::<12>(), a2)]
 }
 
-/// The models: every conversion ready at once, the sample a residual
-/// offset of the DCO codes PBUS last forced, the hosts idle.
+/// The models: every word as written from zero, the hosts idle.
 fn models(_case: Use) -> Devices {
-    let mut devices = PhyDevices::new(
+    PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
         AsWritten,
-    );
-    devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
-        samples: Samples::OfDcos(residual),
-    });
-    devices
+    )
 }
 
-/// A residual offset's power, a bowl whose least lies at the codes 0x104
-/// and 0xfb of the second paths of DCO A and DCO B (made up for the pair:
-/// each search has a least to find).
-fn residual([a, b]: [u16; 2]) -> u16 {
-    let rise = |code: u16, least: u16| code.abs_diff(least).saturating_pow(2);
-    100_u16
-        .saturating_add(rise(a, 0x104))
-        .saturating_add(rise(b, 0xfb))
-}
-
-/// Ours: the level over rows of zero (the vendor's `phy_param` of the
-/// linked image, zero until written), and how it ended.
+/// Ours: the fields' level set up and taken down around the one access
+/// of the vendor's own between its frame's edges, the SAR's mode
+/// (`configure_txdc_sar`); the procedure between them is answered on the
+/// vendor's side and absent on ours. How it ended.
 fn run_ours<'c>(
-    case: Use,
-    counter: &crate::ours::Counting<'c, Devices>,
+    _case: Use,
+    _counter: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<usize, String> {
-    let mut record = PhyRecord::CLEAN;
-    let mode = match case {
-        Use::Registration => PhyTxDcPwdetMode::Wifi,
-        Use::Bluetooth => PhyTxDcPwdetMode::Bluetooth,
-    };
     with_sensed_hardware(log, memories, |hardware| {
-        let mut dc = TxDc::UNMEASURED;
-        oer_chips_esp32s31_radio_phy::tx_dc_pwdet::<RomShortDelay, _, _>(
-            counter,
-            hardware,
-            &mut dc,
-            mode,
-            &mut Unwatched,
-            &mut record,
-        )
-        .map(|_| ())
+        within(TxDcPwdetFields::new(hardware), |level| {
+            power_detector::configure_txdc_sar(level.registers());
+            Ok::<(), oer_chips_esp32s31_radio_phy::fault::PhyFault>(())
+        })
         .map_err(|fault| format!("{fault:?}"))
     })
     .map_err(|error| format!("{error:?}"))
@@ -109,8 +114,62 @@ fn run_ours<'c>(
     .map(|()| log.entries().len())
 }
 
+/// Whether `step` accesses `fe` at `offset` in `direction`.
+fn of_fe(step: &Step, offset: usize, direction: Direction) -> bool {
+    matches!(step, Step::Access(access)
+        if access.region.name() == "fe" && access.offset == offset && access.direction == direction)
+}
+
 /// How ours differs from the vendor's `phy_txdc_cal_pwdet_init`, computed
-/// from the vendor's steps.
+/// from the vendor's steps (its frame: what its callees do is answered):
+/// the vendor's, but
+///
+/// 1. **the two fields are not read at the entry.** The vendor's first two
+///    steps read `POWER_DETECTOR_TABLE_1` (`fe+0x814`) and
+///    `POWER_DETECTOR_CONTROL` (`fe+0x808`) to keep bits 7:0 and 11:4;
+///    ours reads nothing to keep. Those two reads are dropped.
+/// 2. **the exit writes the registration's values in place of the read
+///    ones.** The vendor's last write of each word puts back what it read;
+///    ours writes the values the registration's `phy_pwdet_reg_init`
+///    leaves there, 0x64 in bits 7:0 of `fe+0x814` and 0x50 in bits 11:4
+///    of `fe+0x808` (`baseband::POWER_DETECTOR_REGISTRATION_TABLE`,
+///    `_CALIBRATION`), the rest of each word as the vendor writes it.
+///
+/// SOURCE: the owner's word, 2026-12-14 (oer-notes `tasks/681`); the stand
+/// run of the same day (`research/681-calibration-slot-levels-2026-12-14.md`):
+/// on both boards, at every level, the fields held 0x64 and 0x50 when the
+/// level was made. From this pair's start (every word zero) the vendor
+/// writes back zero, so the difference is seen.
 fn expected(_case: Use, vendor: &[Step]) -> Vec<Step> {
-    vendor.to_vec()
+    use oer_chips_esp32s31_hal::radio::phy::baseband::{
+        POWER_DETECTOR_REGISTRATION_CALIBRATION as CALIBRATION,
+        POWER_DETECTOR_REGISTRATION_TABLE as TABLE,
+    };
+    let entry = vendor
+        .iter()
+        .take(2)
+        .filter(|step| of_fe(step, 0x814, Direction::Read) || of_fe(step, 0x808, Direction::Read))
+        .count();
+    let last = |offset| {
+        vendor
+            .iter()
+            .rposition(|step| of_fe(step, offset, Direction::Write))
+    };
+    let (table_at, control_at) = (last(0x814), last(0x808));
+    vendor
+        .iter()
+        .enumerate()
+        .skip(entry)
+        .map(|(at, step)| match step {
+            Step::Access(access) if Some(at) == table_at => Step::Access(Access {
+                value: (access.value & !0xff) | u32::from(TABLE),
+                ..*access
+            }),
+            Step::Access(access) if Some(at) == control_at => Step::Access(Access {
+                value: (access.value & !0xff0) | (u32::from(CALIBRATION) << 4),
+                ..*access
+            }),
+            _ => *step,
+        })
+        .collect()
 }

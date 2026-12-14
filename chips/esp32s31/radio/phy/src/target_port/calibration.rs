@@ -16,8 +16,21 @@ use crate::scope::{Level, within};
 /// write them back; ours writes the values the registration's
 /// `phy_pwdet_reg_init` left there, which they hold whenever this level is
 /// made (no writer between; tasks/681).
-struct TxDcPwdetFields<'r, R> {
+pub struct TxDcPwdetFields<'r, R> {
     registers: &'r mut R,
+}
+
+impl<'r, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> TxDcPwdetFields<'r, R> {
+    /// The level over the PHY's `registers`, not yet set up: [`within`]
+    /// sets it up and takes it down.
+    pub const fn new(registers: &'r mut R) -> Self {
+        Self { registers }
+    }
+
+    /// The registers the level lends its body.
+    pub fn registers(&mut self) -> &mut R {
+        self.registers
+    }
 }
 
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcPwdetFields<'_, R> {
@@ -43,11 +56,7 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcP
 /// The TX DC through the power detector, whole, inside its fields' level
 /// ([`TxDcPwdetFields`]).
 ///
-/// # Errors
-///
-/// The procedure's fault ([`crate::tx::dc_power_detector`]'s); the level's
-/// take-down has run.
-pub fn tx_dc_pwdet<
+pub(crate) fn tx_dc_pwdet<
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
@@ -59,7 +68,7 @@ pub fn tx_dc_pwdet<
     watch: &mut W,
     record: &mut crate::record::PhyRecord,
 ) -> Result<u16, crate::fault::PhyFault> {
-    within(TxDcPwdetFields { registers }, |level| {
+    within(TxDcPwdetFields::new(registers), |level| {
         crate::tx::dc_power_detector::tx_dc_pwdet::<D, K, W>(
             counter,
             level.registers,

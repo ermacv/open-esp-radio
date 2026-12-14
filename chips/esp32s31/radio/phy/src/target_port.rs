@@ -13,7 +13,7 @@ use oer_portable_clock::Timer;
 use core::marker::PhantomData;
 
 mod baseband;
-mod bluetooth;
+pub(crate) mod bluetooth;
 pub mod calibration;
 pub(crate) mod channel;
 pub(crate) mod pass;

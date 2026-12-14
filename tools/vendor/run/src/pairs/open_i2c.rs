@@ -42,6 +42,7 @@ pub const PAIR: Pair<OpenI2c> = Pair {
     cases: &CASES,
     models,
     run_ours,
+    answered: &[],
     differences: &[
         "the baseband I2C tie's release writes nothing",
         "the tie's set writes its trigger without a read",

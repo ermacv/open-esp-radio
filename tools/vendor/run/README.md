@@ -163,6 +163,13 @@ names of its stated differences, and its expectation.
   their first read: a host busy for a time is each side's clock's
   convention (ours samples its settle before its first read, the vendor's
   machine reads at once), and a wait would show on one side alone.
+- **The answered calls** (`Pair::answered`): where the departure lies in a
+  level's set-up and take-down, the pair is the level's frame. The
+  vendor's function runs with the procedure between the frame's edges
+  answered (each call returns its stated `a0` and is not run, as the
+  interpreter answers `ets_delay_us`), and ours is the level made by its
+  opened constructor around the part of that procedure the vendor runs
+  unanswered; neither side runs the answered part.
 - **The expectation** (`Pair::expected`) is computed from the vendor's
   steps: each stated difference with its reason and its `SOURCE:` in the
   pair's module, every other step the vendor's exactly. It is never a list
@@ -176,6 +183,8 @@ and the expectation. Exit 0 where every case holds, 1 where one parts.
 | Pair | Vendor | Ours | Stated differences |
 | --- | --- | --- | --- |
 | `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | the DAC at reset (0) primed to DAC 5; each side selects from the range it entered with |
+| `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
+| `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 
 **The one rule of the whole run.** The vendor's run marks each call of a
 pair's function (`Mark::PairedBegan`, `Mark::PairedEnded`). A block whose

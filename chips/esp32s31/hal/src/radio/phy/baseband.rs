@@ -12,7 +12,10 @@ use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 pub mod model;
 pub mod ops;
 
-pub use ops::TxIqToneControlFields;
+pub use ops::{
+    POWER_DETECTOR_REGISTRATION_CALIBRATION, POWER_DETECTOR_REGISTRATION_TABLE,
+    TxIqToneControlFields,
+};
 
 /// Read every field of the first tone path's control (fe
 /// `TONE_PATH_0_CONTROL`): one read, no write. The TX-IQ calibration's

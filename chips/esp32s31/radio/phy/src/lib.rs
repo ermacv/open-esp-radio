@@ -155,17 +155,20 @@ pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
+pub use calibration::bluetooth::PhyBluetoothTxPowerFailure;
 pub use executor::wait::PhyShortDelay;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+pub use scope::{Level, within};
 pub use state::{
     CalibrationThreshold, Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig,
     PhyState, PhyWifiCalibration,
 };
 pub use target_executor::PhyTargetPortError;
 pub use target_executor::RomShortDelay;
-pub use target_port::calibration::tx_dc_pwdet;
+pub use target_port::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
+pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
 pub use target_port::pass::pass;
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
@@ -182,10 +185,9 @@ pub use target_port::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, PhyRfCloseTemperatureFailure,
     execute_rf_close_with_hal, observe_temperature_with_hal, register_state,
 };
+pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
-pub use tx::dc_power_detector::PhyTxDcPwdetMode;
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
-pub use tx::sar::{Readiness, Unwatched, Watch};
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

@@ -293,7 +293,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 /// same.
 #[test]
 fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
-    use super::super::super::bluetooth::{PowerControl, PowerFault};
+    use super::super::super::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
     use crate::scope::Level as _;
     use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
         AnalogAsWritten, AnalogMaster, HostScript,
@@ -302,7 +302,7 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
     models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
-        let mut level = PowerControl::<RomShortDelay, _, _> {
+        let mut level = BluetoothTxPowerLevel::<RomShortDelay, _, _> {
             timer,
             registers,
             record,
@@ -312,7 +312,10 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
         };
         level.take_down()
     });
-    assert!(matches!(answer, Some(PowerFault::Port(_))), "{answer:?}");
+    assert!(
+        matches!(answer, Some(BluetoothTxPowerFault::Port(_))),
+        "{answer:?}"
+    );
     assert_eq!(
         record.last().map(|wait| wait.site),
         Some(WaitSite::TxCalibrationEnvironment)
