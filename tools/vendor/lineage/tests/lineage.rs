@@ -18,12 +18,12 @@ use object::{
     SymbolScope,
     write::{Object, Relocation, Symbol, SymbolSection},
 };
+use oer_tools_analysis_address::Offset;
 use oer_tools_analysis_elf::SymbolIndex;
 use oer_tools_analysis_function_identity::{
     correspond::{self, Evidence, Names, Outcome, Policy},
     fingerprint::Function,
 };
-use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_program::code::{Code, Reference, Site};
 use oer_tools_vendor_lineage::{
     archive::{Revision, read_archive},

@@ -48,7 +48,7 @@ fn root_code(name: &'static str, at: u32, target: u32) -> Code {
 /// No source: every site is named by its caller alone.
 struct Nowhere;
 impl Locate for Nowhere {
-    fn locate(&self, _: Address<oer_tools_analysis_riscv_decode::Image>) -> Vec<String> {
+    fn locate(&self, _: Address<oer_tools_analysis_address::Image>) -> Vec<String> {
         Vec::new()
     }
 }

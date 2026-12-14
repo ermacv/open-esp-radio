@@ -5,8 +5,8 @@
 //! working memory and run control; lookups never parse again.
 use crate::code::Function;
 use crate::rv32::{self, Role};
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_elf::SymbolKind;
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 pub mod addresses;

@@ -8,8 +8,8 @@
 //! source does not read, so a REL table is never proven, and a section that
 //! two RELA sections relocate names no entry.
 use crate::rv32;
+use oer_tools_analysis_address::Address;
 use oer_tools_analysis_elf::{SectionKind, Target};
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
 /// The relocated words of one object's read-only data.

@@ -13,8 +13,8 @@
 //!
 //! Anything else stays a hole, as before.
 
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_decode::Extensions;
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::BTreeSet;
 
 use oer_tools_analysis_elf::Executable;

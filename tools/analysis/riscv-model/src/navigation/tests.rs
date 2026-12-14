@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_analysis_riscv_decode::Section;
+use oer_tools_analysis_address::Section;
 use std::sync::Arc;
 
 /// The index of a relocatable function's records, its positions a section's.

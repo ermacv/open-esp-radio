@@ -4,7 +4,7 @@
 //! hart's `pc` and `mepc` named by the function of the run's image that
 //! holds it.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 
 /// One function of an image: its start, its size and its name, demangled.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -42,7 +42,7 @@ impl Image {
                     name: symbol.demangled(),
                 })
             })
-            .collect::<Result<_, oer_tools_analysis_riscv_decode::Wider>>()
+            .collect::<Result<_, oer_tools_analysis_address::Wider>>()
             .map_err(|error| error.to_string())?;
         Ok(Self { label, functions })
     }

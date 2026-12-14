@@ -19,12 +19,12 @@ use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
 };
 use oer_portable_mmio::HostTooSmall;
+use oer_tools_analysis_address::{Address as ImageAddress, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address as ImageAddress, Image as Space};
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_tools_test_journal::{AsWritten, JournalLog, Region};
 

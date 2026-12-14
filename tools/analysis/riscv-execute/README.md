@@ -7,7 +7,7 @@ defines each instruction. It decodes through
 only dependency; it reads no file and knows no ELF. Its user hands it memory
 as segments and owns the rest of the address space through a `Bus`.
 
-Every address it takes or gives is the decoder's `Address<Image>`: the
+Every address it takes or gives is `oer-tools-analysis-address`'s `Address<Image>`: the
 entry and the sentinel, a segment's base and a `Layout`'s, each `Stop`'s
 address and the stopped program counter, and the bus's addresses and
 program counters. A register holds a word: the machine computes a target, a

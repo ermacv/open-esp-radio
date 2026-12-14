@@ -137,7 +137,7 @@ impl Callees {
         };
         let key = d
             .address
-            .map(|address| CallKey::Address(oer_tools_analysis_riscv_decode::Address::new(address)))
+            .map(|address| CallKey::Address(oer_tools_analysis_address::Address::new(address)))
             .or_else(|| {
                 d.name
                     .clone()

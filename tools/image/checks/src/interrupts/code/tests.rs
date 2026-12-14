@@ -79,7 +79,7 @@ pub(in crate::interrupts) fn fixture(
         .functions
         .values()
         .filter(|function| {
-            function.function.address != oer_tools_analysis_riscv_decode::Address::new(shared)
+            function.function.address != oer_tools_analysis_address::Address::new(shared)
                 || strict != Location::Rom
         })
         .map(|function| function.function.clone())

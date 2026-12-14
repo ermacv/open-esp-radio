@@ -20,12 +20,12 @@ use oer_chips_esp32s31_radio_phy::{
     },
     tx_dc, tx_power,
 };
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{

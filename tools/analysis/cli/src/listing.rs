@@ -1,6 +1,6 @@
 //! Instruction listings annotated with the symbols, values and transfers
 //! already present in one function's records.
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_riscv_model::{
     AbstractValue, EdgeKind, FunctionRecord, MemoryKind, SymbolId, ValueAlternative,
 };

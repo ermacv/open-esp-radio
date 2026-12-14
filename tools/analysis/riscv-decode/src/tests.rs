@@ -408,6 +408,29 @@ fn an_immediate_shift_s_amount_is_rv32_s() {
 }
 
 #[test]
+fn an_instruction_s_length_is_the_offset_of_the_next_one() {
+    use oer_tools_analysis_address::{Address, Image, Offset};
+    assert_eq!(Offset::from(Length::Bits16), Offset::new(2));
+    assert_eq!(Offset::from(Length::Bits32), Offset::WORD);
+    // A walk over four instructions: their offsets agree with their bytes.
+    let start = Address::<Image>::new(0x100);
+    let mut at = start;
+    for length in [
+        Length::Bits32,
+        Length::Bits16,
+        Length::Bits16,
+        Length::Bits32,
+    ] {
+        assert_eq!(
+            usize::try_from(Offset::from(length).get()).ok(),
+            Some(length.bytes())
+        );
+        at = at.checked_add(Offset::from(length)).unwrap();
+    }
+    assert_eq!(at.checked_sub(start).map(Offset::get), Some(12));
+}
+
+#[test]
 fn a_length_is_read_from_the_low_bits_alone() {
     // Every low byte, against the figure's three rows: `aa` != `11`;
     // `bbb11` with `bbb` != `111`; `11111`.

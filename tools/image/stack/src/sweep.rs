@@ -2,12 +2,12 @@
 //! whole extent, independent of which code its control-flow graph reaches.
 use crate::image::{Function, Walk, code_end, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
     TableJump, Target, Trap, Undecoded, decode, list_registers,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;

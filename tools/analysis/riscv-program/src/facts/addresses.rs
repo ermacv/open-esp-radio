@@ -2,10 +2,10 @@
 use super::invalid;
 use crate::code::Function;
 use crate::rv32;
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_elf::{
     Executable, LinkedRelocation as Relocation, LinkedSymbol as Symbol, Target,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::*;
 
 /// A relocation's numerical ELF value. An undefined symbol's value is kept

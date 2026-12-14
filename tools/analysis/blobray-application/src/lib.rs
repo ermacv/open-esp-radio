@@ -75,11 +75,11 @@ macro_rules! in_space {
     ($start:expr, $space:ident => $body:block) => {
         match $start {
             oer_tools_analysis_riscv_model::CodeStart::Image(_) => {
-                type $space = oer_tools_analysis_riscv_decode::Image;
+                type $space = oer_tools_analysis_address::Image;
                 $body
             }
             oer_tools_analysis_riscv_model::CodeStart::Section(_) => {
-                type $space = oer_tools_analysis_riscv_decode::Section;
+                type $space = oer_tools_analysis_address::Section;
                 $body
             }
         }

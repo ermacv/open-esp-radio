@@ -1,11 +1,12 @@
 //! Functions, compiler frame records and value-analysis observations of one
 //! static RV32 image.
 use crate::TransferKind;
+use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
 use oer_tools_analysis_riscv_decode::Extensions;
-use oer_tools_analysis_riscv_decode::{Address, Image, Length, Offset};
+use oer_tools_analysis_riscv_decode::Length;
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::ProgramView;

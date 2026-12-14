@@ -2,12 +2,12 @@
 //! place the sides part, and the time plane of both sides in full. It
 //! shows our models' register accesses and nothing of the vendor's bytes.
 
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_journal_run::{
     planes::{Planed, Viewed},
     report::{self as planes_report, Side, Verdict, made_in},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_execute::Stop;
 
 use crate::blocks::{self, Block, Border, Declaration, Item, Kind, Plane};

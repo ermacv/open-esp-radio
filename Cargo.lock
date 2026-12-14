@@ -2530,6 +2530,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-analysis-address"
+version = "0.1.0"
+
+[[package]]
 name = "oer-tools-analysis-blobray"
 version = "0.1.0"
 dependencies = [
@@ -2542,6 +2546,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-analysis"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
@@ -2552,6 +2557,7 @@ name = "oer-tools-analysis-blobray-application"
 version = "0.1.0"
 dependencies = [
  "object",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-analysis",
  "oer-tools-analysis-blobray-artifacts",
  "oer-tools-analysis-blobray-domain",
@@ -2573,9 +2579,9 @@ name = "oer-tools-analysis-blobray-artifacts"
 version = "0.1.0"
 dependencies = [
  "object",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
 ]
@@ -2584,6 +2590,7 @@ dependencies = [
 name = "oer-tools-analysis-blobray-domain"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-address",
  "oer-tools-analysis-function-identity",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
@@ -2596,6 +2603,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "object",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-function-identity",
@@ -2619,8 +2627,8 @@ name = "oer-tools-analysis-function-identity"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-program",
  "serde",
  "sha2 0.10.9",
@@ -2631,6 +2639,7 @@ name = "oer-tools-analysis-journal-run"
 version = "0.1.0"
 dependencies = [
  "oer-portable-mmio",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-execute",
@@ -2643,6 +2652,7 @@ dependencies = [
 name = "oer-tools-analysis-riscv-analysis"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-address",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
 ]
@@ -2653,6 +2663,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
  "oer-portable-riscv-isa",
+ "oer-tools-analysis-address",
  "serde",
 ]
 
@@ -2661,6 +2672,7 @@ name = "oer-tools-analysis-riscv-execute"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-riscv-decode",
 ]
 
@@ -2678,6 +2690,7 @@ name = "oer-tools-analysis-riscv-model"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-riscv-decode",
  "serde",
  "serde_json",
@@ -2690,6 +2703,7 @@ name = "oer-tools-analysis-riscv-program"
 version = "0.1.0"
 dependencies = [
  "object",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-model",
@@ -2733,8 +2747,8 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "oer-protocols-hil-protocol",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-hil-link",
  "oer-tools-image-build",
  "oer-tools-image-bundle",
@@ -2823,6 +2837,7 @@ dependencies = [
  "oer-portable-hot",
  "oer-portable-riscv",
  "oer-portable-riscv-isa",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-decode",
@@ -2922,6 +2937,7 @@ dependencies = [
  "object",
  "oer-chips-family-facts",
  "oer-portable-riscv",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-analysis",
  "oer-tools-analysis-riscv-decode",
@@ -3346,9 +3362,9 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "object",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-program",
  "serde",
  "sha2 0.10.9",
@@ -3358,9 +3374,9 @@ dependencies = [
 name = "oer-tools-vendor-provenance"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-analysis-address",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-function-identity",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -3380,8 +3396,8 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
+ "oer-tools-analysis-address",
  "oer-tools-analysis-journal-run",
- "oer-tools-analysis-riscv-decode",
  "oer-tools-analysis-riscv-execute",
  "oer-tools-analysis-riscv-program",
  "oer-tools-chip-profile",

@@ -1,4 +1,4 @@
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_address::Address;
 use oer_tools_image_stack::stretch::Stretch;
 
 use std::collections::BTreeSet;

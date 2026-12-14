@@ -1,5 +1,5 @@
 //! Consumer projections of the image's structural address-use index.
-use oer_tools_analysis_riscv_decode::{Address, Image};
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse};
 

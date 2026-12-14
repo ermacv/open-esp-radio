@@ -4,7 +4,8 @@
 length (2 or 4 bytes), and prints it as assembler text. It has no I/O and no
 ELF knowledge and builds for the host and `no_std`; it decodes every form
 itself (its dependencies are the workspace's bounded index and ISA
-constants). Blobray's RV32 backend decodes through it.
+constants, and `oer-tools-analysis-address` for the positions a value
+reads: an instruction's `Length` is the `Offset` of the next one). Blobray's RV32 backend decodes through it.
 
 `decode(bytes, extensions)` returns a `Decoded`, the instruction and its
 `Length`, or an `Undecoded` that says why not: no bytes (`Empty`), fewer

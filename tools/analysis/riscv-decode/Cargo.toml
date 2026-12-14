@@ -13,6 +13,7 @@ description = "RV32 instruction decoding: the base, M, A, C, F, Zicsr, Zifencei,
 test-support = []
 
 [dependencies]
+oer-tools-analysis-address = { path = "../address" }
 # The operations' names as the analysis's reports serialize them.
 serde = { version = "=1.0.230", default-features = false, features = ["derive"] }
 oer-portable-bounded = { path = "../../../portable/bounded" }

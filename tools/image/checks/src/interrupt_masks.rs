@@ -9,8 +9,8 @@
 //! The CSR numbers are the architecture's, from `oer-portable-riscv` (its
 //! `SOURCE:` lines): `mstatus` and the CLIC's `mintthresh`.
 
+use oer_tools_analysis_address::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_decode::Extensions;
-use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 pub(crate) use oer_tools_image_report::masks::Mask;
 use oer_tools_image_report::masks::{MaskSite, Masking, Masks};
 

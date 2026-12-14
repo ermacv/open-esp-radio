@@ -29,13 +29,13 @@
 //! meets two sections at once keeps each position beside its section's
 //! index, as the ELF reader gives them, and compares positions only of the
 //! same index.
+#![cfg_attr(not(test), no_std)]
+#![forbid(unsafe_code)]
 
 use core::cmp::Ordering;
 use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
-
-use crate::Length;
 
 /// The linked image's address space: its VMAs.
 #[derive(Clone, Copy, Debug)]
@@ -228,16 +228,6 @@ impl Offset {
             Some(bytes) => Some(Self(bytes)),
             None => None,
         }
-    }
-}
-
-impl From<Length> for Offset {
-    /// An instruction's length: the offset of the next one.
-    fn from(length: Length) -> Self {
-        Self(match length {
-            Length::Bits16 => 2,
-            Length::Bits32 => 4,
-        })
     }
 }
 

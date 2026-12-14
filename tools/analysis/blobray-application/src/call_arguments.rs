@@ -8,8 +8,8 @@
 //! The values are may-values of one call site, without interprocedural
 //! expansion: a value does not prove that the path reaching the call runs.
 use crate::references::{self, Kind, Target, Targets};
+use oer_tools_analysis_address::Address;
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::{
     AbstractValue, Error, ErrorCode, Expression, FunctionIndex, Result, ValueAlternative, Work,
 };

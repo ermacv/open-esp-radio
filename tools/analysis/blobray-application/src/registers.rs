@@ -1,7 +1,8 @@
 //! Candidate memory addresses one analyzed function accesses.
 use crate::*;
+use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_blobray_analysis::navigation::Facts;
-use oer_tools_analysis_riscv_decode::{Address, Image, Width};
+use oer_tools_analysis_riscv_decode::Width;
 mod arguments;
 mod callees;
 pub(crate) use arguments::{CallKey, CallLinks, Calls};
@@ -465,11 +466,9 @@ mod tests {
 
     /// The work `observe` spends over `records` with `ranges`.
     fn work(records: &[FunctionRecord], ranges: &[ImageRegion]) -> u64 {
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            records,
-            &mut Work::new(u64::MAX),
-        )
-        .unwrap();
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(records, &mut Work::new(u64::MAX))
+                .unwrap();
         let mut spent = Work::new(u64::MAX);
         observe(records, &facts, ranges, &mut spent, &mut |_, _| Ok(())).unwrap();
         spent.spent()
@@ -545,11 +544,9 @@ mod tests {
                 relocation: None,
             });
         }
-        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
-            &records,
-            &mut Work::new(u64::MAX),
-        )
-        .unwrap();
+        let facts =
+            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+                .unwrap();
         let mut candidates = Vec::new();
         observe(
             &records,

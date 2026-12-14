@@ -1,7 +1,7 @@
 //! A hart-local mask is a critical section only when one hart can acquire it.
 //! Read per-hart roots through the existing resolved stack walk.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_address::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;

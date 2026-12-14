@@ -392,13 +392,12 @@ fn masked(id: u32, source: u32, mask: u32) -> FunctionRecord {
 }
 
 fn stored(records: &[FunctionRecord], parameter: u8) -> Result<Vec<Store>> {
-    let facts = oer_tools_analysis_riscv_model::FunctionIndex::<
-        oer_tools_analysis_riscv_decode::Section,
-    >::new(
-        records,
-        oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
-        &mut Work::new(u64::MAX),
-    )?;
+    let facts =
+        oer_tools_analysis_riscv_model::FunctionIndex::<oer_tools_analysis_address::Section>::new(
+            records,
+            oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
+            &mut Work::new(u64::MAX),
+        )?;
     stores(
         &function(Some("handler_set")),
         &facts,
