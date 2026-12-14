@@ -1,10 +1,13 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
 use super::{
-    Kind, PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetPortError, RF_OPERATION_LIMIT,
-    SharedPhyAccess, delay, write_i2c_direct,
+    Kind, PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetPortError, SharedPhyAccess,
+    delay, write_i2c_direct,
 };
 use crate::lifecycle::{PhyRfCloseOperation, drive_rf_close};
+use crate::scope::{Level, within_waiting};
+use core::convert::Infallible;
+use oer_chips_esp32s31_hal::types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl};
 
 /// Why the current-vendor temperature observation that immediately precedes
 /// RF close failed.
@@ -197,13 +200,27 @@ pub(crate) fn reset_wake_i2c_master<
     Ok(())
 }
 
-/// Execute current-vendor retained RF wake against the existing registered
-/// calibration state on the tuned `channel`, the closed guard's, through
-/// any route's shared-PHY borrow.
+/// The retained wake, `phy_wakeup_init`, from the state a registration
+/// and a close left, on the tuned `channel`: the vendor's 35 steps in
+/// their order, inside three levels whose take-downs run on every way out.
 ///
-/// The parent transition enforces exact child order. Every child is finite;
-/// completion is published only after frequency control, BBPLL, force-TX/RX
-/// and baseband mode have all returned to their operational values.
+/// - The baseband mode: calibration, then idle at its take-down.
+/// - The forced TX/RX: held, then released at its take-down.
+/// - The frequency under software control: set at its set-up; its
+///   take-down gives the frequency back to the hardware, then disables the
+///   BBPLL calibration, in the vendor's order of its two last steps. The
+///   calibration's enable is a write inside this level: the vendor enables
+///   it after the frequency's software control and disables it after the
+///   frequency's return, so it does not nest.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_WAKEUP_INIT (the steps and their order);
+/// `cargo vendor-run wake` compares it.
+///
+/// # Errors
+///
+/// A wait that ran out: [`PhyTargetPortError::HardwareEdgeTimedOut`], the
+/// record keeping its site, after the three take-downs. The SDM not seen
+/// stable goes on (the record keeps it).
 pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     timer: &(
          impl oer_portable_clock::Timer
@@ -214,7 +231,140 @@ pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
 ) -> Result<(), PhyTargetPortError> {
-    use crate::lifecycle::{PhyRfWakeAction, PhyRfWakeCompletion, PhyRfWakeOperation};
+    within_waiting(
+        CalibrationMode {
+            registers: &mut *registers,
+        },
+        async |mode: &mut CalibrationMode<'_, _>| {
+            within_waiting(
+                ForceHeld::<D, _, _> {
+                    counter: timer,
+                    registers: &mut *mode.registers,
+                    delay: core::marker::PhantomData,
+                },
+                async |held: &mut ForceHeld<'_, '_, D, _, _>| {
+                    within_waiting(
+                        SoftwareFrequency {
+                            registers: &mut *held.registers,
+                        },
+                        async |software: &mut SoftwareFrequency<'_, _>| {
+                            wake_body::<D>(timer, software.registers, state, channel).await
+                        },
+                    )
+                    .await
+                },
+            )
+            .await
+        },
+    )
+    .await
+}
+
+/// The baseband in the calibration mode: idle at its take-down.
+struct CalibrationMode<'r, R> {
+    registers: &'r mut R,
+}
+
+impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
+    type Fault = Infallible;
+
+    fn set_up(&mut self) -> Result<(), Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
+            self.registers,
+            BasebandMode::Calibration,
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
+            self.registers,
+            BasebandMode::Idle,
+        );
+        None
+    }
+}
+
+/// The TX/RX forced off (`phy_force_txrx_off_new(1)`), released at its
+/// take-down (`phy_force_txrx_off_new(0)`).
+struct ForceHeld<'r, 'k, D, K: ?Sized, R> {
+    counter: &'k K,
+    registers: &'r mut R,
+    delay: core::marker::PhantomData<D>,
+}
+
+impl<D, K, R> Level for ForceHeld<'_, '_, D, K, R>
+where
+    D: PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    R: SharedPhyAccess,
+{
+    type Fault = Infallible;
+
+    fn set_up(&mut self) -> Result<(), Infallible> {
+        crate::analog::pbus::force_txrx::<D, _>(
+            self.counter,
+            self.registers,
+            crate::analog::pbus::ForceTxRx::Hold,
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<Infallible> {
+        crate::analog::pbus::force_txrx::<D, _>(
+            self.counter,
+            self.registers,
+            crate::analog::pbus::ForceTxRx::Release,
+        );
+        None
+    }
+}
+
+/// The frequency under software control (`phy_dis_hw_set_freq`). Its
+/// take-down writes the vendor's two last steps but the release and the
+/// mode, in their order: the hardware's control again
+/// (`phy_en_hw_set_freq`), then the BBPLL calibration disabled
+/// (`phy_bbpll_cal(0)`), whether or not the body enabled it.
+struct SoftwareFrequency<'r, R> {
+    registers: &'r mut R,
+}
+
+impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
+    type Fault = Infallible;
+
+    fn set_up(&mut self) -> Result<(), Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
+            self.registers,
+            PhyFrequencyControl::Software,
+        );
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Option<Infallible> {
+        oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
+            self.registers,
+            PhyFrequencyControl::Hardware,
+        );
+        oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+            self.registers,
+            PhyBbpllCalibration::Disabled,
+        );
+        None
+    }
+}
+
+/// The wake's steps 4 to 31, inside its three levels, in the vendor's
+/// order.
+async fn wake_body<D: PhyShortDelay>(
+    timer: &(
+         impl oer_portable_clock::Timer
+         + oer_portable_settle::SettleCounter
+         + crate::executor::wait::WaitTally
+     ),
+    registers: &mut impl PhyInitializationAccess,
+    state: &mut PhyState,
+    channel: crate::channel::ChannelRequest,
+) -> Result<(), PhyTargetPortError> {
     use oer_chips_esp32s31_hal::radio::phy::i2c::{PhyAdcRate, PhyI2cConfigurationOperation};
 
     let init_parameters = state.rf_init_parameter_snapshot();
@@ -226,226 +376,122 @@ pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
         state.tx_results().capacitance().capacitance,
     );
     let register_parameters = crate::calibration::baseband::REGISTER_INIT;
-    let mut transition = crate::lifecycle::PhyRfWakeTransition::new();
-
-    for _ in 0..RF_OPERATION_LIMIT {
-        let PhyRfWakeAction::Execute(operation) = transition.action() else {
-            return Ok(());
-        };
-        {
-            match operation {
-                PhyRfWakeOperation::SetBasebandMode { mode } => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
-                        registers, mode,
-                    );
-                }
-                PhyRfWakeOperation::ForceTxRxOff { enabled } => {
-                    crate::analog::pbus::force_txrx::<D, _>(
-                        timer,
-                        registers,
-                        if enabled {
-                            crate::analog::pbus::ForceTxRx::Hold
-                        } else {
-                            crate::analog::pbus::ForceTxRx::Release
-                        },
-                    );
-                }
-                PhyRfWakeOperation::SetHardwareFrequencyControl { control } => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
-                        registers, control,
-                    );
-                }
-                PhyRfWakeOperation::ResetI2cMaster => {
-                    reset_wake_i2c_master(timer, registers, state.record_mut())?
-                }
-                PhyRfWakeOperation::OpenFrontendBasebandClocks => {
-                    registers.open_frontend_baseband_internal_clocks();
-                    oer_chips_esp32s31_hal::radio::phy::analog_i2c::enable_frontend_baseband_power(
-                        registers,
-                    );
-                }
-                PhyRfWakeOperation::SetBbpllCalibration { calibration } => {
-                    oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
-                        registers,
-                        calibration,
-                    );
-                }
-                PhyRfWakeOperation::ConfigureBiasRegisters => {
-                    // A wait that runs out ends the wake as its edge's
-                    // timeout, the record keeping which.
-                    crate::analog::i2c::i2c_configuration(
-                        timer,
-                        registers,
-                        PhyI2cConfigurationOperation::BiasRegisters,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeI2cConfiguration,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::ReadXtalFrequency => {
-                    oer_chips_esp32s31_hal::radio::phy::prelude::configure_fixed_xtal_40mhz(
-                        registers,
-                    );
-                }
-                PhyRfWakeOperation::OpenI2cPower => {
-                    // A poll that never sees the SDM stable goes on, as the
-                    // vendor's does; the record keeps it. A sample's wait
-                    // that runs out ends the wake as its edge's timeout.
-                    crate::analog::i2c::open_i2c_power::<D, _>(
-                        timer,
-                        registers,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeOpenI2c,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::ClearPbusRegisters => {
-                    // The wake's input until its own area: a force test that
-                    // ran out ends the wake as its edge's timeout, the record
-                    // keeping which.
-                    crate::analog::pbus::pbus_clear::<D, _>(
-                        timer,
-                        registers,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakePbusClear,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::ConfigureI2cClock => {
-                    oer_chips_esp32s31_hal::radio::phy::i2c::configure_clock_selection(registers);
-                }
-                PhyRfWakeOperation::ResetFrontendTxRx => {
-                    oer_chips_esp32s31_hal::radio::phy::baseband::reset_frontend_txrx(registers);
-                }
-                PhyRfWakeOperation::ConfigureAdcRate => {
-                    crate::analog::i2c::adc_rate(
-                        timer,
-                        registers,
-                        PhyAdcRate::High,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeI2cConfiguration,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::ConfigureI2cMasterRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::i2c::configure_master_registers(registers);
-                }
-                PhyRfWakeOperation::ConfigureFrequencyRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::initialize_registers(registers);
-                }
-                PhyRfWakeOperation::ConfigureFrontendRegisters => {
-                    crate::hardware::configure_phy_front_end_registers(registers);
-                }
-                PhyRfWakeOperation::UpdateFrontendRegisters => {
-                    crate::hardware::configure_phy_front_end_update(registers);
-                }
-                PhyRfWakeOperation::ConfigurePowerDetectorRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::power_detector::initialize_registers(
-                        registers,
-                    );
-                }
-                PhyRfWakeOperation::ConfigureI2cStageTwo => {
-                    // A wait that runs out ends the wake as its edge's
-                    // timeout, the record keeping which byte.
-                    crate::analog::i2c::configure_i2c_initialization_stage_two(
-                        timer,
-                        registers,
-                        init_parameters,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeI2cStageTwo,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::PublishRetainedFrequencyI2c => {
-                    // A bus window that runs out ends the wake as its edge's
-                    // timeout, the record keeping which.
-                    crate::analog::frequency::frequency_i2c(
-                        timer,
-                        registers,
-                        crate::analog::frequency::PhyFrequencyI2cRequest::retained_wake(),
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeFrequencyI2c,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-                PhyRfWakeOperation::RestoreChannelFrequency => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(
-                        registers,
-                        frequency_index,
-                    );
-                    D::settle(timer, crate::executor::wait::SETTLE_ONE_MICRO);
-                    oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);
-                }
-                PhyRfWakeOperation::RestorePbusBoundaries => {
-                    crate::analog::pbus::memory::pbus_boundary_restore(registers);
-                }
-                PhyRfWakeOperation::ConfigurePhyRegisters => {
-                    crate::hardware::configure_phy_registers(registers, register_parameters);
-                }
-                PhyRfWakeOperation::UpdatePhyRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
-                }
-                PhyRfWakeOperation::UpdateAgcRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
-                }
-                PhyRfWakeOperation::RestoreChannelRegisters => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::configure_bss_cbw(
-                        registers, width,
-                    );
-                    oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_compensation(registers);
-                    write_wake_tx_cap(timer, registers, tx_cap, state.record_mut())?;
-                    oer_chips_esp32s31_hal::radio::phy::frequency::configure_nrx_frequency(
-                        registers,
-                        u32::from(frequency_mhz),
-                    );
-                }
-                PhyRfWakeOperation::RestoreTxCapacitance => {
-                    write_wake_tx_cap(timer, registers, tx_cap, state.record_mut())?;
-                }
-                PhyRfWakeOperation::RestoreBasebandChannelWidth => {
-                    oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
-                        registers, width,
-                    );
-                }
-                PhyRfWakeOperation::EnableAgc => {
-                    oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
-                }
-                PhyRfWakeOperation::WaitFrequencyReady => {
-                    // This site already lives in the asynchronous wake transaction.
-                    // It shares the measured direct tier's 20 µs edge deadline,
-                    // but retries yield to the timer at the specified 10 µs cadence.
-                    let deadline = timer
-                        .deadline_after(oer_portable_time::Duration::from_micros(20))
-                        .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                    loop {
-                        if oer_chips_esp32s31_hal::radio::phy::frequency::sample_frequency_ready(
-                            registers,
-                        ) {
-                            break;
-                        }
-                        if timer.now() >= deadline {
-                            return Err(PhyTargetPortError::HardwareEdgeTimedOut);
-                        }
-                        delay::<D, _>(timer, Kind::Completion, 10).await?;
-                    }
-                }
-                PhyRfWakeOperation::ResetClockGenerator => {
-                    // As the publication above: the record keeps which window.
-                    crate::analog::dcode::reset_ckgen(
-                        timer,
-                        registers,
-                        state.record_mut(),
-                        crate::record::WaitSite::WakeClockGenerator,
-                    )
-                    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
-                }
-            }
+    reset_wake_i2c_master(timer, registers, state.record_mut())?;
+    registers.open_frontend_baseband_internal_clocks();
+    oer_chips_esp32s31_hal::radio::phy::analog_i2c::enable_frontend_baseband_power(registers);
+    // The BBPLL calibration enabled, inside the frequency level: its
+    // take-down disables it after the frequency returns to the hardware.
+    oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
+        registers,
+        PhyBbpllCalibration::Enabled,
+    );
+    // A wait that runs out ends the wake as its edge's
+    // timeout, the record keeping which.
+    crate::analog::i2c::i2c_configuration(
+        timer,
+        registers,
+        PhyI2cConfigurationOperation::BiasRegisters,
+        state.record_mut(),
+        crate::record::WaitSite::WakeI2cConfiguration,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    oer_chips_esp32s31_hal::radio::phy::prelude::configure_fixed_xtal_40mhz(registers);
+    // A poll that never sees the SDM stable goes on, as the
+    // vendor's does; the record keeps it. A sample's wait
+    // that runs out ends the wake as its edge's timeout.
+    crate::analog::i2c::open_i2c_power::<D, _>(
+        timer,
+        registers,
+        state.record_mut(),
+        crate::record::WaitSite::WakeOpenI2c,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    // The wake's input until its own area: a force test that
+    // ran out ends the wake as its edge's timeout, the record
+    // keeping which.
+    crate::analog::pbus::pbus_clear::<D, _>(
+        timer,
+        registers,
+        state.record_mut(),
+        crate::record::WaitSite::WakePbusClear,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    oer_chips_esp32s31_hal::radio::phy::i2c::configure_clock_selection(registers);
+    oer_chips_esp32s31_hal::radio::phy::baseband::reset_frontend_txrx(registers);
+    crate::analog::i2c::adc_rate(
+        timer,
+        registers,
+        PhyAdcRate::High,
+        state.record_mut(),
+        crate::record::WaitSite::WakeI2cConfiguration,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    oer_chips_esp32s31_hal::radio::phy::i2c::configure_master_registers(registers);
+    oer_chips_esp32s31_hal::radio::phy::frequency::initialize_registers(registers);
+    crate::hardware::configure_phy_front_end_registers(registers);
+    crate::hardware::configure_phy_front_end_update(registers);
+    oer_chips_esp32s31_hal::radio::phy::power_detector::initialize_registers(registers);
+    // A wait that runs out ends the wake as its edge's
+    // timeout, the record keeping which byte.
+    crate::analog::i2c::configure_i2c_initialization_stage_two(
+        timer,
+        registers,
+        init_parameters,
+        state.record_mut(),
+        crate::record::WaitSite::WakeI2cStageTwo,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    // A bus window that runs out ends the wake as its edge's
+    // timeout, the record keeping which.
+    crate::analog::frequency::frequency_i2c(
+        timer,
+        registers,
+        crate::analog::frequency::PhyFrequencyI2cRequest::retained_wake(),
+        state.record_mut(),
+        crate::record::WaitSite::WakeFrequencyI2c,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(registers, frequency_index);
+    D::settle(timer, crate::executor::wait::SETTLE_ONE_MICRO);
+    oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(registers);
+    crate::analog::pbus::memory::pbus_boundary_restore(registers);
+    crate::hardware::configure_phy_registers(registers, register_parameters);
+    oer_chips_esp32s31_hal::radio::phy::agc::update_post_initialization(registers);
+    oer_chips_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
+    oer_chips_esp32s31_hal::radio::phy::frequency::configure_bss_cbw(registers, width);
+    oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_compensation(registers);
+    write_wake_tx_cap(timer, registers, tx_cap, state.record_mut())?;
+    oer_chips_esp32s31_hal::radio::phy::frequency::configure_nrx_frequency(
+        registers,
+        u32::from(frequency_mhz),
+    );
+    write_wake_tx_cap(timer, registers, tx_cap, state.record_mut())?;
+    oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(registers, width);
+    oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
+    // This site already lives in the asynchronous wake transaction.
+    // It shares the measured direct tier's 20 µs edge deadline,
+    // but retries yield to the timer at the specified 10 µs cadence.
+    let deadline = timer
+        .deadline_after(oer_portable_time::Duration::from_micros(20))
+        .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    loop {
+        if oer_chips_esp32s31_hal::radio::phy::frequency::sample_frequency_ready(registers) {
+            break;
         }
-        transition
-            .advance(PhyRfWakeCompletion::executed(operation))
-            .map_err(|_| PhyTargetPortError::UnexpectedBinding)?;
+        if timer.now() >= deadline {
+            return Err(PhyTargetPortError::HardwareEdgeTimedOut);
+        }
+        delay::<D, _>(timer, Kind::Completion, 10).await?;
     }
-    Err(PhyTargetPortError::RfOperationLimit)
+    // As the publication above: the record keeps which window.
+    crate::analog::dcode::reset_ckgen(
+        timer,
+        registers,
+        state.record_mut(),
+        crate::record::WaitSite::WakeClockGenerator,
+    )
+    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+    Ok(())
 }
 
 #[cfg(test)]

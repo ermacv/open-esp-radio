@@ -592,14 +592,101 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
     );
 }
 
+/// Where an access went, and which way.
+type Place = (
+    oer_tools_test_journal::Region,
+    usize,
+    oer_tools_test_journal::Direction,
+);
+
+/// The places of `log`'s accesses, in order.
+fn places<A: Answers>(log: &JournalLog<A, Mark>) -> std::vec::Vec<Place> {
+    log.accesses()
+        .iter()
+        .map(|access| (access.region, access.offset, access.direction))
+        .collect()
+}
+
+/// The places of the wake's three take-downs, innermost first, as the
+/// vendor ends `phy_wakeup_init`: the frequency to the hardware, the BBPLL
+/// calibration disabled, the forced TX/RX released, the baseband idle.
+fn wake_take_downs() -> std::vec::Vec<Place> {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::{frequency, i2c},
+        types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl},
+    };
+    let mut log = JournalLog::marked(ready_at_once());
+    on(&mut log, |timer, hardware| {
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+        i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+            timer,
+            hardware,
+            crate::analog::pbus::ForceTxRx::Release,
+        );
+        frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+    });
+    places(&log)
+}
+
+/// The wake's three set-ups, outermost first: the baseband in calibration,
+/// the forced TX/RX held, the frequency under software control.
+fn wake_set_ups() -> std::vec::Vec<Place> {
+    use oer_chips_esp32s31_hal::{
+        radio::phy::frequency,
+        types::{BasebandMode, PhyFrequencyControl},
+    };
+    let mut log = JournalLog::marked(ready_at_once());
+    on(&mut log, |timer, hardware| {
+        frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
+        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+            timer,
+            hardware,
+            crate::analog::pbus::ForceTxRx::Hold,
+        );
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+    });
+    places(&log)
+}
+
+/// The wake on the models: its three set-ups first, its three
+/// take-downs last, in the vendor's order.
+#[test]
+fn the_wake_opens_its_three_levels_first_and_closes_them_last() {
+    let mut log = JournalLog::marked(ready_at_once());
+    wake(&mut log);
+    let all = places(&log);
+    assert!(all.starts_with(&wake_set_ups()), "the set-ups first");
+    assert!(all.ends_with(&wake_take_downs()), "the take-downs last");
+}
+
+/// A frequency never ready ends the wake at its edge's timeout, after the
+/// three take-downs.
+#[test]
+fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
+    let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
+    let mut state = PhyState::new(PhyConfig::production());
+    let woken = on(&mut log, |timer, hardware| {
+        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+            timer,
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        ))
+    });
+    assert_eq!(woken, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    assert!(places(&log).ends_with(&wake_take_downs()));
+}
+
 /// The wake with the bus's hosts busy from each of its commands: every
 /// run ends as its edge's timeout and its record keeps where, in the
-/// wake's order; the second I2C stage's and the TX capacitance's runs keep
-/// the byte they stopped at. Past its last command the wake ends and the
-/// record is clean.
+/// wake's order, after the wake's three take-downs; the second I2C stage's
+/// and the TX capacitance's runs keep the byte they stopped at. Past its
+/// last command the wake ends and the record is clean.
 #[test]
 fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
     use crate::record::WaitSite as Site;
+    let take_downs = wake_take_downs();
     let mut sites = std::vec::Vec::new();
     let mut woke = false;
     for from in 0..400 {
@@ -640,6 +727,10 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             woken,
             Err(super::PhyTargetPortError::HardwareEdgeTimedOut),
             "{from}"
+        );
+        assert!(
+            places(&log).ends_with(&take_downs),
+            "{from}: the three take-downs end the failed wake"
         );
         let last = state.record().last().expect("the record keeps where");
         sites.push(last.site);
