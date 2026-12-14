@@ -501,9 +501,9 @@ fn publish_wifi_gain<R: SharedPhyContext>(
 }
 
 /// One pass of the calibration tracking over `state`'s places: the common
-/// branch when `common` says it runs, then the transmit branch when
-/// `transmit` does, both decided before either runs on the measurement
-/// `decided_at`, which each commits as its reference. The branches that
+/// branch when `branches` says it runs, then the transmit branch when it
+/// does, both decided before either runs on the measurement
+/// `branches.decided_at`, which each commits as its reference. The branches that
 /// ran to their end.
 ///
 /// SOURCE: libphy `phy_cal_param_track`. The vendor decides the transmit
@@ -523,11 +523,7 @@ pub fn calibration<D, K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-    (common, transmit): (
-        crate::tracking::decision::Branch,
-        crate::tracking::decision::Branch,
-    ),
-    decided_at: crate::tracking::temperature::Temperature,
+    branches: crate::tracking::decision::CalibrationBranches,
 ) -> Result<CalibrationProgress, Stop>
 where
     D: PhyShortDelay,
@@ -538,7 +534,12 @@ where
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
-    use crate::tracking::decision::Branch;
+    use crate::tracking::decision::{Branch, CalibrationBranches};
+    let CalibrationBranches {
+        common,
+        transmit,
+        decided_at,
+    } = branches;
     let mut progress = CalibrationProgress::default();
     if let Branch::Run = common {
         self::common::<D, _, _, _, _>(counter, registers, grant, observer, state, channel)?;

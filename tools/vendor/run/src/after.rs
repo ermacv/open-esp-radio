@@ -14,7 +14,10 @@ use oer_chips_esp32s31_radio_phy::{
     observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
-    tracking::{Branch, Temperature, TemperatureShift, TrackingDecision, TrackingInputs, i2c},
+    tracking::{
+        Branch, CalibrationBranches, Temperature, TemperatureShift, TrackingDecision,
+        TrackingInputs, i2c,
+    },
     tx_dc, tx_power,
 };
 use oer_tools_analysis_journal_run::{
@@ -526,8 +529,11 @@ impl Family {
                         &mut NoopPhyTargetObserver,
                         state,
                         tuned,
-                        (decision.common, decision.transmit),
-                        inputs.temperature,
+                        CalibrationBranches {
+                            common: decision.common,
+                            transmit: decision.transmit,
+                            decided_at: inputs.temperature,
+                        },
                     )
                     .map(|progress| format!("{progress:?}, grant edges {:?}", grant.edges))
                     .map_err(|stop: Stop| format!("{stop:?}, grant edges {:?}", grant.edges)),

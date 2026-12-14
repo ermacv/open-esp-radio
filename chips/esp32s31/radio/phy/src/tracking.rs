@@ -14,7 +14,9 @@ pub mod fail_stop;
 
 // Value results of the tracking graph that protocol owners report. The
 // graph's transitions and bindings stay crate-private.
-pub use decision::{Branch, Decided, Measured, TrackingDecision, TrackingInputs};
+pub use decision::{
+    Branch, CalibrationBranches, Decided, Measured, TrackingDecision, TrackingInputs,
+};
 pub use parameters::{CalibrationProgress, PhyParamTrackingOutcome, TxPowerProgress};
 pub use temperature::{
     Acquisition as TemperatureAcquisition, Observation as TemperatureObservation, Temperature,

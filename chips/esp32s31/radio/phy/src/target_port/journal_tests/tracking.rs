@@ -276,8 +276,7 @@ fn program<A: Answers>(
             &mut NoopPhyTargetObserver,
             state,
             TUNED,
-            (decided.decision().common, decided.decision().transmit),
-            decided.temperature(),
+            decided.calibration(),
         )
     })
 }
@@ -577,8 +576,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
             &mut NoopPhyTargetObserver,
             &mut state,
             TUNED,
-            (decided.decision().common, decided.decision().transmit),
-            decided.temperature(),
+            decided.calibration(),
         )
     })
     .expect("each memory holds its block's window");
@@ -1000,8 +998,7 @@ async fn vendor_pass(
         &mut NoopPhyTargetObserver,
         state,
         TUNED,
-        (decision.common, decision.transmit),
-        decided.temperature(),
+        decided.calibration(),
     )
     .map_err(|_| Child::Calibration)?;
     Ok(crate::tracking::parameters::PhyParamTrackingOutcome {

@@ -38,6 +38,15 @@ pub struct TrackingDecision {
     pub transmit: Branch,
 }
 
+/// The calibration's part of a decision: its two branches and the
+/// temperature they were decided at, which each commits as its reference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CalibrationBranches {
+    pub common: Branch,
+    pub transmit: Branch,
+    pub decided_at: Temperature,
+}
+
 /// What a decision is made from: the measured temperature, each branch's
 /// shift from the temperature it last ran at, and the time since the last
 /// pass. Changes nothing.
@@ -100,6 +109,15 @@ impl Decided {
     /// The decision.
     pub const fn decision(&self) -> TrackingDecision {
         self.decision
+    }
+
+    /// The calibration's part of it, at the measurement it was made on.
+    pub const fn calibration(&self) -> CalibrationBranches {
+        CalibrationBranches {
+            common: self.decision.common,
+            transmit: self.decision.transmit,
+            decided_at: self.temperature,
+        }
     }
 }
 

@@ -149,8 +149,7 @@ where
         observer,
         state,
         channel,
-        (decision.common, decision.transmit),
-        decided.temperature(),
+        decided.calibration(),
     )
     .map_err(|stop| match stop {
         super::tracking::Stop::Failure(failure) => {
