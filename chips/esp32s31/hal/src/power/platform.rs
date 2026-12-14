@@ -124,6 +124,26 @@ impl PlatformClocks {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl<P: Placement, Q: Placement> PlatformClocks<P, Q> {
+    /// The words over `lpcon` and `pll_f160m` at a test's placement, with
+    /// no holder. No MMIO.
+    pub(crate) const fn of_parts(
+        lpcon: ModemLpconChipClocks<P>,
+        pll_f160m: HpSysClkrstPll160<Q>,
+    ) -> Self {
+        Self {
+            lpcon,
+            pll_f160m,
+            clocks: Clocks {
+                pll160m: ClockState::Free,
+                analog_i2c: ClockState::Free,
+                coexistence: ClockState::Free,
+            },
+        }
+    }
+}
+
 #[cfg(test)]
 impl<'a, 'b> PlatformClocks<oer_portable_mmio::Host<'a>, oer_portable_mmio::Host<'b>> {
     /// The words over host memory from each instance's base.

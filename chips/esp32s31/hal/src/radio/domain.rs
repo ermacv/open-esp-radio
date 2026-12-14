@@ -44,8 +44,8 @@ mod phy_module;
 pub use phy_module::{PhyClockOn, PhyModule};
 
 /// Shared registers and the PHY and clock state that must stay with them.
-struct SharedRadioState {
-    registers: SharedRadioRegisters,
+struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
+    registers: SharedRadioRegisters<P>,
     phy: PhyRouteState,
     clocks: ModemClocks,
     phy_grant_protected: bool,
@@ -121,15 +121,18 @@ impl PhyStateRight<ChipPhy> {
 /// fn requires_clone<T: Clone>() {}
 /// requires_clone::<RadioDomain>();
 /// ```
+///
+/// Its placement is the chip's; a host test of the HAL's `test-support`
+/// places it over a journal.
 #[must_use = "dropping the radio domain permanently loses the shared registers"]
-pub struct RadioDomain {
-    state: SharedRadioState,
+pub struct RadioDomain<P: RadioPlacement = ChipPlacement> {
+    state: SharedRadioState<P>,
 }
 
-impl RadioDomain {
+impl<P: RadioPlacement> RadioDomain<P> {
     /// Place the shared owner and its PHY state in one domain. This performs
     /// no MMIO.
-    pub(crate) fn new(registers: SharedRadioRegisters, phy: PhyRouteState) -> Self {
+    pub(crate) fn new(registers: SharedRadioRegisters<P>, phy: PhyRouteState) -> Self {
         Self {
             state: SharedRadioState {
                 registers,
@@ -141,18 +144,69 @@ impl RadioDomain {
         }
     }
 
+    /// What the PHY's last take-down's bounded writes did; absent before
+    /// the first take-down. Writes nothing.
+    pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
+        self.state.last_phy_take_down
+    }
+
+    fn state(&self) -> &SharedRadioState<P> {
+        &self.state
+    }
+
+    fn state_mut(&mut self) -> &mut SharedRadioState<P> {
+        &mut self.state
+    }
+
+    fn acquire_module(&mut self, module: ModemClockModule) {
+        let state = self.state_mut();
+        oer_chips_family_radio_modem_clock::execution::acquire(
+            &mut state.clocks,
+            module,
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                platform: &mut state.registers.platform,
+            },
+        );
+    }
+
+    fn release_module(&mut self, module: ModemClockModule) {
+        let state = self.state_mut();
+        oer_chips_family_radio_modem_clock::execution::release(
+            &mut state.clocks,
+            module,
+            &mut ModemExecution {
+                port: &mut state.registers.radio_phy,
+                platform: &mut state.registers.platform,
+            },
+        );
+    }
+
+    /// Whether `module` is held, for a test of the accounting.
+    #[cfg(test)]
+    pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
+        self.state().clocks.holds(module)
+    }
+    /// Borrow the shared PHY registers with the route restore state, for a
+    /// operation that also borrows a protocol's own registers.
+    pub(crate) fn phy_parts_mut(
+        &mut self,
+    ) -> (
+        &mut crate::radio::phy::RadioPhyRegisters<P>,
+        &mut PhyRouteState,
+    ) {
+        let state = self.state_mut();
+        (state.registers.radio_phy_mut(), &mut state.phy)
+    }
+}
+
+impl RadioDomain {
     /// The parts. Nothing keeps them: the PHY's right, which the reunion
     /// takes beside them, comes back only from the PHY's take-down, which
     /// ended every restore obligation and the grant-protect request
     /// ([`Self::end_phy_obligations`]).
     pub(crate) fn into_released_parts(self) -> (SharedRadioRegisters, PhyRouteState) {
         (self.state.registers, self.state.phy)
-    }
-
-    /// What the PHY's last take-down's bounded writes did; absent before
-    /// the first take-down. Writes nothing.
-    pub const fn last_phy_take_down(&self) -> Option<PhyTakeDown> {
-        self.state.last_phy_take_down
     }
 
     /// The parts, for a test of the reunion's parts.
@@ -179,14 +233,6 @@ impl RadioDomain {
 }
 
 impl RadioDomain {
-    fn state(&self) -> &SharedRadioState {
-        &self.state
-    }
-
-    fn state_mut(&mut self) -> &mut SharedRadioState {
-        &mut self.state
-    }
-
     /// The registration that currently describes the shared PHY.
     pub fn registration_epoch(&self) -> Option<PhyRegistrationEpoch> {
         self.state().phy.registration_epoch()
@@ -233,18 +279,6 @@ impl RadioDomain {
         coexisting.leave()
     }
 
-    /// Borrow the shared PHY registers with the route restore state, for a
-    /// operation that also borrows a protocol's own registers.
-    pub(crate) fn phy_parts_mut(
-        &mut self,
-    ) -> (
-        &mut crate::radio::phy::RadioPhyRegisters,
-        &mut PhyRouteState,
-    ) {
-        let state = self.state_mut();
-        (state.registers.radio_phy_mut(), &mut state.phy)
-    }
-
     /// Enable Wi-Fi's module clocks: `modem_clock_module_enable(PERIPH_WIFI_MODULE)`.
     /// Its one caller consumed the one Wi-Fi partition's powered owner, and
     /// its hold (`WifiClocksOn`) is what the release takes.
@@ -255,36 +289,6 @@ impl RadioDomain {
     /// Release Wi-Fi's module clocks; its one caller gives up `WifiClocksOn`.
     pub(crate) fn release_wifi_clocks(&mut self, _owner: &WifiRadioRegisters) {
         self.release_module(<WifiMember as RadioMember>::MODULE);
-    }
-
-    fn acquire_module(&mut self, module: ModemClockModule) {
-        let state = self.state_mut();
-        oer_chips_family_radio_modem_clock::execution::acquire(
-            &mut state.clocks,
-            module,
-            &mut ModemExecution {
-                port: &mut state.registers.radio_phy,
-                platform: &mut state.registers.platform,
-            },
-        );
-    }
-
-    fn release_module(&mut self, module: ModemClockModule) {
-        let state = self.state_mut();
-        oer_chips_family_radio_modem_clock::execution::release(
-            &mut state.clocks,
-            module,
-            &mut ModemExecution {
-                port: &mut state.registers.radio_phy,
-                platform: &mut state.registers.platform,
-            },
-        );
-    }
-
-    /// Whether `module` is held, for a test of the accounting.
-    #[cfg(test)]
-    pub(crate) fn module_held(&self, module: ModemClockModule) -> bool {
-        self.state().clocks.holds(module)
     }
 
     /// Whether each modem clock dependency `module` lists is on, for a test
@@ -465,3 +469,4 @@ pub(crate) fn reset_stopped_wifi_mac_block(
 mod tests;
 
 use crate::radio::modem::SharedRadioRegisters;
+use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};

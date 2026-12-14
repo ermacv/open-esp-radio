@@ -30,6 +30,7 @@ macro_rules! regions {
 regions! {
     bt_bb,
     cache,
+    coex,
     efuse,
     fe,
     hp_apm,

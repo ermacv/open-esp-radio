@@ -127,6 +127,9 @@ pub trait RadioPlacement: PhyPlacement {
     type ModemPwr: Placement;
     type BtBb: Placement;
     type ModemDatadump: Placement;
+    type Coex: Placement;
+    /// The coexistence blocks the radio domain holds at this placement.
+    type Coexistence: crate::radio::modem::ownership::CoexistenceBlocks<Self::Coex>;
 }
 impl RadioPlacement for ChipPlacement {
     type HpClock = Fixed<{ oer_chips_esp32s31_pac::instances::hp_sys_clkrst::BASE }>;
@@ -141,6 +144,8 @@ impl RadioPlacement for ChipPlacement {
     type ModemPwr = Fixed<{ oer_chips_esp32s31_pac::instances::modem_pwr::BASE }>;
     type BtBb = Fixed<{ oer_chips_esp32s31_pac::instances::bt_bb::BASE }>;
     type ModemDatadump = Fixed<{ oer_chips_esp32s31_pac::instances::modem_datadump::BASE }>;
+    type Coex = Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>;
+    type Coexistence = oer_chips_esp32s31_pac::ownership::CoexistencePeripherals;
 }
 #[cfg(test)]
 impl<'a> RadioPlacement for HostPlacement<'a> {
@@ -156,6 +161,8 @@ impl<'a> RadioPlacement for HostPlacement<'a> {
     type ModemPwr = oer_portable_mmio::Host<'a>;
     type BtBb = oer_portable_mmio::Host<'a>;
     type ModemDatadump = oer_portable_mmio::Host<'a>;
+    type Coex = oer_portable_mmio::Host<'a>;
+    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<oer_portable_mmio::Host<'a>>;
 }
 
 /// The physical PHY and modem parts retained by the shared radio owner.

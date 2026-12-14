@@ -106,7 +106,7 @@ where
 {
     type ClockOn = PhyClockOn;
     fn stop(&mut self) {
-        let record = take_down_hardware::<D>(self.timer, &mut self.module);
+        let record = take_down_hardware::<D, _>(self.timer, &mut self.module);
         self.module.record_take_down(record);
     }
     fn state(&self) -> &PhyState {
@@ -535,38 +535,39 @@ where
 }
 
 /// The take-down's hardware, the core's destructor, in the reverse of the
-/// set-up's order:
+/// set-up's order, inside the module's take-down frame
+/// ([`PhyModule::take_down`]):
 ///
-/// 1. the PHY's module clock is held again (a no-op where RF is open: the
-///    accounting's set holds it), so the PHY's registers are clocked for
-///    the writes;
-/// 2. the grant-protect request is withdrawn (a calibration's level
-///    writes its fields' known values back at its own end, inside the
-///    operation that made it);
-/// 3. the close's edges (`phy_close_rf`), each of them;
-/// 4. TSENS and the SAR-I2C reference are released where they are held;
-/// 5. the PHY's own power, enable and reset fields are written off
+/// 1. the frame holds the PHY's module clock (a no-op where RF is open:
+///    the accounting's set holds it), so the PHY's registers are clocked
+///    for the writes, and withdraws the grant-protect request (a
+///    calibration's level writes its fields' known values back at its own
+///    end, inside the operation that made it);
+/// 2. the close's edges (`phy_close_rf`), each of them;
+/// 3. TSENS and the SAR-I2C reference are released where they are held;
+/// 4. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 6. the calibration's module is released, then the PHY's module: the
-///    last release.
+/// 5. the frame releases the calibration's module, then the PHY's module:
+///    the last release, which this function has no way to leave out.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
-/// that misses its bound is in the answer, and the rest goes on.
-fn take_down_hardware<D: PhyShortDelay>(
+/// that misses its bound is in the answer, and the rest goes on. Generic
+/// over the module's placement, so that a host test runs it over a
+/// journal.
+pub(crate) fn take_down_hardware<
+    D: PhyShortDelay,
+    P: oer_chips_esp32s31_hal::radio::phy::registers::RadioPlacement,
+>(
     timer: &(
          impl oer_portable_clock::Clock
          + oer_portable_settle::SettleCounter
          + crate::executor::wait::WaitTally
          + ?Sized
      ),
-    module: &mut PhyModule<'_>,
+    module: &mut PhyModule<'_, P>,
 ) -> PhyTakeDown {
-    let on = module.open_clock();
-    module.end_obligations();
-    let mut registers = module.hardware(&on);
-    let close_control = take_down_phy_registers::<D, _>(timer, &mut registers);
-    module.release_calibration_clocks();
-    module.close_clock(on);
+    let close_control =
+        module.take_down(|registers| take_down_phy_registers::<D, _>(timer, registers));
     PhyTakeDown { close_control }
 }
 

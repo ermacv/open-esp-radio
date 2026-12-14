@@ -3,6 +3,8 @@
 //! because nothing left the domain.
 use super::{CoexPtiTable, PhyRouteState, RadioDomain, SharedRadioState};
 use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
+use crate::radio::modem::ownership::CoexistenceBlocks as _;
+use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
 /// The PHY's registers and its route state (its registration epoch), lent
 /// from the domain.
@@ -40,20 +42,22 @@ impl<P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'_, P> {
 
 /// The PHY's registers with the coexistence grant-protect request, lent
 /// from the domain.
-pub struct PhyLoan<'a> {
-    hardware: PhyHardware<'a>,
-    grant_timer: &'a mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer,
+pub struct PhyLoan<'a, P: RadioPlacement = ChipPlacement> {
+    hardware: PhyHardware<'a, P>,
+    grant_timer: &'a mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<P::Coex>,
     grant_protected: &'a mut bool,
 }
 
-impl<'a> PhyLoan<'a> {
+impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
     /// The registers alone.
-    pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a> {
+    pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P> {
         &mut self.hardware
     }
 
     /// The registers beside the grant-protect request.
-    pub fn hardware_and_grant(&mut self) -> (&mut PhyHardware<'a>, PhyGrantProtect<'_>) {
+    pub fn hardware_and_grant(
+        &mut self,
+    ) -> (&mut PhyHardware<'a, P>, PhyGrantProtect<'_, P::Coex>) {
         let pti = CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT);
         (
             &mut self.hardware,
@@ -66,13 +70,13 @@ impl<'a> PhyLoan<'a> {
     }
 }
 
-impl RadioDomain {
+impl<P: RadioPlacement> RadioDomain<P> {
     /// The PHY's registers and route state: lent by the PHY's module
     /// against its clock's proof, or at rest to the holder of the right.
     pub(super) fn phy_hardware<'a>(
         &'a mut self,
-        bus: &'a mut crate::radio::phy::registers::AnalogBus,
-    ) -> PhyHardware<'a> {
+        bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
+    ) -> PhyHardware<'a, P> {
         let state = &mut self.state;
         PhyHardware {
             registers: state.registers.radio_phy_mut(),
@@ -85,8 +89,8 @@ impl RadioDomain {
     /// PHY's module against its clock's proof.
     pub(super) fn phy_loan<'a>(
         &'a mut self,
-        bus: &'a mut crate::radio::phy::registers::AnalogBus,
-    ) -> PhyLoan<'a> {
+        bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
+    ) -> PhyLoan<'a, P> {
         let SharedRadioState {
             registers,
             phy,
@@ -99,7 +103,7 @@ impl RadioDomain {
                 restore: phy,
                 bus,
             },
-            grant_timer: &mut registers.coexistence.phy_grant_protect_timer,
+            grant_timer: registers.coexistence.grant_timer(),
             grant_protected: phy_grant_protected,
         }
     }
