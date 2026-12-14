@@ -1,14 +1,15 @@
 #![no_std]
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_radio_phy::{NoopPhyTargetObserver, RfOpen, RomShortDelay, executor::wait::WaitTally};
 
-pub fn after_failure<T>(open: RfOpen<'_, T, RomShortDelay>)
+pub fn after_failure<T>(open: RfOpen<'_, T, RomShortDelay>, sensor: &PoweredTemperature<'_>)
 where
     T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
         + oer_portable_clock::Clock
         + WaitTally,
 {
-    let Err(_failure) = oer_chips_esp32s31_radio_phy::track(open, NoopPhyTargetObserver) else {
+    let Err(_failure) = oer_chips_esp32s31_radio_phy::track(open, sensor, NoopPhyTargetObserver) else {
         return;
     };
     #[cfg(ui_reject)]

@@ -23,6 +23,9 @@ use crate::radio::{
 use crate::restore::Restore as _;
 use crate::usb;
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
+    PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
+};
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
@@ -48,7 +51,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
-    CalibrationThreshold, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
+    CalibrationThreshold, PhyShortDelay, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -507,6 +510,7 @@ fn main(
             pair::cold(
                 u32::from(reset_cause.code()),
                 observed,
+                parts.radio.observe_sensor_power_word(),
                 agc_disable,
                 platform,
                 pads.received(),
@@ -1586,11 +1590,11 @@ impl PowerRecord {
 }
 
 /// The radio's power and clock words as they are, written into `slot`.
-fn power_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
+fn power_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio, sar: u32) {
     let readings = slot.insert(pair::PowerReadings::new());
     let observed = radio.observe_power();
     let platform = radio.observe_platform_clocks(&observed.1);
-    pair::power_words_into(readings, observed, platform);
+    pair::power_words_into(readings, observed, sar, platform);
 }
 
 /// The power words after a take-down. The last release leaves the modem's
@@ -1603,8 +1607,8 @@ fn power_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
 /// Written into `slot`, the worker's place for them, in this function's
 /// own frame (tasks/676).
 #[inline(never)]
-fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) {
-    power_words_into(slot, radio);
+fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio, sar: u32) {
+    power_words_into(slot, radio, sar);
     let Some(words) = slot.as_mut() else {
         return;
     };
@@ -1621,7 +1625,7 @@ fn taken_down_words_into(slot: &mut Option<pair::PowerReadings>, radio: &Radio) 
         );
     });
     let mut opened = Some(pair::PowerReadings::new());
-    power_words_into(&mut opened, radio);
+    power_words_into(&mut opened, radio, sar);
     let Some(opened) = opened else {
         return;
     };
@@ -1676,6 +1680,8 @@ pub(crate) fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysC
 /// power-down and after the power-up and clocks.
 struct PowerTurned<'a, 't> {
     open: RfOpen<'a, 't>,
+    /// The sensor powered again before the wake.
+    sensor: PoweredTemperature<'a>,
     rf: service::TurnedRf,
     clocked: WifiClocked,
     reset: oer_chips_esp32s31_hal::radio::ieee80211::init::MacBlockReset,
@@ -1691,6 +1697,7 @@ async fn power_turn<'a, 't>(
     held: &mut crate::radio::Held,
     record: &mut PowerRecord,
     open: RfOpen<'a, 't>,
+    sensor: PoweredTemperature<'a>,
     access: RadioAccess,
     clocks_on: WifiClocksOn,
     timer: &RadioTimer<'_>,
@@ -1699,9 +1706,11 @@ async fn power_turn<'a, 't>(
 ) -> Result<PowerTurned<'a, 't>, Failure> {
     let began = timer.now();
     let mut closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
-        open, platform
+        open, &sensor, platform
     ))
     .map_err(|_| (POWER_TURN, 0))?;
+    // The override's release after `phy_close_rf`: the sensor's owner's.
+    let off = sensor.switch_off();
     let close_micros = crate::radio::micros_between(began, timer.now());
     let began = timer.now();
     let (clocked, first) = {
@@ -1709,29 +1718,32 @@ async fn power_turn<'a, 't>(
         let powered = WifiClocked::from_running(access, clocks_on).release_clocks(radio);
         let absent = radio.leave_coex(held.coex.take().ok_or((POWER_TURN, 2))?);
         let cold = powered.power_down(radio, &absent);
-        power_words_into(&mut record.last_down, radio);
+        power_words_into(&mut record.last_down, radio, off.observe_power_word());
         let powered = cold.power_up(radio);
         let (clocked, first) = powered.enable_clocks(radio);
         held.coex = Some(radio.enter_coex(absent));
         // The words go to the record here, in this function's frame: the
         // turn's future and its output do not carry them (tasks/676).
-        power_words_into(&mut record.last_up, radio);
+        power_words_into(&mut record.last_up, radio, off.observe_power_word());
         record.keep_first();
         (clocked, first)
     };
     let power_micros = crate::radio::micros_between(began, timer.now());
     let began = timer.now();
+    // The override's acquire at `phy_wakeup_init`, before the wake.
+    let sensor = off.power_on(|| settle_sar_reset(timer));
     let open = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
         closed
     ))
     .map_err(|_| (POWER_TURN, 8))?;
     let wake_micros = crate::radio::micros_between(began, timer.now());
-    let (mut open, pass) = track_if_due(open, timer, dac)?;
+    let (mut open, pass) = track_if_due(open, &sensor, timer, dac)?;
     let reset = open
         .radio()
         .reset_wifi_mac_block(clocked.clocks_on(), first, crate::radio::WIDTH);
     Ok(PowerTurned {
         open,
+        sensor,
         rf: service::TurnedRf::PowerTurned {
             close_micros,
             power_micros,
@@ -1786,6 +1798,7 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
 /// pass's conversions and its time in microseconds.
 async fn track_now<'a, 't>(
     mut open: RfOpen<'a, 't>,
+    sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
     dac: &FirstDac,
     threshold: service::PassThreshold,
@@ -1804,7 +1817,7 @@ async fn track_now<'a, 't>(
         service::PassThreshold::Vendor => CalibrationThreshold::Vendor,
     });
     let began = timer.now();
-    let tracked = crate::radio::track(open, &mut tally);
+    let tracked = crate::radio::track(open, sensor, &mut tally);
     let track_micros = crate::radio::micros_between(began, timer.now());
     let (mut open, pass) = tracked?;
     open.set_calibration_threshold(CalibrationThreshold::Vendor);
@@ -1813,16 +1826,20 @@ async fn track_now<'a, 't>(
 
 async fn close_and_wake<'a, 't>(
     open: RfOpen<'a, 't>,
+    sensor: PoweredTemperature<'a>,
     timer: &RadioTimer<'_>,
     platform: &mut (),
     record: &mut PowerRecord,
-) -> Result<(RfOpen<'a, 't>, u32, u32), Failure> {
+) -> Result<(RfOpen<'a, 't>, PoweredTemperature<'a>, u32, u32), Failure> {
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
-        open, platform
+        open, &sensor, platform
     ));
     let close_micros = crate::radio::micros_between(began, timer.now());
     let closed = closed.map_err(|_| (CLOSE, 0))?;
+    // The override's release after `phy_close_rf`, then its acquire at
+    // `phy_wakeup_init`, before the wake: the sensor's owner's.
+    let sensor = sensor.switch_off().power_on(|| settle_sar_reset(timer));
     let began = timer.now();
     let woken = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
         closed
@@ -1830,8 +1847,14 @@ async fn close_and_wake<'a, 't>(
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let mut open = woken.map_err(|_| (WAKE, 0))?;
     // The woken words go to the record where they are read (tasks/676).
-    power_words_into(&mut record.woken, open.radio());
-    Ok((open, close_micros, wake_micros))
+    power_words_into(&mut record.woken, open.radio(), sensor.observe_power_word());
+    Ok((open, sensor, close_micros, wake_micros))
+}
+
+/// The SAR's reset held for its named settle before its power: the
+/// sensor's power-on's wait, spun on the timer's counter.
+fn settle_sar_reset(timer: &RadioTimer<'_>) {
+    <RomShortDelay as PhyShortDelay>::settle(timer, SAR_I2C_RESET_SETTLE);
 }
 
 /// The owners a turn passes through: the radio, the running MAC with its
@@ -1944,6 +1967,7 @@ async fn worker(
         mut radio,
         mut right,
         mut bus,
+        mut sensor,
         rest,
     } = place(parts, &mut radio_memory);
     let mut fields = crate::restore::Observer::default();
@@ -1959,6 +1983,7 @@ async fn worker(
                 radio: &mut radio,
                 right: &mut right,
                 bus: &mut bus,
+                sensor: &mut sensor,
                 memory: &mut phy_memory,
                 platform: &mut platform,
                 inbox: &mut inbox,
@@ -1982,6 +2007,7 @@ async fn worker(
                         radio,
                         right,
                         bus,
+                        sensor,
                         rest,
                     },
                     cycles,
@@ -2007,6 +2033,9 @@ struct Session<'a, 't, 'i> {
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus,
+    /// The temperature sensor's device: powered before each registration
+    /// and lent powered to the PHY's operations.
+    sensor: &'a mut TemperatureDevice,
     memory: &'a mut MaybeUninit<PhyState>,
     platform: &'a mut (),
     inbox: &'i mut RadioWork,
@@ -2032,6 +2061,7 @@ fn reunite(
         radio,
         right,
         bus,
+        sensor,
         rest,
     } = placed;
     let crate::radio::Rest {
@@ -2051,6 +2081,7 @@ fn reunite(
                 wifi_coex: coex,
                 phy: right,
                 analog: bus,
+                sensor,
             },
         ),
         mac_irq,
@@ -2240,6 +2271,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         radio,
         right,
         bus,
+        sensor,
         memory,
         platform,
         inbox,
@@ -2285,9 +2317,13 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     } = resting;
     let (ap, seed) = (rest.ap, rest.seed);
     let mut held = crate::radio::Held::new();
+    // The temperature sensor and the SAR's analog I2C powered before the
+    // registration, as ESP-IDF's override powers them at the vendor's
+    // `phy_tsens_read_init`, and lent powered to the PHY's operations.
+    let powered = sensor.power_on_for_registration(|| settle_sar_reset(timer));
     let up = async {
         let brought = apart!(bring_up(
-            timer, radio, right, bus, memory, rest, platform, fields, &mut held
+            timer, radio, right, bus, &powered, memory, rest, platform, fields, &mut held
         ))?;
         let Brought {
             open,
@@ -2321,6 +2357,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             mac,
             channel,
             timer,
+            &powered,
             platform,
             &dac,
         ))?;
@@ -2389,7 +2426,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
         record: phy_record_of(open.state().record()),
     });
     let mut up = pair::Readings::new();
-    pair::up(&mut up, reset, &mut open);
+    pair::up(&mut up, reset, &mut open, &powered);
     // The port's start: the keeper started with the published ring, then
     // the MAC bank's mask published.
     let running = receive.start(
@@ -2416,6 +2453,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let mut receiving = Receiving::Up {
         running,
         open,
+        sensor: powered,
         steps: Steps::Open,
     };
     loop {
@@ -2455,6 +2493,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     Receiving::Up {
                         running,
                         open,
+                        sensor,
                         steps,
                     } => {
                         let (words, running) = receive.report(running, own.hart(), own).await;
@@ -2462,6 +2501,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             Receiving::Up {
                                 running,
                                 open,
+                                sensor,
                                 steps,
                             },
                             Some(words),
@@ -2482,7 +2522,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::Stop(_) => {
                 let (
                     Receiving::Up {
-                        running, mut open, ..
+                        running,
+                        mut open,
+                        sensor,
+                        ..
                     },
                     Some((mut access, clocks_on)),
                 ) = (receiving, turns.access.take())
@@ -2500,8 +2543,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     stopped.edge,
                     cycles,
                 );
-                // The PHY is taken down after the MAC's stop.
+                // The PHY is taken down after the MAC's stop, the sensor
+                // switched off after it.
                 drop(open);
+                drop(sensor);
                 answer(id, || service::Stopped::Stopped {
                     micros: micros_since(began),
                     keeper: Some(crate::receive::record_of(&stopped.record, stopped.outcome)),
@@ -2521,7 +2566,10 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
             ReceiverCommand::TakeDown(request) => {
                 let (
                     Receiving::Up {
-                        running, mut open, ..
+                        running,
+                        mut open,
+                        sensor: sensor_on,
+                        ..
                     },
                     Some((mut access, clocks_on)),
                 ) = (receiving, turns.access.take())
@@ -2579,13 +2627,18 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     ring: handles,
                 } = parts;
                 let wifi = cold.into_partition(walker);
-                let taken = take_down(open, request.kind, platform, cycles).await;
+                let taken = take_down(open, sensor_on, request.kind, platform, cycles).await;
                 // A registration let go is made here, the guard gone.
                 let taken = match taken {
                     Taken::Registration { polls } => {
                         let (ended, taken, began) = {
+                            // Powered for the registration as a bring-up's,
+                            // switched off at this scope's end, after the
+                            // registration's future.
+                            let powered =
+                                sensor.power_on_for_registration(|| settle_sar_reset(timer));
                             let register = core::pin::pin!(crate::radio::register(
-                                timer, radio, right, bus, memory
+                                timer, radio, right, bus, &powered, memory
                             ));
                             let (ended, taken) = polled_at_most(register, polls).await;
                             (ended, taken, cycles.sample())
@@ -2613,7 +2666,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     } => (cycles, polls, finished),
                     Taken::Registration { polls } => (0, polls, false),
                 };
-                taken_down_words_into(taken_down, radio);
+                taken_down_words_into(taken_down, radio, sensor.observe_power_word());
                 fields.taken_down(radio, right, bus);
                 answer(id, || service::TakenDown::Down {
                     record: radio.last_phy_take_down().map(record_of),
@@ -2743,6 +2796,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             Receiving::Up {
                                 running,
                                 open,
+                                sensor,
                                 steps,
                             } => {
                                 let (words, running) =
@@ -2751,6 +2805,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                                     Receiving::Up {
                                         running,
                                         open,
+                                        sensor,
                                         steps,
                                     },
                                     Some(words),
@@ -2796,6 +2851,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
 /// after it.
 async fn take_down(
     open: RfOpen<'_, '_>,
+    sensor: PoweredTemperature<'_>,
     kind: service::TakeDownKind,
     platform: &mut (),
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
@@ -2805,6 +2861,7 @@ async fn take_down(
         service::TakeDownKind::FromOpen => {
             let began = cycles.sample();
             drop(open);
+            drop(sensor);
             Taken::Done {
                 cycles: cycles.sample().wrapping_sub(began),
                 polls: 0,
@@ -2813,10 +2870,15 @@ async fn take_down(
         }
         service::TakeDownKind::LetGoRegistration { polls } => {
             drop(open);
+            drop(sensor);
             Taken::Registration { polls }
         }
         service::TakeDownKind::FromClosed => {
-            match apart!(close::<_, RomShortDelay, _>(open, platform)) {
+            let closed = apart!(close::<_, RomShortDelay, _>(open, &sensor, platform));
+            // The override's release after `phy_close_rf`: the sensor's
+            // owner's.
+            drop(sensor);
+            match closed {
                 Ok(closed) => {
                     let began = cycles.sample();
                     drop(closed);
@@ -2921,12 +2983,13 @@ async fn turn<'h, 'p, 'e>(
         answer(id, || service::Turned::Refused(Refusal::NoSender));
         return receiving;
     };
-    let (running, mut open) = match receiving {
+    let (running, mut open, sensor) = match receiving {
         Receiving::Up {
             running,
             open,
+            sensor,
             steps: Steps::Open,
-        } => (running, open),
+        } => (running, open, sensor),
         held => {
             let refusal = match held {
                 Receiving::Up { .. } => Refusal::StepFailed,
@@ -2966,6 +3029,7 @@ async fn turn<'h, 'p, 'e>(
             Receiving::Up {
                 running,
                 open,
+                sensor,
                 steps: Steps::Failed,
             },
             phase,
@@ -2978,6 +3042,7 @@ async fn turn<'h, 'p, 'e>(
             Receiving::Up {
                 running,
                 open,
+                sensor,
                 steps: Steps::Failed,
             },
             phase::RING,
@@ -3015,88 +3080,94 @@ async fn turn<'h, 'p, 'e>(
     // turn's first temperature read tells its DAC, after the
     // wake where the turn has one.
     let dac = FirstDac::default();
-    let (open, rf, mut clocked, reset, pass) = if request.kind == service::TurnKind::PowerTurn {
-        match apart!(power_turn(
-            &mut *held,
-            &mut *record,
-            open,
-            access,
-            clocks_on,
-            timer,
-            platform,
-            &dac
-        )) {
-            Ok(turned) => {
-                // The stop's reset is spent by the turn's own.
-                let _stop_reset = reset;
-                (
-                    turned.open,
-                    turned.rf,
-                    turned.clocked,
-                    turned.reset,
-                    turned.pass,
-                )
+    let (open, sensor, rf, mut clocked, reset, pass) =
+        if request.kind == service::TurnKind::PowerTurn {
+            match apart!(power_turn(
+                &mut *held,
+                &mut *record,
+                open,
+                sensor,
+                access,
+                clocks_on,
+                timer,
+                platform,
+                &dac
+            )) {
+                Ok(turned) => {
+                    // The stop's reset is spent by the turn's own.
+                    let _stop_reset = reset;
+                    (
+                        turned.open,
+                        turned.sensor,
+                        turned.rf,
+                        turned.clocked,
+                        turned.reset,
+                        turned.pass,
+                    )
+                }
+                Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
             }
-            Err((phase, index)) => failed!(Receiving::Stopped, phase, index),
-        }
-    } else {
-        let rf = match request.kind {
-            // A power turn is the branch below.
-            service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
-            service::TurnKind::Restart => Ok((open, service::TurnedRf::Kept, None)),
-            service::TurnKind::CloseAndWake => {
-                match apart!(close_and_wake(open, timer, platform, &mut *record)) {
-                    Ok((open, close_micros, wake_micros)) => {
-                        track_if_due(open, timer, &dac).map(|(open, pass)| {
+        } else {
+            let rf = match request.kind {
+                // A power turn is the branch below.
+                service::TurnKind::PowerTurn => Err((POWER_TURN, 0x7f)),
+                service::TurnKind::Restart => Ok((open, sensor, service::TurnedRf::Kept, None)),
+                service::TurnKind::CloseAndWake => {
+                    match apart!(close_and_wake(open, sensor, timer, platform, &mut *record)) {
+                        Ok((open, sensor, close_micros, wake_micros)) => {
+                            track_if_due(open, &sensor, timer, &dac).map(|(open, pass)| {
+                                (
+                                    open,
+                                    sensor,
+                                    service::TurnedRf::ClosedAndWoken {
+                                        close_micros,
+                                        wake_micros,
+                                    },
+                                    pass,
+                                )
+                            })
+                        }
+                        Err(failure) => Err(failure),
+                    }
+                }
+                service::TurnKind::CloseWakeAndTrack(threshold) => {
+                    match apart!(close_and_wake(open, sensor, timer, platform, &mut *record)) {
+                        Ok((open, sensor, close_micros, wake_micros)) => apart!(track_now(
+                            open, &sensor, timer, &dac, threshold
+                        ))
+                        .map(|(open, track_micros, conversions, pass)| {
                             (
                                 open,
-                                service::TurnedRf::ClosedAndWoken {
+                                sensor,
+                                service::TurnedRf::Tracked {
                                     close_micros,
                                     wake_micros,
+                                    track_micros,
+                                    conversions,
                                 },
-                                pass,
+                                Some(pass),
                             )
-                        })
+                        }),
+                        Err(failure) => Err(failure),
                     }
-                    Err(failure) => Err(failure),
                 }
-            }
-            service::TurnKind::CloseWakeAndTrack(threshold) => {
-                match apart!(close_and_wake(open, timer, platform, &mut *record)) {
-                    Ok((open, close_micros, wake_micros)) => apart!(track_now(
-                        open, timer, &dac, threshold
-                    ))
-                    .map(|(open, track_micros, conversions, pass)| {
-                        (
-                            open,
-                            service::TurnedRf::Tracked {
-                                close_micros,
-                                wake_micros,
-                                track_micros,
-                                conversions,
-                            },
-                            Some(pass),
-                        )
-                    }),
-                    Err(failure) => Err(failure),
+            };
+            let (open, sensor, rf, clocked, reset, pass) = match rf {
+                Ok((open, sensor, rf, pass)) => (
+                    open,
+                    sensor,
+                    rf,
+                    WifiClocked::from_running(access, clocks_on),
+                    reset,
+                    pass,
+                ),
+                Err((phase, index)) => {
+                    turns.access = Some((access, clocks_on));
+                    failed!(Receiving::Stopped, phase, index)
                 }
-            }
+            };
+            (open, sensor, rf, clocked, reset, pass)
         };
-        let (open, rf, clocked, reset, pass) = match rf {
-            Ok((open, rf, pass)) => (
-                open,
-                rf,
-                WifiClocked::from_running(access, clocks_on),
-                reset,
-                pass,
-            ),
-            Err((phase, index)) => {
-                turns.access = Some((access, clocks_on));
-                failed!(Receiving::Stopped, phase, index)
-            }
-        };
-        (open, rf, clocked, reset, pass)
-    };
     // The turn's pass, answered by `LastPass`: the turn's own
     // answer has no room left in a frame.
     *last_pass = pass;
@@ -3112,6 +3183,7 @@ async fn turn<'h, 'p, 'e>(
         turns.mac,
         turns.channel,
         timer,
+        &sensor,
         platform,
         &dac,
     ));
@@ -3157,6 +3229,7 @@ async fn turn<'h, 'p, 'e>(
             Receiving::Up {
                 running,
                 open,
+                sensor,
                 steps: Steps::Failed,
             },
             phase,
@@ -3178,6 +3251,7 @@ async fn turn<'h, 'p, 'e>(
     Receiving::Up {
         running,
         open,
+        sensor,
         steps: Steps::Open,
     }
 }
@@ -3189,6 +3263,8 @@ enum Receiving<'h, 'p, 'e> {
         running: crate::receive::Running<'e>,
         /// RF is open.
         open: RfOpen<'h, 'p>,
+        /// The temperature sensor, powered while RF is open.
+        sensor: PoweredTemperature<'h>,
         steps: Steps,
     },
     /// A failed turn's stop took the ring down: the radio is stopped.

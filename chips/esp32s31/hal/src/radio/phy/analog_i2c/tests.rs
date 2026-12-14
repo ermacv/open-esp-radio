@@ -23,47 +23,14 @@ fn each_flag_of_the_power_port_is_the_atom_it_names() {
                 port.set_bb_i2c_power_tie(true);
                 port.set_rf_circuit_power(false);
                 port.set_bb_i2c_power_tie(false);
-                port.set_analog_i2c_power(true);
-                port.set_analog_i2c_power(false);
-                port.set_analog_i2c_reset_released(true);
-                port.set_analog_i2c_reset_released(false);
-                let _powered = port.analog_i2c_is_powered();
-                let _released = port.analog_i2c_reset_is_released();
             },
             |hardware| {
                 hardware.power_on_rf_circuits();
                 hardware.tie_baseband_i2c_power();
                 hardware.power_off_rf_circuits();
                 // The tie's release writes nothing: it is a write trigger.
-                hardware.power_on_analog_i2c();
-                hardware.power_off_analog_i2c();
-                hardware.release_analog_i2c_reset();
-                hardware.assert_analog_i2c_reset();
-                let _powered = hardware.analog_i2c_is_powered();
-                let _released = hardware.analog_i2c_reset_is_released();
             },
         );
-    }
-}
-
-#[test]
-fn each_reader_of_the_power_port_reads_what_its_atom_wrote() {
-    use oer_tools_test_journal::JournalLog;
-
-    use crate::radio::phy::on_journal::on_journal;
-    for fill in [0, u32::MAX] {
-        let mut log = JournalLog::new(quiet());
-        on_journal(&mut log, fill, |hardware| {
-            let mut port = super::power_port(hardware);
-            port.set_analog_i2c_power(true);
-            assert!(port.analog_i2c_is_powered());
-            port.set_analog_i2c_power(false);
-            assert!(!port.analog_i2c_is_powered());
-            port.set_analog_i2c_reset_released(true);
-            assert!(port.analog_i2c_reset_is_released());
-            port.set_analog_i2c_reset_released(false);
-            assert!(!port.analog_i2c_reset_is_released());
-        });
     }
 }
 

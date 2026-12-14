@@ -26,7 +26,7 @@ use super::{
 };
 use crate::{
     executor::wait::{
-        Departure, Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
+        Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
     fault::PhyFault,
@@ -83,10 +83,7 @@ pub enum SdmStability {
 /// The outer error: the timer refused the delay, and nothing after the
 /// pre-delay registers ran. The inner: [`PhyFault::AnalogBus`], a sample's
 /// wait ran out; the record keeps its byte and `site`.
-pub(crate) async fn open_i2c_xpd<
-    D: PhyShortDelay,
-    T: Timer + SettleCounter + WaitTally + ?Sized,
->(
+pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -94,8 +91,8 @@ pub(crate) async fn open_i2c_xpd<
 ) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
     super::configure_open_i2c_pre_delay(registers);
     // The vendor reads the power word here and writes its tie zero; ours
-    // writes nothing, the tie being a write trigger.
-    timer.departed(Departure::BbI2cTieReleasedBeforeOpen);
+    // writes nothing, the tie being a write trigger: a stated difference of
+    // the pair `cargo vendor-run pair open-i2c-xpd`.
     delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS).await?;
     Ok(open_i2c_power::<D, T>(timer, registers, record, site))
 }
@@ -110,7 +107,7 @@ pub(crate) async fn open_i2c_xpd<
 ///
 /// [`PhyFault::AnalogBus`]: a sample's wait ran out; the record keeps its
 /// byte and `site`.
-pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -122,9 +119,9 @@ pub(crate) fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
         }
     }
     // The vendor reads the power word before it writes the tie set, after
-    // the RF circuits' power; ours writes the trigger without reading.
-    counter.departed(Departure::BbI2cTieReadBeforeSet);
-    super::configure_open_i2c_power_and_pulse(registers);
+    // the RF circuits' power; ours writes the trigger without reading: a
+    // stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
+    super::configure_open_i2c_power(registers);
     let started = poll_started(counter);
     let mut reads = 0_u32;
     let mut stability = SdmStability::NotSeen;

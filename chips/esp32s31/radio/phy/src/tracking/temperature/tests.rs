@@ -1,5 +1,6 @@
 use super::*;
-use crate::{PhyConfig, PhyState, analog::temperature::PhyTemperatureOutcome};
+use crate::PhyTemperatureOutcome;
+use crate::{PhyConfig, PhyState};
 
 #[test]
 fn freshness_includes_acquisition_wait_and_rejects_reversed_clocks() {

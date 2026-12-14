@@ -13,6 +13,12 @@
 //! (oer-notes/research/671-registration-path-table-2026-12-13.md,
 //! section 3). Nothing here reads that cell.
 //!
+//! The sensor is a device above the PHY (`hal::peripherals::temperature_sensor`):
+//! its owner powers it and lends the powered sensor to each operation that
+//! reads it. This procedure runs over that loan's atoms (the code, the DAC
+//! field's read and write over the bus) and needs no RF open: any
+//! operation lent the powered sensor and the bus may call it.
+//!
 //! A DAC outside the sensor's table is the hardware's fault instead of the
 //! ROM's out-of-bounds default index. The reset value zero is handled
 //! apart: a cold start on hardware observed it before the first baseband

@@ -13,10 +13,7 @@
 //! outcomes and tables.
 
 use crate::{
-    analog::{
-        pbus::{ForceTest, PbusPath, PbusPoint, Selector},
-        temperature::PhyTemperatureOutcome,
-    },
+    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     tx::calibration::PhyTxCalibrationParameters,
 };
 use oer_chips_esp32s31_hal::types::TxIqMismatchPolarity;
@@ -136,7 +133,7 @@ pub struct PhyTxIqInitParameters {
 pub struct PhyTxIqInitOutcome {
     pub coefficient: [u16; 2],
     pub external_dcode: [u8; 2],
-    pub temperature: PhyTemperatureOutcome,
+    pub temperature: crate::PhyTemperatureOutcome,
 }
 
 impl PhyTxIqInitOutcome {
@@ -144,7 +141,7 @@ impl PhyTxIqInitOutcome {
     pub const UNMEASURED: Self = Self {
         coefficient: [0; 2],
         external_dcode: [0; 2],
-        temperature: PhyTemperatureOutcome {
+        temperature: crate::PhyTemperatureOutcome {
             temperature: 0,
             sensor_index: 0,
             next_dac: 0,

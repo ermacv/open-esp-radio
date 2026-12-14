@@ -40,12 +40,8 @@ fn on<A: Answers, R>(
     let log = &*log;
     let timer = crate::target_port::journal_tests::Stepping(log.time());
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(log, memories, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
-        run(&timer, hardware, &mut record)
-    })
-    .expect("each memory holds its block's window");
+    let result = with_sensed_hardware(log, memories, |hardware| run(&timer, hardware, &mut record))
+        .expect("each memory holds its block's window");
     (result, record)
 }
 

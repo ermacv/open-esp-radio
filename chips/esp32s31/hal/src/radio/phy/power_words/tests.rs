@@ -53,9 +53,8 @@ fn the_modem_words_are_read_only_behind_an_open_register_bus() {
                 words.pmu_hp_active_icg_modem,
                 words.pmu_hp_active_hp_ck_power,
                 words.pmu_rf_pwc,
-                words.pmu_ana_peri_pwr_ctrl,
             ],
-            [FILL; 4]
+            [FILL; 3]
         );
         if let Some(modem) = modem {
             assert_eq!(modem.syscon_clk_conf, FILL);

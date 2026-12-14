@@ -43,42 +43,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     }
 
     #[doc(hidden)]
-    pub fn analog_i2c_is_powered(&self) -> bool {
-        self.peripherals
-            .pmu_radio
-            .read_ana_peri_pwr_ctrl()
-            .xpd_perif_i2c()
-    }
-
-    #[doc(hidden)]
-    pub fn power_on_analog_i2c(&mut self) {
-        super::ops::power_on_analog_i2c(&mut self.peripherals.pmu_radio);
-    }
-
-    #[doc(hidden)]
-    pub fn power_off_analog_i2c(&mut self) {
-        super::ops::power_off_analog_i2c(&mut self.peripherals.pmu_radio);
-    }
-
-    #[doc(hidden)]
-    pub fn analog_i2c_reset_is_released(&self) -> bool {
-        self.peripherals
-            .pmu_radio
-            .read_ana_peri_pwr_ctrl()
-            .rstb_perif_i2c()
-    }
-
-    #[doc(hidden)]
-    pub fn release_analog_i2c_reset(&mut self) {
-        super::ops::release_analog_i2c_reset(&mut self.peripherals.pmu_radio);
-    }
-
-    #[doc(hidden)]
-    pub fn assert_analog_i2c_reset(&mut self) {
-        super::ops::assert_analog_i2c_reset(&mut self.peripherals.pmu_radio);
-    }
-
-    #[doc(hidden)]
     pub fn enable_frontend_baseband_power(&mut self) {
         self.peripherals
             .active_power

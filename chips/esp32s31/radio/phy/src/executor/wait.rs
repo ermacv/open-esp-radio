@@ -156,25 +156,6 @@ pub enum Departure {
     ///
     /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
     RxDcoControlSavedByCrystalDuty,
-    /// The read of `PMU.IMM_HP_CK_POWER_0` and the write of the word with
-    /// its baseband I2C power tie (bit 28) zero that the vendor's
-    /// `phy_open_i2c_xpd_new` makes before its delay; ours writes nothing
-    /// there, the tie being a write trigger
-    /// (`oer_chips_esp32s31_hal::radio::phy::analog_i2c`, its `REDUNDANT:`
-    /// mark).
-    ///
-    /// SOURCE: the stand record HW_S31_PMU_TIE_BB_I2C_READS_ZERO_20261212
-    /// (the word read zero after a write of bit 28 and after the vendor's
-    /// clearing write); the owner's word, 2026-12-13: oer-notes
-    /// `tasks/671`, "The four departures decided" (block 1); the
-    /// comparison: `cargo vendor-run registration`.
-    BbI2cTieReleasedBeforeOpen,
-    /// The read of the same word that the vendor's `phy_open_i2c_xpd_new`
-    /// makes before it writes the tie set; ours writes the trigger without
-    /// reading the word.
-    ///
-    /// SOURCE: as [`Self::BbI2cTieReleasedBeforeOpen`].
-    BbI2cTieReadBeforeSet,
 }
 
 /// The accesses a comparison admits at a [`Departure`]'s place.
@@ -213,13 +194,6 @@ impl Departure {
                 ("phy_pbus_rx_dco_cal_1step_new", Kinds::Reads, 1, 0, 0)
             }
             Self::RxDcoControlSavedByCrystalDuty => ("phy_xtal_duty_cal", Kinds::Reads, 1, 0, 0),
-            // A read of the word and its write.
-            Self::BbI2cTieReleasedBeforeOpen => {
-                ("phy_open_i2c_xpd_new", Kinds::ReadsAndWrites, 2, 0, 0)
-            }
-            // One read of the word, after the RF circuits' power word
-            // is read and written.
-            Self::BbI2cTieReadBeforeSet => ("phy_open_i2c_xpd_new", Kinds::Reads, 1, 0, 2),
         };
         Admits {
             vendor_function,

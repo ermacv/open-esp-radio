@@ -152,6 +152,7 @@ mod journal_runs;
 // PHY's state right (or the HAL's journal in a test) is lent.
 pub use analog::dcode::dcode;
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
+pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
 pub use executor::wait::PhyShortDelay;

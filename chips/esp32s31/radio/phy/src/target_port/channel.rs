@@ -180,7 +180,7 @@ pub fn channel<D, K, R, O>(
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyTargetObserver,
 {
     within(
@@ -234,7 +234,7 @@ fn tune<D, K, R, O>(
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyTargetObserver,
 {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency};

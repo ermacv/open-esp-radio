@@ -77,3 +77,35 @@ pub(crate) fn set_power<P: Placement>(
 pub(crate) fn read_code<P: Placement>(tsens: &LpTsens<P>) -> u8 {
     tsens.read_ctrl().out()
 }
+
+/// Hold the peripheral (SAR) analog I2C in reset.
+// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
+pub(crate) fn hold_sar_reset<P: Placement>(sar: &mut oer_chips_esp32s31_pac::pmu::PmuSarI2c<P>) {
+    sar.modify_ana_peri_pwr_ctrl(|w| {
+        w.clear_rstb_perif_i2c();
+    });
+}
+
+/// Release the peripheral (SAR) analog I2C's reset.
+// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
+pub(crate) fn release_sar_reset<P: Placement>(sar: &mut oer_chips_esp32s31_pac::pmu::PmuSarI2c<P>) {
+    sar.modify_ana_peri_pwr_ctrl(|w| {
+        w.set_rstb_perif_i2c();
+    });
+}
+
+/// Power the peripheral (SAR) analog I2C on.
+// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
+pub(crate) fn power_on_sar<P: Placement>(sar: &mut oer_chips_esp32s31_pac::pmu::PmuSarI2c<P>) {
+    sar.modify_ana_peri_pwr_ctrl(|w| {
+        w.set_xpd_perif_i2c();
+    });
+}
+
+/// Power the peripheral (SAR) analog I2C off.
+// SOURCE: BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW, S31_PMU_HEADERS.
+pub(crate) fn power_off_sar<P: Placement>(sar: &mut oer_chips_esp32s31_pac::pmu::PmuSarI2c<P>) {
+    sar.modify_ana_peri_pwr_ctrl(|w| {
+        w.clear_xpd_perif_i2c();
+    });
+}

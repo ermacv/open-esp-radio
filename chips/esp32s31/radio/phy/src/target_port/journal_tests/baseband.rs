@@ -1,17 +1,15 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{
-            Accumulators, Activity, Comparator, Conversion, Estimator, EstimatorScript,
-            FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript, PhyDevices,
-            Readiness, Samples, Sar, SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
-        },
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        Accumulators, Activity, Comparator, Conversion, Estimator, EstimatorScript,
+        FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript, PhyDevices, Readiness,
+        Samples, Sar, SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
     },
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
@@ -23,7 +21,7 @@ use crate::{
 use crate::target_port::baseband::{Stop, channel, receive, transmit};
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// The models of a whole baseband: every wait over at its first read, the
 /// SAR's sample moving, the TX DC's comparators cycling, the estimator
@@ -80,9 +78,7 @@ fn program_on<A: Answers>(
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = super::Stepping(log.time());
-    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(crate::target_port::baseband::baseband(
             &TargetCompleter::<RomShortDelay, _>::new(&timer),
             hardware,
@@ -140,9 +136,7 @@ fn over<A: Answers, T>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
-    with_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
         super::run(run(&timer, hardware, &mut state))
     })
     .expect("each memory holds its block's window")
@@ -177,7 +171,7 @@ fn places_of<A: Answers>(
 ) -> std::vec::Vec<Place> {
     let mut log = JournalLog::new(make());
     let memories = RadioMemories::new(&mut log, 0);
-    with_hardware(&log, memories, writes).expect("each memory holds its block's window");
+    with_sensed_hardware(&log, memories, writes).expect("each memory holds its block's window");
     log.accesses()
         .iter()
         .map(|access| (access.region, access.offset, access.direction))
@@ -331,9 +325,7 @@ fn the_core_s_take_down_follows_the_program_s() {
     let memories = RadioMemories::new(&mut log, 0);
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
-    let answer = with_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
+    let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let answer = super::run(crate::target_port::baseband::baseband(
             &TargetCompleter::<RomShortDelay, _>::new(&timer),
             hardware,
@@ -352,18 +344,12 @@ fn the_core_s_take_down_follows_the_program_s() {
         .map(|access| (access.region, access.offset, access.direction))
         .collect();
     let take_down = places_of(make, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
         crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(
             &super::Stepping(&oer_portable_time_virtual::VirtualCounter::new(0, 1)),
             hardware,
         );
     });
-    let acquire = places_of(make, |hardware| {
-        oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-            .expect("TSENS is idle");
-    });
-    let tail = [idle(), take_down[acquire.len()..].to_vec()].concat();
+    let tail = [idle(), take_down].concat();
     assert!(ends_with(&places, &tail));
 }
 
@@ -379,7 +365,7 @@ fn the_program_writes_its_results_into_the_state() {
     state.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
         saturated_samples: 1,
     });
-    state.apply_temperature_outcome(crate::analog::temperature::PhyTemperatureOutcome {
+    state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature: 33,
         sensor_index: 2,
         next_dac: 15,
@@ -425,7 +411,7 @@ fn atom_writes(
 ) -> std::vec::Vec<(oer_tools_test_journal::Region, usize, u32)> {
     let mut log = JournalLog::new(AsWritten);
     let memories = RadioMemories::new(&mut log, fill);
-    with_hardware(&log, memories, atom).expect("each memory holds its block's window");
+    with_sensed_hardware(&log, memories, atom).expect("each memory holds its block's window");
     log.accesses()
         .iter()
         .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)

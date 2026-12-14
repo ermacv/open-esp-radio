@@ -22,7 +22,7 @@ pub async fn register_state<R, D, O>(
     mut observer: O,
 ) -> Result<crate::channel::ChannelRequest, PhyRegisterFailed>
 where
-    R: PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     D: PhyShortDelay,
     O: PhyTargetObserver,
 {

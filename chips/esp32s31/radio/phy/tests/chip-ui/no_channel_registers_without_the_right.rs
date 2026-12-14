@@ -1,4 +1,5 @@
 #![no_std]
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
@@ -12,6 +13,7 @@ pub async fn beside<'a, T>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
     clocked: &mut WifiClocked,
 ) where
@@ -25,6 +27,7 @@ pub async fn beside<'a, T>(
         radio,
         right,
         bus,
+        sensor,
         memory,
         NoopPhyTargetObserver,
     )

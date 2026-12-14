@@ -13,7 +13,9 @@ use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
+use crate::peripherals::temperature_sensor::TemperatureDevice;
 use crate::radio::{domain::PhyHardware, phy::restore::PhyRouteState};
+use crate::system::owner::SensedHardware;
 
 /// A register block's placement over one memory of a journal whose test
 /// marks it with `M`.
@@ -96,6 +98,75 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(&mut PhyHardware<'_, JournalPlacement<'_, A, M>>) -> R,
 ) -> Result<R, HostTooSmall> {
+    with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
+}
+
+/// How the sensor's owner powers it before a journal's run: as before a
+/// registration, or as before a wake.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SensorPower {
+    /// `power_on_for_registration`: the readout path, then the power-on.
+    ForRegistration,
+    /// `power_on`.
+    Plain,
+}
+
+/// [`with_hardware`], with the temperature sensor powered on the same
+/// journal first, as the sensor's owner powers it before the PHY's
+/// operation, its reader beside the registers, and switched off after
+/// `run`. The caller marks the part of the journal it compares inside
+/// `run`: the power-on lies before it, the switch-off after.
+pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    power: SensorPower,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |hardware, sensor| {
+        let powered = match power {
+            SensorPower::ForRegistration => sensor.power_on_for_registration(|| {}),
+            SensorPower::Plain => sensor.power_on(|| {}),
+        };
+        run(&mut SensedHardware::new(hardware, powered.reader()))
+    })
+}
+
+/// [`with_hardware`], with the temperature sensor's reader beside the
+/// registers, over the same memories, the sensor taken as powered: its
+/// power is its owner's, not the procedure's under test.
+pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |hardware, sensor| {
+        run(&mut SensedHardware::new(
+            hardware,
+            sensor.reader_taken_as_powered(),
+        ))
+    })
+}
+
+/// The temperature sensor's device over `memories` of `log`, lent to
+/// `run`: a comparison of its own procedures.
+pub fn with_temperature_device<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut TemperatureDevice<JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    lend(log, memories, |_hardware, sensor| run(sensor))
+}
+
+/// The PHY's registers and the temperature sensor's device over
+/// `memories` of `log`, lent to `run`.
+fn lend<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl for<'h> FnOnce(
+        PhyHardware<'h, JournalPlacement<'l, A, M>>,
+        &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
+    ) -> R,
+) -> Result<R, HostTooSmall> {
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
             $(
@@ -139,13 +210,14 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
         modem_lpcon_phy_tick: modem_lpcon::ModemLpconPhyTick @ modem_lpcon,
         lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock @ lp_aon_clkrst,
         lp_aon_clkrst: lp_aonclkrst::LpAonClkrst @ lp_aon_clkrst,
-        lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
-        lp_tsens: tsens::LpTsens @ lp_tsens,
         i2c_ana_mst: i2c_ana_mst::I2cAnaMst @ i2c_ana_mst,
         phy_memory: fe::PhyMemory @ fe,
         phy_nrx_recovered_gaps: wifi_bb::PhyNrxRecoveredGaps @ wifi_bb,
         phy_pbus: fe::PhyPbus @ fe,
         phy_rx_dco_oracle: fe::PhyRxDcoOracle @ fe,
+        lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
+        lp_tsens: tsens::LpTsens @ lp_tsens,
+        pmu_sar_i2c: pmu::PmuSarI2c @ pmu,
     }
     let mac_local_time =
         crate::radio::ieee80211::registers::MacLocalTime::hooked(log, memories.modem_pwr)?;
@@ -193,8 +265,6 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
             modem_lpcon_phy_tick,
             lp_aon_radio_clock,
             lp_aon_clkrst,
-            lp_periclkrst,
-            lp_tsens,
             phy_memory,
             phy_nrx_recovered_gaps,
             phy_pbus,
@@ -207,11 +277,15 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
         master: i2c_ana_mst,
         command_memory: phy_i2c_command_ram,
     };
-    Ok(run(&mut PhyHardware {
-        registers: &mut registers,
-        restore: &mut restore,
-        bus: &mut bus,
-    }))
+    let mut sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
+    Ok(run(
+        PhyHardware {
+            registers: &mut registers,
+            restore: &mut restore,
+            bus: &mut bus,
+        },
+        &mut sensor,
+    ))
 }
 
 /// When a device's status reads idle, by the run's time (made up for a
@@ -266,4 +340,55 @@ impl HostIdle {
             Self::Never => false,
         }
     }
+}
+
+/// The words a comparison with the vendor's steps names, each by its
+/// journal place (its block's region and its offset) and the bits it
+/// tests: what a tool outside the HAL writes an expectation with.
+pub mod words {
+    use super::{pac, regions};
+    use oer_tools_test_journal::Region;
+
+    /// A word of a block on the journal.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Word {
+        /// Its block's region.
+        pub region: Region,
+        /// Its byte offset in the block.
+        pub offset: usize,
+    }
+
+    /// `PMU.IMM_HP_CK_POWER_0`: the baseband I2C tie's trigger word.
+    pub const BB_I2C_TIE: Word = Word {
+        region: regions::pmu::REGION,
+        offset: pac::pmu::imm_hp_ck_power_0::OFFSET,
+    };
+
+    /// `PMU.ANA_PERI_PWR_CTRL`: the SAR's analog I2C power and reset.
+    pub const SAR_POWER_WORD: Word = Word {
+        region: regions::pmu::REGION,
+        offset: pac::pmu::ana_peri_pwr_ctrl::OFFSET,
+    };
+    /// The SAR's analog I2C powered (`XPD_PERIF_I2C`).
+    pub const SAR_POWERED: u32 = pac::pmu::ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK;
+    /// The SAR's analog I2C out of reset (`RSTB_PERIF_I2C`).
+    pub const SAR_RESET_RELEASED: u32 = pac::pmu::ana_peri_pwr_ctrl::RSTB_PERIF_I2C_MASK;
+
+    /// `LP_PERI_CLKRST.TSENS_CTRL`: the sensor's clock and reset.
+    pub const SENSOR_CLOCK_RESET: Word = Word {
+        region: regions::lp_periclkrst::REGION,
+        offset: pac::lp_peri_clkrst::tsens_ctrl::OFFSET,
+    };
+    /// The sensor's clock enabled (`LP_TSENS_CLK_EN`).
+    pub const SENSOR_CLOCK: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_CLK_EN_MASK;
+    /// The sensor's reset asserted (`LP_TSENS_RST_EN`).
+    pub const SENSOR_RESET: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_RST_EN_MASK;
+
+    /// `LP_TSENS.CTRL`: the sensor's control word.
+    pub const SENSOR_CONTROL: Word = Word {
+        region: regions::lp_tsens::REGION,
+        offset: pac::tsens::ctrl::OFFSET,
+    };
+    /// The sensor powered (`POWER_UP`).
+    pub const SENSOR_POWER: u32 = pac::tsens::ctrl::POWER_UP_MASK;
 }

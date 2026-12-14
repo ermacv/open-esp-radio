@@ -12,7 +12,8 @@ use oer_chips_esp32s31_hal::radio::phy::{
     registers::journal::{HostIdle, RadioMemories},
 };
 use oer_chips_esp32s31_hal::{
-    radio::phy::registers::journal::with_hardware, system::owner::PhyInitializationAccess,
+    radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
+    system::owner::PhyInitializationAccess,
 };
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
@@ -351,7 +352,10 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`: the channel it tuned.
-pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers + Models>(
+pub async fn ours<
+    R: PhyInitializationAccess + oer_chips_esp32s31_hal::system::owner::SensorAccess,
+    A: oer_tools_test_journal::Answers + Models,
+>(
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
@@ -369,7 +373,7 @@ pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
     // (oer-notes `research/671-eight-write-blocks-2026-12-13.md`, block 2).
     replaced_by: "ESP-IDF's override (components/esp_phy/src/phy_override.c:78)",
     // Its first acquisition, as ours runs it (the HAL's
-    // `radio::phy::temperature`): three read-modify-writes of the SAR I2C's
+    // `peripherals::temperature_sensor`): three read-modify-writes of the SAR I2C's
     // power and reset word and three of the sensor's clock and reset word.
     ours_at_most: 12,
 }];
@@ -446,17 +450,32 @@ pub fn compare(
 ) -> Compared {
     let Setup { span, detector } = setup;
     let (ours_log, memories) = journal(detector);
-    let ours_start = state(&ours_log);
+    // The sensor's owner powers it before the registration, as the image's
+    // composition does before `register`: its power-on lies before the
+    // compared part of our record, its switch-off after it.
+    let mut part = 0..0;
+    let mut ours_start = State::default();
+    let mut ours_end = State::default();
     let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
-        let mut state = PhyState::new(PhyConfig::production());
-        let ended = with_hardware(&ours_log, memories, |hardware| {
-            to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
+        let mut phy = PhyState::new(PhyConfig::production());
+        let ended = with_powered_sensed_hardware(
+            &ours_log,
+            memories,
+            SensorPower::ForRegistration,
+            |hardware| {
+                part.start = ours_log.entries().len();
+                ours_start = state(&ours_log);
+                let ended = to_end(ours(&counter, hardware, &mut phy), POLLS).map(|ended| {
+                    ended
+                        .map(|_tuned| "registered".to_owned())
+                        .map_err(|failed| format!("{failed:?}"))
+                });
+                part.end = ours_log.entries().len();
+                ours_end = state(&ours_log);
                 ended
-                    .map(|_tuned| "registered".to_owned())
-                    .map_err(|failed| format!("{failed:?}"))
-            })
-        });
+            },
+        );
         (ended, counter.edges())
     };
     let (vendor_log, _memories) = journal(detector);
@@ -476,11 +495,13 @@ pub fn compare(
         &vendor_log,
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
-    let (ours_entries, vendor_entries) = (ours_log.entries(), vendor_log.entries());
+    let ours_all = ours_log.entries();
+    let ours_entries = ours_all.get(part).unwrap_or_default().to_vec();
+    let vendor_entries = vendor_log.entries();
     let (ours_view, vendor_view) = (planes::view(&ours_entries), planes::view(&vendor_entries));
     Compared {
         ours,
-        ours_state: (ours_start, state(&ours_log)),
+        ours_state: (ours_start, ours_end),
         vendor,
         vendor_state: (vendor_start, state(&vendor_log)),
         procedures: None,

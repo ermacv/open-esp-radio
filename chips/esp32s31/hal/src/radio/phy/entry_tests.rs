@@ -121,8 +121,6 @@ fn the_take_down_entry_switches_the_parts_off() {
     same(
         |hardware| super::own_fields::switch_off(hardware),
         |hardware| {
-            hardware.assert_analog_i2c_reset();
-            hardware.power_off_analog_i2c();
             let blocks = phy_blocks_mut(hardware);
             blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
                 w.set_wifi_enable(WifiEnable::Disabled);

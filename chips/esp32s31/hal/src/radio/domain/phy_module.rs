@@ -144,6 +144,16 @@ impl<'a> PhyModule<'a> {
         self.radio.phy_hardware(self.bus)
     }
 
+    /// Lend the PHY's registers with the powered temperature sensor beside
+    /// them, against the clock's proof.
+    pub fn sensed<'h>(
+        &'h mut self,
+        on: &PhyClockOn,
+        sensor: &'h crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
+    ) -> crate::system::owner::SensedHardware<'h> {
+        crate::system::owner::SensedHardware::new(self.hardware(on), sensor.reader())
+    }
+
     /// Lend the PHY's registers with the grant-protect request, against the
     /// clock's proof.
     pub fn loan(&mut self, _on: &PhyClockOn) -> PhyLoan<'_> {

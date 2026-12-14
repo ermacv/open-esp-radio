@@ -1,4 +1,5 @@
 #![no_std]
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
@@ -11,6 +12,7 @@ pub async fn again<'a, T>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
     other: (
         &'a mut PhyStateRight<ChipPhy>,
@@ -28,6 +30,7 @@ pub async fn again<'a, T>(
         radio,
         right,
         bus,
+        sensor,
         memory,
         NoopPhyTargetObserver,
     )
@@ -43,6 +46,7 @@ pub async fn again<'a, T>(
         radio, // ui-error: E0499
         other.0,
         other.1,
+        sensor,
         other.2,
         NoopPhyTargetObserver,
     );

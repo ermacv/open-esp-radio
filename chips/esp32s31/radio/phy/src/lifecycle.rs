@@ -24,7 +24,6 @@ pub enum PhyRfWakeOperation {
     OpenFrontendBasebandClocks,
     SetBbpllCalibration { calibration: PhyBbpllCalibration },
     ConfigureBiasRegisters,
-    PowerTemperatureSensor,
     ReadXtalFrequency,
     OpenI2cPower,
     ClearPbusRegisters,
@@ -58,7 +57,7 @@ pub enum PhyRfWakeOperation {
 /// `phy_wifi_enable_set(0)` tail is unreachable for this transition because
 /// [`crate::RegisteredPhyRfClosed`] proves that the protocol-client set is
 /// empty.
-pub const PHY_RF_WAKE_OPERATIONS: [PhyRfWakeOperation; 36] = [
+pub const PHY_RF_WAKE_OPERATIONS: [PhyRfWakeOperation; 35] = [
     PhyRfWakeOperation::SetBasebandMode {
         mode: BasebandMode::Calibration,
     },
@@ -72,7 +71,6 @@ pub const PHY_RF_WAKE_OPERATIONS: [PhyRfWakeOperation; 36] = [
         calibration: PhyBbpllCalibration::Enabled,
     },
     PhyRfWakeOperation::ConfigureBiasRegisters,
-    PhyRfWakeOperation::PowerTemperatureSensor,
     PhyRfWakeOperation::ReadXtalFrequency,
     PhyRfWakeOperation::OpenI2cPower,
     PhyRfWakeOperation::ClearPbusRegisters,
@@ -294,7 +292,7 @@ mod tests {
                 .advance(PhyRfWakeCompletion::executed(operation))
                 .unwrap();
         }
-        assert_eq!(trace.len(), 36);
+        assert_eq!(trace.len(), 35);
         assert_eq!(
             &trace[..3],
             &[
@@ -308,7 +306,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            &trace[32..],
+            &trace[31..],
             &[
                 PhyRfWakeOperation::SetHardwareFrequencyControl {
                     control: PhyFrequencyControl::Hardware

@@ -7,17 +7,14 @@
 //! procedure's writes, its tables and thresholds and its faults
 //! ([`order`]).
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{
-            Comparator, Conversion, FrequencyReadiness, FrequencySynthesizer, Measurement,
-            PbusScript, PhyDevices, Samples, Sar, SarScript, TxDcMeasurement, TxDcScript,
-            WifiBaseband,
-        },
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::{
+    devices::{
+        Comparator, Conversion, FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript,
+        PhyDevices, Samples, Sar, SarScript, TxDcMeasurement, TxDcScript, WifiBaseband,
     },
+    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
@@ -30,7 +27,7 @@ use crate::{
 };
 
 type Hardware<'a, 'b, A> =
-    PhyHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
+    SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
 
 /// The models of the transmit path's runs.
 type Devices = PhyDevices<AsWritten>;
@@ -427,9 +424,7 @@ pub(super) mod bounds {
             settles: Cell::new(0),
         };
         let mut record = PhyRecord::CLEAN;
-        let result = with_hardware(&log, memories, |hardware| {
-            oer_chips_esp32s31_hal::radio::phy::temperature::acquire(hardware, || {})
-                .expect("TSENS is idle");
+        let result = with_sensed_hardware(&log, memories, |hardware| {
             run(&counter, hardware, &mut record)
         })
         .expect("each memory holds its block's window");

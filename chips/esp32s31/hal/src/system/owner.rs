@@ -243,30 +243,6 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
         phy_pac_mut(self).tie_baseband_i2c_power();
     }
 
-    fn analog_i2c_is_powered(&self) -> bool {
-        sealed::SharedPhyAccess::pac(self).analog_i2c_is_powered()
-    }
-
-    fn power_on_analog_i2c(&mut self) {
-        phy_pac_mut(self).power_on_analog_i2c();
-    }
-
-    fn power_off_analog_i2c(&mut self) {
-        phy_pac_mut(self).power_off_analog_i2c();
-    }
-
-    fn analog_i2c_reset_is_released(&self) -> bool {
-        sealed::SharedPhyAccess::pac(self).analog_i2c_reset_is_released()
-    }
-
-    fn release_analog_i2c_reset(&mut self) {
-        phy_pac_mut(self).release_analog_i2c_reset();
-    }
-
-    fn assert_analog_i2c_reset(&mut self) {
-        phy_pac_mut(self).assert_analog_i2c_reset();
-    }
-
     fn enable_frontend_baseband_power(&mut self) {
         phy_pac_mut(self).enable_frontend_baseband_power();
     }
@@ -339,6 +315,124 @@ impl<P: RadioPlacement> SharedPhyContext for PhyHardware<'_, P> {}
 impl<P: RadioPlacement> sealed::PhyInitializationAccess for PhyHardware<'_, P> {}
 
 impl<P: RadioPlacement> PhyInitializationAccess for PhyHardware<'_, P> {}
+
+/// The PHY's registers lent with the powered temperature sensor beside
+/// them: what an operation that reads the sensor is lent.
+pub struct SensedHardware<'a, P: RadioPlacement = crate::radio::phy::registers::ChipPlacement> {
+    pub(crate) hardware: PhyHardware<'a, P>,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
+}
+
+impl<'a, P: RadioPlacement> SensedHardware<'a, P> {
+    /// The registers alone.
+    pub fn hardware_mut(&mut self) -> &mut PhyHardware<'a, P> {
+        &mut self.hardware
+    }
+
+    /// `hardware` with the powered sensor's reader beside it.
+    pub fn new(
+        hardware: PhyHardware<'a, P>,
+        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
+    ) -> Self {
+        Self { hardware, sensor }
+    }
+}
+
+impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
+    type Placement = P;
+
+    fn pac(&self) -> &RadioPhyRegisters<P> {
+        sealed::SharedPhyAccess::pac(&self.hardware)
+    }
+
+    fn route_state(&self) -> &PhyRouteState {
+        sealed::SharedPhyAccess::route_state(&self.hardware)
+    }
+
+    fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
+        sealed::SharedPhyAccess::parts_mut(&mut self.hardware)
+    }
+
+    fn restore_and_bus_mut(
+        &mut self,
+    ) -> (
+        &mut PhyRouteState,
+        &mut crate::radio::phy::registers::AnalogBus<P>,
+    ) {
+        sealed::SharedPhyAccess::restore_and_bus_mut(&mut self.hardware)
+    }
+
+    fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<P> {
+        sealed::SharedPhyAccess::bus(&self.hardware)
+    }
+
+    fn bus_mut(&mut self) -> &mut crate::radio::phy::registers::AnalogBus<P> {
+        sealed::SharedPhyAccess::bus_mut(&mut self.hardware)
+    }
+}
+
+impl<P: RadioPlacement> sealed::SharedPhyContext for SensedHardware<'_, P> {}
+impl<P: RadioPlacement> SharedPhyAccess for SensedHardware<'_, P> {}
+impl<P: RadioPlacement> SharedPhyContext for SensedHardware<'_, P> {}
+impl<P: RadioPlacement> sealed::PhyInitializationAccess for SensedHardware<'_, P> {}
+impl<P: RadioPlacement> PhyInitializationAccess for SensedHardware<'_, P> {}
+
+/// An access that is lent the powered temperature sensor: the sensor's
+/// atoms over the access's analog bus.
+pub trait SensorAccess: SharedPhyAccess {
+    /// The sensor's code: one read of its control word.
+    fn temperature_code(&self) -> u8;
+
+    /// The sensor's DAC field read over the access's bus, its wait `wait`.
+    ///
+    /// # Errors
+    ///
+    /// The transaction's fault: its wait ran out.
+    fn read_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        wait: W,
+    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>>;
+
+    /// `dac` written into the sensor's DAC field over the access's bus,
+    /// its wait `wait`.
+    ///
+    /// # Errors
+    ///
+    /// The transaction's fault: its wait ran out.
+    fn write_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        dac: crate::peripherals::temperature_sensor::SensorDac,
+        wait: W,
+    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>>;
+}
+
+impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
+    fn temperature_code(&self) -> u8 {
+        self.sensor.code()
+    }
+
+    fn read_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        wait: W,
+    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.sensor.read_dac(
+            crate::peripherals::analog_bus::Master::new(&mut self.hardware.bus.master),
+            wait,
+        )
+    }
+
+    fn write_temperature_dac<W: crate::wait::Wait>(
+        &mut self,
+        dac: crate::peripherals::temperature_sensor::SensorDac,
+        wait: W,
+    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>> {
+        self.sensor.write_dac(
+            crate::peripherals::analog_bus::Master::new(&mut self.hardware.bus.master),
+            dac,
+            wait,
+        )
+    }
+}
 
 /// The placement of the registers an access holds.
 type PlacementOf<A> = <A as sealed::SharedPhyAccess>::Placement;
@@ -478,10 +572,18 @@ impl RadioAccess {
         platform: &'hal mut P,
         radio: &'hal mut RadioDomain,
         bus: &'hal mut crate::radio::phy::registers::AnalogBus,
+        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'hal>,
         _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
-        channel::RadioChannelHal::from_leased(platform, &mut self.registers, phy, restore, bus)
+        channel::RadioChannelHal::from_leased(
+            platform,
+            &mut self.registers,
+            phy,
+            restore,
+            bus,
+            sensor,
+        )
     }
 
     /// Read the calibrated baseband observation without exposing the PAC

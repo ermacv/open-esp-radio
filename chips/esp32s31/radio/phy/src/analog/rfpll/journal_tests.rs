@@ -12,7 +12,7 @@ use oer_chips_esp32s31_hal::radio::phy::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
         HostScript, PbusScript, PhyDevices, WifiBaseband,
     },
-    registers::journal::{HostIdle, RadioMemories, with_hardware},
+    registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
 };
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
@@ -323,7 +323,7 @@ fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     let mut record = PhyRecord::CLEAN;
     let result = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             set_frequency::<RomShortDelay, _>(log.time(), hardware, REQUEST, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
@@ -625,7 +625,7 @@ fn table(
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(&log, memories, |hardware| {
+    let result = with_sensed_hardware(&log, memories, |hardware| {
         set_table_frequency::<RomShortDelay, _>(
             counter,
             hardware,
@@ -685,7 +685,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     let memories = RadioMemories::new(&mut log, 0);
     let counter = log.time();
     let mut record = PhyRecord::CLEAN;
-    let result = with_hardware(&log, memories, |hardware| {
+    let result = with_sensed_hardware(&log, memories, |hardware| {
         initialize_nrx_baseband(hardware);
         match mhz {
             None => set_table_frequency::<RomShortDelay, _>(
@@ -753,7 +753,7 @@ macro_rules! done_with {
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
         let mut record = PhyRecord::CLEAN;
-        let done = with_hardware(&log, memories, |hardware| {
+        let done = with_sensed_hardware(&log, memories, |hardware| {
             done_with!(@run $delay, counter, hardware, &mut record, $($run)*)
         })
         .expect("each memory holds its block's window");
@@ -817,7 +817,7 @@ fn a_table_frequency_is_one_of_the_table_s_eighty_five() {
     assert_eq!(TableFrequency::new(5_180), None);
 }
 
-type MarkedHardware<'h, 'a, S> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+type MarkedHardware<'h, 'a, S> = oer_chips_esp32s31_hal::system::owner::SensedHardware<
     'h,
     oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
         'a,
@@ -857,7 +857,7 @@ fn vendor_direct<S: AnalogSpace>(
 }
 
 /// The answers' blocks over a marked journal.
-pub(crate) type MarkedOver<'h, 'a, A> = oer_chips_esp32s31_hal::radio::domain::PhyHardware<
+pub(crate) type MarkedOver<'h, 'a, A> = oer_chips_esp32s31_hal::system::owner::SensedHardware<
     'h,
     oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement<
         'a,
@@ -979,7 +979,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
         let memories = RadioMemories::new(log, 0);
         let log = &*log;
         let counter = Marking::new(log);
-        with_hardware(log, memories, |hardware| body(&counter, hardware))
+        with_sensed_hardware(log, memories, |hardware| body(&counter, hardware))
             .expect("each memory holds its block's window");
     }
     let difference = compare_runs_by(
@@ -1101,7 +1101,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
             let log = &*log;
             let counter = Marking::new(log);
             let mut record = PhyRecord::CLEAN;
-            let search = with_hardware(log, memories, |hardware| {
+            let search = with_sensed_hardware(log, memories, |hardware| {
                 track_cap::<RomShortDelay, _>(&counter, hardware, &mut record, SITE)
             })
             .expect("each memory holds its block's window");
@@ -1111,7 +1111,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
             let memories = RadioMemories::new(log, 0);
             let log = &*log;
             let counter = Marking::new(log);
-            with_hardware(log, memories, |hardware| vendor_track(&counter, hardware))
+            with_sensed_hardware(log, memories, |hardware| vendor_track(&counter, hardware))
                 .expect("each memory holds its block's window");
         },
     );
@@ -1145,7 +1145,7 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
     let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             track_cap::<RomShortDelay, _>(log.time(), hardware, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
@@ -1172,7 +1172,7 @@ fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
     let mut record = PhyRecord::CLEAN;
     let search = {
         let log = &log;
-        with_hardware(log, memories, |hardware| {
+        with_sensed_hardware(log, memories, |hardware| {
             track_cap::<RomShortDelay, _>(
                 log.time(),
                 hardware,

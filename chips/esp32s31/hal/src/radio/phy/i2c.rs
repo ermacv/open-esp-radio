@@ -47,8 +47,6 @@ pub enum BluetoothTxPowerControlCompletion {
 /// A Bluetooth TX-power control operation that did not complete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BluetoothTxPowerControlFailure<E> {
-    /// The restore slot refused the capture: no temperature yet.
-    TemperatureUnavailable,
     /// The restore slot holds an earlier capture.
     RestorePending,
     /// A configuration or restore found no capture.
@@ -142,9 +140,6 @@ pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
             restore
                 .prepare_bluetooth_tx_power_control()
                 .map_err(|error| match error {
-                    BluetoothTxPowerControlPrepareError::TemperatureUnavailable => {
-                        BluetoothTxPowerControlFailure::TemperatureUnavailable
-                    }
                     BluetoothTxPowerControlPrepareError::RestorePending => {
                         BluetoothTxPowerControlFailure::RestorePending
                     }

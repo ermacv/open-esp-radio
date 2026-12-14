@@ -1,4 +1,5 @@
 use super::*;
+use crate::PhyTemperatureOutcome;
 
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
@@ -208,7 +209,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     state.wifi.tx.iq = crate::tx::iq::PhyTxIqInitOutcome {
         coefficient: [0x0123, 0x0a35],
         external_dcode: [0, 0],
-        temperature: crate::analog::temperature::PhyTemperatureOutcome {
+        temperature: crate::PhyTemperatureOutcome {
             temperature: 25,
             sensor_index: 2,
             next_dac: 15,

@@ -7,7 +7,7 @@ use oer_chips_esp32s31_hal::{
     radio::phy::{
         analog_i2c, i2c as hal_i2c,
         i2c::{PhyAdcRate, PhyI2cConfigurationOperation as Configuration},
-        power_detector, temperature,
+        power_detector,
     },
     system::owner::SharedPhyContext,
     types::PhyBbpllCalibration,
@@ -93,10 +93,9 @@ where
     power_detector::initialize_registers(registers)
         .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
     crate::hardware::configure_phy_front_end_registers(registers);
-    temperature::initialize(registers, || {
-        D::settle(timer, temperature::SAR_I2C_RESET_SETTLE);
-    })
-    .map_err(|_| PhyTargetPortError::HardwareInvariant)?;
+    // The vendor's `phy_tsens_read_init` and its override's power-on of
+    // the temperature sensor stand here; the sensor's owner powered it
+    // before the registration (the owner's word, 2026-12-14, tasks/681).
     power_detector::configure_background(registers);
     if let Err(fault) = i2c_configuration(
         timer,

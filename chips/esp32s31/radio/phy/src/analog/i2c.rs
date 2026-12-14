@@ -23,15 +23,14 @@ mod journal_tests;
 mod procedure;
 mod profile;
 
-pub use procedure::RcCalibration;
 #[cfg(test)]
 pub(crate) use procedure::{
-    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, SdmStability,
-    configuration_bound,
+    CHARGE_PUMP_BOUND, OPEN_I2C_POWER_BOUND, RC_CALIBRATION_BOUND, configuration_bound,
 };
+pub use procedure::{RcCalibration, SdmStability, open_i2c_power, open_i2c_xpd};
 pub(crate) use procedure::{
-    adc_rate, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd,
-    rc_calibration, read_parameter_18e, read_sar2_initial_code, rfpll_charge_pump,
+    adc_rate, filter_dcap, i2c_configuration, i2c_init1, rc_calibration, read_parameter_18e,
+    read_sar2_initial_code, rfpll_charge_pump,
 };
 
 /// The SDM sample's value once the analog supply has settled.
@@ -96,11 +95,14 @@ pub fn configure_open_i2c_pre_delay(registers: &mut impl SharedPhyAccess) {
 
 /// Execute the finite common register suffix of `phy_open_i2c_xpd_new`.
 ///
-/// The family driver preserves the conditional PMU reset edge. Basis:
-/// complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`; PMU field
-/// identities remain private to the custom PAC.
-pub fn configure_open_i2c_power_and_pulse(registers: &mut impl SharedPhyAccess) {
-    oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power_and_reset(
+/// Basis: complete pinned `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`,
+/// whose reads and writes of the peripheral (SAR) analog I2C's power and
+/// reset this does not make: that word is the temperature sensor's
+/// device's, powered by its owner before a registration (the owner's word,
+/// 2026-12-14, tasks/681; its pair is `cargo vendor-run pair
+/// open-i2c-xpd`).
+pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
+    oer_chips_family_radio_phy::analog_i2c::complete_open_i2c_power(
         &mut oer_chips_esp32s31_hal::radio::phy::analog_i2c::power_port(registers),
     );
 }
@@ -153,7 +155,7 @@ pub(crate) type Byte = oer_chips_esp32s31_hal::peripherals::analog_bus::Request;
 pub(crate) type RoutedField = oer_chips_family_registers_analog_i2c::AnalogField<Byte>;
 
 /// The bus's fault at `site`, written to `record`.
-fn bus_fault(
+pub(crate) fn bus_fault(
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
     address: Address,

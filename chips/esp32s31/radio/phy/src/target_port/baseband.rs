@@ -132,7 +132,7 @@ pub(super) async fn baseband<D, T, R, O>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyTargetObserver,
 {
     registers.enable_phy_calibration_clock();
@@ -189,7 +189,7 @@ pub(super) async fn transmit<D, T, R>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let (results, record) = state.tx_results_and_record();
     let done =
@@ -257,7 +257,7 @@ pub(super) fn receive<D, T, R>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
         completer.timer,
@@ -334,7 +334,7 @@ pub(super) fn channel<D, T, R, O>(
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-    R: PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyTargetObserver,
 {
     super::channel::channel::<D, _, _, _>(

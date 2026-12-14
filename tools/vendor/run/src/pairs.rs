@@ -13,30 +13,26 @@
 //! vendor's procedure of a pair as held by that pair ([`held`]).
 
 use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{Command, OnTheBus, bus_view};
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_hardware};
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware, phy::registers::journal::JournalPlacement,
-};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark, Planed, Time},
     run,
 };
 use oer_tools_analysis_riscv_decode::{Address, Image as Space};
-use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
+use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 
 use oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices;
 
 use crate::ours::Counting;
 
+pub mod open_i2c;
 pub mod tsens;
+pub mod tsens_init;
 
 /// The models a pair's sides run over.
 pub type Devices = PhyDevices<AsWritten>;
-
-/// Our side's hardware over a pair's journal.
-pub type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Mark>>;
 
 /// One step of a side: a command of the analog bus, another access, or
 /// what the code asks of time there.
@@ -135,6 +131,8 @@ pub enum Start {
     /// ([`STATE_POINTER`]) on a zeroed block of the pair's
     /// ([`with_state_block`]).
     RomInLibrary,
+    /// A function of the library, in the same image, started the same way.
+    InLibrary,
 }
 
 /// The library's installer of its leaves into the ROM's function table
@@ -199,6 +197,16 @@ pub fn with_state_block(mut image: Image) -> Result<Image, String> {
     Ok(image)
 }
 
+/// Our side of a pair: our procedure for a case over the journal's
+/// memories, and the count of the journal's entries when it returned (or
+/// its failure, in words).
+pub type RunOurs<C> = for<'c> fn(
+    C,
+    &Counting<'c, Devices>,
+    &'c JournalLog<Devices, Mark>,
+    RadioMemories,
+) -> Result<usize, String>;
+
 /// A pair: the vendor's symbol, our procedure, the start, the cases, the
 /// models of a case, our side's run, the stated differences and the
 /// expectation computed from the vendor's steps.
@@ -210,13 +218,17 @@ pub struct Pair<C: Copy + 'static> {
     /// Ours, by its path.
     pub ours: &'static str,
     pub start: Start,
+    /// The vendor's function's arguments for a case, in its registers.
+    pub arguments: fn(C) -> Vec<(Reg, u32)>,
     pub cases: &'static [C],
     /// The models a case runs over, made fresh for each side.
     pub models: fn(C) -> Devices,
-    /// Our side: our procedure called over the hardware on the journal,
-    /// and how it ended (its failure, in words).
-    pub run_ours:
-        for<'h, 'p, 'c> fn(&Counting<'c, Devices>, &mut Hardware<'h, 'p>) -> Result<(), String>,
+    /// Our side: our procedure for a case called over the blocks of the
+    /// journal's memories (lent as the procedure needs them), and how it
+    /// ended: the count of the journal's entries when the procedure
+    /// returned (what follows, such as a guard's take-down at the end of
+    /// its scope, is not compared), or its failure, in words.
+    pub run_ours: RunOurs<C>,
     /// Each stated difference's name; its reason and `SOURCE:` are the
     /// expectation's, in the pair's module.
     pub differences: &'static [&'static str],
@@ -254,22 +266,24 @@ impl<C: Copy> Pair<C> {
     ) -> Ran {
         let mut ours_log = JournalLog::marked((self.models)(case));
         let memories = RadioMemories::new(&mut ours_log, 0);
-        let ours_end = {
+        let ended = {
             let log = &ours_log;
             let counter = Counting::new(log);
-            with_hardware(log, memories, |hardware| {
-                (self.run_ours)(&counter, hardware)
-            })
-            .map_err(|error| format!("{error:?}"))
-            .and_then(|ended| ended)
+            (self.run_ours)(case, &counter, log, memories)
         };
+        let entries = ours_log.entries();
+        let ours = steps(match &ended {
+            Ok(made) => entries.get(..*made).unwrap_or(&entries),
+            Err(_) => &entries,
+        });
+        let ours_end = ended.map(|_| ());
         let mut vendor_log = JournalLog::marked((self.models)(case));
         let _placed: RadioMemories = RadioMemories::new(&mut vendor_log, 0);
         let (installed, read) = run::run_after(
             image,
             (installer, &[]),
             &[],
-            (entry, |_: &Memory| Vec::new()),
+            (entry, |_: &Memory| (self.arguments)(case)),
             run::Calls {
                 hold,
                 answered: &[],
@@ -289,7 +303,7 @@ impl<C: Copy> Pair<C> {
         let expected = (self.expected)(case, &vendor);
         Ran {
             ours_end,
-            ours: steps(&ours_log.entries()),
+            ours,
             vendor,
             expected,
             vendor_end,
@@ -303,16 +317,23 @@ impl<C: Copy> Pair<C> {
 pub enum Paired {
     /// `phy_tsens_temp_read` against our temperature read.
     TsensTempRead,
+    /// `phy_open_i2c_xpd_new` against our opening of the bus's power.
+    OpenI2cXpd,
+    /// `phy_tsens_read_init` against the sensor's power-on for a
+    /// registration.
+    TsensReadInit,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 1] = [Self::TsensTempRead];
+    pub const ALL: [Self; 3] = [Self::TsensTempRead, Self::OpenI2cXpd, Self::TsensReadInit];
 
     /// The pair's name.
     pub const fn name(self) -> &'static str {
         match self {
             Self::TsensTempRead => tsens::PAIR.name,
+            Self::OpenI2cXpd => open_i2c::PAIR.name,
+            Self::TsensReadInit => tsens_init::PAIR.name,
         }
     }
 
@@ -320,6 +341,8 @@ impl Paired {
     pub const fn vendor(self) -> &'static str {
         match self {
             Self::TsensTempRead => tsens::PAIR.vendor,
+            Self::OpenI2cXpd => open_i2c::PAIR.vendor,
+            Self::TsensReadInit => tsens_init::PAIR.vendor,
         }
     }
 
@@ -327,6 +350,8 @@ impl Paired {
     pub const fn differences(self) -> usize {
         match self {
             Self::TsensTempRead => tsens::PAIR.differences.len(),
+            Self::OpenI2cXpd => open_i2c::PAIR.differences.len(),
+            Self::TsensReadInit => tsens_init::PAIR.differences.len(),
         }
     }
 
@@ -341,6 +366,12 @@ impl Paired {
         match self {
             Self::TsensTempRead => report(&tsens::PAIR, image, functions, hold, |case| {
                 format!("DAC {} code {}", case.dac, case.code)
+            }),
+            Self::OpenI2cXpd => report(&open_i2c::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TsensReadInit => report(&tsens_init::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
             }),
         }
     }

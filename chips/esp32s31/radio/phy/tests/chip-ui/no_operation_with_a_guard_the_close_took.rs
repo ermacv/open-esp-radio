@@ -1,4 +1,5 @@
 #![no_std]
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
@@ -11,6 +12,7 @@ pub async fn after_close<'a, T>(
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
     bus: &'a mut AnalogBus,
+    sensor: &PoweredTemperature<'_>,
     memory: &'a mut MaybeUninit<PhyState>,
 ) where
     T: oer_portable_clock::Timer
@@ -24,6 +26,7 @@ pub async fn after_close<'a, T>(
         radio,
         right,
         bus,
+        sensor,
         memory,
         NoopPhyTargetObserver,
     )
@@ -33,7 +36,7 @@ pub async fn after_close<'a, T>(
     };
     let open = registered.open;
     let Ok(_closed) =
-        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, &mut platform).await
+        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, sensor, &mut platform).await
     else {
         return;
     };

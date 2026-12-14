@@ -585,7 +585,7 @@ fn the_search_is_one_span_from_its_first_access_to_its_last() {
             log,
             edges: core::cell::RefCell::new(Vec::new()),
         };
-        let result = with_hardware(log, memories, |hardware| {
+        let result = with_sensed_hardware(log, memories, |hardware| {
             crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
                 &counter,
                 hardware,

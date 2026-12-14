@@ -134,7 +134,7 @@ contract) and `HilImage`, an application of the entry (`Sdk`) with
 the HIL agent on the entry (`HilSdkAgent`), the bindings and the agent. HAL files whose production code waits are a per-file list in the
 layer tests that only shrinks, and so are the HAL's files and directories
 that decide (the Wi-Fi DMA's machines, the PHY's
-calibration machines and temperature resource, the domain's transactions),
+calibration machines, the domain's transactions),
 by their lines ([HAL](../chips/esp32s31/hal/README.md)).
 
 Wi-Fi is split into `wire` (over-the-air formats), `contracts/` (the
@@ -1356,7 +1356,7 @@ This section describes what the build holds.
   pass take `RfOpen` and give it back. An operation's failure or its
   future let go drops the core and takes the PHY down; so does the guard let go at the
   owner's end. The take-down ends the calibrations' obligations, makes the
-  close's edges, releases TSENS, writes the PHY's own power, enable and
+  close's edges, writes the PHY's own power, enable and
   reset fields off and releases the PHY's modules; a registration begins
   with the take, which makes the HAL's state of the PHY idle whatever it
   finds; what its bounded writes did is the

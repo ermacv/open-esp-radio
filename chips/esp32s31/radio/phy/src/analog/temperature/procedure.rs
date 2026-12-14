@@ -2,26 +2,24 @@
 //! sampled, the temperature computed in its range, and the range's DAC
 //! written when the temperature lies outside it.
 //!
-//! The table's DACs are field values built in const items: the DAC this
-//! procedure writes is one of them, so no write can refuse. A DAC read from
+//! The table's DACs are the sensor device's DAC codes built in const items
+//! (`SensorDac`): the DAC this procedure writes is one of them, so no write
+//! can refuse. A DAC read from
 //! the bus that is none of the table's is the hardware's
 //! ([`PhyFault::TemperatureDac`]); zero, the reset value, is primed to the
 //! first range's as the vendor-to-open handoff does.
 
-use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::{
+    peripherals::temperature_sensor::SensorDac, system::owner::SensorAccess,
+};
 use oer_portable_settle::SettleCounter;
 
 use super::{PhyTemperatureOutcome, temperature_from_code};
 use crate::{
-    analog::i2c::{FieldValue, RoutedField, analog_i2c, read_field, write_field},
-    executor::wait::WaitTally,
+    executor::wait::{Polled, WaitTally, poll::observed},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
 };
-
-/// The sensor's DAC field on its routed byte.
-const DAC: RoutedField =
-    routed_field!(analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC);
 
 /// The DAC's reset value: a cold start reaches the first temperature pass
 /// with it.
@@ -81,35 +79,34 @@ impl TemperatureRange {
         }
     }
 
-    /// The range's DAC in its field, built at compile time.
-    const fn dac_value(self) -> FieldValue {
+    /// The range's DAC as the sensor's DAC code, built at compile time.
+    const fn dac_value(self) -> SensorDac {
+        const DAC5: SensorDac = match SensorDac::new(5) {
+            Some(code) => code,
+            None => panic!("the table's DAC fits its field"),
+        };
+        const DAC7: SensorDac = match SensorDac::new(7) {
+            Some(code) => code,
+            None => panic!("the table's DAC fits its field"),
+        };
+        const DAC15: SensorDac = match SensorDac::new(15) {
+            Some(code) => code,
+            None => panic!("the table's DAC fits its field"),
+        };
+        const DAC11: SensorDac = match SensorDac::new(11) {
+            Some(code) => code,
+            None => panic!("the table's DAC fits its field"),
+        };
+        const DAC10: SensorDac = match SensorDac::new(10) {
+            Some(code) => code,
+            None => panic!("the table's DAC fits its field"),
+        };
         match self {
-            Self::Dac5 => routed!(
-                analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-                5
-            ),
-            Self::Dac7 => routed!(
-                analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-                7
-            ),
-            Self::Dac15 => {
-                routed!(
-                    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-                    15
-                )
-            }
-            Self::Dac11 => {
-                routed!(
-                    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-                    11
-                )
-            }
-            Self::Dac10 => {
-                routed!(
-                    analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
-                    10
-                )
-            }
+            Self::Dac5 => DAC5,
+            Self::Dac7 => DAC7,
+            Self::Dac15 => DAC15,
+            Self::Dac11 => DAC11,
+            Self::Dac10 => DAC10,
         }
     }
 
@@ -185,23 +182,26 @@ pub(crate) const TEMPERATURE_BOUND: oer_portable_time::Duration =
 ///   sampled or written.
 pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
-    registers: &mut impl SharedPhyAccess,
+    registers: &mut impl SensorAccess,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyTemperatureOutcome, PhyFault> {
-    let dac = read_field(counter, registers, DAC, record, site)?;
+    let wait = || observed(counter, Polled::BusCommand);
+    let bus = |record: &mut PhyRecord,
+               fault: oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<_>| {
+        crate::analog::i2c::bus_fault(record, site, fault.address)
+    };
+    let dac = registers
+        .read_temperature_dac(wait())
+        .map_err(|fault| bus(record, fault))?;
     let current = if dac == RESET_DAC {
         // The vendor reads its table past its end here; ours primes the
         // first range's DAC (SOURCE: `RESET_DAC`'s). The owner's word,
         // 2026-12-13: the departure is accepted (tasks/671); its pair is
         // `cargo vendor-run pair tsens-temp-read`.
-        write_field(
-            counter,
-            registers,
-            TemperatureRange::Dac5.dac_value(),
-            record,
-            site,
-        )?;
+        registers
+            .write_temperature_dac(TemperatureRange::Dac5.dac_value(), wait())
+            .map_err(|fault| bus(record, fault))?;
         TemperatureRange::Dac5
     } else {
         match TemperatureRange::of_dac(dac) {
@@ -212,11 +212,13 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
             }
         }
     };
-    let code = oer_chips_esp32s31_hal::radio::phy::temperature::read_code(registers);
+    let code = registers.temperature_code();
     let temperature = temperature_from_code(code, current.calibration());
     let next = selected_from(current, code);
     if !current.holds(temperature) {
-        write_field(counter, registers, next.dac_value(), record, site)?;
+        registers
+            .write_temperature_dac(next.dac_value(), wait())
+            .map_err(|fault| bus(record, fault))?;
     }
     Ok(PhyTemperatureOutcome {
         temperature,
@@ -259,7 +261,7 @@ mod tests {
         for (dac, index) in [(5, 0), (7, 1), (15, 2), (11, 3), (10, 4)] {
             let range = TemperatureRange::of_dac(dac).expect("a table DAC");
             assert_eq!((range.dac(), range.index()), (dac, index));
-            assert_eq!(range.dac_value().value(), dac);
+            assert_eq!(range.dac_value().code(), dac);
         }
         for dac in [0, 1, 4, 6, 8, 9, 12, 13, 14, 16, 0xff] {
             assert_eq!(TemperatureRange::of_dac(dac), None);

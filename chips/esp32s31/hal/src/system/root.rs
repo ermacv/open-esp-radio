@@ -208,6 +208,7 @@ impl Root {
             boot,
             soc,
             analog_bus,
+            temperature_sensor,
             debug,
             chip_clocks,
             timer_group0,
@@ -308,6 +309,7 @@ impl Root {
                     coexistence,
                     shared_radio,
                     analog_bus,
+                    temperature_sensor,
                     chip_clocks,
                 })),
             },
@@ -361,6 +363,7 @@ struct RadioParts {
     coexistence: oer_chips_esp32s31_pac::ownership::CoexistencePeripherals,
     shared_radio: oer_chips_esp32s31_pac::ownership::SharedRadioPeripherals,
     analog_bus: oer_chips_esp32s31_pac::ownership::AnalogBusPeripherals,
+    temperature_sensor: oer_chips_esp32s31_pac::ownership::TemperatureSensorPeripherals,
     chip_clocks: oer_chips_esp32s31_pac::ownership::ChipClockPeripherals,
 }
 
@@ -369,6 +372,7 @@ pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
     pub(crate) analog: crate::radio::phy::registers::AnalogBus,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
 impl RadioPartitions {
@@ -397,6 +401,7 @@ impl RadioPartitions {
             coexistence,
             shared_radio,
             analog_bus,
+            temperature_sensor,
             chip_clocks,
         } = parts;
         let local_time = MacLocalTime::new(mac_local_time);
@@ -413,6 +418,9 @@ impl RadioPartitions {
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
             analog: crate::radio::phy::registers::AnalogBus::new(analog_bus),
+            sensor: crate::peripherals::temperature_sensor::TemperatureDevice::new(
+                temperature_sensor,
+            ),
         }
     }
 }
@@ -441,6 +449,14 @@ pub struct RadioHardware {
 }
 
 impl RadioHardware {
+    /// The temperature sensor's SAR power and reset word, before the
+    /// split ([`TemperatureDevice::observe_power_word`]). Writes nothing.
+    ///
+    /// [`TemperatureDevice::observe_power_word`]: crate::peripherals::temperature_sensor::TemperatureDevice::observe_power_word
+    pub fn observe_sensor_power_word(&self) -> u32 {
+        self.partitions.sensor.observe_power_word()
+    }
+
     /// The radio's power, clock and reset words and the modem bus, as the
     /// domain observes them ([`RadioDomain::observe_power`]), before the
     /// split. Writes nothing.
@@ -530,6 +546,7 @@ impl RadioHardware {
             coexistence,
             shared_radio,
             analog_bus,
+            temperature_sensor,
             chip_clocks,
             ..
         } = partitions;
@@ -542,6 +559,7 @@ impl RadioHardware {
             coexistence,
             shared_radio,
             analog_bus,
+            temperature_sensor,
             chip_clocks,
         }))
     }
@@ -595,6 +613,9 @@ pub struct ProtocolPartitions {
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The analog bus: a PHY's registration is lent it for its life.
     pub analog: crate::radio::phy::registers::AnalogBus,
+    /// The temperature sensor's device: its owner powers it and lends the
+    /// powered sensor to what reads it.
+    pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
 /// A test's place for a split's domain, its own memory for the test's
@@ -623,6 +644,7 @@ impl RadioHardware {
             shared,
             wifi,
             analog,
+            sensor,
         } = self.partitions;
         (
             Occupied::fill(
@@ -634,6 +656,7 @@ impl RadioHardware {
                 wifi_coex: CoexAbsent::issued(),
                 phy: crate::radio::domain::PhyStateRight::issued(),
                 analog,
+                sensor,
             },
         )
     }
@@ -654,6 +677,7 @@ impl RadioHardware {
             wifi_coex: _,
             phy: right,
             analog,
+            sensor,
         } = partitions;
         right.returned();
         Self::returned(
@@ -661,6 +685,7 @@ impl RadioHardware {
                 shared: registers,
                 wifi,
                 analog,
+                sensor,
             },
             phy,
         )

@@ -523,7 +523,9 @@ pub fn calibration<D, K, R, G, O>(
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: SharedPhyContext + PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess
+        + SharedPhyContext
+        + PhyInitializationAccess,
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {
@@ -566,7 +568,9 @@ fn common<D, K, R, G, O>(
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: SharedPhyContext + PhyInitializationAccess,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess
+        + SharedPhyContext
+        + PhyInitializationAccess,
     G: PhyGrantProtectPort,
     O: PhyTargetObserver,
 {

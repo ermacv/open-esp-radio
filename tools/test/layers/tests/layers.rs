@@ -5554,11 +5554,9 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
-    ("radio/phy/i2c.rs", 274, PHY_DRIVER),
+    ("radio/phy/i2c.rs", 269, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
-    ("radio/phy/restore.rs", 252, PHY_DRIVER),
-    ("radio/phy/temperature.rs", 156, PHY_DRIVER),
-    ("radio/phy/temperature/", 79, PHY_DRIVER),
+    ("radio/phy/restore.rs", 222, PHY_DRIVER),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -5885,11 +5883,6 @@ const PHASE_C: &str = "decision: the pump, the entry and the images";
 const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Alarm::alarm_at", SAMPLED_BIT),
     ("Alarm::start", SAMPLED_BIT),
-    ("AnalogI2cPowerAccess::analog_i2c_is_powered", SAMPLED_BIT),
-    (
-        "AnalogI2cPowerAccess::analog_i2c_reset_is_released",
-        SAMPLED_BIT,
-    ),
     ("CacheSyncRegisters::done", SAMPLED_BIT),
     ("ClockUpdate::update_pending", SAMPLED_BIT),
     ("Count::on", "predicate: the switchable diagnostics are on"),
@@ -5951,8 +5944,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "SequenceSpace::precedes",
         "predicate: sequence-number order (IEEE 802.11 modulo arithmetic)",
     ),
-    ("SharedPhyAccess::analog_i2c_is_powered", SAMPLED_BIT),
-    ("SharedPhyAccess::analog_i2c_reset_is_released", SAMPLED_BIT),
     ("SharedPhyAccess::tx_dc_measurement_is_ready", SAMPLED_BIT),
 ];
 
@@ -6922,11 +6913,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
     ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
-    (
-        "chips/esp32s31/hal/src/radio/phy/temperature.rs",
-        1,
-        BY_PHY_OWNER,
-    ),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
         "chips/esp32s31/radio/phy/src/calibration/baseband.rs",
@@ -8118,6 +8104,8 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     "chips/esp32s31/hal/src/power/active_power.rs",
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
+    // The sensor's SAR power word for the pair's snapshots.
+    "chips/esp32s31/hal/src/peripherals/temperature_sensor.rs",
     "chips/esp32s31/hal/src/system/platform/interrupt_controller.rs",
     // The radio pair's cold snapshot keeps the console's words as received
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).

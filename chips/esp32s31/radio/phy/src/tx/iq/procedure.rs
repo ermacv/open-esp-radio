@@ -797,7 +797,7 @@ pub(crate) fn tx_iq_init<
     'a,
     D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
+    R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
 >(
     counter: &K,
     registers: &mut R,
