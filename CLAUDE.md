@@ -453,7 +453,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   not known, and so why it stays>`. A mark changes nothing: the operation
   stays until a stand run shows the hardware without it, and its removal is
   a departure with the owner's word. A mark without its evidence is not
-  written; the marks are the list (`git grep -n "REDUNDANT:"`).
+  written; the marks are the list (`git grep -n "REDUNDANT:"`). Where our
+  code keeps a vendor's order of operations that looks arbitrary and
+  costs our form (two brackets that cross, so that one level ends both),
+  the site says so as `// VENDOR_ORDER: <the order kept>. <the evidence,
+  cited>. <what is not known, and so why it stays>`, under the same terms:
+  the order stays until a stand run shows another, and a change of it is
+  a departure with the owner's word (`git grep -n "VENDOR_ORDER:"`).
 - **A departure has its pair.** Our code is compared with the
   vendor's by running both over the same device models
   ([tools/vendor/run/README.md](tools/vendor/run/README.md)). A

@@ -120,6 +120,7 @@ fails it, and so does a stale entry.
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |
+| | That a vendor's order kept though it looks arbitrary and costs our form carries its `VENDOR_ORDER:` mark with its evidence and what is not known, and that a mark changes nothing | review |
 | | That a `#[used]` names its outside reader in a comment above it beginning `USED-BY:`: `used_readers.rs` `every_used_attribute_names_its_outside_reader`; that the reader named is real and outside the image | build; review |
 | | That a linker script's `KEEP` names its outside reader at its line | review |
 | A departure has its pair | `cargo vendor-run pair` and `all` in CI's daily job: a pair's cases hold or part; the table lists the pairs with their stated differences | report |
