@@ -5,7 +5,7 @@
 //! violations and unresolved bounds; handler entries and panic safety are
 //! mandatory under either policy.
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -83,7 +83,7 @@ pub struct InterruptStacks {
     /// instruction site and referenced address; compiler-created constants
     /// count just like named state or tables. The image linker moves what
     /// they reach into SRAM, and any left fails every policy.
-    pub terminal_data: Vec<(Address<Space>, Address<Space>, u64)>,
+    pub terminal_data: Vec<Reference>,
     /// The chip's address map and interrupt contract the bounds are held to.
     pub contract: Contract,
     /// The image's interrupt table, with each entry's class.
@@ -624,7 +624,7 @@ impl InterruptStacks {
                 .map(|&(function, site, target)| recorded::TerminalReference {
                     function: name(function),
                     site: site.get(),
-                    target,
+                    target: u64::from(target.get()),
                 })
                 .collect(),
             harts,
@@ -835,7 +835,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         image
             .roots
             .address(oer_chips_family_facts::generate::RootKind::ExceptionEntry)
-            .map(Address::new)
             .ok_or("the runtime holds no declared exception entry")?,
         &mut control,
     )?;
@@ -905,7 +904,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
             .filter(|(_, _, target)| {
                 !code_sections
                     .iter()
-                    .any(|section| section.contains(*target))
+                    .any(|section| section.contains(u64::from(target.get())))
             })
             .collect();
             Ok(classes::cached_data(subject, &parsed, &references))
@@ -998,11 +997,12 @@ pub(crate) fn cached_hook_references(
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<Address<Space>>,
     memory: &oer_chips_family_facts::Memory,
-    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(Address<Space>, u64)>>,
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
     use oer_tools_analysis_elf::Target;
     use oer_tools_analysis_riscv_program::rv32::{Role, kind};
-    let cached = |target: u64| {
+    let cached = |target: Address<Space>| {
+        let target = u64::from(target.get());
         target.checked_add(1).is_some_and(|end| {
             memory
                 .cached()
@@ -1033,26 +1033,26 @@ pub(crate) fn cached_hook_references(
             let Some(function) = holder(relocation.at) else {
                 continue;
             };
-            let target = elf.target_address(&relocation)?;
+            let target = Address::of_field("relocation target", elf.target_address(&relocation)?)?;
             if !cached(target) {
                 continue;
             }
             let extent = match relocation.target {
                 Target::Symbol(index) => {
                     let symbol = elf.symbol_at(index)?;
-                    (
-                        symbol.address,
-                        symbol.address.saturating_add(symbol.size.max(1)),
-                    )
+                    extent(
+                        Address::of_field("symbol address", symbol.address)?,
+                        symbol.size.max(1),
+                    )?
                 }
                 Target::Section(index) => {
                     let section = elf.section(index)?;
-                    (
-                        section.address,
-                        section.address.saturating_add(section.size),
-                    )
+                    extent(
+                        Address::of_field("section address", section.address)?,
+                        section.size,
+                    )?
                 }
-                Target::Absolute | Target::Other => (target, target.saturating_add(1)),
+                Target::Absolute | Target::Other => extent(target, 1)?,
             };
             made.entry(function.address).or_default().push((
                 Address::of_field("relocation offset", relocation.at)?,
@@ -1079,18 +1079,37 @@ pub(crate) fn cached_hook_references(
 
 /// A static reference: the function, the instruction site in it and the
 /// address it references.
-pub(crate) type Reference = (Address<Space>, Address<Space>, u64);
+pub(crate) type Reference = (Address<Space>, Address<Space>, Address<Space>);
+
+/// An access the value analysis holds as one exact address: its site and
+/// the address.
+pub(crate) type Access = (Address<Space>, Address<Space>);
 
 /// An address a relocation makes: its site, the address, and the extent of
 /// the symbol (or section) the relocation names.
-type Made = (Address<Space>, u64, (u64, u64));
+type Made = (
+    Address<Space>,
+    Address<Space>,
+    (Address<Space>, Address<Space>),
+);
+
+/// The extent of `size` bytes from `start`, its end held at the top of the
+/// space as the ELF's 64-bit sum was before it.
+fn extent(start: Address<Space>, size: u64) -> Result<(Address<Space>, Address<Space>)> {
+    Ok((
+        start,
+        start
+            .checked_add(Offset::of_field("extent size", size)?)
+            .unwrap_or(Address::new(u32::MAX)),
+    ))
+}
 
 /// One function's references, each a site and the address it names: every
 /// exact access, and each `made` address (its site, the address, the extent
 /// of the symbol its relocation names) that no access reaches inside that
 /// extent: an address passed on, not accessed here.
-fn named(made: &[Made], exact: &[(Address<Space>, u64)]) -> Vec<(Address<Space>, u64)> {
-    let mut names: Vec<(Address<Space>, u64)> = exact.to_vec();
+fn named(made: &[Made], exact: &[Access]) -> Vec<Access> {
+    let mut names: Vec<Access> = exact.to_vec();
     for &(site, target, (start, end)) in made {
         if !exact
             .iter()
@@ -1108,7 +1127,7 @@ fn named(made: &[Made], exact: &[(Address<Space>, u64)]) -> Vec<(Address<Space>,
 pub(crate) fn value_accesses(
     facts: &ImageFacts<'_>,
     function: &oer_tools_image_stack::Function,
-) -> Result<Vec<(Address<Space>, u64)>> {
+) -> Result<Vec<Access>> {
     let mut accesses = Accesses::default();
     oer_tools_image_stack::inspect_function(
         facts,
@@ -1130,7 +1149,7 @@ pub(crate) fn value_accesses(
 /// one exact value, by instruction site.
 #[derive(Default)]
 struct Accesses {
-    exact: Vec<(Address<Space>, u64)>,
+    exact: Vec<Access>,
 }
 
 impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
@@ -1148,7 +1167,7 @@ impl oer_tools_analysis_riscv_model::FunctionSink for Accesses {
         } = record
             && let Ok(site) = Address::of_field("access offset", *offset)
         {
-            self.exact.push((site, u64::from(*address)));
+            self.exact.push((site, Address::new(*address)));
         }
         Ok(())
     }
@@ -1174,7 +1193,7 @@ pub(crate) struct ImageCode<'a> {
 pub(crate) fn terminal_data(
     image: &ImageCode<'_>,
     code_placement: &CodePlacement,
-    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<(Address<Space>, u64)>>,
+    accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
     let mut reached = BTreeSet::new();
     for context in &code_placement.contexts {
@@ -1198,7 +1217,11 @@ pub(crate) fn terminal_data(
     Ok(
         cached_hook_references(image.elf, image.functions, &reached, image.memory, accesses)?
             .into_iter()
-            .filter(|(_, _, target)| !code.iter().any(|section| section.contains(*target)))
+            .filter(|(_, _, target)| {
+                !code
+                    .iter()
+                    .any(|section| section.contains(u64::from(target.get())))
+            })
             .collect(),
     )
 }
@@ -1602,24 +1625,22 @@ pub(crate) mod tests {
 
     #[test]
     fn a_merged_block_s_member_is_named_by_its_access_not_by_the_base_made() {
+        let at = Address::new;
         // A block of two 4-byte statics at 0x5000_0400 and 0x5000_0404,
         // whose base the code makes once and whose second it touches.
-        let block = (0x5000_0400, 0x5000_0408);
-        let made = [(Address::new(0x1000), 0x5000_0400, block)];
+        let block = (at(0x5000_0400), at(0x5000_0408));
+        let made = [(at(0x1000), at(0x5000_0400), block)];
         assert_eq!(
-            named(&made, &[(Address::new(0x1008), 0x5000_0404)]),
-            [(Address::new(0x1008), 0x5000_0404)]
+            named(&made, &[(at(0x1008), at(0x5000_0404))]),
+            [(at(0x1008), at(0x5000_0404))]
         );
         // An address made and passed on, no access inside its symbol: named
         // as made, beside an access elsewhere.
-        let constant = (0x5000_1000, 0x5000_1010);
-        let passed = [(Address::new(0x1010), 0x5000_1000, constant)];
+        let constant = (at(0x5000_1000), at(0x5000_1010));
+        let passed = [(at(0x1010), at(0x5000_1000), constant)];
         assert_eq!(
-            named(&passed, &[(Address::new(0x1008), 0x5000_0404)]),
-            [
-                (Address::new(0x1008), 0x5000_0404),
-                (Address::new(0x1010), 0x5000_1000)
-            ]
+            named(&passed, &[(at(0x1008), at(0x5000_0404))]),
+            [(at(0x1008), at(0x5000_0404)), (at(0x1010), at(0x5000_1000))]
         );
     }
 
@@ -1648,7 +1669,10 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(
             value_accesses(&facts, function).unwrap(),
-            [(Address::new(function.address.get() + 8), 0x5005_4404)]
+            [(
+                Address::new(function.address.get() + 8),
+                Address::new(0x5005_4404)
+            )]
         );
     }
 
@@ -1690,18 +1714,17 @@ pub(crate) mod tests {
             .iter()
             .find(|function| image.symbol("handler") == Some(function.address))
             .unwrap();
-        assert!(
-            value_accesses(&facts, function)
-                .unwrap()
-                .contains(&(Address::new(function.address.get() + 20), 0x5005_4404))
-        );
+        assert!(value_accesses(&facts, function).unwrap().contains(&(
+            Address::new(function.address.get() + 20),
+            Address::new(0x5005_4404)
+        )));
     }
 
     #[test]
     fn an_sram_hook_cannot_copy_a_compiler_constant_from_cached_memory() {
         let mut report = stacks(Vec::new());
         let hook = timer();
-        let constant = u64::from(report.contract.memory.psram.unwrap().origin()) + 0x1000;
+        let constant = Address::new(report.contract.memory.psram.unwrap().origin() + 0x1000);
         report
             .names
             .insert(Address::new(hook), "oer_platform_panic_hook".to_owned());

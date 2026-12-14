@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
+
 use super::{Fill, InputSection, Pieces, script_name};
 use crate::Result;
 
@@ -20,7 +22,7 @@ use crate::Result;
 /// that reach it.
 #[derive(Debug)]
 pub(crate) struct Reached {
-    pub(crate) address: u64,
+    pub(crate) address: Address<Image>,
     pub(crate) functions: BTreeSet<String>,
 }
 
@@ -28,13 +30,13 @@ pub(crate) struct Reached {
 #[derive(Debug)]
 pub(crate) struct LinkedSymbol {
     pub(crate) name: String,
-    pub(crate) address: u64,
+    pub(crate) address: Address<Image>,
     pub(crate) size: u64,
 }
 
 /// The named symbols of the linked ELF `elf`, mapping symbols left out.
 pub(crate) fn linked_symbols(elf: &[u8]) -> Result<Vec<LinkedSymbol>> {
-    Ok(oer_tools_analysis_elf::Executable::read(elf)?
+    oer_tools_analysis_elf::Executable::read(elf)?
         .symbols()
         .filter(|symbol| {
             !symbol.name.is_empty()
@@ -42,12 +44,14 @@ pub(crate) fn linked_symbols(elf: &[u8]) -> Result<Vec<LinkedSymbol>> {
                     symbol.name.as_bytes(),
                 )
         })
-        .map(|symbol| LinkedSymbol {
-            name: symbol.name.to_owned(),
-            address: symbol.address,
-            size: symbol.size,
+        .map(|symbol| {
+            Ok(LinkedSymbol {
+                name: symbol.name.to_owned(),
+                address: Address::of_field("symbol address", symbol.address)?,
+                size: symbol.size,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// One input section of data moved whole into SRAM.
@@ -117,16 +121,19 @@ pub(crate) fn select(
                     continue;
                 };
                 let (start, length) = match section.pieces {
-                    Pieces::Whole => match symbol.address.checked_sub(offset) {
+                    Pieces::Whole => match symbol
+                        .address
+                        .checked_sub_offset(Offset::of_field("symbol offset", offset)?)
+                    {
                         Some(start) => (start, section.size),
                         None => continue,
                     },
                     Pieces::Merged => (symbol.address, size.max(symbol.size)),
                 };
-                if start <= reach.address
-                    && start
-                        .checked_add(length)
-                        .is_some_and(|end| reach.address < end)
+                if reach
+                    .address
+                    .checked_sub(start)
+                    .is_some_and(|into| u64::from(into.get()) < length)
                 {
                     holders.insert(position);
                 }
@@ -137,7 +144,7 @@ pub(crate) fn select(
             .filter_map(|position| data.get(position));
         match (holders.next(), holders.next()) {
             (None, _) => unplaced.push(Unplaced {
-                address: reach.address,
+                address: u64::from(reach.address.get()),
                 reached_by: reach.functions.iter().cloned().collect(),
             }),
             (Some(section), None) => {

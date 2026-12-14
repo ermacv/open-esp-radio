@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of};
 use crate::stack::{Image, StackAudit};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_os_durable::inputs::Inputs;
 
@@ -588,7 +589,7 @@ fn data_selection(
     stacks: &InterruptStacks,
     data: &[InputSection],
 ) -> Result<data::Selection> {
-    let mut reached: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+    let mut reached: BTreeMap<Address<Space>, BTreeSet<String>> = BTreeMap::new();
     for &(function, _, address) in &stacks.terminal_data {
         reached.entry(address).or_default().insert(
             image

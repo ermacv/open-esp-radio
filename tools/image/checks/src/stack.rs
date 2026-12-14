@@ -26,7 +26,7 @@ pub mod reachability;
 pub mod rom;
 pub mod sites;
 
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -514,10 +514,6 @@ impl Image {
                     preliminary.insert(address, function.limit_events);
                 }
             }
-            let entries: Vec<(u32, Option<Address<Space>>)> = entries
-                .into_iter()
-                .map(|(hart, entry)| (hart, entry.map(Address::new)))
-                .collect();
             oer_tools_image_stack::prove_traps(&facts, &unknown, &entries, &dwarf, &mut control)?
         } else {
             oer_tools_image_stack::TrapFact {
@@ -564,7 +560,6 @@ impl Image {
             .map(|root| root.address)
             .chain(roots.bounds.iter().map(|&(_, address)| address))
             .chain(installed_traps.iter().map(|trap| trap.entry))
-            .map(Address::new)
             .collect();
         // The vector table the pipeline generates: every word an entry the
         // hardware enters, each hart's of the chip, whether this image uses
@@ -575,15 +570,13 @@ impl Image {
             && let Some(table) = oer_tools_analysis_elf::Executable::read(&elf)?
                 .symbol(&contract.interrupts.vector_table_symbol)
         {
-            let start = u32::try_from(table.address)?;
-            let end = start.saturating_add(u32::try_from(table.size)?);
+            let start = Address::of_field("vector table address", table.address)?;
+            let end = start
+                .checked_add(Offset::of_field("vector table size", table.size)?)
+                .unwrap_or(Address::new(u32::MAX));
             holders.push((start, end));
         }
         holders.extend(installed_traps.iter().filter_map(|trap| trap.holder));
-        let holders = holders
-            .into_iter()
-            .map(|(start, end)| (Address::new(start), Address::new(end)))
-            .collect();
         let (view, sizes) =
             oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
         let mut bodiless = BTreeMap::new();
@@ -602,7 +595,7 @@ impl Image {
             &analysis,
         ));
         for trap in &installed_traps {
-            resolutions.add_installed_entry(Address::new(trap.entry));
+            resolutions.add_installed_entry(trap.entry);
         }
         drop(types);
         let stack_sizes = stack_sizes(&facts, &mut control)?;
@@ -991,7 +984,7 @@ impl StackAudit {
                 .roots
                 .iter()
                 .map(|root| stack::DeclaredRoot {
-                    address: root.address,
+                    address: root.address.get(),
                     kind: format!("{:?}", root.kind),
                     symbol: root.symbol.clone(),
                 })
@@ -1002,7 +995,7 @@ impl StackAudit {
                 .iter()
                 .map(|(symbol, address)| stack::LayoutBound {
                     symbol: symbol.clone(),
-                    address: *address,
+                    address: address.get(),
                 })
                 .collect(),
             bodiless: self
@@ -1031,7 +1024,7 @@ impl StackAudit {
             stacks: self.stacks.iter().map(StackBound::record).collect(),
             handoff: self.handoff.as_ref().map(|handoff| stack::Handoff {
                 symbol: handoff.symbol.clone(),
-                entry: handoff.entry,
+                entry: handoff.entry.get(),
                 sites: handoff
                     .sites
                     .iter()

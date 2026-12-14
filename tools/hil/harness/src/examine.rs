@@ -4,11 +4,13 @@
 //! hart's `pc` and `mepc` named by the function of the run's image that
 //! holds it.
 
-/// One function of an image: its addresses and its name, demangled.
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+
+/// One function of an image: its start, its size and its name, demangled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Function {
-    pub start: u64,
-    pub end: u64,
+    pub start: Address<Space>,
+    pub size: u64,
     pub name: String,
 }
 
@@ -33,20 +35,25 @@ impl Image {
                     && symbol.size > 0
                     && symbol.kind == oer_tools_analysis_elf::SymbolKind::Text
             })
-            .map(|symbol| Function {
-                start: symbol.address,
-                end: symbol.address.saturating_add(symbol.size),
-                name: symbol.demangled(),
+            .map(|symbol| {
+                Ok(Function {
+                    start: Address::of_field("symbol address", symbol.address)?,
+                    size: symbol.size,
+                    name: symbol.demangled(),
+                })
             })
-            .collect();
+            .collect::<Result<_, oer_tools_analysis_riscv_decode::Wider>>()
+            .map_err(|error| error.to_string())?;
         Ok(Self { label, functions })
     }
 
     /// The function holding `address`, if this image has one there.
-    pub(crate) fn function_at(&self, address: u64) -> Option<&Function> {
-        self.functions
-            .iter()
-            .find(|function| (function.start..function.end).contains(&address))
+    pub(crate) fn function_at(&self, address: Address<Space>) -> Option<&Function> {
+        self.functions.iter().find(|function| {
+            address
+                .checked_sub(function.start)
+                .is_some_and(|into| u64::from(into.get()) < function.size)
+        })
     }
 }
 
@@ -72,11 +79,16 @@ pub(crate) fn named(mut examination: serde_json::Value, images: &[Image]) -> ser
             .iter()
             .filter_map(|register| {
                 let address = registers.get(*register)?.as_u64()?;
-                let held = images.iter().find_map(|image| {
-                    image.function_at(address).map(|function| {
-                        serde_json::json!({ "image": image.label, "function": function.name })
-                    })
-                });
+                // A value past 32 bits lies in no image's function.
+                let held = Address::of_field("register", address)
+                    .ok()
+                    .and_then(|address| {
+                        images.iter().find_map(|image| {
+                            image.function_at(address).map(|function| {
+                                serde_json::json!({ "image": image.label, "function": function.name })
+                            })
+                        })
+                    });
                 Some((
                     (*register).to_owned(),
                     held.unwrap_or(serde_json::Value::Null),
@@ -99,13 +111,13 @@ mod tests {
             label: "runtime",
             functions: vec![
                 Function {
-                    start: 0x4200_0000,
-                    end: 0x4200_0040,
+                    start: Address::new(0x4200_0000),
+                    size: 0x40,
                     name: String::from("app::main"),
                 },
                 Function {
-                    start: 0x4200_0040,
-                    end: 0x4200_0080,
+                    start: Address::new(0x4200_0040),
+                    size: 0x40,
                     name: String::from("app::wait"),
                 },
             ],
@@ -146,10 +158,10 @@ mod tests {
         let image = image();
         assert_eq!(
             image
-                .function_at(0x4200_0040)
+                .function_at(Address::new(0x4200_0040))
                 .map(|function| function.name.as_str()),
             Some("app::wait")
         );
-        assert_eq!(image.function_at(0x4200_0080), None);
+        assert_eq!(image.function_at(Address::new(0x4200_0080)), None);
     }
 }

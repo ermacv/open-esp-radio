@@ -462,10 +462,6 @@ pub(crate) fn part(
 ) -> Result<recorded::Copies> {
     let symbolizer = oer_tools_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
     let hot = crate::sections::hot_code(&oer_tools_analysis_elf::Executable::read(&image.elf)?);
-    let hot: Vec<_> = hot
-        .into_iter()
-        .map(|(start, end)| (Address::new(start), Address::new(end)))
-        .collect();
     let sites = sites(image, &hot, roots);
     copies(image, &sites, &symbolizer, root, roots)
 }

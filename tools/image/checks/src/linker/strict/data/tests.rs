@@ -30,14 +30,14 @@ fn section(
 fn linked(name: &str, address: u64, size: u64) -> LinkedSymbol {
     LinkedSymbol {
         name: name.into(),
-        address,
+        address: Address::of_field("fixture address", address).unwrap(),
         size,
     }
 }
 
 fn reached(address: u64, function: &str) -> Reached {
     Reached {
-        address,
+        address: Address::of_field("fixture address", address).unwrap(),
         functions: [function.to_owned()].into(),
     }
 }

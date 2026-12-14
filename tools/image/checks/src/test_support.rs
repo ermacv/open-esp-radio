@@ -63,13 +63,18 @@ pub fn select_data(
     sections: &[InputSection],
 ) -> crate::Result<Placement> {
     use crate::linker::strict::data;
-    let reached: Vec<_> = reached
+    let reached = reached
         .iter()
-        .map(|&(address, function)| data::Reached {
-            address,
-            functions: [function.to_owned()].into(),
+        .map(|&(address, function)| {
+            Ok(data::Reached {
+                address: oer_tools_analysis_riscv_decode::Address::of_field(
+                    "reached address",
+                    address,
+                )?,
+                functions: [function.to_owned()].into(),
+            })
         })
-        .collect();
+        .collect::<crate::Result<Vec<_>>>()?;
     let sections: Vec<_> = sections.iter().map(|section| section.0.clone()).collect();
     let selection = data::select(&reached, &data::linked_symbols(elf)?, &sections)?;
     Ok(Placement {

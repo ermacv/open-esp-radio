@@ -23,6 +23,7 @@ use oer_chips_family_facts::generate::{Presence, Root, RootKind};
 use oer_tools_analysis_elf::Executable;
 
 use crate::Result;
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 
 /// A trap entry an image installs in place of the chip's, for a window it
 /// opens and closes itself (`[package.metadata.open-radio] installed-trap`):
@@ -41,31 +42,31 @@ pub struct InstalledTrap {
 /// An installed trap the image holds as declared.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckedTrap {
-    pub entry: u32,
+    pub entry: Address<Image>,
     /// The holder's extent, where the declaration names one.
-    pub holder: Option<(u32, u32)>,
+    pub holder: Option<(Address<Image>, Address<Image>)>,
 }
 
 /// What the check reads of an image.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct View {
     /// Every name of every function, with the function's start and end.
-    pub functions: BTreeMap<String, (u32, u32)>,
+    pub functions: BTreeMap<String, (Address<Image>, Address<Image>)>,
     /// Every defined symbol's address, for the layout's bounds.
-    pub symbols: BTreeMap<String, u32>,
+    pub symbols: BTreeMap<String, Address<Image>>,
     /// The ELF's entry point.
-    pub entry: u64,
+    pub entry: Address<Image>,
     /// The address each relocation of a code section makes, with the
     /// address it patches: `(at, target)`.
-    pub references: Vec<(u32, u32)>,
+    pub references: Vec<(Address<Image>, Address<Image>)>,
     /// The vector table's words, hart after hart, where the image has one.
     pub vector_words: Vec<u32>,
     /// Every relocation of an allocated section, code or data, but one that
     /// names a linker script's absolute symbol: `(at, target)`.
-    pub uses: Vec<(u32, u32)>,
+    pub uses: Vec<(Address<Image>, Address<Image>)>,
     /// The data objects an installed trap names as holders: their start
     /// and their words.
-    pub objects: BTreeMap<String, (u32, Vec<u32>)>,
+    pub objects: BTreeMap<String, (Address<Image>, Vec<u32>)>,
 }
 
 impl View {
@@ -78,9 +79,14 @@ impl View {
     ) -> Result<Self> {
         let mut functions = BTreeMap::new();
         for function in oer_tools_analysis_riscv_program::code::functions(elf)? {
-            let end = function.address.get().saturating_add(function.size);
+            // Its end, the address past its last byte; the top of the
+            // space where its size would pass it.
+            let end = Offset::of_field("symbol size", u64::from(function.size))
+                .ok()
+                .and_then(|size| function.address.checked_add(size))
+                .unwrap_or(Address::new(u32::MAX));
             for name in function.names {
-                functions.insert(name, (function.address.get(), end));
+                functions.insert(name, (function.address, end));
             }
         }
         let mut symbols = BTreeMap::new();
@@ -88,7 +94,7 @@ impl View {
             if symbol.defined {
                 symbols
                     .entry(symbol.name.to_owned())
-                    .or_insert(u32::try_from(symbol.address)?);
+                    .or_insert(Address::of_field("symbol address", symbol.address)?);
             }
         }
         let mut references = Vec::new();
@@ -103,8 +109,10 @@ impl View {
                     continue;
                 };
                 // A target outside 32 bits is no address of this image.
-                if let (Ok(at), Ok(target)) = (u32::try_from(relocation.at), u32::try_from(target))
-                {
+                if let (Ok(at), Ok(target)) = (
+                    Address::of_field("relocation offset", relocation.at),
+                    Address::of_field("relocation target", target),
+                ) {
                     references.push((at, target));
                 }
             }
@@ -130,8 +138,10 @@ impl View {
                 let Ok(target) = elf.target_address(&relocation) else {
                     continue;
                 };
-                if let (Ok(at), Ok(target)) = (u32::try_from(relocation.at), u32::try_from(target))
-                {
+                if let (Ok(at), Ok(target)) = (
+                    Address::of_field("relocation offset", relocation.at),
+                    Address::of_field("relocation target", target),
+                ) {
                     uses.push((at, target));
                 }
             }
@@ -141,7 +151,7 @@ impl View {
             let Some(symbol) = elf.symbol(name) else {
                 continue;
             };
-            let start = u32::try_from(symbol.address)?;
+            let start = Address::of_field("symbol address", symbol.address)?;
             let section = elf
                 .sections()
                 .find(|section| section.contains(symbol.address))
@@ -174,7 +184,7 @@ impl View {
         Ok(Self {
             functions,
             symbols,
-            entry: elf.entry(),
+            entry: Address::of_field("ELF entry", elf.entry())?,
             references,
             vector_words,
             uses,
@@ -184,7 +194,11 @@ impl View {
 
     /// Whether a relocation inside `[start, end)` makes `target`; any code
     /// relocation where `within` is `None`.
-    fn makes(&self, target: u32, within: Option<(u32, u32)>) -> bool {
+    fn makes(
+        &self,
+        target: Address<Image>,
+        within: Option<(Address<Image>, Address<Image>)>,
+    ) -> bool {
         self.references.iter().any(|&(at, made)| {
             made == target && within.is_none_or(|(start, end)| start <= at && at < end)
         })
@@ -196,7 +210,7 @@ impl View {
 pub struct Checked {
     pub symbol: String,
     pub kind: RootKind,
-    pub address: u32,
+    pub address: Address<Image>,
 }
 
 /// The roots and bounds an image was checked to hold.
@@ -204,12 +218,12 @@ pub struct Checked {
 pub struct Checks {
     pub roots: Vec<Checked>,
     /// The layout's bounds and their addresses.
-    pub bounds: Vec<(String, u32)>,
+    pub bounds: Vec<(String, Address<Image>)>,
 }
 
 impl Checks {
     /// The address of the root of `kind`, where the image has it.
-    pub fn address(&self, kind: RootKind) -> Option<u32> {
+    pub fn address(&self, kind: RootKind) -> Option<Address<Image>> {
         self.roots
             .iter()
             .find(|root| root.kind == kind)
@@ -257,7 +271,7 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
             continue;
         };
         let installed = match root.kind {
-            RootKind::StageEntry => view.entry == u64::from(address),
+            RootKind::StageEntry => view.entry == address,
             RootKind::ExceptionEntry => {
                 range(RootKind::StageEntry).is_some_and(|within| view.makes(address, Some(within)))
             }
@@ -265,7 +279,8 @@ pub fn check(view: &View, roots: &[Root], bounds: &[String], slots: u32) -> Resu
                 .checked_mul(slots)
                 .and_then(|slot| slot.checked_add(line))
                 .and_then(|slot| view.vector_words.get(usize::try_from(slot).ok()?))
-                .is_some_and(|&word| word & !1 == address),
+                // The table's word, its low bit cleared, is the entry.
+                .is_some_and(|&word| Address::new(word & !1) == address),
             RootKind::Handler { hart, line } => range(RootKind::VectorEntry { hart, line })
                 .is_some_and(|within| view.makes(address, Some(within))),
             RootKind::SecondaryEntry { .. } => view.makes(address, None),
@@ -325,7 +340,9 @@ pub fn check_installed(view: &View, traps: &[InstalledTrap]) -> Result<Vec<Check
             ));
             continue;
         };
-        let inside = |at: u32, (start, end): (u32, u32)| start <= at && at < end;
+        let inside = |at: Address<Image>, (start, end): (Address<Image>, Address<Image>)| {
+            start <= at && at < end
+        };
         let holder = match &trap.holder {
             None => None,
             Some(name) => match view.objects.get(name) {
@@ -335,9 +352,14 @@ pub fn check_installed(view: &View, traps: &[InstalledTrap]) -> Result<Vec<Check
                     ));
                     continue;
                 }
-                Some((start, words)) if words.iter().all(|&word| word == entry) => {
-                    let bytes = u32::try_from(words.len())?.saturating_mul(4);
-                    Some((*start, start.saturating_add(bytes)))
+                // Each word is the entry's address, as the object holds it.
+                Some((start, words)) if words.iter().all(|&word| word == entry.get()) => {
+                    let bytes = u64::try_from(words.len())?.saturating_mul(4);
+                    let end = Offset::of_field("object size", bytes)
+                        .ok()
+                        .and_then(|bytes| start.checked_add(bytes))
+                        .unwrap_or(Address::new(u32::MAX));
+                    Some((*start, end))
                 }
                 Some(_) => {
                     failures.push(format!(

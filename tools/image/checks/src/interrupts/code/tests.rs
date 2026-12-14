@@ -37,22 +37,22 @@ pub(in crate::interrupts) fn fixture(
     };
     let shared = address(strict, 0x2000);
     let task = address(task, 0x3000);
-    let mut root_facts = facts(root, 32);
+    let mut root_facts = facts(Address::new(root), 32);
     root_facts.transfers = vec![
         transfer(root, Some(dequeue)),
         transfer(root + 4, Some(shared)),
     ];
-    let mut dequeue_facts = facts(dequeue, 32);
+    let mut dequeue_facts = facts(Address::new(dequeue), 32);
     dequeue_facts.transfers = vec![transfer(dequeue, Some(task))];
-    let mut task_facts = facts(task, 32);
+    let mut task_facts = facts(Address::new(task), 32);
     task_facts.transfers = vec![transfer(task, Some(shared))];
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
             (Address::new(root), root_facts),
             (Address::new(dequeue), dequeue_facts),
-            (Address::new(exception), facts(exception, 4)),
-            (Address::new(shared), facts(shared, 16)),
+            (Address::new(exception), facts(Address::new(exception), 4)),
+            (Address::new(shared), facts(Address::new(shared), 16)),
             (Address::new(task), task_facts),
         ]),
         code: Vec::new(),
@@ -311,7 +311,10 @@ impl MultipleHandlers {
             stacks,
             analysis: Analysis {
                 traps: Default::default(),
-                functions: BTreeMap::from([(Address::new(exception), facts(exception, 4))]),
+                functions: BTreeMap::from([(
+                    Address::new(exception),
+                    facts(Address::new(exception), 4),
+                )]),
                 code: Vec::new(),
                 summaries: BTreeSet::new(),
             },
@@ -321,7 +324,7 @@ impl MultipleHandlers {
     }
 
     fn function(&mut self, address: u32, frame: u64, callees: &[u32]) {
-        let mut value = facts(address, 32);
+        let mut value = facts(Address::new(address), 32);
         value.frame = Some(frame);
         value.transfers = callees
             .iter()
@@ -554,13 +557,13 @@ fn panic_code_behind_an_alias_that_sorts_first_is_still_panic_code() {
     let stacks = partial(0);
     let caller = stacks.contract.memory.sram.origin() + 0x1000;
     let panic = caller + 0x100;
-    let mut calling = facts(caller, 32);
+    let mut calling = facts(Address::new(caller), 32);
     calling.transfers = vec![transfer(caller, Some(panic))];
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
             (Address::new(caller), calling),
-            (Address::new(panic), facts(panic, 4)),
+            (Address::new(panic), facts(Address::new(panic), 4)),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),

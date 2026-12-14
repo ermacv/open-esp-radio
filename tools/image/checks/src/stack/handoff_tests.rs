@@ -30,7 +30,7 @@ fn code(name: &'static str, words: Vec<u32>) -> Code {
 fn scan(code: Vec<Code>, entry: &str, top: u32) -> std::result::Result<(), String> {
     let bytes = executable(&code, &[]);
     let elf = oer_tools_analysis_riscv_program::rv32::executable(&bytes).unwrap();
-    let address = elf.address(entry).unwrap() as u32;
+    let address = Address::of_field("entry", elf.address(entry).unwrap()).unwrap();
     installs_stack_pointer(
         &elf,
         crate::every_decoded(),
@@ -192,7 +192,8 @@ fn jump_target(words: Vec<u32>, site: u32) -> Option<u32> {
     let function = oer_tools_analysis_riscv_program::code::functions(&elf)
         .unwrap()
         .remove(0);
-    constant_jump_target(&elf, crate::every_decoded(), &function, site)
+    constant_jump_target(&elf, crate::every_decoded(), &function, Address::new(site))
+        .map(Address::get)
 }
 
 #[test]
@@ -251,7 +252,10 @@ fn a_verified_jump_to_the_declared_entry_ends_the_bootstrap_path_and_any_other_s
     // The entry the jump goes to.
     let file = stage_two(0x1000);
     let handoff = image.end_path_at_stage_two("entry", &file, "top").unwrap();
-    assert_eq!((handoff.entry, handoff.sites.len()), (0x5000, 1));
+    assert_eq!(
+        (handoff.entry, handoff.sites.len()),
+        (Address::new(0x5000), 1)
+    );
     let bound = boot_bound(&image);
     assert_eq!((bound.bytes, bound.unresolved.len()), (Some(0), 0));
     assert!(handoff.render().contains("`entry`"));
@@ -292,8 +296,13 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
     assert_eq!(code.len(), 12);
     assert_eq!(code[..4], LUI_T1_0X50014000.to_le_bytes());
     assert_eq!(
-        constant_jump_target(&elf, crate::every_decoded(), &function, TEXT + 8),
-        Some(0x5001_3d00)
+        constant_jump_target(
+            &elf,
+            crate::every_decoded(),
+            &function,
+            Address::new(TEXT + 8)
+        ),
+        Some(Address::new(0x5001_3d00))
     );
     // An address no section holds has no bytes, without a panic.
     function.address = oer_tools_analysis_riscv_decode::Address::new(0x9000_0000);
@@ -326,4 +335,16 @@ fn a_hart_check_before_the_installation_passes_and_a_csr_may_not_write_sp() {
     )
     .unwrap_err();
     assert!(error.contains("sp is "), "{error}");
+}
+
+#[test]
+fn a_branch_to_the_function_s_end_leaves_it() {
+    // `beq zero, zero, +8` from the first of two words lands on the end.
+    let refused = scan(
+        vec![code("entry", vec![BEQ_TO_PLUS_8, NOP])],
+        "entry",
+        RODATA,
+    )
+    .unwrap_err();
+    assert!(refused.contains("leaves the function"), "{refused}");
 }

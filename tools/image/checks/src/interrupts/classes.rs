@@ -178,7 +178,7 @@ pub(super) fn hardware_code(
 pub(super) fn cached_data(
     subject: String,
     elf: &oer_tools_analysis_elf::Executable<'_>,
-    references: &[(Address<Space>, Address<Space>, u64)],
+    references: &[super::Reference],
 ) -> CachedData {
     let mut data = CachedData {
         subject,
@@ -192,15 +192,18 @@ pub(super) fn cached_data(
                 symbol.defined
                     && symbol.size > 0
                     && symbol.kind == oer_tools_analysis_elf::SymbolKind::Data
-                    && target
-                        .checked_sub(symbol.address)
-                        .is_some_and(|offset| offset < symbol.size)
+                    // A symbol past 32 bits holds no address a reference
+                    // makes.
+                    && Address::of_field("symbol address", symbol.address)
+                        .ok()
+                        .and_then(|address| target.checked_sub(address))
+                        .is_some_and(|offset| u64::from(offset.get()) < symbol.size)
             })
             .min_by_key(|symbol| (symbol.size, symbol.address))
             .map_or_else(|| format!("{target:#010x}"), |symbol| symbol.demangled());
         let writable = elf
             .sections()
-            .find(|section| section.allocated && section.contains(target))
+            .find(|section| section.allocated && section.contains(u64::from(target.get())))
             .is_some_and(|section| section.writable);
         if writable {
             data.writable.insert(name);

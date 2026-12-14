@@ -1750,9 +1750,9 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
         roots: Vec::from([crate::roots::Checked {
             symbol: "_start_trap".into(),
             kind: oer_chips_family_facts::generate::RootKind::ExceptionEntry,
-            address: 0x2f00_0040,
+            address: Address::new(0x2f00_0040),
         }]),
-        bounds: Vec::from([("__runtime_isr_start".to_owned(), 0x2f00_0000)]),
+        bounds: Vec::from([("__runtime_isr_start".to_owned(), Address::new(0x2f00_0000))]),
     };
     let report = audit_of(&fs, &policy, &image).render();
     assert!(report.contains("declared roots: 1 installed where their kinds say"));

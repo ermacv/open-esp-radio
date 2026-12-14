@@ -88,3 +88,17 @@ fn addresses_compare_by_their_position_and_print_as_hex() {
     assert_eq!(format!("{:?}", At::new(0x40)), "0x00000040");
     assert_eq!(format!("{:#x}", At::new(0x40)), "0x40");
 }
+
+#[test]
+fn an_address_less_an_offset_is_an_earlier_address_within_the_space() {
+    let six = At::new(0x4000_0106)
+        .checked_sub(At::new(0x4000_0100))
+        .expect("an offset");
+    assert_eq!(
+        At::new(0x4000_0106).checked_sub_offset(six),
+        Some(At::new(0x4000_0100))
+    );
+    assert_eq!(At::new(6).checked_sub_offset(six), Some(At::new(0)));
+    // Before 0 there is no address.
+    assert_eq!(At::new(5).checked_sub_offset(six), None);
+}

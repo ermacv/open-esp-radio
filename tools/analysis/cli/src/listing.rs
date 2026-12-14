@@ -1,5 +1,6 @@
 //! Instruction listings annotated with the symbols, values and transfers
 //! already present in one function's records.
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{
     AbstractValue, EdgeKind, FunctionRecord, MemoryKind, SymbolId, ValueAlternative,
 };
@@ -99,7 +100,7 @@ pub fn listing(
                     notes
                         .entry(*offset)
                         .or_default()
-                        .push(format!("-> {}", image.describe(u64::from(*address))));
+                        .push(format!("-> {}", image.describe(Address::new(*address))));
                 }
             }
             FunctionRecord::Edge {
@@ -109,10 +110,13 @@ pub fn listing(
                 external: false,
             } => {
                 if let Some(image) = image {
-                    notes
-                        .entry(*from)
-                        .or_default()
-                        .push(format!("-> {}", image.describe(*target)));
+                    notes.entry(*from).or_default().push(format!(
+                        "-> {}",
+                        // A target past 32 bits lies in no function:
+                        // its bare value, as for any such address.
+                        Address::of_field("edge target", *target)
+                            .map_or_else(|_| format!("{target:#x}"), |at| image.describe(at))
+                    ));
                 }
             }
             _ => {}
@@ -148,15 +152,20 @@ pub fn listing(
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ImageSymbols {
     /// `(start, size, name)`, sorted by start.
-    functions: Vec<(u64, u64, String)>,
+    functions: Vec<(Address<Image>, u64, String)>,
 }
 
 impl ImageSymbols {
     /// Retain the sized, named entries of `functions` (`(address, size, name)`).
+    /// An entry whose start lies past 32 bits covers no address of the image
+    /// and is left out.
     pub fn new(functions: impl IntoIterator<Item = (u64, u64, String)>) -> Self {
         let mut functions: Vec<_> = functions
             .into_iter()
             .filter(|(_, size, name)| *size != 0 && !name.is_empty())
+            .filter_map(|(start, size, name)| {
+                Some((Address::of_field("symbol address", start).ok()?, size, name))
+            })
             .collect();
         functions.sort();
         functions.dedup();
@@ -166,15 +175,18 @@ impl ImageSymbols {
     /// `name` for a function's first byte, `name+0x10` inside it and the bare
     /// address when no sized function covers it. Overlapping aliases resolve
     /// to the one starting last at or before `address`, then the shorter name.
-    pub fn describe(&self, address: u64) -> String {
+    pub fn describe(&self, address: Address<Image>) -> String {
         let covering = self
             .functions
             .iter()
-            .filter(|(start, size, _)| *start <= address && address - start < *size)
-            .max_by(|a, b| a.0.cmp(&b.0).then(b.2.len().cmp(&a.2.len())));
+            .filter_map(|(start, size, name)| {
+                let into = address.checked_sub(*start)?;
+                (u64::from(into.get()) < *size).then_some((start, into, name))
+            })
+            .max_by(|a, b| a.0.cmp(b.0).then(b.2.len().cmp(&a.2.len())));
         match covering {
-            Some((start, _, name)) if *start == address => name.clone(),
-            Some((start, _, name)) => format!("{name}+{:#x}", address - start),
+            Some((_, into, name)) if into.get() == 0 => name.clone(),
+            Some((_, into, name)) => format!("{name}+{into:#x}"),
             None => format!("{address:#x}"),
         }
     }

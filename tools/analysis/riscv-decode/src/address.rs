@@ -10,11 +10,13 @@
 //! becomes an address or an offset at its reader ([`Address::of_field`],
 //! [`Offset::of_field`]), which refuses what does not fit.
 //!
-//! The arithmetic is two named operations and comparison within one
+//! The arithmetic is three named operations and comparison within one
 //! space, nothing else: an address less an address
 //! ([`Address::checked_sub`], an offset, or none where the start lies after
-//! it) and an address and an offset ([`Address::checked_add`], an address,
-//! or none past the space). Neither is an operator: an answer that may be
+//! it), an address and an offset ([`Address::checked_add`], an address,
+//! or none past the space) and an address less an offset
+//! ([`Address::checked_sub_offset`], an address, or none before the
+//! space). Neither is an operator: an answer that may be
 //! none is not read as plain arithmetic. A branch's target is a register value the machine
 //! computes; it becomes an address where it is used as one.
 //!
@@ -99,6 +101,14 @@ impl<S> Address<S> {
     /// The position `offset` bytes after this one: none past the space.
     pub const fn checked_add(self, offset: Offset) -> Option<Self> {
         match self.value.checked_add(offset.0) {
+            Some(value) => Some(Self::new(value)),
+            None => None,
+        }
+    }
+
+    /// The position `offset` bytes before this one: none before the space.
+    pub const fn checked_sub_offset(self, offset: Offset) -> Option<Self> {
+        match self.value.checked_sub(offset.0) {
             Some(value) => Some(Self::new(value)),
             None => None,
         }

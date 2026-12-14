@@ -39,8 +39,14 @@ fn inventory() -> (InterruptStacks, Analysis) {
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
-            (Address::new(0x5000_1000), facts(0x5000_1000, 12)),
-            (Address::new(0x5000_2000), facts(0x5000_2000, 28)),
+            (
+                Address::new(0x5000_1000),
+                facts(Address::new(0x5000_1000), 12),
+            ),
+            (
+                Address::new(0x5000_2000),
+                facts(Address::new(0x5000_2000), 28),
+            ),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),
@@ -221,7 +227,13 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     );
     assert_eq!(data[0].object, data[1].object);
     assert!(data[2].object.is_none());
-    assert_eq!(data[0].target, object.address + 4);
+    assert_eq!(
+        data[0].target,
+        object
+            .address
+            .checked_add(oer_tools_analysis_riscv_decode::Offset::WORD)
+            .unwrap()
+    );
     assert!(
         cached_hook_references(
             &elf,
@@ -241,7 +253,11 @@ fn cached_code_targets_are_not_counted_as_data() {
     let elf = Executable::read(&bytes).unwrap();
     // The synthetic text section occupies 0..32; the data classifier should
     // reject a code target even when the caller supplied it as a reference.
-    let (data, objects) = cached_data(&elf, &[(Address::new(0), Address::new(4), 16)], &stacks);
+    let (data, objects) = cached_data(
+        &elf,
+        &[(Address::new(0), Address::new(4), Address::new(16))],
+        &stacks,
+    );
     assert!(data.is_empty());
     assert!(objects.is_empty());
 }
@@ -533,7 +549,7 @@ mod terminal {
             functions: functions
                 .iter()
                 .map(|function| {
-                    let mut facts = crate::interrupts::fixture::facts(function.address.get(), 8);
+                    let mut facts = crate::interrupts::fixture::facts(function.address, 8);
                     facts.function = function.clone();
                     (function.address, facts)
                 })
@@ -587,7 +603,11 @@ mod terminal {
         let handler = u32::try_from(fixture.text + HANDLER).unwrap();
         assert_eq!(
             references,
-            [(Address::new(handler), Address::new(handler), fixture.data)]
+            [(
+                Address::new(handler),
+                Address::new(handler),
+                wide(fixture.data)
+            )]
         );
         let mut report = stacks(Vec::new());
         report.terminal_data = references;
@@ -613,7 +633,7 @@ mod terminal {
     fn the_exception_s_strict_code_is_this_gate_s() {
         let (fixture, references) = references(&[(None, HANDLER)], "other");
         assert_eq!(references.len(), 1);
-        assert_eq!(references[0].2, fixture.data);
+        assert_eq!(references[0].2, wide(fixture.data));
     }
 
     #[test]
@@ -626,8 +646,13 @@ mod terminal {
             [(
                 Address::new(hook),
                 Address::new(hook + 4),
-                fixture.data + 0x30
+                wide(fixture.data + 0x30)
             )]
         );
     }
+}
+
+/// An address the `object` writer's 64-bit field holds.
+fn wide(address: u64) -> Address<Space> {
+    Address::of_field("fixture address", address).unwrap()
 }

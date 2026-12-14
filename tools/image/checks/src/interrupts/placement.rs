@@ -48,18 +48,21 @@ struct CachedFunction {
 
 #[derive(Clone, Debug)]
 struct DataObject {
-    address: u64,
+    address: Address<Space>,
     size: u64,
     names: BTreeSet<String>,
 }
+
+/// The data objects references reach, by their address and size.
+type Objects = BTreeMap<(Address<Space>, u64), DataObject>;
 
 #[derive(Debug)]
 struct DataReference {
     function: Address<Space>,
     name: String,
     site: Address<Space>,
-    target: u64,
-    object: Option<(u64, u64)>,
+    target: Address<Space>,
+    object: Option<(Address<Space>, u64)>,
 }
 
 #[derive(Debug)]
@@ -158,7 +161,7 @@ fn union_bytes(region: Region, ranges: &[SramRange]) -> u64 {
 pub struct InterruptPlacement {
     functions: Vec<CachedFunction>,
     references: Vec<DataReference>,
-    objects: BTreeMap<(u64, u64), DataObject>,
+    objects: Objects,
     sram: Sram,
     code: recorded::CodeSummary,
     by_region: Vec<(oer_tools_image_report::hot::Place, usize, u64)>,
@@ -168,7 +171,9 @@ pub struct InterruptPlacement {
 impl InterruptPlacement {
     /// The handler code's references into cached memory, by relocation:
     /// the reading function and the address it names.
-    pub(crate) fn cached_references(&self) -> impl Iterator<Item = (Address<Space>, u64)> + '_ {
+    pub(crate) fn cached_references(
+        &self,
+    ) -> impl Iterator<Item = (Address<Space>, Address<Space>)> + '_ {
         self.references
             .iter()
             .map(|reference| (reference.function, reference.target))
@@ -265,15 +270,17 @@ impl InterruptPlacement {
                     name: reference.name.clone(),
                     function: reference.function.get(),
                     site: reference.site.get(),
-                    target: reference.target,
-                    object: reference.object,
+                    target: u64::from(reference.target.get()),
+                    object: reference
+                        .object
+                        .map(|(address, size)| (u64::from(address.get()), size)),
                 })
                 .collect(),
             objects: self
                 .objects
                 .values()
                 .map(|object| recorded::DataObject {
-                    address: object.address,
+                    address: u64::from(object.address.get()),
                     size: object.size,
                     names: object.names.iter().cloned().collect(),
                 })
@@ -382,18 +389,22 @@ fn cached_functions(
 
 fn cached_data(
     elf: &Executable<'_>,
-    references: &[(Address<Space>, Address<Space>, u64)],
+    references: &[super::Reference],
     stacks: &InterruptStacks,
-) -> (Vec<DataReference>, BTreeMap<(u64, u64), DataObject>) {
-    let mut symbols: BTreeMap<(u64, u64), DataObject> = BTreeMap::new();
+) -> (Vec<DataReference>, Objects) {
+    let mut symbols: Objects = BTreeMap::new();
     for symbol in elf
         .symbols()
         .filter(|symbol| symbol.defined && symbol.size > 0 && symbol.kind == SymbolKind::Data)
     {
+        // A symbol past 32 bits holds no address a reference makes.
+        let Ok(address) = Address::of_field("symbol address", symbol.address) else {
+            continue;
+        };
         symbols
-            .entry((symbol.address, symbol.size))
+            .entry((address, symbol.size))
             .or_insert_with(|| DataObject {
-                address: symbol.address,
+                address,
                 size: symbol.size,
                 names: BTreeSet::new(),
             })
@@ -412,12 +423,16 @@ fn cached_data(
             .filter(|object| {
                 target
                     .checked_sub(object.address)
-                    .is_some_and(|offset| offset < object.size)
+                    .is_some_and(|offset| u64::from(offset.get()) < object.size)
             })
             .min_by_key(|object| (object.size, object.address));
         // The hook's cache-safety test includes calls and function addresses.
         // Those are already measured as code, rather than as data objects.
-        if object.is_none() && code.iter().any(|section| section.contains(target)) {
+        if object.is_none()
+            && code
+                .iter()
+                .any(|section| section.contains(u64::from(target.get())))
+        {
             continue;
         }
         let key = object.map(|object| (object.address, object.size));
