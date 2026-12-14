@@ -174,6 +174,12 @@ impl Offset {
     /// The bytes of an RV32 word: the stride of a table of words.
     pub const WORD: Self = Self(4);
 
+    /// `bytes` bytes: every 32-bit value is an offset, such as a declared
+    /// place in a data object.
+    pub const fn new(bytes: u32) -> Self {
+        Self(bytes)
+    }
+
     /// The offset a file's `field` gives as `value`, refused where it does
     /// not fit 32 bits.
     ///

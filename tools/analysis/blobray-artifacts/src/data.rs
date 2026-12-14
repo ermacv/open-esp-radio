@@ -33,7 +33,7 @@ impl PreparedObject<'_> {
                 section,
                 offset,
                 length,
-            } => (*section as usize, *offset, *length),
+            } => (SectionIndex::new(*section as usize), *offset, *length),
             DataSelector::Symbol { symbol, length } => {
                 let symbol = self
                     .selected_symbol(occurrence, symbol)?
@@ -102,7 +102,7 @@ impl PreparedObject<'_> {
         };
         Ok(DataLocation {
             selector: selector.clone(),
-            section: index as u32,
+            section: index.get() as u32,
             section_range: CodeRange {
                 start: offset,
                 length,
@@ -128,7 +128,8 @@ impl PreparedObject<'_> {
         consume: impl FnOnce(DataView<'_>, &mut Work) -> Result<T>,
     ) -> Result<T> {
         let location = self.data_location(occurrence, selector, control)?;
-        let index = location.section as usize;
+        // The location is a record: its section becomes an index here.
+        let index = SectionIndex::new(location.section as usize);
         let offset = location.section_range.start;
         let length = location.section_range.length;
         let end = offset + length; // Checked by data_location.
@@ -151,7 +152,7 @@ impl PreparedObject<'_> {
         let file_start = file_range.start;
         let prepared = self
             .sections
-            .get(index)
+            .get(index.get())
             .and_then(Option::as_ref)
             .ok_or_else(|| invalid("prepared section missing"))?;
         let origin = self.read.origin(index)?;
@@ -205,7 +206,7 @@ impl PreparedObject<'_> {
         }
         let span = DataSpan {
             selector: selector.clone(),
-            section: index as u32,
+            section: index.get() as u32,
             section_range: CodeRange {
                 start: offset,
                 length,

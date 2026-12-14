@@ -35,7 +35,11 @@ pub(super) fn visit(
         artifact: ArtifactId::of_bytes_controlled(image.bytes(), control)?,
         location: ObjectLocation::Standalone,
     };
-    let table_section = image.file().contents().symbol_table_section().unwrap_or(0) as u32;
+    let table_section = image
+        .file()
+        .contents()
+        .symbol_table_section()
+        .map_or(0, |table| table.get() as u32);
     let mut at = 0;
     while at < uses.len() {
         let section = uses[at].relocation.section;
@@ -56,8 +60,8 @@ pub(super) fn visit(
                 }
                 let (symbol, definition, target_section, offset, binding) = match &use_.symbol {
                     Some(symbol) => (
-                        symbol.index as u64,
-                        if symbol.index == 0 {
+                        symbol.index.get() as u64,
+                        if symbol.index.get() == 0 {
                             SymbolDefinition::Null
                         } else if !symbol.defined {
                             SymbolDefinition::Undefined
@@ -66,13 +70,13 @@ pub(super) fn visit(
                         } else {
                             SymbolDefinition::Absolute
                         },
-                        symbol.section.map(|section| section as u32),
+                        symbol.section.map(|section| section.get() as u32),
                         symbol.address,
                         u8::from(symbol.global),
                     ),
                     None => {
                         let target_section = match use_.relocation.target {
-                            Target::Section(section) => Some(section as u32),
+                            Target::Section(section) => Some(section.get() as u32),
                             _ => None,
                         };
                         let value = use_.value.elf_value().unwrap_or(0);
@@ -108,7 +112,7 @@ pub(super) fn visit(
                     symbol_type: 0,
                 });
                 raw.push(FunctionRelocation {
-                    section: section as u32,
+                    section: section.get() as u32,
                     index: index as u64,
                     offset: use_.relocation.at,
                     relocation_type: use_.relocation.r_type,
@@ -121,7 +125,7 @@ pub(super) fn visit(
                     .saturating_mul(u64::from(usize::BITS - raw.len().leading_zeros())),
             )?;
             raw.sort_unstable_by_key(|raw| (raw.offset, raw.index));
-            let references = PreparedReferences::new(&raw, section as u32, &isa, control)?;
+            let references = PreparedReferences::new(&raw, section.get() as u32, &isa, control)?;
             for (index, raw) in references.iter().enumerate() {
                 control.checkpoint(1)?;
                 if oer_tools_analysis_riscv_program::rv32::kind(raw.relocation_type).role

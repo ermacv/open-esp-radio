@@ -521,8 +521,9 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
     let shoff = u32::from_le_bytes(elf[32..36].try_into().unwrap()) as usize;
     for (index, bytes) in indices.into_iter().zip([info, abbrev]) {
         let at = elf.len() as u32;
-        elf[shoff + index * 40 + 16..shoff + index * 40 + 20].copy_from_slice(&at.to_le_bytes());
-        elf[shoff + index * 40 + 20..shoff + index * 40 + 24]
+        elf[shoff + index.get() * 40 + 16..shoff + index.get() * 40 + 20]
+            .copy_from_slice(&at.to_le_bytes());
+        elf[shoff + index.get() * 40 + 20..shoff + index.get() * 40 + 24]
             .copy_from_slice(&(bytes.len() as u32).to_le_bytes());
         elf.extend_from_slice(&bytes);
     }

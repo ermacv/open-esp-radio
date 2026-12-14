@@ -1286,7 +1286,7 @@ mod tests {
             .collect();
         Function::of(&Code {
             member: member.into(),
-            symbol,
+            symbol: oer_tools_analysis_elf::SymbolIndex::new(symbol),
             name,
             bytes: &bytes,
             sites: vec![],

@@ -200,7 +200,7 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 ),
                 size: u32::try_from(function.size).unwrap(),
                 names: vec![name.into()],
-                section: 0,
+                section: oer_tools_analysis_elf::SectionIndex::new(0),
             }
         });
         let code = same_level_handler_placement(handlers.clone());

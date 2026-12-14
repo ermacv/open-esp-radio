@@ -43,7 +43,7 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
             address: oer_tools_analysis_riscv_decode::Address::new(entry),
             size: 0x40,
             names: vec![name.to_owned()],
-            section: 1,
+            section: oer_tools_analysis_elf::SectionIndex::new(1),
         },
         frame: Some(0),
         source: None,

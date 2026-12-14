@@ -19,7 +19,7 @@ pub struct Function {
     /// Every symbol name at `address`, raw and sorted.
     pub names: Vec<String>,
     /// Index of the section that holds it.
-    pub section: usize,
+    pub section: oer_tools_analysis_elf::SectionIndex,
 }
 
 impl Function {
@@ -64,7 +64,7 @@ pub struct Code<'data> {
     /// Archive member, or empty for a standalone file.
     pub member: String,
     /// Index of its symbol in the static symbol table.
-    pub symbol: usize,
+    pub symbol: oer_tools_analysis_elf::SymbolIndex,
     pub name: &'data str,
     pub bytes: &'data [u8],
     pub sites: Vec<Site>,
@@ -79,7 +79,7 @@ pub struct Code<'data> {
 /// end. Mapping symbols (`$x`, `$d`) and local labels (`.L`) are not
 /// functions.
 pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
-    let sections: BTreeMap<usize, LinkedSection<'_>> = file
+    let sections: BTreeMap<oer_tools_analysis_elf::SectionIndex, LinkedSection<'_>> = file
         .sections()
         .map(|section| (section.index, section))
         .collect();
@@ -101,7 +101,10 @@ pub fn functions(file: &Executable<'_>) -> Result<Vec<Function>> {
             Ok((s.address, end))
         })
         .collect::<Result<Vec<(u64, u64)>>>()?;
-    let mut by_address: BTreeMap<Address<Image>, (u32, Vec<String>, usize)> = BTreeMap::new();
+    let mut by_address: BTreeMap<
+        Address<Image>,
+        (u32, Vec<String>, oer_tools_analysis_elf::SectionIndex),
+    > = BTreeMap::new();
     for s in file.symbols() {
         let untyped_entry = s.kind == SymbolKind::Unknown
             && s.global
@@ -185,7 +188,8 @@ fn sized_functions<'data>(
     member: &str,
     keep: impl Fn(&Symbol<'data>) -> bool,
 ) -> Result<Vec<Code<'data>>> {
-    let mut relocations: BTreeMap<usize, Vec<Relocation>> = BTreeMap::new();
+    let mut relocations: BTreeMap<oer_tools_analysis_elf::SectionIndex, Vec<Relocation>> =
+        BTreeMap::new();
     for s in file.sections() {
         relocations.insert(s.index, file.relocations(s.index)?);
     }

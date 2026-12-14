@@ -22,7 +22,7 @@ use oer_tools_analysis_journal_run::{
     planes::{self, Mark},
     run,
 };
-use oer_tools_analysis_riscv_decode::{Address, Image as Space};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space, Offset};
 use oer_tools_analysis_riscv_execute::{Memory, Reg};
 
 use crate::{
@@ -38,9 +38,15 @@ pub enum Argument {
     /// A constant.
     Value(u32),
     /// The address of a data object of the image, plus an offset.
-    Address { object: &'static str, offset: u32 },
+    Address {
+        object: &'static str,
+        offset: Offset,
+    },
     /// The byte at a data object's offset, as the registration left it.
-    Byte { object: &'static str, offset: u32 },
+    Byte {
+        object: &'static str,
+        offset: Offset,
+    },
 }
 
 /// `arguments` resolved over the image's data objects (`object`, an
@@ -62,13 +68,15 @@ pub fn resolve(
                     offset,
                     // The object's address and the offset into it: the
                     // register's word.
-                } => object(name).and_then(|at| at.get().checked_add(offset)),
+                } => object(name)
+                    .and_then(|at| at.checked_add(offset))
+                    .map(Address::get),
                 Argument::Byte {
                     object: name,
                     offset,
                 } => object(name)
-                    .and_then(|at| at.get().checked_add(offset))
-                    .and_then(|at| memory.read(Address::new(at), 1))
+                    .and_then(|at| at.checked_add(offset))
+                    .and_then(|at| memory.read(at, 1))
                     .and_then(|bytes| bytes.first().copied())
                     .map(u32::from),
             };
@@ -141,10 +149,16 @@ const A3: Reg = Reg::constant::<13>();
 /// The library's state, which its entries' callers point into.
 const PHY_PARAM: &str = "phy_param";
 
+/// `phy_param + 0xa8`, the address `phy_txdc_cal_init` takes.
+const PHY_PARAM_A8: Argument = Argument::Address {
+    object: PHY_PARAM,
+    offset: Offset::new(0xa8),
+};
+
 /// `phy_param`'s byte 9, which `phy_param_track_tot` passes its children.
 const PHY_PARAM_9: Argument = Argument::Byte {
     object: PHY_PARAM,
-    offset: 9,
+    offset: Offset::new(9),
 };
 
 /// The debug policy's two bytes of the forced pass and the forced
@@ -275,13 +289,7 @@ impl Family {
                 &[(Reg::A0, Argument::Value(1)), (Reg::A1, Argument::Value(0))]
             }
             Self::TxDc => &[
-                (
-                    Reg::A0,
-                    Argument::Address {
-                        object: PHY_PARAM,
-                        offset: 0xa8,
-                    },
-                ),
+                (Reg::A0, PHY_PARAM_A8),
                 (Reg::A1, Argument::Value(0xf)),
                 (A2, Argument::Value(0)),
                 (A3, Argument::Value(0)),
@@ -675,14 +683,14 @@ mod tests {
                 Reg::A1,
                 Argument::Address {
                     object: "state",
-                    offset: 0xa8,
+                    offset: Offset::new(0xa8),
                 },
             ),
             (
                 A2,
                 Argument::Byte {
                     object: "state",
-                    offset: 2,
+                    offset: Offset::new(2),
                 },
             ),
             // An object the image does not have, and a byte no segment
@@ -691,14 +699,14 @@ mod tests {
                 A3,
                 Argument::Address {
                     object: "other",
-                    offset: 0,
+                    offset: Offset::new(0),
                 },
             ),
             (
                 Reg::constant::<14>(),
                 Argument::Byte {
                     object: "state",
-                    offset: 4,
+                    offset: Offset::new(4),
                 },
             ),
         ];

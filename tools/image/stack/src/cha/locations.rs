@@ -15,9 +15,10 @@ pub(super) struct Locations {
     pub(super) aliases: BTreeMap<(Address<Image>, u8), u32>,
     /// Potential alternate entries, collected in the alias pass. Section
     /// identities prevent equal numerical PCs in different sections merging.
-    pub(super) entries: BTreeSet<(usize, Address<Image>)>,
+    pub(super) entries: BTreeSet<(oer_tools_analysis_elf::SectionIndex, Address<Image>)>,
     /// An unknown local jump or decoding gap prevents a straight-line proof.
-    pub(super) unclosed: BTreeMap<(usize, Address<Image>), Address<Image>>,
+    pub(super) unclosed:
+        BTreeMap<(oer_tools_analysis_elf::SectionIndex, Address<Image>), Address<Image>>,
 }
 
 impl Locations {

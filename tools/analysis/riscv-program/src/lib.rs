@@ -321,7 +321,11 @@ impl ImageMemory for ProgramView<'_> {
     fn capture_id(&self) -> Option<u64> {
         Some(self.capture_id)
     }
-    fn declaration(&self, address: Address<Image>, length: u64) -> Option<u32> {
+    fn declaration(
+        &self,
+        address: Address<Image>,
+        length: u64,
+    ) -> Option<oer_tools_analysis_riscv_model::DeclarationIndex> {
         self.declarations
             .iter()
             .position(|declaration| {
@@ -329,7 +333,7 @@ impl ImageMemory for ProgramView<'_> {
                     .declared
                     .covers(u64::from(address.get()), length)
             })
-            .and_then(|index| u32::try_from(index).ok())
+            .and_then(oer_tools_analysis_riscv_model::DeclarationIndex::of_position)
     }
     fn read_constant(
         &self,
@@ -571,11 +575,17 @@ pub(crate) mod tests {
         let declared = [word(0x3004, 0xa1b2_c3d4)];
         assert_eq!(
             read(&declared, 0x3004, 4).unwrap(),
-            (Some(vec![0xd4, 0xc3, 0xb2, 0xa1]), Some(0))
+            (
+                Some(vec![0xd4, 0xc3, 0xb2, 0xa1]),
+                Some(oer_tools_analysis_riscv_model::DeclarationIndex::new(0))
+            )
         );
         assert_eq!(
             read(&declared, 0x3006, 1).unwrap(),
-            (Some(vec![0xb2]), Some(0))
+            (
+                Some(vec![0xb2]),
+                Some(oer_tools_analysis_riscv_model::DeclarationIndex::new(0))
+            )
         );
         // A load only partly in it reads nothing constant.
         assert_eq!(read(&declared, 0x3002, 4).unwrap(), (None, None));
@@ -585,7 +595,10 @@ pub(crate) mod tests {
         let both = [word(0x3004, 7), range(0x3000, 4)];
         assert_eq!(
             read(&both, 0x3000, 4).unwrap(),
-            (Some(vec![0x11, 0x22, 0x33, 0x44]), Some(1))
+            (
+                Some(vec![0x11, 0x22, 0x33, 0x44]),
+                Some(oer_tools_analysis_riscv_model::DeclarationIndex::new(1))
+            )
         );
         // Refused: an unaligned word, a range outside a data section's file
         // bytes, two declarations that overlap.

@@ -187,5 +187,8 @@ fn the_declarations_a_function_read_are_named_once_each() {
             declaration: 1,
         },
     ];
-    assert_eq!(read(&records, &mut Work::new(u64::MAX)).unwrap(), [0, 1]);
+    assert_eq!(
+        read(&records, &mut Work::new(u64::MAX)).unwrap(),
+        [DeclarationIndex::new(0), DeclarationIndex::new(1)]
+    );
 }

@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use oer_tools_analysis_blobray_application as app;
 use oer_tools_analysis_riscv_model::{
-    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, Declaration, Declared, Error,
-    ErrorCode, LimitReason, OperationLimits, ReadOnlyWindow, Result, Work,
+    AnalysisLimited, AnalysisResources, AnalysisUsage, CallAbi, Declaration, DeclarationIndex,
+    Declared, Error, ErrorCode, LimitReason, OperationLimits, ReadOnlyWindow, Result, Work,
 };
 use std::io::Write;
 use std::{
@@ -2087,7 +2087,14 @@ fn parameter_origins(
                 writeln!(out, "{}", crate::parameter_origins::shared_human(name))
                     .map_err(io_error)?;
             }
-            for (index, checked) in declarations.iter().enumerate() {
+            for (position, checked) in declarations.iter().enumerate() {
+                // The caller's list as the records name it.
+                let index = DeclarationIndex::of_position(position).ok_or_else(|| {
+                    Error::new(
+                        ErrorCode::InvalidRequest,
+                        "more declarations than a record can name",
+                    )
+                })?;
                 writeln!(
                     out,
                     "{}",

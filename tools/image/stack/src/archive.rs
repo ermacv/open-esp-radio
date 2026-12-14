@@ -103,7 +103,7 @@ struct Relocation {
 
 /// A function of an object: its section, start and size.
 struct Function {
-    section: usize,
+    section: oer_tools_analysis_elf::SectionIndex,
     start: u64,
     size: u64,
 }
@@ -118,7 +118,7 @@ struct Object<'data> {
     elf: oer_tools_analysis_elf::Object<'data>,
     functions: BTreeMap<String, Function>,
     /// Each code section's relocations, in offset order.
-    relocations: BTreeMap<usize, Vec<Relocation>>,
+    relocations: BTreeMap<oer_tools_analysis_elf::SectionIndex, Vec<Relocation>>,
 }
 
 /// A relocation of a call (`auipc`+`jalr`).
@@ -158,7 +158,7 @@ impl<'data> Object<'data> {
             oer_tools_analysis_riscv_decode::FileSet::Declared(declared) => Some(declared.set),
             oer_tools_analysis_riscv_decode::FileSet::Undeclared => None,
         };
-        let executable: BTreeSet<usize> = contents
+        let executable: BTreeSet<oer_tools_analysis_elf::SectionIndex> = contents
             .sections()
             .filter(|section| section.executable)
             .map(|section| section.index)
@@ -206,7 +206,11 @@ impl<'data> Object<'data> {
     }
 
     /// The decoded instruction at `offset` of `section`.
-    fn instruction(&self, section: usize, offset: u64) -> Option<(Instruction, u64)> {
+    fn instruction(
+        &self,
+        section: oer_tools_analysis_elf::SectionIndex,
+        offset: u64,
+    ) -> Option<(Instruction, u64)> {
         let data = self.elf.contents().section(section).ok()?.data;
         let bytes = data.get(usize::try_from(offset).ok()?..)?;
         let decoded = decode(bytes, self.declared?).ok()?;
@@ -217,7 +221,11 @@ impl<'data> Object<'data> {
     }
 
     /// The function of `section` that holds `offset`.
-    fn containing(&self, section: usize, offset: u64) -> Option<&str> {
+    fn containing(
+        &self,
+        section: oer_tools_analysis_elf::SectionIndex,
+        offset: u64,
+    ) -> Option<&str> {
         self.functions
             .iter()
             .find(|(_, function)| {

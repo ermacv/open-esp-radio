@@ -46,7 +46,10 @@ fn name<'d>(symbol: &oer_tools_analysis_elf::RawSymbol<'d>) -> Result<&'d [u8]> 
 }
 /// The place of a symbol of the section `index`, or none for a symbol of
 /// another section or of none.
-fn offset_in(symbol: &oer_tools_analysis_elf::RawSymbol<'_>, index: usize) -> Option<u64> {
+fn offset_in(
+    symbol: &oer_tools_analysis_elf::RawSymbol<'_>,
+    index: oer_tools_analysis_elf::SectionIndex,
+) -> Option<u64> {
     match symbol.place {
         oer_tools_analysis_elf::Place::InSection { section, offset } if section == index => {
             Some(offset)
@@ -61,7 +64,7 @@ fn offset_in(symbol: &oer_tools_analysis_elf::RawSymbol<'_>, index: usize) -> Op
 /// where its offsets are the code's addresses (an object).
 pub fn data_ranges(
     file: &oer_tools_analysis_elf::Contents<'_>,
-    section_index: usize,
+    section_index: oer_tools_analysis_elf::SectionIndex,
     origin: u64,
     control: &mut Work,
 ) -> Result<std::result::Result<DataRanges, MappingBeyondRv32>> {
@@ -141,7 +144,7 @@ mod tests {
 
     /// A relocatable RV32 object whose `.text` holds eight bytes and a `$d`
     /// mapping symbol at offset 4, with the `.text` section index.
-    fn object() -> (Vec<u8>, usize) {
+    fn object() -> (Vec<u8>, oer_tools_analysis_elf::SectionIndex) {
         let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
         let text = object.section_id(StandardSection::Text);
         object.append_section_data(text, &[0; 8], 4);
@@ -216,7 +219,7 @@ mod tests {
             .find(|s| s.name == Some(b"$d".as_slice()))
             .unwrap()
             .index;
-        let at = (table.file_offset + 16 * entry as u64) as usize;
+        let at = (table.file_offset + 16 * entry.get() as u64) as usize;
         bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
         let error = data_ranges(
             oer_tools_analysis_elf::Object::read(&bytes)
@@ -258,7 +261,7 @@ mod tests {
             .find(|s| s.name == Some(b"other".as_slice()))
             .unwrap()
             .index;
-        let at = (table.file_offset + 16 * entry as u64) as usize;
+        let at = (table.file_offset + 16 * entry.get() as u64) as usize;
         bytes[at..at + 4].copy_from_slice(&0x00ff_ffffu32.to_le_bytes());
         let ranges = data_ranges(
             oer_tools_analysis_elf::Object::read(&bytes)

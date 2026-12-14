@@ -832,7 +832,7 @@ fn inspect_function_as(
         FunctionInput {
             traps,
             image: Some(&view),
-            section: function.section as u32,
+            section: function.section.get() as u32,
             extent: CodeRange {
                 start: function.address.get().into(),
                 length: function.size.into(),
@@ -847,7 +847,7 @@ fn inspect_function_as(
         &DispatchTables {
             recognized: RecognizedTables {
                 entries: &ReadOnlyTables { image },
-                section: function.section as u32,
+                section: function.section.get() as u32,
             },
             known: &jumps,
         },
@@ -914,7 +914,7 @@ fn function_facts(
     let tables = DispatchTables {
         recognized: RecognizedTables {
             entries: &ReadOnlyTables { image: elf },
-            section: function.section as u32,
+            section: function.section.get() as u32,
         },
         known: &jumps,
     };
@@ -933,7 +933,7 @@ fn function_facts(
         let tables = DispatchTables {
             recognized: RecognizedTables {
                 entries: &ReadOnlyTables { image: elf },
-                section: function.section as u32,
+                section: function.section.get() as u32,
             },
             known: &jumps,
         };

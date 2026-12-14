@@ -138,7 +138,7 @@ fn image(
             ".data" => base + 0x2000,
             _ => 0,
         };
-        patches.push((shoff + section.index * 40 + 12, address));
+        patches.push((shoff + section.index.get() * 40 + 12, address));
         if let Some(target) = section.relocates {
             let target = file.section(target).unwrap();
             let address = match target.name {
@@ -159,7 +159,7 @@ fn image(
             && file.section(section).unwrap().name == ".text"
         {
             patches.push((
-                symbols.file_offset as usize + symbol.index * 16 + 4,
+                symbols.file_offset as usize + symbol.index.get() * 16 + 4,
                 base + offset as u32,
             ));
         }
@@ -299,7 +299,7 @@ fn unsupported_targets_are_retained_and_numerical_projection_fails_explicitly() 
     let functions = crate::code::functions(&file).unwrap();
     let lookup = FunctionLookup::new(&functions, &mut Work::new(u64::MAX)).unwrap();
     let relocation = Relocation {
-        section: 1,
+        section: oer_tools_analysis_elf::SectionIndex::new(1),
         at: 0x1000,
         r_type: 0xff,
         target: Target::Other,

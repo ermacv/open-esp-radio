@@ -227,7 +227,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
         let tables = DispatchTables {
             recognized: RecognizedTables {
                 entries: &ReadOnlyTables { image: facts },
-                section: function.section as u32,
+                section: function.section.get() as u32,
             },
             known: &[],
         };
@@ -290,7 +290,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
             FunctionInput {
                 traps: oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
                 image: Some(&view),
-                section: function.section as u32,
+                section: function.section.get() as u32,
                 extent: CodeRange {
                     start: u64::from(function.address.get()),
                     length: function.size.into(),
@@ -304,7 +304,7 @@ fn recognized(elf: &[u8]) -> (Vec<FunctionRecord>, Vec<JumpDispatch>) {
             },
             &RecognizedTables {
                 entries: &ReadOnlyTables { image: facts },
-                section: function.section as u32,
+                section: function.section.get() as u32,
             },
             &oer_tools_analysis_riscv_lift::StructuralRiscvDecoder(crate::tests::declared_decoder()),
             &mut Work::new(u64::MAX),

@@ -162,12 +162,12 @@ struct PairBytes {
     high_word: usize,
     low_word: usize,
     high_site: u32,
-    label: usize,
+    label: oer_tools_analysis_elf::SymbolIndex,
     symbols: usize,
     target: u32,
-    section: usize,
+    section: oer_tools_analysis_elf::SectionIndex,
     spare: usize,
-    foreign_section: usize,
+    foreign_section: oer_tools_analysis_elf::SectionIndex,
 }
 
 fn pair_bytes(elf: &[u8]) -> PairBytes {
@@ -307,8 +307,8 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
             })
             .unwrap()
     };
-    let name = get_u32(&elf, p.symbols + p.label * 16);
-    set_u32(&mut elf, p.symbols + other_label * 16, name);
+    let name = get_u32(&elf, p.symbols + p.label.get() * 16);
+    set_u32(&mut elf, p.symbols + other_label.get() * 16, name);
     with_audit(&elf, |image, analysis, audit| {
         let function = named(analysis, "different");
         let p = audit
@@ -352,13 +352,13 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
                 set_u32(
                     &mut elf,
                     p.low + 4,
-                    (wrong as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I.0,
+                    (wrong.get() as u32) << 8 | rv32::R_RISCV_PCREL_LO12_I.0,
                 );
             }
             3 => {
                 // Same numeric AUIPC address, but a label in another section.
-                elf[p.symbols + p.label * 16 + 14..p.symbols + p.label * 16 + 16]
-                    .copy_from_slice(&(p.foreign_section as u16).to_le_bytes());
+                elf[p.symbols + p.label.get() * 16 + 14..p.symbols + p.label.get() * 16 + 16]
+                    .copy_from_slice(&(p.foreign_section.get() as u16).to_le_bytes());
             }
             _ => set_u32(&mut elf, p.low + 8, 4),
         }
@@ -430,13 +430,17 @@ fn addends_and_interior_symbols_keep_the_original_function_possible() {
                 .unwrap(),
         )
     };
-    set_u32(&mut interior, p.symbols + index * 16 + 4, p.target + 2);
-    interior[p.symbols + index * 16 + 14..p.symbols + index * 16 + 16]
-        .copy_from_slice(&(section as u16).to_le_bytes());
+    set_u32(
+        &mut interior,
+        p.symbols + index.get() * 16 + 4,
+        p.target + 2,
+    );
+    interior[p.symbols + index.get() * 16 + 14..p.symbols + index.get() * 16 + 16]
+        .copy_from_slice(&(section.get() as u16).to_le_bytes());
     set_u32(
         &mut interior,
         p.high + 4,
-        (index as u32) << 8 | rv32::R_RISCV_PCREL_HI20.0,
+        (index.get() as u32) << 8 | rv32::R_RISCV_PCREL_HI20.0,
     );
     set_materialized_target(&mut interior, &p, p.target + 2);
     assert_barrier(&interior, UnknownUse::NonExactAddress);

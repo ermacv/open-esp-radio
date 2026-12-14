@@ -118,7 +118,7 @@ fn at_address(mut bytes: Vec<u8>, name: &str, address: u64) -> Vec<u8> {
         1 => (field(&bytes, 0x20, 4), field(&bytes, 0x2e, 2), 0x0c, 4),
         _ => (field(&bytes, 0x28, 8), field(&bytes, 0x3a, 2), 0x10, 8),
     };
-    let at = table + index * entry + sh_addr;
+    let at = table + index.get() * entry + sh_addr;
     bytes[at..at + width].copy_from_slice(&address.to_le_bytes()[..width]);
     bytes
 }
@@ -134,7 +134,7 @@ fn linked(mut bytes: Vec<u8>, base: u64) -> Vec<u8> {
         let sections: Vec<usize> = contents
             .sections()
             .filter(|s| s.allocated)
-            .map(|s| s.index)
+            .map(|s| s.index.get())
             .collect();
         let symbols = contents
             .sections()

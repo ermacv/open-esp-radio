@@ -1,6 +1,6 @@
 //! Borrowed ELF function views; no linker or ISA semantics.
 use oer_tools_analysis_blobray_domain::*;
-use oer_tools_analysis_elf::{Place, RawSymbol, SectionKind, Target};
+use oer_tools_analysis_elf::{Place, RawSymbol, SectionIndex, SectionKind, SymbolIndex, Target};
 use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
@@ -73,7 +73,7 @@ impl<'a> Read<'a> {
 
     /// Where the place 0 of `section` lies in the function's address
     /// space: the section's address in an image, its start in an object.
-    fn origin(&self, section: usize) -> Result<u64> {
+    fn origin(&self, section: SectionIndex) -> Result<u64> {
         match self {
             Self::Object(_) => Ok(0),
             Self::Executable { file, .. } => file
@@ -176,7 +176,7 @@ pub fn prepare_captured<'a>(
             SectionKind::DynamicSymbolTable => dynamic_tables += 1,
             _ => {}
         }
-        section_count = section_count.max(section.index.saturating_add(1));
+        section_count = section_count.max(section.index.get().saturating_add(1));
     }
     if static_tables > 1 || dynamic_tables > 1 {
         // The ELF gABI allows one section of each symbol table type.
@@ -232,13 +232,14 @@ impl<'data> PreparedObject<'data> {
             SymbolTableKind::Dynamic => contents.dynamic_symbol_table_section(),
         };
         if symbol.object != *occurrence
-            || !physical
-                .is_some_and(|physical| physical != 0 && symbol.table_section as usize == physical)
+            || !physical.is_some_and(|physical| {
+                physical.get() != 0 && symbol.table_section as usize == physical.get()
+            })
         {
             return Ok(None);
         }
         // Lossless on the 64-bit host (the `compile_error!` above).
-        let index = symbol.index as usize;
+        let index = SymbolIndex::new(symbol.index as usize);
         match symbol.table {
             SymbolTableKind::Static => contents.raw_symbol_at(index),
             SymbolTableKind::Dynamic => contents.raw_dynamic_symbol_at(index),
@@ -249,19 +250,19 @@ impl<'data> PreparedObject<'data> {
 
     fn prepare_section(
         &mut self,
-        section_index: usize,
+        section_index: SectionIndex,
         occurrence: &ObjectId,
         control: &mut Work,
     ) -> Result<std::result::Result<(), FunctionBlock>> {
         if self
             .sections
-            .get(section_index)
+            .get(section_index.get())
             .is_some_and(Option::is_some)
         {
             return Ok(Ok(()));
         }
         let contents = self.read.contents();
-        let table_section = contents.symbol_table_section().unwrap_or(0);
+        let table_section = contents.symbol_table_section().map_or(0, SectionIndex::get);
         control.phase(RunPhase::PrepareSection)?;
         // The one relocation section of this section, read as its own
         // table: its physical index and the index of each record.
@@ -302,7 +303,7 @@ impl<'data> PreparedObject<'data> {
             // A record with `r_sym = 0` (notably RELAX/ALIGN) keeps the
             // physical null-symbol index.
             let target = match relocation.target {
-                Target::Symbol(index) => index,
+                Target::Symbol(index) => index.get(),
                 Target::Absolute => 0,
                 Target::Section(_) | Target::Other => {
                     return Ok(Err(FunctionBlock::Relocations(
@@ -336,7 +337,9 @@ impl<'data> PreparedObject<'data> {
                         symbol_type: 0,
                     }
                 } else {
-                    let symbol = contents.raw_symbol_at(target).map_err(elf)?;
+                    let symbol = contents
+                        .raw_symbol_at(SymbolIndex::new(target))
+                        .map_err(elf)?;
                     let name = symbol
                         .name
                         .ok_or_else(|| malformed("relocation target name unreadable"))?;
@@ -364,7 +367,7 @@ impl<'data> PreparedObject<'data> {
             };
             relocations.push(FunctionRelocation {
                 // `records` is empty without a relocation section.
-                section: relocation_section.unwrap_or(0) as u32,
+                section: relocation_section.map_or(0, |section| section.get() as u32),
                 index: record.index as u64,
                 // `r_offset`: the place in an object, the address in an image.
                 offset: origin
@@ -390,7 +393,7 @@ impl<'data> PreparedObject<'data> {
         };
         let slot = self
             .sections
-            .get_mut(section_index)
+            .get_mut(section_index.get())
             .ok_or_else(|| malformed("section index outside the section table"))?;
         *slot = Some(PreparedSection {
             relocations,
@@ -506,7 +509,7 @@ impl<'data> PreparedObject<'data> {
         };
         let prepared = self
             .sections
-            .get(section_index)
+            .get(section_index.get())
             .and_then(Option::as_ref)
             .ok_or_else(|| invariant("prepared section missing"))?;
         control.phase(RunPhase::AnalyzeFunction)?;
@@ -515,7 +518,7 @@ impl<'data> PreparedObject<'data> {
                 start: self.read.start(extent.start)?,
                 length: extent.length,
                 image: image.map(|v| v as &dyn ImageMemory),
-                section: section_index as u32,
+                section: section_index.get() as u32,
                 code,
                 relocations: &prepared.relocations,
                 data_ranges: &prepared.mappings.ranges,
@@ -530,7 +533,7 @@ impl<'data> PreparedObject<'data> {
 /// none where its value is no address in a section.
 fn target_section(place: Place) -> Option<u32> {
     match place {
-        Place::InSection { section, .. } => Some(section as u32),
+        Place::InSection { section, .. } => Some(section.get() as u32),
         Place::ThreadLocal { .. }
         | Place::Outside { .. }
         | Place::Absolute
@@ -560,11 +563,11 @@ mod tests {
     fn a_target_with_no_address_in_a_section_is_other_and_has_no_section() {
         for place in [
             Place::ThreadLocal {
-                section: 3,
+                section: SectionIndex::new(3),
                 offset: 0x10,
             },
             Place::Outside {
-                section: 3,
+                section: SectionIndex::new(3),
                 value: 0,
             },
         ] {
@@ -575,7 +578,7 @@ mod tests {
             );
         }
         let in_section = Place::InSection {
-            section: 3,
+            section: SectionIndex::new(3),
             offset: 4,
         };
         assert_eq!(

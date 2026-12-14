@@ -150,7 +150,7 @@ pub(crate) fn select(
             (Some(section), None) => {
                 let (_, functions) = groups
                     .entry((section.file.as_str(), section.name.as_str()))
-                    .or_insert_with(|| (section.index, BTreeSet::new()));
+                    .or_insert_with(|| (section.index.get(), BTreeSet::new()));
                 functions.extend(reach.functions.iter().cloned());
             }
             (Some(first), Some(second)) => {

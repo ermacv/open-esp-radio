@@ -110,7 +110,7 @@ mod tests {
             .unwrap()
             .index;
         bytes[16..18].copy_from_slice(&e_type.to_le_bytes());
-        (bytes, u32::try_from(index).unwrap())
+        (bytes, u32::try_from(index.get()).unwrap())
     }
 
     fn exported(e_type: u16) -> Result<DataExport> {

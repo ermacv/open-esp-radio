@@ -38,7 +38,7 @@ pub trait ImageMemory {
     ) -> Result<bool>;
     /// The index of the caller's declaration that `read_constant` reads for
     /// `[address, address + length)`, if one does.
-    fn declaration(&self, _address: Address<Image>, _length: u64) -> Option<u32> {
+    fn declaration(&self, _address: Address<Image>, _length: u64) -> Option<DeclarationIndex> {
         None
     }
 }
