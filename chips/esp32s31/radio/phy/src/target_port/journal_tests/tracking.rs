@@ -532,6 +532,26 @@ fn both_branches_trace_the_vendor_s_order() {
     assert_eq!(temperature, WARM, "the channel's reading");
 }
 
+/// The transmit branch's reference is the temperature that decided it,
+/// not the reading the common branch's channel made after it (the
+/// vendor's `phy_cal_param_track` commits that reading; tasks/682): both
+/// branches decided at 0, the channel reading [`WARM`].
+#[test]
+fn the_transmit_branch_s_reference_is_the_temperature_that_decided_it() {
+    let mut log = JournalLog::new(ready());
+    let ran = program(&mut log, fresh, DUE);
+    assert_eq!(
+        ran.answer,
+        Ok(CalibrationProgress {
+            common: true,
+            transmit: true,
+        })
+    );
+    let (temperature, _, transmit) = ran.state.calibration_references();
+    assert_eq!(temperature, WARM, "the channel's reading");
+    assert_eq!(transmit, 0, "the deciding temperature");
+}
+
 /// The transmit branch alone: the common one's reference is at the
 /// temperature, the transmit one's 50 below it.
 #[test]

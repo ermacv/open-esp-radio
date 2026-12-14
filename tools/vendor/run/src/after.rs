@@ -15,7 +15,7 @@ use oer_chips_esp32s31_radio_phy::{
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
-        Branch, CalibrationBranches, Temperature, TemperatureShift, TrackingDecision,
+        Branch, CalibrationBranches, Measured, Temperature, TemperatureShift, TrackingDecision,
         TrackingInputs, i2c,
     },
     tx_dc, tx_power,
@@ -414,12 +414,34 @@ impl Family {
 
     /// Our procedure over `hardware`, the `state` our registration left
     /// and the `tuned` channel it answered, its waits on `counter`.
+    /// What our side does before its compared part: for the pass, the
+    /// measurement, an operation of its own that the pass's owner makes
+    /// before the pass (tasks/682), so that only `pass` is compared with
+    /// `phy_param_track_tot`. The vendor's read at that function's end lies
+    /// inside its call of `phy_tsens_temp_read`, held by that pair.
+    fn before(
+        self,
+        counter: &Counting<'_, Devices>,
+        hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        state: &mut PhyState,
+    ) -> Result<Option<Measured>, String> {
+        match self {
+            Self::Pass | Self::PassForced => {
+                measure(counter, hardware, state, &mut NoopPhyTargetObserver)
+                    .map(Some)
+                    .map_err(|error| format!("our measurement before the pass: {error:?}"))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn ours(
         self,
         counter: &Counting<'_, Devices>,
         hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
         state: &mut PhyState,
         tuned: oer_chips_esp32s31_radio_phy::ChannelRequest,
+        measured: Option<Measured>,
     ) -> Option<Result<String, String>> {
         let mut grant = Grant::default();
         match self {
@@ -542,9 +564,11 @@ impl Family {
             // Ours measures first, then decides by the vendor's numbers,
             // then runs the pass (tasks/682): the vendor's last child, the
             // temperature, is ours's first step.
+            // Ours decides by the vendor's numbers on the measurement made
+            // before the compared part, then runs the pass (tasks/682).
             Self::Pass | Self::PassForced => Some(
-                measure(counter, hardware, state, &mut NoopPhyTargetObserver)
-                    .map_err(|error| format!("the measurement: {error:?}"))
+                measured
+                    .ok_or_else(|| "no measurement before the pass".to_owned())
                     .and_then(|measured| {
                         let inputs = state
                             .tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
@@ -622,14 +646,17 @@ pub fn compare(
             memories,
             SensorPower::ForRegistration,
             |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
-                Some(Ok(tuned)) => {
-                    begins = ours_log.entries().len();
-                    ours_start = registration::state(&ours_log);
-                    let ended = family.ours(&counter, hardware, &mut state, tuned);
-                    ends = ours_log.entries().len();
-                    ours_end = registration::state(&ours_log);
-                    ended
-                }
+                Some(Ok(tuned)) => match family.before(&counter, hardware, &mut state) {
+                    Err(failed) => Some(Err(failed)),
+                    Ok(measured) => {
+                        begins = ours_log.entries().len();
+                        ours_start = registration::state(&ours_log);
+                        let ended = family.ours(&counter, hardware, &mut state, tuned, measured);
+                        ends = ours_log.entries().len();
+                        ours_end = registration::state(&ours_log);
+                        ended
+                    }
+                },
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
                 None => Some(Err(format!(
                     "our registration did not end within {POLLS} polls"
