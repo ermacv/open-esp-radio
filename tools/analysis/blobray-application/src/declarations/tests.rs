@@ -51,7 +51,11 @@ fn bytes(start: u32, length: u32) -> Declaration {
 
 fn checked(declarations: &[Declaration], records: &[FunctionRecord]) -> Result<Vec<Checked>> {
     let c = &mut Work::new(u64::MAX);
-    let facts = FunctionIndex::new(records, RecordPolicy::Dictionary, c)?;
+    let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
+        records,
+        RecordPolicy::Dictionary,
+        c,
+    )?;
     let mut checks = Checks::new(declarations);
     checks.function(&function("writer"), records, &facts, c)?;
     checks.finish()

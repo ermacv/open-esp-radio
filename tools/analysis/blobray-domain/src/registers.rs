@@ -1,5 +1,6 @@
 //! Register-access observations are separate from physical hardware declarations.
 use crate::*;
+use oer_tools_analysis_riscv_decode::{Address, Image};
 
 /// For a load or selected call-result word: what happens to each bit of the loaded value inside the function.
 /// Every bit of the access or result-word width is in exactly one class:
@@ -206,25 +207,31 @@ pub struct IndexedAddress {
 }
 
 impl IndexedAddress {
-    /// The address at `index`.
-    pub fn at(&self, index: u32) -> u32 {
-        self.base
-            .wrapping_add((self.stride as u32).wrapping_mul(index))
+    /// The address at `index`: the machine's value of the progression,
+    /// an address where it is accessed.
+    pub fn at(&self, index: u32) -> Address<Image> {
+        Address::new(
+            self.base
+                .wrapping_add((self.stride as u32).wrapping_mul(index)),
+        )
     }
 
     /// Whether some index inside the proven bound reaches the 32-bit word
     /// at `word`: one of its four bytes is the address at that index. An
     /// unbounded index wraps modulo 2^32, so it reaches every word its
     /// stride's power of two allows: a selection never hides a may-access.
-    pub fn may_reach_word(&self, word: u32) -> bool {
-        let word = word & !3;
-        (0..4).any(|byte| self.index_of(word.wrapping_add(byte)).is_some())
+    pub fn may_reach_word(&self, word: Address<Image>) -> bool {
+        let word = word.get() & !3;
+        (0..4).any(|byte| {
+            self.index_of(Address::new(word.wrapping_add(byte)))
+                .is_some()
+        })
     }
 
     /// The smallest index whose address is `address`, inside the bound.
-    pub fn index_of(&self, address: u32) -> Option<u32> {
+    pub fn index_of(&self, address: Address<Image>) -> Option<u32> {
         let stride = self.stride as u32;
-        let distance = address.wrapping_sub(self.base);
+        let distance = address.get().wrapping_sub(self.base);
         // `stride * index == distance (mod 2^32)`: with `stride = 2^k * odd`,
         // a solution exists only when `2^k` divides the distance, and then
         // the smallest one is `(distance / 2^k) * odd^-1` modulo `2^(32-k)`.
@@ -627,35 +634,46 @@ mod tests {
             stride: -0x7c,
             count: None,
         };
-        assert_eq!(descending.at(3), 0x2010_5388);
-        assert_eq!(descending.index_of(0x2010_5388), Some(3));
+        assert_eq!(descending.at(3), Address::new(0x2010_5388));
+        assert_eq!(descending.index_of(Address::new(0x2010_5388)), Some(3));
         // An unbounded index wraps: every address its stride's power of two
         // divides the distance to is reachable, here every word.
-        let wrapped = descending.index_of(0x2010_538c).unwrap();
-        assert_eq!(descending.at(wrapped), 0x2010_538c);
+        let wrapped = descending.index_of(Address::new(0x2010_538c)).unwrap();
+        assert_eq!(descending.at(wrapped), Address::new(0x2010_538c));
         let queues = IndexedAddress {
             count: Some(8),
             ..descending
         };
-        assert_eq!(queues.index_of(0x2010_538c), None, "between elements");
-        assert!(queues.may_reach_word(0x2010_5388));
-        assert!(!queues.may_reach_word(0x2010_538c));
+        assert_eq!(
+            queues.index_of(Address::new(0x2010_538c)),
+            None,
+            "between elements"
+        );
+        assert!(queues.may_reach_word(Address::new(0x2010_5388)));
+        assert!(!queues.may_reach_word(Address::new(0x2010_538c)));
         // An even stride reaches only addresses its power of two divides.
         let even = IndexedAddress {
             base: 0x100,
             stride: 12,
             count: Some(4),
         };
-        assert_eq!(even.index_of(0x124), Some(3));
-        assert_eq!(even.index_of(0x130), None, "index four is out of bound");
-        assert_eq!(even.index_of(0x106), None);
+        assert_eq!(even.index_of(Address::new(0x124)), Some(3));
+        assert_eq!(
+            even.index_of(Address::new(0x130)),
+            None,
+            "index four is out of bound"
+        );
+        assert_eq!(even.index_of(Address::new(0x106)), None);
         // An odd stride reaches every address within an unbounded index.
         let odd = IndexedAddress {
             base: 0,
             stride: 3,
             count: None,
         };
-        assert_eq!(odd.at(odd.index_of(0x2010_0001).unwrap()), 0x2010_0001);
+        assert_eq!(
+            odd.at(odd.index_of(Address::new(0x2010_0001)).unwrap()),
+            Address::new(0x2010_0001)
+        );
     }
 
     #[test]

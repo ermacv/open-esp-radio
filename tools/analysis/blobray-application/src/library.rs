@@ -23,6 +23,9 @@ pub use queries::{
 /// One analyzed function with its records, borrowed for a visit.
 pub struct AnalyzedFunction<'a> {
     pub limits: FunctionLimits,
+    /// The function's first byte in its file's space: which space its
+    /// records' positions are.
+    pub start: CodeStart,
     pub function: &'a LibraryFunction,
     /// The name of the archive member that defines it; none for an object
     /// that is no member or a member without a name.
@@ -225,11 +228,11 @@ fn analyze_without_summaries(
 
 /// Attach the physical function identity where the library owns it; the
 /// shared index reports the conflicting class, site and original records.
-fn function_facts<'a>(
+fn function_facts<'a, S>(
     function: &LibraryFunction,
     records: &'a [FunctionRecord],
     control: &mut Work,
-) -> Result<Facts<'a>> {
+) -> Result<Facts<'a, S>> {
     Facts::new(records, control).map_err(|mut error| {
         if error.code == ErrorCode::Invariant {
             error.message = format!(
@@ -437,6 +440,14 @@ impl ElfSink for Selection {
     }
 }
 
+/// One function's research: its summary, the tables it followed and where
+/// its code starts, which names the space of its records' positions.
+type Researched = (
+    oer_tools_analysis_riscv_analysis::AnalysisSummary,
+    oer_tools_analysis_riscv_analysis::ProvenTables<JumpDispatch>,
+    CodeStart,
+);
+
 /// Research the function `symbol` defines in the prepared `object` into
 /// `sink`. `references` keeps each section's prepared relocations for the
 /// object's other functions. A fact of the function that blocks its
@@ -455,15 +466,7 @@ fn research_function(
     decoder: &dyn FunctionSemantics,
     control: &mut Work,
     sink: &mut dyn FunctionSink,
-) -> Result<
-    std::result::Result<
-        (
-            oer_tools_analysis_riscv_analysis::AnalysisSummary,
-            oer_tools_analysis_riscv_analysis::ProvenTables<JumpDispatch>,
-        ),
-        FunctionBlock,
-    >,
-> {
+) -> Result<std::result::Result<Researched, FunctionBlock>> {
     let mut position = RunPosition {
         phase: RunPhase::AnalyzeFunction,
         input: Some(input),
@@ -477,6 +480,7 @@ fn research_function(
     control.set_position(position);
     control.checkpoint(0)?;
     object.with_function(symbol, control, |view, control| {
+        let start = view.start;
         let index = if let Some(index) = references
             .iter()
             .position(|(section, _)| *section == view.section)
@@ -497,7 +501,11 @@ fn research_function(
                 traps: oer_tools_analysis_riscv_analysis::TrapSemantics::Unknown,
                 image: view.image,
                 section: view.section,
-                extent: view.extent,
+                // The analysis holds positions as numbers of either space.
+                extent: CodeRange {
+                    start: u64::from(view.start.get()),
+                    length: view.length,
+                },
                 bytes: view.code,
                 relocations: &references[index].1,
                 data_ranges: view.data_ranges,
@@ -518,6 +526,7 @@ fn research_function(
                 ..Default::default()
             },
         )
+        .map(|(summary, tables)| (summary, tables, start))
     })
 }
 
@@ -699,9 +708,10 @@ fn analyze_object(
                     &mut sink,
                 );
                 match researched? {
-                    Ok((summary, found)) => visit(
+                    Ok((summary, found, start)) => visit(
                         LibraryOutcome::Analyzed(Box::new(AnalyzedFunction {
                             limits: FunctionLimits::value_events(summary.limit_events),
+                            start,
                             function,
                             member: defined,
                             records: &records,
@@ -891,7 +901,8 @@ pub fn register_accesses(
             summary.partial_functions += u64::from(!analyzed.complete());
             summary.partial_causes.add(analyzed.partial_causes(c)?);
             c.phase(RunPhase::AnalyzeValues)?;
-            let facts = function_facts(analyzed.function, analyzed.records, c)?;
+            in_space!(analyzed.start, S => {
+            let facts = function_facts::<S>(analyzed.function, analyzed.records, c)?;
             let mut reads = crate::registers::ReadObservations::new(
                 &facts,
                 analyzed.decoder,
@@ -920,7 +931,7 @@ pub fn register_accesses(
                     function: analyzed.function.clone(),
                     record: o.record,
                     fact: Box::new(o.fact.clone()),
-                    address: o.address,
+                    address: o.address.map(oer_tools_analysis_riscv_decode::Address::get),
                     alternative: o.alternative,
                     indexed: o.indexed,
                     mask,
@@ -954,6 +965,7 @@ pub fn register_accesses(
             let [direct, may] = reads.contract_narrowed_bits();
             summary.contract_narrowed_bits += direct;
             summary.contract_may_narrowed_bits += may;
+            });
             Ok(())
         }
         LibraryOutcome::Blocked {
@@ -1055,7 +1067,11 @@ mod tests {
             offset: 0x40,
             registers: vec![AbstractValue::Constant { value }],
         });
-        let error = match function_facts(&function, &records, &mut Work::new(u64::MAX)) {
+        let error = match function_facts::<oer_tools_analysis_riscv_decode::Section>(
+            &function,
+            &records,
+            &mut Work::new(u64::MAX),
+        ) {
             Err(error) => error,
             Ok(_) => panic!("duplicate inputs must fail"),
         };
@@ -1080,6 +1096,7 @@ mod tests {
         let function = function();
         AnalyzedFunction {
             limits: FunctionLimits::default(),
+            start: CodeStart::Section(oer_tools_analysis_riscv_decode::Address::new(0)),
             function: &function,
             member: None,
             records,

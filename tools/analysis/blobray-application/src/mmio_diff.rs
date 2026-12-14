@@ -101,7 +101,9 @@ fn access(
     let (operation, width) = operation(observation.fact)?;
     // The observations already overlap a window: the ranges select them.
     let location = match (observation.address, observation.indexed) {
-        (Some(address), _) => MmioLocation::At { address },
+        (Some(address), _) => MmioLocation::At {
+            address: address.get(),
+        },
         (None, Some(progression)) => MmioLocation::Indexed { progression },
         (None, None) => {
             // An access through the stack is never MMIO.
@@ -363,7 +365,8 @@ fn collect(
                 entry.analyzed = true;
                 entry.incomplete |= !analyzed.complete();
                 c.phase(RunPhase::AnalyzeValues)?;
-                let facts = oer_tools_analysis_blobray_analysis::navigation::Facts::new(
+                in_space!(analyzed.start, S => {
+                let facts = oer_tools_analysis_blobray_analysis::navigation::Facts::<S>::new(
                     analyzed.records,
                     c,
                 )?;
@@ -414,6 +417,7 @@ fn collect(
                         function_limits.event(LimitReason::LocalBudget(LocalBudgetScope::ReadFlow));
                     }
                 }
+                });
                 limited.function(&function_limits);
                 Ok(())
             }

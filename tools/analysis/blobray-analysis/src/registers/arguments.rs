@@ -43,7 +43,7 @@ pub struct ArgumentProgram {
 }
 impl ArgumentProgram {
     pub fn capture(
-        facts: &Facts<'_>,
+        facts: &Expressions<'_>,
         decoder: &dyn FunctionSemantics,
         c: &mut Work,
     ) -> Result<Self> {
@@ -129,8 +129,8 @@ impl ArgumentProgram {
         if self.instructions.is_empty() {
             return Ok(SummaryOutcome::NoProof);
         }
-        // Reading the facts is the operation's work, outside this allowance.
-        let facts = work.outside(|operation| Facts::new(&[], operation))?;
+        // The program is captured: no records are read again.
+        let facts = Expressions::none();
         let mut evaluator = FlowEngine::<Reads>::new(&facts);
         evaluator.summary_mode = true;
         evaluator.audit_results = audit_results;

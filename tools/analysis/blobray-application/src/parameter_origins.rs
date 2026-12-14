@@ -414,9 +414,9 @@ pub struct Store {
 /// width (`riscv-analysis` `values.rs`, the memory transfer), so the
 /// parameter is stored where the value is exactly that mask of the entry
 /// register, wherever the body kept it between entry and the store.
-pub fn stores(
+pub fn stores<S>(
     function: &LibraryFunction,
-    facts: &FunctionIndex<'_>,
+    facts: &FunctionIndex<'_, S>,
     parameter: u8,
     c: &mut Work,
 ) -> Result<Vec<Store>> {
@@ -449,10 +449,10 @@ pub fn stores(
 
 /// Whether expression `id`, a store's value of `width` bytes, is the entry
 /// register of `a<parameter>` masked to that width.
-fn is_parameter(
+fn is_parameter<S>(
     id: u32,
     width: u8,
-    facts: &FunctionIndex<'_>,
+    facts: &FunctionIndex<'_, S>,
     parameter: u8,
     c: &mut Work,
 ) -> Result<bool> {
@@ -489,7 +489,7 @@ fn missing(id: u32) -> Error {
     )
 }
 
-fn leaf(value: &ValueAlternative, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
+fn leaf<S>(value: &ValueAlternative, facts: &FunctionIndex<'_, S>, c: &mut Work) -> Result<Term> {
     c.checkpoint(1)?;
     Ok(match value {
         ValueAlternative::Constant { value } => Term::Constant { value: *value },
@@ -511,7 +511,11 @@ fn leaf(value: &ValueAlternative, facts: &FunctionIndex<'_>, c: &mut Work) -> Re
 
 /// `value` as a tree. The expressions are a DAG of earlier records, so the
 /// tree is finite; each node is charged.
-pub(crate) fn term(value: &AbstractValue, facts: &FunctionIndex<'_>, c: &mut Work) -> Result<Term> {
+pub(crate) fn term<S>(
+    value: &AbstractValue,
+    facts: &FunctionIndex<'_, S>,
+    c: &mut Work,
+) -> Result<Term> {
     c.checkpoint(1)?;
     Ok(match value {
         AbstractValue::Unknown => Term::Unknown,

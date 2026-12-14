@@ -1,9 +1,10 @@
 //! Expression observations and bounded CFG bit dataflow, never physical field inference.
 use crate::navigation::Facts;
 use oer_tools_analysis_blobray_domain::*;
-use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
+use oer_tools_analysis_riscv_decode::{Address, Comparison, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 mod arguments;
 mod domain;
 mod provenance;
@@ -489,7 +490,7 @@ type SelectRead<'s> = dyn FnMut(&AbstractValue, u8, &mut Work) -> Result<bool> +
 /// contents. Both passes share preparation, traversal, transfers, call-summary
 /// application, work budgets and admitted state/queue storage.
 struct FlowEngine<'f, 'a, D: Domain> {
-    facts: &'f Facts<'a>,
+    facts: &'f Expressions<'a>,
     nodes: Vec<ReadNode<'a, D::Flow>>,
     edges: Vec<ReadEdge>,
     domain: D,
@@ -509,7 +510,7 @@ struct FlowEngine<'f, 'a, D: Domain> {
     pending: Option<usize>,
 }
 impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
-    pub fn new(facts: &'f Facts<'a>) -> Self {
+    pub fn new(facts: &'f Expressions<'a>) -> Self {
         Self {
             facts,
             nodes: Vec::new(),
@@ -1607,13 +1608,17 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
 }
 
 /// Selected load and call-result uses, sharing the dependency domain and work budget.
-pub struct ReadUsesEvaluator<'f, 'a> {
+/// The read uses of one function's records, asked by the positions of the
+/// space `S` its facts hold. The engine holds the records' own numbers.
+pub struct ReadUsesEvaluator<'f, 'a, S> {
     engine: FlowEngine<'f, 'a, Reads>,
+    space: PhantomData<S>,
 }
-impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
-    pub fn new(facts: &'f Facts<'a>) -> Self {
+impl<'f, 'a, S> ReadUsesEvaluator<'f, 'a, S> {
+    pub fn new(facts: &'f Facts<'a, S>) -> Self {
         Self {
-            engine: FlowEngine::new(facts),
+            engine: FlowEngine::new(facts.expressions()),
+            space: PhantomData,
         }
     }
     pub fn analyze(
@@ -1626,7 +1631,8 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
     ) -> Result<()> {
         self.engine.analyze(abi, decoder, select, calls, c)
     }
-    pub fn result_reads(&self, site: u64, register: u8, c: &mut Work) -> Result<ReadUses> {
+    pub fn result_reads(&self, at: Address<S>, register: u8, c: &mut Work) -> Result<ReadUses> {
+        let site = u64::from(at.get());
         let source = self
             .engine
             .result_sources
@@ -1652,13 +1658,14 @@ impl<'f, 'a> ReadUsesEvaluator<'f, 'a> {
     }
     pub fn reads(
         &self,
-        offset: u64,
+        at: Address<S>,
         address: &AbstractValue,
         width: u8,
         access: MemoryKind,
         c: &mut Work,
     ) -> Result<ReadUses> {
-        self.engine.reads(offset, address, width, access, c)
+        self.engine
+            .reads(u64::from(at.get()), address, width, access, c)
     }
 }
 
@@ -1819,7 +1826,7 @@ impl<'a> Linear<'a> {
 /// that did not decompose within its levels is decomposed again only when it
 /// is reached with more, so at most `INDEXED_DEPTH + 1` times.
 fn linear<'a>(
-    facts: &Facts<'a>,
+    facts: &Expressions<'a>,
     value: &'a AbstractValue,
     depth: u8,
     memo: &mut Vec<Option<Decomposed<'a>>>,
@@ -1920,7 +1927,7 @@ fn linear<'a>(
 /// The values an index expression is proven to stay below: `x & mask`, a
 /// zero-extending byte or halfword load, `x %u n` and `x >> k`; `None` when
 /// any 32-bit value is possible.
-fn index_count(facts: &Facts<'_>, index: &AbstractValue) -> Option<u32> {
+fn index_count(facts: &Expressions<'_>, index: &AbstractValue) -> Option<u32> {
     match facts.value_expression(index)? {
         Expression::Integer { op, left, right } => match op {
             IntegerOp::And => constant(right)
@@ -1954,12 +1961,12 @@ fn index_count(facts: &Facts<'_>, index: &AbstractValue) -> Option<u32> {
 /// failed within (at most `INDEXED_DEPTH + 1` times). Filling the memo up
 /// to a new id is charged too.
 pub struct IndexedAddresses<'f, 'a> {
-    facts: &'f Facts<'a>,
+    facts: &'f Expressions<'a>,
     memo: Vec<Option<Decomposed<'a>>>,
 }
 
 impl<'f, 'a> IndexedAddresses<'f, 'a> {
-    pub fn new(facts: &'f Facts<'a>) -> Self {
+    pub fn new(facts: &'f Expressions<'a>) -> Self {
         Self {
             facts,
             memo: Vec::new(),
@@ -2123,8 +2130,12 @@ mod tests {
     fn indexed(expressions: Vec<Expression>) -> Option<IndexedAddress> {
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
-        IndexedAddresses::new(&facts)
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
+        IndexedAddresses::new(facts.expressions())
             .address(&last, &mut Work::new(u64::MAX))
             .unwrap()
     }
@@ -2259,8 +2270,13 @@ mod tests {
             integer(IntegerOp::Shl, value(0), number(2)),
             integer(IntegerOp::Add, value(1), number(0x2010_0000)),
         ]);
-        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
-        let refused = IndexedAddresses::new(&facts).address(&value(2), &mut crate::exhausted());
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
+        let refused =
+            IndexedAddresses::new(facts.expressions()).address(&value(2), &mut crate::exhausted());
         assert_eq!(refused.unwrap_err().code, ErrorCode::ResourceLimited);
     }
 
@@ -2280,9 +2296,13 @@ mod tests {
         let nodes = expressions.len() as u64;
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
-        let facts = Facts::new(&records, &mut Work::new(u64::MAX)).unwrap();
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(
+            &records,
+            &mut Work::new(u64::MAX),
+        )
+        .unwrap();
         let mut count = Work::new(u64::MAX);
-        let mut addresses = IndexedAddresses::new(&facts);
+        let mut addresses = IndexedAddresses::new(facts.expressions());
         assert_eq!(
             addresses.address(&last, &mut count).unwrap(),
             Some(IndexedAddress {

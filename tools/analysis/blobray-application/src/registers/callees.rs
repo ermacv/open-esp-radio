@@ -135,12 +135,15 @@ impl Callees {
             symbol: d.symbol.clone(),
             name: d.name.clone(),
         };
-        let key = d.address.map(CallKey::Address).or_else(|| {
-            d.name
-                .clone()
-                .filter(|n| !n.is_empty())
-                .map(CallKey::Symbol)
-        });
+        let key = d
+            .address
+            .map(|address| CallKey::Address(oer_tools_analysis_riscv_decode::Address::new(address)))
+            .or_else(|| {
+                d.name
+                    .clone()
+                    .filter(|n| !n.is_empty())
+                    .map(CallKey::Symbol)
+            });
         Some((f, key))
     }
 
@@ -388,15 +391,15 @@ fn invariant() -> Error {
 
 /// Per-function relocation sites point at the transfer (the second instruction
 /// of an AUIPC/JALR call pair), including tail-call pairs.
-pub(crate) struct CallSites<'f, 'a> {
-    facts: &'f Facts<'a>,
+pub(crate) struct CallSites<'f, 'a, S> {
+    facts: &'f Facts<'a, S>,
     relocations: Vec<(u64, &'a ReferenceTarget, i64)>,
     indirect: Vec<(u64, u8, i32)>,
     direct: Vec<(u64, u64)>,
     ready: bool,
 }
-impl<'f, 'a> CallSites<'f, 'a> {
-    pub fn new(facts: &'f Facts<'a>) -> Self {
+impl<'f, 'a, S> CallSites<'f, 'a, S> {
+    pub fn new(facts: &'f Facts<'a, S>) -> Self {
         Self {
             facts,
             relocations: Vec::new(),
@@ -413,7 +416,9 @@ impl<'f, 'a> CallSites<'f, 'a> {
         c: &mut Work,
     ) -> Result<Option<CallTarget>> {
         let input = caller.input;
-        if let Some(transfer) = self.facts.transfer(site, c)? {
+        // The engine's site, a number of the records, as a position.
+        let at = Address::of_field("call site", site)?;
+        if let Some(transfer) = self.facts.transfer(at, c)? {
             return match transfer.target {
                 AbstractValue::ImageAddress { address }
                 | AbstractValue::Constant { value: address } => {
@@ -511,7 +516,7 @@ impl<'f, 'a> CallSites<'f, 'a> {
         let Some((_, base, displacement)) = self.indirect.get(start).filter(|r| r.0 == site) else {
             return Ok(None);
         };
-        let Some(state) = self.facts.call_inputs(site, c)? else {
+        let Some(state) = self.facts.call_inputs(at, c)? else {
             return Ok(None);
         };
         match state.registers.get(usize::from(*base)) {

@@ -4,15 +4,15 @@ use std::ops::Deref;
 
 /// Construction guarantees the earlier-expression DAG that Blobray's
 /// expression evaluators require. Index storage and lookup belong to model.
-pub struct Facts<'a>(FunctionIndex<'a>);
+pub struct Facts<'a, S>(FunctionIndex<'a, S>);
 
-impl<'a> Facts<'a> {
+impl<'a, S> Facts<'a, S> {
     pub fn new(records: &'a [FunctionRecord], c: &mut Work) -> Result<Self> {
         FunctionIndex::new(records, RecordPolicy::Canonical, c).map(Self)
     }
 }
-impl<'a> Deref for Facts<'a> {
-    type Target = FunctionIndex<'a>;
+impl<'a, S> Deref for Facts<'a, S> {
+    type Target = FunctionIndex<'a, S>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -30,10 +30,10 @@ mod tests {
             expression: Expression::EntryRegister { register: 10 },
         }];
         assert!(
-            matches!(Facts::new(&records, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
+            matches!(Facts::<oer_tools_analysis_riscv_decode::Section>::new(&records, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
         );
         assert!(
-            matches!(Facts::new(&[], &mut crate::exhausted()), Err(e) if e.code == ErrorCode::ResourceLimited)
+            matches!(Facts::<oer_tools_analysis_riscv_decode::Section>::new(&[], &mut crate::exhausted()), Err(e) if e.code == ErrorCode::ResourceLimited)
         );
     }
 }

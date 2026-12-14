@@ -232,7 +232,7 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
             None,
         )
         .expect("table research");
-        let facts = FunctionIndex::new(
+        let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
             &records.0,
             RecordPolicy::Canonical,
             &mut Work::new(u64::MAX),
@@ -240,7 +240,10 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
         .expect("canonical dispatch facts");
         assert!(
             facts
-                .call_inputs(SITE, &mut Work::new(u64::MAX))
+                .call_inputs(
+                    oer_tools_analysis_riscv_decode::Address::new(u32::try_from(SITE).unwrap()),
+                    &mut Work::new(u64::MAX)
+                )
                 .expect("pre-jump inputs")
                 .is_some(),
             "retain the registers needed to revalidate the dispatch"

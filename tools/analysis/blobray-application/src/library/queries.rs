@@ -1,6 +1,7 @@
 //! Library queries share outcome accounting before projecting function facts.
 use super::*;
 use crate::{call_arguments, field, parameter_origins, references};
+use oer_tools_analysis_riscv_decode::Address;
 
 type Emit<'e, T> = dyn FnMut(&T, &mut Work) -> Result<()> + 'e;
 
@@ -86,9 +87,11 @@ pub fn field_accesses(
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
                 unknown_addresses += field::unknown_addresses(analyzed.records);
-                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
-                let accesses =
-                    field::field_accesses(&facts, offset, width, assumptions.pointer_chains, c)?;
+                let accesses = in_space!(analyzed.start, S => {
+                    let facts =
+                        FunctionIndex::<S>::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                    field::field_accesses(&facts, offset, width, assumptions.pointer_chains, c)?
+                });
                 if !accesses.is_empty() {
                     emit(
                         &FunctionResult::Matched(field::FieldAccessFunction {
@@ -133,8 +136,11 @@ pub fn call_arguments(
     query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
-                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
-                let sites = call_arguments::call_sites(&facts, symbols, &targets, c)?;
+                let sites = in_space!(analyzed.start, S => {
+                    let facts =
+                        FunctionIndex::<S>::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                    call_arguments::call_sites(&facts, symbols, &targets, c)?
+                });
                 if !sites.is_empty() {
                     emit(
                         &FunctionResult::Matched(call_arguments::CallingFunction {
@@ -344,7 +350,8 @@ fn index_pass(
     let analysis = query(inputs, assumptions, decoders, control, &mut |outcome, c| {
         match outcome {
             LibraryOutcome::Analyzed(analyzed) => {
-                let facts = FunctionIndex::new(analyzed.records, RecordPolicy::Dictionary, c)?;
+                in_space!(analyzed.start, S => {
+                let facts = FunctionIndex::<S>::new(analyzed.records, RecordPolicy::Dictionary, c)?;
                 let read = crate::declarations::read(analyzed.records, c)?;
                 if let Pass::First {
                     symbol,
@@ -383,7 +390,11 @@ fn index_pass(
                                 caller: analyzed.function.clone(),
                                 offset: reference.site,
                                 kind: reference.kind,
-                                arguments: call_arguments::arguments(&facts, reference.site, c)?,
+                                arguments: call_arguments::arguments(
+                                    &facts,
+                                    Address::of_field("call site", reference.site)?,
+                                    c,
+                                )?,
                                 declarations: read.clone(),
                             },
                         );
@@ -397,6 +408,7 @@ fn index_pass(
                         );
                     }
                 }
+                });
                 stored.materialized(analyzed.function, analyzed.records, &targets, c)?;
             }
             LibraryOutcome::Blocked { function, .. } => {

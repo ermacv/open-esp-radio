@@ -243,7 +243,9 @@ fn field_accesses(
     offset: i64,
     width: Option<u8>,
 ) -> Vec<super::FieldAccess> {
-    let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
+    let facts = oer_tools_analysis_riscv_model::FunctionIndex::<
+        oer_tools_analysis_riscv_decode::Section,
+    >::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
         &mut Work::new(u64::MAX),
@@ -257,8 +259,12 @@ fn field_accesses(
 fn field_errors_during_folding_and_name_lookup_reach_the_caller() {
     use oer_tools_analysis_riscv_model::{ErrorCode, FunctionIndex, RecordPolicy};
     let records = records();
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
-        .expect("navigation fixture should succeed");
+    let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
+        &records,
+        RecordPolicy::Dictionary,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("navigation fixture should succeed");
     let mut measured = Work::new(u64::MAX);
     assert!(
         !super::field_accesses(&facts, 148, None, false, &mut measured)

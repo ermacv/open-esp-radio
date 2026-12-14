@@ -5,10 +5,12 @@ use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_model::*;
 
 pub struct FunctionView<'a> {
-    pub address_space: CodeAddressSpace,
+    /// The function's first byte, in its file's space.
+    pub start: CodeStart,
+    /// The function's bytes from its start.
+    pub length: u64,
     pub image: Option<&'a dyn ImageMemory>,
     pub section: u32,
-    pub extent: CodeRange,
     pub code: &'a [u8],
     pub relocations: &'a [FunctionRelocation],
     pub data_ranges: &'a [CodeRange],
@@ -58,6 +60,15 @@ impl<'a> Read<'a> {
             Self::Object(object) => object.contents(),
             Self::Executable { file, .. } => file.contents(),
         }
+    }
+
+    /// `at`, a number this reader computed from the file's fields, as a
+    /// position of its space: an image's address or a section's place.
+    fn start(&self, at: u64) -> Result<CodeStart> {
+        Ok(match self {
+            Self::Executable { .. } => CodeStart::Image(Address::of_field("image address", at)?),
+            Self::Object(_) => CodeStart::Section(Address::of_field("section place", at)?),
+        })
     }
 
     /// Where the place 0 of `section` lies in the function's address
@@ -501,13 +512,10 @@ impl<'data> PreparedObject<'data> {
         control.phase(RunPhase::AnalyzeFunction)?;
         consume(
             FunctionView {
-                address_space: match &self.read {
-                    Read::Executable { .. } => CodeAddressSpace::Image,
-                    Read::Object(_) => CodeAddressSpace::Section,
-                },
+                start: self.read.start(extent.start)?,
+                length: extent.length,
                 image: image.map(|v| v as &dyn ImageMemory),
                 section: section_index as u32,
-                extent,
                 code,
                 relocations: &prepared.relocations,
                 data_ranges: &prepared.mappings.ranges,

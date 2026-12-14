@@ -344,8 +344,12 @@ fn incomplete_state_gives_no_arguments_and_a_missing_expression_fails() {
     // An argument naming an expression its function does not hold is a
     // broken record, not an unknown value.
     records.push(inputs(0, &[(10, AbstractValue::Expression { id: 999 })]));
-    let facts =
-        FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX)).unwrap();
+    let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
+        &records,
+        RecordPolicy::Dictionary,
+        &mut Work::new(u64::MAX),
+    )
+    .unwrap();
     let targets = crate::references::Targets::new(
         std::iter::empty::<crate::references::Target>(),
         &mut Work::new(u64::MAX),
@@ -366,7 +370,9 @@ fn call_sites(
     targets: &[String],
     image: Option<&[(u64, u64, String)]>,
 ) -> Vec<CallSite> {
-    let facts = oer_tools_analysis_riscv_model::FunctionIndex::new(
+    let facts = oer_tools_analysis_riscv_model::FunctionIndex::<
+        oer_tools_analysis_riscv_decode::Section,
+    >::new(
         records,
         oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
         &mut Work::new(u64::MAX),
@@ -403,8 +409,12 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
         ),
         reference(0, "data", 2, ReferenceKind::Address),
     ];
-    let facts = FunctionIndex::new(&records, RecordPolicy::Dictionary, &mut Work::new(u64::MAX))
-        .expect("navigation fixture should succeed");
+    let facts = FunctionIndex::<oer_tools_analysis_riscv_decode::Section>::new(
+        &records,
+        RecordPolicy::Dictionary,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("navigation fixture should succeed");
     let targets = ["callee".into()];
     let targets_index = crate::references::Targets::new([], &mut Work::new(u64::MAX)).unwrap();
     let mut measured = Work::new(u64::MAX);

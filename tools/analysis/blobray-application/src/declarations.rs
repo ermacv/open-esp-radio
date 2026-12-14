@@ -77,11 +77,11 @@ impl<'d> Checks<'d> {
     }
 
     /// Check every store of `function`'s `records`, whose index is `facts`.
-    pub fn function(
+    pub fn function<S>(
         &mut self,
         function: &LibraryFunction,
         records: &[FunctionRecord],
-        facts: &FunctionIndex<'_>,
+        facts: &FunctionIndex<'_, S>,
         c: &mut Work,
     ) -> Result<()> {
         if self.declarations.is_empty() {

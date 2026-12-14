@@ -3,24 +3,28 @@ use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum CallKey {
-    Address(u32),
+    Address(oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>),
     Symbol(Vec<u8>),
 }
 impl CallKey {
     pub fn borrowed(&self) -> Callee<'_> {
         match self {
-            Self::Address(a) => Callee::Address(oer_tools_analysis_riscv_decode::Address::new(*a)),
+            Self::Address(a) => Callee::Address(*a),
             Self::Symbol(n) => Callee::Symbol(n),
         }
     }
     pub fn target(target: CallTarget) -> Option<Self> {
-        target.address.map(Self::Address).or_else(|| {
-            target
-                .function
-                .and_then(|f| f.name)
-                .or_else(|| target.name.map(String::into_bytes))
-                .map(Self::Symbol)
-        })
+        // The catalog's address of the callee.
+        target
+            .address
+            .map(|address| Self::Address(oer_tools_analysis_riscv_decode::Address::new(address)))
+            .or_else(|| {
+                target
+                    .function
+                    .and_then(|f| f.name)
+                    .or_else(|| target.name.map(String::into_bytes))
+                    .map(Self::Symbol)
+            })
     }
 }
 
@@ -28,8 +32,8 @@ pub(crate) struct CallLinks {
     links: Vec<(u64, CallKey)>,
 }
 impl CallLinks {
-    pub fn new(
-        facts: &Facts<'_>,
+    pub fn new<S>(
+        facts: &Facts<'_, S>,
         caller: &LibraryFunction,
         catalog: &Callees,
         c: &mut Work,

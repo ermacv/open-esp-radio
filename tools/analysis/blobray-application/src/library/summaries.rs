@@ -71,13 +71,19 @@ impl CallSummaries for Scoped<'_> {
 }
 struct Summaries {
     contracts: BTreeMap<Vec<u8>, CallSummary>,
-    contract_addresses: BTreeMap<u32, Option<Vec<u8>>>,
+    contract_addresses: BTreeMap<
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        Option<Vec<u8>>,
+    >,
     entries: Vec<Entry>,
     groups: Groups,
 }
 #[derive(Default)]
 struct Groups {
-    addresses: BTreeMap<u32, Group>,
+    addresses: BTreeMap<
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+        Group,
+    >,
     symbols: BTreeMap<Vec<u8>, Group>,
 }
 impl Groups {
@@ -92,7 +98,7 @@ impl Groups {
     }
     fn callee(&self, key: Callee<'_>) -> Option<&Group> {
         match key {
-            Callee::Address(a) => self.addresses.get(&a.get()),
+            Callee::Address(a) => self.addresses.get(&a),
             Callee::Symbol(n) => self.symbols.get(n),
         }
     }
@@ -126,7 +132,7 @@ impl CallSummaries for Summaries {
                 Callee::Symbol(name) => self.contracts.get(name),
                 Callee::Address(address) => self
                     .contract_addresses
-                    .get(&address.get())
+                    .get(&address)
                     .and_then(|n| n.as_deref())
                     .and_then(|n| self.contracts.get(n)),
             })
@@ -165,7 +171,7 @@ impl Summaries {
                 c.checkpoint(1)?;
                 let slot = out
                     .contract_addresses
-                    .entry(address)
+                    .entry(oer_tools_analysis_riscv_decode::Address::new(address))
                     .or_insert_with(|| Some(name.to_vec()));
                 if slot.as_deref().is_some_and(|n| n != name) {
                     *slot = None;
@@ -208,7 +214,11 @@ impl Summaries {
         // when the value consumer names the symbol rather than its address.
         for (address, name) in catalog.named_addresses() {
             c.checkpoint(1)?;
-            if out.groups.addresses.contains_key(&address) {
+            if out
+                .groups
+                .addresses
+                .contains_key(&oer_tools_analysis_riscv_decode::Address::new(address))
+            {
                 out.contracts.remove(name);
             }
         }
@@ -543,6 +553,7 @@ pub(super) fn analyze(
                             mut summary,
                             mut found,
                             mut expression_budget,
+                            mut start,
                         )) => 'analyzed: {
                             let mut conflicts = Vec::new();
                             let mut rom_diagnostics = Vec::new();
@@ -555,7 +566,8 @@ pub(super) fn analyze(
                                 && objects.get(object).ok_or_else(invariant)?.safe
                                 && eligible(summary.coverage, summary.semantics, &records, c)?;
                             if publish || assumptions.signatures.is_some() {
-                                let facts = function_facts(function, &records, c)?;
+                                in_space!(start, S => {
+                                let facts = function_facts::<S>(function, &records, c)?;
                                 let links = CallLinks::new(&facts, function, catalog, c)?;
                                 let entry_required =
                                     applied_signature.is_some_and(|s| s.arguments < 8);
@@ -629,6 +641,7 @@ pub(super) fn analyze(
                                 } else if entry_required {
                                     audit_outcome = entry_complete;
                                 }
+                                })
                             }
                             // A failed function cannot publish or observe a signature projection.
                             // All audit recipes and states above have been dropped before this retry.
@@ -638,33 +651,35 @@ pub(super) fn analyze(
                                 scoped.current = None;
                                 scoped.table = &computed;
                                 drop(records);
-                                (records, summary, found, expression_budget) = match research(
-                                    &mut objects,
-                                    object,
-                                    function,
-                                    assumptions,
-                                    &scoped,
-                                    &mut limits,
-                                    c,
-                                )? {
-                                    Ok(retried) => retried,
-                                    // The function's facts are those that let
-                                    // the first analysis start, so this is not
-                                    // expected; it is reported as it is.
-                                    Err(reason) => {
-                                        visit(
-                                            LibraryOutcome::Blocked {
-                                                function,
-                                                member: defined.as_deref(),
-                                                reason,
-                                            },
-                                            c,
-                                        )?;
-                                        break 'analyzed;
-                                    }
-                                };
+                                (records, summary, found, expression_budget, start) =
+                                    match research(
+                                        &mut objects,
+                                        object,
+                                        function,
+                                        assumptions,
+                                        &scoped,
+                                        &mut limits,
+                                        c,
+                                    )? {
+                                        Ok(retried) => retried,
+                                        // The function's facts are those that let
+                                        // the first analysis start, so this is not
+                                        // expected; it is reported as it is.
+                                        Err(reason) => {
+                                            visit(
+                                                LibraryOutcome::Blocked {
+                                                    function,
+                                                    member: defined.as_deref(),
+                                                    reason,
+                                                },
+                                                c,
+                                            )?;
+                                            break 'analyzed;
+                                        }
+                                    };
                                 if publish && expression_budget.is_none() {
-                                    let facts = function_facts(function, &records, c)?;
+                                    in_space!(start, S => {
+                                    let facts = function_facts::<S>(function, &records, c)?;
                                     let links = CallLinks::new(&facts, function, catalog, c)?;
                                     contract = produce(
                                         &facts,
@@ -678,10 +693,11 @@ pub(super) fn analyze(
                                         &mut limits,
                                         c,
                                     )?;
+                                    });
                                 }
                             }
-                            {
-                                let facts = function_facts(function, &records, c)?;
+                            in_space!(start, S => {
+                                let facts = function_facts::<S>(function, &records, c)?;
                                 let mut sites = CallSites::new(&facts);
                                 for raw in raw_conflicts.iter() {
                                     c.checkpoint(1)?;
@@ -747,7 +763,7 @@ pub(super) fn analyze(
                                     };
                                     conflicts.push(conflict);
                                 }
-                            }
+                            });
                             if let (Some(signature), Some(summary)) = (
                                 applied_signature.filter(|_| {
                                     audit_outcome.is_none_or(|s| s == SummaryOutcome::Available(()))
@@ -793,6 +809,7 @@ pub(super) fn analyze(
                             }
                             let analyzed = AnalyzedFunction {
                                 limits,
+                                start,
                                 function,
                                 member: defined.as_deref(),
                                 records: &records,
@@ -858,7 +875,7 @@ fn discover<'a>(
         return Ok(());
     };
     let mut limits = FunctionLimits::default();
-    let records = match research(
+    let (records, start) = match research(
         objects,
         object,
         &function,
@@ -867,7 +884,7 @@ fn discover<'a>(
         &mut limits,
         c,
     )? {
-        Ok((records, _, _, _)) => records,
+        Ok((records, _, _, _, start)) => (records, start),
         Err(reason) => {
             table.entry_mut(id)?.object = None;
             visit(
@@ -882,8 +899,9 @@ fn discover<'a>(
         }
     };
     table.entry_mut(id)?.limits = limits;
-    let facts = function_facts(&function, &records, c)?;
-    let links = CallLinks::new(&facts, &function, catalog, c)?;
+    let links = in_space!(start, S => {
+        CallLinks::new(&function_facts::<S>(&function, &records, c)?, &function, catalog, c)?
+    });
     let mut edges = Vec::new();
     for key in links.keys() {
         c.checkpoint(1)?;
@@ -906,6 +924,7 @@ type Researched<'a> = (
     AnalysisSummary,
     ProvenTables<JumpDispatch>,
     Option<LocalBudgetExceeded>,
+    CodeStart,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -948,13 +967,13 @@ fn research<'a>(
         c,
         &mut sink,
     )?;
-    let (summary, found) = match researched {
+    let (summary, found, start) = match researched {
         Ok(researched) => researched,
         Err(reason) => return Ok(Err(reason)),
     };
     limits.merge(&FunctionLimits::value_events(summary.limit_events));
     let budget = sink.expression_budget();
-    Ok(Ok((records, summary, found, budget)))
+    Ok(Ok((records, summary, found, budget, start)))
 }
 /// Capture expression-limit provenance in the existing charged record visit.
 /// Counting interned records gives the exhausted capacity without duplicating
@@ -1015,8 +1034,8 @@ fn eligible(
     Ok(explained)
 }
 #[allow(clippy::too_many_arguments)]
-fn produce(
-    facts: &Facts<'_>,
+fn produce<S>(
+    facts: &Facts<'_, S>,
     records: &[FunctionRecord],
     summaries: &dyn CallSummaries,
     rom_signature: Option<&crate::signatures::FunctionSignature>,
@@ -1069,8 +1088,8 @@ fn produce(
 /// Audit uses the summary interpreter's fixed-point events. It never promotes
 /// May to Exact, and stack spill/reload keeps its normal non-sink semantics.
 #[allow(clippy::too_many_arguments)] // One audit of the shared summary interpreter.
-fn argument_summary(
-    facts: &Facts<'_>,
+fn argument_summary<S>(
+    facts: &Facts<'_, S>,
     summaries: &dyn CallSummaries,
     rom_signature: Option<&crate::signatures::FunctionSignature>,
     links: &CallLinks,
@@ -1088,7 +1107,7 @@ fn argument_summary(
     if audit {
         *audit_complete = Some(SummaryOutcome::NoProof);
     }
-    let program = ArgumentProgram::capture(facts, decoder, c)?;
+    let program = ArgumentProgram::capture(facts.expressions(), decoder, c)?;
     let unshaped = UnshapedCurrent(summaries);
     let calls = Calls {
         links,
@@ -1122,8 +1141,8 @@ fn argument_summary(
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
-fn audit(
-    facts: &Facts<'_>,
+fn audit<S>(
+    facts: &Facts<'_, S>,
     summaries: &dyn CallSummaries,
     links: &CallLinks,
     entries: u32,
@@ -1132,7 +1151,7 @@ fn audit(
     limits: &mut FunctionLimits,
     c: &mut Work,
 ) -> Result<SummaryOutcome<()>> {
-    let program = ArgumentProgram::capture(facts, decoder, c)?;
+    let program = ArgumentProgram::capture(facts.expressions(), decoder, c)?;
     let calls = Calls { links, summaries };
     let mut observe = |origin, usage: &ReadUse, _: &mut Work| {
         if usage.precision == ReadPrecision::Exact {
@@ -1327,7 +1346,7 @@ mod tests {
         auditing: bool,
     ) -> Result<SummaryOutcome<()>> {
         let mut setup = Work::new(u64::MAX);
-        let facts = Facts::new(records, &mut setup)?;
+        let facts = Facts::<oer_tools_analysis_riscv_decode::Section>::new(records, &mut setup)?;
         let catalog = Callees::capture(&[], &mut setup)?;
         let function = LibraryFunction {
             input: 0,
