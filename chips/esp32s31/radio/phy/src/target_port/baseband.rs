@@ -37,11 +37,10 @@ use oer_chips_esp32s31_hal::{
     types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
 };
 
-use super::{PhyTargetObserver, PhyTargetPortError, RF_OPERATION_LIMIT, TargetCompleter, Timer};
+use super::{PhyTargetObserver, PhyTargetPortError, TargetCompleter, Timer};
 use crate::{
     calibration::baseband::{
-        PhyBbInitFailure as Failure, PhyBbTemperaturePass, PhyTxCfrAction, PhyTxCfrMmioBinding,
-        PhyTxCfrTransition, REGISTER_INIT, RX_TABLE_INIT,
+        PhyBbInitFailure as Failure, PhyBbTemperaturePass, REGISTER_INIT, RX_TABLE_INIT,
     },
     channel::ChannelRequest,
     executor::wait::PhyShortDelay,
@@ -198,7 +197,7 @@ where
             Err(failure) => return Err(Stop::Failure(failure)),
         };
     state.apply_tx_chain_temperature();
-    tx_cfr(registers)?;
+    crate::calibration::baseband::tx_cfr(registers);
     // REDUNDANT: the Bluetooth TX gain step at a Wi-Fi registration: a
     // whole procedure (frequency, capacitance, TX DC, TX power, TX DC
     // through the power detector, the gain image) whose results nothing
@@ -225,24 +224,6 @@ where
     .map_err(|failure| Stop::Failure(Failure::BluetoothTxGain(failure)))?;
     crate::analog::pbus::memory::pbus_memory(registers);
     Ok(())
-}
-
-/// TX CFR's table, whole: its start index read, then its entries.
-fn tx_cfr<R: PhyInitializationAccess>(registers: &mut R) -> Result<(), Stop> {
-    let mut transition = PhyTxCfrTransition::new();
-    for _ in 0..RF_OPERATION_LIMIT {
-        match transition.action() {
-            PhyTxCfrAction::Complete(_) => return Ok(()),
-            action => {
-                let binding = PhyTxCfrMmioBinding::new(action)
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-                transition
-                    .advance(binding.execute_target(registers))
-                    .map_err(|_| Stop::Port(PhyTargetPortError::UnexpectedBinding))?;
-            }
-        }
-    }
-    Err(Stop::Port(PhyTargetPortError::RfOperationLimit))
 }
 
 /// After the forced gain, in the calibration mode: the second temperature,

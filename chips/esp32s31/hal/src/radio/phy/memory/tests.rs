@@ -307,7 +307,13 @@ fn each_packed_field_alone_lands_in_its_own_bits() {
 fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
     // SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
     same_over_fills(
-        |hardware| super::program_tx_cfr_entry(hardware, 0xdead_beef, 0x9c),
+        |hardware| {
+            super::program_tx_cfr_entry(
+                hardware,
+                0xdead_beef,
+                super::TableMemoryIndex::after(0x90, 0x0c),
+            )
+        },
         |hardware| {
             let memory = &mut phy_blocks_mut(hardware).phy_memory;
             memory.write_data_0(|w| {
@@ -324,6 +330,13 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
             });
         },
     );
+}
+
+#[test]
+fn a_memory_index_wraps_in_its_byte() {
+    assert_eq!(super::TableMemoryIndex::after(0xfa, 31).byte(), 0x19);
+    assert_eq!(super::TableMemoryIndex::after(0xa0, 0).byte(), 0xa0);
+    assert_eq!(super::TableMemoryIndex::after(0xff, 1).byte(), 0);
 }
 
 #[test]

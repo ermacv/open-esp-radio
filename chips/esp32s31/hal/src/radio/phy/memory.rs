@@ -66,13 +66,45 @@ pub fn configure_table_memory_base_index(registers: &mut impl SharedPhyAccess, i
     ops::configure_table_memory_base_index(&mut phy_blocks_mut(registers).phy_clock_oracle, index);
 }
 
+/// An entry's index in the shared table memory: the byte of
+/// `MEMORY_COMMAND.MEMORY_INDEX`, an eight-bit field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableMemoryIndex(u8);
+
+impl TableMemoryIndex {
+    /// The entry `offset` places after `base` (the table's base index):
+    /// their sum in the field's eight bits, wrapping past 255 as the
+    /// vendor's byte arithmetic does.
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM (complete S31
+    /// `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`: the base byte read
+    /// from `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` plus the entry's number,
+    /// placed in the eight-bit `MEMORY_INDEX` field).
+    pub const fn after(base: u8, offset: u8) -> Self {
+        Self(base.wrapping_add(offset))
+    }
+
+    /// The field's byte.
+    pub const fn byte(self) -> u8 {
+        self.0
+    }
+}
+
 /// Publish one TX-CFR memory entry and its complete commit pulse.
 ///
 /// Basis: complete S31 `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`, size
 /// `0x76`. The body writes `DATA_0`, replaces only the index, then performs
 /// fresh-read set and clear RMW operations on the commit bit.
-pub fn program_tx_cfr_entry(registers: &mut impl SharedPhyAccess, data: u32, index: u8) {
-    ops::program_tx_cfr_entry(&mut phy_blocks_mut(registers).phy_memory, data, index);
+pub fn program_tx_cfr_entry(
+    registers: &mut impl SharedPhyAccess,
+    data: u32,
+    index: TableMemoryIndex,
+) {
+    ops::program_tx_cfr_entry(
+        &mut phy_blocks_mut(registers).phy_memory,
+        data,
+        index.byte(),
+    );
 }
 
 /// Publish one opaque PAC-encoded gain-memory entry.
