@@ -5,7 +5,7 @@
 //! symbol holds (its pointer word relocated to the entries, then its length);
 //! every non-zero handler word carries the relocation that names it, and a
 //! zero word is an entry the build left out.
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 
@@ -103,7 +103,7 @@ pub struct TableEntry {
     pub level: u32,
     pub core: u32,
     /// The handler's address; `None` for an entry the build left out.
-    pub handler: Option<u32>,
+    pub handler: Option<Address<Image>>,
 }
 
 impl TableEntry {
@@ -202,40 +202,56 @@ fn slice(
     entry_bytes: u32,
     handler_offset: u32,
     control: &mut Work,
-    make: impl Fn(u32, &dyn Fn(u32, Field) -> Result<u32>, Option<u32>) -> Result<TableEntry>,
+    make: impl Fn(
+        Address<Image>,
+        &dyn Fn(Address<Image>, Field) -> Result<u32>,
+        Option<Address<Image>>,
+    ) -> Result<TableEntry>,
 ) -> Result<Vec<TableEntry>> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);
+    // The address `bytes` of the layout after `address`: the layout's
+    // lengths are the platform contract's numbers.
+    let after = |address: Address<Image>, bytes: u32| {
+        Offset::of_field("table layout", u64::from(bytes))
+            .ok()
+            .and_then(|offset| address.checked_add(offset))
+            .ok_or_else(|| invalid(format!("`{symbol}` runs past RV32's addresses")))
+    };
     let slice = image
         .file()
         .symbols()
         .find(|candidate| candidate.name == symbol)
         .ok_or_else(|| Error::new(ErrorCode::NotFound, format!("no `{symbol}` in the image")))?;
-    let at = u32::try_from(slice.address).map_err(|_| invalid("table beyond RV32".into()))?;
-    let word = |address: u32| {
+    let at = Address::of_field("symbol address", slice.address)
+        .map_err(|_| invalid("table beyond RV32".into()))?;
+    let word = |address: Address<Image>| {
         image
-            .read_only_word(Address::new(address))
+            .read_only_word(address)
             .ok_or_else(|| invalid(format!("{address:#010x} is not read-only data")))
     };
     let first = word(at)?;
-    let length = word(at + 4)?;
+    let length = word(after(at, 4)?)?;
     // An empty slice's pointer is the element type's dangling constant,
     // which no relocation names; it is never read.
     if length == 0 {
         return Ok(Vec::new());
     }
-    if image.word(Address::new(at)) != Some(first) {
+    if image.word(at) != Some(first) {
         return Err(invalid(format!(
             "`{symbol}`'s pointer at {at:#010x} has no relocation"
         )));
     }
-    let field = |entry: u32, field: Field| -> Result<u32> {
-        let address = entry + field.offset;
-        if address % 4 + field.size > 4 {
+    // The pointer's word is the first entry's address.
+    let first = Address::new(first);
+    let field = |entry: Address<Image>, field: Field| -> Result<u32> {
+        let address = after(entry, field.offset)?;
+        let within = address.get() % 4;
+        if within + field.size > 4 {
             return Err(invalid(format!(
                 "a field at {address:#010x} spans two words"
             )));
         }
-        let value = word(address & !3)? >> (8 * (address % 4));
+        let value = word(Address::new(address.get() & !3))? >> (8 * within);
         Ok(match field.size {
             4 => value,
             size => value & ((1 << (8 * size)) - 1),
@@ -247,15 +263,23 @@ fn slice(
     for index in 0..length {
         // Each entry reads its handler and at most five fields.
         control.checkpoint(6)?;
-        let entry = first + index * entry_bytes;
-        let address = entry + handler_offset;
+        let bytes = index
+            .checked_mul(entry_bytes)
+            .ok_or_else(|| invalid(format!("`{symbol}` runs past RV32's addresses")))?;
+        let entry = after(first, bytes)?;
+        let address = after(entry, handler_offset)?;
         let handler = word(address)?;
-        if handler != 0 && image.word(Address::new(address)) != Some(handler) {
+        if handler != 0 && image.word(address) != Some(handler) {
             return Err(invalid(format!(
                 "the handler word at {address:#010x} has no relocation"
             )));
         }
-        entries.push(make(entry, &field, (handler != 0).then_some(handler & !1))?);
+        // The handler's word, its low bit cleared, is the handler's address.
+        entries.push(make(
+            entry,
+            &field,
+            (handler != 0).then_some(Address::new(handler & !1)),
+        )?);
     }
     Ok(entries)
 }

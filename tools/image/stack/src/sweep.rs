@@ -1,20 +1,20 @@
 //! Calls and out-of-function jumps of one function by a linear sweep over its
 //! whole extent, independent of which code its control-flow graph reaches.
-use crate::image::{Function, function_bytes};
+use crate::image::{Function, Walk, code_end, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
     TableJump, Target, Trap, Undecoded, decode, list_registers,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::BTreeSet;
 
 /// The refusal of a Zcmt table jump at `pc` in a function's code: no
 /// image sets up `jvt`, and the analysis does not read its table.
-fn table_jump(pc: u32, jump: TableJump) -> Error {
+fn table_jump(pc: Address<Image>, jump: TableJump) -> Error {
     let name = if jump.links() { "cm.jalt" } else { "cm.jt" };
     Error::new(
         ErrorCode::Incompatible,
@@ -53,7 +53,7 @@ pub enum TargetSource {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableBase {
     /// A constant the sweep computed.
-    Address(u32),
+    Address(Address<Image>),
     /// A register unchanged from the indexing `add` to the transfer, whose
     /// value the value analysis knows at the transfer.
     Register(u8),
@@ -66,18 +66,18 @@ pub enum TableBase {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableDispatch {
     /// The indirect jump or call.
-    pub site: u32,
+    pub site: Address<Image>,
     /// The table's start.
-    pub table: u32,
+    pub table: Address<Image>,
 }
 
 /// One call or out-of-function jump.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Transfer {
-    pub site: u32,
+    pub site: Address<Image>,
     /// The target address; `None` for an indirect transfer the sweep and the
     /// value analysis cannot resolve.
-    pub target: Option<u32>,
+    pub target: Option<Address<Image>>,
     pub kind: TransferKind,
     /// For an unresolved target, where its register came from.
     pub source: Option<TargetSource>,
@@ -92,7 +92,7 @@ pub struct Transfer {
 pub struct Load {
     /// The instruction that defined the target register. It remains a
     /// producer only while no control-flow merge or register write loses it.
-    pub site: u32,
+    pub site: Address<Image>,
     /// The register the load's address is based on, unchanged from the load
     /// to the transfer.
     pub base: u8,
@@ -100,7 +100,7 @@ pub struct Load {
     /// through a trait object.
     pub offset: i32,
     /// The address loaded from, when the base register holds a constant.
-    pub address: Option<u32>,
+    pub address: Option<Address<Image>>,
 }
 
 /// What an instruction writes to an integer register, for [`TargetSource`].
@@ -193,7 +193,7 @@ fn bounded(entries: u32) -> Option<Fact> {
 /// How `instruction` changes the dispatch facts of the register it writes.
 fn fact(
     instruction: &Instruction,
-    pc: u32,
+    pc: Address<Image>,
     facts: &[Option<Fact>; 32],
     image: &ImageFacts<'_>,
 ) -> Option<Fact> {
@@ -211,7 +211,7 @@ fn fact(
             Some(Fact::TableAddress {
                 base: TableBase::Address(table),
                 entries,
-            }) if image.is_jump_table(Address::new(table)) => Some(Fact::TableEntry {
+            }) if image.is_jump_table(table) => Some(Fact::TableEntry {
                 base: TableBase::Address(table),
                 entries,
             }),
@@ -219,7 +219,13 @@ fn fact(
                 base: TableBase::Address(address),
                 entries,
             }) => Some(Fact::TableEntry {
-                base: TableBase::Address(address.wrapping_add(load.displacement.cast_unsigned())),
+                // The base's word and the displacement, wrapping as RV32
+                // does: the address loaded from.
+                base: TableBase::Address(Address::new(
+                    address
+                        .get()
+                        .wrapping_add(load.displacement.cast_unsigned()),
+                )),
                 entries,
             }),
             Some(Fact::TableAddress { base, entries }) if load.displacement == 0 => {
@@ -248,7 +254,7 @@ fn fact(
         }),
         (IntegerOp::Add, Input::Register(src1), Input::Register(src2)) => {
             let base = |r: Reg| match get(r) {
-                Some(Fact::Constant(address)) => Some(TableBase::Address(address)),
+                Some(Fact::Constant(address)) => Some(TableBase::Address(Address::new(address))),
                 Some(Fact::Scaled { .. }) => None,
                 _ => Some(TableBase::Register(r.number())),
             };
@@ -259,7 +265,7 @@ fn fact(
                 (Some(Fact::Constant(table)), _) | (_, Some(Fact::Constant(table)))
                     if image.is_jump_table(Address::new(table)) =>
                 {
-                    (TableBase::Address(table), None)
+                    (TableBase::Address(Address::new(table)), None)
                 }
                 _ => return None,
             };
@@ -278,7 +284,7 @@ fn fact(
                 _ => None,
             };
             let base = match get(right) {
-                Some(Fact::Constant(address)) => TableBase::Address(address),
+                Some(Fact::Constant(address)) => TableBase::Address(Address::new(address)),
                 Some(Fact::Scaled { .. }) => return None,
                 _ => TableBase::Register(right.number()),
             };
@@ -290,13 +296,19 @@ fn fact(
 
 /// The direct branch and jump targets inside the function: where paths merge,
 /// so no register fact survives.
-fn merges(bytes: &[u8], start: u32, end: u32, set: Extensions) -> BTreeSet<u32> {
+fn merges(
+    bytes: &[u8],
+    function: &Function,
+    end: Address<Image>,
+    set: Extensions,
+) -> BTreeSet<Address<Image>> {
     let mut targets = BTreeSet::new();
-    let mut offset = 0usize;
-    while offset < bytes.len() {
-        let pc = start + offset as u32;
-        let (instruction, length) = match decode(&bytes[offset..], set) {
-            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
+    let mut walk = Walk::of(function);
+    let start = function.address;
+    while walk.index < bytes.len() {
+        let pc = walk.pc;
+        let (instruction, length) = match decode(&bytes[walk.index..], set) {
+            Ok(decoded) => (decoded.instruction(), decoded.length()),
             // An encoding outside the decoder's set has its length in its
             // low bits; past one longer than 32 bits nothing is read, and
             // the sweep records a hole there.
@@ -304,7 +316,9 @@ fn merges(bytes: &[u8], start: u32, end: u32, set: Extensions) -> BTreeSet<u32> 
                 let Some(length) = undecoded.length() else {
                     break;
                 };
-                offset += length.bytes();
+                if !walk.step(length) {
+                    break;
+                }
                 continue;
             }
         };
@@ -316,13 +330,16 @@ fn merges(bytes: &[u8], start: u32, end: u32, set: Extensions) -> BTreeSet<u32> 
             } => Some(offset.as_u32()),
             _ => None,
         };
-        if let Some(target) = displacement.map(|d| pc.wrapping_add(d))
+        // The target is the machine's word, wrapping as RV32 does.
+        if let Some(target) = displacement.map(|d| Address::new(pc.get().wrapping_add(d)))
             && target >= start
             && target < end
         {
             targets.insert(target);
         }
-        offset += length;
+        if !walk.step(length) {
+            break;
+        }
     }
     targets
 }
@@ -360,7 +377,7 @@ fn fall_through(instruction: &Instruction, facts: &[Option<Fact>; 32]) -> Option
 
 /// The upper-immediate value `auipc`/`lui` gave a register, as the target base
 /// of the immediately following `jalr`.
-fn upper(instruction: &Instruction, pc: u32) -> Option<(Reg, u32)> {
+fn upper(instruction: &Instruction, pc: Address<Image>) -> Option<(Reg, u32)> {
     let computation = instruction.value().single()?;
     Some((computation.dest, computation.constant(pc)?))
 }
@@ -408,33 +425,33 @@ impl std::fmt::Display for LevelDrop {
 pub(crate) struct Swept {
     pub transfers: Vec<Transfer>,
     /// Indirect jumps through a table of known entries, with every entry.
-    pub jumps: Vec<(u32, Vec<u32>)>,
+    pub jumps: Vec<(Address<Image>, Vec<Address<Image>>)>,
     /// Indirect calls and jumps whose targets a table of known entries gives.
-    pub tables: Vec<u32>,
+    pub tables: Vec<Address<Image>>,
     /// Those through a compiler's jump table at a constant address, by site.
     pub compiler_tables: Vec<TableDispatch>,
     /// Instructions that can lower the interrupt level, by site.
-    pub level_drops: Vec<(u32, LevelDrop)>,
+    pub level_drops: Vec<(Address<Image>, LevelDrop)>,
     /// Writes of the state a trap return restores the level from, or of
     /// the level's threshold: `mcause` (its `mpil` under the CLIC) and
     /// `mintthresh`, by site and CSR.
-    pub trap_state_writes: Vec<(u32, u16)>,
+    pub trap_state_writes: Vec<(Address<Image>, u16)>,
     /// Floating-point instructions and accesses of the floating-point CSRs
     /// (`fflags`, `frm`, `fcsr`): each traps while `mstatus.FS` is off.
-    pub float_sites: Vec<u32>,
+    pub float_sites: Vec<Address<Image>>,
     /// Encodings the decoder refuses that are not known to carry no
     /// transfer, by site: each may hide a callee.
-    pub undecoded: Vec<u32>,
+    pub undecoded: Vec<Address<Image>>,
     /// Encodings the decoder knows whose extensions (`needs`) the image
     /// does not declare, by site: each may hide a callee, and none belongs
     /// in the image.
-    pub outside_set: Vec<(u32, Extensions)>,
+    pub outside_set: Vec<(Address<Image>, Extensions)>,
     /// Calls that link `t0` (x5), the alternate link register of millicode
     /// such as `__riscv_save_N`, by site in ascending order.
-    pub alternate_links: Vec<u32>,
+    pub alternate_links: Vec<Address<Image>>,
     /// Its returns (`ret`, `jr t0`, `cm.popret`), by site with the register
     /// each returns through.
-    pub returns: Vec<(u32, u8)>,
+    pub returns: Vec<(Address<Image>, u8)>,
     /// Whether any of its instructions writes `t0`.
     pub writes_t0: bool,
     /// The bytes an `andi sp, sp, -N` (`N` a power of two above 16) may
@@ -492,19 +509,22 @@ pub(crate) fn transfers(
     // The image's declared set: a Zcmt table jump in it is named and
     // refused (`table_jump`).
     let set = crate::set::of_image(image)?;
-    let (start, end) = (
-        function.address.get(),
-        function.address.get() + function.size,
-    );
-    let outside = |target: u32| target < start || target >= end;
+    let start = function.address;
+    let end = code_end(function).ok_or_else(|| {
+        Error::new(
+            ErrorCode::Integrity,
+            format!("{} ends past RV32", function.label()),
+        )
+    })?;
+    let outside = |target: Address<Image>| target < start || target >= end;
     let mut transfers = Vec::new();
     let mut jumps = Vec::new();
     let mut tables = Vec::new();
     let mut compiler_tables = Vec::new();
-    let mut offset = 0usize;
+    let mut walk = Walk::of(function);
     let mut previous: Option<(Reg, u32)> = None;
     let mut writes = [None::<Write>; 32];
-    let merges = merges(bytes, start, end, set);
+    let merges = merges(bytes, function, end, set);
     let mut facts = [None::<Fact>; 32];
     let mut loads = [None::<Load>; 32];
     let mut level_drops = Vec::new();
@@ -516,21 +536,23 @@ pub(crate) fn transfers(
     let mut returns = Vec::new();
     let mut writes_t0 = false;
     let mut realigned = 0;
-    while offset < bytes.len() {
-        let pc = start + offset as u32;
+    while walk.index < bytes.len() {
+        let pc = walk.pc;
         if merges.contains(&pc) {
             facts = [None; 32];
             loads = [None; 32];
         }
-        let (instruction, length) = match decode(&bytes[offset..], set) {
-            Ok(decoded) => (decoded.instruction(), decoded.length().bytes()),
+        let (instruction, length) = match decode(&bytes[walk.index..], set) {
+            Ok(decoded) => (decoded.instruction(), decoded.length()),
             Err(Undecoded::TableJump(jump)) => return Err(table_jump(pc, jump)),
             // An encoding the decoder knows of extensions the image does
             // not declare: assembly, or code built with other flags. Its own
             // finding, beside the undecoded; the sweep cannot see it either.
             Err(Undecoded::NotSelected { length, needs }) => {
                 outside_set.push((pc, needs));
-                offset += length.bytes();
+                if !walk.step(length) {
+                    break;
+                }
                 previous = None;
                 facts = [None; 32];
                 loads = [None; 32];
@@ -551,7 +573,9 @@ pub(crate) fn transfers(
                 let Some(length) = refusal.length() else {
                     break;
                 };
-                offset += length.bytes();
+                if !walk.step(length) {
+                    break;
+                }
                 previous = None;
                 facts = [None; 32];
                 loads = [None; 32];
@@ -594,7 +618,7 @@ pub(crate) fn transfers(
         {
             alternate_links.push(pc);
         }
-        let resolved = |target: u32, kind| Transfer {
+        let resolved = |target: Address<Image>, kind| Transfer {
             site: pc,
             target: Some(target),
             kind,
@@ -604,7 +628,7 @@ pub(crate) fn transfers(
         };
         match flow {
             Flow::Branch { offset, .. } => {
-                let target = pc.wrapping_add(offset.as_u32());
+                let target = Address::new(pc.get().wrapping_add(offset.as_u32()));
                 if outside(target) {
                     transfers.push(resolved(target, TransferKind::Tail));
                 }
@@ -613,7 +637,7 @@ pub(crate) fn transfers(
                 target: Target::Direct { offset },
                 link,
             } => {
-                let target = pc.wrapping_add(offset.as_u32());
+                let target = Address::new(pc.get().wrapping_add(offset.as_u32()));
                 if matches!(link, Link::Call(_)) {
                     transfers.push(resolved(target, TransferKind::Call));
                 } else if outside(target) {
@@ -628,7 +652,7 @@ pub(crate) fn transfers(
                     if register == through
                         && !instruction.writes().contains(Register::Integer(through)) =>
                 {
-                    let target = value & !1;
+                    let target = Address::new(value & !1);
                     if outside(target) {
                         transfers.push(resolved(target, TransferKind::Tail));
                     }
@@ -673,7 +697,7 @@ pub(crate) fn transfers(
                 };
                 match previous {
                     Some((register, value)) if register == base => {
-                        let target = value.wrapping_add(displacement.as_u32()) & !1;
+                        let target = Address::new(value.wrapping_add(displacement.as_u32()) & !1);
                         if link || outside(target) {
                             transfers.push(resolved(target, kind));
                         }
@@ -686,7 +710,7 @@ pub(crate) fn transfers(
                         if !link {
                             let mut entries = Vec::new();
                             for &entry in dispatched.iter().flatten() {
-                                entries.push(entry);
+                                entries.push(Address::new(entry));
                             }
                             jumps.push((pc, entries));
                         }
@@ -694,7 +718,7 @@ pub(crate) fn transfers(
                         // A Rust function pointer is never null: a zero
                         // entry is an empty `Option<fn>` slot.
                         for &word in dispatched.iter().flatten() {
-                            let target = word & !1;
+                            let target = Address::new(word & !1);
                             if word != 0 && (link || outside(target)) {
                                 targets.push(target);
                             }
@@ -733,9 +757,9 @@ pub(crate) fn transfers(
             base: access.base.number(),
             offset: access.displacement,
             address: match facts[access.base.get()] {
-                Some(Fact::Constant(value)) => {
-                    Some(value.wrapping_add(access.displacement.cast_unsigned()))
-                }
+                Some(Fact::Constant(value)) => Some(Address::new(
+                    value.wrapping_add(access.displacement.cast_unsigned()),
+                )),
                 _ => None,
             },
         });
@@ -791,7 +815,9 @@ pub(crate) fn transfers(
             facts = [None; 32];
             loads = [None; 32];
         }
-        offset += length;
+        if !walk.step(length) {
+            break;
+        }
     }
     Ok(Swept {
         transfers,

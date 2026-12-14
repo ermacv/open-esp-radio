@@ -20,7 +20,7 @@ fn task_polls(elf: &[u8], analysis: &Analysis, executor: bool) -> Result<Resolut
 }
 
 /// The addresses of the functions `elf` names `boundary::<…>`.
-fn instances(elf: &[u8], boundary: &str) -> BTreeSet<u32> {
+fn instances(elf: &[u8], boundary: &str) -> BTreeSet<Address<Image>> {
     let prefix = format!("oer_chips_family_platform_executor::task::{boundary}::<");
     functions(elf)
         .unwrap()
@@ -31,7 +31,7 @@ fn instances(elf: &[u8], boundary: &str) -> BTreeSet<u32> {
                 .iter()
                 .any(|name| oer_tools_analysis_elf::demangle(name).starts_with(&prefix))
         })
-        .map(|function| function.address.get())
+        .map(|function| function.address)
         .collect()
 }
 
@@ -46,7 +46,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     let sites = task_poll_sites(&resolutions);
     // Every task poll is a direct call of one marked boundary, which is the
     // task's root.
-    let called: BTreeSet<u32> = analysis
+    let called: BTreeSet<Address<Image>> = analysis
         .functions
         .values()
         .flat_map(|facts| &facts.transfers)
@@ -62,7 +62,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
         .symbol("_start")
         .unwrap()
         .address as u32;
-    let bound = analysis.bound_with(root, &resolutions).unwrap();
+    let bound = analysis.bound_with(at(root), &resolutions).unwrap();
     assert!(bound.bytes.is_some(), "{bound:?}");
     assert!(bound.unresolved.is_empty());
     assert!(bound.assumptions.is_empty(), "{:?}", bound.assumptions);
@@ -71,9 +71,11 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     }
 
     // The executor's own code ends at the polls.
-    let strict = analysis.reached_cut(root, &resolutions, &sites).unwrap();
+    let strict = analysis
+        .reached_cut(at(root), &resolutions, &sites)
+        .unwrap();
     assert!(strict.is_disjoint(&polls), "{strict:?}");
-    assert!(strict.contains(&root));
+    assert!(strict.contains(&at(root)));
 }
 
 #[test]

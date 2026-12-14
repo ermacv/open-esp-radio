@@ -1,4 +1,5 @@
 //! Consumer projections of the image's structural address-use index.
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Result, Work};
 use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse};
 
@@ -8,7 +9,7 @@ use oer_tools_analysis_riscv_program::facts::{ImageFacts, addresses::AddressUse}
 pub fn taken_addresses(
     image: &ImageFacts<'_>,
     control: &mut Work,
-) -> Result<std::collections::BTreeSet<u32>> {
+) -> Result<std::collections::BTreeSet<Address<Image>>> {
     let mut taken = std::collections::BTreeSet::new();
     for address_use in image.address_uses() {
         control.checkpoint(1)?;
@@ -21,20 +22,20 @@ pub fn taken_addresses(
 
 /// Numerical taken-address projection, shared with the callback audit's
 /// candidate universe. This consumes an existing observation, not an index.
-pub(super) fn taken_address(address_use: &AddressUse<'_>) -> Option<u32> {
+pub(super) fn taken_address(address_use: &AddressUse<'_>) -> Option<Address<Image>> {
     if matches!(
         address_use.relocation.target,
         oer_tools_analysis_elf::Target::Section(_) | oer_tools_analysis_elf::Target::Other
     ) {
         None
     } else {
-        address_use.value.canonical()
+        address_use.value.canonical().map(Address::new)
     }
 }
 
 pub(super) struct FunctionUse {
-    pub containing: Option<u32>,
-    pub function: Option<u32>,
+    pub containing: Option<Address<Image>>,
+    pub function: Option<Address<Image>>,
     pub exact: bool,
 }
 
@@ -49,28 +50,30 @@ pub(super) fn function_use(
     address_use: &AddressUse<'_>,
     analysis: &crate::Analysis,
 ) -> Result<Option<FunctionUse>> {
-    let Ok(raw) = u32::try_from(address_use.value.elf_value()?) else {
+    let Ok(raw) = Address::of_field("address-use value", address_use.value.elf_value()?) else {
         return Ok(None);
     };
     let symbol = address_use
         .symbol
         .as_ref()
-        .and_then(|symbol| u32::try_from(symbol.address).ok())
+        .and_then(|symbol| Address::of_field("symbol address", symbol.address).ok())
         .filter(|address| analysis.functions.contains_key(address));
-    let canonical = address_use.value.canonical().ok_or_else(|| {
-        oer_tools_analysis_riscv_model::Error::new(
-            oer_tools_analysis_riscv_model::ErrorCode::Integrity,
-            "address-use value exceeds RV32",
-        )
-    })?;
+    let canonical = address_use
+        .value
+        .canonical()
+        .map(Address::new)
+        .ok_or_else(|| {
+            oer_tools_analysis_riscv_model::Error::new(
+                oer_tools_analysis_riscv_model::ErrorCode::Integrity,
+                "address-use value exceeds RV32",
+            )
+        })?;
     let candidate = symbol.unwrap_or(canonical);
     let containing = analysis
         .functions
         .range(..=raw)
         .next_back()
-        .filter(|(entry, facts)| {
-            u64::from(raw) < u64::from(**entry) + u64::from(facts.function.size)
-        })
+        .filter(|(_, facts)| crate::inside(&facts.function, raw))
         .map(|(&entry, _)| entry);
     let function = if analysis.functions.contains_key(&candidate) {
         Some(candidate)

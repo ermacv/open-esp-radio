@@ -3,6 +3,7 @@
 //! multi-step form holds such a step (`lift_stack` builds loads, stores,
 //! copies and a link), so these cases are made as values, not bytes.
 use super::*;
+use crate::tests::at;
 use crate::tests::{Symbol, executable, with_facts};
 use oer_tools_analysis_riscv_decode::IntegerOp;
 
@@ -28,12 +29,12 @@ fn goes_on(steps: &[SemanticOp]) -> bool {
             image,
             operations: &[],
             jumps: &[],
-            function: AT,
+            function: at(AT),
             self_sites: &[],
         };
         let operation = Operation {
-            pc: AT,
-            length: 4,
+            pc: at(AT),
+            length: oer_tools_analysis_riscv_decode::Length::Bits32,
             flow: InstructionFlow::Next,
             steps: Lifted::steps_of(steps.iter().copied()),
             branch: None,

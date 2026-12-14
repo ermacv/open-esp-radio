@@ -19,13 +19,13 @@ fn an_external_long_call_does_not_obscure_the_local_frame() {
         leaf(None),
     ]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    let facts = &analysis.functions[&TEXT];
+    let facts = &analysis.functions[&at(TEXT)];
     assert_eq!(
         (facts.frame, facts.source),
         (Some(16), Some(FrameSource::Observed))
     );
     assert!(facts.complete);
-    let bound = analysis.bound(TEXT).unwrap();
+    let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(48));
     assert!(bound.unresolved.is_empty());
 }
@@ -48,9 +48,9 @@ fn local_frame_admission_refuses_fall_off_the_function_end() {
         let analysis = analyze(&image, &[], &[]).unwrap();
         // A fall-through would reach 16 + 32 bytes. Proving only the first
         // function's 16-byte frame must not produce a complete 16-byte bound.
-        assert_eq!(analysis.functions[&(TEXT + 16)].frame, Some(32));
-        assert_eq!(analysis.functions[&TEXT].frame, None, "{last:#x}");
-        let bound = analysis.bound(TEXT).unwrap();
+        assert_eq!(analysis.functions[&at(TEXT + 16)].frame, Some(32));
+        assert_eq!(analysis.functions[&at(TEXT)].frame, None, "{last:#x}");
+        let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{last:#x}");
         assert!(bound.reasons().contains_key(&Reason::Unframed));
     }
@@ -69,8 +69,8 @@ fn local_frame_admission_refuses_a_conflicting_instruction_boundary() {
         frame: None,
     }]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    assert_eq!(analysis.functions[&TEXT].frame, None);
-    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(analysis.functions[&at(TEXT)].frame, None);
+    let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert!(bound.reasons().contains_key(&Reason::Unframed));
 }
@@ -83,8 +83,8 @@ fn local_frame_admission_refuses_a_stop_edge() {
         frame: None,
     }]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    assert_eq!(analysis.functions[&TEXT].frame, None);
-    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(analysis.functions[&at(TEXT)].frame, None);
+    let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert!(bound.reasons().contains_key(&Reason::Unframed));
 }
@@ -97,10 +97,10 @@ fn a_local_frame_does_not_resolve_an_unknown_callee() {
         frame: None,
     }]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    assert_eq!(analysis.functions[&TEXT].frame, Some(16));
-    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(analysis.functions[&at(TEXT)].frame, Some(16));
+    let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(TEXT + 8, Reason::RegisterCall)]);
+    assert_eq!(bound.unresolved, [(at(TEXT + 8), Reason::RegisterCall)]);
 }
 
 #[test]
@@ -112,8 +112,8 @@ fn local_frame_admission_still_refuses_decode_gaps_and_dynamic_sp() {
             frame: None,
         }]);
         let analysis = analyze(&image, &[], &[]).unwrap();
-        assert_eq!(analysis.functions[&TEXT].frame, None);
-        assert_eq!(analysis.bound(TEXT).unwrap().bytes, None);
+        assert_eq!(analysis.functions[&at(TEXT)].frame, None);
+        assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
     }
 }
 
@@ -165,8 +165,8 @@ fn a_saved_indexed_address_uses_the_existing_read_only_target_proof() {
     let image = labelled(&symbols, &arms);
     assert!(swept(&image).unwrap().jumps.is_empty());
     let analysis = analyze(&image, &[], &[]).unwrap();
-    assert_eq!(analysis.functions[&TEXT].frame, Some(16));
-    let bound = analysis.bound(TEXT).unwrap();
+    assert_eq!(analysis.functions[&at(TEXT)].frame, Some(16));
+    let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(16));
     assert!(bound.unresolved.is_empty());
 }
@@ -191,7 +191,7 @@ fn a_saved_indexed_address_does_not_admit_unknown_mutable_or_foreign_tables() {
     .enumerate()
     {
         let analysis = analyze(&image, &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT).unwrap();
+        let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "case {case}");
         assert!(
             bound.reasons().contains_key(&Reason::IndirectJump),

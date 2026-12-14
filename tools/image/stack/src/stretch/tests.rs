@@ -1,3 +1,4 @@
+use crate::tests::at;
 use std::collections::BTreeSet;
 
 use super::{End, Loop, Stretch};
@@ -28,7 +29,7 @@ const UNMASK: u32 = (0x300 << 20) | (8 << 15) | (6 << 12) | 0x73;
 
 fn stretch_of(symbols: &[Symbol]) -> Stretch {
     let analysis = analyze(&executable(symbols), &[], &[]).unwrap();
-    analysis.stretch(TEXT, &Resolutions::new())
+    analysis.stretch(at(TEXT), &Resolutions::new())
 }
 
 fn plain(name: &'static str, words: Vec<u32>) -> Symbol {
@@ -68,8 +69,8 @@ fn a_loop_is_passed_once_named_and_makes_the_count_a_lower_bound() {
     assert_eq!(
         stretch.loops,
         [Loop {
-            function: TEXT,
-            head: TEXT + 4,
+            function: at(TEXT),
+            head: at(TEXT + 4),
             instructions: 2,
             calls: false,
         }]
@@ -96,8 +97,8 @@ fn a_call_adds_its_callee_s_longest() {
         plain("leaf", vec![NOP, NOP, RET]),
     ]);
     assert_eq!(stretch.instructions, 9);
-    assert_eq!(stretch.functions.get(&LEAF), Some(&(3, 1)));
-    assert_eq!(stretch.functions.get(&TEXT), Some(&(6, 1)));
+    assert_eq!(stretch.functions.get(&at(LEAF)), Some(&(3, 1)));
+    assert_eq!(stretch.functions.get(&at(TEXT)), Some(&(6, 1)));
 }
 
 #[test]
@@ -125,8 +126,9 @@ fn a_masked_stretch_runs_from_the_mask_across_a_call_to_the_unmask() {
         &[],
     )
     .unwrap();
-    let ends = BTreeSet::from([TEXT + 16]);
-    let stretch = analysis.stretch_from(TEXT, TEXT + 8, End::At(&ends), &Resolutions::new());
+    let ends = BTreeSet::from([at(TEXT + 16)]);
+    let stretch =
+        analysis.stretch_from(at(TEXT), at(TEXT + 8), End::At(&ends), &Resolutions::new());
     // The mask, the call and the leaf's three: the unmask ends it.
     assert_eq!(stretch.instructions, 5);
     assert!(!stretch.at_least());
@@ -158,8 +160,8 @@ fn a_loop_s_pass_is_its_body_s_longer_branch() {
     assert_eq!(
         stretch.loops,
         [Loop {
-            function: TEXT,
-            head: TEXT + 4,
+            function: at(TEXT),
+            head: at(TEXT + 4),
             instructions: 5,
             calls: false,
         }]
@@ -185,7 +187,7 @@ fn an_inner_loop_s_back_edge_is_no_way_through_the_outer_pass() {
     let outer = stretch
         .loops
         .iter()
-        .find(|found| found.head == TEXT + 4)
+        .find(|found| found.head == at(TEXT + 4))
         .unwrap();
     assert_eq!(outer.instructions, 4);
     assert_eq!(stretch.instructions, 6);
@@ -212,5 +214,5 @@ fn of_two_ways_the_one_whose_call_runs_longer_is_taken() {
         plain("leaf", vec![NOP, NOP, NOP, NOP, NOP, RET]),
     ]);
     assert_eq!(stretch.instructions, 9);
-    assert_eq!(stretch.functions.get(&LEAF), Some(&(6, 1)));
+    assert_eq!(stretch.functions.get(&at(LEAF)), Some(&(6, 1)));
 }

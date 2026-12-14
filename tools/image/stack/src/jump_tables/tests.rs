@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::at;
 use crate::{Function, TableDispatch, TargetSource, Transfer, TransferKind};
 use std::collections::BTreeMap;
 
@@ -28,8 +29,8 @@ struct Dispatcher {
 fn linear() -> Dispatcher {
     Dispatcher {
         linear: vec![TableDispatch {
-            site: SITE,
-            table: TABLE,
+            site: at(SITE),
+            table: at(TABLE),
         }],
         complete: true,
         ..Dispatcher::default()
@@ -55,13 +56,21 @@ fn facts(entry: u32, name: &str, dispatcher: Dispatcher) -> FunctionFacts {
         code_facts: BTreeMap::new(),
         site_depths: BTreeMap::new(),
         call_arguments: BTreeMap::new(),
-        table_bases: dispatcher.bases.into_iter().collect(),
+        table_bases: dispatcher
+            .bases
+            .into_iter()
+            .map(|(site, base)| (at(site), at(base)))
+            .collect(),
         jump_tables: dispatcher.linear,
         unresolved_registers: BTreeMap::new(),
         level_drops: Vec::new(),
         trap_state_writes: Vec::new(),
         float_sites: Vec::new(),
-        holes: dispatcher.holes,
+        holes: dispatcher
+            .holes
+            .into_iter()
+            .map(|(site, reason)| (at(site), reason))
+            .collect(),
         alternate_links: Vec::new(),
         alternate_return: None,
         keeps_sp: false,
@@ -73,8 +82,8 @@ fn analysis(dispatcher: Dispatcher) -> Analysis {
     Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
-            (DISPATCHER, facts(DISPATCHER, "dispatcher", dispatcher)),
-            (OTHER, facts(OTHER, "other", linear())),
+            (at(DISPATCHER), facts(DISPATCHER, "dispatcher", dispatcher)),
+            (at(OTHER), facts(OTHER, "other", linear())),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),
@@ -84,10 +93,13 @@ fn analysis(dispatcher: Dispatcher) -> Analysis {
 fn view(words: Option<Vec<u32>>, made: Vec<(u32, u32)>) -> View {
     View {
         tables: vec![Table {
-            start: TABLE,
+            start: at(TABLE),
             words,
         }],
-        made,
+        made: made
+            .into_iter()
+            .map(|(site, value)| (at(site), at(value)))
+            .collect(),
     }
 }
 
@@ -101,7 +113,7 @@ fn refused(view: &View, analysis: &Analysis) -> Option<String> {
     let refused = resolutions.refused_bounds();
     assert!(refused.len() <= 1);
     refused.first().map(|refused| {
-        assert_eq!(refused.at, 0);
+        assert_eq!(refused.at, at(0));
         assert_eq!(refused.reason, Reason::JumpTable);
         refused.detail.clone()
     })
@@ -227,8 +239,8 @@ fn a_table_its_function_never_dispatches_through_is_refused() {
     // answer for this one.
     let elsewhere = Dispatcher {
         linear: vec![TableDispatch {
-            site: SITE,
-            table: TABLE + 0x100,
+            site: at(SITE),
+            table: at(TABLE + 0x100),
         }],
         bases: vec![(SITE + 4, TABLE + 4)],
         ..Dispatcher::default()
@@ -252,7 +264,7 @@ fn an_address_one_word_past_the_table_is_not_the_table_s() {
 /// target from `source`.
 fn unresolved(kind: TransferKind, source: TargetSource) -> Transfer {
     Transfer {
-        site: SITE,
+        site: at(SITE),
         target: None,
         kind,
         source: Some(source),
@@ -296,7 +308,7 @@ fn a_resolved_jump_through_a_loaded_word_does_not_stand_for_the_table_s_dispatch
     // dispatch whose base neither the sweep nor the value analysis knows.
     let resolved = Dispatcher {
         transfers: vec![Transfer {
-            target: Some(ARMS[0]),
+            target: Some(at(ARMS[0])),
             ..unresolved(TransferKind::Tail, TargetSource::Memory)
         }],
         ..Dispatcher::default()

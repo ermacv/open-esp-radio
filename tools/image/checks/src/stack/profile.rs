@@ -3,6 +3,7 @@
 //! them ([`oer_tools_image_report::stack::Profiles`]); the report decides
 //! nothing and fails no build.
 
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_image_report::stack::{
     ChainRecord, Cost, NextRecord, Profiles, RootProfile, ShareRecord, StepRecord,
 };
@@ -44,8 +45,8 @@ pub fn profiles(image: &Image, roots: &[(String, &Bound)]) -> Result<Profiles> {
                     .into_iter()
                     .map(|(address, cost)| Cost {
                         function: image.function_at(address),
-                        address,
-                        frame: frame(image, address),
+                        address: address.get(),
+                        frame: frame(image, address.get()),
                         cost,
                     })
                     .collect(),
@@ -82,7 +83,7 @@ fn frame(image: &Image, address: u32) -> u64 {
     image
         .analysis
         .functions
-        .get(&address)
+        .get(&Address::new(address))
         .and_then(|facts| facts.frame)
         .unwrap_or(0)
 }
@@ -95,7 +96,7 @@ fn chain(image: &Image, chain: &Chain) -> ChainRecord {
             .iter()
             .map(|step| StepRecord {
                 function: image.function_at(step.function),
-                address: step.function,
+                address: step.function.get(),
                 frame: step.frame,
                 entry: step.entry,
                 recursion: step.recursion,

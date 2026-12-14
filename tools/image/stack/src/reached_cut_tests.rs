@@ -50,24 +50,24 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
     // The direct shared edge takes precedence over this supplemental target.
-    resolutions.add(TEXT + 4, Fact::FieldType, [TEXT + 20]);
-    let partial = analysis.bound_with(TEXT, &resolutions).unwrap();
-    assert_eq!(partial.witness(TEXT + 20), None);
-    assert_eq!(partial.witness(TEXT + 36), None);
+    resolutions.add(at(TEXT + 4), Fact::FieldType, [TEXT + 20].map(at));
+    let partial = analysis.bound_with(at(TEXT), &resolutions).unwrap();
+    assert_eq!(partial.witness(at(TEXT + 20)), None);
+    assert_eq!(partial.witness(at(TEXT + 36)), None);
     assert_eq!(
         partial.reached,
-        BTreeSet::from([TEXT, TEXT + 12, TEXT + 32])
+        BTreeSet::from([TEXT, TEXT + 12, TEXT + 32].map(at))
     );
-    resolutions.add(TEXT + 12, Fact::FieldType, [TEXT + 20]);
-    let complete = analysis.bound_with(TEXT, &resolutions).unwrap();
-    assert_eq!(complete.witness(TEXT + 36).unwrap().len(), 3);
-    assert_eq!(complete.witness(TEXT + 32).unwrap().len(), 3); // first discovery through task
-    assert_eq!(complete.path, vec![(TEXT, 0)]); // equal-depth branches do not replace the critical path
+    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
+    let complete = analysis.bound_with(at(TEXT), &resolutions).unwrap();
+    assert_eq!(complete.witness(at(TEXT + 36)).unwrap().len(), 3);
+    assert_eq!(complete.witness(at(TEXT + 32)).unwrap().len(), 3); // first discovery through task
+    assert_eq!(complete.path, vec![(at(TEXT), 0)]); // equal-depth branches do not replace the critical path
     for &target in &complete.reached {
         let mut caller = TEXT;
         for (callee, parent) in complete.witness(target).unwrap() {
-            assert_eq!(parent.caller, caller);
-            let transfer = analysis.functions[&caller]
+            assert_eq!(parent.caller, at(caller));
+            let transfer = analysis.functions[&at(caller)]
                 .transfers
                 .iter()
                 .find(|transfer| transfer.site == parent.site)
@@ -82,9 +82,9 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
                         .contains(&callee)
                 ),
             }
-            caller = callee;
+            caller = callee.get();
         }
-        assert_eq!(caller, target);
+        assert_eq!(at(caller), target);
     }
     let clone = complete.clone();
     assert!(std::sync::Arc::ptr_eq(
@@ -97,35 +97,35 @@ fn first_discovery_witnesses_use_only_traversed_edges_and_do_not_cross_a_hole() 
 fn task_poll_cut_keeps_the_dequeue_owner_and_independent_strict_paths() {
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
-    resolutions.add(TEXT + 12, Fact::FieldType, [TEXT + 20]);
-    resolutions.add_task_poll(TEXT + 12);
-    resolutions.add(TEXT + 24, Fact::FieldType, [TEXT + 36]);
+    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
+    resolutions.add_task_poll(at(TEXT + 12));
+    resolutions.add(at(TEXT + 24), Fact::FieldType, [TEXT + 36].map(at));
     let cut = task_poll_sites(&resolutions);
-    assert_eq!(cut, BTreeSet::from([TEXT + 12]));
-    let full = analysis.bound_with(TEXT, &resolutions).unwrap().reached;
+    assert_eq!(cut, BTreeSet::from([TEXT + 12].map(at)));
+    let full = analysis.bound_with(at(TEXT), &resolutions).unwrap().reached;
     assert_eq!(
         full,
-        BTreeSet::from([TEXT, TEXT + 12, TEXT + 20, TEXT + 32, TEXT + 36])
+        BTreeSet::from([TEXT, TEXT + 12, TEXT + 20, TEXT + 32, TEXT + 36].map(at))
     );
     assert_eq!(
         analysis
-            .reached_cut(TEXT, &resolutions, &BTreeSet::new())
+            .reached_cut(at(TEXT), &resolutions, &BTreeSet::new())
             .unwrap(),
         full
     );
-    let strict = analysis.reached_cut(TEXT, &resolutions, &cut).unwrap();
-    assert_eq!(strict, BTreeSet::from([TEXT, TEXT + 12, TEXT + 32]));
+    let strict = analysis.reached_cut(at(TEXT), &resolutions, &cut).unwrap();
+    assert_eq!(strict, BTreeSet::from([TEXT, TEXT + 12, TEXT + 32].map(at)));
     assert_eq!(
         full.difference(&strict).copied().collect::<BTreeSet<_>>(),
-        BTreeSet::from([TEXT + 20, TEXT + 36])
+        BTreeSet::from([TEXT + 20, TEXT + 36].map(at))
     );
     // A supplied direct edge still wins over supplemental resolutions;
     // the generic cut API can also stop that direct transfer.
     assert_eq!(
         analysis
-            .reached_cut(TEXT, &resolutions, &BTreeSet::from([TEXT]))
+            .reached_cut(at(TEXT), &resolutions, &BTreeSet::from([at(TEXT)]))
             .unwrap(),
-        BTreeSet::from([TEXT, TEXT + 32])
+        BTreeSet::from([TEXT, TEXT + 32].map(at))
     );
 }
 
@@ -133,19 +133,19 @@ fn task_poll_cut_keeps_the_dequeue_owner_and_independent_strict_paths() {
 fn unrelated_facts_are_not_cuts() {
     let analysis = fixture();
     let mut resolutions = Resolutions::new();
-    resolutions.add(TEXT + 12, Fact::FieldType, [TEXT + 20]);
-    resolutions.add(TEXT + 24, Fact::FieldType, [TEXT + 36]);
-    resolutions.add(TEXT + 32, Fact::Classes, [TEXT + 36]);
+    resolutions.add(at(TEXT + 12), Fact::FieldType, [TEXT + 20].map(at));
+    resolutions.add(at(TEXT + 24), Fact::FieldType, [TEXT + 36].map(at));
+    resolutions.add(at(TEXT + 32), Fact::Classes, [TEXT + 36].map(at));
     assert!(task_poll_sites(&resolutions).is_empty());
     assert_eq!(
         analysis
-            .reached_cut(TEXT, &resolutions, &task_poll_sites(&resolutions))
+            .reached_cut(at(TEXT), &resolutions, &task_poll_sites(&resolutions))
             .unwrap(),
-        analysis.bound_with(TEXT, &resolutions).unwrap().reached
+        analysis.bound_with(at(TEXT), &resolutions).unwrap().reached
     );
     assert!(
         analysis
-            .reached_cut(0, &resolutions, &BTreeSet::new())
+            .reached_cut(at(0), &resolutions, &BTreeSet::new())
             .is_err()
     );
 }

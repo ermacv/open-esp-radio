@@ -5,6 +5,7 @@ use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
 use oer_chips_family_facts::Region;
 use oer_tools_analysis_elf::{Executable, SymbolKind};
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +38,7 @@ struct Total {
 
 #[derive(Debug)]
 struct CachedFunction {
-    address: u32,
+    address: Address<Space>,
     size: u32,
     name: String,
     krate: String,
@@ -54,9 +55,9 @@ struct DataObject {
 
 #[derive(Debug)]
 struct DataReference {
-    function: u32,
+    function: Address<Space>,
     name: String,
-    site: u32,
+    site: Address<Space>,
     target: u64,
     object: Option<(u64, u64)>,
 }
@@ -167,7 +168,7 @@ pub struct InterruptPlacement {
 impl InterruptPlacement {
     /// The handler code's references into cached memory, by relocation:
     /// the reading function and the address it names.
-    pub(crate) fn cached_references(&self) -> impl Iterator<Item = (u32, u64)> + '_ {
+    pub(crate) fn cached_references(&self) -> impl Iterator<Item = (Address<Space>, u64)> + '_ {
         self.references
             .iter()
             .map(|reference| (reference.function, reference.target))
@@ -245,7 +246,7 @@ impl InterruptPlacement {
                 .iter()
                 .map(|function| recorded::CachedFunction {
                     name: function.name.clone(),
-                    address: function.address,
+                    address: function.address.get(),
                     size: function.size,
                     levels: function.levels.iter().map(ToString::to_string).collect(),
                     krate: function.krate.clone(),
@@ -262,8 +263,8 @@ impl InterruptPlacement {
                 .iter()
                 .map(|reference| recorded::DataReference {
                     name: reference.name.clone(),
-                    function: reference.function,
-                    site: reference.site,
+                    function: reference.function.get(),
+                    site: reference.site.get(),
                     target: reference.target,
                     object: reference.object,
                 })
@@ -299,7 +300,7 @@ impl InterruptPlacement {
     }
 }
 
-fn level_reachability(harts: &[HartStack]) -> BTreeMap<Level, &BTreeSet<u32>> {
+fn level_reachability(harts: &[HartStack]) -> BTreeMap<Level, &BTreeSet<Address<Space>>> {
     harts
         .iter()
         .flat_map(|hart| {
@@ -343,10 +344,10 @@ fn cached_functions(
     // Both inventories obtained these addresses from this same analysis.
     for facts in cached
         .iter()
-        .filter_map(|address| analysis.functions.get(address))
+        .filter_map(|address| analysis.functions.get(&Address::new((*address).get())))
     {
         let (address, size) = (facts.function.address, facts.function.size);
-        let name = stacks.name(address.get());
+        let name = stacks.name(address);
         let krate = name
             .split("::")
             .next()
@@ -355,7 +356,7 @@ fn cached_functions(
             .to_owned();
         let membership: Vec<_> = reached
             .iter()
-            .filter_map(|(&level, functions)| functions.contains(&address.get()).then_some(level))
+            .filter_map(|(&level, functions)| functions.contains(&address).then_some(level))
             .collect();
         for level in &membership {
             let total = levels.entry(*level).or_default();
@@ -363,7 +364,7 @@ fn cached_functions(
             total.bytes += u64::from(size);
         }
         functions.push(CachedFunction {
-            address: address.get(),
+            address,
             size,
             name,
             krate,
@@ -371,7 +372,7 @@ fn cached_functions(
             role: stacks
                 .code_placement
                 .functions
-                .get(&address.get())
+                .get(&address)
                 .map_or(Role::Strict, |function| function.role),
         });
     }
@@ -381,7 +382,7 @@ fn cached_functions(
 
 fn cached_data(
     elf: &Executable<'_>,
-    references: &[(u32, u32, u64)],
+    references: &[(Address<Space>, Address<Space>, u64)],
     stacks: &InterruptStacks,
 ) -> (Vec<DataReference>, BTreeMap<(u64, u64), DataObject>) {
     let mut symbols: BTreeMap<(u64, u64), DataObject> = BTreeMap::new();

@@ -1,6 +1,5 @@
 //! Placement selected by the interrupt analysis after the first link.
 
-use oer_tools_analysis_riscv_decode::Address;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -511,7 +510,7 @@ pub(super) fn analyze(
             let function = image
                 .functions
                 .iter()
-                .find(|function| function.address == Address::new(address))
+                .find(|function| function.address == address)
                 .ok_or_else(|| {
                     format!("strict cached function at {address:#x} has no image symbol")
                 })?;

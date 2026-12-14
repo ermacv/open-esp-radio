@@ -1,5 +1,6 @@
 //! Read the existing bounds, never call or reproduce their graph walk. What
 //! they reach is the record's ([`oer_tools_image_report::stack::Reachability`]).
+use oer_tools_analysis_riscv_decode::Address;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;
@@ -139,7 +140,7 @@ impl<'a> Report<'a> {
                     .collect();
                 if !names.is_empty() {
                     found = true;
-                    targets.entry(address).or_default().extend(names);
+                    targets.entry(address.get()).or_default().extend(names);
                 }
             }
             if !found {
@@ -187,10 +188,10 @@ impl<'a> Report<'a> {
     pub fn root(&self, label: &str, bound: &Bound) -> super::Result<ReachedRoot> {
         let mut witnesses = Vec::new();
         for &address in self.targets.keys() {
-            if !bound.reached.contains(&address) {
+            if !bound.reached.contains(&Address::new(address)) {
                 continue;
             }
-            let witness = bound.witness(address).ok_or_else(|| {
+            let witness = bound.witness(Address::new(address)).ok_or_else(|| {
                 format!("{label}: the reached function {address:#010x} has no witness")
             })?;
             witnesses.push(Witness {
@@ -198,9 +199,9 @@ impl<'a> Report<'a> {
                 steps: witness
                     .into_iter()
                     .map(|(callee, parent)| WitnessStep {
-                        caller: parent.caller,
-                        site: parent.site,
-                        callee,
+                        caller: parent.caller.get(),
+                        site: parent.site.get(),
+                        callee: callee.get(),
                         callee_function: self.image.function_at(callee),
                     })
                     .collect(),
@@ -208,14 +209,14 @@ impl<'a> Report<'a> {
         }
         Ok(ReachedRoot {
             label: label.to_owned(),
-            entry: bound.root,
+            entry: bound.root.get(),
             entry_function: self.image.function_at(bound.root),
             witnesses,
             holes: bound
                 .unresolved
                 .iter()
                 .map(|&(site, reason)| Hole {
-                    site,
+                    site: site.get(),
                     reason: reason.to_string(),
                     function: self.image.function_at(site),
                 })

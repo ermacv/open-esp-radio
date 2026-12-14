@@ -1,4 +1,5 @@
 use super::*;
+use crate::tests::at;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{Analysis, StorageEvidence, UnknownUse};
 use oer_tools_analysis_riscv_model::{ErrorCode, UnknownCallBehavior};
@@ -50,7 +51,7 @@ fn with_audit_of(
 fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, candidate: bool) {
     let global = function_pointer_resolutions(audit, &mut Work::new(u64::MAX)).unwrap();
     let site = |name| {
-        analysis.functions[&named(analysis, name)]
+        analysis.functions[&at(named(analysis, name))]
             .transfers
             .iter()
             .find(|t| t.target.is_none())
@@ -59,7 +60,7 @@ fn assert_global(analysis: &Analysis, audit: &FunctionPointerAudit<'_, '_>, cand
     };
     let global = global.get(site("global")).expect("global field");
     assert_eq!(
-        global.targets.contains(&named(analysis, "different")),
+        global.targets.contains(&at(named(analysis, "different"))),
         candidate
     );
 }
@@ -72,9 +73,9 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
         let pair = audit
             .pc_relative_uses()
             .iter()
-            .find(|p| p.functions.contains(&function))
+            .find(|p| p.functions.contains(&at(function)))
             .expect("function pair");
-        assert_eq!(pair.target, Some(function));
+        assert_eq!(pair.target, Some(at(function)));
         let high = &image.address_uses()[pair.high.unwrap()];
         let low = &image.address_uses()[pair.low];
         assert_eq!(high.role, Role::PcRelativeHigh);
@@ -86,7 +87,7 @@ fn a_pc_relative_address_reaches_a_typed_word_store() {
         );
         let uses = audit
             .uses()
-            .find(|(entry, _)| *entry == function)
+            .find(|(entry, _)| *entry == at(function))
             .unwrap()
             .1;
         for index in [pair.low, pair.high.unwrap()] {
@@ -123,7 +124,7 @@ fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
         let function = named(analysis, "different");
         let uses = audit
             .uses()
-            .find(|(entry, _)| *entry == function)
+            .find(|(entry, _)| *entry == at(function))
             .unwrap()
             .1;
         let store = uses
@@ -272,7 +273,7 @@ fn assert_barrier(elf: &[u8], reason: UnknownUse) {
         let function = named(analysis, "different");
         let uses = audit
             .uses()
-            .find(|(entry, _)| *entry == function)
+            .find(|(entry, _)| *entry == at(function))
             .unwrap()
             .1;
         assert!(
@@ -313,7 +314,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
         let p = audit
             .pc_relative_uses()
             .iter()
-            .find(|p| p.functions.contains(&function))
+            .find(|p| p.functions.contains(&at(function)))
             .unwrap();
         assert!(
             p.low > p.high.unwrap() + 1,
@@ -323,7 +324,7 @@ fn label_identity_pairs_nonadjacent_uses_even_with_equal_symbol_names() {
             image.address_uses()[p.low].relocation.at
                 > image.address_uses()[p.high.unwrap()].relocation.at + 4
         );
-        assert_eq!(p.target, Some(function));
+        assert_eq!(p.target, Some(at(function)));
         assert_global(analysis, audit, false);
         Ok(())
     });
@@ -371,7 +372,7 @@ fn absent_ambiguous_wrong_and_cross_section_pairs_never_use_the_label_as_a_callb
             );
             let owner = named(analysis, "install");
             assert!(
-                audit.uses().all(|(function, _)| function != owner),
+                audit.uses().all(|(function, _)| function != at(owner)),
                 "an AUIPC label is not an address use of its containing function"
             );
             assert_global(analysis, audit, true);
@@ -451,11 +452,11 @@ fn an_unknown_store_or_another_unknown_use_blocks_both_resolvers_exclusion() {
         let p = audit
             .pc_relative_uses()
             .iter()
-            .find(|p| p.functions.contains(&function))
+            .find(|p| p.functions.contains(&at(function)))
             .unwrap();
         let uses = audit
             .uses()
-            .find(|(entry, _)| *entry == function)
+            .find(|(entry, _)| *entry == at(function))
             .unwrap()
             .1;
         assert!(

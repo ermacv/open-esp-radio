@@ -1,6 +1,7 @@
 //! A hart-local mask is a critical section only when one hart can acquire it.
 //! Read per-hart roots through the existing resolved stack walk.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;
@@ -17,7 +18,7 @@ const ENTRIES: &[&str] = &[
 ];
 
 /// Functions containing an out-of-line or inlined critical-section entry.
-fn callers(image: &Image) -> BTreeSet<u32> {
+fn callers(image: &Image) -> BTreeSet<Address<Space>> {
     let mut owners: BTreeSet<_> = image
         .analysis
         .functions
@@ -33,7 +34,9 @@ fn callers(image: &Image) -> BTreeSet<u32> {
         .collect();
     for start in image.dwarf.instances(ENTRIES).values().flatten() {
         if let Some((&address, facts)) = image.analysis.functions.range(..=*start).next_back()
-            && start.saturating_sub(address) < facts.function.size
+            && start
+                .checked_sub(address)
+                .is_some_and(|offset| offset.get() < facts.function.size)
         {
             owners.insert(address);
         }
@@ -49,7 +52,7 @@ pub(crate) fn roots(
     policy: &StackPolicy,
     table: &[oer_tools_image_stack::TableEntry],
     harts: &[oer_tools_image_stack::HartStack],
-) -> Result<BTreeMap<(u32, u32), String>> {
+) -> Result<BTreeMap<(u32, Address<Space>), String>> {
     let mut roots = BTreeMap::new();
     for root in policy.runtime_task_stacks() {
         let hart = root.hart.ok_or("runtime task root has no hart")?;
@@ -97,7 +100,7 @@ pub fn audit_runtime(
 
 fn audit_roots(
     image: &Image,
-    roots: &BTreeMap<(u32, u32), String>,
+    roots: &BTreeMap<(u32, Address<Space>), String>,
     declared: u32,
 ) -> Result<CriticalSection> {
     let owners = callers(image);
@@ -117,7 +120,7 @@ fn audit_roots(
         }
         let bound = image.analysis.bound_with(address, &image.resolutions)?;
         if let Some(caller) = bound.reached.intersection(&owners).next() {
-            return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(*caller).unwrap_or("unnamed")).into());
+            return Err(format!("critical section confined to hart {declared}: {label} on hart {hart} reaches {} ({caller:#010x})", image.names.label(Address::new((*caller).get())).unwrap_or("unnamed")).into());
         }
         if let Some((site, reason)) = bound.unresolved.first() {
             return Err(format!("critical section confined to hart {declared}: cannot prove {label} on hart {hart} excludes it; unresolved {site:#010x}: {reason}").into());
@@ -130,7 +133,7 @@ fn audit_roots(
         .iter()
         .map(|&address| Caller {
             name: image.names.label(address).unwrap_or("unnamed").to_owned(),
-            address,
+            address: address.get(),
         })
         .collect();
     Ok(section)

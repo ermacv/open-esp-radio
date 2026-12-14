@@ -4,6 +4,7 @@
 //! Every fact gives a superset of what its sites can reach, so the facts of
 //! one site unite. An empty set never resolves a site: it is a hole (a
 //! no-candidate hole), never a site that reaches nothing.
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,7 +75,7 @@ impl Fact {
 /// One site's targets and the facts that gave them.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Resolution {
-    pub targets: BTreeSet<u32>,
+    pub targets: BTreeSet<Address<Image>>,
     pub facts: BTreeSet<Fact>,
 }
 
@@ -90,20 +91,20 @@ impl Resolution {
 /// The resolutions of an image's indirect sites, by site.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Resolutions {
-    sites: BTreeMap<u32, Resolution>,
+    sites: BTreeMap<Address<Image>, Resolution>,
     /// Addresses a transfer leaves the analysed stack for good: the stack
     /// below the transfer belongs to the code it enters, not to this root.
-    exits: BTreeSet<u32>,
+    exits: BTreeSet<Address<Image>>,
     /// The direct calls by which an executor polls one of its tasks: each
     /// enters the task's code.
-    task_polls: BTreeSet<u32>,
+    task_polls: BTreeSet<Address<Image>>,
     /// The functions those calls enter: each task's root.
-    task_roots: BTreeSet<u32>,
+    task_roots: BTreeSet<Address<Image>>,
     /// Sites a fact refuses, whatever another fact gives them: a fact that
     /// answers for itself ([`Fact::Classes`]) leaves its refusal a hole.
-    refused_sites: BTreeMap<u32, Refused>,
+    refused_sites: BTreeMap<Address<Image>, Refused>,
     /// Functions a fact refuses: a hole of every bound that reaches one.
-    refused_functions: BTreeMap<u32, Vec<Refused>>,
+    refused_functions: BTreeMap<Address<Image>, Vec<Refused>>,
     /// Refusals of the facts (missing facts, a forging form): a hole of
     /// every site the machine code leaves unresolved, whose targets those
     /// facts would give.
@@ -114,7 +115,7 @@ pub struct Resolutions {
     /// Trap entries the image installs in place of the chip's: each may be
     /// taken on whatever stack is current, so its depth is added to every
     /// bound.
-    installed_entries: BTreeSet<u32>,
+    installed_entries: BTreeSet<Address<Image>>,
 }
 
 /// A refusal of a fact: where it lies, why, and what it names.
@@ -122,7 +123,7 @@ pub struct Resolutions {
 pub struct Refused {
     /// The site, the function, or (for the image) the address the refusal
     /// is reported at.
-    pub at: u32,
+    pub at: Address<Image>,
     pub reason: crate::Reason,
     /// What the refusal names: the site's function and classes, the
     /// archive's function, the address and its holder, the unit.
@@ -137,43 +138,50 @@ impl Resolutions {
     /// The bytes [`Self::add`] of `targets` targets may request, for a
     /// builder to admit first: the site's entry, its fact and every target.
     pub fn admission(targets: usize) -> usize {
-        size_of::<(u32, Resolution)>() + size_of::<Fact>() + targets * size_of::<u32>()
+        size_of::<(Address<Image>, Resolution)>()
+            + size_of::<Fact>()
+            + targets * size_of::<Address<Image>>()
     }
 
     /// Add the `targets` that `fact` gives `site`, to those other facts give.
-    pub fn add(&mut self, site: u32, fact: Fact, targets: impl IntoIterator<Item = u32>) {
+    pub fn add(
+        &mut self,
+        site: Address<Image>,
+        fact: Fact,
+        targets: impl IntoIterator<Item = Address<Image>>,
+    ) {
         let resolution = self.sites.entry(site).or_default();
         resolution.facts.insert(fact);
         resolution.targets.extend(targets);
     }
 
     /// Declare `address` an exit: a transfer that reaches it ends its path.
-    pub fn add_exit(&mut self, address: u32) {
+    pub fn add_exit(&mut self, address: Address<Image>) {
         self.exits.insert(address);
     }
 
-    pub fn is_exit(&self, address: u32) -> bool {
+    pub fn is_exit(&self, address: Address<Image>) -> bool {
         self.exits.contains(&address)
     }
 
     /// Declare the call at `site` an executor's poll of a task.
-    pub fn add_task_poll(&mut self, site: u32) {
+    pub fn add_task_poll(&mut self, site: Address<Image>) {
         self.task_polls.insert(site);
     }
 
     /// The calls by which an executor polls its tasks.
-    pub fn task_polls(&self) -> &BTreeSet<u32> {
+    pub fn task_polls(&self) -> &BTreeSet<Address<Image>> {
         &self.task_polls
     }
 
     /// Declare the function at `address` a task's root: the function an
     /// executor's task poll calls.
-    pub fn add_task_root(&mut self, address: u32) {
+    pub fn add_task_root(&mut self, address: Address<Image>) {
         self.task_roots.insert(address);
     }
 
     /// The roots of the tasks the executor polls.
-    pub fn task_roots(&self) -> &BTreeSet<u32> {
+    pub fn task_roots(&self) -> &BTreeSet<Address<Image>> {
         &self.task_roots
     }
 
@@ -183,7 +191,7 @@ impl Resolutions {
     }
 
     /// Refuse the function at `function`: a hole of every bound reaching it.
-    pub fn refuse_function(&mut self, function: u32, refused: Refused) {
+    pub fn refuse_function(&mut self, function: Address<Image>, refused: Refused) {
         self.refused_functions
             .entry(function)
             .or_default()
@@ -192,12 +200,12 @@ impl Resolutions {
 
     /// Declare the function at `entry` a trap entry the image installs in
     /// place of the chip's: its depth joins every bound.
-    pub fn add_installed_entry(&mut self, entry: u32) {
+    pub fn add_installed_entry(&mut self, entry: Address<Image>) {
         self.installed_entries.insert(entry);
     }
 
     /// The trap entries the image installs.
-    pub fn installed_entries(&self) -> &BTreeSet<u32> {
+    pub fn installed_entries(&self) -> &BTreeSet<Address<Image>> {
         &self.installed_entries
     }
 
@@ -222,12 +230,12 @@ impl Resolutions {
     }
 
     /// The refusal of `site`, if a fact refuses it.
-    pub fn refused_site(&self, site: u32) -> Option<&Refused> {
+    pub fn refused_site(&self, site: Address<Image>) -> Option<&Refused> {
         self.refused_sites.get(&site)
     }
 
     /// The refusals of the function at `function`.
-    pub fn refused_function(&self, function: u32) -> &[Refused] {
+    pub fn refused_function(&self, function: Address<Image>) -> &[Refused] {
         self.refused_functions
             .get(&function)
             .map_or(&[], Vec::as_slice)
@@ -274,11 +282,11 @@ impl Resolutions {
         }
     }
 
-    pub fn get(&self, site: u32) -> Option<&Resolution> {
+    pub fn get(&self, site: Address<Image>) -> Option<&Resolution> {
         self.sites.get(&site)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (u32, &Resolution)> {
+    pub fn iter(&self) -> impl Iterator<Item = (Address<Image>, &Resolution)> {
         self.sites
             .iter()
             .map(|(&site, resolution)| (site, resolution))
@@ -295,6 +303,6 @@ impl Resolutions {
 
 /// The direct calls by which an executor polls its tasks
 /// ([`crate::task_poll_resolutions`]).
-pub fn task_poll_sites(resolutions: &Resolutions) -> std::collections::BTreeSet<u32> {
+pub fn task_poll_sites(resolutions: &Resolutions) -> std::collections::BTreeSet<Address<Image>> {
     resolutions.task_polls().clone()
 }

@@ -4,6 +4,7 @@
 //! (`oer_chips_family_platform_interrupt_table::Class`, and the level task
 //! table for a task), never a level number or a handler's name.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use oer_tools_image_stack::{Analysis, Class, Resolutions, TableEntry, task_poll_sites};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -122,8 +123,8 @@ pub struct CachedData {
 pub struct Finding {
     /// The context whose code breaches it.
     pub subject: String,
-    pub function: u32,
-    pub site: u32,
+    pub function: Address<Space>,
+    pub site: Address<Space>,
     pub breach: Breach,
 }
 
@@ -133,9 +134,9 @@ pub struct Finding {
 pub(super) fn hardware_code(
     subject: &str,
     analysis: &Analysis,
-    reached: &BTreeSet<u32>,
+    reached: &BTreeSet<Address<Space>>,
     resolutions: &Resolutions,
-    wakers: &BTreeSet<u32>,
+    wakers: &BTreeSet<Address<Space>>,
 ) -> Vec<Finding> {
     let polls = task_poll_sites(resolutions);
     let finding = |function, site, breach| Finding {
@@ -155,12 +156,12 @@ pub(super) fn hardware_code(
         })
         .filter_map(|(function, site)| {
             if polls.contains(&site) {
-                Some(finding(function.get(), site, Breach::TaskPoll))
+                Some(finding(function, site, Breach::TaskPoll))
             } else if resolutions
                 .get(site)
                 .is_some_and(|resolution| !resolution.targets.is_disjoint(wakers))
             {
-                Some(finding(function.get(), site, Breach::WakerCall))
+                Some(finding(function, site, Breach::WakerCall))
             } else {
                 None
             }
@@ -177,7 +178,7 @@ pub(super) fn hardware_code(
 pub(super) fn cached_data(
     subject: String,
     elf: &oer_tools_analysis_elf::Executable<'_>,
-    references: &[(u32, u32, u64)],
+    references: &[(Address<Space>, Address<Space>, u64)],
 ) -> CachedData {
     let mut data = CachedData {
         subject,

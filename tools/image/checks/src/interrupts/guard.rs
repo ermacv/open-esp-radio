@@ -2,6 +2,7 @@
 //! and the exception that records the overflow. Guard coverage never gates an image.
 
 use super::{HartStack, InterruptStacks};
+use oer_tools_analysis_riscv_decode::Address;
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -23,10 +24,10 @@ impl InterruptStacks {
             match self.frames.get(&address).copied().flatten() {
                 Some(bytes) => {
                     if frames.largest.is_none_or(|(_, largest)| bytes > largest) {
-                        frames.largest = Some((address, bytes));
+                        frames.largest = Some((address.get(), bytes));
                     }
                 }
-                None => frames.unknown.push(address),
+                None => frames.unknown.push(address.get()),
             }
         }
         frames
@@ -88,7 +89,7 @@ impl InterruptStacks {
                 frames
                     .unknown
                     .iter()
-                    .map(|&address| self.name(address))
+                    .map(|&address| self.name(Address::new(address)))
                     .collect::<Vec<_>>()
                     .join(", ")
             ));
@@ -131,11 +132,11 @@ impl InterruptStacks {
                     },
                     largest: frames
                         .largest
-                        .map(|(address, bytes)| (bytes, self.name(address))),
+                        .map(|(address, bytes)| (bytes, self.name(Address::new(address)))),
                     unknown: frames
                         .unknown
                         .into_iter()
-                        .map(|address| self.name(address))
+                        .map(|address| self.name(Address::new(address)))
                         .collect(),
                 }
             })
@@ -146,6 +147,7 @@ impl InterruptStacks {
 #[cfg(test)]
 mod tests {
     use super::super::{Required, tests::partial};
+    use oer_tools_analysis_riscv_decode::Address;
     use std::collections::BTreeSet;
 
     fn report(frame: Option<u64>) -> super::InterruptStacks {
@@ -153,9 +155,11 @@ mod tests {
         report.harts[0].bytes = Some(1000);
         report.harts[0].exception.bytes = Some(432);
         report.harts[0].exception.partial = 432;
-        report.harts[0].exception.bound.reached = BTreeSet::from([0x1000]);
-        report.frames.insert(0x1000, frame);
-        report.names.insert(0x1000, "exception_helper".to_owned());
+        report.harts[0].exception.bound.reached = BTreeSet::from([0x1000].map(Address::new));
+        report.frames.insert(Address::new(0x1000), frame);
+        report
+            .names
+            .insert(Address::new(0x1000), "exception_helper".to_owned());
         report
     }
 
@@ -228,22 +232,24 @@ mod tests {
         let mut report = report(Some(304));
         let mut level = report.harts[0].exception.clone();
         level.level = 2;
-        level.bound.reached = BTreeSet::from([0x2000, 0x3000]);
-        level.bound.path = vec![(0x2000, 16)];
+        level.bound.reached = BTreeSet::from([0x2000, 0x3000].map(Address::new));
+        level.bound.path = vec![(Address::new(0x2000), 16)];
         report.harts[0].levels.push(level);
         report.frames.extend([
-            (0x2000, Some(16)),
-            (0x3000, Some(3665)),
-            (0x4000, Some(10000)),
+            (Address::new(0x2000), Some(16)),
+            (Address::new(0x3000), Some(3665)),
+            (Address::new(0x4000), Some(10000)),
         ]);
-        report.names.insert(0x3000, "off_path_task".to_owned());
+        report
+            .names
+            .insert(Address::new(0x3000), "off_path_task".to_owned());
         assert!(
             report
                 .check(Required::Product)?
                 .iter()
                 .any(|warning| warning.contains("off_path_task"))
         );
-        report.frames.insert(0x3000, Some(3664));
+        report.frames.insert(Address::new(0x3000), Some(3664));
         assert!(report.check(Required::Product)?.is_empty());
         let mut hart1 = report.harts[0].clone();
         hart1.core = 1;
@@ -259,7 +265,11 @@ mod tests {
             .insert(1, 1024);
         report.harts.push(hart1);
         assert!(report.check(Required::Product)?.is_empty());
-        report.harts[1].exception.bound.reached.insert(0x3000);
+        report.harts[1]
+            .exception
+            .bound
+            .reached
+            .insert(Address::new(0x3000));
         assert!(
             report
                 .check(Required::Product)?

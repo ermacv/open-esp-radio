@@ -27,12 +27,12 @@ fn an_external_conditional_branch_cannot_hide_the_destinations_frame() {
             leaf(None),
         ]);
         let analysis = analyze(&image, &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT).unwrap();
+        let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, Some(48), "{transfer:#x}: must not report 16");
-        assert_eq!(bound.path, [(TEXT, 16), (TEXT + 12, 32)]);
+        assert_eq!(bound.path, [(at(TEXT), 16), (at(TEXT + 12), 32)]);
         assert!(bound.unresolved.is_empty());
         assert_eq!(
-            analysis.functions[&TEXT].transfers[0].kind,
+            analysis.functions[&at(TEXT)].transfers[0].kind,
             TransferKind::Tail
         );
     }
@@ -49,9 +49,9 @@ fn an_external_conditional_branch_can_reach_an_earlier_function() {
         },
     ]);
     let analysis = analyze(&image, &[], &[]).unwrap();
-    let bound = analysis.bound(TEXT + 12).unwrap();
+    let bound = analysis.bound(at(TEXT + 12)).unwrap();
     assert_eq!(bound.bytes, Some(48));
-    assert_eq!(bound.path, [(TEXT + 12, 16), (TEXT, 32)]);
+    assert_eq!(bound.path, [(at(TEXT + 12), 16), (at(TEXT), 32)]);
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn an_external_conditional_branch_does_not_hide_an_invalid_or_unframed_target() 
             destination,
         ]);
         let analysis = analyze(&image, &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT).unwrap();
+        let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{reason:?}");
         assert!(bound.reasons().contains_key(&reason), "{reason:?}");
     }
@@ -122,7 +122,7 @@ fn a_transfer_to_code_in_no_function_is_told_from_one_into_a_function_s_middle()
         (20, Reason::OutsideFunctions),
     ] {
         let analysis = analyze(&image(delta), &[], &[]).unwrap();
-        let bound = analysis.bound(TEXT).unwrap();
+        let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{reason:?}");
         assert_eq!(bound.reasons(), BTreeMap::from([(reason, 1)]), "{reason:?}");
         assert_ne!(

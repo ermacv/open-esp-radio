@@ -7,8 +7,9 @@
 //! consumer skips still adds its PC.
 use super::audit::{Code, lifetime};
 use crate::dwarf::locations::LocationQueries;
-use oer_tools_analysis_riscv_decode::Address;
+use crate::image::{length, widened};
 use oer_tools_analysis_riscv_decode::IntegerOp;
+use oer_tools_analysis_riscv_decode::Offset;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::Role;
@@ -27,22 +28,22 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
         if !matches!(address_use.role, Role::AbsoluteLow | Role::PcRelativeLow) {
             continue;
         }
-        let site = address_use.relocation.at as u32;
-        let before = functions.partition_point(|function| function.address <= Address::new(site));
+        let site = widened(address_use.relocation.at);
+        let before = functions.partition_point(|function| function.address <= site);
         for owner in functions.iter().take(before).rev() {
             control.checkpoint(1)?;
-            if longest.is_none_or(|longest| {
-                u64::from(owner.address.get()) + u64::from(longest) <= u64::from(site)
-            }) {
+            // The distance from the owner to the site, within its section.
+            let Some(into) = site.checked_sub(owner.address).map(|into| into.get()) else {
+                continue;
+            };
+            if longest.is_none_or(|longest| longest <= into) {
                 break;
             }
-            if owner.section != address_use.relocation.section
-                || u64::from(site) >= u64::from(owner.address.get()) + u64::from(owner.size)
-            {
+            if owner.section != address_use.relocation.section || into >= owner.size {
                 continue;
             }
             let code = crate::image::function_bytes(image.file(), owner)?;
-            let Some(bytes) = code.get(site.wrapping_sub(owner.address.get()) as usize..) else {
+            let Some(bytes) = code.get(into as usize..) else {
                 continue;
             };
             let Some(decoded) = isa.decode(bytes) else {
@@ -64,10 +65,15 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
                 Code {
                     isa,
                     bytes: code,
-                    address: owner.address.get(),
+                    address: owner.address,
                 },
                 &|_| false,
-                site.wrapping_add(u32::from(decoded.length)),
+                match length(decoded.length)
+                    .and_then(|length| site.checked_add(Offset::from(length)))
+                {
+                    Some(next) => next,
+                    None => continue,
+                },
                 dest,
                 &mut |store, _| {
                     queries.point(store.site);

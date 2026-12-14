@@ -1,5 +1,6 @@
 use super::{Chain, Next, Profile, Share, Step};
 use crate::Resolutions;
+use crate::tests::at;
 use crate::tests::{
     LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_DOWN_32, SP_UP_16, SP_UP_32, Symbol, TEXT, analyze, call,
     executable,
@@ -49,7 +50,7 @@ fn fixture() -> crate::Analysis {
 
 fn step(function: u32, frame: u64, entry: u64) -> Step {
     Step {
-        function,
+        function: at(function),
         frame,
         entry,
         recursion: false,
@@ -60,7 +61,7 @@ fn step(function: u32, frame: u64, entry: u64) -> Step {
 fn a_bound_s_profile_names_its_chain_costs_next_chains_and_shares() {
     let analysis = fixture();
     let resolutions = Resolutions::new();
-    let bound = analysis.bound_with(ROOT, &resolutions).unwrap();
+    let bound = analysis.bound_with(at(ROOT), &resolutions).unwrap();
     assert_eq!(bound.bytes, Some(80));
     let Profile::Read {
         bound,
@@ -83,12 +84,12 @@ fn a_bound_s_profile_names_its_chain_costs_next_chains_and_shares() {
     );
     // Each frame zero in turn: the leaf's leaves 48 (big's chain without
     // it), big's and the root's leave the other chain's 64.
-    assert_eq!(costs, [(LEAF, 32), (ROOT, 16), (BIG, 16)]);
+    assert_eq!(costs, [(at(LEAF), 32), (at(ROOT), 16), (at(BIG), 16)]);
     assert_eq!(
         next,
         [
             Next {
-                avoided: BIG,
+                avoided: at(BIG),
                 unavoidable: vec![],
                 chain: Some(Chain {
                     steps: vec![step(ROOT, 16, 0), step(SMALL, 16, 16), step(LEAF, 32, 32)],
@@ -96,7 +97,7 @@ fn a_bound_s_profile_names_its_chain_costs_next_chains_and_shares() {
                 }),
             },
             Next {
-                avoided: LEAF,
+                avoided: at(LEAF),
                 unavoidable: vec![],
                 chain: Some(Chain {
                     steps: vec![step(ROOT, 16, 0), step(SMALL, 16, 16)],
@@ -117,7 +118,7 @@ fn a_bound_s_profile_names_its_chain_costs_next_chains_and_shares() {
 fn a_walk_that_does_not_find_the_bound_again_gives_nothing_more() {
     let analysis = fixture();
     let resolutions = Resolutions::new();
-    let mut bound = analysis.bound_with(ROOT, &resolutions).unwrap();
+    let mut bound = analysis.bound_with(at(ROOT), &resolutions).unwrap();
     bound.partial = 96;
     assert_eq!(
         analysis.profile(&bound, &resolutions).unwrap(),

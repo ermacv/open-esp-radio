@@ -11,6 +11,14 @@ address uses, checked address words and `.LJTI*` labels, parsed once) and its fr
 and DWARF through [`oer-tools-analysis-elf`](../../analysis/elf/README.md), whose RV32 relocation
 table decides which relocation is an address word or a control transfer.
 
+Every address the analysis holds is the decoder's `Address<Image>`: a site,
+a target, an edge of a function's graph, a function's entry, an exit, a
+root, a table's base. A walk through a function's code steps by each
+instruction's length and a walk through a table by `Offset::WORD`. The
+borders are where the numbers come from: an ELF or DWARF field, a frame
+record's word, a table's or a register's word, the model's 64-bit records
+and the JSON records the tool writes.
+
 ## Code-generation preconditions
 
 The compiler's classes ([`classes`](src/classes.rs)) give an indirect site

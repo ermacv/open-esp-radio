@@ -73,25 +73,33 @@ fn text(report: &Report<'_>, label: &str, bound: &Bound) -> String {
 }
 
 fn bound(image: &Image) -> Bound {
-    image.analysis.bound_with(TEXT, &image.resolutions).unwrap()
+    image
+        .analysis
+        .bound_with(Address::new(TEXT), &image.resolutions)
+        .unwrap()
 }
 
 #[test]
 fn a_shorter_branch_has_an_actual_witness_even_when_the_critical_path_omits_it() {
     let image = graph(true, false);
     let bound = bound(&image);
-    assert!(!bound.path.iter().any(|&(address, _)| address == FORMATTER));
+    assert!(
+        !bound
+            .path
+            .iter()
+            .any(|&(address, _)| address == Address::new(FORMATTER))
+    );
     assert_eq!(
-        bound.witness(FORMATTER),
+        bound.witness(Address::new(FORMATTER)),
         Some(vec![(
-            FORMATTER,
+            Address::new(FORMATTER),
             Predecessor {
-                caller: TEXT,
-                site: TEXT + 12
+                caller: Address::new(TEXT),
+                site: Address::new(TEXT + 12)
             }
         )])
     );
-    assert_eq!(bound.witness(TEXT), Some(Vec::new()));
+    assert_eq!(bound.witness(Address::new(TEXT)), Some(Vec::new()));
     let policy = watched();
     let out = text(&Report::new(&image, &policy), "CPU0", &bound);
     assert!(
@@ -110,7 +118,7 @@ fn only_complete_roots_prove_unreachability_and_holes_never_supply_witnesses() {
     for hole in [false, true] {
         let image = graph(false, hole);
         let bound = bound(&image);
-        assert_eq!(bound.witness(FORMATTER), None);
+        assert_eq!(bound.witness(Address::new(FORMATTER)), None);
         let out = text(&Report::new(&image, &policy), "bootstrap", &bound);
         let expected = if hole {
             "unknown"
@@ -129,20 +137,24 @@ fn only_complete_roots_prove_unreachability_and_holes_never_supply_witnesses() {
 #[test]
 fn resolved_edges_get_witnesses_but_supplemental_targets_of_direct_edges_do_not() {
     let mut image = graph(false, true);
-    image
-        .resolutions
-        .add(TEXT + 12, Fact::FieldType, [FORMATTER]);
-    image
-        .resolutions
-        .add(TEXT + 8, Fact::FieldType, [FORMATTER]);
+    image.resolutions.add(
+        Address::new(TEXT + 12),
+        Fact::FieldType,
+        [FORMATTER].map(Address::new),
+    );
+    image.resolutions.add(
+        Address::new(TEXT + 8),
+        Fact::FieldType,
+        [FORMATTER].map(Address::new),
+    );
     let bound = bound(&image);
     assert_eq!(
-        bound.witness(FORMATTER),
+        bound.witness(Address::new(FORMATTER)),
         Some(vec![(
-            FORMATTER,
+            Address::new(FORMATTER),
             Predecessor {
-                caller: TEXT,
-                site: TEXT + 12
+                caller: Address::new(TEXT),
+                site: Address::new(TEXT + 12)
             }
         )])
     );
@@ -155,7 +167,7 @@ fn aliases_and_overlapping_selectors_count_one_implementation_and_missing_entrie
     image
         .analysis
         .functions
-        .get_mut(&FORMATTER)
+        .get_mut(&Address::new(FORMATTER))
         .unwrap()
         .function
         .names
@@ -192,7 +204,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
             core: 0,
             line: 16,
             level: 2,
-            handler: Some(FORMATTER),
+            handler: Some(Address::new(FORMATTER)),
         },
         TableEntry {
             kind: oer_tools_image_stack::Kind::Routed {
@@ -202,7 +214,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
             core: 1,
             line: 16,
             level: 2,
-            handler: Some(TEXT + 28),
+            handler: Some(Address::new(TEXT + 28)),
         },
     ];
     // Each hart's line calls its entry's handler directly.
@@ -210,7 +222,7 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
         hart,
         line: 16,
         entry: TrapEntry {
-            entry: TEXT,
+            entry: Address::new(TEXT),
             handler,
             frame: 0,
         },
@@ -218,8 +230,11 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
     let inputs = Stacks {
         table: &entries,
         cores: &[0, 1],
-        vectors: &[vector(0, FORMATTER), vector(1, TEXT + 28)],
-        exception: vector(0, TEXT).entry,
+        vectors: &[
+            vector(0, Address::new(FORMATTER)),
+            vector(1, Address::new(TEXT + 28)),
+        ],
+        exception: vector(0, Address::new(TEXT)).entry,
         exception_copies: 1,
         resolutions: &image.resolutions,
     };
@@ -230,7 +245,10 @@ fn irq_context_resolutions_and_bootstrap_use_the_same_three_way_report() {
     let second = text(&report, "hart1-P2", &harts[1].levels[0].bound);
     assert!(first.contains("verdict=reachable\tpaths=1"), "{first}");
     assert!(!second.contains("verdict=reachable"), "{second}");
-    assert_eq!(harts[1].levels[0].bound.witness(FORMATTER), None);
+    assert_eq!(
+        harts[1].levels[0].bound.witness(Address::new(FORMATTER)),
+        None
+    );
     let bootstrap = text(&report, "bootstrap", &harts[0].levels[0].bound);
     assert!(bootstrap.contains("verdict=reachable\tpaths=1"));
 }

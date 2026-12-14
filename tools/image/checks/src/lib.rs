@@ -510,7 +510,10 @@ fn cores_and_critical_section(context: Context<'_>, piece: &mut CheckOutcome) ->
 fn masks_and_stretches(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     let image = context.image;
     let masks = crate::interrupt_masks::sites(image)?;
-    let roots: Vec<(String, u32)> = context
+    let roots: Vec<(
+        String,
+        oer_tools_analysis_riscv_decode::Address<oer_tools_analysis_riscv_decode::Image>,
+    )> = context
         .shared
         .levels()
         .into_iter()

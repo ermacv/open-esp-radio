@@ -5,6 +5,10 @@
 //! instructions.
 use super::{Entry, Reader, Unit, dwarf_error, next_operation, origin_reference, reference};
 use oer_tools_analysis_elf::dwarf::gimli;
+use oer_tools_analysis_riscv_decode::{Address, Image};
+
+/// Code from its first address to the one past its end.
+type Range = (Address<Image>, Address<Image>);
 use oer_tools_analysis_riscv_model::*;
 use std::collections::BTreeMap;
 
@@ -21,8 +25,8 @@ pub(crate) enum Place {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Location {
-    pub(crate) start: u32,
-    pub(crate) end: u32,
+    pub(crate) start: Address<Image>,
+    pub(crate) end: Address<Image>,
     pub(crate) owner: usize,
     pub(crate) offset: u64,
     pub(crate) bytes: Option<u64>,
@@ -38,11 +42,11 @@ pub(crate) struct Location {
 pub struct LocationQueries {
     /// PCs at which a register of any place may be asked (`fields`):
     /// sorted and unique once finished.
-    points: Vec<u32>,
+    points: Vec<Address<Image>>,
 }
 
 impl LocationQueries {
-    pub(crate) fn point(&mut self, pc: u32) {
+    pub(crate) fn point(&mut self, pc: Address<Image>) {
         self.points.push(pc);
     }
 
@@ -59,7 +63,7 @@ impl LocationQueries {
 
     /// Queries of exactly `points`, finished.
     #[cfg(test)]
-    pub(crate) fn asking(points: &[u32]) -> Self {
+    pub(crate) fn asking(points: &[Address<Image>]) -> Self {
         let mut queries = Self::default();
         for &pc in points {
             queries.point(pc);
@@ -117,7 +121,7 @@ impl LocalLocations {
         expression: gimli::Expression<Reader<'_>>,
         encoding: gimli::Encoding,
         owner: usize,
-        ranges: &[(u32, u32)],
+        ranges: &[(Address<Image>, Address<Image>)],
         queries: &LocationQueries,
         control: &mut Work,
     ) -> Result<()> {
@@ -211,7 +215,7 @@ impl LocalLocations {
 pub(super) struct LocationWalk<'f, 'q> {
     facts: &'f mut LocalLocations,
     queries: &'q LocationQueries,
-    scopes: Vec<(isize, Vec<(u32, u32)>)>,
+    scopes: Vec<(isize, Vec<Range>)>,
 }
 
 impl<'f, 'q> LocationWalk<'f, 'q> {
@@ -244,8 +248,10 @@ impl<'f, 'q> LocationWalk<'f, 'q> {
             let mut own = Vec::new();
             while let Some(range) = ranges.next().map_err(dwarf_error)? {
                 control.checkpoint(1)?;
-                if let (Ok(start), Ok(end)) = (u32::try_from(range.begin), u32::try_from(range.end))
-                {
+                if let (Ok(start), Ok(end)) = (
+                    Address::of_field("range begin", range.begin),
+                    Address::of_field("range end", range.end),
+                ) {
                     own.push((start, end));
                 }
             }
@@ -289,8 +295,8 @@ impl<'f, 'q> LocationWalk<'f, 'q> {
                     while let Some(location) = list.next().map_err(dwarf_error)? {
                         control.checkpoint(1)?;
                         if let (Ok(start), Ok(end)) = (
-                            u32::try_from(location.range.begin),
-                            u32::try_from(location.range.end),
+                            Address::of_field("location begin", location.range.begin),
+                            Address::of_field("location end", location.range.end),
                         ) {
                             self.facts.expression(
                                 location.data,

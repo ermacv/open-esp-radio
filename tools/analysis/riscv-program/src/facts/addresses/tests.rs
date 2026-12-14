@@ -192,7 +192,13 @@ fn symbols_sections_addends_and_aliases_keep_their_original_identities() {
     with_image(&bytes, |image| {
         let uses = image.address_uses();
         assert_eq!(uses.len(), 4);
-        assert_eq!(image.words(), &[(0x2000, 0x1000), (0x3000, 0x1002)]);
+        assert_eq!(
+            image.words().collect::<Vec<_>>(),
+            [
+                (Address::new(0x2000), Address::new(0x1000)),
+                (Address::new(0x3000), Address::new(0x1002))
+            ]
+        );
         assert_eq!(uses[0].role, rv32::Role::AbsoluteHigh);
         assert_eq!(uses[1].role, rv32::Role::AbsoluteLow);
         assert_ne!(uses[0].relocation.target, uses[1].relocation.target);

@@ -64,6 +64,8 @@ impl fmt::Display for Wider {
     }
 }
 
+impl core::error::Error for Wider {}
+
 impl<S> Address<S> {
     /// The position `value`: every 32-bit value is one.
     pub const fn new(value: u32) -> Self {
@@ -159,6 +161,9 @@ impl<S> fmt::LowerHex for Address<S> {
 pub struct Offset(u32);
 
 impl Offset {
+    /// The bytes of an RV32 word: the stride of a table of words.
+    pub const WORD: Self = Self(4);
+
     /// The offset a file's `field` gives as `value`, refused where it does
     /// not fit 32 bits.
     ///

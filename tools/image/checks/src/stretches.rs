@@ -5,6 +5,7 @@
 //! unmask in its function, or to its return. Each loop on a path is passed
 //! once and named. A report: it decides nothing and fails no build.
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::BTreeSet;
 
 use oer_tools_image_report::masks::{
@@ -18,7 +19,11 @@ use crate::stack::Image;
 
 /// The record's part over `roots` (each a label and its function) and the
 /// masking `sites` of `image`.
-pub(crate) fn part(image: &Image, roots: &[(String, u32)], sites: &[(Site, String)]) -> Stretches {
+pub(crate) fn part(
+    image: &Image,
+    roots: &[(String, Address<Space>)],
+    sites: &[(Site, String)],
+) -> Stretches {
     let roots = roots
         .iter()
         .map(|(label, root)| RootStretch {
@@ -29,7 +34,7 @@ pub(crate) fn part(image: &Image, roots: &[(String, u32)], sites: &[(Site, Strin
         .collect();
     // The functions that set `mstatus` or write it or the threshold whole:
     // where an unmask may lie.
-    let unmasking: BTreeSet<u32> = sites
+    let unmasking: BTreeSet<Address<Space>> = sites
         .iter()
         .filter(|(site, _)| {
             matches!(
@@ -48,7 +53,7 @@ pub(crate) fn part(image: &Image, roots: &[(String, u32)], sites: &[(Site, Strin
         let Found::Mask { instruction, .. } = &site.found else {
             continue;
         };
-        let ends: BTreeSet<u32> = sites
+        let ends: BTreeSet<Address<Space>> = sites
             .iter()
             .filter(|(other, _)| other.function == site.function && other.address != site.address)
             .map(|(other, _)| other.address)
@@ -73,7 +78,7 @@ pub(crate) fn part(image: &Image, roots: &[(String, u32)], sites: &[(Site, Strin
             }
         };
         masked.push(MaskedStretch {
-            address: site.address,
+            address: site.address.get(),
             instruction: instruction.clone(),
             function: function_name.clone(),
             path,
@@ -84,7 +89,11 @@ pub(crate) fn part(image: &Image, roots: &[(String, u32)], sites: &[(Site, Strin
 
 /// The functions `stretch`'s path calls, `start` aside, that are among
 /// `unmasking`.
-fn unmasking_callees(stretch: &Stretch, start: u32, unmasking: &BTreeSet<u32>) -> Vec<u32> {
+fn unmasking_callees(
+    stretch: &Stretch,
+    start: Address<Space>,
+    unmasking: &BTreeSet<Address<Space>>,
+) -> Vec<Address<Space>> {
     stretch
         .functions
         .keys()
@@ -96,7 +105,7 @@ fn unmasking_callees(stretch: &Stretch, start: u32, unmasking: &BTreeSet<u32>) -
 /// `stretch` as the record holds it: its functions the largest share first,
 /// its loops the most instructions a pass first, each by its name.
 fn recorded(image: &Image, stretch: &Stretch) -> Recorded {
-    let mut functions: Vec<(&u32, &(u64, u64))> = stretch.functions.iter().collect();
+    let mut functions: Vec<(&Address<Space>, &(u64, u64))> = stretch.functions.iter().collect();
     functions.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
     let mut loops: Vec<_> = stretch.loops.iter().collect();
     loops.sort_by(|a, b| {

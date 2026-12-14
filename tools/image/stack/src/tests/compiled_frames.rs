@@ -28,11 +28,11 @@ fn a_dynamic_frame_has_no_record_and_stays_unframed() {
     assert_eq!(records.get(&sink), Some(&0));
     assert!(!records.contains_key(&dynamic));
     // Its `sp` is not entry-relative, so no frame is observed either.
-    let facts = &analysis.functions[&dynamic];
+    let facts = &analysis.functions[&at(dynamic)];
     assert_eq!((facts.frame, facts.observed), (None, None));
-    let bound = analysis.bound(dynamic).unwrap();
+    let bound = analysis.bound(at(dynamic)).unwrap();
     assert_eq!(bound.bytes, None);
-    assert_eq!(bound.unresolved, [(dynamic, Reason::Unframed)]);
+    assert_eq!(bound.unresolved, [(at(dynamic), Reason::Unframed)]);
 }
 
 /// A write of `sp` from `sp`.
@@ -78,7 +78,7 @@ fn a_realigned_frame_counts_its_realignment_slack() {
     let analysis = analyze(&elf, &[], &[]).unwrap();
     let realigned = address(&analysis, "realigned");
     let code = with_facts(&elf, |image| {
-        let function = &analysis.functions[&realigned].function;
+        let function = &analysis.functions[&at(realigned)].function;
         Ok(crate::image::function_bytes(image.file(), function)?.to_vec())
     })
     .unwrap();
@@ -92,7 +92,7 @@ fn a_realigned_frame_counts_its_realignment_slack() {
     // LLVM's record is the 128 bytes alone; after the realignment `sp` is
     // not entry-relative, so no observed depth contradicts it.
     assert_eq!(stack_sizes(&elf).unwrap().get(&realigned), Some(&128));
-    let facts = &analysis.functions[&realigned];
+    let facts = &analysis.functions[&at(realigned)];
     assert_eq!(facts.observed, None);
     // The frame adds the slack, and `memset`, called after the
     // realignment, runs below all of it.
@@ -100,6 +100,6 @@ fn a_realigned_frame_counts_its_realignment_slack() {
         (facts.frame, facts.source),
         (Some(176), Some(FrameSource::StackSizes))
     );
-    let bound = analysis.bound(realigned).unwrap();
+    let bound = analysis.bound(at(realigned)).unwrap();
     assert_eq!(bound.bytes, Some(176));
 }

@@ -19,7 +19,7 @@ pub struct ImageFacts<'a> {
     /// once when it is opened, or that it declares none.
     declared: oer_tools_analysis_riscv_decode::FileSet<'a>,
     functions: Vec<Function>,
-    executable: Vec<(u32, u32)>,
+    executable: Vec<(Address<Image>, Address<Image>)>,
     /// Allocated sections with file contents, neither executable nor
     /// writable unless a read-only window covers them: address, size and
     /// bytes.
@@ -126,9 +126,9 @@ impl<'a> ImageFacts<'a> {
         for section in file.sections() {
             c.checkpoint(1)?;
             if section.executable {
-                let start =
-                    u32::try_from(section.address).map_err(|_| invalid("section beyond RV32"))?;
-                let end = u32::try_from(section.address + section.size)
+                let start = Address::of_field("section address", section.address)
+                    .map_err(|_| invalid("section beyond RV32"))?;
+                let end = Address::of_field("section end", section.address + section.size)
                     .map_err(|_| invalid("section beyond RV32"))?;
                 self.executable.push((start, end));
             }
@@ -256,7 +256,7 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// Address ranges of the executable sections.
-    pub fn executable_ranges(&self) -> &[(u32, u32)] {
+    pub fn executable_ranges(&self) -> &[(Address<Image>, Address<Image>)] {
         &self.executable
     }
 
@@ -292,8 +292,10 @@ impl<'a> ImageFacts<'a> {
 
     /// Every relocated word: its address and the address it holds,
     /// ascending by address.
-    pub fn words(&self) -> &[(u32, u32)] {
-        &self.words
+    pub fn words(&self) -> impl Iterator<Item = (Address<Image>, Address<Image>)> + '_ {
+        self.words
+            .iter()
+            .map(|&(at, holds)| (Address::new(at), Address::new(holds)))
     }
 
     /// Every non-transfer, non-hint relocation in allocated code or data.
@@ -315,8 +317,10 @@ impl<'a> ImageFacts<'a> {
     }
 
     /// The start of every jump table the compiler labelled.
-    pub fn jump_table_starts(&self) -> impl Iterator<Item = u32> + '_ {
-        self.jump_tables.iter().map(|&(start, _)| start)
+    pub fn jump_table_starts(&self) -> impl Iterator<Item = Address<Image>> + '_ {
+        self.jump_tables
+            .iter()
+            .map(|&(start, _)| Address::new(start))
     }
 
     /// Whether the compiler labelled a jump table at `base`.

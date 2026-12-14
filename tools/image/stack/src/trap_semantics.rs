@@ -2,7 +2,7 @@
 //! close any function. Platform callers supply every hart's exception entry.
 use crate::{Analysis, TrapEntry, TrapSemantics, inspect_function_as, trap_entry};
 use oer_tools_analysis_riscv_analysis::{KnownJump, ResearchOptions, closes_local_graph};
-use oer_tools_analysis_riscv_decode::Address;
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::{collections::BTreeMap, fmt};
@@ -12,12 +12,12 @@ pub enum TrapFailure {
     /// No platform exception entries, or an unknown entry for a hart (a).
     Entry {
         hart: Option<u32>,
-        entry: Option<u32>,
+        entry: Option<Address<Image>>,
     },
     /// The strict graph does not prove the handler cannot return (b).
-    Returns { hart: u32, handler: u32 },
+    Returns { hart: u32, handler: Address<Image> },
     /// The exception root reaches a level-lowering instruction (c).
-    LevelDrop { hart: u32, handler: u32 },
+    LevelDrop { hart: u32, handler: Address<Image> },
 }
 
 /// The checked entries and first failed obligation of one image.
@@ -70,7 +70,7 @@ impl fmt::Display for TrapFact {
 pub fn prove_traps(
     image: &ImageFacts<'_>,
     unknown: &Analysis,
-    entries: &[(u32, Option<u32>)],
+    entries: &[(u32, Option<Address<Image>>)],
     call_behavior: &dyn CallBehavior,
     control: &mut Work,
 ) -> Result<TrapFact> {
@@ -138,7 +138,7 @@ pub fn prove_traps(
 struct Exits {
     closed: bool,
     returned: bool,
-    tails: Vec<u32>,
+    tails: Vec<Address<Image>>,
     refinements: Vec<KnownJump>,
     extent: CodeRange,
 }
@@ -194,7 +194,8 @@ impl FunctionSink for Exits {
                 external: true,
                 ..
             } => {
-                self.tails.push(*target as u32);
+                // The model's 64-bit field: its low 32 bits, the address.
+                self.tails.push(Address::new(*target as u32));
             }
             FunctionRecord::SemanticGap {
                 reason: SemanticGapReason::UnexpandedControlFlow,
@@ -211,7 +212,7 @@ impl FunctionSink for Exits {
 /// be proven noreturn. No function is accepted solely for its own DWARF flag.
 fn non_returning(
     image: &ImageFacts<'_>,
-    root: u32,
+    root: Address<Image>,
     behavior: &dyn CallBehavior,
     control: &mut Work,
 ) -> Result<bool> {
@@ -226,7 +227,7 @@ fn non_returning(
         let mut function = None;
         for candidate in image.functions() {
             control.checkpoint(1)?;
-            if candidate.address == Address::new(address) {
+            if candidate.address == address {
                 function = Some(candidate);
                 break;
             }
@@ -236,7 +237,7 @@ fn non_returning(
         };
         let isa = crate::set::decoder(image)?;
         let extent = CodeRange {
-            start: address.into(),
+            start: address.get().into(),
             length: function.size.into(),
         };
         let options = ResearchOptions {
@@ -293,7 +294,7 @@ fn non_returning(
         }
         let tails = exits.tails;
         for &tail in &tails {
-            if !behavior.noreturn(Callee::Address(Address::new(tail))) {
+            if !behavior.noreturn(Callee::Address(tail)) {
                 pending.push(tail);
             }
         }

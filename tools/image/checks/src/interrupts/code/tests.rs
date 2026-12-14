@@ -4,8 +4,8 @@ use oer_tools_image_stack::{TableEntry, Transfer, TransferKind, TrapEntry};
 
 fn transfer(site: u32, target: Option<u32>) -> Transfer {
     Transfer {
-        site,
-        target,
+        site: Address::new(site),
+        target: target.map(Address::new),
         kind: TransferKind::Call,
         source: None,
         table: None,
@@ -49,22 +49,26 @@ pub(in crate::interrupts) fn fixture(
     let analysis = Analysis {
         traps: Default::default(),
         functions: BTreeMap::from([
-            (root, root_facts),
-            (dequeue, dequeue_facts),
-            (exception, facts(exception, 4)),
-            (shared, facts(shared, 16)),
-            (task, task_facts),
+            (Address::new(root), root_facts),
+            (Address::new(dequeue), dequeue_facts),
+            (Address::new(exception), facts(exception, 4)),
+            (Address::new(shared), facts(shared, 16)),
+            (Address::new(task), task_facts),
         ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),
     };
     let mut resolutions = Resolutions::new();
-    resolutions.add_task_poll(dequeue);
+    resolutions.add_task_poll(Address::new(dequeue));
     let mut level = stacks.harts[0].exception.clone();
     level.level = priority;
-    level.bound = analysis.bound_with(root, &resolutions).unwrap();
+    level.bound = analysis
+        .bound_with(Address::new(root), &resolutions)
+        .unwrap();
     stacks.harts[0].levels = vec![level];
-    stacks.harts[0].exception.bound = analysis.bound_with(exception, &resolutions).unwrap();
+    stacks.harts[0].exception.bound = analysis
+        .bound_with(Address::new(exception), &resolutions)
+        .unwrap();
     let own: Vec<_> = analysis
         .functions
         .values()
@@ -82,15 +86,15 @@ pub(in crate::interrupts) fn fixture(
         line: 16,
         level: priority,
         core: 0,
-        handler: Some(root),
+        handler: Some(Address::new(root)),
     }];
     let inputs = Stacks {
         table: &stacks.table,
         cores: &[0],
         vectors: &[],
         exception: TrapEntry {
-            entry: exception,
-            handler: exception,
+            entry: Address::new(exception),
+            handler: Address::new(exception),
             frame: 0,
         },
         exception_copies: 1,
@@ -114,8 +118,12 @@ pub(in crate::interrupts) fn fixture(
             .collect(),
         memory,
     );
-    stacks.names.insert(shared, "sample::shared".into());
-    stacks.names.insert(task, "sample::task".into());
+    stacks
+        .names
+        .insert(Address::new(shared), "sample::shared".into());
+    stacks
+        .names
+        .insert(Address::new(task), "sample::task".into());
     stacks.frames = analysis
         .functions
         .iter()
@@ -128,11 +136,14 @@ pub(in crate::interrupts) fn fixture(
 fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
     let (stacks, shared, task) = fixture(Location::Psram, Location::Psram, 2, Class::Executor);
     let context = &stacks.code_placement.contexts[0];
-    assert!(context.strict.contains(&shared));
-    assert!(!context.tasks.contains(&shared));
-    assert!(context.tasks.contains(&task));
-    assert_eq!(stacks.code_placement.functions[&shared].role, Role::Strict);
-    assert_eq!(context.task_roots, BTreeSet::from([task]));
+    assert!(context.strict.contains(&Address::new(shared)));
+    assert!(!context.tasks.contains(&Address::new(shared)));
+    assert!(context.tasks.contains(&Address::new(task)));
+    assert_eq!(
+        stacks.code_placement.functions[&Address::new(shared)].role,
+        Role::Strict
+    );
+    assert_eq!(context.task_roots, BTreeSet::from([task].map(Address::new)));
     let error = stacks.check(Required::Product).unwrap_err().to_string();
     assert!(
         error.contains(
@@ -158,8 +169,14 @@ fn a_shared_executor_and_task_function_stays_strict_and_psram_fails() {
 fn p2_task_psram_and_strict_rom_are_allowed_but_task_flash_is_not() {
     for strict in [Location::Sram, Location::Rom] {
         let (stacks, shared, task) = fixture(strict, Location::Psram, 2, Class::Executor);
-        assert_eq!(stacks.code_placement.functions[&shared].location, strict);
-        assert_eq!(stacks.code_placement.functions[&task].role, Role::Task);
+        assert_eq!(
+            stacks.code_placement.functions[&Address::new(shared)].location,
+            strict
+        );
+        assert_eq!(
+            stacks.code_placement.functions[&Address::new(task)].role,
+            Role::Task
+        );
         // A direct task poll assumes nothing.
         let warnings = stacks.check(Required::Product).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -186,7 +203,11 @@ fn a_hardware_level_cannot_borrow_the_executor_s_psram_permission() {
     // an executor is a hardware level, P1 with one an executor's.
     for priority in [1, 2] {
         let (stacks, _, task) = fixture(Location::Sram, Location::Psram, priority, Class::Hardware);
-        assert!(stacks.code_placement.contexts[0].strict.contains(&task));
+        assert!(
+            stacks.code_placement.contexts[0]
+                .strict
+                .contains(&Address::new(task))
+        );
         assert!(stacks.code_placement.contexts[0].tasks.is_empty());
         let error = stacks.check(Required::Product).unwrap_err().to_string();
         assert!(
@@ -198,7 +219,11 @@ fn a_hardware_level_cannot_borrow_the_executor_s_psram_permission() {
         );
     }
     let (stacks, _, task) = fixture(Location::Sram, Location::Psram, 1, Class::Executor);
-    assert!(stacks.code_placement.contexts[0].tasks.contains(&task));
+    assert!(
+        stacks.code_placement.contexts[0]
+            .tasks
+            .contains(&Address::new(task))
+    );
     assert!(stacks.check(Required::Product).is_ok());
 }
 
@@ -230,7 +255,7 @@ fn unknown_image_memory_is_not_rom_or_an_admitted_task_region() {
 fn diagnostic_warnings_group_functions_by_violation_and_context() {
     let (mut stacks, shared, _) = fixture(Location::Psram, Location::Flash, 2, Class::Executor);
     stacks.code_placement.functions.insert(
-        shared + 0x40,
+        Address::new(shared + 0x40),
         PlacedFunction {
             size: 24,
             role: Role::Strict,
@@ -239,20 +264,20 @@ fn diagnostic_warnings_group_functions_by_violation_and_context() {
     );
     stacks.code_placement.contexts[0]
         .strict
-        .insert(shared + 0x40);
+        .insert(Address::new(shared + 0x40));
     let mut other_context = ContextCode {
         hart: 1,
         level: 1,
         class: Some(Class::Hardware),
         panics: Vec::new(),
-        strict: BTreeSet::from([shared]),
+        strict: BTreeSet::from([shared].map(Address::new)),
         tasks: BTreeSet::new(),
         task_roots: BTreeSet::new(),
         cached_paths: BTreeMap::new(),
     };
     // A duplicate function in a context contributes once; the same function
     // reached from another context belongs in that context's warning too.
-    other_context.strict.insert(shared);
+    other_context.strict.insert(Address::new(shared));
     stacks.code_placement.contexts.push(other_context);
     let warnings = stacks.check(Required::Diagnostic).unwrap();
     let placement: Vec<_> = warnings
@@ -286,7 +311,7 @@ impl MultipleHandlers {
             stacks,
             analysis: Analysis {
                 traps: Default::default(),
-                functions: BTreeMap::from([(exception, facts(exception, 4))]),
+                functions: BTreeMap::from([(Address::new(exception), facts(exception, 4))]),
                 code: Vec::new(),
                 summaries: BTreeSet::new(),
             },
@@ -303,7 +328,7 @@ impl MultipleHandlers {
             .enumerate()
             .map(|(index, &callee)| transfer(address + index as u32 * 4, Some(callee)))
             .collect();
-        self.analysis.functions.insert(address, value);
+        self.analysis.functions.insert(Address::new(address), value);
     }
 
     fn bind(&mut self, hart: u32, level: u32, class: Class, handler: u32) {
@@ -316,7 +341,7 @@ impl MultipleHandlers {
             line: 16 + index,
             level,
             core: hart,
-            handler: Some(handler),
+            handler: Some(Address::new(handler)),
         });
     }
 
@@ -350,8 +375,8 @@ impl MultipleHandlers {
             cores: &cores,
             vectors: &vectors,
             exception: TrapEntry {
-                entry: self.exception,
-                handler: self.exception,
+                entry: Address::new(self.exception),
+                handler: Address::new(self.exception),
                 frame: 0,
             },
             exception_copies: 1,
@@ -401,24 +426,24 @@ fn forbidden_operation_in_a_non_worst_handler_is_reported() {
     fixture
         .analysis
         .functions
-        .get_mut(&helper)
+        .get_mut(&Address::new(helper))
         .unwrap()
         .float_sites
-        .push(helper + 4);
+        .push(Address::new(helper + 4));
     fixture
         .stacks
         .names
-        .insert(helper, "sample::non_worst_helper".into());
+        .insert(Address::new(helper), "sample::non_worst_helper".into());
     fixture
         .stacks
         .names
-        .insert(panic, "core::panicking::panic_fmt".into());
+        .insert(Address::new(panic), "core::panicking::panic_fmt".into());
     fixture.bind(0, 1, Class::Hardware, worst);
     fixture.bind(0, 1, Class::Hardware, other);
     let (stacks, analysis) = fixture.finish();
     let bound = &stacks.harts[0].levels[0].bound;
-    assert_eq!(bound.root, worst);
-    assert!(!bound.reached.contains(&helper));
+    assert_eq!(bound.root, Address::new(worst));
+    assert!(!bound.reached.contains(&Address::new(helper)));
     let old_inventory = handler_code(
         &analysis,
         &bound.reached,
@@ -432,9 +457,15 @@ fn forbidden_operation_in_a_non_worst_handler_is_reported() {
     assert!(old_inventory.float.is_empty());
     assert!(old_inventory.cached.is_empty());
     assert!(old_inventory.panics.is_empty());
-    assert_eq!(stacks.handler_code.float, [(helper, helper + 4)]);
-    assert_eq!(stacks.handler_code.cached, [helper]);
-    assert_eq!(stacks.handler_code.panics, [(helper, panic)]);
+    assert_eq!(
+        stacks.handler_code.float,
+        [(Address::new(helper), Address::new(helper + 4))]
+    );
+    assert_eq!(stacks.handler_code.cached, [Address::new(helper)]);
+    assert_eq!(
+        stacks.handler_code.panics,
+        [(Address::new(helper), Address::new(panic))]
+    );
     for policy in [Required::Product, Required::Diagnostic] {
         let error = stacks.check(policy).unwrap_err().to_string();
         assert!(error.contains("floating point"), "{error}");
@@ -462,10 +493,10 @@ fn every_hart_uses_its_own_complete_handler_roots() {
     fixture
         .analysis
         .functions
-        .get_mut(&fixture.exception)
+        .get_mut(&Address::new(fixture.exception))
         .unwrap()
         .float_sites
-        .push(fixture.exception);
+        .push(Address::new(fixture.exception));
     fixture.bind(0, 1, Class::Hardware, worst0);
     fixture.bind(0, 1, Class::Hardware, other0);
     fixture.bind(1, 1, Class::Hardware, worst1);
@@ -481,9 +512,12 @@ fn every_hart_uses_its_own_complete_handler_roots() {
             .iter()
             .find(|context| context.hart == hart && context.level == 1)
             .unwrap();
-        assert_eq!(context.strict, BTreeSet::from(roots));
+        assert_eq!(context.strict, BTreeSet::from(roots.map(Address::new)));
     }
-    assert_eq!(stacks.handler_code.cached, [helper0, helper1]);
+    assert_eq!(
+        stacks.handler_code.cached,
+        [helper0, helper1].map(Address::new)
+    );
     assert!(stacks.handler_code.float.is_empty());
 }
 
@@ -504,9 +538,15 @@ fn cached_paths_start_at_either_root_and_choose_the_shortest_route() {
     fixture.bind(0, 1, Class::Hardware, other);
     let (stacks, _) = fixture.finish();
     let paths = &stacks.code_placement.contexts[0].cached_paths;
-    assert_eq!(paths[&long], [worst, long]);
-    assert_eq!(paths[&shared], [other, shared]);
-    assert_eq!(paths[&exclusive], [other, exclusive]);
+    assert_eq!(paths[&Address::new(long)], [worst, long].map(Address::new));
+    assert_eq!(
+        paths[&Address::new(shared)],
+        [other, shared].map(Address::new)
+    );
+    assert_eq!(
+        paths[&Address::new(exclusive)],
+        [other, exclusive].map(Address::new)
+    );
 }
 
 #[test]
@@ -518,23 +558,26 @@ fn panic_code_behind_an_alias_that_sorts_first_is_still_panic_code() {
     calling.transfers = vec![transfer(caller, Some(panic))];
     let analysis = Analysis {
         traps: Default::default(),
-        functions: BTreeMap::from([(caller, calling), (panic, facts(panic, 4))]),
+        functions: BTreeMap::from([
+            (Address::new(caller), calling),
+            (Address::new(panic), facts(panic, 4)),
+        ]),
         code: Vec::new(),
         summaries: BTreeSet::new(),
     };
     let names: crate::stack::Names = [
-        (caller, "sample::handler".to_owned()),
-        (panic, "aaa_shared_body".to_owned()),
-        (panic, "core::panicking::panic".to_owned()),
+        (Address::new(caller), "sample::handler".to_owned()),
+        (Address::new(panic), "aaa_shared_body".to_owned()),
+        (Address::new(panic), "core::panicking::panic".to_owned()),
     ]
     .into_iter()
     .collect();
-    assert_eq!(names.label(panic), Some("aaa_shared_body"));
+    assert_eq!(names.label(Address::new(panic)), Some("aaa_shared_body"));
     let code = handler_code(
         &analysis,
-        &BTreeSet::from([caller, panic]),
+        &BTreeSet::from([caller, panic].map(Address::new)),
         &names,
         &stacks.contract.memory,
     );
-    assert_eq!(code.panics, [(caller, panic)]);
+    assert_eq!(code.panics, [(Address::new(caller), Address::new(panic))]);
 }

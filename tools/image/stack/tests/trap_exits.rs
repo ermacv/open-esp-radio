@@ -22,9 +22,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use toolchain::{Build, OnFailure};
 
 use oer_chips_family_facts::generate::{self, Vectors};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::{TrapEntry, exception_copies};
+
+/// The image address of a test's word.
+const fn at(address: u32) -> Address<Image> {
+    Address::new(address)
+}
 
 mod toolchain;
 
@@ -278,7 +284,7 @@ fn checked(elf: &[u8]) -> Result<(Vec<Option<TrapEntry>>, TrapEntry)> {
         let exception = u32::try_from(exception)
             .map_err(|_| Error::new(ErrorCode::Integrity, "_start_trap beyond RV32"))?;
         let exception =
-            oer_tools_image_stack::trap_entry(facts, exception, &mut Work::new(u64::MAX))?;
+            oer_tools_image_stack::trap_entry(facts, at(exception), &mut Work::new(u64::MAX))?;
         Ok((vectors, exception))
     })
 }
@@ -307,7 +313,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
             match vector {
                 Some(vector) => {
                     assert!((1..chip.lines).contains(&line), "{id} slot {slot}");
-                    assert_eq!((vector.frame, vector.handler), (96, handler));
+                    assert_eq!((vector.frame, vector.handler), (96, at(handler)));
                 }
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
@@ -320,7 +326,10 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
             exception_copies(&oer_tools_analysis_elf::Executable::read(&elf).unwrap()).unwrap(),
             3
         );
-        assert_eq!(exception.handler, address(&elf, "oer_exception_handler"));
+        assert_eq!(
+            exception.handler,
+            at(address(&elf, "oer_exception_handler"))
+        );
     }
 }
 
@@ -337,7 +346,7 @@ fn every_traced_entry_records_ra_and_returns_through_the_checked_exit() {
         "every line but 0 of every hart"
     );
     for vector in entries {
-        assert_eq!((vector.frame, vector.handler), (96, handler));
+        assert_eq!((vector.frame, vector.handler), (96, at(handler)));
     }
     // The traced entries reference the hart words; the plain ones do not.
     let words = |elf: &[u8]| {

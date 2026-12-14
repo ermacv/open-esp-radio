@@ -1,3 +1,4 @@
+use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_image_stack::stretch::Stretch;
 
 use std::collections::BTreeSet;
@@ -10,13 +11,23 @@ fn a_callee_of_the_path_that_may_unmask_is_named() {
         instructions: 40,
         ..Stretch::default()
     };
-    stretch.functions.insert(0x100, (10, 1));
-    stretch.functions.insert(0x200, (20, 1));
-    stretch.functions.insert(0x300, (10, 1));
+    stretch.functions.insert(Address::new(0x100), (10, 1));
+    stretch.functions.insert(Address::new(0x200), (20, 1));
+    stretch.functions.insert(Address::new(0x300), (10, 1));
     // The start masks and unmasks itself: not a callee.
-    let unmasking = BTreeSet::from([0x100, 0x300]);
-    assert_eq!(unmasking_callees(&stretch, 0x100, &unmasking), [0x300]);
-    assert!(unmasking_callees(&stretch, 0x100, &BTreeSet::from([0x100])).is_empty());
+    let unmasking = BTreeSet::from([0x100, 0x300].map(Address::new));
+    assert_eq!(
+        unmasking_callees(&stretch, Address::new(0x100), &unmasking),
+        [Address::new(0x300)]
+    );
+    assert!(
+        unmasking_callees(
+            &stretch,
+            Address::new(0x100),
+            &BTreeSet::from([Address::new(0x100)])
+        )
+        .is_empty()
+    );
 }
 
 #[test]

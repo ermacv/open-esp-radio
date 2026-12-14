@@ -1,5 +1,6 @@
 use super::locations::{Location, Place};
 use super::*;
+use crate::tests::at;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
 use oer_tools_analysis_riscv_model::Callee;
@@ -127,7 +128,7 @@ fn read_fixture(elf: &Arc<[u8]>) -> (Dwarf, TypeFacts) {
 
 /// Every fixture PC asked: no location of the fixtures' code is filtered.
 fn every_pc() -> LocationQueries {
-    LocationQueries::asking(&(0..0x1000).collect::<Vec<_>>())
+    LocationQueries::asking(&(0..0x1000).map(at).collect::<Vec<_>>())
 }
 
 /// [`read_fixture`] with the locations [`every_pc`] asks for.
@@ -179,7 +180,7 @@ fn common_pass_collects_register_parameters_stack_locals_and_pointer_values() {
         let location = locals.registers[&register][0];
         assert_eq!(
             (location.start, location.end, location.owner),
-            (100, 200, owner)
+            (at(100), at(200), owner)
         );
         assert_eq!(
             (location.offset, location.bytes, location.place),
@@ -302,7 +303,7 @@ fn lexical_ranges_and_location_lists_preserve_gaps_and_explicit_start_scope() {
     let ranges = |register| {
         locals.registers[&register]
             .iter()
-            .map(|location| (location.start, location.end))
+            .map(|location| (location.start.get(), location.end.get()))
             .collect::<Vec<_>>()
     };
     assert_eq!(ranges(10), [(110, 120), (140, 150)]);
@@ -315,7 +316,7 @@ fn lexical_ranges_and_location_lists_preserve_gaps_and_explicit_start_scope() {
         assert!(
             !locals.registers[&10]
                 .iter()
-                .any(|location| location.start <= pc && pc < location.end)
+                .any(|location| location.start <= at(pc) && pc < location.end.get())
         );
     }
 }
@@ -602,18 +603,18 @@ fn a_return_follows_origins_and_specifications_and_says_unknown_where_dwarf_does
     concrete(&mut fixture, 220, &[]);
     let (dwarf, _) = read_fixture(&fixture.finish());
     for pc in [100, 120, 140] {
-        assert_eq!(dwarf.returned(pc), Returned::Type("RawWaker"), "{pc}");
+        assert_eq!(dwarf.returned(at(pc)), Returned::Type("RawWaker"), "{pc}");
     }
-    assert_eq!(dwarf.returned(160), Returned::Nothing);
+    assert_eq!(dwarf.returned(at(160)), Returned::Nothing);
     for pc in [180, 200, 220, 240] {
-        assert_eq!(dwarf.returned(pc), Returned::Unknown, "{pc}");
+        assert_eq!(dwarf.returned(at(pc)), Returned::Unknown, "{pc}");
     }
     // A unit with line tables only describes no type: its functions'
     // returns are unknown.
     let mut untyped = Fixture::new();
     concrete(&mut untyped, 100, &[]);
     let (dwarf, _) = read_fixture(&untyped.finish());
-    assert_eq!(dwarf.returned(100), Returned::Unknown);
+    assert_eq!(dwarf.returned(at(100)), Returned::Unknown);
 }
 
 fn local_image(start: u32, register: u8, count: usize) -> Arc<[u8]> {
@@ -648,11 +649,11 @@ fn local_metadata_of_two_elfs_with_identical_die_offsets_is_independent() {
     );
     assert_eq!(
         (a.registers[&10][0].start, a.registers[&10][0].end),
-        (100, 116)
+        (at(100), at(116))
     );
     assert_eq!(
         (b.registers[&11][0].start, b.registers[&11][0].end),
-        (500, 516)
+        (at(500), at(516))
     );
     assert!(!a.registers.contains_key(&11));
     assert!(!b.registers.contains_key(&10));
@@ -714,8 +715,8 @@ fn a_second_location_read_is_refused() {
 
 fn located(start: u32, end: u32, bytes: Option<u64>, place: Place) -> Location {
     Location {
-        start,
-        end,
+        start: at(start),
+        end: at(end),
         owner: 0,
         offset: 0,
         bytes,
@@ -725,7 +726,7 @@ fn located(start: u32, end: u32, bytes: Option<u64>, place: Place) -> Location {
 
 #[test]
 fn a_point_keeps_every_place_whose_half_open_range_contains_it() {
-    let queries = LocationQueries::asking(&[19, 10, 10]);
+    let queries = LocationQueries::asking(&[at(19), at(10), at(10)]);
     for place in [
         Place::Register(10),
         Place::Memory(2, 8),

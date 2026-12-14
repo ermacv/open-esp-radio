@@ -14,6 +14,7 @@
 //! library's own, which the working memory does not account.
 use crate::cha::{TypeFacts, TypeWalk};
 use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -29,15 +30,15 @@ pub(crate) type Entry<'d> = gimli::DebuggingInformationEntry<Reader<'d>>;
 pub struct Dwarf {
     /// What the function entered at each address returns, where the DWARF
     /// states it.
-    returns: BTreeMap<u32, Return>,
+    returns: BTreeMap<Address<Image>, Return>,
     /// Every concrete subprogram entry at this address agrees on
     /// DW_AT_noreturn=true, directly or through its declaration/origin.
     /// Missing or conflicting facts answer false.
-    noreturn: BTreeMap<u32, bool>,
+    noreturn: BTreeMap<Address<Image>, bool>,
     /// Each named subprogram's path, by its offset in `.debug_info`.
     paths: BTreeMap<usize, String>,
     /// Each copy's start and the offset of the subprogram it copies.
-    copies: Vec<(u32, usize)>,
+    copies: Vec<(Address<Image>, usize)>,
     /// The copies of the subprograms a [`crate::TASK_POLL_MARK`] parameter
     /// marks.
     marked: Marked,
@@ -50,10 +51,10 @@ pub struct Dwarf {
 /// specification names is.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Marked {
-    pub out_of_line: BTreeSet<u32>,
+    pub out_of_line: BTreeSet<Address<Image>>,
     /// Each inlined copy's start, with its inline chain (innermost first,
     /// then the function it is inlined in), read once with the DWARF.
-    pub inlined: BTreeMap<u32, Vec<String>>,
+    pub inlined: BTreeMap<Address<Image>, Vec<String>>,
 }
 
 /// What the DWARF states a function returns.
@@ -305,9 +306,9 @@ struct Returns<'d> {
     /// the mark resolved once every type's name is known.
     parameters: Vec<(usize, usize)>,
     /// Each inlined copy's first address and the subprogram it names.
-    inlined: Vec<(u32, usize)>,
+    inlined: Vec<(Address<Image>, usize)>,
     /// Each concrete subprogram's entry address and offset.
-    concrete: Vec<(u32, usize)>,
+    concrete: Vec<(Address<Image>, usize)>,
     /// Whether each unit read so far describes any type.
     typed_units: Vec<bool>,
 }
@@ -396,7 +397,7 @@ impl<'d> Returns<'d> {
             else {
                 return Ok(());
             };
-            let Ok(low) = u32::try_from(low) else {
+            let Ok(low) = Address::of_field("DW_AT_low_pc", low) else {
                 return Ok(());
             };
             self.concrete.push((low, offset));
@@ -422,7 +423,7 @@ impl<'d> Returns<'d> {
                 }
             };
             if let Some(start) = start
-                && let Ok(start) = u32::try_from(start)
+                && let Ok(start) = Address::of_field("inlined start", start)
             {
                 self.inlined.push((start, origin));
             }
@@ -563,7 +564,7 @@ impl<'d> Returns<'d> {
 
 impl CallBehavior for Dwarf {
     fn noreturn(&self, callee: Callee<'_>) -> bool {
-        matches!(callee, Callee::Address(address) if self.noreturn.get(&address.get()) == Some(&true))
+        matches!(callee, Callee::Address(address) if self.noreturn.get(&address) == Some(&true))
     }
 }
 
@@ -572,7 +573,7 @@ impl CallBehavior for Dwarf {
 #[derive(Default)]
 struct Copies {
     paths: BTreeMap<usize, String>,
-    copies: Vec<(u32, usize)>,
+    copies: Vec<(Address<Image>, usize)>,
     /// Abstract subprograms can name their declaration through specification.
     origins: BTreeMap<usize, usize>,
 }
@@ -612,7 +613,7 @@ impl Copies {
         };
         if let Some(start) = start
             && start != 0
-            && let Ok(start) = u32::try_from(start)
+            && let Ok(start) = Address::of_field("copy start", start)
         {
             self.copies.push((start, origin));
         }
@@ -658,10 +659,10 @@ impl Lines {
     /// The functions inlined at `address`, innermost first, then the
     /// function they are inlined in, by their demangled paths; empty where
     /// the DWARF covers no code.
-    pub fn inline_chain(&self, address: u32) -> Result<Vec<String>> {
+    pub fn inline_chain(&self, address: Address<Image>) -> Result<Vec<String>> {
         Ok(self
             .symbolizer
-            .frames(u64::from(address))
+            .frames(u64::from(address.get()))
             .map_err(|error| invalid(error.to_string()))?
             .into_iter()
             .filter_map(|frame| frame.function)
@@ -671,10 +672,10 @@ impl Lines {
 
     /// The source line of the code at `address`, `file:line` of its innermost
     /// frame; none where the DWARF covers no code there or names no line.
-    pub fn source_line(&self, address: u32) -> Result<Option<String>> {
+    pub fn source_line(&self, address: Address<Image>) -> Result<Option<String>> {
         let frames = self
             .symbolizer
-            .frames(u64::from(address))
+            .frames(u64::from(address.get()))
             .map_err(|error| invalid(error.to_string()))?;
         Ok(frames
             .into_iter()
@@ -693,7 +694,7 @@ impl Dwarf {
     }
 
     /// What the function entered at `function` returns.
-    pub fn returned(&self, function: u32) -> Returned<'_> {
+    pub fn returned(&self, function: Address<Image>) -> Returned<'_> {
         match self.returns.get(&function) {
             Some(Return::Type(name)) => Returned::Type(name),
             Some(Return::Nothing) => Returned::Nothing,
@@ -705,8 +706,8 @@ impl Dwarf {
     /// demangled path, as [`Dwarf::inline_chain`] names functions) lies: the
     /// entry of each out-of-line copy and the first address of each inlined
     /// one.
-    pub fn instances(&self, functions: &[&str]) -> BTreeMap<String, Vec<u32>> {
-        let mut found: BTreeMap<String, Vec<u32>> = functions
+    pub fn instances(&self, functions: &[&str]) -> BTreeMap<String, Vec<Address<Image>>> {
+        let mut found: BTreeMap<String, Vec<Address<Image>>> = functions
             .iter()
             .map(|function| ((*function).to_owned(), Vec::new()))
             .collect();

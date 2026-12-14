@@ -58,7 +58,7 @@ impl Report {
                 .unwrap_or_else(|| (format!("{address:#010x}"), 0));
             let assumptions: Vec<Assumption> = taken.source.assumptions().into_iter().collect();
             sites.push(Site {
-                site: address,
+                site: address.get(),
                 function,
                 offset,
                 targets: taken.targets,
@@ -68,7 +68,7 @@ impl Report {
                     .map(|assumption| assumption.name().to_owned())
                     .collect(),
             });
-            self.assumed.insert(address, assumptions);
+            self.assumed.insert(address.get(), assumptions);
         }
         let root = image
             .containing(bound.root)

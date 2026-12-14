@@ -1,8 +1,9 @@
 //! PC-specific storage fields and register aliases, prepared once per audit.
 use super::{Field, TypeFacts};
 use crate::dwarf::locations::Place;
+use crate::image::{Walk, length};
 use oer_tools_analysis_elf::dwarf::gimli;
-use oer_tools_analysis_riscv_decode::IntegerOp;
+use oer_tools_analysis_riscv_decode::{Address, Image, IntegerOp};
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,12 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Locations {
     /// Equal register values at a memory operand, proved by moves since
     /// the last CFG merge. Only nontrivial equivalences are retained.
-    pub(super) aliases: BTreeMap<(u32, u8), u32>,
+    pub(super) aliases: BTreeMap<(Address<Image>, u8), u32>,
     /// Potential alternate entries, collected in the alias pass. Section
     /// identities prevent equal numerical PCs in different sections merging.
-    pub(super) entries: BTreeSet<(usize, u32)>,
+    pub(super) entries: BTreeSet<(usize, Address<Image>)>,
     /// An unknown local jump or decoding gap prevents a straight-line proof.
-    pub(super) unclosed: BTreeMap<(usize, u32), u32>,
+    pub(super) unclosed: BTreeMap<(usize, Address<Image>), Address<Image>>,
 }
 
 impl Locations {
@@ -26,7 +27,7 @@ impl Locations {
     pub(super) fn fields(
         &self,
         types: &TypeFacts,
-        pc: u32,
+        pc: Address<Image>,
         base: u8,
         displacement: i32,
         control: &mut Work,
@@ -93,7 +94,7 @@ impl Locations {
     pub(super) fn field(
         &self,
         types: &TypeFacts,
-        pc: u32,
+        pc: Address<Image>,
         base: u8,
         displacement: i32,
         control: &mut Work,
@@ -116,56 +117,51 @@ impl Locations {
         for function in image.functions() {
             let code = crate::image::function_bytes(image.file(), function)?;
             let mut merges = BTreeSet::new();
-            let mut at = 0;
+            let mut walk = Walk::of(function);
             let mut unsupported_jump = None;
-            while let Some(bytes) = code.get(at..) {
+            while let Some(bytes) = code.get(walk.index..) {
                 control.checkpoint(1)?;
                 if bytes.is_empty() {
                     break;
                 }
+                let pc = walk.pc;
                 let Some(decoded) = isa.decode(bytes) else {
-                    unsupported_jump = Some(function.address.get() + at as u32);
+                    unsupported_jump = Some(pc);
                     break;
                 };
                 match decoded.flow {
                     InstructionFlow::Branch { displacement }
                     | InstructionFlow::Jump { displacement, .. } => {
-                        let target =
-                            (function.address.get() + at as u32).wrapping_add(displacement as u32);
-                        let owner = image
-                            .functions()
-                            .partition_point(|f| f.address.get() <= target);
+                        // The target is the machine's word, wrapping as RV32 does.
+                        let target = Address::new(pc.get().wrapping_add(displacement as u32));
+                        let owner = image.functions().partition_point(|f| f.address <= target);
                         let target_section = owner
                             .checked_sub(1)
                             .and_then(|index| image.functions().get(index))
-                            .filter(|f| {
-                                u64::from(target) < u64::from(f.address.get()) + u64::from(f.size)
-                            })
+                            .filter(|f| crate::inside(f, target))
                             .map_or(function.section, |f| f.section);
                         self.entries.insert((target_section, target));
-                        merges.insert(
-                            (function.address.get() + at as u32).wrapping_add(displacement as u32),
-                        );
+                        merges.insert(target);
                     }
-                    InstructionFlow::Indirect { link: false, .. } => {
-                        unsupported_jump = Some(function.address.get() + at as u32)
-                    }
+                    InstructionFlow::Indirect { link: false, .. } => unsupported_jump = Some(pc),
                     _ => {}
                 }
-                at += usize::from(decoded.length);
+                if !length(decoded.length).is_some_and(|length| walk.step(length)) {
+                    break;
+                }
             }
             // An unknown intra-function jump may give a later block an
             // unseen predecessor; no alias deduction is made in this case.
             if let Some(site) = unsupported_jump {
                 self.unclosed
-                    .insert((function.section, function.address.get()), site);
+                    .insert((function.section, function.address), site);
                 continue;
             }
             let mut aliases = identity();
-            at = 0;
-            while let Some(bytes) = code.get(at..) {
+            let mut walk = Walk::of(function);
+            while let Some(bytes) = code.get(walk.index..) {
                 control.checkpoint(1)?;
-                let pc = function.address.get() + at as u32;
+                let pc = walk.pc;
                 let Some(decoded) = isa.decode(bytes) else {
                     break;
                 };
@@ -228,7 +224,9 @@ impl Locations {
                 if decoded.flow != InstructionFlow::Next || !isa.is_base(bytes) {
                     aliases = identity();
                 }
-                at += usize::from(decoded.length);
+                if !length(decoded.length).is_some_and(|length| walk.step(length)) {
+                    break;
+                }
             }
         }
         Ok(())

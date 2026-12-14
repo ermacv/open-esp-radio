@@ -124,8 +124,8 @@ fn split_dispatch_unites_every_proved_base_and_closes_the_common_cfg() {
             .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
     );
     let analysis = analyze(&elf, &[], &[]).unwrap();
-    assert!(analysis.functions[&TEXT].complete);
-    assert_eq!(analysis.bound(TEXT).unwrap().bytes, Some(0));
+    assert!(analysis.functions[&at(TEXT)].complete);
+    assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, Some(0));
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn a_table_reachable_unimp_keeps_both_observers_open_at_unknown() {
                 let observed = observe(function, &[], &tables, control)?;
                 assert!(!observed.open_graph.closed());
                 assert!(!observed.complete);
-                assert!(observed.predecessors[&(TEXT + 68)].contains(&(TEXT + 56)));
+                assert!(observed.predecessors[&at(TEXT + 68)].contains(&at(TEXT + 56)));
                 Ok(())
             },
         )
@@ -342,7 +342,11 @@ fn the_displaced_state_dispatch_proves_a_table_and_closes_the_stack_graph() {
         }]
     );
     assert_eq!(
-        analyze(&elf, &[], &[]).unwrap().bound(TEXT).unwrap().bytes,
+        analyze(&elf, &[], &[])
+            .unwrap()
+            .bound(at(TEXT))
+            .unwrap()
+            .bytes,
         Some(0)
     );
 }

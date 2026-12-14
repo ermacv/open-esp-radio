@@ -4,8 +4,8 @@ use crate::TransferKind;
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::Extensions;
+use oer_tools_analysis_riscv_decode::{Address, Image, Length, Offset};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::ProgramView;
@@ -30,10 +30,10 @@ fn invalid(message: impl Into<String>) -> Error {
 /// against the object's length may load.
 pub(crate) fn table(
     image: &ImageFacts<'_>,
-    address: u32,
+    address: Address<Image>,
     control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
-    let Some(size) = image.data_object(Address::new(address)) else {
+    let Some(size) = image.data_object(address) else {
         return Ok(None);
     };
     words(image, address, size / 4, control)
@@ -43,17 +43,19 @@ pub(crate) fn table(
 /// before it is read; `None` at the first word outside read-only data.
 pub(crate) fn words(
     image: &ImageFacts<'_>,
-    base: u32,
+    base: Address<Image>,
     count: u64,
     control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
     let mut words = Vec::new();
-    for i in 0..count {
+    let mut at = Some(base);
+    for _ in 0..count {
         control.checkpoint(1)?;
-        let Some(word) = image.read_only_word(Address::new(base.wrapping_add(4 * i as u32))) else {
+        let Some(word) = at.and_then(|address| image.read_only_word(address)) else {
             return Ok(None);
         };
         words.push(word);
+        at = at.and_then(|address| address.checked_add(Offset::WORD));
     }
     Ok(Some(words))
 }
@@ -62,23 +64,21 @@ pub(crate) fn words(
 /// charged to `control` as it is read.
 pub(crate) fn jump_table(
     image: &ImageFacts<'_>,
-    base: u32,
+    base: Address<Image>,
     control: &mut Work,
 ) -> Result<Option<Vec<u32>>> {
-    let Some(entries) = image.jump_table(Address::new(base)) else {
+    let Some(entries) = image.jump_table(base) else {
         return Ok(None);
     };
     let mut words = Vec::new();
-    for (index, entry) in entries.enumerate() {
+    let mut at = Some(base);
+    for entry in entries {
         control.checkpoint(1)?;
-        let address = u32::try_from(index)
-            .ok()
-            .and_then(|index| index.checked_mul(4))
-            .and_then(|offset| base.checked_add(offset));
-        if address.and_then(|address| image.read_only_word(Address::new(address))) != Some(entry) {
+        if at.and_then(|address| image.read_only_word(address)) != Some(entry) {
             return Ok(None);
         }
         words.push(entry);
+        at = at.and_then(|address| address.checked_add(Offset::WORD));
     }
     Ok(Some(words))
 }
@@ -108,19 +108,18 @@ impl TableEntries for ReadOnlyTables<'_, '_> {
         else {
             return Ok(None);
         };
-        for (index, &entry) in words.entries.iter().enumerate() {
+        // The base's word is the table's address.
+        let mut at = Some(Address::new(*base));
+        for &entry in &words.entries {
             control.checkpoint(1)?;
-            let address = u32::try_from(index)
-                .ok()
-                .and_then(|index| index.checked_mul(4))
-                .and_then(|offset| base.checked_add(offset));
-            if address
-                .and_then(|address| self.image.read_only_word(Address::new(address)))
+            if at
+                .and_then(|address| self.image.read_only_word(address))
                 .map(u64::from)
                 != Some(entry)
             {
                 return Ok(None);
             }
+            at = at.and_then(|address| address.checked_add(Offset::WORD));
         }
         Ok(Some(words))
     }
@@ -144,7 +143,10 @@ fn uleb128(bytes: &[u8], at: &mut usize) -> Result<u64> {
 /// The compiler's frame record of each function: `.stack_sizes` entries of a
 /// 32-bit address followed by a ULEB128 size. An image without the section has
 /// no records; one function recorded twice with different sizes is an error.
-pub fn stack_sizes(image: &ImageFacts<'_>, control: &mut Work) -> Result<BTreeMap<u32, u64>> {
+pub fn stack_sizes(
+    image: &ImageFacts<'_>,
+    control: &mut Work,
+) -> Result<BTreeMap<Address<Image>, u64>> {
     let file = image.file();
     let mut sizes = BTreeMap::new();
     let Some(section) = file.section_by_name(".stack_sizes") else {
@@ -158,7 +160,8 @@ pub fn stack_sizes(image: &ImageFacts<'_>, control: &mut Work) -> Result<BTreeMa
         let address = bytes
             .get(at..at + 4)
             .ok_or_else(|| invalid("truncated .stack_sizes address"))?;
-        let address = u32::from_le_bytes(address.try_into().unwrap());
+        // The section's word, one step inside: the function's address.
+        let address = Address::new(u32::from_le_bytes(address.try_into().unwrap()));
         at += 4;
         let size = uleb128(bytes, &mut at)?;
         if let Some(previous) = sizes.insert(address, size)
@@ -189,6 +192,56 @@ pub(crate) fn function_bytes<'a>(
         .ok_or_else(|| invalid(format!("{} exceeds its section", function.label())))
 }
 
+/// The address past `function`'s last byte: its first address and its
+/// symbol's size; none past the address space.
+pub(crate) fn code_end(function: &Function) -> Option<Address<Image>> {
+    function
+        .address
+        .checked_add(Offset::of_field("symbol size", u64::from(function.size)).ok()?)
+}
+
+/// The length of an instruction the lifter reads as `bytes` bytes: 2 or
+/// 4, none else.
+pub(crate) const fn length(bytes: u8) -> Option<Length> {
+    match bytes {
+        2 => Some(Length::Bits16),
+        4 => Some(Length::Bits32),
+        _ => None,
+    }
+}
+
+/// A walk through a function's code: the byte index of the next
+/// instruction in the code's bytes and that instruction's address, each
+/// step by an instruction's length.
+#[derive(Clone, Copy)]
+pub(crate) struct Walk {
+    pub(crate) index: usize,
+    pub(crate) pc: Address<Image>,
+}
+
+impl Walk {
+    /// The walk from `function`'s first instruction.
+    pub(crate) const fn of(function: &Function) -> Self {
+        Self {
+            index: 0,
+            pc: function.address,
+        }
+    }
+
+    /// Past an instruction of `length`; false where its end passes the
+    /// address space, which no function's code reaches.
+    pub(crate) fn step(&mut self, length: Length) -> bool {
+        match self.pc.checked_add(Offset::from(length)) {
+            Some(pc) => {
+                self.pc = pc;
+                self.index = self.index.saturating_add(length.bytes());
+                true
+            }
+            None => false,
+        }
+    }
+}
+
 /// What the value analysis observed in one function.
 pub(crate) struct Observation {
     /// The deepest entry-relative `sp`, unless some `sp` value is not entry-relative.
@@ -200,29 +253,29 @@ pub(crate) struct Observation {
     pub expression_limited: bool,
     pub limit_events: [u64; 2],
     /// Transfers whose target the value analysis resolved.
-    pub resolved: Vec<(u32, u32, TransferKind)>,
+    pub resolved: Vec<(Address<Image>, Address<Image>, TransferKind)>,
     /// Sites of indirect jumps whose targets the analysis found inside the
     /// function, and those it followed through a proven jump table, whose
     /// entries all lie inside it: code the linear sweep already covers.
-    pub local_jumps: Vec<u32>,
+    pub local_jumps: Vec<Address<Image>>,
     /// Bytes below the entry `sp` at each transfer the analysis reached.
-    pub site_depths: BTreeMap<u32, u64>,
+    pub site_depths: BTreeMap<Address<Image>, u64>,
     /// The exact integer registers at each transfer the analysis reached.
-    pub site_registers: BTreeMap<u32, [Option<u32>; 32]>,
-    pub predecessors: BTreeMap<u32, Vec<u32>>,
+    pub site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
+    pub predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
     /// The function's own control flow: each edge from an instruction to
     /// one inside the function, a call's excepted ([`FunctionFacts::edges`]).
-    pub edges: Vec<(u32, u32)>,
+    pub edges: Vec<(Address<Image>, Address<Image>)>,
     pub(crate) open_graph: OpenGraph,
 }
 
 impl Observation {
     /// Only this unresolved external indirect exit is missing. Its eventual
     /// targets must all be outside the function before using this proof.
-    pub fn closed_except(&self, site: u32) -> bool {
+    pub fn closed_except(&self, site: Address<Image>) -> bool {
         !self.open_graph.whole
             && self.open_graph.sites.len() == 1
-            && self.open_graph.sites.get(&u64::from(site)) == Some(&true)
+            && self.open_graph.sites.get(&u64::from(site.get())) == Some(&true)
             && !self
                 .predecessors
                 .values()
@@ -231,18 +284,15 @@ impl Observation {
 
     /// A sole open exit whose value-analysis targets are all external. Feeding
     /// those targets back to the graph can prove the function's own frame.
-    pub fn resolved_external_exit(&self, function: &Function) -> Option<u32> {
+    pub fn resolved_external_exit(&self, function: &Function) -> Option<Address<Image>> {
         let (&site, _) = self.open_graph.sites.first_key_value()?;
-        let site = u32::try_from(site).ok()?;
+        let site = Address::of_field("open site", site).ok()?;
         if !self.closed_except(site) {
             return None;
         }
         let mut resolved = false;
         for &(_, target, kind) in self.resolved.iter().filter(|(at, ..)| *at == site) {
-            if kind != TransferKind::Tail
-                || (target >= function.address.get()
-                    && target - function.address.get() < function.size)
-            {
+            if kind != TransferKind::Tail || crate::inside(function, target) {
                 return None;
             }
             resolved = true;
@@ -296,12 +346,12 @@ struct Observer {
     /// The first offset where some `sp` value is not entry-relative.
     dynamic: Option<u64>,
     expression_limited: bool,
-    unexpanded: Vec<u32>,
-    site_depths: BTreeMap<u32, u64>,
-    site_registers: BTreeMap<u32, [Option<u32>; 32]>,
-    transfers: Vec<(u32, u32, TransferKind)>,
-    predecessors: BTreeMap<u32, Vec<u32>>,
-    edges: Vec<(u32, u32)>,
+    unexpanded: Vec<Address<Image>>,
+    site_depths: BTreeMap<Address<Image>, u64>,
+    site_registers: BTreeMap<Address<Image>, [Option<u32>; 32]>,
+    transfers: Vec<(Address<Image>, Address<Image>, TransferKind)>,
+    predecessors: BTreeMap<Address<Image>, Vec<Address<Image>>>,
+    edges: Vec<(Address<Image>, Address<Image>)>,
     open_graph: OpenGraph,
 }
 
@@ -318,14 +368,15 @@ impl FunctionSink for Observer {
                 if let Some(target) = target
                     && !external
                 {
-                    let incoming = self.predecessors.entry(*target as u32).or_default();
-                    if !incoming.contains(&(*from as u32)) {
-                        incoming.push(*from as u32);
+                    let (from, target) = (widened(*from), widened(*target));
+                    let incoming = self.predecessors.entry(target).or_default();
+                    if !incoming.contains(&from) {
+                        incoming.push(from);
                     }
                     // A call into the function itself enters it anew; it
                     // closes no path of this invocation.
                     if *relation != EdgeKind::Call {
-                        self.edges.push((*from as u32, *target as u32));
+                        self.edges.push((from, target));
                     }
                 }
             }
@@ -355,41 +406,50 @@ impl FunctionSink for Observer {
                 };
                 // Every alternative must be an address for the site to count
                 // as resolved.
-                let addresses: Option<Vec<u32>> = match target {
-                    AbstractValue::ImageAddress { address } => Some(vec![*address]),
+                let addresses: Option<Vec<Address<Image>>> = match target {
+                    AbstractValue::ImageAddress { address } => Some(vec![Address::new(*address)]),
                     AbstractValue::Alternatives { values } => values
                         .values()
                         .iter()
                         .map(|value| match value {
-                            ValueAlternative::ImageAddress { address } => Some(*address),
+                            ValueAlternative::ImageAddress { address } => {
+                                Some(Address::new(*address))
+                            }
                             _ => None,
                         })
                         .collect(),
                     _ => None,
                 };
                 for address in addresses.into_iter().flatten() {
-                    self.transfers.push((*offset as u32, address, kind));
+                    self.transfers.push((widened(*offset), address, kind));
                 }
             }
             FunctionRecord::SemanticGap {
                 offset,
                 reason: SemanticGapReason::UnexpandedControlFlow,
-            } => self.unexpanded.push(*offset as u32),
+            } => self.unexpanded.push(widened(*offset)),
             FunctionRecord::SemanticGap {
                 reason: SemanticGapReason::ExpressionLimit,
                 ..
             } => self.expression_limited = true,
             FunctionRecord::CallInputs { offset, registers } => {
                 if let Some(AbstractValue::EntryStack { offset: sp }) = registers.get(SP as usize) {
-                    self.site_depths.insert(*offset as u32, sp.unsigned_abs());
+                    self.site_depths.insert(widened(*offset), sp.unsigned_abs());
                 }
                 self.site_registers
-                    .insert(*offset as u32, exact_registers(registers));
+                    .insert(widened(*offset), exact_registers(registers));
             }
             _ => {}
         }
         Ok(())
     }
+}
+
+/// The address a 64-bit field holds of an RV32 address: a value-analysis
+/// record's, or an ELF32 field its reader widened. Its low 32 bits, the
+/// address.
+pub(crate) fn widened(field: u64) -> Address<Image> {
+    Address::new(field as u32)
 }
 
 /// The exact integer registers among a call site's inputs.
@@ -431,13 +491,13 @@ pub(crate) type Observe<'a> =
 /// base, a load or a CSR read replaces it) touches no stack of this
 /// function's. The function's stack is handed back by the load: what it used
 /// before the load is its depth, and where the exit goes is not claimed.
-fn hands_back(code: &[u8], start: u32, first: u64, set: Extensions) -> bool {
+fn hands_back(code: &[u8], start: Address<Image>, first: u64, set: Extensions) -> bool {
     use oer_tools_analysis_riscv_decode::{
         Access, AccessKind, Flow, Instruction, Memory, Reg, Register, decode,
     };
     let sp = Reg::SP;
     let Some(mut offset) = first
-        .checked_sub(u64::from(start))
+        .checked_sub(u64::from(start.get()))
         .and_then(|offset| usize::try_from(offset).ok())
     else {
         return false;
@@ -550,7 +610,7 @@ pub(crate) fn observing<R>(
         // what it used before the load.
         let dynamic = observer
             .dynamic
-            .is_some_and(|first| !hands_back(code, function.address.get(), first, set));
+            .is_some_and(|first| !hands_back(code, function.address, first, set));
         let complete = summary.coverage.decoding
             && observer.open_graph.closed()
             && observer.unexpanded.is_empty()
@@ -559,7 +619,7 @@ pub(crate) fn observing<R>(
         let depth = (!dynamic).then_some(observer.deepest.unsigned_abs());
         let mut local_jumps = observer.unexpanded;
         for table in &followed.tables {
-            local_jumps.push(table.site() as u32);
+            local_jumps.push(widened(table.site()));
         }
         let keeps_sp = complete && observer.deepest == 0 && observer.shallowest == 0;
         Ok(Observation {

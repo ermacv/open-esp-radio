@@ -25,7 +25,7 @@ pub fn audit_forbidden<'a>(
                     .functions
                     .get(&function)
                     .map_or(1, |facts| facts.function.size.max(1));
-                function < range.end && function.saturating_add(size) > range.start
+                function.get() < range.end && function.get().saturating_add(size) > range.start
             }) else {
                 continue;
             };

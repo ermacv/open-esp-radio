@@ -41,11 +41,11 @@ use crate::image::Function;
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
-use oer_tools_analysis_riscv_decode::Address;
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,
 };
+use oer_tools_analysis_riscv_decode::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{CallAbi, Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::rv32::{self, Role};
@@ -64,13 +64,13 @@ const MAX_PATHS: usize = 64;
 /// What a trap entry does before its handler runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TrapEntry {
-    pub entry: u32,
+    pub entry: Address<Image>,
     /// Bytes the entry and exit keep below the interrupt stack's position:
     /// the deepest `sp` of every path, which the handler's frames start
     /// from.
     pub frame: u64,
     /// The function the entry calls.
-    pub handler: u32,
+    pub handler: Address<Image>,
 }
 
 /// The entries of the vector table `symbol`: each word a relocation names,
@@ -79,7 +79,7 @@ pub fn vector_table(
     image: &ImageFacts<'_>,
     symbol: &str,
     control: &mut Work,
-) -> Result<Vec<Option<u32>>> {
+) -> Result<Vec<Option<Address<Image>>>> {
     let file = image.file();
     let table = file
         .symbols()
@@ -116,8 +116,10 @@ pub fn vector_table(
         }
         let target = file
             .target_address(&relocation)
-            .map_err(|error| invalid(error.to_string()))? as u32;
-        if word(offset)? != target || offset % 4 != 0 {
+            .map_err(|error| invalid(error.to_string()))?;
+        let target = Address::of_field("relocation target", target)
+            .map_err(|wider| invalid(wider.to_string()))?;
+        if word(offset)? != target.get() || offset % 4 != 0 {
             return Err(invalid(format!(
                 "vector table `{symbol}` slot at {offset:#010x} differs from its relocation"
             )));
@@ -136,7 +138,11 @@ pub fn vector_table(
 }
 
 /// Check the trap entry at `entry` of `image` and measure its frame.
-pub fn trap_entry(image: &ImageFacts<'_>, entry: u32, control: &mut Work) -> Result<TrapEntry> {
+pub fn trap_entry(
+    image: &ImageFacts<'_>,
+    entry: Address<Image>,
+    control: &mut Work,
+) -> Result<TrapEntry> {
     check(image, entry, false, control)
 }
 
@@ -144,7 +150,7 @@ pub fn trap_entry(image: &ImageFacts<'_>, entry: u32, control: &mut Work) -> Res
 /// and its exit from the handler's return to `mret` on every path.
 pub fn interrupt_entry(
     image: &ImageFacts<'_>,
-    entry: u32,
+    entry: Address<Image>,
     control: &mut Work,
 ) -> Result<TrapEntry> {
     check(image, entry, true, control)
@@ -152,20 +158,20 @@ pub fn interrupt_entry(
 
 fn check(
     image: &ImageFacts<'_>,
-    entry: u32,
+    entry: Address<Image>,
     returns: bool,
     control: &mut Work,
 ) -> Result<TrapEntry> {
     let (file, functions) = (image.file(), image.functions());
     let set = crate::set::of_image(image)?;
-    let name = |address: u32| {
+    let name = |address: Address<Image>| {
         functions
             .iter()
-            .find(|f| f.address == Address::new(address))
+            .find(|f| f.address == address)
             .map(Function::label)
             .unwrap_or_else(|| format!("{address:#010x}"))
     };
-    let fail = |pc: u32, message: &str| {
+    let fail = |pc: Address<Image>, message: &str| {
         invalid(format!(
             "trap entry {} at {pc:#010x}: {message}",
             name(entry)
@@ -176,8 +182,8 @@ fn check(
         .then(|| file.symbols().find(|symbol| symbol.name == ENTRY_RECORD))
         .flatten()
         .and_then(|symbol| {
-            let start = u32::try_from(symbol.address).ok()?;
-            let end = start.checked_add(u32::try_from(symbol.size).ok()?)?;
+            let start = Address::of_field("symbol address", symbol.address).ok()?;
+            let end = start.checked_add(Offset::of_field("symbol size", symbol.size).ok()?)?;
             (end > start).then_some(start..end)
         });
     let mut pending = vec![State::entry(entry, record)];
@@ -208,7 +214,9 @@ fn check(
                     }
                 }
             }
-            let next = pc.wrapping_add(decoded.length().bytes() as u32);
+            let next = pc
+                .checked_add(Offset::from(decoded.length()))
+                .ok_or_else(|| fail(pc, "leaves the code"))?;
             let step = state.step(&instruction, pc);
             state.deepen().map_err(|message| fail(pc, message))?;
             match step {
@@ -259,8 +267,11 @@ fn check(
 }
 
 /// The code bytes at `address`, to the end of their section.
-fn code<'a>(file: &oer_tools_analysis_elf::Executable<'a>, address: u32) -> Option<&'a [u8]> {
-    let address = u64::from(address);
+fn code<'a>(
+    file: &oer_tools_analysis_elf::Executable<'a>,
+    address: Address<Image>,
+) -> Option<&'a [u8]> {
+    let address = u64::from(address.get());
     file.sections().find_map(|section| {
         if !section.executable || !section.contains(address) {
             return None;
@@ -408,7 +419,7 @@ impl Status {
 
 #[derive(Clone)]
 struct State {
-    pc: u32,
+    pc: Address<Image>,
     phase: Phase,
     registers: [Value; 32],
     scratch: Value,
@@ -429,21 +440,21 @@ struct State {
     trap_sp: Value,
     trap_scratch: Value,
     /// The [`ENTRY_RECORD`] words an interrupt entry may store into.
-    record: Option<std::ops::Range<u32>>,
+    record: Option<std::ops::Range<Address<Image>>>,
 }
 
 enum Step {
     Next,
-    Jump(u32),
+    Jump(Address<Image>),
     /// A branch: the taken path's state; the step leaves the fall-through
     /// path's state in place.
     Branch(Box<State>),
-    Call(u32),
+    Call(Address<Image>),
     Fail(&'static str),
 }
 
 impl State {
-    fn entry(pc: u32, record: Option<std::ops::Range<u32>>) -> Self {
+    fn entry(pc: Address<Image>, record: Option<std::ops::Range<Address<Image>>>) -> Self {
         let mut registers = Reg::every().map(Value::Register);
         registers[Reg::ZERO.get()] = Value::Constant(0);
         registers[Reg::SP.get()] = Value::At(Base::Sp, 0);
@@ -468,7 +479,7 @@ impl State {
 
     /// The state at the handler's return to `next`: the frame, `mscratch`
     /// and the preserved registers as the call found them; the rest unknown.
-    fn after_handler(&mut self, next: u32) {
+    fn after_handler(&mut self, next: Address<Image>) {
         self.pc = next;
         self.phase = Phase::Exit;
         let preserved = CallAbi::RiscvInteger.preserved();
@@ -587,15 +598,19 @@ impl State {
     /// Whether `width` bytes at `base + offset` are an aligned word of the
     /// [`ENTRY_RECORD`], once `sp` is on the interrupt stack.
     fn in_record(&self, base: Reg, offset: i64, width: i64) -> bool {
-        let (Some(record), Value::Constant(address)) = (&self.record, self.get(base).add(offset))
+        let (Some(record), Value::Constant(word)) = (&self.record, self.get(base).add(offset))
         else {
             return false;
         };
+        // The register's word is the access's address.
+        let address = Address::new(word);
         self.frame().is_some()
             && width == 4
-            && address % 4 == 0
+            && word % 4 == 0
             && record.contains(&address)
-            && address.checked_add(4).is_some_and(|end| end <= record.end)
+            && address
+                .checked_add(Offset::WORD)
+                .is_some_and(|end| end <= record.end)
     }
 
     /// Store `width` bytes of `value` at `base + offset`.
@@ -748,7 +763,7 @@ impl State {
     /// One instruction, as the decoder describes it: its flow, its
     /// extension, its CSR access, its fence, its access and its
     /// computations, asked in that order.
-    fn step(&mut self, instruction: &Instruction, pc: u32) -> Step {
+    fn step(&mut self, instruction: &Instruction, pc: Address<Image>) -> Step {
         let flow = instruction.flow();
         match flow {
             // `mret` ends the walk before a step; another trap return ends
@@ -829,7 +844,7 @@ impl State {
             Memory::Stack(_) => return Step::Fail("a Zcmp instruction in a trap entry"),
         }
         // A jump links `x0` or `ra`.
-        let transfer = |target: u32, link: Option<Reg>| match link {
+        let transfer = |target: Address<Image>, link: Option<Reg>| match link {
             None => Step::Jump(target),
             Some(Reg::RA) => Step::Call(target),
             Some(_) => Step::Fail("a jump that links a register other than ra"),
@@ -838,7 +853,13 @@ impl State {
             Flow::Jump {
                 target: Target::Direct { offset },
                 link,
-            } => return transfer(pc.wrapping_add(offset.as_u32()), link.written()),
+            } => {
+                // The target is the machine's word, wrapping as RV32 does.
+                return transfer(
+                    Address::new(pc.get().wrapping_add(offset.as_u32())),
+                    link.written(),
+                );
+            }
             Flow::Jump {
                 target: Target::Indirect { base, offset },
                 link,
@@ -846,14 +867,14 @@ impl State {
                 let Value::Constant(target) = self.get(base).add(offset.as_i32().into()) else {
                     return Step::Fail("an indirect transfer to an unknown target");
                 };
-                return transfer(target & !1, link.written());
+                return transfer(Address::new(target & !1), link.written());
             }
             // `jalr x0, 0(ra)` or `0(t0)`.
             Flow::Return { through } => {
                 let Value::Constant(target) = self.get(through) else {
                     return Step::Fail("an indirect transfer to an unknown target");
                 };
-                return transfer(target & !1, None);
+                return transfer(Address::new(target & !1), None);
             }
             Flow::Branch {
                 comparison,
@@ -861,7 +882,7 @@ impl State {
                 right,
                 offset,
             } => {
-                let target = pc.wrapping_add(offset.as_u32());
+                let target = Address::new(pc.get().wrapping_add(offset.as_u32()));
                 return match comparison {
                     Comparison::LessUnsigned | Comparison::GreaterOrEqualUnsigned => {
                         let Some((lower_first, lower_second)) =
@@ -926,7 +947,7 @@ impl State {
         Step::Next
     }
 
-    fn fork(&self, target: u32) -> Step {
+    fn fork(&self, target: Address<Image>) -> Step {
         let mut taken = self.clone();
         taken.pc = target;
         Step::Branch(Box::new(taken))

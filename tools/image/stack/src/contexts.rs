@@ -22,6 +22,7 @@
 //! the image's configuration: the firmware gate checks where its writers run
 //! ([`crate::instances`]).
 use crate::{Analysis, Assumption, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
+use oer_tools_analysis_riscv_decode::{Address, Image};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,8 +104,8 @@ impl HartStack {
     /// The instructions that can lower the interrupt level in a handler of
     /// any level or the exception: the sites where the nesting rule the sum
     /// rests on may break. Empty when the rule is checked.
-    pub fn level_drops(&self) -> Vec<(u32, LevelDrop)> {
-        let mut drops: Vec<(u32, LevelDrop)> = self
+    pub fn level_drops(&self) -> Vec<(Address<Image>, LevelDrop)> {
+        let mut drops: Vec<(Address<Image>, LevelDrop)> = self
             .levels
             .iter()
             .chain([&self.exception])
@@ -232,7 +233,7 @@ fn worst(
     resolutions: &Resolutions,
 ) -> Result<LevelStack> {
     let mut worst: Option<LevelStack> = None;
-    let mut by_handler: BTreeMap<u32, Bound> = BTreeMap::new();
+    let mut by_handler: BTreeMap<Address<Image>, Bound> = BTreeMap::new();
     for entry in entries {
         let bound = match by_handler.get(&entry.handler) {
             Some(bound) => bound.clone(),

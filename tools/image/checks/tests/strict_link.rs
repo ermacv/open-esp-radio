@@ -216,7 +216,8 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
                 let function = handlers
                     .iter()
                     .find(|function| {
-                        function.address == oer_tools_analysis_riscv_decode::Address::new(address)
+                        function.address
+                            == oer_tools_analysis_riscv_decode::Address::new(address.get())
                     })
                     .unwrap();
                 Requested {

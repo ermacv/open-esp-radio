@@ -4,6 +4,7 @@ use crate::stack::tests::{
     Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, executable_with_aliases,
     from_bytes, image,
 };
+use oer_tools_analysis_riscv_decode::Address;
 use std::path::Path;
 
 const HAL: u32 = TEXT + 28;
@@ -66,7 +67,10 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
 }
 
 fn root(image: &Image, label: &str, hardware: bool) -> Root {
-    let bound = image.analysis.bound_with(TEXT, &image.resolutions).unwrap();
+    let bound = image
+        .analysis
+        .bound_with(Address::new(TEXT), &image.resolutions)
+        .unwrap();
     Root::of(
         label,
         hardware,
@@ -115,7 +119,7 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
         report.roots[0]
             .sites
             .iter()
-            .all(|site| site.entry == PANIC && site.caller != UNREACHED)
+            .all(|site| site.entry == Address::new(PANIC) && site.caller != Address::new(UNREACHED))
     );
     assert_eq!(report.warnings(&contract), Vec::<String>::new());
     let text = report.render(&contract);
@@ -198,7 +202,7 @@ fn ordinary_panics_are_not_classified_by_a_similar_callee_or_the_caller_name() {
         // The caller renamed: its one name is the similar one.
         let mut labels = image.names.labels();
         labels.insert(
-            HAL,
+            Address::new(HAL),
             "oer_chips_esp32s31_hal::panic_const_async_fn_resumed".into(),
         );
         image.names = labels.into_iter().collect();
@@ -338,7 +342,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
     }
     let profile = oer_tools_chip_profile::Profile::load(&fs, directory, "esp32s31").unwrap();
     let mut image = program();
-    image.stack_sizes.insert(UNREACHED, 4097);
+    image.stack_sizes.insert(Address::new(UNREACHED), 4097);
     let mut contract = Contract::default();
     let mut names = BTreeMap::new();
     let mut sites = BTreeSet::new();
@@ -353,13 +357,13 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         };
         names.insert(caller, name);
         sites.insert(Site {
-            caller,
-            site: caller,
-            entry: PANIC,
+            caller: Address::new(caller),
+            site: Address::new(caller),
+            entry: Address::new(PANIC),
         });
     }
     for (address, name) in names {
-        image.names.add(address, name);
+        image.names.add(Address::new(address), name);
     }
     let roots = vec![Root {
         label: "hardware".into(),
@@ -510,11 +514,18 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
 fn a_panic_entry_behind_an_alias_that_sorts_first_is_still_one() {
     let image = program_aliased("aaa_shared_body", "core::panicking::panic");
     // The case: the report's label is the alias, not the entry's name.
-    assert_eq!(image.names.label(PANIC), Some("aaa_shared_body"));
+    assert_eq!(
+        image.names.label(Address::new(PANIC)),
+        Some("aaa_shared_body")
+    );
     let root = root(&image, "CPU0", true);
-    let callers: Vec<u32> = root.sites.iter().map(|site| site.caller).collect();
+    let callers: Vec<u32> = root.sites.iter().map(|site| site.caller.get()).collect();
     assert_eq!(callers, [HAL, PROTOCOL]);
-    assert!(root.sites.iter().all(|site| site.entry == PANIC));
+    assert!(
+        root.sites
+            .iter()
+            .all(|site| site.entry == Address::new(PANIC))
+    );
 }
 
 #[test]
@@ -532,6 +543,12 @@ fn the_panic_hook_behind_an_alias_that_sorts_first_is_found() {
         &[],
         &[("aaa_shared_body", "oer_platform_panic_hook")],
     ));
-    assert_eq!(image.names.label(TEXT), Some("aaa_shared_body"));
-    assert_eq!(crate::interrupts::panic_hook(&image.names), Some(TEXT));
+    assert_eq!(
+        image.names.label(Address::new(TEXT)),
+        Some("aaa_shared_body")
+    );
+    assert_eq!(
+        crate::interrupts::panic_hook(&image.names),
+        Some(Address::new(TEXT))
+    );
 }

@@ -26,6 +26,7 @@ pub mod reachability;
 pub mod rom;
 pub mod sites;
 
+use oer_tools_analysis_riscv_decode::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -199,16 +200,16 @@ fn write_reports(
 /// decision about a function reads all of them, for two names may be one
 /// body (an alias); a report labels it by the first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Names(BTreeMap<u32, Vec<String>>);
+pub struct Names(BTreeMap<Address<Space>, Vec<String>>);
 
 impl Names {
     /// Add `name` to the names of `address`.
-    pub fn add(&mut self, address: u32, name: String) {
+    pub fn add(&mut self, address: Address<Space>, name: String) {
         self.0.entry(address).or_default().push(name);
     }
 
     /// The label of `address` in a report: its first name.
-    pub fn label(&self, address: u32) -> Option<&str> {
+    pub fn label(&self, address: Address<Space>) -> Option<&str> {
         self.0
             .get(&address)
             .and_then(|names| names.first())
@@ -216,7 +217,7 @@ impl Names {
     }
 
     /// Whether any name of `address` is one `is`.
-    pub fn any(&self, address: u32, is: impl Fn(&str) -> bool) -> bool {
+    pub fn any(&self, address: Address<Space>, is: impl Fn(&str) -> bool) -> bool {
         self.0
             .get(&address)
             .is_some_and(|names| names.iter().any(|name| is(name)))
@@ -226,7 +227,7 @@ impl Names {
     pub fn addresses<'a>(
         &'a self,
         is: impl Fn(&str) -> bool + 'a,
-    ) -> impl Iterator<Item = u32> + 'a {
+    ) -> impl Iterator<Item = Address<Space>> + 'a {
         self.0
             .iter()
             .filter(move |(_, names)| names.iter().any(|name| is(name)))
@@ -234,7 +235,7 @@ impl Names {
     }
 
     /// Each address's label, for a report.
-    pub fn labels(&self) -> BTreeMap<u32, String> {
+    pub fn labels(&self) -> BTreeMap<Address<Space>, String> {
         self.0
             .iter()
             .filter_map(|(&address, names)| Some((address, names.first()?.clone())))
@@ -242,8 +243,8 @@ impl Names {
     }
 }
 
-impl FromIterator<(u32, String)> for Names {
-    fn from_iter<I: IntoIterator<Item = (u32, String)>>(names: I) -> Self {
+impl FromIterator<(Address<Space>, String)> for Names {
+    fn from_iter<I: IntoIterator<Item = (Address<Space>, String)>>(names: I) -> Self {
         let mut all = Self::default();
         for (address, name) in names {
             all.add(address, name);
@@ -261,14 +262,14 @@ pub struct Image {
     /// The image's own functions.
     pub functions: Vec<Function>,
     /// The compiler's frame record of each function (`.stack_sizes`).
-    pub stack_sizes: BTreeMap<u32, u64>,
+    pub stack_sizes: BTreeMap<Address<Space>, u64>,
     /// Every name of each function's address, demangled.
     pub names: Names,
     pub dwarf: Dwarf,
     pub resolutions: Resolutions,
     /// The functions of the image's one waker vtable, the executor's
     /// (`oer_tools_image_stack::waker_vtable`): what a waker call reaches.
-    pub waker_functions: BTreeSet<u32>,
+    pub waker_functions: BTreeSet<Address<Space>>,
     /// The chip's address map and interrupt contract, when it names them.
     pub contract: Option<Contract>,
     /// The roots and bounds the contract declares, as the image holds them;
@@ -513,6 +514,10 @@ impl Image {
                     preliminary.insert(address, function.limit_events);
                 }
             }
+            let entries: Vec<(u32, Option<Address<Space>>)> = entries
+                .into_iter()
+                .map(|(hart, entry)| (hart, entry.map(Address::new)))
+                .collect();
             oer_tools_image_stack::prove_traps(&facts, &unknown, &entries, &dwarf, &mut control)?
         } else {
             oer_tools_image_stack::TrapFact {
@@ -537,10 +542,7 @@ impl Image {
             control.checkpoint(1)?;
             functions.push(function.clone());
             for name in &function.names {
-                names.add(
-                    function.address.get(),
-                    oer_tools_analysis_elf::demangle(name),
-                );
+                names.add(function.address, oer_tools_analysis_elf::demangle(name));
             }
         }
         // The typed locations the resolutions can ask for, which only the
@@ -562,6 +564,7 @@ impl Image {
             .map(|root| root.address)
             .chain(roots.bounds.iter().map(|&(_, address)| address))
             .chain(installed_traps.iter().map(|trap| trap.entry))
+            .map(Address::new)
             .collect();
         // The vector table the pipeline generates: every word an entry the
         // hardware enters, each hart's of the chip, whether this image uses
@@ -577,6 +580,10 @@ impl Image {
             holders.push((start, end));
         }
         holders.extend(installed_traps.iter().filter_map(|trap| trap.holder));
+        let holders = holders
+            .into_iter()
+            .map(|(start, end)| (Address::new(start), Address::new(end)))
+            .collect();
         let (view, sizes) =
             oer_tools_image_stack::classes::view(&facts, &analysis, declared, holders);
         let mut bodiless = BTreeMap::new();
@@ -595,7 +602,7 @@ impl Image {
             &analysis,
         ));
         for trap in &installed_traps {
-            resolutions.add_installed_entry(trap.entry);
+            resolutions.add_installed_entry(Address::new(trap.entry));
         }
         drop(types);
         let stack_sizes = stack_sizes(&facts, &mut control)?;
@@ -633,15 +640,15 @@ impl Image {
     }
 
     /// The image's function that carries the symbol `name`.
-    pub fn symbol(&self, name: &str) -> Option<u32> {
+    pub fn symbol(&self, name: &str) -> Option<Address<Space>> {
         self.functions
             .iter()
             .find(|function| function.names.iter().any(|candidate| candidate == name))
-            .map(|function| function.address.get())
+            .map(|function| function.address)
     }
 
     /// The image's functions whose demangled name is `path`.
-    pub fn address_of(&self, path: &str) -> Vec<u32> {
+    pub fn address_of(&self, path: &str) -> Vec<Address<Space>> {
         self.names.addresses(|name| name == path).collect()
     }
 
@@ -652,7 +659,7 @@ impl Image {
     pub(crate) fn site_at(
         &self,
         lines: &oer_tools_image_stack::Lines,
-        address: u32,
+        address: Address<Space>,
     ) -> Result<String> {
         let function = self.function_at(address);
         Ok(match lines.source_line(address)? {
@@ -661,7 +668,7 @@ impl Image {
         })
     }
 
-    pub(crate) fn function_at(&self, address: u32) -> String {
+    pub(crate) fn function_at(&self, address: Address<Space>) -> String {
         match self.containing(address) {
             Some((name, 0)) => name,
             Some((name, offset)) => format!("{name}+{offset:#x}"),
@@ -671,9 +678,10 @@ impl Image {
 
     /// The name of the function (of the image or a companion) that holds
     /// `address`, and the address's offset in it.
-    pub(crate) fn containing(&self, address: u32) -> Option<(String, u32)> {
+    pub(crate) fn containing(&self, address: Address<Space>) -> Option<(String, u32)> {
         let (&start, facts) = self.analysis.functions.range(..=address).next_back()?;
-        if address - start >= facts.function.size {
+        let offset = address.checked_sub(start)?.get();
+        if offset >= facts.function.size {
             return None;
         }
         let name = self
@@ -681,7 +689,7 @@ impl Image {
             .label(start)
             .map(str::to_owned)
             .unwrap_or_else(|| oer_tools_analysis_elf::demangle(&facts.function.label()));
-        Some((name, address - start))
+        Some((name, offset))
     }
 
     /// The linked bounds of `storage`, or `None` when the image links
@@ -744,7 +752,7 @@ pub struct StackBound {
     pub path: Vec<(u64, String)>,
     /// Each unresolved site (or function) the root reaches: its reason, its
     /// address and the function that holds it.
-    pub unresolved: Vec<(Reason, u32, String)>,
+    pub unresolved: Vec<(Reason, Address<Space>, String)>,
 }
 
 impl StackAudit {
@@ -1028,7 +1036,7 @@ impl StackAudit {
                     .sites
                     .iter()
                     .map(|(site, function)| stack::HandoffSite {
-                        site: *site,
+                        site: (*site).get(),
                         function: function.clone(),
                     })
                     .collect(),
@@ -1096,7 +1104,7 @@ impl StackBound {
                 .iter()
                 .map(|(reason, site, function)| stack::Unresolved {
                     reason: reason.to_string(),
-                    site: *site,
+                    site: (*site).get(),
                     function: function.clone(),
                     needs: reason.needs().to_owned(),
                 })

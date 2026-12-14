@@ -9,7 +9,7 @@ fn entry(source: u32, level: u32, class: Class, core: u32) -> TableEntry {
         line: 16 + source,
         level,
         core,
-        handler: Some(0x4080_0000 + source * 0x10),
+        handler: Some(Address::new(0x4080_0000 + source * 0x10)),
     }
 }
 
@@ -49,7 +49,7 @@ fn task(line: u32, level: u32, core: u32) -> TableEntry {
         line,
         level,
         core,
-        handler: Some(0x4081_0000 + line * 0x10),
+        handler: Some(Address::new(0x4081_0000 + line * 0x10)),
     }
 }
 
@@ -149,17 +149,19 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
     };
     let mut dequeue_facts = crate::interrupts::placement::tests::facts(dequeue, 32);
     dequeue_facts.transfers = vec![oer_tools_image_stack::Transfer {
-        site: dequeue,
-        target: Some(shared),
+        site: Address::new(dequeue),
+        target: Some(Address::new(shared)),
         kind: oer_tools_image_stack::TransferKind::Call,
         source: None,
         table: None,
         load: None,
     }];
-    analysis.functions.insert(dequeue, dequeue_facts);
+    analysis
+        .functions
+        .insert(Address::new(dequeue), dequeue_facts);
     let mut resolutions = Resolutions::new();
-    resolutions.add_task_poll(dequeue);
-    let reached = BTreeSet::from([dequeue]);
+    resolutions.add_task_poll(Address::new(dequeue));
+    let reached = BTreeSet::from([Address::new(dequeue)]);
     let found = hardware_code(
         "hart 0 P3 (hardware)",
         &analysis,
@@ -178,7 +180,7 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
     let other = hardware_code(
         "other",
         &analysis,
-        &BTreeSet::from([root]),
+        &BTreeSet::from([root].map(Address::new)),
         &resolutions,
         &BTreeSet::new(),
     );
@@ -186,13 +188,17 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
     // A site that may reach a function of the waker vtable, by any fact,
     // calls a waker; one whose targets are none of them does not.
     let mut wakers = Resolutions::new();
-    wakers.add(dequeue, oer_tools_image_stack::Fact::Classes, [shared]);
+    wakers.add(
+        Address::new(dequeue),
+        oer_tools_image_stack::Fact::Classes,
+        [shared].map(Address::new),
+    );
     let found = hardware_code(
         "waker",
         &analysis,
         &reached,
         &wakers,
-        &BTreeSet::from([shared]),
+        &BTreeSet::from([Address::new(shared)]),
     );
     assert_eq!(found[0].breach, Breach::WakerCall);
     let found = hardware_code(
@@ -200,23 +206,23 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         &analysis,
         &reached,
         &wakers,
-        &BTreeSet::from([root]),
+        &BTreeSet::from([Address::new(root)]),
     );
     assert!(found.is_empty());
     // A site that may reach a waker function and another one still calls a
     // waker.
     let mut mixed = Resolutions::new();
     mixed.add(
-        dequeue,
+        Address::new(dequeue),
         oer_tools_image_stack::Fact::Classes,
-        [shared, root],
+        [shared, root].map(Address::new),
     );
     let found = hardware_code(
         "waker",
         &analysis,
         &reached,
         &mixed,
-        &BTreeSet::from([shared]),
+        &BTreeSet::from([Address::new(shared)]),
     );
     assert_eq!(found[0].breach, Breach::WakerCall);
 
@@ -267,8 +273,8 @@ fn a_hardware_handler_reads_no_cached_memory_and_polls_no_task() {
     let (mut stacks, shared, _) = fixture(Location::Sram, Location::Sram, 1, Class::Hardware);
     stacks.hardware = vec![Finding {
         subject: "hart 0 P1 (hardware)".into(),
-        function: shared,
-        site: shared,
+        function: Address::new(shared),
+        site: Address::new(shared),
         breach: Breach::TaskPoll,
     }];
     let error = stacks.check(Required::Product).unwrap_err().to_string();

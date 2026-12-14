@@ -2,6 +2,7 @@ use crate::Analysis;
 use crate::cha::locations::Locations;
 use crate::dwarf::Reader;
 use crate::dwarf::locations::{LocalLocations, LocationQueries};
+use crate::tests::at;
 use crate::tests::{every_pc_debug, fixture, typed_debug, with_facts};
 use crate::{StorageEvidence, UnknownUse, audit_function_addresses};
 use oer_tools_analysis_elf::dwarf::gimli;
@@ -40,7 +41,7 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
         let mut locations = Locations::default();
         locations.read_aliases(image, &mut Work::new(u64::MAX))?;
         let start = named(&analysis, "_start");
-        let transfer = analysis.functions[&start]
+        let transfer = analysis.functions[&at(start)]
             .transfers
             .iter()
             .find(|transfer| transfer.target.is_none())
@@ -88,7 +89,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
             &mut Work::new(u64::MAX),
         )?;
         let start = named(&analysis, "_start");
-        let load = analysis.functions[&start]
+        let load = analysis.functions[&at(start)]
             .transfers
             .iter()
             .find(|transfer| transfer.target.is_none())
@@ -110,7 +111,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
                 version: 4,
             },
             0,
-            &[(load.site, load.site + 1)],
+            &[(load.site, at(load.site.get() + 1))],
             &queries,
             &mut Work::new(u64::MAX),
         )?;
@@ -161,8 +162,8 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
                 version: 4,
             },
             0,
-            &[(100, 200)],
-            &LocationQueries::asking(&[100]),
+            &[(at(100), at(200))],
+            &LocationQueries::asking(&[at(100)]),
             &mut Work::new(u64::MAX),
         )
         .unwrap();
@@ -171,20 +172,20 @@ fn an_optimized_out_piece_does_not_shift_the_next_stack_field() {
     let locations = Locations::default();
     assert!(
         locations
-            .field(&types, 100, 2, 36, &mut Work::new(u64::MAX))
+            .field(&types, at(100), 2, 36, &mut Work::new(u64::MAX))
             .unwrap()
             .is_some()
     );
     assert!(
         locations
-            .field(&types, 200, 2, 36, &mut Work::new(u64::MAX))
+            .field(&types, at(200), 2, 36, &mut Work::new(u64::MAX))
             .unwrap()
             .is_none(),
         "ranges stay half-open"
     );
     assert!(
         locations
-            .field(&types, 100, 2, 40, &mut Work::new(u64::MAX))
+            .field(&types, at(100), 2, 40, &mut Work::new(u64::MAX))
             .unwrap()
             .is_none(),
         "only initialized pieces are evidence"
@@ -211,16 +212,16 @@ fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
         let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         let different = named(&analysis, "different");
-        let uses = audit.uses().find(|(function, _)| *function == different).unwrap().1;
+        let uses = audit.uses().find(|(function, _)| *function == at(different)).unwrap().1;
         assert!(!uses.is_empty());
         if let Some(reason) = reason {
             assert!(uses.iter().any(|use_| matches!(use_.evidence, StorageEvidence::Typed(_))), "the regression must retain a known use alongside the unknown: {uses:?}");
             assert!(uses.iter().any(|use_| matches!(use_.evidence, StorageEvidence::Unknown(found) if found == reason)), "{uses:?}");
         }
         let global = crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))?;
-        let site = |name| analysis.functions[&named(&analysis, name)].transfers.iter().find(|t| t.target.is_none()).unwrap().site;
+        let site = |name| analysis.functions[&at(named(&analysis, name))].transfers.iter().find(|t| t.target.is_none()).unwrap().site;
         let global = global.get(site("global")).expect("global field");
-        assert_eq!(global.targets.contains(&different), expected);
+        assert_eq!(global.targets.contains(&at(different)), expected);
         Ok(())
     }).unwrap();
 }
@@ -323,7 +324,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
         assert!(
             global
                 .iter()
-                .all(|(_, r)| r.targets.contains(&named(&analysis, "different")))
+                .all(|(_, r)| r.targets.contains(&at(named(&analysis, "different"))))
         );
         audit.uses.clear();
         let global = crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))?;
@@ -334,7 +335,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
                 .all(|(_, r)| r.targets.is_empty() && !r.resolves())
         );
         let bound = analysis
-            .bound_with(named(&analysis, "_start"), &global)
+            .bound_with(at(named(&analysis, "_start")), &global)
             .unwrap();
         assert!(!bound.unresolved.is_empty());
         Ok(())
@@ -378,7 +379,7 @@ fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
         assert!(crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))?.is_empty());
         assert!(
             !analysis
-                .bound(named(&analysis, "_start"))
+                .bound(at(named(&analysis, "_start")))
                 .unwrap()
                 .unresolved
                 .is_empty()
@@ -411,7 +412,7 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         let uses = audit
             .uses()
-            .find(|(function, _)| *function == target)
+            .find(|(function, _)| *function == at(target))
             .unwrap()
             .1;
         assert!(
@@ -424,7 +425,11 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
         );
         let resolutions = crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))?;
         assert!(!resolutions.is_empty());
-        assert!(resolutions.iter().all(|(_, r)| r.targets.contains(&target)));
+        assert!(
+            resolutions
+                .iter()
+                .all(|(_, r)| r.targets.contains(&at(target)))
+        );
         Ok(())
     })
     .unwrap();
@@ -528,15 +533,15 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
         let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         let function = named(&analysis, "different");
-        let uses = audit.uses().find(|(entry, _)| *entry == function).unwrap().1;
+        let uses = audit.uses().find(|(entry, _)| *entry == at(function)).unwrap().1;
         assert!(!uses.is_empty());
         assert!(uses.iter().all(|use_| matches!(use_.evidence, StorageEvidence::Typed(_))),
             "the regression must reach storage-type matching without an unknown-use fallback");
         let resolutions = crate::function_pointer_resolutions(&audit, &mut Work::new(u64::MAX))?;
-        let site = analysis.functions[&named(&analysis, "global")].transfers.iter()
+        let site = analysis.functions[&at(named(&analysis, "global"))].transfers.iter()
             .find(|t| t.target.is_none()).unwrap().site;
         let targets = &resolutions.get(site).expect("global callback field").targets;
-        assert!(targets.contains(&function),
+        assert!(targets.contains(&at(function)),
             "one parameter without a type was treated as zero parameters: stored={:?}, called={:?}, targets={targets:?}",
             types.signatures.get(&stored), types.signatures.get(&called));
         Ok(())
