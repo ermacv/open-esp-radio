@@ -12,7 +12,7 @@ use oer_chips_esp32s31_hal::radio::phy::{
     registers::journal::{HostIdle, RadioMemories},
 };
 use oer_chips_esp32s31_hal::{
-    radio::phy::registers::journal::with_hardware, system::owner::PhyInitializationAccess,
+    radio::phy::registers::journal::with_sensed_hardware, system::owner::PhyInitializationAccess,
 };
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyTargetObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
@@ -351,7 +351,10 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 
 /// Our registration, `register_state`, over `hardware`, `state` made
 /// fresh, its waits on `counter`: the channel it tuned.
-pub async fn ours<R: PhyInitializationAccess, A: oer_tools_test_journal::Answers + Models>(
+pub async fn ours<
+    R: PhyInitializationAccess + oer_chips_esp32s31_hal::system::owner::SensorAccess,
+    A: oer_tools_test_journal::Answers + Models,
+>(
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
@@ -450,7 +453,7 @@ pub fn compare(
     let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
-        let ended = with_hardware(&ours_log, memories, |hardware| {
+        let ended = with_sensed_hardware(&ours_log, memories, |hardware| {
             to_end(ours(&counter, hardware, &mut state), POLLS).map(|ended| {
                 ended
                     .map(|_tuned| "registered".to_owned())

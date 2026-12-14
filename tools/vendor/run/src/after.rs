@@ -3,10 +3,10 @@
 //! registration on the same journal and the same `PhyState`. Each side's
 //! view holds what it made after its registration.
 
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware,
-    phy::registers::journal::{JournalPlacement, with_hardware},
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
+    JournalPlacement, with_sensed_hardware,
 };
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
     PhyRfCloseTemperatureFailure, PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop,
@@ -369,7 +369,7 @@ impl Family {
     fn ours(
         self,
         counter: &Counting<'_, Devices>,
-        hardware: &mut PhyHardware<'_, JournalPlacement<'_, Devices, Mark>>,
+        hardware: &mut SensedHardware<'_, JournalPlacement<'_, Devices, Mark>>,
         state: &mut PhyState,
         tuned: oer_chips_esp32s31_radio_phy::ChannelRequest,
     ) -> Option<Result<String, String>> {
@@ -557,7 +557,7 @@ pub fn compare(
     let (ours, ours_edges) = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
-        let ended = with_hardware(&ours_log, memories, |hardware| {
+        let ended = with_sensed_hardware(&ours_log, memories, |hardware| {
             match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
                 Some(Ok(tuned)) => {
                     begins = ours_log.entries().len();

@@ -13,10 +13,9 @@
 //! vendor's procedure of a pair as held by that pair ([`held`]).
 
 use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{Command, OnTheBus, bus_view};
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_hardware};
-use oer_chips_esp32s31_hal::radio::{
-    domain::PhyHardware, phy::registers::journal::JournalPlacement,
-};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_sensed_hardware};
+use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark, Planed, Time},
@@ -36,7 +35,7 @@ pub mod tsens;
 pub type Devices = PhyDevices<AsWritten>;
 
 /// Our side's hardware over a pair's journal.
-pub type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Mark>>;
+pub type Hardware<'h, 'a> = SensedHardware<'h, JournalPlacement<'a, Devices, Mark>>;
 
 /// One step of a side: a command of the analog bus, another access, or
 /// what the code asks of time there.
@@ -257,7 +256,7 @@ impl<C: Copy> Pair<C> {
         let ours_end = {
             let log = &ours_log;
             let counter = Counting::new(log);
-            with_hardware(log, memories, |hardware| {
+            with_sensed_hardware(log, memories, |hardware| {
                 (self.run_ours)(&counter, hardware)
             })
             .map_err(|error| format!("{error:?}"))
