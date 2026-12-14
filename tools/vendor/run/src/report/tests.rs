@@ -72,6 +72,47 @@ fn both_planes_the_same_is_same() {
 }
 
 #[test]
+fn a_state_alone_differing_differs_and_each_difference_is_counted() {
+    let at = |words: Vec<u32>| registration::State {
+        memories: vec![(STATUS, words)],
+        analog: vec![],
+    };
+    let ours = (at(vec![0, 0]), at(vec![1, 0]));
+    let vendor = (at(vec![0, 0]), at(vec![2, 0]));
+    let mut one = compared(&ours_run(), &vendor_run(), returned());
+    one.ours_state = ours.clone();
+    one.vendor_state = vendor.clone();
+    let mut out = String::new();
+    let judged = case(&mut out, &one, &one_function);
+    assert_eq!(judged.verdict, Verdict::Differs, "{out}");
+    assert_eq!(
+        judged.counts,
+        Counts {
+            access_blocks: 0,
+            write_blocks: 0,
+            state_parts: 1,
+            time_partings: 0
+        }
+    );
+    let mut registered = registration_of(
+        Ok(Some(Ok("registered".to_owned()))),
+        &ours_run(),
+        &vendor_run(),
+        returned(),
+    );
+    registered.ours_state = ours;
+    registered.vendor_state = vendor;
+    let judged = registration(&mut String::new(), &registered, &one_function);
+    assert_eq!(judged.counts.state_parts, 1);
+    // An analog register parted too is a second difference of the state.
+    let register = oer_chips_esp32s31_hal::radio::phy::i2c::Address::new(0x62, 1);
+    one.ours_state.1.analog = vec![(register, 1)];
+    one.vendor_state.1.analog = vec![(register, 2)];
+    let judged = case(&mut String::new(), &one, &one_function);
+    assert_eq!(judged.counts.state_parts, 2);
+}
+
+#[test]
 fn the_access_plane_alone_differing_differs() {
     let vendor = vec![write(1), Entry::Mark(Mark::Hold(1)), write(3)];
     let (verdict, out) = judged(&compared(&ours_run(), &vendor, returned()));
@@ -244,6 +285,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         Counts {
             access_blocks: 0,
             write_blocks: 0,
+            state_parts: 0,
             time_partings: 1
         }
     );
@@ -252,6 +294,7 @@ fn the_registration_prints_both_ends_and_counts_and_judges_its_planes() {
         Counts {
             access_blocks: 1,
             write_blocks: 1,
+            state_parts: 0,
             time_partings: 0
         }
     );
@@ -398,7 +441,7 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
     let ours = (at(vec![7, 0], vec![]), at(vec![7, 5], vec![(register, 1)]));
     let vendor = (at(vec![9, 0], vec![]), at(vec![9, 5], vec![(register, 1)]));
     let mut out = String::new();
-    assert!(state(&mut out, &ours, &vendor), "{out}");
+    assert!(state(&mut out, &ours, &vendor).same(), "{out}");
     assert_eq!(
         out,
         "  state    same (1 words and 1 analog registers changed)\n"
@@ -406,7 +449,10 @@ fn the_state_compares_what_either_entry_changed_and_not_what_it_inherited() {
     // The vendor's entry writes word 0 too, and another register byte.
     let vendor = (at(vec![9, 0], vec![]), at(vec![3, 5], vec![(register, 2)]));
     let mut out = String::new();
-    assert!(!state(&mut out, &ours, &vendor));
+    let parts = state(&mut out, &ours, &vendor);
+    assert!(!parts.same());
+    // The column counts the words and the analog registers together.
+    assert_eq!((parts.words, parts.analog, parts.count()), (1, 1, 2));
     assert!(
         out.starts_with(
             "  state    differs at 1 of 2 words and 1 of 1 analog registers changed\n\
@@ -924,17 +970,20 @@ fn the_counts_of_several_cases_add() {
     let one = Counts {
         access_blocks: 1,
         write_blocks: 2,
+        state_parts: 4,
         time_partings: 3,
     };
     assert_eq!(
         one.and(Counts {
             access_blocks: 10,
             write_blocks: 20,
+            state_parts: 40,
             time_partings: 30
         }),
         Counts {
             access_blocks: 11,
             write_blocks: 22,
+            state_parts: 44,
             time_partings: 33
         }
     );

@@ -1428,6 +1428,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_guard_larger_than_its_linked_stack_leaves_no_usable_bytes_but_a_refusal() {
+        let mut stacks = partial(1000);
+        stacks.allocations.insert(
+            0,
+            LinkedStack {
+                bottom: u64::from(stacks.contract.memory.sram.origin()),
+                bytes: Offset::new(1024),
+                guard_bytes: Offset::new(4096),
+                from_bound: false,
+            },
+        );
+        let error = stacks.usable_bytes(0).unwrap_err().to_string();
+        assert!(
+            error.contains("hart 0's IRQ guard exceeds its allocation"),
+            "{error}"
+        );
+        // The guard as large as its stack leaves zero, which is no refusal.
+        if let Some(stack) = stacks.allocations.get_mut(&0) {
+            stack.bytes = Offset::new(4096);
+        }
+        assert_eq!(stacks.usable_bytes(0).ok(), Some(Offset::new(0)));
+    }
+
+    #[test]
     fn allocation_uses_a_proven_bound_in_every_build_and_reports_its_source() {
         let mut stacks = partial(1000);
         let select = |stacks: &InterruptStacks| {

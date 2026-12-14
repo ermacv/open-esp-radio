@@ -86,8 +86,8 @@ enum Command {
     #[command(flatten)]
     Comparison(Comparison),
     /// Every comparison, each with its arguments' defaults: one table of
-    /// their exit codes and counts (access blocks, write blocks, time's
-    /// partings) on stdout, as Markdown. A report: its exit code is 0
+    /// their exit codes and counts (access blocks, write blocks, state
+    /// words, time's partings) on stdout, as Markdown. A report: its exit code is 0
     /// whatever the comparisons found, 2 where the tool could not write
     /// or read a file it was named.
     All {

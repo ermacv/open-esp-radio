@@ -233,7 +233,7 @@ pub fn case<'n>(
         },
         names,
     );
-    let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    let state = state(out, &compared.ours_state, &compared.vendor_state);
     let parted = parts(
         out,
         (&compared.ours_view, &compared.vendor_view),
@@ -254,14 +254,14 @@ pub fn case<'n>(
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state && !parted.any() && time_partings == 0 {
+    } else if state.same() && !parted.any() && time_partings == 0 {
         planes
     } else {
         Verdict::Differs
     };
     Judged {
         verdict,
-        counts: parted.counts(time_partings),
+        counts: parted.counts(time_partings, state.count()),
     }
 }
 
@@ -398,22 +398,27 @@ impl Parted {
         self.of_accesses.len() > self.accesses_held || self.write_blocks > 0
     }
 
-    /// The comparison's counts, with its time's `time_partings`.
-    const fn counts(&self, time_partings: usize) -> Counts {
+    /// The comparison's counts, with its time's `time_partings` and the
+    /// `state_parts`, the words and analog registers its state parts at.
+    const fn counts(&self, time_partings: usize, state_parts: usize) -> Counts {
         Counts {
             access_blocks: self.of_accesses.len().saturating_sub(self.accesses_held),
             write_blocks: self.write_blocks,
+            state_parts,
             time_partings,
         }
     }
 }
 
-/// A comparison's counts: its blocks on each plane and the places where
-/// its time parts.
+/// A comparison's counts: its blocks on each plane, the words its state
+/// parts at and the places where its time parts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Counts {
     pub access_blocks: usize,
     pub write_blocks: usize,
+    /// The state's differences: the words and the analog registers either
+    /// side changed whose values at the end differ.
+    pub state_parts: usize,
     pub time_partings: usize,
 }
 
@@ -423,6 +428,7 @@ impl Counts {
         Self {
             access_blocks: self.access_blocks.saturating_add(other.access_blocks),
             write_blocks: self.write_blocks.saturating_add(other.write_blocks),
+            state_parts: self.state_parts.saturating_add(other.state_parts),
             time_partings: self.time_partings.saturating_add(other.time_partings),
         }
     }
@@ -850,7 +856,7 @@ pub fn registration<'n>(
         .spans
         .as_ref()
         .is_none_or(|compared| spans(out, compared));
-    let same_state = state(out, &compared.ours_state, &compared.vendor_state);
+    let state = state(out, &compared.ours_state, &compared.vendor_state);
     let parted = parts(
         out,
         (ours_view, vendor_view),
@@ -874,7 +880,7 @@ pub fn registration<'n>(
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if same_state
+    } else if state.same()
         && same_spans
         && !parted.any()
         && time_partings == 0
@@ -886,7 +892,7 @@ pub fn registration<'n>(
     };
     Judged {
         verdict,
-        counts: parted.counts(time_partings),
+        counts: parted.counts(time_partings, state.count()),
     }
 }
 
@@ -982,13 +988,13 @@ fn spans(out: &mut String, spans: &span::Spans) -> bool {
 /// Write how the two sides' states compare to `out`: each word and each
 /// analog register that either side changed between its entry's start and
 /// its end, by its value at the end, the first difference of each kind
-/// named; whether they are the same. What neither entry changed (the
-/// state each inherited) is not compared.
+/// named; where they part. What neither entry changed (the state each
+/// inherited) is not compared.
 fn state(
     out: &mut String,
     (ours_start, ours): &(registration::State, registration::State),
     (vendor_start, vendor): &(registration::State, registration::State),
-) -> bool {
+) -> StateParts {
     let word = |state: &registration::State, memory: usize, index: usize| {
         state
             .memories
@@ -1042,7 +1048,10 @@ fn state(
             "  state    same ({changed} words and {} analog registers changed)\n",
             addresses.len()
         ));
-        return true;
+        return StateParts {
+            words: 0,
+            analog: 0,
+        };
     }
     out.push_str(&format!(
         "  state    differs at {} of {changed} words and {} of {} analog registers changed\n",
@@ -1065,5 +1074,29 @@ fn state(
             "           first analog register {address:?}: ours {one:?}, vendor {other:?}\n"
         ));
     }
-    false
+    StateParts {
+        words: words.len(),
+        analog: analog.len(),
+    }
+}
+
+/// Where two states part: the words and the analog registers changed
+/// whose values at the end differ.
+#[derive(Clone, Copy)]
+struct StateParts {
+    words: usize,
+    analog: usize,
+}
+
+impl StateParts {
+    /// Whether the states are the same.
+    const fn same(self) -> bool {
+        self.words == 0 && self.analog == 0
+    }
+
+    /// The differences, words and analog registers together: the table's
+    /// count.
+    const fn count(self) -> usize {
+        self.words.saturating_add(self.analog)
+    }
 }

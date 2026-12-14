@@ -280,13 +280,14 @@ of each plane where they part, and the time plane over the whole run.
 `cargo vendor-run all` runs every comparison, each with its arguments'
 defaults (the comparisons are the command line's subcommands, so a new one
 joins), and every pair, and prints two Markdown tables: each comparison's
-exit code, its access blocks, its write blocks and its time's partings (a
-pbus-clear's cases added); each pair's exit code, its cases, how many part
+exit code, its access blocks, its write blocks, its state parts (the state's
+differences: the words and the analog registers either side changed whose
+values at the end differ, counted together) and its time's partings (a pbus-clear's cases added); each pair's exit code, its cases, how many part
 and its stated differences, counted, so that the list of pairs and what it
 lets through is seen. A pair's row in `table.tsv` is named
 `pair:<name>`; its report is `pair-<name>.txt`. `--out DIR` writes each comparison's report
 (`<comparison>.txt`) and the table's rows (`table.tsv`, a line each:
-comparison, exit code and the three counts, `-` where a comparison could
+comparison, exit code and the four counts, `-` where a comparison could
 not run) into `DIR`. `--since FILE` reads the rows of an earlier run and
 marks each comparison whose exit code or counts changed, a new one and
 one gone; rows it cannot read are said so and mark nothing. Its exit code
