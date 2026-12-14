@@ -323,8 +323,12 @@ SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
 `RadioHardware::split` builds the radio domain in the place its owner gives
 and returns its handle (`Occupied<RadioDomain<B>>`) with the protocol
-partitions and the PHY's state right, `PhyStateRight<ChipPhy>`; the reunion
-takes the handle and every partition, empties the place and cannot refuse.
+partitions, the PHY's state right, `PhyStateRight<ChipPhy>`, and the analog
+bus, `AnalogBus` (the master `I2C_ANA_MST` and the PHY's command memory),
+a device beside the radio's partitions; the reunion takes the handle and
+every partition, empties the place and cannot refuse. A PHY's registration
+is lent the bus for its whole life, because the PHY's take-down writes over
+it: the module holds it and lends it inside `PhyHardware`.
 The radio domain carries no state of an upper layer: the PHY's state has its
 own owner. A taken PHY is made from its module: `RadioDomain::take_phy_module`
 takes the domain and the PHY's right, holds `PERIPH_PHY_MODULE`'s modem
@@ -334,8 +338,8 @@ gives the proof back (`close_clock`), a wake takes a new one (`open_clock`).
 The PHY's registers are lent by the module for one operation, against the
 proof: `hardware` gives `PhyHardware` (the register partition and its route
 state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
-at rest, while no module is taken, the right's holder reads them through
-`phy_registers_at_rest`. The PHY's take-down ends what such loans left:
+at rest, while no module is taken, the holder of the right and the bus
+reads them through `phy_registers_at_rest`. The PHY's take-down ends what such loans left:
 `PhyModule::end_obligations` withdraws the
 grant-protect request and answers what the restore slot owed (`Owed`, with
 the saved fields), holding none after it; the take-down writes it back

@@ -421,8 +421,8 @@ fn the_transmit_capacitor_is_command_slot_one_to_txrf_register_2() {
     same_over_fills(
         |hardware| super::publish_tx_cap(hardware, 0x9c),
         |hardware| {
-            phy_blocks_mut(hardware)
-                .phy_i2c_command_ram
+            crate::system::owner::analog_bus_mut(hardware)
+                .command_memory
                 .write_command_memory(oer_portable_bounded::Index::constant::<1>(), |w| {
                     w.set_block(oer_chips_esp32s31_pac::analog_i2c::blocks::TXRF.code())
                         .set_register(2)

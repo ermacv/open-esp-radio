@@ -40,6 +40,17 @@ pub(crate) mod sealed {
         /// Borrow the shared PHY registers together with the route restore
         /// slot that serializes PHY calibrations.
         fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<Self::Placement>, &mut PhyRouteState);
+        /// The route state beside the analog bus.
+        fn restore_and_bus_mut(
+            &mut self,
+        ) -> (
+            &mut PhyRouteState,
+            &mut crate::radio::phy::registers::AnalogBus<Self::Placement>,
+        );
+        /// The analog bus the PHY is lent with its registers.
+        fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<Self::Placement>;
+        /// The analog bus the PHY is lent with its registers.
+        fn bus_mut(&mut self) -> &mut crate::radio::phy::registers::AnalogBus<Self::Placement>;
     }
 
     pub trait SharedPhyContext {}
@@ -301,6 +312,23 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
     fn parts_mut(&mut self) -> (&mut RadioPhyRegisters<P>, &mut PhyRouteState) {
         (self.registers, self.restore)
     }
+
+    fn restore_and_bus_mut(
+        &mut self,
+    ) -> (
+        &mut PhyRouteState,
+        &mut crate::radio::phy::registers::AnalogBus<P>,
+    ) {
+        (self.restore, self.bus)
+    }
+
+    fn bus(&self) -> &crate::radio::phy::registers::AnalogBus<P> {
+        self.bus
+    }
+
+    fn bus_mut(&mut self) -> &mut crate::radio::phy::registers::AnalogBus<P> {
+        self.bus
+    }
 }
 
 impl<P: RadioPlacement> sealed::SharedPhyContext for PhyHardware<'_, P> {}
@@ -339,6 +367,30 @@ pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
 ) -> &mut RadioPhyParts<PlacementOf<A>> {
     &mut phy_pac_mut(access).peripherals
+}
+
+/// The route state beside the analog bus the access is lent.
+pub(crate) fn restore_and_bus_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> (
+    &mut PhyRouteState,
+    &mut crate::radio::phy::registers::AnalogBus<PlacementOf<A>>,
+) {
+    sealed::SharedPhyAccess::restore_and_bus_mut(access)
+}
+
+/// The analog bus the access is lent.
+pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
+    access: &A,
+) -> &crate::radio::phy::registers::AnalogBus<PlacementOf<A>> {
+    sealed::SharedPhyAccess::bus(access)
+}
+
+/// The analog bus the access is lent.
+pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
+    access: &mut A,
+) -> &mut crate::radio::phy::registers::AnalogBus<PlacementOf<A>> {
+    sealed::SharedPhyAccess::bus_mut(access)
 }
 
 pub(crate) fn phy_parts_mut<A: SharedPhyAccess + ?Sized>(
@@ -425,10 +477,11 @@ impl RadioAccess {
         &'hal mut self,
         platform: &'hal mut P,
         radio: &'hal mut RadioDomain,
+        bus: &'hal mut crate::radio::phy::registers::AnalogBus,
         _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {
         let (phy, restore) = radio.phy_parts_mut();
-        channel::RadioChannelHal::from_leased(platform, &mut self.registers, phy, restore)
+        channel::RadioChannelHal::from_leased(platform, &mut self.registers, phy, restore, bus)
     }
 
     /// Read the calibrated baseband observation without exposing the PAC

@@ -24,6 +24,7 @@ use super::{
 use super::{domain::register_state, registration::PhyRegisterFailed};
 use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
+use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 
 /// The parts the PHY's registration borrows from its owner's frame for the
 /// life of RF's guards: the PHY's module (the radio's domain and the PHY's
@@ -152,9 +153,10 @@ pub struct ChannelFailure {
 
 /// Register the PHY: the calibrating first `esp_phy_enable`.
 ///
-/// It borrows the radio's domain, the PHY's right and the memory of its
-/// state from the owner's frame, with the timer, for the life of RF's
-/// guards. It takes the PHY's module first: the module's constructor holds
+/// It borrows the radio's domain, the PHY's right, the analog bus and the
+/// memory of its state from the owner's frame, with the timer, for the
+/// life of RF's guards: the bus for the registration's whole life, because
+/// the take-down, the core's destructor, writes over it. It takes the PHY's module first: the module's constructor holds
 /// `PHY`, which clocks the modem's register bus, and its drop is the last
 /// release, so no write comes before the guard that takes it down. In the
 /// same piece, with no wait and no way out between, the take makes the
@@ -170,6 +172,7 @@ pub async fn register<'a, T, D, O>(
     timer: &'a T,
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
     observer: O,
 ) -> Result<Registered<'a, T, D>, RegistrationFailure>
@@ -187,7 +190,7 @@ where
     // with its hardware, whatever it finds, the new state is moved into its
     // memory, and the core is made from the module. From the core on, every
     // way out takes the PHY down, the module's release last.
-    let (mut module, on) = radio.take_phy_module(right);
+    let (mut module, on) = radio.take_phy_module(right, bus);
     let restore_at_take = idle_hal_state(timer, &mut module, &on);
     let state = memory.write(PhyState::new(crate::PhyConfig::production()));
     let mut core = Core::new(PhyParts {

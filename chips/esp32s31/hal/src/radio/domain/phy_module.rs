@@ -37,6 +37,7 @@
 //! ```
 use super::{ChipPhy, ModemClockModule, Owed, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
 use super::{RadioDomain, SharedRadioState};
+use crate::radio::phy::registers::AnalogBus;
 
 /// The proof that the PHY module's modem clocks are held: made only by
 /// the module's take and by [`PhyModule::open_clock`], taken by
@@ -52,6 +53,7 @@ pub struct PhyClockOn {
 pub struct PhyModule<'a> {
     radio: &'a mut RadioDomain,
     _right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
 }
 
 impl RadioDomain {
@@ -63,12 +65,14 @@ impl RadioDomain {
     pub fn take_phy_module<'a>(
         &'a mut self,
         right: &'a mut PhyStateRight<ChipPhy>,
+        bus: &'a mut AnalogBus,
     ) -> (PhyModule<'a>, PhyClockOn) {
         self.acquire_module(ModemClockModule::Phy);
         (
             PhyModule {
                 radio: self,
                 _right: right,
+                bus,
             },
             PhyClockOn { _private: () },
         )
@@ -78,8 +82,12 @@ impl RadioDomain {
     /// the PHY's right while no module is taken (a taken module holds the
     /// right): a reading of what a boot or a take-down left. Nothing holds
     /// the modem's clocks for it; the caller clocks the bus it reads.
-    pub fn phy_registers_at_rest(&mut self, _phy: &mut PhyStateRight<ChipPhy>) -> PhyHardware<'_> {
-        self.phy_hardware()
+    pub fn phy_registers_at_rest<'a>(
+        &'a mut self,
+        _phy: &'a mut PhyStateRight<ChipPhy>,
+        bus: &'a mut AnalogBus,
+    ) -> PhyHardware<'a> {
+        self.phy_hardware(bus)
     }
 }
 
@@ -92,11 +100,13 @@ impl<'a> PhyModule<'a> {
     pub(crate) fn for_host_test(
         radio: &'a mut RadioDomain,
         right: &'a mut PhyStateRight<ChipPhy>,
+        bus: &'a mut AnalogBus,
     ) -> (Self, PhyClockOn) {
         (
             Self {
                 radio,
                 _right: right,
+                bus,
             },
             PhyClockOn { _private: () },
         )
@@ -131,13 +141,13 @@ impl<'a> PhyModule<'a> {
 
     /// Lend the PHY's registers and route state, against the clock's proof.
     pub fn hardware(&mut self, _on: &PhyClockOn) -> PhyHardware<'_> {
-        self.radio.phy_hardware()
+        self.radio.phy_hardware(self.bus)
     }
 
     /// Lend the PHY's registers with the grant-protect request, against the
     /// clock's proof.
     pub fn loan(&mut self, _on: &PhyClockOn) -> PhyLoan<'_> {
-        self.radio.phy_loan()
+        self.radio.phy_loan(self.bus)
     }
 
     /// The radio's domain, reached through the module: what it lends needs
@@ -154,8 +164,10 @@ impl<'a> PhyModule<'a> {
     ) -> (
         &mut crate::radio::phy::RadioPhyRegisters,
         &mut super::PhyRouteState,
+        &mut AnalogBus,
     ) {
-        self.radio.phy_parts_mut()
+        let (registers, restore) = self.radio.phy_parts_mut();
+        (registers, restore, self.bus)
     }
 
     /// End the PHY's obligations, its take-down's part in this domain: the
@@ -208,8 +220,9 @@ mod tests {
     fn a_module_not_held_closes_and_drops_without_a_write() {
         let mut radio = super::super::tests::radio_domain();
         let mut right = super::PhyStateRight::issued();
+        let mut bus = super::super::tests::host_bus();
         {
-            let (mut module, on) = PhyModule::for_host_test(&mut radio, &mut right);
+            let (mut module, on) = PhyModule::for_host_test(&mut radio, &mut right, &mut bus);
             module.close_clock(on);
         }
         assert!(!radio.module_held(ModemClockModule::Phy));

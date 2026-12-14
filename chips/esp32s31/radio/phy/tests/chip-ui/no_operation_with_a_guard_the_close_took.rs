@@ -1,4 +1,5 @@
 #![no_std]
+use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
 use oer_chips_esp32s31_radio_phy::{
@@ -9,6 +10,7 @@ pub async fn after_close<'a, T>(
     timer: &'a T,
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
 ) where
     T: oer_portable_clock::Timer
@@ -21,6 +23,7 @@ pub async fn after_close<'a, T>(
         timer,
         radio,
         right,
+        bus,
         memory,
         NoopPhyTargetObserver,
     )

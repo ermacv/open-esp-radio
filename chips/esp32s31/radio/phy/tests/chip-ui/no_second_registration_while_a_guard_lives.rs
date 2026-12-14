@@ -1,4 +1,5 @@
 #![no_std]
+use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::{ChipPhy, PhyStateRight, RadioDomain};
 use oer_chips_esp32s31_radio_phy::{
@@ -9,9 +10,11 @@ pub async fn again<'a, T>(
     timer: &'a T,
     radio: &'a mut RadioDomain,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
     other: (
         &'a mut PhyStateRight<ChipPhy>,
+        &'a mut AnalogBus,
         &'a mut MaybeUninit<PhyState>,
     ),
 ) where
@@ -24,6 +27,7 @@ pub async fn again<'a, T>(
         timer,
         radio,
         right,
+        bus,
         memory,
         NoopPhyTargetObserver,
     )
@@ -39,6 +43,7 @@ pub async fn again<'a, T>(
         radio, // ui-error: E0499
         other.0,
         other.1,
+        other.2,
         NoopPhyTargetObserver,
     );
     let _ = open.state();

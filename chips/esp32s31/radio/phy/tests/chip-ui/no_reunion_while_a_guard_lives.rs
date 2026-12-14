@@ -22,6 +22,7 @@ pub async fn reunite<T>(
         timer,
         &mut shared,
         &mut partitions.phy,
+        &mut partitions.analog,
         memory,
         NoopPhyTargetObserver,
     )

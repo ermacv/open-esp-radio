@@ -109,7 +109,7 @@ fn the_command_memory_entry_loads_the_entries_of_its_inputs() {
         |hardware| super::i2c::configure_command_memory(hardware, inputs),
         |hardware| {
             crate::peripherals::analog_bus::load_command_memory(
-                &mut phy_blocks_mut(hardware).phy_i2c_command_ram,
+                &mut crate::system::owner::analog_bus_mut(hardware).command_memory,
                 |slot| inputs.command_memory_entry(slot),
             );
         },

@@ -13,6 +13,7 @@ struct ChannelRegisters<'radio> {
     mac: &'radio mut WifiRadioRegisters,
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
+    bus: &'radio mut crate::radio::phy::registers::AnalogBus,
 }
 
 impl ChannelRegisters<'_> {
@@ -47,10 +48,16 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
         mac: &'radio mut WifiRadioRegisters,
         phy: &'radio mut RadioPhyRegisters,
         restore: &'radio mut PhyRouteState,
+        bus: &'radio mut crate::radio::phy::registers::AnalogBus,
     ) -> Self {
         Self {
             platform,
-            registers: ChannelRegisters { mac, phy, restore },
+            registers: ChannelRegisters {
+                mac,
+                phy,
+                restore,
+                bus,
+            },
         }
     }
 }
@@ -68,6 +75,23 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
 
     fn parts_mut(&mut self) -> (&mut RadioPhyRegisters, &mut PhyRouteState) {
         self.registers.phy_parts_mut()
+    }
+
+    fn restore_and_bus_mut(
+        &mut self,
+    ) -> (
+        &mut PhyRouteState,
+        &mut crate::radio::phy::registers::AnalogBus,
+    ) {
+        (self.registers.restore, self.registers.bus)
+    }
+
+    fn bus(&self) -> &crate::radio::phy::registers::AnalogBus {
+        self.registers.bus
+    }
+
+    fn bus_mut(&mut self) -> &mut crate::radio::phy::registers::AnalogBus {
+        self.registers.bus
     }
 }
 

@@ -8,6 +8,7 @@
 
 use core::mem::MaybeUninit;
 
+use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     radio::domain::RadioDomain,
@@ -448,6 +449,7 @@ pub(crate) async fn register<'a, 't>(
     timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
 ) -> Result<(RfOpen<'a, 't>, u32), Failure> {
     let registration = core::pin::pin!(
@@ -455,6 +457,7 @@ pub(crate) async fn register<'a, 't>(
             timer,
             radio,
             right,
+            bus,
             memory,
             NoopPhyTargetObserver,
         )
@@ -588,6 +591,8 @@ pub(crate) struct Placed<'p> {
     pub(crate) radio: Occupied<'p, Radio>,
     /// The PHY's right.
     pub(crate) right: PhyStateRight<ChipPhy>,
+    /// The analog bus, lent to a registration for its life.
+    pub(crate) bus: AnalogBus,
     /// What the bring-up takes beside them.
     pub(crate) rest: Rest,
 }
@@ -621,10 +626,12 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
         wifi,
         wifi_coex: coex,
         phy: right,
+        analog: bus,
     } = partitions;
     Placed {
         radio,
         right,
+        bus,
         rest: Rest {
             wifi,
             coex,
@@ -644,7 +651,12 @@ pub(crate) fn place(parts: SessionParts, radio_memory: &mut MaybeUninit<Radio>) 
 /// each probe passes its own type.
 pub(crate) trait BringUpObserver {
     /// The PHY at rest, its registration next.
-    fn before_registration(&mut self, radio: &mut Radio, right: &mut PhyStateRight<ChipPhy>);
+    fn before_registration(
+        &mut self,
+        radio: &mut Radio,
+        right: &mut PhyStateRight<ChipPhy>,
+        bus: &mut AnalogBus,
+    );
     /// RF open, the registration (its cold calibration included) just done.
     fn registered(&mut self, open: &mut RfOpen<'_, '_>);
     /// RF open, the channel just selected: RF's guard again, or the failure
@@ -661,7 +673,13 @@ pub(crate) trait BringUpObserver {
 pub(crate) struct Unobserved;
 
 impl BringUpObserver for Unobserved {
-    fn before_registration(&mut self, _radio: &mut Radio, _right: &mut PhyStateRight<ChipPhy>) {}
+    fn before_registration(
+        &mut self,
+        _radio: &mut Radio,
+        _right: &mut PhyStateRight<ChipPhy>,
+        _bus: &mut AnalogBus,
+    ) {
+    }
 
     fn registered(&mut self, _open: &mut RfOpen<'_, '_>) {}
 
@@ -682,6 +700,7 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
     timer: &'a RadioTimer<'t>,
     radio: &'a mut Radio,
     right: &'a mut PhyStateRight<ChipPhy>,
+    bus: &'a mut AnalogBus,
     memory: &'a mut MaybeUninit<PhyState>,
     rest: Rest,
     platform: &mut (),
@@ -698,9 +717,9 @@ pub(crate) async fn bring_up<'a, 't, O: BringUpObserver>(
         ap,
     } = rest;
     let _before = timer.tally().take();
-    observer.before_registration(radio, right);
+    observer.before_registration(radio, right, bus);
     let began = timer.now();
-    let registered = register(timer, radio, right, memory).await;
+    let registered = register(timer, radio, right, bus, memory).await;
     let register_micros = micros_between(began, timer.now());
     // The registration's waits are kept whether it completed or failed.
     timer.tally().registered();
