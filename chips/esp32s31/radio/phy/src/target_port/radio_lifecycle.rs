@@ -7,35 +7,14 @@ use super::{
 use crate::scope::within_waiting;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
-/// Why the current-vendor temperature observation that immediately precedes
-/// RF close failed.
-///
-/// Failure precedes every shutdown mutation, so the caller may retain and
-/// retry its powered-idle owner. The observation updates only source-owned
-/// temperature state and acquisition provenance.
-pub enum PhyRfCloseTemperatureFailure {
-    /// The transition rejected state after every issued hardware transaction
-    /// had completed, so the powered-idle owner remains usable.
-    Recoverable(PhyTargetPortError),
-    /// An I2C command may still be active or partially observed. Reusing the
-    /// physical epoch without reset would invent a completion boundary.
-    HardwareAmbiguous(PhyTargetPortError),
-}
-
-const fn preclose_i2c_failure(error: PhyTargetPortError) -> PhyRfCloseTemperatureFailure {
-    PhyRfCloseTemperatureFailure::HardwareAmbiguous(error)
-}
-
 /// The close's temperature read, whole, dated by `clock`, then published to
 /// `state`.
 ///
 /// # Errors
 ///
-/// A DAC outside the sensor's table: nothing was sampled or written, so the
-/// owner stays usable ([`PhyRfCloseTemperatureFailure::Recoverable`]). A
-/// bus wait that ran out: its command may still be in flight
-/// ([`PhyRfCloseTemperatureFailure::HardwareAmbiguous`]). The record keeps
-/// [`crate::record::WaitSite::CloseTemperature`].
+/// The temperature procedure's fault: a DAC outside the sensor's table
+/// (nothing sampled or written) or a bus wait that ran out. The record
+/// keeps [`crate::record::WaitSite::CloseTemperature`].
 pub fn observe_temperature_with_hal<
     K: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
@@ -45,27 +24,16 @@ pub fn observe_temperature_with_hal<
     clock: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SensorAccess,
     state: &mut PhyState,
-) -> Result<(), PhyRfCloseTemperatureFailure> {
+) -> Result<(), crate::fault::PhyFault> {
     let started = Some(clock.now().as_micros());
-    match crate::analog::temperature::temperature(
+    let outcome = crate::analog::temperature::temperature(
         clock,
         registers,
         state.record_mut(),
         crate::record::WaitSite::CloseTemperature,
-    ) {
-        Ok(outcome) => {
-            state.apply_observed_temperature_outcome(
-                outcome,
-                started,
-                Some(clock.now().as_micros()),
-            );
-            Ok(())
-        }
-        Err(fault @ crate::fault::PhyFault::TemperatureDac) => {
-            Err(PhyRfCloseTemperatureFailure::Recoverable(fault.into()))
-        }
-        Err(fault) => Err(preclose_i2c_failure(fault.into())),
-    }
+    )?;
+    state.apply_observed_temperature_outcome(outcome, started, Some(clock.now().as_micros()));
+    Ok(())
 }
 
 /// `phy_close_rf`, whole, after its temperature's read, in the vendor's
@@ -348,20 +316,4 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     }
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod lifecycle_tests {
-    use super::*;
-
-    #[test]
-    fn preclose_i2c_failure_never_returns_a_reusable_epoch() {
-        let failure = preclose_i2c_failure(PhyTargetPortError::HardwareEdgeTimedOut);
-        assert!(matches!(
-            failure,
-            PhyRfCloseTemperatureFailure::HardwareAmbiguous(
-                PhyTargetPortError::HardwareEdgeTimedOut
-            )
-        ));
-    }
 }

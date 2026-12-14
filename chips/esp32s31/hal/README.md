@@ -349,16 +349,17 @@ every partition, empties the place and cannot refuse. A PHY's registration
 is lent the bus for its whole life, because the PHY's take-down writes over
 it: the module holds it and lends it inside `PhyHardware`.
 The radio domain carries no state of an upper layer: the PHY's state has its
-own owner. A taken PHY is made from its module: `RadioDomain::take_phy_module`
-takes the domain and the PHY's right, holds `PERIPH_PHY_MODULE`'s modem
-clocks (its first write) and answers `PhyModule` with `PhyClockOn`, the
-proof that the clock is on; the module's drop is the last release. A close
-gives the proof back (`close_clock`), a wake takes a new one (`open_clock`).
+own owner. The PHY's place is made from its module: `RadioDomain::phy_module`
+holds the domain, the PHY's right and the bus, with no write. The hold of
+`PERIPH_PHY_MODULE`'s modem clocks is a level whose guard is the PHY's
+owner's core: `open_clock` holds them and answers `PhyClockOn`, the proof
+that the clock is on, and `close_clock` takes the proof and releases them
+(a close, and the take-down's end).
 The PHY's registers are lent by the module for one operation, against the
 proof: `hardware` gives `PhyHardware` (the register partition and its route
 state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
-at rest, while no module is taken, the holder of the right and the bus
-reads them through `phy_registers_at_rest`. The PHY's take-down ends what such loans left:
+at rest, while no guard holds the PHY's place, its owner reads them
+through `PhyModule::registers_at_rest`. The PHY's take-down ends what such loans left:
 `PhyModule::end_obligations` withdraws the
 grant-protect request. No loan leaves a field to write back: a calibration
 that changes a field the registration set writes the registration's value

@@ -901,21 +901,28 @@ impl crate::target_port::MacChannelSwitch for Mac {
     }
 }
 
+/// A channel's procedure that failed: its TX capacitance's bus write.
+const TX_CAP_FAILED: crate::target_port::ChannelError = crate::target_port::ChannelError::Channel(
+    crate::channel::PhyChipChannelFailure::TxCap(crate::fault::PhyFault::TemperatureDac),
+);
+
 /// A switch over `mac` whose channel answers `channel`.
 fn switch(
     mac: &mut Mac,
-    channel: Result<(), crate::target_executor::PhyTargetPortError>,
-) -> Result<(), crate::target_executor::PhyTargetPortError> {
+    channel: Result<(), crate::target_port::ChannelError>,
+) -> Result<(), crate::target_port::ChannelError> {
     let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
     let timer = super::Stepping(&counter);
-    super::run(crate::target_port::with_mac_stopped::<RomShortDelay, _, _>(
-        &timer,
-        mac,
-        async |mac: &mut Mac| {
-            mac.steps.push(Step::Channel);
-            channel
-        },
-    ))
+    super::run(
+        crate::target_port::with_mac_stopped::<RomShortDelay, _, _, _>(
+            &timer,
+            mac,
+            async |mac: &mut Mac| {
+                mac.steps.push(Step::Channel);
+                channel
+            },
+        ),
+    )
 }
 
 #[test]
@@ -944,13 +951,7 @@ fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
         busy: 0,
         steps: std::vec::Vec::new(),
     };
-    assert_eq!(
-        switch(
-            &mut mac,
-            Err(crate::target_executor::PhyTargetPortError::UnexpectedBinding)
-        ),
-        Err(crate::target_executor::PhyTargetPortError::UnexpectedBinding)
-    );
+    assert_eq!(switch(&mut mac, Err(TX_CAP_FAILED)), Err(TX_CAP_FAILED));
     assert_eq!(mac.steps, [Step::Stop, Step::State, Step::Channel]);
     let mut never = Mac {
         busy: u32::MAX,
@@ -958,7 +959,9 @@ fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
     };
     assert_eq!(
         switch(&mut never, Ok(())),
-        Err(crate::target_executor::PhyTargetPortError::HardwareEdgeTimedOut)
+        Err(crate::target_port::ChannelError::Mac(
+            crate::target_executor::PhyTargetPortError::HardwareEdgeTimedOut
+        ))
     );
     assert!(!never.steps.contains(&Step::Channel));
     assert!(!never.steps.contains(&Step::Restart));

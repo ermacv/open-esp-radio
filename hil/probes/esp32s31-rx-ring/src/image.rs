@@ -1678,8 +1678,8 @@ pub(crate) fn modem_bus_clock() -> oer_chips_esp32s31_pac::hp_sys_clkrst::HpSysC
 /// What a power turn gives back: RF open again, the turn's times, the
 /// clocked client with its block reset, and the words read after the
 /// power-down and after the power-up and clocks.
-struct PowerTurned<'a, 't> {
-    open: RfOpen<'a, 't>,
+struct PowerTurned<'a, 'q, 't> {
+    open: RfOpen<'a, 'q, 't>,
     /// The sensor powered again before the wake.
     sensor: PoweredTemperature<'a>,
     rf: service::TurnedRf,
@@ -1693,17 +1693,17 @@ struct PowerTurned<'a, 't> {
 /// and Wi-Fi powered down, the words read; Wi-Fi powered up, its clocks and
 /// coexistence again, the words read; RF woken with its registration kept,
 /// the tracking pass when due, the MAC's first reset.
-async fn power_turn<'a, 't>(
+async fn power_turn<'a, 'q, 't>(
     held: &mut crate::radio::Held,
     record: &mut PowerRecord,
-    open: RfOpen<'a, 't>,
+    open: RfOpen<'a, 'q, 't>,
     sensor: PoweredTemperature<'a>,
     access: RadioAccess,
     clocks_on: WifiClocksOn,
     timer: &RadioTimer<'_>,
     platform: &mut (),
     dac: &FirstDac,
-) -> Result<PowerTurned<'a, 't>, Failure> {
+) -> Result<PowerTurned<'a, 'q, 't>, Failure> {
     let began = timer.now();
     let mut closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
         open, &sensor, platform
@@ -1796,15 +1796,15 @@ impl PhyTargetObserver for &mut ConversionTally<'_> {
 /// branches are due, and the vendor's threshold is set again after it; at
 /// the vendor's a branch runs only where the temperature moved by it. The
 /// pass's conversions and its time in microseconds.
-async fn track_now<'a, 't>(
-    open: RfOpen<'a, 't>,
+async fn track_now<'a, 'q, 't>(
+    open: RfOpen<'a, 'q, 't>,
     sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
     dac: &FirstDac,
     threshold: service::PassThreshold,
 ) -> Result<
     (
-        RfOpen<'a, 't>,
+        RfOpen<'a, 'q, 't>,
         u32,
         service::Conversions,
         service::TrackingPass,
@@ -1823,13 +1823,13 @@ async fn track_now<'a, 't>(
     Ok((open, track_micros, tally.conversions(), pass))
 }
 
-async fn close_and_wake<'a, 't>(
-    open: RfOpen<'a, 't>,
+async fn close_and_wake<'a, 'q, 't>(
+    open: RfOpen<'a, 'q, 't>,
     sensor: PoweredTemperature<'a>,
     timer: &RadioTimer<'_>,
     platform: &mut (),
     record: &mut PowerRecord,
-) -> Result<(RfOpen<'a, 't>, PoweredTemperature<'a>, u32, u32), Failure> {
+) -> Result<(RfOpen<'a, 'q, 't>, PoweredTemperature<'a>, u32, u32), Failure> {
     let began = timer.now();
     let closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
         open, &sensor, platform
@@ -1971,6 +1971,8 @@ async fn worker(
     } = place(parts, &mut radio_memory);
     let mut fields = crate::restore::Observer::default();
     fields.boot(&mut radio, &mut right, &mut bus);
+    // The PHY's one place, in this frame: its take, before any request.
+    let phy = crate::radio::Place::place(&mut phy_memory, &mut radio, &mut right, &mut bus, &timer);
     let mut resting = Resting::of(rest, ring);
     let mut taken_down = None;
     // The radio level's task's own level, made by its entry from its proof
@@ -1979,11 +1981,8 @@ async fn worker(
         let life = crate::radio::apart!(registered(
             Session {
                 timer: &timer,
-                radio: &mut radio,
-                right: &mut right,
-                bus: &mut bus,
+                place: &mut *phy,
                 sensor: &mut sensor,
-                memory: &mut phy_memory,
                 platform: &mut platform,
                 inbox: &mut inbox,
                 taken_down: &mut taken_down,
@@ -2021,21 +2020,15 @@ async fn worker(
     }
 }
 
-use oer_chips_esp32s31_radio_phy::{
-    PhyState,
-    owner::{ChipPhy, PhyStateRight},
-};
-
 /// The radio's parts a registration's life borrows from the worker's frame.
-struct Session<'a, 't, 'i> {
+struct Session<'a, 'p, 't, 'i> {
     timer: &'a RadioTimer<'t>,
-    radio: &'a mut Radio,
-    right: &'a mut PhyStateRight<ChipPhy>,
-    bus: &'a mut oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus,
+    /// The PHY's place: the radio's domain, the PHY's right, the analog
+    /// bus and the PHY's state.
+    place: &'a mut crate::radio::Place<'p, 't>,
     /// The temperature sensor's device: powered before each registration
     /// and lent powered to the PHY's operations.
     sensor: &'a mut TemperatureDevice,
-    memory: &'a mut MaybeUninit<PhyState>,
     platform: &'a mut (),
     inbox: &'i mut RadioWork,
     /// The words read after the last take-down, before this registration.
@@ -2262,14 +2255,11 @@ fn record_of(
 
 /// One registration's life: the bring-up, the ring and the steps the host
 /// asks for, until a stop or a take-down.
-async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> Life {
+async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resting) -> Life {
     let Session {
         timer,
-        radio,
-        right,
-        bus,
+        place: phy,
         sensor,
-        memory,
         platform,
         inbox,
         taken_down,
@@ -2320,7 +2310,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
     let powered = sensor.power_on_for_registration(|| settle_sar_reset(timer));
     let up = async {
         let brought = apart!(bring_up(
-            timer, radio, right, bus, &powered, memory, rest, platform, fields, &mut held
+            timer, phy, &powered, rest, platform, fields, &mut held
         ))?;
         let Brought {
             open,
@@ -2634,9 +2624,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                             // registration's future.
                             let powered =
                                 sensor.power_on_for_registration(|| settle_sar_reset(timer));
-                            let register = core::pin::pin!(crate::radio::register(
-                                timer, radio, right, bus, &powered, memory
-                            ));
+                            let register = core::pin::pin!(crate::radio::register(phy, &powered));
                             let (ended, taken) = polled_at_most(register, polls).await;
                             (ended, taken, cycles.sample())
                             // The registration's future is let go here, at
@@ -2663,10 +2651,11 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
                     } => (cycles, polls, finished),
                     Taken::Registration { polls } => (0, polls, false),
                 };
-                taken_down_words_into(taken_down, radio, sensor.observe_power_word());
-                fields.taken_down(radio, right, bus);
+                taken_down_words_into(taken_down, phy.radio(), sensor.observe_power_word());
+                fields.taken_down(phy);
+                let record = phy.radio().last_phy_take_down().map(record_of);
                 answer(id, || service::TakenDown::Down {
-                    record: radio.last_phy_take_down().map(record_of),
+                    record,
                     cycles: taken_cycles,
                     polls,
                     finished,
@@ -2847,7 +2836,7 @@ async fn registered<'a, 't>(session: Session<'a, 't, '_>, resting: Resting) -> L
 /// taken down: the cycles of the guard's drop, or the registration to make
 /// after it.
 async fn take_down(
-    open: RfOpen<'_, '_>,
+    open: RfOpen<'_, '_, '_>,
     sensor: PoweredTemperature<'_>,
     kind: service::TakeDownKind,
     platform: &mut (),
@@ -2954,13 +2943,13 @@ struct TurnPlaces<'a, 't, 'x> {
 /// own ([`crate::radio::apart`]), so that its temporaries do not lie in a
 /// slot of the registered task's `match` (tasks/676). It is given the
 /// ring's state and gives back the state the turn leaves.
-async fn turn<'h, 'p, 'e>(
+async fn turn<'h, 'q, 'p, 'e>(
     places: TurnPlaces<'_, '_, '_>,
     id: Reply<'_>,
     request: service::Turn,
     sender: Option<[u8; 6]>,
-    receiving: Receiving<'h, 'p, 'e>,
-) -> Receiving<'h, 'p, 'e> {
+    receiving: Receiving<'h, 'q, 'p, 'e>,
+) -> Receiving<'h, 'q, 'p, 'e> {
     let TurnPlaces {
         turns,
         receive,
@@ -3254,12 +3243,12 @@ async fn turn<'h, 'p, 'e>(
 }
 
 /// The receiver's ring, while the bring-up's radio runs.
-enum Receiving<'h, 'p, 'e> {
+enum Receiving<'h, 'q, 'p, 'e> {
     /// The ring is up: its keeper running, the MAC bank unmasked.
     Up {
         running: crate::receive::Running<'e>,
         /// RF is open.
-        open: RfOpen<'h, 'p>,
+        open: RfOpen<'h, 'q, 'p>,
         /// The temperature sensor, powered while RF is open.
         sensor: PoweredTemperature<'h>,
         steps: Steps,

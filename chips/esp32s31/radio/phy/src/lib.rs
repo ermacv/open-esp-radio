@@ -173,7 +173,7 @@ pub use target_port::channel::channel;
 pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{Stop, calibration, rfpll, tx_power};
 pub use target_port::{
-    ChannelFailure, CloseFailure, PhyParts, Registered, RegistrationFailure, RfClosed, RfOpen,
+    ChannelFailure, CloseFailure, PhyPlace, Registered, RegistrationFailure, RfClosed, RfOpen,
     TrackingFailure, WakeFailure, close, measure_temperature, register, select_channel,
     switch_channel, track, wake,
 };
@@ -182,9 +182,8 @@ pub use target_port::{
     TargetPhyParamTrackingError,
 };
 pub use target_port::{
-    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, PhyRfCloseTemperatureFailure,
-    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
-    register_state,
+    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, execute_rf_close_with_hal,
+    execute_rf_wake_with_hal, observe_temperature_with_hal, register_state,
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};

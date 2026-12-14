@@ -1,21 +1,17 @@
-//! The PHY module: the level of a taken PHY, the hold of its modem clocks.
+//! The PHY module: the radio's domain, the PHY's right and the analog bus,
+//! held together in the PHY's owner's place.
 //!
-//! A PHY is taken from its module. [`RadioDomain::take_phy_module`] holds
-//! `PERIPH_PHY_MODULE`'s modem clocks (the first write, in the
-//! constructor: the modem's register bus is clocked only by that hold) and
-//! answers the module with the proof that its clock is on; the module's
-//! destructor is the last release. While the module lives it holds the
+//! [`RadioDomain::phy_module`] makes the module with no write: it holds the
 //! radio's domain and the PHY's right, so nothing else reaches the PHY's
-//! registers.
-//!
-//! The clock is on through RF's open state and off through its closed
-//! state, which alternate inside the module's life without nesting: a
-//! state inside the level, not a level. [`PhyClockOn`] is that state's
-//! proof: [`PhyModule::close_clock`] takes it and releases the hold,
-//! [`PhyModule::open_clock`] holds again and gives it, and the PHY's
-//! registers are lent only against it ([`PhyModule::hardware`],
-//! [`PhyModule::loan`]). So a PHY whose module clock is off cannot be
-//! written.
+//! registers while it lives. The hold of `PERIPH_PHY_MODULE`'s modem clocks
+//! is a level inside it, whose guard is the PHY's owner's (the radio PHY
+//! crate's core): [`PhyModule::open_clock`] holds the clocks (the modem's
+//! register bus is clocked only by that hold) and gives the proof that
+//! they are on, [`PhyModule::close_clock`] takes the proof and releases
+//! them. The PHY's registers are lent only against the proof
+//! ([`PhyModule::hardware`], [`PhyModule::loan`]), so a PHY whose module
+//! clock is off cannot be written; at rest they are read through
+//! [`PhyModule::registers_at_rest`].
 //!
 //! The proof is made only here:
 //!
@@ -47,9 +43,10 @@ pub struct PhyClockOn {
     _private: (),
 }
 
-/// A taken PHY's module: the radio's domain and the PHY's right, with the
-/// PHY module's modem clocks held from its making to its destructor.
-#[must_use = "letting the module go releases the PHY's clocks"]
+/// The PHY's module: the radio's domain, the PHY's right and the analog
+/// bus. Its clocks are held between [`PhyModule::open_clock`] and
+/// [`PhyModule::close_clock`], by the PHY's guard.
+#[must_use = "the PHY's place is made from its module"]
 pub struct PhyModule<'a> {
     radio: &'a mut RadioDomain,
     _right: &'a mut PhyStateRight<ChipPhy>,
@@ -57,37 +54,19 @@ pub struct PhyModule<'a> {
 }
 
 impl RadioDomain {
-    /// Take the PHY's module: hold `PERIPH_PHY_MODULE`'s modem clocks
-    /// (`modem_clock_module_enable`, from the first `esp_phy_enable`), the
-    /// module's first write, and answer the module with the proof that its
-    /// clock is on. The monotonic modem ICG maps are ORed in, then only
-    /// dependencies no other module holds are switched on.
-    pub fn take_phy_module<'a>(
+    /// The PHY's module over the radio's domain, the PHY's right and the
+    /// analog bus, with no write: its clocks are held only by
+    /// [`PhyModule::open_clock`].
+    pub const fn phy_module<'a>(
         &'a mut self,
         right: &'a mut PhyStateRight<ChipPhy>,
         bus: &'a mut AnalogBus,
-    ) -> (PhyModule<'a>, PhyClockOn) {
-        self.acquire_module(ModemClockModule::Phy);
-        (
-            PhyModule {
-                radio: self,
-                _right: right,
-                bus,
-            },
-            PhyClockOn { _private: () },
-        )
-    }
-
-    /// The PHY's registers and route state lent at rest, to the holder of
-    /// the PHY's right while no module is taken (a taken module holds the
-    /// right): a reading of what a boot or a take-down left. Nothing holds
-    /// the modem's clocks for it; the caller clocks the bus it reads.
-    pub fn phy_registers_at_rest<'a>(
-        &'a mut self,
-        _phy: &'a mut PhyStateRight<ChipPhy>,
-        bus: &'a mut AnalogBus,
-    ) -> PhyHardware<'a> {
-        self.phy_hardware(bus)
+    ) -> PhyModule<'a> {
+        PhyModule {
+            radio: self,
+            _right: right,
+            bus,
+        }
     }
 }
 
@@ -112,15 +91,25 @@ impl<'a> PhyModule<'a> {
         )
     }
 
-    /// RF closed: the PHY module's clocks released
+    /// The PHY's registers and route state lent at rest, with no proof of
+    /// the clock: a reading of what a boot or a take-down left. Nothing
+    /// holds the modem's clocks for it; the caller clocks the bus it reads.
+    pub fn registers_at_rest(&mut self) -> PhyHardware<'_> {
+        self.radio.phy_hardware(self.bus)
+    }
+
+    /// RF closed, or the PHY taken down: the PHY module's clocks released
     /// (`modem_clock_module_disable` at the last `esp_phy_disable`); only
     /// dependencies no other module holds are switched off.
     pub fn close_clock(&mut self, _on: PhyClockOn) {
         self.radio.release_module(ModemClockModule::Phy);
     }
 
-    /// The PHY module's clocks held again (a wake's `esp_phy_enable`, or the
-    /// take-down's writes): a hold of a module held already changes nothing.
+    /// The PHY module's clocks held (`modem_clock_module_enable`: a
+    /// registration's or a wake's `esp_phy_enable`, or the take-down's
+    /// writes): the monotonic modem ICG maps are ORed in, then only
+    /// dependencies no other module holds are switched on; a hold of a
+    /// module held already changes nothing.
     pub fn open_clock(&mut self) -> PhyClockOn {
         self.radio.acquire_module(ModemClockModule::Phy);
         PhyClockOn { _private: () }
@@ -208,20 +197,12 @@ impl<'a> PhyModule<'a> {
     }
 }
 
-impl Drop for PhyModule<'_> {
-    /// The module's last release: `PERIPH_PHY_MODULE`'s modem clocks, where
-    /// a close left them held or the take-down held them again.
-    fn drop(&mut self) {
-        self.radio.release_module(ModemClockModule::Phy);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ModemClockModule, PhyModule};
 
-    /// A module the accounting does not hold: its close and its drop
-    /// release nothing, and it stays free.
+    /// A module the accounting does not hold: its close releases nothing,
+    /// and it stays free.
     #[test]
     fn a_module_not_held_closes_and_drops_without_a_write() {
         let mut radio = super::super::tests::radio_domain();

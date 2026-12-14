@@ -90,10 +90,7 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
-            .map_err(|failure| match failure {
-                super::PhyRfCloseTemperatureFailure::Recoverable(error)
-                | super::PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => error,
-            })
+            .map_err(super::PhyTargetPortError::from)
             .and_then(|()| {
                 radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
                     &timer,

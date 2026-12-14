@@ -268,7 +268,8 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
     let mut right = PhyStateRight::issued();
     let mut bus = host_bus();
     let through_rest = radio
-        .phy_registers_at_rest(&mut right, &mut bus)
+        .phy_module(&mut right, &mut bus)
+        .registers_at_rest()
         .reborrow()
         .begin_registration()
         .epoch();

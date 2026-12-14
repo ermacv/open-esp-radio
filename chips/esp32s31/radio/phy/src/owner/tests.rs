@@ -37,33 +37,34 @@ fn an_instant_before_the_last_pass_waits_for_the_period() {
     );
 }
 
-/// A guard over a test's core, counting its stops.
-fn open(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
-    RfOpen(
-        Core::new(Counted {
-            stops,
-            state: PhyState::new(PhyConfig::production()),
-        }),
-        crate::channel::REGISTRATION_CHANNEL,
-        (),
-    )
+/// A test's place, counting its stops.
+fn place(stops: &core::cell::Cell<u8>) -> Counted<'_> {
+    Counted {
+        stops,
+        state: PhyState::new(PhyConfig::production()),
+    }
+}
+
+/// A guard over a test's place, as a registration makes it.
+fn open<'p, 's>(place: &'p mut Counted<'s>) -> RfOpen<'p, Counted<'s>> {
+    RfOpen(Core::new(place), crate::channel::REGISTRATION_CHANNEL, ())
 }
 
 /// A transition, as `close` makes it: the core moves, nothing stops.
-fn closed(open: RfOpen<Counted<'_>>) -> RfClosed<Counted<'_>> {
+fn closed<'p, 's>(open: RfOpen<'p, Counted<'s>>) -> RfClosed<'p, Counted<'s>> {
     let RfOpen(core, channel, ()) = open;
     RfClosed(core, channel)
 }
 
 /// A transition, as `wake` makes it.
-fn woken(closed: RfClosed<Counted<'_>>) -> RfOpen<Counted<'_>> {
+fn woken<'p, 's>(closed: RfClosed<'p, Counted<'s>>) -> RfOpen<'p, Counted<'s>> {
     let RfClosed(core, channel) = closed;
     RfOpen(core, channel, ())
 }
 
 /// An operation that fails, as a close whose edge misses its bound: the
 /// core it took is dropped.
-fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> {
+fn failed_close<'p, 's>(open: RfOpen<'p, Counted<'s>>) -> Result<RfClosed<'p, Counted<'s>>, ()> {
     let RfOpen(_core, _, ()) = open;
     Err(())
 }
@@ -71,11 +72,14 @@ fn failed_close(open: RfOpen<Counted<'_>>) -> Result<RfClosed<Counted<'_>>, ()> 
 #[test]
 fn a_guard_let_go_takes_the_phy_down_once() {
     let stops = core::cell::Cell::new(0);
-    let guard = open(&stops);
+    let mut place = place(&stops);
+    let guard = open(&mut place);
     assert_eq!(stops.get(), 0);
     drop(guard);
     assert_eq!(stops.get(), 1);
-    let closed = closed(open(&stops));
+    // The place is free again once the guard ended: the next registration
+    // borrows it.
+    let closed = closed(open(&mut place));
     drop(closed);
     assert_eq!(stops.get(), 2, "from RF closed too");
 }
@@ -83,7 +87,8 @@ fn a_guard_let_go_takes_the_phy_down_once() {
 #[test]
 fn a_transition_takes_nothing_down() {
     let stops = core::cell::Cell::new(0);
-    let guard = woken(closed(woken(closed(open(&stops)))));
+    let mut place = place(&stops);
+    let guard = woken(closed(woken(closed(open(&mut place)))));
     assert_eq!(stops.get(), 0);
     drop(guard);
     assert_eq!(stops.get(), 1);
@@ -92,14 +97,16 @@ fn a_transition_takes_nothing_down() {
 #[test]
 fn a_failure_inside_an_operation_takes_the_phy_down_once() {
     let stops = core::cell::Cell::new(0);
-    assert!(failed_close(open(&stops)).is_err());
+    let mut place = place(&stops);
+    assert!(failed_close(open(&mut place)).is_err());
     assert_eq!(stops.get(), 1);
 }
 
 #[test]
 fn the_last_pass_outlives_rf_closed() {
     let stops = core::cell::Cell::new(0);
-    let mut guard = open(&stops);
+    let mut place = place(&stops);
+    let mut guard = open(&mut place);
     guard.0.parts().state_mut().mark_tracked(at(7));
     let closed = closed(guard);
     assert_eq!(closed.state().tracked_at(), Some(at(7)));
@@ -110,7 +117,8 @@ fn the_last_pass_outlives_rf_closed() {
 #[test]
 fn the_calibration_snapshot_is_the_live_state_s() {
     let stops = core::cell::Cell::new(0);
-    let mut open = open(&stops);
+    let mut place = place(&stops);
+    let mut open = open(&mut place);
     let before = open.calibration_snapshot();
     // A later write to the registered state is in the next snapshot: the
     // reading is of the state as it is, not of the registration's end.
@@ -133,7 +141,8 @@ fn the_record_is_read_through_either_guard_and_outlives_rf_closed() {
     use crate::record::{PhyRecord, Transaction, WaitSite};
     use oer_chips_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
     let stops = core::cell::Cell::new(0);
-    let mut guard = open(&stops);
+    let mut place = place(&stops);
+    let mut guard = open(&mut place);
     assert_eq!(*guard.state().record(), PhyRecord::CLEAN);
     let command = ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0);
     guard
@@ -168,19 +177,12 @@ const FOURTEEN: crate::channel::ChannelRequest = crate::channel::ChannelRequest 
     width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
 };
 
-/// A guard over a test's core whose registration chose channel 14's
-/// option, on the registration's channel.
-fn open_with_the_mic(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
-    RfOpen(
-        Core::new(Counted {
-            stops,
-            state: PhyState::new(
-                PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On),
-            ),
-        }),
-        crate::channel::REGISTRATION_CHANNEL,
-        (),
-    )
+/// A test's place whose registration chose channel 14's option.
+fn place_with_the_mic(stops: &core::cell::Cell<u8>) -> Counted<'_> {
+    Counted {
+        stops,
+        state: PhyState::new(PhyConfig::production().with_channel_14_mic(crate::Channel14Mic::On)),
+    }
 }
 
 /// A tuning that succeeds: the guard holds its channel, which the cap and
@@ -188,15 +190,16 @@ fn open_with_the_mic(stops: &core::cell::Cell<u8>) -> RfOpen<Counted<'_>> {
 #[test]
 fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
     let stops = core::cell::Cell::new(0);
-    let mut open = open_with_the_mic(&stops);
+    let mut place = place_with_the_mic(&stops);
+    let open = open(&mut place);
     assert_eq!(open.channel(), crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(open.channel_power_cap(), crate::PhyChannelPowerCap::None);
     assert_eq!(open.calibration_snapshot().wifi.calibration_channel, 11);
-    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, _, request| {
+    let tuned: Result<_, ()> = ended(open.tune(FOURTEEN, async |_, _, request| {
         assert_eq!(request, FOURTEEN);
         Ok(())
     }));
-    assert_eq!(tuned, Ok(()));
+    let open = tuned.expect("the tuning ends");
     assert_eq!(open.channel(), FOURTEEN);
     assert_eq!(
         open.channel_power_cap(),
@@ -205,17 +208,21 @@ fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
     assert_eq!(open.calibration_snapshot().wifi.calibration_channel, 14);
 }
 
-/// A tuning that fails leaves the guard on the channel it held.
+/// A tuning that fails drops the core: the PHY is taken down once, and no
+/// guard is left on a channel the hardware does not hold; the place is
+/// free for the next registration.
 #[test]
-fn a_failed_tuning_keeps_the_channel_the_guard_held() {
+fn a_failed_tuning_takes_the_phy_down() {
     let stops = core::cell::Cell::new(0);
-    let mut open = open_with_the_mic(&stops);
-    let tuned: Result<(), &str> =
-        ended(open.tune(FOURTEEN, async |_, _, _| Err("the tuning failed")));
-    assert_eq!(tuned, Err("the tuning failed"));
-    assert_eq!(open.channel(), crate::channel::REGISTRATION_CHANNEL);
-    assert_eq!(open.channel_power_cap(), crate::PhyChannelPowerCap::None);
-    assert_eq!(stops.get(), 0);
+    let mut place = place_with_the_mic(&stops);
+    let failed =
+        ended(open(&mut place).tune(FOURTEEN, async |_, _, _| Err("the tuning failed"))).err();
+    assert_eq!(failed, Some("the tuning failed"));
+    assert_eq!(stops.get(), 1);
+    let again = open(&mut place);
+    assert_eq!(again.channel(), crate::channel::REGISTRATION_CHANNEL);
+    drop(again);
+    assert_eq!(stops.get(), 2);
 }
 
 /// Close and wake carry the guard's channel: the wake is handed it, and
@@ -223,10 +230,10 @@ fn a_failed_tuning_keeps_the_channel_the_guard_held() {
 #[test]
 fn close_and_wake_carry_the_channel() {
     let stops = core::cell::Cell::new(0);
-    let mut open = open_with_the_mic(&stops);
-    let tuned: Result<(), ()> = ended(open.tune(FOURTEEN, async |_, _, _| Ok(())));
-    assert_eq!(tuned, Ok(()));
-    let closed = open
+    let mut place = place_with_the_mic(&stops);
+    let tuned: Result<_, ()> = ended(open(&mut place).tune(FOURTEEN, async |_, _, _| Ok(())));
+    let closed = tuned
+        .expect("the tuning ends")
         .close_with(|_, ()| Ok::<(), ()>(()))
         .expect("the close ends");
     assert_eq!(closed.channel(), FOURTEEN);
@@ -249,13 +256,14 @@ fn close_and_wake_carry_the_channel() {
 #[test]
 fn a_failed_close_or_wake_takes_the_phy_down() {
     let stops = core::cell::Cell::new(0);
+    let mut place = place_with_the_mic(&stops);
     assert!(
-        open_with_the_mic(&stops)
+        open(&mut place)
             .close_with(|_, ()| Err::<(), ()>(()))
             .is_err()
     );
     assert_eq!(stops.get(), 1);
-    let closed = open_with_the_mic(&stops)
+    let closed = open(&mut place)
         .close_with(|_, ()| Ok::<(), ()>(()))
         .expect("the close ends");
     assert!(ended(closed.wake_with(async |_, _| Err::<(), ()>(()))).is_err());

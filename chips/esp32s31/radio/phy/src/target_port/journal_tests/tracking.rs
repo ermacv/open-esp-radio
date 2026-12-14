@@ -1357,10 +1357,9 @@ fn vendor_tx_power<A: Answers>(
     let base = memory::read_table_memory_base_index(hardware);
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
     for entry in 0..32u8 {
-        let value = crate::channel::next_wifi_tx_gain(&mut generator);
-        let (seed, config) = state
-            .tracking_gain_seed(value.gain_64)
-            .expect("a seed row the profile selects");
+        let crate::channel::WifiTxGain { value, row } =
+            crate::channel::next_wifi_tx_gain(&mut generator);
+        let (seed, config) = state.tracking_gain_seed(row);
         memory::program_gain_memory_entry(
             hardware,
             PhyGainMemoryEntry::transmit(

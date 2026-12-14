@@ -123,27 +123,36 @@ started failure consumes the view.
 
 ### The one owner
 
-The PHY is a guard (the rule *A level is a guard*). Its parts rest in the
-owner's frame: the one right the radio's split hands out
-(`PhyStateRight<P>`, which the reunion takes back) and the memory of its
-state. `register` borrows them with the radio's domain, the analog bus
-and the timer for the life of RF's guards: the bus for the registration's
-whole life, because the take-down writes over it. A taken PHY is made from its module: the HAL's
-`PhyModule` holds the domain and the right, its constructor
-(`RadioDomain::take_phy_module`) is the first write, the hold of `PHY`, and
-its drop is the last release; the core (`owner::Core`, over the target's
-`PhyParts`) is made from it. The proof that the module's clock is on,
-`PhyClockOn`, belongs to the open state: `RfOpen` holds it, `close` gives it
-back to the module (`close_clock`) and `wake` takes a new one
-(`open_clock`); the module lends the PHY's registers only against it, so a
-PHY whose clock is off cannot be written. In the same piece it takes the
-PHY: it withdraws the grant-protect request, whatever it finds, and writes
-a new state into the memory. It captures nothing as found: what the
-registration writes it writes whole. The core's destructor is the take-down. So every way out of the
-PHY's life takes it down once, in the reverse of its set-up: a failure of
-the registration or of a transition, an operation's future let go, or the
-guard let go at the owner's end. No path of failure is written, and no
-fact is stored of how far a set-up came.
+The PHY is a guard (the rule *A level is a guard*). Its parts rest in one
+place in the owner's frame, `PhyPlace`: the HAL's `PhyModule` (the
+radio's domain, the one right the radio's split hands out,
+`PhyStateRight<P>`, which the reunion takes back, and the analog bus), the
+PHY's state and the timer. `PhyPlace::place` makes it where it lives: the
+PHY's take and the one reset of its block (the grant-protect request
+withdrawn where one is programmed; after the radio's split none is). No
+registration resets the block again.
+
+A registration borrows the place for the life of RF's guards, and that
+borrow is the guards' core (`owner::Core`, one word, over the target's
+`PhyPlace`): the core's destructor is the take-down. So the borrow is the
+proof that the PHY is down: while a guard lives the place is borrowed and a
+second registration does not compile (the chip-ui case
+`no_second_registration_while_a_guard_lives`); when the guard ends, its
+take-down has run, and the place is free for the next. The core is made
+before the registration's first write, the hold of the PHY module's
+clocks (`open_clock`); the take-down's last write releases them
+(`close_clock`). The proof that the clocks are held, `PhyClockOn`,
+belongs to the open state: `RfOpen` holds it, `close` gives it back to the
+module and `wake` takes a new one; the module lends the PHY's registers
+only against it, so a PHY whose clock is off cannot be written. The
+registration captures nothing as found: what it writes it writes whole,
+its state among it. So every way out of the PHY's life takes it down
+once, in the reverse of its set-up: a failure of the registration or of a
+transition, an operation's future let go, or the guard let go at the
+owner's end. No path of failure is written, and no fact is stored of how
+far a set-up came. Each guard is two words on the target: the place's
+borrow and the channel tuned last (four bytes); the clock's proof is
+empty.
 
 The radio domain, `RadioDomain`, holds the shared registers, the power and
 the modem clocks' accounting; while the PHY is registered it is reached
@@ -156,7 +165,7 @@ nothing. Wi-Fi's modules (`WifiClocksOn`) are its partition's.
 
 The operations (`target_port::owner`):
 
-- `register` gives `RfOpen`. As ESP-IDF's calibrating first
+- `register` borrows the place and gives `RfOpen`. As ESP-IDF's calibrating first
   `esp_phy_enable`, it holds the `PHY` and `PHY_CALIBRATION` modules, runs
   over the state and releases `PHY_CALIBRATION` after calibration,
   whatever its outcome. The call is its acceptance point;
@@ -168,8 +177,11 @@ The operations (`target_port::owner`):
   are held again, `phy_wakeup_init` restores the retained registration
   without calibration and `PHY_CALIBRATION` is released, whatever its
   outcome;
-- `select_channel` and `switch_channel` take `RfOpen` and give it back; they
-  are lent Wi-Fi's clocked client, and build the channel's registers from the guard's
+- `select_channel` and `switch_channel` take `RfOpen` and give it back
+  holding the new channel; a failure drops the core, so the PHY is down
+  and no guard is left on a channel the hardware does not hold (the
+  chip-ui case `no_guard_after_a_channel_selection`). They are lent
+  Wi-Fi's clocked client, and build the channel's registers from the guard's
   domain and the client's MAC; the switch stops and restarts the Wi-Fi MAC
   around the retune;
 - `track` takes `RfOpen` and gives it back with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's

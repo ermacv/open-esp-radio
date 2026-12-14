@@ -20,9 +20,7 @@ use oer_chips_esp32s31_hal::{
         registers::journal::HostIdle,
     },
 };
-use oer_chips_esp32s31_radio_phy::{
-    PhyConfig, PhyRfCloseTemperatureFailure, PhyState, observe_temperature_with_hal,
-};
+use oer_chips_esp32s31_radio_phy::{PhyConfig, PhyState, observe_temperature_with_hal};
 use oer_chips_esp32s31_radio_phy::{TemperatureRange, selected_from};
 use oer_tools_test_journal::AsWritten;
 
@@ -114,16 +112,8 @@ fn run_ours<'c>(
         log,
         memories,
         |hardware| {
-            observe_temperature_with_hal(counter, hardware, &mut state).map_err(|failure| {
-                match failure {
-                    PhyRfCloseTemperatureFailure::Recoverable(error) => {
-                        format!("recoverable: {error:?}")
-                    }
-                    PhyRfCloseTemperatureFailure::HardwareAmbiguous(error) => {
-                        format!("hardware ambiguous: {error:?}")
-                    }
-                }
-            })
+            observe_temperature_with_hal(counter, hardware, &mut state)
+                .map_err(|fault| format!("{fault:?}"))
         },
     )
     .map_err(|error| format!("{error:?}"))

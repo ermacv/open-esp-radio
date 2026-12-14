@@ -346,18 +346,19 @@ impl PhyState {
         ))
     }
 
-    pub(crate) const fn tracking_gain_seed(&self, gain_64: u16) -> Option<([u16; 4], u16)> {
-        // These are the same quartet indices as the full concatenated view.
-        // 0x20/0xa0 would read output32; neither recovered profile selects them.
+    pub(crate) const fn tracking_gain_seed(
+        &self,
+        row: crate::channel::WifiGainRow,
+    ) -> ([u16; 4], u16) {
+        // The same quartet indices as the full concatenated view.
         let [first, second, third] = self.wifi.tx.dc().power_detector_rows();
-        let row = match gain_64 {
-            0x80 => second,
-            0x100 => third,
-            0x20 | 0xa0 => return None,
-            _ => first,
+        let row = match row {
+            crate::channel::WifiGainRow::First => first,
+            crate::channel::WifiGainRow::Second => second,
+            crate::channel::WifiGainRow::Third => third,
         };
         let [coefficient, _] = self.wifi.tx.iq().coefficient;
-        Some((row, coefficient))
+        (row, coefficient)
     }
 
     /// The TX chain's places, lent to its program.
