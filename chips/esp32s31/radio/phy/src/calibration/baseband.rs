@@ -6,19 +6,60 @@
 //! every child becomes either pure Rust state or an explicit I2C, MMIO,
 //! observation, timer, or interrupt edge before the parent can use it.
 //!
-//! The first complete child is
-//! `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`, size `0x76`, called by the
-//! parent with exactly 32 entries. The reference reads
-//! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four finite MMIO
-//! accesses per entry. It has no callback, allocation, hidden software state,
-//! wait, delay, or hardware-dependent exit.
+//! One child is `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`, size `0x76`,
+//! called by the parent with exactly 32 entries: [`tx_cfr`]. It reads
+//! `TABLE_MEMORY_INDEX_SOURCE.BASE_INDEX` once, then performs four MMIO
+//! accesses per entry. It has no wait, delay or hardware-dependent exit.
 
 pub use oer_chips_esp32s31_hal::types::PhyGainMemoryEntry;
 use oer_portable_bounded::Index;
 
-pub const PHY_TX_CFR_ENTRY_COUNT: u8 = 32;
-const PHY_TX_CFR_DATA_PREFIX_ENTRY_COUNT: u8 = 10;
-const PHY_TX_CFR_DATA_PREFIX_VALUE: u32 = 0x0000_0e13;
+/// The TX CFR table's length: `phy_bb_init` calls
+/// `phy_set_tx_cfr_mem(32)`.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM (its one caller, `phy_bb_init`,
+/// passes 32).
+pub const TX_CFR_ENTRIES: usize = 32;
+
+/// How many of the table's first entries hold [`TX_CFR_PREFIX_VALUE`]; the
+/// rest hold zero.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM (the body's comparison of the
+/// entry's number with 10).
+const TX_CFR_PREFIX_ENTRIES: usize = 10;
+
+/// The value of the table's prefix entries, `DATA_0` whole (the word has no
+/// fields in the model).
+///
+/// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM (the constant the body stores for
+/// the prefix).
+const TX_CFR_PREFIX_VALUE: u32 = 0x0000_0e13;
+
+/// The word of the TX CFR table's entry at `place`.
+pub const fn tx_cfr_data(place: Index<TX_CFR_ENTRIES>) -> u32 {
+    if place.get() < TX_CFR_PREFIX_ENTRIES {
+        TX_CFR_PREFIX_VALUE
+    } else {
+        0
+    }
+}
+
+/// `phy_set_tx_cfr_mem(32)`, whole: the table memory's base index read
+/// once, then every entry of the table in order, its word at the base plus
+/// its place. Nothing waits and nothing can fail.
+///
+/// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
+pub fn tx_cfr(registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess) {
+    use oer_chips_esp32s31_hal::radio::phy::memory;
+    let base = memory::read_table_memory_base_index(registers);
+    for place in Index::<TX_CFR_ENTRIES>::every() {
+        memory::program_tx_cfr_entry(
+            registers,
+            tx_cfr_data(place),
+            memory::TableMemoryIndex::after(base, place.to_u8()),
+        );
+    }
+}
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
 /// generated gain bank's final valid index.
 pub const PHY_RX_TABLE_ENTRY_COUNT: u8 = 0x4f;
@@ -306,197 +347,6 @@ pub struct PhyRxTableInitParameters {
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
 pub const fn phy_rx_table_gain_entry(index: u8) -> PhyGainMemoryEntry {
     PhyGainMemoryEntry::receive_table(index, crate::analog::pbus::RX_PATH)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxCfrEntry {
-    pub index: u8,
-    pub start_index: u8,
-    pub data: u32,
-}
-
-impl PhyTxCfrEntry {
-    pub const fn memory_index(self) -> u8 {
-        self.start_index.wrapping_add(self.index)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxCfrOutcome {
-    pub entries_written: u8,
-    pub start_index: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxCfrAction {
-    ReadStartIndex,
-    ProgramEntry(PhyTxCfrEntry),
-    Complete(PhyTxCfrOutcome),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxCfrCompletion {
-    StartIndexRead { base_index: u8 },
-    EntryProgrammed(PhyTxCfrEntry),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxCfrTransitionError {
-    WrongCompletion,
-    AlreadyComplete,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyTxCfrStep {
-    ReadStartIndex,
-    Entries { start_index: u8, index: u8 },
-    Complete(PhyTxCfrOutcome),
-}
-
-/// Caller-driven replacement for the exact `phy_set_tx_cfr_mem(32)` child.
-///
-/// One call to [`Self::advance`] consumes one externally supplied completion.
-/// The transition never samples hardware itself and never asks to be polled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxCfrTransition {
-    step: PhyTxCfrStep,
-}
-
-impl PhyTxCfrTransition {
-    pub const fn new() -> Self {
-        Self {
-            step: PhyTxCfrStep::ReadStartIndex,
-        }
-    }
-
-    pub const fn action(self) -> PhyTxCfrAction {
-        match self.step {
-            PhyTxCfrStep::ReadStartIndex => PhyTxCfrAction::ReadStartIndex,
-            PhyTxCfrStep::Entries { start_index, index } => {
-                PhyTxCfrAction::ProgramEntry(PhyTxCfrEntry {
-                    index,
-                    start_index,
-                    data: if index < PHY_TX_CFR_DATA_PREFIX_ENTRY_COUNT {
-                        PHY_TX_CFR_DATA_PREFIX_VALUE
-                    } else {
-                        0
-                    },
-                })
-            }
-            PhyTxCfrStep::Complete(outcome) => PhyTxCfrAction::Complete(outcome),
-        }
-    }
-
-    pub fn advance(
-        &mut self,
-        completion: PhyTxCfrCompletion,
-    ) -> Result<(), PhyTxCfrTransitionError> {
-        self.step = match (self.step, completion) {
-            (PhyTxCfrStep::ReadStartIndex, PhyTxCfrCompletion::StartIndexRead { base_index }) => {
-                PhyTxCfrStep::Entries {
-                    start_index: base_index,
-                    index: 0,
-                }
-            }
-            (
-                PhyTxCfrStep::Entries { start_index, index },
-                PhyTxCfrCompletion::EntryProgrammed(completed),
-            ) if completed
-                == (PhyTxCfrEntry {
-                    index,
-                    start_index,
-                    data: if index < PHY_TX_CFR_DATA_PREFIX_ENTRY_COUNT {
-                        PHY_TX_CFR_DATA_PREFIX_VALUE
-                    } else {
-                        0
-                    },
-                }) =>
-            {
-                // Below the entry count here: no wrap.
-                let next = index.wrapping_add(1);
-                if next == PHY_TX_CFR_ENTRY_COUNT {
-                    PhyTxCfrStep::Complete(PhyTxCfrOutcome {
-                        entries_written: next,
-                        start_index,
-                    })
-                } else {
-                    PhyTxCfrStep::Entries {
-                        start_index,
-                        index: next,
-                    }
-                }
-            }
-            (PhyTxCfrStep::Complete(_), _) => return Err(PhyTxCfrTransitionError::AlreadyComplete),
-            _ => return Err(PhyTxCfrTransitionError::WrongCompletion),
-        };
-        Ok(())
-    }
-}
-
-impl Default for PhyTxCfrTransition {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTxCfrBindingError {
-    TerminalAction,
-}
-
-/// The actions this binding admits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PhyTxCfrMmioAction {
-    ReadStartIndex,
-    ProgramEntry(PhyTxCfrEntry),
-}
-
-/// A non-cloneable identity token for one finite TX-CFR MMIO edge.
-#[derive(Debug, Eq, PartialEq)]
-pub struct PhyTxCfrMmioBinding {
-    action: PhyTxCfrMmioAction,
-}
-
-impl PhyTxCfrMmioBinding {
-    pub fn new(action: PhyTxCfrAction) -> Result<Self, PhyTxCfrBindingError> {
-        let action = match action {
-            PhyTxCfrAction::ReadStartIndex => PhyTxCfrMmioAction::ReadStartIndex,
-            PhyTxCfrAction::ProgramEntry(v0) => PhyTxCfrMmioAction::ProgramEntry(v0),
-            PhyTxCfrAction::Complete(_) => return Err(PhyTxCfrBindingError::TerminalAction),
-        };
-        Ok(Self { action })
-    }
-
-    #[cfg(test)]
-    pub const fn action(&self) -> PhyTxCfrAction {
-        match self.action {
-            PhyTxCfrMmioAction::ReadStartIndex => PhyTxCfrAction::ReadStartIndex,
-            PhyTxCfrMmioAction::ProgramEntry(v0) => PhyTxCfrAction::ProgramEntry(v0),
-        }
-    }
-
-    /// Execute exactly one finite target transaction and consume its token.
-    pub fn execute_target(
-        self,
-        registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-    ) -> PhyTxCfrCompletion {
-        match self.action {
-            PhyTxCfrMmioAction::ReadStartIndex => PhyTxCfrCompletion::StartIndexRead {
-                base_index:
-                    oer_chips_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(
-                        registers,
-                    ),
-            },
-            PhyTxCfrMmioAction::ProgramEntry(entry) => {
-                oer_chips_esp32s31_hal::radio::phy::memory::program_tx_cfr_entry(
-                    registers,
-                    entry.data,
-                    entry.memory_index(),
-                );
-                PhyTxCfrCompletion::EntryProgrammed(entry)
-            }
-        }
-    }
 }
 
 /// Terminal failures from the owned children of `phy_bb_init`.

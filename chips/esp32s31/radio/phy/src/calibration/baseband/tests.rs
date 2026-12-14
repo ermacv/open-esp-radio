@@ -1,8 +1,6 @@
 use super::{
-    PHY_TX_CFR_ENTRY_COUNT, PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters,
-    PhyTxCfrAction, PhyTxCfrBindingError, PhyTxCfrCompletion, PhyTxCfrEntry, PhyTxCfrMmioBinding,
-    PhyTxCfrOutcome, PhyTxCfrTransition, PhyTxCfrTransitionError,
-    phy_generated_rx_gain_memory_entry,
+    PhyGainMemoryEntry, PhyRxGainBank, PhyRxGainMemoryParameters, TX_CFR_ENTRIES,
+    phy_generated_rx_gain_memory_entry, tx_cfr_data,
 };
 
 #[test]
@@ -48,93 +46,12 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
 }
 
 #[test]
-fn transition_reproduces_all_32_reference_entries() {
-    let mut transition = PhyTxCfrTransition::new();
-    assert_eq!(transition.action(), PhyTxCfrAction::ReadStartIndex);
-    transition
-        .advance(PhyTxCfrCompletion::StartIndexRead { base_index: 0xfa })
-        .unwrap();
-
-    for index in 0..PHY_TX_CFR_ENTRY_COUNT {
-        let expected = PhyTxCfrEntry {
-            index,
-            start_index: 0xfa,
-            data: if index < 10 { 0xe13 } else { 0 },
-        };
-        assert_eq!(transition.action(), PhyTxCfrAction::ProgramEntry(expected));
-        transition
-            .advance(PhyTxCfrCompletion::EntryProgrammed(expected))
-            .unwrap();
-    }
-
-    assert_eq!(
-        transition.action(),
-        PhyTxCfrAction::Complete(PhyTxCfrOutcome {
-            entries_written: 32,
-            start_index: 0xfa,
-        })
-    );
-}
-
-#[test]
-fn memory_index_preserves_reference_byte_wrapping() {
-    assert_eq!(
-        PhyTxCfrEntry {
-            index: 31,
-            start_index: 0xfa,
-            data: 0,
-        }
-        .memory_index(),
-        0x19
-    );
-}
-
-#[test]
-fn transition_rejects_foreign_or_late_completions() {
-    let mut transition = PhyTxCfrTransition::new();
-    transition
-        .advance(PhyTxCfrCompletion::StartIndexRead { base_index: 0x12 })
-        .unwrap();
-    assert_eq!(
-        transition.advance(PhyTxCfrCompletion::EntryProgrammed(PhyTxCfrEntry {
-            index: 1,
-            start_index: 0x12,
-            data: 0xe13,
-        })),
-        Err(PhyTxCfrTransitionError::WrongCompletion)
-    );
-
-    for index in 0..PHY_TX_CFR_ENTRY_COUNT {
-        transition
-            .advance(PhyTxCfrCompletion::EntryProgrammed(PhyTxCfrEntry {
-                index,
-                start_index: 0x12,
-                data: if index < 10 { 0xe13 } else { 0 },
-            }))
-            .unwrap();
-    }
-    assert_eq!(
-        transition.advance(PhyTxCfrCompletion::StartIndexRead { base_index: 0 }),
-        Err(PhyTxCfrTransitionError::AlreadyComplete)
-    );
-}
-
-#[test]
-fn binding_rejects_terminal_action_and_preserves_identity() {
-    let entry = PhyTxCfrEntry {
-        index: 7,
-        start_index: 3,
-        data: 0xe13,
-    };
-    let binding = PhyTxCfrMmioBinding::new(PhyTxCfrAction::ProgramEntry(entry)).unwrap();
-    assert_eq!(binding.action(), PhyTxCfrAction::ProgramEntry(entry));
-    assert_eq!(
-        PhyTxCfrMmioBinding::new(PhyTxCfrAction::Complete(PhyTxCfrOutcome {
-            entries_written: 32,
-            start_index: 3,
-        })),
-        Err(PhyTxCfrBindingError::TerminalAction)
-    );
+fn the_table_is_ten_prefix_words_then_zero() {
+    use oer_portable_bounded::Index;
+    let words = Index::<TX_CFR_ENTRIES>::every().map(tx_cfr_data);
+    assert_eq!(words.len(), 32);
+    assert!(words[..10].iter().all(|&word| word == 0xe13));
+    assert!(words[10..].iter().all(|&word| word == 0));
 }
 
 #[test]

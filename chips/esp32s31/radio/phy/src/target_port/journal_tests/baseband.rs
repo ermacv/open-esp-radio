@@ -542,3 +542,55 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
     }
     panic!("the check's disabling branch runs");
 }
+
+/// `phy_set_tx_cfr_mem(32)` written out: the base index read once before
+/// the first entry, then the 32 entries in order, each at the base plus
+/// its number in the index's byte (0xfa + 31 wraps to 0x19), the first ten
+/// 0xe13 and the rest zero (SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM).
+#[test]
+fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
+    use oer_chips_esp32s31_hal::radio::phy::memory;
+    let base_at = |hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>| {
+        memory::configure_table_memory_base_index(hardware, 0xfa);
+    };
+    let difference = oer_tools_test_journal::compare_runs(
+        models,
+        |log| {
+            over(log, async |_timer, hardware, _state| {
+                base_at(hardware);
+                crate::calibration::baseband::tx_cfr(hardware);
+            })
+        },
+        |log| {
+            over(log, async |_timer, hardware, _state| {
+                base_at(hardware);
+                assert_eq!(memory::read_table_memory_base_index(hardware), 0xfa);
+                for number in 0..32_u8 {
+                    let data = if number < 10 { 0x0000_0e13 } else { 0 };
+                    let index = memory::TableMemoryIndex::after(0xfa, number);
+                    assert_eq!(index.byte(), ((0xfa_u16 + u16::from(number)) % 256) as u8);
+                    memory::program_tx_cfr_entry(hardware, data, index);
+                }
+            })
+        },
+    );
+    assert_eq!(difference, None);
+    let mut log = JournalLog::new(models());
+    over(&mut log, async |_timer, hardware, _state| {
+        crate::calibration::baseband::tx_cfr(hardware);
+    });
+    let data_writes = log
+        .accesses()
+        .iter()
+        .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
+        .count();
+    let reads_before_first_write = log
+        .accesses()
+        .iter()
+        .take_while(|access| access.direction == oer_tools_test_journal::Direction::Read)
+        .count();
+    // Each entry: the data word, then three read-modify-writes of the
+    // command (index, commit set, commit clear).
+    assert_eq!(data_writes, 32 * 4, "32 entries");
+    assert_eq!(reads_before_first_write, 1, "the base index, once");
+}
