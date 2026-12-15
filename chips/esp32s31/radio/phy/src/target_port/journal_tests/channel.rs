@@ -15,7 +15,7 @@ use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
-    PhyConfig, PhyState, RomShortDelay,
+    PhyConfig, PhyState,
     analog::pbus::PhyForceTxRxDepth,
     channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS},
     record::WaitSite,
@@ -100,14 +100,7 @@ fn program_of<A: Answers>(
     request: ChannelRequest,
 ) -> Result<(), Failure> {
     over(log, async |timer, hardware, state| {
-        channel::<RomShortDelay, _, _, _>(
-            timer,
-            hardware,
-            &mut NoopPhyObserver,
-            state,
-            depth,
-            request,
-        )
+        channel::<_, _, _>(timer, hardware, &mut NoopPhyObserver, state, depth, request)
     })
     .0
 }
@@ -165,7 +158,7 @@ async fn vendor_order<A: Answers>(
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, i2c};
     agc::disable(hardware);
     if let Some(force) = depth.enter() {
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
+        crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
     }
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     let steps: Result<(), Failure> = async {
@@ -177,7 +170,7 @@ async fn vendor_order<A: Answers>(
         )
         .map_err(Failure::Temperature)?;
         state.apply_temperature_outcome(temperature);
-        crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+        crate::analog::rfpll::set_table_frequency::<_>(
             timer,
             hardware,
             request.frequency,
@@ -197,7 +190,7 @@ async fn vendor_order<A: Answers>(
         let image = crate::channel::wifi_tx_gain_image(state.tx_results(), request.frequency, 0);
         crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
         if let Some(force) = depth.nested().leave() {
-            crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
+            crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
         }
         tx_cap(timer, hardware, state, None)?;
         // The analog registers read as written: the byte read back is the
@@ -218,7 +211,7 @@ async fn vendor_order<A: Answers>(
             );
             crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
             if let Some(force) = depth.nested().leave() {
-                crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
+                crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
             }
         }
         agc::configure_rx_compensation(hardware);
@@ -227,7 +220,7 @@ async fn vendor_order<A: Answers>(
     .await;
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
     if let Some(force) = depth.leave() {
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, force);
+        crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
     }
     agc::clear_dc_memory(hardware);
     agc::enable(hardware);
@@ -331,14 +324,7 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
             ready,
             |log| {
                 let (answer, state) = over_on(on, log, async |timer, hardware, state| {
-                    channel::<RomShortDelay, _, _, _>(
-                        timer,
-                        hardware,
-                        &mut NoopPhyObserver,
-                        state,
-                        depth,
-                        request,
-                    )
+                    channel::<_, _, _>(timer, hardware, &mut NoopPhyObserver, state, depth, request)
                 });
                 assert_eq!(answer, Ok(()));
                 assert_eq!(state.channel_power_cap(request), cap, "{request:?}");
@@ -375,7 +361,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
                     frequency,
                     width: PhyChannelWidth::Mhz20,
                 };
-                let answer = channel::<RomShortDelay, _, _, _>(
+                let answer = channel::<_, _, _>(
                     timer,
                     hardware,
                     &mut NoopPhyObserver,
@@ -508,7 +494,7 @@ fn take_downs() -> std::vec::Vec<Place> {
     over(&mut log, async |timer, hardware, _state| {
         use oer_chips_esp32s31_hal::radio::phy::{agc, i2c};
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+        crate::analog::pbus::force_txrx::<_>(
             timer,
             hardware,
             crate::analog::pbus::ForceTxRx::Release,
@@ -569,7 +555,7 @@ fn channel_14_runs_the_program_and_tunes() {
         ready,
         |log| {
             let (answer, state) = over(log, async |timer, hardware, state| {
-                channel::<RomShortDelay, _, _, _>(
+                channel::<_, _, _>(
                     timer,
                     hardware,
                     &mut NoopPhyObserver,
@@ -609,7 +595,7 @@ fn channel_14_runs_the_program_and_tunes() {
 fn the_program_writes_the_temperature_it_read() {
     let mut log = JournalLog::new(ready());
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
-        channel::<RomShortDelay, _, _, _>(
+        channel::<_, _, _>(
             timer,
             hardware,
             &mut NoopPhyObserver,
@@ -632,7 +618,7 @@ fn the_program_writes_the_temperature_it_read() {
             next_dac: 15,
             found_dac: 15,
         });
-        channel::<RomShortDelay, _, _, _>(
+        channel::<_, _, _>(
             timer,
             hardware,
             &mut NoopPhyObserver,
@@ -656,7 +642,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
         let counter = super::Stepping(log.time());
         let started = oer_portable_clock::Clock::now(&counter).as_micros();
-        let answer = channel::<RomShortDelay, _, _, _>(
+        let answer = channel::<_, _, _>(
             &counter,
             hardware,
             &mut NoopPhyObserver,
@@ -734,7 +720,7 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
     for (make, site) in sites {
         let mut log = JournalLog::new(make());
         let (answer, state) = over(&mut log, async |timer, hardware, state| {
-            channel::<RomShortDelay, _, _, _>(
+            channel::<_, _, _>(
                 timer,
                 hardware,
                 &mut NoopPhyObserver,
@@ -792,7 +778,7 @@ fn the_command_memory_takes_the_byte_read_back() {
             FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
         let mut log = JournalLog::new(devices);
         let (answer, _) = over(&mut log, async |timer, hardware, state| {
-            channel::<RomShortDelay, _, _, _>(
+            channel::<_, _, _>(
                 timer,
                 hardware,
                 &mut NoopPhyObserver,
@@ -830,7 +816,7 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
     let writes = |make: fn() -> PhyDevices<AsWritten>| {
         let mut log = JournalLog::new(make());
         let (answer, state) = over(&mut log, async |timer, hardware, state| {
-            channel::<RomShortDelay, _, _, _>(
+            channel::<_, _, _>(
                 timer,
                 hardware,
                 &mut NoopPhyObserver,
@@ -918,17 +904,15 @@ fn switch(
     let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
     let timer = super::Stepping(&counter);
     let mut state = PhyState::new(crate::PhyConfig::production());
-    let answer = super::run(
-        crate::target_port::with_mac_stopped::<RomShortDelay, _, _, _>(
-            &timer,
-            mac,
-            &mut state,
-            async |mac: &mut Mac, _state: &mut PhyState| {
-                mac.steps.push(Step::Channel);
-                channel
-            },
-        ),
-    );
+    let answer = super::run(crate::target_port::with_mac_stopped::<_, _, _>(
+        &timer,
+        mac,
+        &mut state,
+        async |mac: &mut Mac, _state: &mut PhyState| {
+            mac.steps.push(Step::Channel);
+            channel
+        },
+    ));
     (answer, *state.record())
 }
 

@@ -4,14 +4,14 @@
 //! owner's `register` lends it the state in its place.
 
 use super::{
-    PhyInitializationAccess, PhyObserver, PhyShortDelay, PhyState,
+    PhyInitializationAccess, PhyObserver, PhyState,
     registration::{PhyRegisterFailed, registration},
 };
 
 /// Run the registration over `state`, which its owner's place holds, on
 /// the registration's channel, the vendor's 11, which it answers once tuned.
 #[must_use = "PHY registration must be driven to a terminal result"]
-pub async fn register_state<R, D, O>(
+pub async fn register_state<R, O>(
     timer: &(
          impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
@@ -21,12 +21,11 @@ pub async fn register_state<R, D, O>(
 ) -> Result<crate::channel::ChannelRequest, PhyRegisterFailed>
 where
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
-    D: PhyShortDelay,
     O: PhyObserver,
 {
     // The HAL begins the registration's epoch before its first hardware edge.
     registers.begin_registration();
-    match registration::<D, _, _, _>(
+    match registration::<_, _, _>(
         timer,
         registers,
         &mut observer,

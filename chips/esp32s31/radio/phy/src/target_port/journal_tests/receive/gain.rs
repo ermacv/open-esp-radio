@@ -598,13 +598,8 @@ fn procedure<A: Answers>(
     parameters: PhyRxGainInitParameters,
     mut tables: PhyRxGainTables,
 ) -> (Result<(), PhyFault>, PhyRxGainTables) {
-    let result = crate::rx::gain::rx_gain::<RomShortDelay, _, _>(
-        counter,
-        hardware,
-        parameters,
-        &mut tables,
-        record,
-    );
+    let result =
+        crate::rx::gain::rx_gain::<_, _>(counter, hardware, parameters, &mut tables, record);
     (result, tables)
 }
 
@@ -779,7 +774,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         let (result, record) = same(
             || models(Receiver::Quiet),
             |counter, hardware, record| {
-                let bank = CalibrationBank::<RomShortDelay, _, _>::new(counter, hardware, record);
+                let bank = CalibrationBank::<_, _>::new(counter, hardware, record);
                 within(bank, |_| body(fails))
             },
             |counter, hardware| {

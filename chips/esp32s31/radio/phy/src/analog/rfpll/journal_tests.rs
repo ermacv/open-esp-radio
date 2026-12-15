@@ -23,7 +23,6 @@ use super::{
     TableFrequency, set_frequency, set_table_frequency, table_frequency, track_cap,
 };
 use crate::{
-    RomShortDelay,
     analog::i2c::{Address, analog_i2c},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -324,7 +323,7 @@ fn direct<S: AnalogSpace>(devices: Devices<S>) -> Direct<S> {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            set_frequency::<RomShortDelay, _>(log.time(), hardware, REQUEST, &mut record, SITE)
+            set_frequency::<_>(log.time(), hardware, REQUEST, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
     };
@@ -626,7 +625,7 @@ fn table(
     let counter = log.time();
     let mut record = PhyRecord::CLEAN;
     let result = with_sensed_hardware(&log, memories, |hardware| {
-        set_table_frequency::<RomShortDelay, _>(
+        set_table_frequency::<_>(
             counter,
             hardware,
             frequency,
@@ -688,7 +687,7 @@ fn nrx_write(mhz: Option<u32>) -> Access {
     let result = with_sensed_hardware(&log, memories, |hardware| {
         initialize_nrx_baseband(hardware);
         match mhz {
-            None => set_table_frequency::<RomShortDelay, _>(
+            None => set_table_frequency::<_>(
                 counter,
                 hardware,
                 table_frequency!(6),
@@ -733,35 +732,28 @@ fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before
     }
 }
 
-/// A delay that completes settles up to `MAX` microseconds, as the ROM's.
-struct Completes<const MAX: u32>;
-
-impl<const MAX: u32> crate::wait::PhyShortDelay for Completes<MAX> {
-    const MAX_MICROS: u32 = MAX;
-    fn settle<K: oer_portable_settle::SettleCounter + ?Sized>(
-        counter: &K,
-        limit: oer_portable_settle::SettleLimit,
-    ) {
-        RomShortDelay::settle(counter, limit);
-    }
-}
-
-/// The accesses of a done table run, or a done direct run, with `D`.
+/// The accesses of a done table run, or a done direct run.
 macro_rules! done_with {
-    ($delay:ty, $($run:tt)*) => {{
+    (table) => {
+        done_with!(@whole table)
+    };
+    (direct) => {
+        done_with!(@whole direct)
+    };
+    (@whole $($run:tt)*) => {{
         let mut log = JournalLog::new(ready_as(Synthesizer::SHORT.models(AT_ONCE), FrequencyReadiness::After(0)));
         let memories = RadioMemories::new(&mut log, 0);
         let counter = log.time();
         let mut record = PhyRecord::CLEAN;
         let done = with_sensed_hardware(&log, memories, |hardware| {
-            done_with!(@run $delay, counter, hardware, &mut record, $($run)*)
+            done_with!(@run counter, hardware, &mut record, $($run)*)
         })
         .expect("each memory holds its block's window");
         assert!(done);
         log.accesses()
     }};
-    (@run $delay:ty, $counter:expr, $hardware:expr, $record:expr, table) => {
-        set_table_frequency::<$delay, _>(
+    (@run $counter:expr, $hardware:expr, $record:expr, table) => {
+        set_table_frequency(
             $counter,
             $hardware,
             table_frequency!(6),
@@ -770,22 +762,20 @@ macro_rules! done_with {
         )
         .is_ok()
     };
-    (@run $delay:ty, $counter:expr, $hardware:expr, $record:expr, direct) => {
-        set_frequency::<$delay, _>($counter, $hardware, REQUEST, $record, SITE).is_ok()
+    (@run $counter:expr, $hardware:expr, $record:expr, direct) => {
+        set_frequency($counter, $hardware, REQUEST, $record, SITE).is_ok()
     };
 }
 
 #[test]
-fn a_delay_that_completes_each_procedure_s_longest_settle_runs_it() {
-    // The table's longest settle is 10 µs, the direct run's 20 µs; a delay
-    // that completes them, or more, runs each as the ROM's delay does. A
-    // shorter one does not build.
-    let table = done_with!(RomShortDelay, table);
-    assert_eq!(done_with!(Completes<10>, table), table);
-    assert_eq!(done_with!(Completes<{ u32::MAX }>, table), table);
-    let direct = done_with!(RomShortDelay, direct);
-    assert_eq!(done_with!(Completes<20>, direct), direct);
-    assert_eq!(done_with!(Completes<{ u32::MAX }>, direct), direct);
+fn the_table_and_the_direct_run_end_with_their_settles_spun() {
+    // The table's longest settle is 10 µs, the direct run's 20 µs: both are
+    // spun (`wait::SPUN_SETTLE_MICROS`, held at build time by the
+    // procedures' const checks), and each run ends.
+    let table = done_with!(table);
+    assert!(!table.is_empty());
+    let direct = done_with!(direct);
+    assert!(!direct.is_empty());
 }
 
 #[test]
@@ -989,13 +979,7 @@ fn the_direct_frequency_s_order_is_the_vendor_s() {
             marked(log, |counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
                 let mut record = PhyRecord::CLEAN;
-                let _outcome = set_frequency::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    REQUEST,
-                    &mut record,
-                    SITE,
-                );
+                let _outcome = set_frequency::<_>(counter, hardware, REQUEST, &mut record, SITE);
             })
         },
         |log| marked(log, vendor_direct),
@@ -1102,7 +1086,7 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
             let counter = Marking::new(log);
             let mut record = PhyRecord::CLEAN;
             let search = with_sensed_hardware(log, memories, |hardware| {
-                track_cap::<RomShortDelay, _>(&counter, hardware, &mut record, SITE)
+                track_cap::<_>(&counter, hardware, &mut record, SITE)
             })
             .expect("each memory holds its block's window");
             searched.set(Some((search, record)));
@@ -1146,7 +1130,7 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
     let search = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            track_cap::<RomShortDelay, _>(log.time(), hardware, &mut record, SITE)
+            track_cap::<_>(log.time(), hardware, &mut record, SITE)
         })
         .expect("each memory holds its block's window")
     }
@@ -1173,12 +1157,7 @@ fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
     let search = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            track_cap::<RomShortDelay, _>(
-                log.time(),
-                hardware,
-                &mut record,
-                WaitSite::TrackingRfpll,
-            )
+            track_cap::<_>(log.time(), hardware, &mut record, WaitSite::TrackingRfpll)
         })
         .expect("each memory holds its block's window")
     };

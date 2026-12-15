@@ -257,30 +257,19 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Le
 /// The first fault of a force test ([`crate::fault::PhyFault::Pbus`]) or
 /// an estimate ([`crate::fault::PhyFault::EstimatorReady`]); the record
 /// keeps `site`.
-pub(crate) fn rx_dco<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub(crate) fn rx_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     configuration: [u32; 2],
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < RX_DCO_SETTLE_MICROS {
-            panic!("the backend completes the RX DCO's settle");
-        }
-    }
     crate::scope::within(ControlCleared::new(registers), |level| {
-        rx_dco_rounds::<D, K>(counter, level.registers(), configuration, record, site)
+        rx_dco_rounds::<K>(counter, level.registers(), configuration, record, site)
     })
 }
 
-fn rx_dco_rounds<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn rx_dco_rounds<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     configuration: [u32; 2],
@@ -333,8 +322,8 @@ fn rx_dco_rounds<
             record,
             site,
         )?;
-        D::settle(counter, RX_DCO_SETTLE);
-        let estimate = crate::calibration::estimator::dc_iq::<D, K>(
+        crate::wait::short_settle(counter, RX_DCO_SETTLE);
+        let estimate = crate::calibration::estimator::dc_iq::<K>(
             counter,
             registers,
             PhyDcIqEstimateRequest {
@@ -399,7 +388,6 @@ pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
 /// [`crate::fault::PhyFault::EstimatorReady`]: an estimate's poll never saw
 /// ready; the record keeps `site`.
 pub(crate) fn rx_dc_minimum<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -410,7 +398,7 @@ pub(crate) fn rx_dc_minimum<
 ) -> Result<PhyRxDcMinimumOutcome, crate::fault::PhyFault> {
     let mut policy = PhyRxDcMinimumPolicyState::new(request.previous);
     loop {
-        let outcome = crate::calibration::estimator::dc_iq::<D, K>(
+        let outcome = crate::calibration::estimator::dc_iq::<K>(
             counter,
             registers,
             PhyDcIqEstimateRequest {
@@ -425,6 +413,11 @@ pub(crate) fn rx_dc_minimum<
         }
     }
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < RX_DCO_SETTLE_MICROS {
+    panic!("the spun limit holds the RX DCO's settle");
+};
 
 #[cfg(test)]
 mod tests;

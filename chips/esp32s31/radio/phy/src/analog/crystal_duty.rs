@@ -150,7 +150,6 @@ pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time::Duration =
 /// The first fault of a bus command, a force test, the direct frequency,
 /// the RX DCO's estimate or a measurement; the pass's take-down has run.
 pub(crate) fn crystal_duty<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -163,7 +162,7 @@ pub(crate) fn crystal_duty<
     let initial_duty =
         crate::analog::i2c::read_field(counter, registers, INITIAL_DUTY, record, site)?;
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
-    let low_frequency = pass::<D, K>(
+    let low_frequency = pass::<K>(
         counter,
         registers,
         low,
@@ -172,7 +171,7 @@ pub(crate) fn crystal_duty<
         record,
         site,
     )?;
-    let high_frequency = pass::<D, K>(
+    let high_frequency = pass::<K>(
         counter,
         registers,
         high,
@@ -194,10 +193,7 @@ pub(crate) fn crystal_duty<
 /// off, the initial duty, the direct frequency five codes below, the
 /// set-up ([`Prepared`]), the search, the restored duty and the set-up's
 /// take-down.
-fn pass<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     frequency_code: u16,
@@ -211,7 +207,7 @@ fn pass<
     counter.departed(crate::wait::Departure::RxDcoControlSavedByCrystalDuty);
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
     crate::analog::i2c::write_byte(counter, registers, DUTY, initial_duty, record, site)?;
-    crate::analog::rfpll::set_frequency::<D, K>(
+    crate::analog::rfpll::set_frequency::<K>(
         counter,
         registers,
         RfpllFrequencyRequest {
@@ -221,7 +217,7 @@ fn pass<
         record,
         crate::record::WaitSite::CrystalDutyFrequency,
     )?;
-    let prepared = Prepared::<D, K, _>::new(counter, registers, record, site);
+    let prepared = Prepared::<K, _>::new(counter, registers, record, site);
     let search = crate::scope::within(prepared, |level| {
         let (registers, record) = level.parts();
         // The vendor's pass holds the RX DC offset's control cleared around
@@ -229,7 +225,7 @@ fn pass<
         crate::scope::within(
             crate::rx::dc_offset::ControlCleared::new(&mut *registers),
             |cleared| {
-                crate::rx::dc_offset::rx_dco::<D, K>(
+                crate::rx::dc_offset::rx_dco::<K>(
                     counter,
                     cleared.registers(),
                     crate::rx::dc_offset::XTAL_DUTY_CONFIGURATION,
@@ -238,7 +234,7 @@ fn pass<
                 )
             },
         )?;
-        let search = search::<D, K>(counter, registers, initial_duty, record, site)?;
+        let search = search::<K>(counter, registers, initial_duty, record, site)?;
         crate::analog::i2c::write_byte(
             counter,
             registers,
@@ -271,29 +267,21 @@ const fn first_candidate(initial: u8) -> u8 {
 
 /// The candidate search: each candidate written, its settle, then its
 /// filtered power; the lowest power wins, the first of equals.
-fn search<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn search<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     initial_duty: u8,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutySearchOutcome, PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < CANDIDATE_SETTLE_MICROS {
-            panic!("the backend completes a candidate's settle");
-        }
-    }
     let first = first_candidate(initial_duty);
     let mut best = XtalDutySearchOutcome {
         best_candidate: first,
-        best_filtered_power: candidate_power::<D, K>(counter, registers, first, record, site)?,
+        best_filtered_power: candidate_power::<K>(counter, registers, first, record, site)?,
     };
     for offset in 1..CANDIDATE_COUNT {
         let candidate = first.wrapping_add(offset);
-        let power = candidate_power::<D, K>(counter, registers, candidate, record, site)?;
+        let power = candidate_power::<K>(counter, registers, candidate, record, site)?;
         if power < best.best_filtered_power {
             best = XtalDutySearchOutcome {
                 best_candidate: candidate,
@@ -307,10 +295,7 @@ fn search<
 /// One candidate's filtered power: its write, its settle, four samples,
 /// and each sample outside two thirds to three halves of their mean
 /// measured again, twice at most, the last measurement kept.
-fn candidate_power<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn candidate_power<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     candidate: u8,
@@ -318,9 +303,9 @@ fn candidate_power<
     site: crate::record::WaitSite,
 ) -> Result<i64, PhyFault> {
     crate::analog::i2c::write_byte(counter, registers, DUTY, candidate, record, site)?;
-    D::settle(counter, CANDIDATE_SETTLE);
+    crate::wait::short_settle(counter, CANDIDATE_SETTLE);
     let mut measure = |registers: &mut _| {
-        crate::rx::signal_power::signal_power::<D, K>(
+        crate::rx::signal_power::signal_power::<K>(
             counter,
             registers,
             SIGNAL_POWER_SHIFT,
@@ -361,7 +346,6 @@ fn candidate_power<
 /// force tests and the work mode, of known values all.
 pub(crate) struct Prepared<
     'a,
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > {
@@ -369,15 +353,13 @@ pub(crate) struct Prepared<
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-    delay: core::marker::PhantomData<fn() -> D>,
 }
 
 impl<
     'a,
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> Prepared<'a, D, K, R>
+> Prepared<'a, K, R>
 {
     pub(crate) fn new(
         counter: &'a K,
@@ -390,7 +372,6 @@ impl<
             registers,
             record,
             site,
-            delay: core::marker::PhantomData,
         }
     }
 
@@ -401,10 +382,9 @@ impl<
 }
 
 impl<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> crate::scope::Level for Prepared<'_, D, K, R>
+> crate::scope::Level for Prepared<'_, K, R>
 {
     /// The tone, the clocks and the debug mode, which cannot fail; then
     /// the ten force tests, the first that runs out the set-up's fault.
@@ -447,7 +427,12 @@ impl<
                 first = first.or(Some(fault));
             }
         }
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         first
     }
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < CANDIDATE_SETTLE_MICROS {
+    panic!("the spun limit holds a candidate's settle");
+};

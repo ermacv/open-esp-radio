@@ -85,20 +85,17 @@ pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
 /// neither can fail.
 struct DebugMode<
     'a,
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > {
     counter: &'a K,
     registers: &'a mut R,
-    delay: core::marker::PhantomData<D>,
 }
 
 impl<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> crate::scope::Level for DebugMode<'_, D, K, R>
+> crate::scope::Level for DebugMode<'_, K, R>
 {
     type Fault = crate::fault::PhyFault;
 
@@ -117,7 +114,7 @@ impl<
         // `wifi_bb+0x02c`, holds 2 µs and clears it
         // (oer-notes/research/671-the-22-blocks-2026-12-13.md, block 18).
         // The two settles are the take-down's bounded settles.
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         None
     }
 }
@@ -133,7 +130,6 @@ impl<
 /// [`crate::fault::PhyFault::Pbus`]: a force test ran out; the record
 /// keeps its command and `site`.
 pub(crate) fn rx_saturation<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -141,16 +137,7 @@ pub(crate) fn rx_saturation<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxSaturation, crate::fault::PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < PHY_RX_SATURATION_DELAY_MICROS as u64 {
-            panic!("the backend completes the saturation's settle");
-        }
-    }
-    let level = DebugMode::<D, K, _> {
-        counter,
-        registers,
-        delay: core::marker::PhantomData,
-    };
+    let level = DebugMode::<K, _> { counter, registers };
     crate::scope::within(level, |level| {
         for index in 0..PHY_RX_SATURATION_PBUS_COUNT {
             crate::analog::pbus::force(
@@ -161,7 +148,7 @@ pub(crate) fn rx_saturation<
                 site,
             )?;
         }
-        D::settle(counter, SATURATION_SETTLE);
+        crate::wait::short_settle(counter, SATURATION_SETTLE);
         let mut saturated_samples = 0_u8;
         for _ in 0..PHY_RX_SATURATION_SAMPLE_COUNT {
             if oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_activity(level.registers) {
@@ -171,3 +158,8 @@ pub(crate) fn rx_saturation<
         Ok(PhyRxSaturation { saturated_samples })
     })
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < PHY_RX_SATURATION_DELAY_MICROS as u64 {
+    panic!("the spun limit holds the saturation's settle");
+};

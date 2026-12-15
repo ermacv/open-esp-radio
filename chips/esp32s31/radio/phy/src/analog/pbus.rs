@@ -43,7 +43,7 @@ use oer_portable_settle::SettleCounter;
 use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
-    wait::{PhyShortDelay, Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
+    wait::{Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
 };
 
 /// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
@@ -129,23 +129,18 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
 /// # Errors
 ///
 /// [`PhyFault::Pbus`]: a force test stayed busy past its wait.
-pub fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub fn pbus_clear<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    const {
-        if D::MAX_MICROS < 2 {
-            panic!("the backend completes the clear's two-microsecond settle");
-        }
-    }
     use oer_chips_esp32s31_hal::radio::phy::pbus::port;
     oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut port(registers));
     for command in CLEAR {
         force(counter, registers, command, record, site)?;
     }
-    work_mode::<D, K>(counter, registers);
+    work_mode::<K>(counter, registers);
     Ok(())
 }
 
@@ -153,20 +148,15 @@ pub fn pbus_clear<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 /// work mode's pulse between its one- and two-microsecond settles: the
 /// tail of rev0 ROM `phy_pbus_clear_reg` and of libphy
 /// `phy_xtal_duty_cal`'s pass.
-pub(crate) fn work_mode<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn work_mode<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
 ) {
-    const {
-        if D::MAX_MICROS < 2 {
-            panic!("the backend completes the work mode's two-microsecond settle");
-        }
-    }
     use oer_chips_esp32s31_hal::radio::phy::{agc, pbus::port};
     if oer_chips_family_radio_phy::pbus::configure_work_mode(&mut port(registers)) {
-        D::settle(counter, SETTLE_ONE_MICRO);
+        crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
         agc::configure_pbus_work_mode_pulse(registers);
-        D::settle(counter, SETTLE_TWO_MICROS);
+        crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
         agc::clear_pbus_work_mode_pulse(registers);
     }
 }
@@ -186,16 +176,11 @@ pub enum ForceTxRx {
 /// SOURCE: complete rev0 ROM `phy_force_txrx_off` at `0x2f82_7bb0`, size
 /// `0x66`: two fresh-read replacements of bits 11:8, a one-microsecond
 /// delay after each.
-pub(crate) fn force_txrx<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn force_txrx<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     force: ForceTxRx,
 ) {
-    const {
-        if D::MAX_MICROS < 1 {
-            panic!("the backend completes the force's one-microsecond settle");
-        }
-    }
     let phases = match force {
         ForceTxRx::Hold => [
             PhyForceTxRxPhase::EnableInitialPhase,
@@ -208,7 +193,7 @@ pub(crate) fn force_txrx<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
     };
     for phase in phases {
         oer_chips_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase);
-        D::settle(counter, SETTLE_ONE_MICRO);
+        crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     }
 }
 
@@ -253,6 +238,21 @@ impl PhyForceTxRxDepth {
 }
 
 pub mod memory;
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if crate::wait::SPUN_SETTLE_MICROS < 2 {
+    panic!("the spun limit holds the clear's two-microsecond settle");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if crate::wait::SPUN_SETTLE_MICROS < 2 {
+    panic!("the spun limit holds the work mode's two-microsecond settle");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if crate::wait::SPUN_SETTLE_MICROS < 1 {
+    panic!("the spun limit holds the force's one-microsecond settle");
+};
 
 #[cfg(test)]
 mod journal_tests;

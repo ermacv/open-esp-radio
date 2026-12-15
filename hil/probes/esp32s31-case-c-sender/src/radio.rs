@@ -31,7 +31,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile,
-    RomShortDelay, TableFrequency,
+    TableFrequency,
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
     tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
@@ -88,11 +88,9 @@ const _: () = {
 
 pub(crate) type Radio = RadioDomain;
 /// The guard that RF is open, over the session's parts.
-pub(crate) type RfOpen<'p, 'a, 't> =
-    oer_chips_esp32s31_radio_phy::RfOpen<'p, 'a, RadioTimer<'t>, RomShortDelay>;
+pub(crate) type RfOpen<'p, 'a, 't> = oer_chips_esp32s31_radio_phy::RfOpen<'p, 'a, RadioTimer<'t>>;
 /// The PHY's one place in the session's frame.
-pub(crate) type Place<'a, 't> =
-    oer_chips_esp32s31_radio_phy::PhyPlace<'a, RadioTimer<'t>, RomShortDelay>;
+pub(crate) type Place<'a, 't> = oer_chips_esp32s31_radio_phy::PhyPlace<'a, RadioTimer<'t>>;
 /// The radio level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
 pub(crate) type TaskTimer = oer_chips_family_platform_executor::LevelTimer<EmbassyClock>;

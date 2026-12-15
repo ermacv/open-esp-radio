@@ -302,12 +302,7 @@ fn calibrated(
         without_tone_word_reads,
         |counter, hardware, record| {
             toned(hardware);
-            tx_iq_calibration::<RomShortDelay, _, _>(
-                counter,
-                hardware,
-                calibration(variant),
-                record,
-            )
+            tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
         },
         |counter, hardware| {
             toned(hardware);
@@ -344,7 +339,7 @@ fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
             let ran = same(
                 || models(Samples::Constant(sample_of_signal(signal))),
                 |counter, hardware, record| {
-                    tx_iq_linear_power::<RomShortDelay, _>(
+                    tx_iq_linear_power::<_>(
                         counter,
                         hardware,
                         codes,
@@ -378,7 +373,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                 }))
             },
             |counter, hardware, record| {
-                tx_iq_mis_power::<RomShortDelay, _>(
+                tx_iq_mis_power::<_>(
                     counter,
                     hardware,
                     PhyTxIqMisPowerRequest {
@@ -418,7 +413,7 @@ fn covered(
     same(
         || models(samples),
         |counter, hardware, record| {
-            tx_iq_cover::<RomShortDelay, _>(
+            tx_iq_cover::<_>(
                 counter,
                 hardware,
                 PhyTxIqCoverRequest {
@@ -551,12 +546,7 @@ fn the_calibration_departs_from_the_vendor_s_order_at_the_tone_word_s_read_alone
             |log| {
                 let (result, _) = marked(log, |counter, hardware, record| {
                     toned(hardware);
-                    tx_iq_calibration::<RomShortDelay, _, _>(
-                        counter,
-                        hardware,
-                        calibration(variant),
-                        record,
-                    )
+                    tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
                 });
                 assert!(result.is_ok(), "{variant:?}");
                 count(0, log);
@@ -632,12 +622,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
     for (variant, forces, commands) in [(Initial, 15 + 4 + 7, 0), (Loopback, 7 + 7, 4)] {
         let mut log = JournalLog::marked(on_target());
         let (result, _) = marked(&mut log, |counter, hardware, record| {
-            tx_iq_calibration::<RomShortDelay, _, _>(
-                counter,
-                hardware,
-                calibration(variant),
-                record,
-            )
+            tx_iq_calibration::<_, _>(counter, hardware, calibration(variant), record)
         });
         assert!(result.is_ok(), "{variant:?}");
         assert_eq!(
@@ -887,7 +872,7 @@ fn vendor_root<A: Answers>(
         dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
     };
     let mut record = PhyRecord::CLEAN;
-    if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+    if crate::analog::rfpll::set_table_frequency::<_>(
         counter,
         hardware,
         crate::analog::rfpll::table_frequency!(0x985),
@@ -935,14 +920,8 @@ fn rooted<A: Answers>(
         |counter, hardware, record| {
             toned(hardware);
             let mut place = PhyTxIqInitOutcome::UNMEASURED;
-            let result = tx_iq_init::<RomShortDelay, _, _>(
-                counter,
-                hardware,
-                &parameters,
-                &mut place,
-                record,
-            )
-            .map(|_| ());
+            let result =
+                tx_iq_init::<_, _>(counter, hardware, &parameters, &mut place, record).map(|_| ());
             result.map(|()| place)
         },
         |counter, hardware| {

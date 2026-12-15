@@ -130,7 +130,7 @@ fn searched(
     let (result, record) = same(
         make,
         |counter, hardware, record| {
-            crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
+            crate::tx::dc_power_detector::tx_dc_pwdet_search::<_, _>(
                 counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {
@@ -366,7 +366,7 @@ fn run(
         make,
         |counter, hardware, record| {
             let mut place = crate::tx::dc_offset::TxDc::with_power_detector_rows(dco);
-            crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+            crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
                 counter,
                 hardware,
                 &mut place,
@@ -575,7 +575,7 @@ fn the_search_is_one_span_from_its_first_access_to_its_last() {
             edges: core::cell::RefCell::new(Vec::new()),
         };
         let result = with_sensed_hardware(log, memories, |hardware| {
-            crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
+            crate::tx::dc_power_detector::tx_dc_pwdet_search::<_, _>(
                 &counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {

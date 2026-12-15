@@ -41,7 +41,7 @@ mod environment {
             |counter, hardware, record| {
                 (
                     enter_tx_calibration(counter, hardware, ENVIRONMENT, record, SITE),
-                    exit_tx_calibration::<RomShortDelay, _>(counter, hardware, record, SITE),
+                    exit_tx_calibration::<_>(counter, hardware, record, SITE),
                 )
             },
             |counter, hardware| {
@@ -83,7 +83,7 @@ mod environment {
             let (result, record) = same(
                 || devices(Conversion::After(0), PbusScript::StuckFrom(stuck)),
                 |counter, hardware, record| {
-                    exit_tx_calibration::<RomShortDelay, _>(counter, hardware, record, SITE)
+                    exit_tx_calibration::<_>(counter, hardware, record, SITE)
                 },
                 vendor_exit,
             );
@@ -133,7 +133,7 @@ mod power_attenuation {
         let (result, record) = same(
             || sampled(Conversion::After(0), samples, IDLE),
             |counter, hardware, record| {
-                crate::tx::calibration::power_attenuation::<RomShortDelay, _>(
+                crate::tx::calibration::power_attenuation::<_>(
                     counter,
                     hardware,
                     request(initial),
@@ -237,7 +237,7 @@ mod power_attenuation {
         let (result, record) = same(
             || devices(Conversion::Never, IDLE),
             |counter, hardware, record| {
-                crate::tx::calibration::power_attenuation::<RomShortDelay, _>(
+                crate::tx::calibration::power_attenuation::<_>(
                     counter,
                     hardware,
                     request(40),
@@ -316,7 +316,7 @@ mod tx_cap {
         same(
             models,
             |counter, hardware, record| {
-                crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
+                crate::tx::calibration::tx_cap_search::<_>(
                     counter,
                     hardware,
                     request(),
@@ -415,7 +415,7 @@ mod tx_cap {
             let mut record = PhyRecord::CLEAN;
             let mut attenuation = crate::tx::calibration::INITIAL_ATTENUATION;
             for (index, code) in [1, 6, 11].into_iter().enumerate() {
-                if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+                if crate::analog::rfpll::set_table_frequency::<_>(
                     counter,
                     hardware,
                     crate::analog::rfpll::TableFrequency::new(code).expect("a channel"),
@@ -429,7 +429,7 @@ mod tx_cap {
                     break;
                 }
                 if index == 0 {
-                    match crate::tx::calibration::power_attenuation::<RomShortDelay, _>(
+                    match crate::tx::calibration::power_attenuation::<_>(
                         counter,
                         hardware,
                         PhyPowerAttenuationRequest {
@@ -462,7 +462,7 @@ mod tx_cap {
         same(
             models,
             |counter, hardware, record| {
-                crate::tx::calibration::tx_cap::<RomShortDelay, _>(
+                crate::tx::calibration::tx_cap::<_>(
                     counter,
                     hardware,
                     &parameters(),
@@ -558,7 +558,7 @@ fn a_table_frequency_switches_to_its_own_index() {
     for (code, index) in [(1, 12), (6, 37), (11, 62)] {
         let mut log = JournalLog::marked(devices(Conversion::After(0), IDLE));
         let (result, _) = marked(&mut log, |counter, hardware, record| {
-            crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+            crate::analog::rfpll::set_table_frequency::<_>(
                 counter,
                 hardware,
                 crate::analog::rfpll::TableFrequency::new(code).expect("a channel of the table"),

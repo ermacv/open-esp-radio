@@ -537,7 +537,6 @@ pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time::Duration =
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the tone
 /// is not stopped and the record keeps `site`.
 pub(crate) fn power_control_point<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -562,7 +561,7 @@ pub(crate) fn power_control_point<
         );
         let mut powers = [0_i16; 2];
         for power in &mut powers {
-            let sample = crate::tx::sar::tone_sar::<D, K>(
+            let sample = crate::tx::sar::tone_sar::<K>(
                 counter,
                 registers,
                 TWO_SAMPLES,
@@ -650,7 +649,6 @@ struct Points {
 /// every way out.
 pub(crate) fn tx_power<
     'a,
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -663,7 +661,7 @@ pub(crate) fn tx_power<
 ) -> Result<TxPowerWritten<'a>, PhyFault> {
     let points = match mode {
         PhyTxPowerMode::Wifi => crate::scope::within(
-            crate::tx::calibration::TxCalibration::<D, K, _>::new(
+            crate::tx::calibration::TxCalibration::<K, _>::new(
                 counter,
                 registers,
                 record,
@@ -671,11 +669,11 @@ pub(crate) fn tx_power<
             ),
             |environment| {
                 let (registers, record) = environment.parts();
-                calibrate::<D, K>(counter, registers, parameters, mode, record, site)
+                calibrate::<K>(counter, registers, parameters, mode, record, site)
             },
         )?,
         PhyTxPowerMode::Bluetooth => {
-            calibrate::<D, K>(counter, registers, parameters, mode, record, site)?
+            calibrate::<K>(counter, registers, parameters, mode, record, site)?
         }
     };
     // The first point outside the mode's accepted range shifts every
@@ -712,10 +710,7 @@ fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
 
 /// `phy_tx_pwctrl_init_cal_new`'s channels, in the environment its mode
 /// names.
-fn calibrate<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     parameters: &PhyTxPowerParameters,
@@ -742,7 +737,7 @@ fn calibrate<
     }
     let mut channel = Some(PointChannel::FIRST);
     while let Some(this) = channel {
-        crate::analog::rfpll::set_table_frequency::<D, K>(
+        crate::analog::rfpll::set_table_frequency::<K>(
             counter,
             registers,
             this.read(&CHANNEL_FREQUENCIES),
@@ -770,7 +765,7 @@ fn calibrate<
                 // Not known: whether the first set would serve; this one is
                 // measured under another state (the capacitance written, the
                 // first point's channel), so it stays.
-                points.reference_codes = reference_codes::<D, K>(counter, registers, record, site)?;
+                points.reference_codes = reference_codes::<K>(counter, registers, record, site)?;
                 // SOURCE: libphy `phy_tx_pwctrl_init` calls
                 // `phy_set_channel_rfpll_freq_new` and `phy_set_txcap_reg`,
                 // then `phy_pwdet_ref_code`, then `phy_tx_pwctrl_init_cal_new`,
@@ -781,7 +776,7 @@ fn calibrate<
                 // (oer-notes/research/671-five-blocks-read-2026-12-13.md,
                 // D). Repeated as the vendor's: that the strobe after the
                 // reference tone changes nothing is not shown.
-                crate::analog::rfpll::set_table_frequency::<D, K>(
+                crate::analog::rfpll::set_table_frequency::<K>(
                     counter,
                     registers,
                     this.read(&CHANNEL_FREQUENCIES),
@@ -802,7 +797,7 @@ fn calibrate<
             }
         }
         let base_attenuation = mode.base_attenuation();
-        let outcome = power_control_point::<D, K>(
+        let outcome = power_control_point::<K>(
             counter,
             registers,
             PhyPowerControlPointRequest {
@@ -830,10 +825,7 @@ fn calibrate<
 
 /// The SAR's two reference codes: the reference tone, then for each code
 /// its control written and four tone conversions; then the last control.
-fn reference_codes<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+fn reference_codes<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
@@ -845,7 +837,7 @@ fn reference_codes<
     let mut codes = [0_i16; 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {
         write_reference(registers, control);
-        *code = crate::tx::sar::tone_sar::<D, K>(
+        *code = crate::tx::sar::tone_sar::<K>(
             counter,
             registers,
             FOUR_SAMPLES,

@@ -17,7 +17,6 @@ use crate::rx::iq::{
     rx_iq_total_power,
 };
 use crate::{
-    RomShortDelay,
     analog::pbus::{PbusPath, PbusPoint, Selector},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -427,7 +426,7 @@ fn vendor_root<A: Answers>(
     ready: bool,
 ) {
     let mut record = PhyRecord::CLEAN;
-    if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+    if crate::analog::rfpll::set_table_frequency::<_>(
         counter,
         hardware,
         crate::analog::rfpll::table_frequency!(0x985),
@@ -477,9 +476,7 @@ fn rooted<A: Answers>(
 ) -> (Result<u16, PhyFault>, PhyRecord) {
     same(
         make,
-        |counter, hardware, record| {
-            rx_iq_init::<RomShortDelay, _, _>(counter, hardware, &parameters, record)
-        },
+        |counter, hardware, record| rx_iq_init::<_, _>(counter, hardware, &parameters, record),
         |counter, hardware| vendor_root(counter, hardware, capacitance, search, ready),
     )
 }
@@ -501,13 +498,7 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
         same(
             || models(script),
             |counter, hardware, record| {
-                rx_iq_total_power::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    0x3ff,
-                    record,
-                    WaitSite::RxIqGain,
-                )
+                rx_iq_total_power::<_>(counter, hardware, 0x3ff, record, WaitSite::RxIqGain)
             },
             |counter, hardware| {
                 let _ended = vendor_total_power(counter, hardware, ready);
@@ -561,14 +552,7 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
         let (result, _) = same(
             || models(script),
             |counter, hardware, record| {
-                rx_iq_mismatch::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    0x4000,
-                    14,
-                    record,
-                    WaitSite::RxIqGain,
-                )
+                rx_iq_mismatch::<_>(counter, hardware, 0x4000, 14, record, WaitSite::RxIqGain)
             },
             |counter, hardware| {
                 let _ended = vendor_mismatch(counter, hardware, 0x4000, ready);
@@ -588,7 +572,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
         same(
             || models(estimating(0, signal)),
             |counter, hardware, record| {
-                rx_iq_cover::<RomShortDelay, _>(
+                rx_iq_cover::<_>(
                     counter,
                     hardware,
                     PhyRxIqCoverRequest { exponent },
@@ -658,13 +642,7 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
                 })
             },
             |counter, hardware, record| {
-                rx_iq_rf_calibration::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    request,
-                    record,
-                    WaitSite::RxIqGain,
-                )
+                rx_iq_rf_calibration::<_>(counter, hardware, request, record, WaitSite::RxIqGain)
             },
             |counter, hardware| {
                 let _ended = vendor_rf_calibration(counter, hardware, 0x30, COVER_A, ready);
@@ -758,7 +736,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
         let ran = same(
             || models(estimating(0, signal)),
             |counter, hardware, record| {
-                rx_iq_data::<RomShortDelay, _>(
+                rx_iq_data::<_>(
                     counter,
                     hardware,
                     PhyRxIqDataRequest {
@@ -799,7 +777,7 @@ fn searched(
     same(
         || models(script),
         |counter, hardware, record| {
-            rx_iq_gain::<RomShortDelay, _>(
+            rx_iq_gain::<_>(
                 counter,
                 hardware,
                 PhyRxIqGainParameters {
@@ -1020,7 +998,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     // The clean run's commands; the frequency's analog commands alone.
     let mut log = oer_tools_test_journal::JournalLog::marked(clean());
     let (result, _) = runs::marked(&mut log, |counter, hardware, record| {
-        rx_iq_init::<RomShortDelay, _, _>(counter, hardware, &root_parameters(), record)
+        rx_iq_init::<_, _>(counter, hardware, &root_parameters(), record)
     });
     assert!(result.is_ok());
     let (forces, commands) = (
@@ -1029,7 +1007,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     );
     let mut log = oer_tools_test_journal::JournalLog::marked(clean());
     let _frequency = runs::marked(&mut log, |counter, hardware, record| {
-        crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+        crate::analog::rfpll::set_table_frequency::<_>(
             counter,
             hardware,
             crate::analog::rfpll::table_frequency!(0x985),
@@ -1175,7 +1153,7 @@ fn every_force_fault_of_the_search_keeps_its_site() {
                 devices
             },
             |counter, hardware, record| {
-                rx_iq_gain::<RomShortDelay, _>(
+                rx_iq_gain::<_>(
                     counter,
                     hardware,
                     PhyRxIqGainParameters {
@@ -1228,18 +1206,12 @@ mod bounds {
     #[test]
     fn the_rx_iq_s_procedures_spin_within_their_bounds() {
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_total_power::<RomShortDelay, _>(
-                counter,
-                registers,
-                0x3ff,
-                record,
-                WaitSite::RxIqGain,
-            )
+            rx_iq_total_power::<_>(counter, registers, 0x3ff, record, WaitSite::RxIqGain)
         });
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_ESTIMATE_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_cover::<RomShortDelay, _>(
+            rx_iq_cover::<_>(
                 counter,
                 registers,
                 PhyRxIqCoverRequest { exponent: 14 },
@@ -1250,7 +1222,7 @@ mod bounds {
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_COVER_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_rf_calibration::<RomShortDelay, _>(
+            rx_iq_rf_calibration::<_>(
                 counter,
                 registers,
                 PhyRxIqRfCalibrationRequest {
@@ -1265,7 +1237,7 @@ mod bounds {
         assert!(result.is_ok());
         assert!(micros <= RX_IQ_RF_CALIBRATION_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_data::<RomShortDelay, _>(
+            rx_iq_data::<_>(
                 counter,
                 registers,
                 PhyRxIqDataRequest {
@@ -1282,7 +1254,7 @@ mod bounds {
         );
         assert!(micros <= RX_IQ_DATA_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_gain::<RomShortDelay, _>(
+            rx_iq_gain::<_>(
                 counter,
                 registers,
                 PhyRxIqGainParameters {
@@ -1304,7 +1276,7 @@ mod bounds {
         );
         assert!(micros <= RX_IQ_GAIN_BOUND.as_micros(), "{micros}");
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            rx_iq_init::<RomShortDelay, _, _>(counter, registers, &root_parameters(), record)
+            rx_iq_init::<_, _>(counter, registers, &root_parameters(), record)
         });
         assert!(result.is_ok(), "{result:?}");
         assert!(micros <= RX_IQ_INIT_BOUND.as_micros(), "{micros}");

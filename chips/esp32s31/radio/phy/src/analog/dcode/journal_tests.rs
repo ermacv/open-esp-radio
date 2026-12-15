@@ -15,7 +15,6 @@ use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
 use crate::{
-    RomShortDelay,
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
@@ -79,7 +78,7 @@ fn run(devices: Devices) -> Run {
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            dcode::<RomShortDelay, _>(log.time(), hardware, &mut record, WaitSite::BasebandDcode)
+            dcode::<_>(log.time(), hardware, &mut record, WaitSite::BasebandDcode)
         })
         .expect("each memory holds its block's window")
     };
@@ -190,12 +189,7 @@ fn the_dcode_s_order_is_the_vendor_s() {
             marked(log, |counter, hardware| {
                 // The outcome is the next test's subject; here the order.
                 let mut record = PhyRecord::CLEAN;
-                let _outcome = dcode::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    &mut record,
-                    WaitSite::BasebandDcode,
-                );
+                let _outcome = dcode::<_>(counter, hardware, &mut record, WaitSite::BasebandDcode);
             })
         },
         |log| marked(log, vendor_dcode),

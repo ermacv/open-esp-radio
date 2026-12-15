@@ -5,7 +5,7 @@
 //! where it waits on the timer (the registration, the wake, the channel's
 //! switch). Applications inject the timer and an optional observer.
 
-use crate::wait::{Kind, PhyShortDelay, delay};
+use crate::wait::{Kind, delay};
 use oer_portable_clock::Timer;
 
 mod baseband;
@@ -183,7 +183,6 @@ impl<P> MacChannelSwitch
 ///
 /// A wait refused, the MAC not idle within its polls, or `select`'s error.
 pub(crate) async fn with_mac_stopped<
-    D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     C: MacChannelSwitch,
     E: From<PhyTargetPortError>,
@@ -196,7 +195,7 @@ pub(crate) async fn with_mac_stopped<
     const IDLE: crate::record::WaitSite = crate::record::WaitSite::ChannelMacIdle;
     let waited = |refused| E::from(PhyTargetPortError::from(refused));
     channel.request_mac_stop();
-    delay::<D, _>(
+    delay::<_>(
         timer,
         Kind::Settle,
         MAC_CHANNEL_SETTLE_US,
@@ -207,7 +206,7 @@ pub(crate) async fn with_mac_stopped<
     .map_err(waited)?;
     for _ in 0..MAC_IDLE_POLLS {
         if channel.mac_active_state() == 0 {
-            delay::<D, _>(
+            delay::<_>(
                 timer,
                 Kind::Settle,
                 MAC_CHANNEL_IDLE_SETTLE_US,
@@ -220,7 +219,7 @@ pub(crate) async fn with_mac_stopped<
             channel.restart_mac();
             return Ok(());
         }
-        delay::<D, _>(timer, Kind::Completion, 1, state.record_mut(), IDLE)
+        delay::<_>(timer, Kind::Completion, 1, state.record_mut(), IDLE)
             .await
             .map_err(waited)?;
     }
@@ -252,14 +251,14 @@ impl From<PhyTargetPortError> for ChannelError {
 ///
 /// The raw state is not a registration proof, so this entry stays inside the
 /// crate; callers select channels through the concurrent domain.
-pub(crate) fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyObserver>(
+pub(crate) fn select_phy_channel_with_hal<P, O: PhyObserver>(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally),
     state: &mut PhyState,
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), ChannelError> {
-    channel::channel::<D, _, _, _>(
+    channel::channel::<_, _, _>(
         timer,
         channel,
         observer,
@@ -271,19 +270,15 @@ pub(crate) fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyObserver>(
 }
 
 /// Stop, retune and restart through a temporary borrow of the HAL owner.
-pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
-    D: PhyShortDelay,
-    P,
-    O: PhyObserver,
->(
+pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<P, O: PhyObserver>(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally),
     state: &mut PhyState,
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), ChannelError> {
-    with_mac_stopped::<D, _, _, _>(timer, channel, state, async |channel, state| {
-        select_phy_channel_with_hal::<D, _, _>(timer, state, request, channel, observer)
+    with_mac_stopped::<_, _, _>(timer, channel, state, async |channel, state| {
+        select_phy_channel_with_hal::<_, _>(timer, state, request, channel, observer)
     })
     .await
 }

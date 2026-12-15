@@ -23,9 +23,9 @@
 //! and a level is made only from the one it lies in:
 //!
 //! ```compile_fail,E0308
-//! use oer_chips_esp32s31_radio_phy::{RomShortDelay, wake::{CalibrationMode, SoftwareFrequency}};
+//! use oer_chips_esp32s31_radio_phy::{wake::{CalibrationMode, SoftwareFrequency}};
 //! fn skip<R>(mode: &mut CalibrationMode<'_, R>) {
-//!     let _ = SoftwareFrequency::within::<RomShortDelay, ()>(mode);
+//!     let _ = SoftwareFrequency::within::<()>(mode);
 //! }
 //! ```
 //!
@@ -39,13 +39,11 @@
 //! all inside it.
 
 use core::convert::Infallible;
-use core::marker::PhantomData;
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl};
 
 use crate::scope::Level;
-use crate::wait::PhyShortDelay;
 
 /// The baseband in the calibration mode (`phy_set_mode(calibration)`):
 /// idle at its take-down. The wake's outermost level.
@@ -83,33 +81,30 @@ impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
 /// The TX/RX forced off (`phy_force_txrx_off_new(1)`), released at its
 /// take-down (`phy_force_txrx_off_new(0)`). Made from the calibration
 /// mode's level, which it borrows.
-pub struct ForcedTxRx<'r, 'k, D, K: ?Sized, R> {
+pub struct ForcedTxRx<'r, 'k, K: ?Sized, R> {
     counter: &'k K,
     registers: &'r mut R,
-    delay: PhantomData<D>,
 }
 
-impl<'r, 'k, D, K: ?Sized, R> ForcedTxRx<'r, 'k, D, K, R> {
+impl<'r, 'k, K: ?Sized, R> ForcedTxRx<'r, 'k, K, R> {
     /// The level inside `mode`, its settles on `counter`, not yet set up.
     pub fn within(mode: &'r mut CalibrationMode<'_, R>, counter: &'k K) -> Self {
         Self {
             counter,
             registers: &mut *mode.registers,
-            delay: PhantomData,
         }
     }
 }
 
-impl<D, K, R> Level for ForcedTxRx<'_, '_, D, K, R>
+impl<K, R> Level for ForcedTxRx<'_, '_, K, R>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     type Fault = Infallible;
 
     fn set_up(&mut self) -> Result<(), Infallible> {
-        crate::analog::pbus::force_txrx::<D, _>(
+        crate::analog::pbus::force_txrx::<_>(
             self.counter,
             self.registers,
             crate::analog::pbus::ForceTxRx::Hold,
@@ -118,7 +113,7 @@ where
     }
 
     fn take_down(&mut self) -> Option<Infallible> {
-        crate::analog::pbus::force_txrx::<D, _>(
+        crate::analog::pbus::force_txrx::<_>(
             self.counter,
             self.registers,
             crate::analog::pbus::ForceTxRx::Release,
@@ -138,7 +133,7 @@ pub struct SoftwareFrequency<'r, R> {
 
 impl<'r, R> SoftwareFrequency<'r, R> {
     /// The level inside `forced`, not yet set up.
-    pub fn within<D, K: ?Sized>(forced: &'r mut ForcedTxRx<'_, '_, D, K, R>) -> Self {
+    pub fn within<K: ?Sized>(forced: &'r mut ForcedTxRx<'_, '_, K, R>) -> Self {
         Self {
             registers: &mut *forced.registers,
         }
@@ -229,7 +224,7 @@ pub fn configure_i2c_master_registers<R: SharedPhyAccess>(
 /// `phy_freq_chan_en_sw` inside the calibration: the synthesizer switched
 /// to the channel `index`, a settle of one microsecond, the switch
 /// cleared.
-pub(crate) fn restore_channel_frequency<D: PhyShortDelay, R: SharedPhyAccess>(
+pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
     counter: &(impl oer_portable_settle::SettleCounter + ?Sized),
     index: u8,
@@ -238,7 +233,7 @@ pub(crate) fn restore_channel_frequency<D: PhyShortDelay, R: SharedPhyAccess>(
         calibrating.registers,
         index,
     );
-    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
     oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(calibrating.registers);
 }
 
@@ -268,7 +263,7 @@ pub(crate) mod bus {
     use crate::analog::i2c::PhyRfInitParameterSnapshot;
     use crate::fault::PhyFault;
     use crate::record::{PhyRecord, WaitSite};
-    use crate::wait::{PhyShortDelay, WaitTally};
+    use crate::wait::WaitTally;
 
     /// `phy_i2c_init1`'s bias registers.
     pub(crate) fn bias_registers<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess>(
@@ -287,16 +282,12 @@ pub(crate) mod bus {
 
     /// `phy_open_i2c_xpd_new(false)`: the power and the SDM's poll; a poll
     /// that never sees the SDM stable goes on, the record keeping it.
-    pub(crate) fn open_i2c_power<
-        D: PhyShortDelay,
-        K: SettleCounter + WaitTally + ?Sized,
-        R: SharedPhyAccess,
-    >(
+    pub(crate) fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess>(
         calibrating: &mut BbpllCalibrating<'_, R>,
         counter: &K,
         record: &mut PhyRecord,
     ) -> Result<(), PhyFault> {
-        crate::analog::i2c::open_i2c_power::<D, K>(
+        crate::analog::i2c::open_i2c_power::<K>(
             counter,
             calibrating.registers,
             record,

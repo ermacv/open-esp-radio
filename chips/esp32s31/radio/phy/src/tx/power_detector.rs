@@ -79,10 +79,7 @@ pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
 /// saw ready, the record keeping `site`. An entry that failed takes down
 /// the work mode alone; a later fault takes the calibration path down
 /// first.
-pub(crate) fn pwdet<
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub(crate) fn pwdet<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     environment: crate::tx::calibration::PhyTxCalibrationParameters,
@@ -91,7 +88,7 @@ pub(crate) fn pwdet<
 ) -> Result<[i16; 2], crate::fault::PhyFault> {
     use crate::tx::calibration::{CalibrationPath, PbusDebug};
     crate::scope::within(
-        PbusDebug::<D, K, _>::new(counter, registers, record, environment, site),
+        PbusDebug::<K, _>::new(counter, registers, record, environment, site),
         |debug| {
             let (registers, record) = debug.parts();
             crate::scope::within(
@@ -109,7 +106,7 @@ pub(crate) fn pwdet<
                         // Complete rev0 ROM `phy_pwdet_ref_code+0x26` and
                         // `+0x52` store the raw `phy_get_tone_sar_dout_(4)`
                         // return value directly.
-                        *code = crate::tx::sar::tone_sar::<D, K>(
+                        *code = crate::tx::sar::tone_sar::<K>(
                             counter,
                             registers,
                             SAMPLES_PER_REFERENCE,

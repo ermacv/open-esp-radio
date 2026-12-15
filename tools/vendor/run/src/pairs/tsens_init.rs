@@ -17,7 +17,7 @@ use oer_chips_esp32s31_hal::{
         registers::journal::{HostIdle, RadioMemories, with_temperature_device},
     },
 };
-use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
+
 use oer_tools_analysis_journal_run::planes::{Asked, Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Region, Width};
@@ -77,7 +77,7 @@ fn run_ours<'c>(
 ) -> Result<usize, String> {
     with_temperature_device(log, memories, |device| {
         let _powered = device.power_on_for_registration(|| {
-            <RomShortDelay as PhyShortDelay>::settle(counter, SAR_I2C_RESET_SETTLE);
+            oer_chips_esp32s31_radio_phy::wait::short_settle(counter, SAR_I2C_RESET_SETTLE);
         });
         log.entries().len()
     })

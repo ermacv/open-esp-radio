@@ -22,7 +22,7 @@ use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
 use std::vec::Vec;
 
 use crate::{
-    PhyConfig, PhyState, RomShortDelay,
+    PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, force_txrx},
     fault::PhyFault,
     target_port::{
@@ -129,7 +129,7 @@ fn registered_accesses(
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        super::run(crate::target_port::register_state::<_, RomShortDelay, _>(
+        super::run(crate::target_port::register_state::<_, _>(
             &timer,
             hardware,
             &mut state,
@@ -166,7 +166,7 @@ fn force_down() -> Vec<Place> {
     let timer = super::Stepping(log.time());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
-        force_txrx::<RomShortDelay, _>(&timer, hardware, ForceTxRx::Release);
+        force_txrx::<_>(&timer, hardware, ForceTxRx::Release);
     })
     .expect("each memory holds its block's window");
     log.accesses()
@@ -300,9 +300,7 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let timer = super::Stepping(log.time());
     let start = log.time().now();
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        crate::target_port::registration::before_calibration::<RomShortDelay, _, _>(
-            &timer, hardware,
-        )
+        crate::target_port::registration::before_calibration::<_, _>(&timer, hardware)
     })
     .expect("each memory holds its block's window");
     assert_eq!(answer, Ok(()));

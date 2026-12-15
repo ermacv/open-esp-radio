@@ -9,7 +9,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_chips_esp32s31_radio_phy::{
-    RomShortDelay, open_i2c_power, open_i2c_xpd,
+    open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
 use oer_tools_analysis_journal_run::planes::Mark;
@@ -89,15 +89,10 @@ fn run_ours<'c>(
     with_sensed_hardware(log, memories, |hardware| {
         let ended = match case {
             OpenI2c::WithDelay => crate::ours::to_end(
-                open_i2c_xpd::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    &mut record,
-                    WaitSite::ColdOpenI2c,
-                ),
+                open_i2c_xpd::<_>(counter, hardware, &mut record, WaitSite::ColdOpenI2c),
                 crate::registration::POLLS,
             ),
-            OpenI2c::PowerOnly => Some(Ok(open_i2c_power::<RomShortDelay, _>(
+            OpenI2c::PowerOnly => Some(Ok(open_i2c_power::<_>(
                 counter,
                 hardware,
                 &mut record,

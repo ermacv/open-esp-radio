@@ -23,7 +23,6 @@ use oer_chips_esp32s31_hal::radio::phy::{
 
 use crate::journal_runs::{self as runs, marked, poll, same, settle, vendor_force};
 use crate::{
-    RomShortDelay,
     analog::pbus::{PbusPath, PbusPoint, Selector},
     calibration::estimator::PhyDcIqEstimateRequest,
     fault::PhyFault,
@@ -249,7 +248,7 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
             let (result, record) = same(
                 || devices(script(ready, active)),
                 |counter, hardware, record| {
-                    crate::calibration::estimator::dc_iq::<RomShortDelay, _>(
+                    crate::calibration::estimator::dc_iq::<_>(
                         counter,
                         hardware,
                         DC_IQ_REQUEST,
@@ -384,7 +383,7 @@ mod rx_dc_offset {
         let (result, record) = same(
             devices,
             |counter, hardware, record| {
-                crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
+                crate::rx::dc_offset::rx_dco::<_>(
                     counter,
                     hardware,
                     configuration,
@@ -494,7 +493,7 @@ mod rx_dc_offset {
                     constant([accumulator, -accumulator, 0x40]),
                 ));
                 let (result, _) = marked(&mut log, |counter, hardware, record| {
-                    crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
+                    crate::rx::dc_offset::rx_dco::<_>(
                         counter,
                         hardware,
                         CONFIGURATIONS[0],
@@ -715,7 +714,7 @@ mod rx_saturation {
                 let (result, record) = same(
                     || devices_with(Pbus::new(pbus), script(Readiness::Never, active)),
                     |counter, hardware, record| {
-                        crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+                        crate::rx::saturation::rx_saturation::<_>(
                             counter,
                             hardware,
                             record,
@@ -795,7 +794,7 @@ mod signal_power {
                 let (result, record) = same(
                     || devices(script(ready, 0)),
                     |counter, hardware, record| {
-                        crate::rx::signal_power::signal_power::<RomShortDelay, _>(
+                        crate::rx::signal_power::signal_power::<_>(
                             counter,
                             hardware,
                             shift,
@@ -1183,7 +1182,7 @@ mod crystal_duty {
         same(
             make,
             |counter, hardware, record| {
-                crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                crate::analog::crystal_duty::crystal_duty::<_>(
                     counter,
                     hardware,
                     PARAMETER,
@@ -1255,7 +1254,7 @@ mod crystal_duty {
         };
         let mut record = PhyRecord::CLEAN;
         let result = with_sensed_hardware(log, memories, |hardware| {
-            crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+            crate::analog::crystal_duty::crystal_duty::<_>(
                 &counter,
                 hardware,
                 PARAMETER,
@@ -1461,7 +1460,7 @@ mod crystal_duty {
                 )
             },
             |counter, hardware, record| {
-                let outcome = crate::analog::crystal_duty::crystal_duty::<RomShortDelay, _>(
+                let outcome = crate::analog::crystal_duty::crystal_duty::<_>(
                     counter,
                     hardware,
                     PARAMETER,
@@ -1530,12 +1529,8 @@ mod crystal_duty {
                     )
                 },
                 |counter, hardware, record| {
-                    let prepared = Prepared::<RomShortDelay, _, _>::new(
-                        counter,
-                        hardware,
-                        record,
-                        WaitSite::CrystalDuty,
-                    );
+                    let prepared =
+                        Prepared::<_, _>::new(counter, hardware, record, WaitSite::CrystalDuty);
                     crate::scope::within(prepared, |_| body(fails))
                 },
                 |counter, hardware| {
@@ -1614,7 +1609,7 @@ mod bounds {
         let run = timed(
             never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
             |counter, registers, record| {
-                crate::calibration::estimator::dc_iq::<RomShortDelay, _>(
+                crate::calibration::estimator::dc_iq::<_>(
                     counter,
                     registers,
                     DC_IQ_REQUEST,
@@ -1644,7 +1639,7 @@ mod bounds {
         let run = timed(
             never_ready(PbusScript::Idle(HostIdle::AtFirstRead)),
             |counter, registers, record| {
-                crate::rx::signal_power::signal_power::<RomShortDelay, _>(
+                crate::rx::signal_power::signal_power::<_>(
                     counter,
                     registers,
                     12,
@@ -1674,7 +1669,7 @@ mod bounds {
     #[test]
     fn the_rx_saturation_spins_within_its_bound() {
         let run = timed(never_ready(longest()), |counter, registers, record| {
-            crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+            crate::rx::saturation::rx_saturation::<_>(
                 counter,
                 registers,
                 record,
@@ -1696,7 +1691,7 @@ mod bounds {
         let out = timed(
             never_ready(PbusScript::Idle(HostIdle::NeverAfterCommand)),
             |counter, registers, record| {
-                let result = crate::rx::saturation::rx_saturation::<RomShortDelay, _>(
+                let result = crate::rx::saturation::rx_saturation::<_>(
                     counter,
                     registers,
                     record,
@@ -1726,7 +1721,7 @@ mod bounds {
         let run = timed(
             devices_with(Pbus::new(longest()), far),
             |counter, registers, record| {
-                crate::rx::dc_offset::rx_dco::<RomShortDelay, _>(
+                crate::rx::dc_offset::rx_dco::<_>(
                     counter,
                     registers,
                     [0x0100_0100; 2],

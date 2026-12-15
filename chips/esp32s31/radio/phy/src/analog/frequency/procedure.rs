@@ -24,7 +24,6 @@ use crate::{
     },
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    wait::PhyShortDelay,
 };
 use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
 
@@ -195,10 +194,7 @@ const SDM_REGISTER_SIX: Byte = routed_byte!(analog_i2c::sdm::low::LOW.address())
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and [`WaitSite::ChannelFrequencyInit`].
-pub(crate) fn channel_frequency_init<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyChannelFrequencyInitRequest,
@@ -214,7 +210,7 @@ pub(crate) fn channel_frequency_init<
             frequency_code,
             offset: 0,
         };
-        let nominal = set_frequency::<D, _>(counter, registers, point(0x985), record, SITE)?;
+        let nominal = set_frequency::<_>(counter, registers, point(0x985), record, SITE)?;
         write_field(counter, registers, CAP_RANGE, record, SITE)?;
         write_field(counter, registers, RFPLL_ON, record, SITE)?;
         // SOURCE: libphy `phy_get_rf_freq_init` (Blobray `function-records`,
@@ -230,9 +226,9 @@ pub(crate) fn channel_frequency_init<
         // 1797193492149606361, leases #2574-#2577, 2026-12-13). Not known:
         // other boards, other temperatures, and whether the calibration can
         // settle on another value than the selection; so the reads stay.
-        let low = set_frequency::<D, _>(counter, registers, point(0x960), record, SITE)?;
+        let low = set_frequency::<_>(counter, registers, point(0x960), record, SITE)?;
         let low_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
-        let high = set_frequency::<D, _>(counter, registers, point(0x9a0), record, SITE)?;
+        let high = set_frequency::<_>(counter, registers, point(0x9a0), record, SITE)?;
         let high_frequency_cap = read_calibrated_cap(counter, registers, record, SITE)?;
         let sdm_register_six = read_byte(counter, registers, SDM_REGISTER_SIX, record, SITE)?;
         let table = frequency_table(

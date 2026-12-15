@@ -17,7 +17,6 @@ use crate::{
     },
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    wait::PhyShortDelay,
 };
 
 /// The channels `phy_dcode_cal_init` visits, from its four-byte table.
@@ -92,7 +91,7 @@ pub(crate) fn reset_ckgen<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
 /// [`PhyFault::FrequencyReady`]: a channel's frequency was not ready;
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out. The record
 /// keeps `site`.
-pub fn dcode<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub fn dcode<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -100,7 +99,7 @@ pub fn dcode<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTally + ?Size
 ) -> Result<PhyDcodeOutcome, PhyFault> {
     let mut codes = [[0; 2]; CHANNELS.len()];
     for (frequency, pair) in CHANNELS.into_iter().zip(codes.iter_mut()) {
-        set_table_frequency::<D, _>(counter, registers, frequency, record, site)?;
+        set_table_frequency::<_>(counter, registers, frequency, record, site)?;
         reset_ckgen(counter, registers, record, site)?;
         for (code, field) in pair.iter_mut().zip([DCODE_LOW, DCODE_HIGH]) {
             *code = read_field(counter, registers, field, record, site)?;

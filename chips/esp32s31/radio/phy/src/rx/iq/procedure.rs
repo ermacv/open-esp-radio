@@ -27,7 +27,7 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
     scope::{Level, within},
     tx::iq::{PhyTxIqCoefficientKind, tx_iq_loopback},
-    wait::{PhyShortDelay, WaitTally},
+    wait::WaitTally,
 };
 
 /// The cover's passes. SOURCE: libphy `phy_rxiq_cover_mg_mp`.
@@ -128,7 +128,7 @@ pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
 ///
 /// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
-fn rx_iq_estimate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R, T>(
+fn rx_iq_estimate<K: SettleCounter + WaitTally + ?Sized, R, T>(
     counter: &K,
     registers: &mut R,
     control: u16,
@@ -140,10 +140,10 @@ where
     R: SharedPhyAccess,
 {
     use crate::calibration::estimator::{await_ready, disable, enable};
-    enable::<D, K>(counter, registers, control);
-    let readiness = await_ready::<D, K>(counter, registers);
+    enable::<K>(counter, registers, control);
+    let readiness = await_ready::<K>(counter, registers);
     let value = readiness.ready.then(|| read(registers));
-    disable::<D, K>(counter, registers);
+    disable::<K>(counter, registers);
     value.ok_or_else(|| {
         record.exhausted(site, Transaction::EstimatorReady);
         PhyFault::EstimatorReady
@@ -155,14 +155,14 @@ where
 /// # Errors
 ///
 /// As [`rx_iq_estimate`].
-pub(crate) fn rx_iq_total_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     control: u16,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<i32, PhyFault> {
-    rx_iq_estimate::<D, K, _, _>(
+    rx_iq_estimate::<K, _, _>(
         counter,
         registers,
         control,
@@ -180,7 +180,7 @@ pub(crate) fn rx_iq_total_power<D: PhyShortDelay, K: SettleCounter + WaitTally +
 /// # Errors
 ///
 /// As [`rx_iq_estimate`].
-pub(crate) fn rx_iq_mismatch<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     control: u16,
@@ -188,7 +188,7 @@ pub(crate) fn rx_iq_mismatch<D: PhyShortDelay, K: SettleCounter + WaitTally + ?S
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<[i8; 2], PhyFault> {
-    rx_iq_estimate::<D, K, _, _>(
+    rx_iq_estimate::<K, _, _>(
         counter,
         registers,
         control,
@@ -232,7 +232,7 @@ fn write_coefficients(registers: &mut impl SharedPhyAccess, gain: i8, phase: i8)
 /// # Errors
 ///
 /// As [`rx_iq_mismatch`].
-pub(crate) fn rx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyRxIqCoverRequest,
@@ -246,7 +246,7 @@ pub(crate) fn rx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
     for _ in 0..COVER_PASSES {
         (gain, phase) = write_coefficients(registers, gain, phase);
         let [gain_correction, phase_correction] =
-            rx_iq_mismatch::<D, K>(counter, registers, control, request.exponent, record, site)?;
+            rx_iq_mismatch::<K>(counter, registers, control, request.exponent, record, site)?;
         gain = gain.wrapping_add(gain_correction);
         phase = phase.wrapping_sub(phase_correction);
     }
@@ -338,7 +338,7 @@ impl<R: SharedPhyAccess> Level for RfTone<'_, R> {
 /// # Errors
 ///
 /// As [`rx_iq_cover`]; the tone is off first.
-pub(crate) fn rx_iq_rf_calibration<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_rf_calibration<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyRxIqRfCalibrationRequest,
@@ -355,7 +355,7 @@ pub(crate) fn rx_iq_rf_calibration<D: PhyShortDelay, K: SettleCounter + WaitTall
         },
         |tone| {
             let (registers, record) = tone.parts();
-            rx_iq_cover::<D, K>(
+            rx_iq_cover::<K>(
                 counter,
                 registers,
                 PhyRxIqCoverRequest {
@@ -409,7 +409,7 @@ fn mean(first: i8, second: i8) -> i8 {
 /// # Errors
 ///
 /// As [`rx_iq_rf_calibration`].
-pub(crate) fn rx_iq_data<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyRxIqDataRequest,
@@ -419,7 +419,7 @@ pub(crate) fn rx_iq_data<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
     let mut previous = [0_i8; 2];
     let mut sum = [0_i16; 2];
     for attempt in 0..DATA_ATTEMPTS {
-        let [gain, phase] = rx_iq_rf_calibration::<D, K>(
+        let [gain, phase] = rx_iq_rf_calibration::<K>(
             counter,
             registers,
             PhyRxIqRfCalibrationRequest {
@@ -476,7 +476,7 @@ const fn power_in_window(power: i32) -> bool {
 /// a bus byte (the same site), of the DC offset (the record keeps
 /// [`WaitSite::RxDcOffset`]) or of an estimate (the record keeps
 /// [`WaitSite::RxIqGain`]); the tone is off first.
-pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     parameters: PhyRxIqGainParameters,
@@ -516,7 +516,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
         PhyTxIqCoefficientKind::Phase,
         phase,
     );
-    dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+    dco_configuration = crate::rx::dc_offset::rx_dco::<K>(
         counter,
         registers,
         dco_configuration,
@@ -548,7 +548,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
             },
             |tone| {
                 let (registers, record) = tone.parts();
-                rx_iq_total_power::<D, K>(counter, registers, POWER_CONTROL, record, site)
+                rx_iq_total_power::<K>(counter, registers, POWER_CONTROL, record, site)
             },
         )?;
         if power_in_window(power) {
@@ -572,7 +572,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
                 site,
             )?;
         }
-        dco_configuration = crate::rx::dc_offset::rx_dco::<D, K>(
+        dco_configuration = crate::rx::dc_offset::rx_dco::<K>(
             counter,
             registers,
             dco_configuration,
@@ -581,7 +581,7 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
         )?
         .configuration;
     }
-    let data = rx_iq_data::<D, K>(
+    let data = rx_iq_data::<K>(
         counter,
         registers,
         PhyRxIqDataRequest {
@@ -609,22 +609,19 @@ pub(crate) fn rx_iq_gain<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
 /// mode; every write runs past a fault, as the vendor's TX-off forces do,
 /// and the first fault answers. A set-up that fails in its middle is taken
 /// down whole, so every way out ends with the pairs off in the work mode.
-struct ReceivePath<'a, D, K: ?Sized, R> {
+struct ReceivePath<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    delay: core::marker::PhantomData<D>,
 }
 
-impl<D, K: ?Sized, R> ReceivePath<'_, D, K, R> {
+impl<K: ?Sized, R> ReceivePath<'_, K, R> {
     fn parts(&mut self) -> (&mut R, &mut PhyRecord) {
         (self.registers, self.record)
     }
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
-    for ReceivePath<'_, D, K, R>
-{
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for ReceivePath<'_, K, R> {
     type Fault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
@@ -671,7 +668,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
             );
             fault = fault.or(forced.err());
         }
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         fault
     }
 }
@@ -717,17 +714,13 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
 /// [`WaitSite::RxIqInitFrequency`]), of the capacitance's byte (the record
 /// keeps [`WaitSite::RxIqInit`]), of a level's set-up or of the gain
 /// ([`rx_iq_gain`]); every level set up is taken down first.
-pub(crate) fn rx_iq_init<
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
->(
+pub(crate) fn rx_iq_init<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     parameters: &PhyRxIqInitParameters,
     record: &mut PhyRecord,
 ) -> Result<u16, PhyFault> {
-    crate::analog::rfpll::set_table_frequency::<D, K>(
+    crate::analog::rfpll::set_table_frequency::<K>(
         counter,
         registers,
         FREQUENCY,
@@ -743,17 +736,16 @@ pub(crate) fn rx_iq_init<
         record,
         WaitSite::RxIqInit,
     )?;
-    let receive_path = ReceivePath::<D, K, R> {
+    let receive_path = ReceivePath::<K, R> {
         counter,
         registers,
         record,
-        delay: core::marker::PhantomData,
     };
     let gain = within(receive_path, |receive_path| {
         let (registers, record) = receive_path.parts();
         within(Correction { registers, record }, |correction| {
             let (registers, record) = correction.parts();
-            rx_iq_gain::<D, K>(
+            rx_iq_gain::<K>(
                 counter,
                 registers,
                 PhyRxIqGainParameters {

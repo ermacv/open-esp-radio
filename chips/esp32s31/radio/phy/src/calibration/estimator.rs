@@ -24,7 +24,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
-        PhyShortDelay, Polled, WaitTally,
+        Polled, WaitTally,
         poll::{poll_ended, poll_started},
     },
 };
@@ -184,15 +184,10 @@ pub(crate) struct Readiness {
 /// estimator takes: [`READINESS_SAMPLES`] reads at most, a hold of
 /// [`READINESS_HOLD_MICROS`] after each that is not ready, tallied as one
 /// poll of [`Polled::DcIqReadiness`].
-pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
 ) -> Readiness {
-    const {
-        if (D::MAX_MICROS as u64) < READINESS_HOLD_MICROS {
-            panic!("the backend completes the estimator poll's hold");
-        }
-    }
     let started = poll_started(counter);
     let mut reads = 0_u32;
     let mut readiness = Readiness {
@@ -211,7 +206,7 @@ pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
             // in a halfword that wraps.
             readiness.activity_edges = readiness.activity_edges.wrapping_add(1);
         }
-        D::settle(counter, READINESS_HOLD);
+        crate::wait::short_settle(counter, READINESS_HOLD);
     }
     poll_ended(
         counter,
@@ -226,19 +221,14 @@ pub(crate) fn await_ready<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
 /// The estimator's start, as the vendor's `phy_iq_est_enable` begins it:
 /// the control word, the start's enable, its 1 µs, the measurement's
 /// enable. The readiness poll ([`await_ready`]) follows.
-pub(crate) fn enable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn enable<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     control: u16,
 ) {
-    const {
-        if (D::MAX_MICROS as u64) < ENABLE_SETTLE_MICROS {
-            panic!("the backend completes the estimator's enable settle");
-        }
-    }
     configure_target(registers, control);
     set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Enabled));
-    D::settle(counter, ENABLE_SETTLE);
+    crate::wait::short_settle(counter, ENABLE_SETTLE);
     set_enable_target(
         registers,
         PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Enabled),
@@ -247,20 +237,15 @@ pub(crate) fn enable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
 
 /// The vendor's `phy_iq_est_disable`, whole: the measurement's disable,
 /// its 1 µs, the start's disable.
-pub(crate) fn disable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
+pub(crate) fn disable<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
 ) {
-    const {
-        if (D::MAX_MICROS as u64) < ENABLE_SETTLE_MICROS {
-            panic!("the backend completes the estimator's disable settle");
-        }
-    }
     set_enable_target(
         registers,
         PhyDcIqEnable::Measurement(PhyEstimatorMeasurement::Disabled),
     );
-    D::settle(counter, ENABLE_SETTLE);
+    crate::wait::short_settle(counter, ENABLE_SETTLE);
     set_enable_target(registers, PhyDcIqEnable::Start(PhyEstimatorStart::Disabled));
 }
 
@@ -273,17 +258,17 @@ pub(crate) fn disable<D: PhyShortDelay, K: SettleCounter + ?Sized>(
 ///
 /// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
-pub(crate) fn dc_iq<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyDcIqEstimateRequest,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
-    enable::<D, K>(counter, registers, request.control);
-    let readiness = await_ready::<D, K>(counter, registers);
+    enable::<K>(counter, registers, request.control);
+    let readiness = await_ready::<K>(counter, registers);
     let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
-    disable::<D, K>(counter, registers);
+    disable::<K>(counter, registers);
     match accumulators {
         Some(accumulators) => Ok(PhyDcIqEstimateOutcome {
             request,
@@ -391,6 +376,21 @@ pub fn calculate_dc_iq_estimate(
     let power = phy_linear_to_db(linear, 0).wrapping_add(8) >> 4;
     PhyDcIqEstimate { i, q, power }
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < READINESS_HOLD_MICROS {
+    panic!("the spun limit holds the estimator poll's hold");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < ENABLE_SETTLE_MICROS {
+    panic!("the spun limit holds the estimator's enable settle");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < ENABLE_SETTLE_MICROS {
+    panic!("the spun limit holds the estimator's disable settle");
+};
 
 #[cfg(test)]
 mod tests;

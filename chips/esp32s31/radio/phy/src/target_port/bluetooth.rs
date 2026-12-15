@@ -11,8 +11,6 @@
 //! the machine's it replaces, block for block against the vendor
 //! (`cargo vendor-run registration`).
 
-use core::marker::PhantomData;
-
 use oer_chips_esp32s31_hal::{
     radio::phy::i2c::{
         BluetoothTxPowerControlOperation as Control, run_bluetooth_tx_power_control,
@@ -43,7 +41,7 @@ use crate::{
         },
         sar::Unwatched,
     },
-    wait::{PhyShortDelay, Polled, poll::observed},
+    wait::{Polled, poll::observed},
 };
 
 /// The path the TX power calibration reads and forces again.
@@ -55,7 +53,7 @@ const FORCED_PATH: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::First);
 /// published between the force-TX/RX pair its nesting `depth` asks for.
 /// The radio's failure is the inner answer, with its site in the record;
 /// the port's the outer.
-pub(super) fn bluetooth_tx_gain_init<D, T, R>(
+pub(super) fn bluetooth_tx_gain_init<T, R>(
     timer: &T,
     registers: &mut R,
     state: &mut PhyState,
@@ -63,7 +61,6 @@ pub(super) fn bluetooth_tx_gain_init<D, T, R>(
     depth: PhyForceTxRxDepth,
 ) -> Result<Result<(), PhyBluetoothTxGainInitFailure>, PhyTargetPortError>
 where
-    D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
@@ -90,7 +87,7 @@ where
     // SOURCE: libphy `phy_bt_tx_gain_init`'s
     // `phy_set_channel_rfpll_freq_new(0x985, …, 0)`: a frequency of the
     // table, its switch and no capacitor search (tasks/648 row 5).
-    if let Err(fault) = crate::analog::rfpll::set_table_frequency::<D, _>(
+    if let Err(fault) = crate::analog::rfpll::set_table_frequency::<_>(
         timer,
         registers,
         crate::analog::rfpll::table_frequency!(0x985),
@@ -105,7 +102,7 @@ where
     // COPY: the three Bluetooth rows (24 bytes) out of this frame's place,
     // the step's own: nothing reads them after it.
     let mut dc = TxDc::UNMEASURED;
-    let rows = match tx_dc::<D, _>(
+    let rows = match tx_dc::<_>(
         timer,
         registers,
         PhyTxDcMode::Bluetooth,
@@ -116,21 +113,15 @@ where
         Ok(written) => written.place().power_detector_rows(),
         Err(fault) => return Ok(Err(Failure::TxDc(fault))),
     };
-    let power = match bluetooth_tx_power::<D, _, _>(
-        timer,
-        registers,
-        record,
-        power,
-        registration,
-        rows[0],
-    )? {
-        Ok(power) => power,
-        Err(failure) => return Ok(Err(Failure::TxPower(failure))),
-    };
+    let power =
+        match bluetooth_tx_power::<_, _>(timer, registers, record, power, registration, rows[0])? {
+            Ok(power) => power,
+            Err(failure) => return Ok(Err(Failure::TxPower(failure))),
+        };
     // COPY: the rows into this frame's place and out of it again (24 bytes
     // each way), the step's own.
     let mut place = TxDc::with_power_detector_rows(rows);
-    if let Err(fault) = super::calibration::tx_dc_pwdet::<D, _, _>(
+    if let Err(fault) = super::calibration::tx_dc_pwdet::<_, _>(
         timer,
         registers,
         &mut place,
@@ -150,29 +141,28 @@ where
         // (oer-notes/research/620-step2-2026-12-07.md).
         base: 0,
     });
-    publish_gain::<D, _, _>(timer, registers, &image, depth);
+    publish_gain::<_, _>(timer, registers, &image, depth);
     Ok(Ok(()))
 }
 
 /// `phy_bt_set_tx_gain_new` after its calculation: the gain memory
 /// between a `phy_force_txrx_off_new` pair entered at `depth`; the grant
 /// callbacks around the pair are empty on this target.
-pub(super) fn publish_gain<D, K, R>(
+pub(super) fn publish_gain<K, R>(
     timer: &K,
     registers: &mut R,
     image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
     depth: PhyForceTxRxDepth,
 ) where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     if let Some(enter) = depth.enter() {
-        force_txrx::<D, _>(timer, registers, enter);
+        force_txrx::<_>(timer, registers, enter);
     }
     crate::hardware::publish_bluetooth_tx_gain_memory(registers, image);
     if let Some(leave) = depth.leave() {
-        force_txrx::<D, _>(timer, registers, leave);
+        force_txrx::<_>(timer, registers, leave);
     }
 }
 
@@ -208,17 +198,16 @@ impl From<BluetoothTxPowerFault> for Stop {
 /// bytes at the set-up to write them back; ours writes the value the
 /// registration's analog I2C configuration wrote there (`registration`),
 /// which they hold whenever this level is made (tasks/681).
-pub struct BluetoothTxPowerLevel<'a, D, K: ?Sized, R> {
+pub struct BluetoothTxPowerLevel<'a, K: ?Sized, R> {
     pub(super) timer: &'a K,
     pub(super) registers: &'a mut R,
     pub(super) record: &'a mut PhyRecord,
     pub(super) environment: PhyTxCalibrationParameters,
     /// The registration's value of the four control registers.
     pub(super) registration: u8,
-    pub(super) short: PhantomData<D>,
 }
 
-impl<'a, D, K: ?Sized, R> BluetoothTxPowerLevel<'a, D, K, R> {
+impl<'a, K: ?Sized, R> BluetoothTxPowerLevel<'a, K, R> {
     /// The level over the PHY's `registers`, its environment
     /// `environment`, the control written back to `registration` at its
     /// end; not yet set up: [`crate::scope::within`] or its waiting form
@@ -237,12 +226,11 @@ impl<'a, D, K: ?Sized, R> BluetoothTxPowerLevel<'a, D, K, R> {
             record,
             environment,
             registration,
-            short: PhantomData,
         }
     }
 }
 
-impl<D, K, R> BluetoothTxPowerLevel<'_, D, K, R>
+impl<K, R> BluetoothTxPowerLevel<'_, K, R>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -317,9 +305,8 @@ where
     }
 }
 
-impl<D, K, R> Level for BluetoothTxPowerLevel<'_, D, K, R>
+impl<K, R> Level for BluetoothTxPowerLevel<'_, K, R>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
@@ -345,7 +332,7 @@ where
             })
             .err()
             .map(BluetoothTxPowerFault::Port);
-        let environment = exit_tx_calibration::<D, _>(
+        let environment = exit_tx_calibration::<_>(
             self.timer,
             self.registers,
             self.record,
@@ -360,7 +347,7 @@ where
 /// the receive path forced, the forced path read and forced again, the TX
 /// path forced, the four DC codes `dco` programmed, and the TX power in
 /// its Bluetooth mode. The body's failure is kept over the take-down's.
-pub(super) fn bluetooth_tx_power<D, K, R>(
+pub(super) fn bluetooth_tx_power<K, R>(
     timer: &K,
     registers: &mut R,
     record: &mut PhyRecord,
@@ -369,22 +356,20 @@ pub(super) fn bluetooth_tx_power<D, K, R>(
     dco: [u16; 4],
 ) -> Result<Result<PhyBluetoothTxPowerOutcome, PhyBluetoothTxPowerFailure>, PhyTargetPortError>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    let level = BluetoothTxPowerLevel::<D, K, R> {
+    let level = BluetoothTxPowerLevel::<K, R> {
         timer,
         registers,
         record,
         environment: parameters.environment,
         registration,
-        short: PhantomData,
     };
-    let answer = within(level, |level: &mut BluetoothTxPowerLevel<'_, D, K, R>| {
+    let answer = within(level, |level: &mut BluetoothTxPowerLevel<'_, K, R>| {
         level.force_paths(dco).map_err(Stop::Failure)?;
         let mut place = PhyTxPowerOutcome::UNMEASURED;
-        tx_power::<D, _>(
+        tx_power::<_>(
             level.timer,
             level.registers,
             &parameters,

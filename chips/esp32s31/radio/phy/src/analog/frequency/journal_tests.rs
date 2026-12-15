@@ -43,7 +43,6 @@ use super::{
     phy_frequency_memory_record, read_word, record_address,
 };
 use crate::{
-    RomShortDelay,
     analog::{
         i2c::{Address, analog_i2c},
         rfpll::{
@@ -526,7 +525,7 @@ fn initialize<S: AnalogSpace>(
     let result = {
         let log = &log;
         with_sensed_hardware(log, memories, |hardware| {
-            channel_frequency_init::<RomShortDelay, _>(log.time(), hardware, request, &mut record)
+            channel_frequency_init::<_>(log.time(), hardware, request, &mut record)
         })
         .expect("each memory holds its block's window")
     };
@@ -987,7 +986,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     }
     let mut record = PhyRecord::CLEAN;
     let run = |code: u16, hardware: &mut MarkedHardware<'_, '_, S>, record: &mut PhyRecord| {
-        set_frequency::<RomShortDelay, _>(
+        set_frequency::<_>(
             counter,
             hardware,
             RfpllFrequencyRequest {
@@ -1088,12 +1087,8 @@ fn a_cold_initialization_s_order_is_the_vendor_s() {
             marked(log, &|counter, hardware| {
                 // The outcome is the other tests' subject; here the order.
                 let mut record = PhyRecord::CLEAN;
-                let _outcome = channel_frequency_init::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    CHANNEL_INIT,
-                    &mut record,
-                );
+                let _outcome =
+                    channel_frequency_init::<_>(counter, hardware, CHANNEL_INIT, &mut record);
             })
         },
         |log| {

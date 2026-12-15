@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
 use oer_chips_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
+    NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
 use oer_portable_memory::Occupied;
 
@@ -19,7 +19,7 @@ pub async fn reunite<T>(
 {
     let sensor = partitions.sensor.power_on_for_registration(|| {});
     let mut slot = MaybeUninit::uninit();
-    let place = PhyPlace::<_, RomShortDelay>::place(
+    let place = PhyPlace::<_>::place(
         &mut slot,
         &mut shared,
         &mut partitions.phy,

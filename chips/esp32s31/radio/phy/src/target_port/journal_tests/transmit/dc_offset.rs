@@ -200,7 +200,7 @@ fn run(
         make,
         |counter, hardware, record| {
             let mut place = TxDc::UNMEASURED;
-            crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
+            crate::tx::dc_offset::tx_dc::<_>(
                 counter,
                 hardware,
                 mode,

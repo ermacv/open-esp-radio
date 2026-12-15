@@ -13,7 +13,7 @@ use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
-    PhyConfig, PhyState, RomShortDelay,
+    PhyConfig, PhyState,
     calibration::baseband::PhyBbInitFailure as Failure,
     target_port::{NoopPhyObserver, PhyTargetPortError},
 };
@@ -79,7 +79,7 @@ fn program_on<A: Answers>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        crate::target_port::baseband::baseband::<RomShortDelay, _, _, _>(
+        crate::target_port::baseband::baseband::<_, _, _>(
             &timer,
             hardware,
             &mut NoopPhyObserver,
@@ -108,11 +108,11 @@ fn vendor_order<A: Answers>(
     hardware.enable_phy_calibration_clock();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
-    transmit::<RomShortDelay, _, _>(timer, hardware, state)?;
+    transmit::<_, _>(timer, hardware, state)?;
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
-    receive::<RomShortDelay, _, _>(timer, hardware, state)?;
+    receive::<_, _>(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
-    channel::<RomShortDelay, _, _, _>(
+    channel::<_, _, _>(
         timer,
         hardware,
         &mut NoopPhyObserver,
@@ -325,14 +325,14 @@ fn the_core_s_take_down_follows_the_program_s() {
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let answer = crate::target_port::baseband::baseband::<RomShortDelay, _, _, _>(
+        let answer = crate::target_port::baseband::baseband::<_, _, _>(
             &timer,
             hardware,
             &mut NoopPhyObserver,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
         );
-        crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(&timer, hardware);
+        crate::target_port::owner::take_down_phy_registers::<_>(&timer, hardware);
         answer
     })
     .expect("each memory holds its block's window");
@@ -343,7 +343,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         .map(|access| (access.region, access.offset, access.direction))
         .collect();
     let take_down = places_of(make, |hardware| {
-        crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(
+        crate::target_port::owner::take_down_phy_registers::<_>(
             &super::Stepping(&oer_portable_time_virtual::VirtualCounter::new(0, 1)),
             hardware,
         );
@@ -463,7 +463,7 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
     assert_eq!((off.marker, off.word), (on.marker, on.word));
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
-        receive::<RomShortDelay, _, _>(timer, hardware, state)
+        receive::<_, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
     let writes: std::vec::Vec<_> = log
@@ -512,7 +512,7 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
     assert_eq!(bit.word, off.word);
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
-        receive::<RomShortDelay, _, _>(timer, hardware, state)
+        receive::<_, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
     let mut before = 0;

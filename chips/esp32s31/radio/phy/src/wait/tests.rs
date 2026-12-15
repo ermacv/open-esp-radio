@@ -10,28 +10,11 @@ mod delays {
     use oer_portable_clock::Clock;
     use oer_portable_time::{Duration, Instant};
 
-    use super::super::{Kind, PhyShortDelay, delay};
+    use super::super::{Kind, delay};
     use crate::record::{ExhaustedWait, PhyRecord, Transaction, WaitSite};
 
     /// The site the cases' waits name.
     const SITE: WaitSite = WaitSite::ChannelMacIdle;
-
-    std::thread_local! {
-        static SETTLED: Cell<u32> = const { Cell::new(0) };
-    }
-
-    struct Short;
-
-    impl PhyShortDelay for Short {
-        const MAX_MICROS: u32 = 20;
-
-        fn settle<K: oer_portable_settle::SettleCounter + ?Sized>(
-            _: &K,
-            limit: oer_portable_settle::SettleLimit,
-        ) {
-            SETTLED.with(|settled| settled.set(settled.get() + limit.micros()));
-        }
-    }
 
     fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Output> {
         future.poll(&mut Context::from_waker(Waker::noop()))
@@ -41,18 +24,13 @@ mod delays {
     fn a_short_settle_completes_at_once_without_the_timer() {
         let mut record = PhyRecord::CLEAN;
         let clock: VirtualClock = VirtualClock::new();
-        SETTLED.with(|settled| settled.set(0));
         assert_eq!(
-            poll(pin!(delay::<Short, _>(
-                &clock,
-                Kind::Settle,
-                20,
-                &mut record,
-                SITE
-            ))),
+            poll(pin!(delay(&clock, Kind::Settle, 20, &mut record, SITE))),
             Poll::Ready(Ok(()))
         );
-        assert_eq!(SETTLED.with(Cell::get), 20);
+        // Spun at the first poll: its twenty microseconds passed on the
+        // counter, and no deadline was armed.
+        assert!(clock.now() >= Instant::from_micros(20));
         assert_eq!(clock.next_deadline(), None);
     }
 
@@ -61,8 +39,7 @@ mod delays {
         let mut record = PhyRecord::CLEAN;
         for (kind, micros) in [(Kind::Settle, 21), (Kind::Completion, 1)] {
             let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
-            SETTLED.with(|settled| settled.set(0));
-            let mut wait = pin!(delay::<Short, _>(&clock, kind, micros, &mut record, SITE));
+            let mut wait = pin!(delay(&clock, kind, micros, &mut record, SITE));
             clock.advance(Duration::from_micros(micros - 1)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             assert_eq!(
@@ -71,7 +48,8 @@ mod delays {
             );
             clock.advance(Duration::from_micros(1)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Ready(Ok(())));
-            assert_eq!(SETTLED.with(Cell::get), 0);
+            // Timed, not spun: the clock stands where the test moved it.
+            assert_eq!(clock.now(), Instant::from_micros(100 + micros));
         }
     }
 
@@ -80,13 +58,7 @@ mod delays {
         let mut record = PhyRecord::CLEAN;
         let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(u64::MAX - 1));
         {
-            let mut wait = pin!(delay::<Short, _>(
-                &clock,
-                Kind::Completion,
-                2,
-                &mut record,
-                SITE
-            ));
+            let mut wait = pin!(delay(&clock, Kind::Completion, 2, &mut record, SITE));
             assert_eq!(
                 poll(wait.as_mut()),
                 Poll::Ready(Err(super::super::PhyWaitRefused::Deadline))
@@ -128,17 +100,11 @@ mod delays {
         let kept = Kept::default();
         let timer = PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(delay::<Short, _>(
-                &timer,
-                Kind::Settle,
-                20,
-                &mut record,
-                SITE
-            ))),
+            poll(pin!(delay(&timer, Kind::Settle, 20, &mut record, SITE))),
             Poll::Ready(Ok(()))
         );
         for (kind, micros, late) in [(Kind::Settle, 21, 4), (Kind::Completion, 1, 2)] {
-            let mut wait = pin!(delay::<Short, _>(&timer, kind, micros, &mut record, SITE));
+            let mut wait = pin!(delay(&timer, kind, micros, &mut record, SITE));
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             clock.advance(Duration::from_micros(micros + late)).unwrap();
             assert_eq!(poll(wait.as_mut()), Poll::Ready(Ok(())));
@@ -146,7 +112,9 @@ mod delays {
         assert_eq!(
             *kept.0.borrow(),
             [
-                (Waited::SettleSpun, 20, 0),
+                // The spin samples the counter, a microsecond a read: its
+                // twenty microseconds and the read that saw them.
+                (Waited::SettleSpun, 20, 21),
                 (Waited::SettleTimed, 21, 25),
                 (Waited::Completion, 1, 3),
             ]
@@ -160,13 +128,7 @@ mod delays {
         let kept = Kept::default();
         let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
-            poll(pin!(delay::<Short, _>(
-                &timer,
-                Kind::Completion,
-                2,
-                &mut record,
-                SITE
-            ))),
+            poll(pin!(delay(&timer, Kind::Completion, 2, &mut record, SITE))),
             Poll::Ready(Err(super::super::PhyWaitRefused::Deadline))
         );
         assert!(kept.0.borrow().is_empty());

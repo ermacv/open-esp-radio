@@ -1,7 +1,7 @@
 //! Hardware wait reasons and the PHY's waits on the image's monotonic time.
 //!
 //! A PHY wait is either a short minimum settle, which completes inside the
-//! exclusive hardware transaction through a [`PhyShortDelay`], or a wait on
+//! exclusive hardware transaction, spun ([`short_settle`]), or a wait on
 //! the caller's [`oer_portable_clock::Timer`]: scheduling backoff, long settles and
 //! readiness retries. [`delay`] chooses between them.
 
@@ -25,18 +25,24 @@ pub enum Kind {
     Settle,
 }
 
-/// Blocking settle used inside one already-admitted PHY hardware transaction.
+/// The longest settle that is spun where it is asked: a settle of up to
+/// this many microseconds is part of its hardware transaction and arms no
+/// timer; a longer one, and every completion, waits on the timer.
 ///
-/// Short analog settles are part of the transaction itself. They must not arm
-/// an executor timer or return `Pending`: the radio cannot do useful work in
-/// the interval and the vendor implementation uses the same blocking model.
-pub trait PhyShortDelay {
-    /// Largest minimum settle that the backend can complete synchronously.
-    const MAX_MICROS: u32;
+/// SOURCE: `oer_portable_settle::SettleLimit::MAX`, the 20 µs a settle may
+/// spin (CLAUDE.md, Execution: "a settle of up to 20 µs").
+pub const SPUN_SETTLE_MICROS: u32 = {
+    let micros = SettleLimit::MAX.as_micros();
+    if micros > u32::MAX as u64 {
+        panic!("a spun settle's length fits a u32");
+    }
+    micros as u32
+};
 
-    /// Complete a short minimum settle of `limit` on `counter`, without
-    /// constructing a future.
-    fn settle<K: SettleCounter + ?Sized>(counter: &K, limit: SettleLimit);
+/// A short settle of `limit`, spun on `counter`: the vendor's blocking
+/// `ets_delay_us` inside one admitted hardware transaction.
+pub fn short_settle<K: SettleCounter + ?Sized>(counter: &K, limit: SettleLimit) {
+    oer_portable_settle::hold(oer_portable_settle::Settle::new(limit, counter));
 }
 
 /// What a counted wait was, by how it ran.
@@ -355,22 +361,22 @@ pub(crate) const SETTLE_ONE_MICRO: SettleLimit = SettleLimit::constant::<1>();
 /// The vendor's two-microsecond settle.
 pub(crate) const SETTLE_TWO_MICROS: SettleLimit = SettleLimit::constant::<2>();
 
-/// The settle of a table's `micros`, if `S` completes it synchronously: not
-/// zero and at most [`PhyShortDelay::MAX_MICROS`].
-pub(crate) const fn short_limit<S: PhyShortDelay>(micros: u64) -> Option<SettleLimit> {
-    if micros == 0 || micros > S::MAX_MICROS as u64 {
+/// The settle of a table's `micros`, if it is spun: not zero and at most
+/// [`SPUN_SETTLE_MICROS`].
+pub(crate) const fn short_limit(micros: u64) -> Option<SettleLimit> {
+    if micros == 0 || micros > SPUN_SETTLE_MICROS as u64 {
         None
     } else {
         SettleLimit::new(Duration::from_micros(micros))
     }
 }
 
-/// The settle of a wait of `kind` and `micros`, if it is a short settle `S`
-/// completes synchronously. Readiness retries keep their timer cadence at any
+/// The settle of a wait of `kind` and `micros`, if it is a short settle,
+/// spun. Readiness retries keep their timer cadence at any
 /// size.
-const fn synchronous_settle<S: PhyShortDelay>(kind: Kind, micros: u64) -> Option<SettleLimit> {
+const fn synchronous_settle(kind: Kind, micros: u64) -> Option<SettleLimit> {
     if matches!(kind, Kind::Settle) {
-        short_limit::<S>(micros)
+        short_limit(micros)
     } else {
         None
     }
@@ -379,12 +385,9 @@ const fn synchronous_settle<S: PhyShortDelay>(kind: Kind, micros: u64) -> Option
 /// A short settle of `limit`, spun at once through `S` on `timer`'s
 /// counter and tallied as [`Waited::SettleSpun`] where the tally counts,
 /// as [`delay`] tallies one. It takes no deadline, so nothing refuses it.
-pub(crate) fn settle<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
-    timer: &T,
-    limit: SettleLimit,
-) {
+pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, limit: SettleLimit) {
     let start = T::COUNTS.then(|| timer.now());
-    S::settle(timer, limit);
+    short_settle(timer, limit);
     if let Some(start) = start {
         let taken = timer.now().saturating_duration_since(start).as_micros();
         timer.waited(Waited::SettleSpun, u64::from(limit.micros()), taken);
@@ -400,7 +403,7 @@ pub enum PhyWaitRefused {
 
 /// Wait at least `micros` for `kind`.
 ///
-/// A short settle completes at its first poll through `S`, counted on
+/// A short settle completes at its first poll, spun on
 /// `timer`'s counter; every other wait ends on `timer` at the deadline taken
 /// when this is called, so the time before the first poll counts.
 ///
@@ -408,14 +411,14 @@ pub enum PhyWaitRefused {
 ///
 /// The wait did not run its length; the caller must not act as if it had.
 /// `record` keeps the refusal at `site` before it is returned.
-pub fn delay<'a, S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
+pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &'a T,
     kind: Kind,
     micros: u64,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> impl Future<Output = Result<(), PhyWaitRefused>> + 'a {
-    let settle = synchronous_settle::<S>(kind, micros);
+    let settle = synchronous_settle(kind, micros);
     // A spun settle reads the clock only for a tally that counts.
     let start = (T::COUNTS || settle.is_none()).then(|| timer.now());
     let deadline = match (settle, start) {
@@ -425,7 +428,7 @@ pub fn delay<'a, S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized
     async move {
         let waited = match (settle, deadline) {
             (Some(limit), _) => {
-                S::settle(timer, limit);
+                short_settle(timer, limit);
                 Waited::SettleSpun
             }
             (None, Some(Some(deadline))) => {

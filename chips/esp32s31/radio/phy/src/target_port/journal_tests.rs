@@ -22,7 +22,7 @@ use super::radio_lifecycle;
 use oer_portable_time_virtual::VirtualCounter;
 
 use crate::journal_runs::{self as runs, Mark, Marking};
-use crate::{PhyConfig, PhyState, RomShortDelay};
+use crate::{PhyConfig, PhyState};
 
 /// The transmit tests' timer (they move onto [`Marking`] with
 /// their own migration): a timer over a run's time: each sample of its settle counter moves it
@@ -91,13 +91,13 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
             .map_err(super::PhyTargetPortError::from)
             .and_then(|()| {
-                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
+                radio_lifecycle::execute_rf_close_with_hal::<_>(
                     &timer,
                     hardware,
                     state.record_mut(),
                 )
             });
-        let woken = run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+        let woken = run(radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
@@ -115,7 +115,7 @@ fn wake<A: Answers>(log: &mut JournalLog<A, Mark>) {
     let timer = Marking::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_sensed_hardware(log, memories, |hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+        run(radio_lifecycle::execute_rf_wake_with_hal(
             &timer,
             hardware,
             &mut state,
@@ -297,13 +297,10 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
         };
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
-        <RomShortDelay as crate::wait::PhyShortDelay>::settle(
-            timer,
-            crate::wait::SETTLE_TWO_MICROS,
-        );
+        crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
         agc::disable(hardware);
         clock::clear_rf_baseband_control(hardware);
-        <RomShortDelay as crate::wait::PhyShortDelay>::settle(timer, crate::wait::SETTLE_ONE_MICRO);
+        crate::wait::short_settle(timer, crate::wait::SETTLE_ONE_MICRO);
         bus(
             hardware,
             routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
@@ -334,11 +331,7 @@ fn the_close_s_order_is_the_vendor_s() {
         |log| {
             let mut record = crate::record::PhyRecord::CLEAN;
             let closed = on(log, |timer, hardware| {
-                radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
-                    timer,
-                    hardware,
-                    &mut record,
-                )
+                radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
             });
             assert_eq!(closed, Ok(()));
         },
@@ -484,7 +477,7 @@ fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
     let mut log = JournalLog::marked(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+        run(radio_lifecycle::execute_rf_wake_with_hal(
             timer,
             hardware,
             &mut state,
@@ -563,7 +556,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
         let log = &log;
         let timer = AtEnd(Marking::new(log));
         with_sensed_hardware(log, memories, |hardware| {
-            run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+            run(radio_lifecycle::execute_rf_wake_with_hal(
                 &timer,
                 hardware,
                 &mut state,
@@ -624,7 +617,7 @@ fn wake_take_downs() -> std::vec::Vec<Place> {
     on(&mut log, |timer, hardware| {
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
+        crate::analog::pbus::force_txrx::<_>(
             timer,
             hardware,
             crate::analog::pbus::ForceTxRx::Release,
@@ -644,11 +637,7 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
     let mut log = JournalLog::marked(ready_at_once());
     on(&mut log, |timer, hardware| {
         frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
-            timer,
-            hardware,
-            crate::analog::pbus::ForceTxRx::Hold,
-        );
+        crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Hold);
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
     });
     places(&log)
@@ -756,11 +745,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         let mut log = JournalLog::marked(devices);
         let mut record = crate::record::PhyRecord::CLEAN;
         let closed = on(&mut log, |timer, hardware| {
-            radio_lifecycle::execute_rf_close_with_hal::<RomShortDelay, _>(
-                timer,
-                hardware,
-                &mut record,
-            )
+            radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
         });
         (closed, record, off_the_bus(&log))
     };
@@ -792,7 +777,7 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
     let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
     let mut state = PhyState::new(PhyConfig::production());
     let woken = on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+        run(radio_lifecycle::execute_rf_wake_with_hal(
             timer,
             hardware,
             &mut state,
@@ -850,7 +835,7 @@ fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
     let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
     let mut state = PhyState::new(PhyConfig::production());
     let woken = on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+        run(radio_lifecycle::execute_rf_wake_with_hal(
             &Late(timer),
             hardware,
             &mut state,
@@ -899,7 +884,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             let log = &log;
             let timer = Marking::new(log);
             with_sensed_hardware(log, memories, |hardware| {
-                run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+                run(radio_lifecycle::execute_rf_wake_with_hal(
                     &timer,
                     hardware,
                     &mut state,

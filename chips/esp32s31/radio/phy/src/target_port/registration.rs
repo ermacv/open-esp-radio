@@ -17,8 +17,6 @@
 //! failure takes down the levels it is inside of, and none it did not
 //! reach.
 
-use core::marker::PhantomData;
-
 use oer_chips_esp32s31_hal::{
     radio::phy::{frequency, i2c, i2c::Host, prelude},
     system::owner::PhyInitializationAccess,
@@ -33,7 +31,6 @@ use crate::{
     record::WaitSite,
     scope::{Level, within_waiting},
     state::PhyState,
-    wait::PhyShortDelay,
 };
 
 /// The samples of a busy I2C master after its reset pulse, each 1 µs
@@ -81,15 +78,13 @@ pub enum PhyRegisterFailed {
 /// `phy_force_txrx_off_new(1)` after the common control's preparation,
 /// taken down by the hardware frequency control (`phy_en_hw_set_freq`) and
 /// the force's release (`phy_force_txrx_off_new(0)`).
-struct ForceHeld<'r, 't, D, T, R> {
+struct ForceHeld<'r, 't, T, R> {
     timer: &'t T,
     registers: &'r mut R,
-    delay: PhantomData<D>,
 }
 
-impl<D, T, R> Level for ForceHeld<'_, '_, D, T, R>
+impl<T, R> Level for ForceHeld<'_, '_, T, R>
 where
-    D: PhyShortDelay,
     T: oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
@@ -97,13 +92,13 @@ where
 
     fn set_up(&mut self) -> Result<(), Self::Fault> {
         frequency::prepare_common_phy_control(self.registers);
-        force_txrx::<D, _>(self.timer, self.registers, ForceTxRx::Hold);
+        force_txrx::<_>(self.timer, self.registers, ForceTxRx::Hold);
         Ok(())
     }
 
     fn take_down(&mut self) -> Option<Self::Fault> {
         frequency::set_hardware_control(self.registers, PhyFrequencyControl::Hardware);
-        force_txrx::<D, _>(self.timer, self.registers, ForceTxRx::Release);
+        force_txrx::<_>(self.timer, self.registers, ForceTxRx::Release);
         None
     }
 }
@@ -150,21 +145,20 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
 /// The prelude inside the force's level: the frequency module's reset, the
 /// hardware frequency control off and its 2 µs, each I2C master reset when
 /// busy (`phy_i2c_master_reset`). The master that stays busy, if one does.
-pub(super) fn before_calibration<D, T, R>(timer: &T, registers: &mut R) -> Result<(), Host>
+pub(super) fn before_calibration<T, R>(timer: &T, registers: &mut R) -> Result<(), Host>
 where
-    D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
     frequency::reset_module(registers);
     frequency::set_hardware_control(registers, PhyFrequencyControl::Software);
-    crate::wait::settle::<D, _>(timer, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::settle::<_>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
         if i2c::sample_master_reset_busy(registers, host) {
             i2c::pulse_master_reset(registers, host);
             let mut idle = false;
             for _ in 0..PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT {
-                crate::wait::settle::<D, _>(timer, crate::wait::SETTLE_ONE_MICRO);
+                crate::wait::settle::<_>(timer, crate::wait::SETTLE_ONE_MICRO);
                 if !i2c::sample_master_reset_busy(registers, host) {
                     idle = true;
                     break;
@@ -206,7 +200,7 @@ where
 ///   has no need (the owner's decision, tasks/671, 2026-12-13); the points
 ///   between the vendor's families are listed for step 13 in
 ///   oer-notes/research/671-yields-2026-12-13.md.
-pub(super) async fn registration<D, T, R, O>(
+pub(super) async fn registration<T, R, O>(
     timer: &T,
     registers: &mut R,
     observer: &mut O,
@@ -214,18 +208,13 @@ pub(super) async fn registration<D, T, R, O>(
     channel: ChannelRequest,
 ) -> Result<Result<(), PhyRegisterFailure>, PhyTargetPortError>
 where
-    D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {
-    let held = ForceHeld::<D, T, R> {
-        timer,
-        registers,
-        delay: PhantomData,
-    };
-    within_waiting(held, async |held: &mut ForceHeld<'_, '_, D, T, R>| {
-        if let Err(host) = before_calibration::<D, T, R>(timer, held.registers) {
+    let held = ForceHeld::<T, R> { timer, registers };
+    within_waiting(held, async |held: &mut ForceHeld<'_, '_, T, R>| {
+        if let Err(host) = before_calibration::<T, R>(timer, held.registers) {
             return Ok(Err(PhyRegisterFailure::I2cMasterResetTimedOut { host }));
         }
         state.begin_full_calibration(crate::PhyConfig::production());
@@ -241,12 +230,11 @@ where
                     },
                     async |clock: &mut CalibrationClock<'_, R>| {
                         if let Err(fault) =
-                            super::rf_init::rf_init::<D, _, _>(timer, clock.registers, state)
-                                .await?
+                            super::rf_init::rf_init::<_, _>(timer, clock.registers, state).await?
                         {
                             return Ok(Err(PhyRegisterFailure::Rf(fault)));
                         }
-                        if let Err(failure) = super::baseband::baseband::<D, _, _, _>(
+                        if let Err(failure) = super::baseband::baseband::<_, _, _>(
                             timer,
                             clock.registers,
                             observer,

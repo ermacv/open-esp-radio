@@ -44,7 +44,6 @@ use crate::{
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
-    wait::PhyShortDelay,
 };
 
 /// The channel's longest stretch nested in a caller's pair (the common
@@ -102,16 +101,14 @@ impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
 
 /// The forced TX/RX of `phy_force_txrx_off_new`'s pair at `depth`: what
 /// its enter and its leave select, nothing where they select nothing.
-struct Forced<'r, 'k, D, K: ?Sized, R> {
+struct Forced<'r, 'k, K: ?Sized, R> {
     counter: &'k K,
     registers: &'r mut R,
     depth: PhyForceTxRxDepth,
-    delay: core::marker::PhantomData<D>,
 }
 
-impl<D, K, R> Level for Forced<'_, '_, D, K, R>
+impl<K, R> Level for Forced<'_, '_, K, R>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
@@ -119,14 +116,14 @@ where
 
     fn set_up(&mut self) -> Result<(), Infallible> {
         if let Some(force) = self.depth.enter() {
-            crate::analog::pbus::force_txrx::<D, _>(self.counter, self.registers, force);
+            crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, force);
         }
         Ok(())
     }
 
     fn take_down(&mut self) -> Option<Infallible> {
         if let Some(force) = self.depth.leave() {
-            crate::analog::pbus::force_txrx::<D, _>(self.counter, self.registers, force);
+            crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, force);
         }
         None
     }
@@ -168,7 +165,7 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
 ///
 /// A procedure stopped it (its site in the record), after the take-downs
 /// of the scopes it had opened.
-pub fn channel<D, K, R, O>(
+pub fn channel<K, R, O>(
     counter: &K,
     registers: &mut R,
     observer: &mut O,
@@ -177,7 +174,6 @@ pub fn channel<D, K, R, O>(
     request: ChannelRequest,
 ) -> Result<(), Failure>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
@@ -188,19 +184,18 @@ where
         },
         |agc: &mut AgcOff<'_, R>| {
             within(
-                Forced::<D, _, _> {
+                Forced::<_, _> {
                     counter,
                     registers: &mut *agc.registers,
                     depth,
-                    delay: core::marker::PhantomData,
                 },
-                |forced: &mut Forced<'_, '_, D, K, R>| {
+                |forced: &mut Forced<'_, '_, K, R>| {
                     within(
                         BbpllCalibration {
                             registers: &mut *forced.registers,
                         },
                         |bbpll: &mut BbpllCalibration<'_, R>| {
-                            tune::<D, _, _, _>(
+                            tune::<_, _, _>(
                                 counter,
                                 bbpll.registers,
                                 observer,
@@ -222,7 +217,7 @@ where
 /// channel's own frequency, the TX gain and its pair's release, the TX
 /// capacitance read back into the command memory, the channel's bandwidth
 /// and the RX compensation again.
-fn tune<D, K, R, O>(
+fn tune<K, R, O>(
     counter: &K,
     registers: &mut R,
     observer: &mut O,
@@ -231,7 +226,6 @@ fn tune<D, K, R, O>(
     request: ChannelRequest,
 ) -> Result<(), Failure>
 where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
@@ -246,7 +240,7 @@ where
     .map_err(Failure::Temperature)?;
     state.apply_temperature_outcome(temperature);
     observer.temperature_completed(temperature);
-    crate::analog::rfpll::set_table_frequency::<D, _>(
+    crate::analog::rfpll::set_table_frequency::<_>(
         counter,
         registers,
         request.frequency,
@@ -277,7 +271,7 @@ where
         registers,
         u32::from(crate::channel::channel_to_frequency(channel_number(tuned))),
     );
-    publish_wifi_gain::<D, _, _>(counter, registers, state, tuned, depth);
+    publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
     let captured = crate::analog::i2c::read_byte(
         counter,
         registers,
@@ -289,7 +283,7 @@ where
     frequency::publish_tx_cap(registers, captured);
     frequency::configure_channel_cbw(registers, width);
     if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {
-        channel_14_branch::<D, _, _>(counter, registers, state, tuned, depth);
+        channel_14_branch::<_, _>(counter, registers, state, tuned, depth);
     }
     agc::configure_rx_compensation(registers);
     Ok(())
@@ -297,14 +291,13 @@ where
 
 /// `phy_wifi_set_tx_gain_new(channel, 0)`: the Wi-Fi gain image of `tuned`
 /// published whole.
-fn publish_wifi_gain<D, K, R>(
+fn publish_wifi_gain<K, R>(
     counter: &K,
     registers: &mut R,
     state: &PhyState,
     tuned: crate::analog::rfpll::TableFrequency,
     depth: PhyForceTxRxDepth,
 ) where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
@@ -324,7 +317,7 @@ fn publish_wifi_gain<D, K, R>(
     // nested inside this one: its enter selects nothing at any depth past
     // the outermost, its leave forces again at depth one.
     if let Some(force) = depth.nested().leave() {
-        crate::analog::pbus::force_txrx::<D, _>(counter, registers, force);
+        crate::analog::pbus::force_txrx::<_>(counter, registers, force);
     }
 }
 
@@ -341,14 +334,13 @@ fn publish_wifi_gain<D, K, R>(
 /// makes is not kept here: the tuned channel answers it
 /// ([`PhyState::channel_power_cap`]), and the per-rate table is built by
 /// its owner ([`crate::PhyChannelPowerCap`] says what departs).
-fn channel_14_branch<D, K, R>(
+fn channel_14_branch<K, R>(
     counter: &K,
     registers: &mut R,
     state: &PhyState,
     tuned: crate::analog::rfpll::TableFrequency,
     depth: PhyForceTxRxDepth,
 ) where
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
@@ -374,5 +366,5 @@ fn channel_14_branch<D, K, R>(
     // whether the hardware needs the gain memory written again after
     // channel 14's field; only a stand run on channel 14 can show it, and
     // none is made without the owner's word, so it stays.
-    publish_wifi_gain::<D, _, _>(counter, registers, state, tuned, depth);
+    publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
 }

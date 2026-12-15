@@ -17,7 +17,7 @@ use oer_chips_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
-    PhyConfig, PhyState, RomShortDelay,
+    PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
     channel::ChannelRequest,
     port_error::PhyTargetPortError,
@@ -283,7 +283,7 @@ fn program<A: Answers>(
 ) -> Ran<Result<CalibrationProgress, Failure>> {
     over(log, prepare, async |timer, hardware, grant, state| {
         let decided = vendor_decided(state, Measured::new(temperature_of(state)), threshold);
-        calibration::<RomShortDelay, _, _, _, _>(
+        calibration::<_, _, _, _>(
             timer,
             hardware,
             grant,
@@ -312,10 +312,10 @@ fn common_inner<A: Answers>(
 ) -> Result<(), Failure> {
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<RomShortDelay, _, _>(timer, hardware, parameters, tables, record)
+    crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)
         .map_err(Failure::RxGain)?;
     let request = TUNED;
-    crate::target_port::channel::channel::<RomShortDelay, _, _, _>(
+    crate::target_port::channel::channel::<_, _, _>(
         timer,
         hardware,
         &mut NoopPhyObserver,
@@ -336,14 +336,14 @@ fn common_forced<A: Answers>(
     state: &mut PhyState,
 ) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
-    crate::analog::pbus::pbus_clear::<RomShortDelay, _>(
+    crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
         state.record_mut(),
         WaitSite::TrackingPbusClear,
     )
     .map_err(|_| Failure::PbusClearTimedOut)?;
-    let codes = crate::analog::dcode::dcode::<RomShortDelay, _>(
+    let codes = crate::analog::dcode::dcode::<_>(
         timer,
         hardware,
         state.record_mut(),
@@ -368,7 +368,7 @@ fn transmit_inner<A: Answers>(
     let mut observer = NoopPhyObserver;
     let slot = crate::target_port::ObserverSlot::new(&mut observer);
     let (dc, record) = state.tx_dc_and_record();
-    let _measurements = crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+    let _measurements = crate::target_port::calibration::tx_dc_pwdet::<_, _>(
         timer,
         hardware,
         dc,
@@ -379,7 +379,7 @@ fn transmit_inner<A: Answers>(
     .map_err(Failure::TxDcPwdet)?;
     let image = state.wifi_tracking_gain_image(TUNED.frequency, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
-    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
     Ok(())
 }
 
@@ -393,7 +393,7 @@ fn transmit_gained<A: Answers>(
     state: &mut PhyState,
 ) -> Result<(), Failure> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
-    crate::analog::pbus::pbus_clear::<RomShortDelay, _>(
+    crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
         state.record_mut(),
@@ -442,9 +442,9 @@ fn vendor_order<A: Answers>(
     let mut progress = CalibrationProgress::default();
     if matches!(branches, Branches::Both) {
         grant.edge(true);
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+        crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
         let steps = common_forced(timer, hardware, state);
-        crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+        crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
         release(hardware, grant);
         steps?;
         state.commit_common_reference(decided_at);
@@ -452,13 +452,13 @@ fn vendor_order<A: Answers>(
     }
     grant.edge(true);
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-    <RomShortDelay as crate::wait::PhyShortDelay>::settle(timer, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
-    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
     let steps = transmit_gained(timer, hardware, state);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
-    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     release(hardware, grant);
     steps?;
@@ -596,7 +596,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
     };
     let timer = super::Stepping(log.time());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        calibration::<RomShortDelay, _, _, _, _>(
+        calibration::<_, _, _, _>(
             &timer,
             hardware,
             &mut grant,
@@ -935,7 +935,7 @@ fn pass<A: Answers>(
             crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyObserver)
                 .map_err(crate::target_port::TargetPhyParamTrackingError::Step)?;
         let decided = decided(state, measured, how);
-        crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
+        crate::target_port::pass::pass::<_, _, _, _>(
             timer,
             hardware,
             grant,
@@ -995,7 +995,7 @@ fn vendor_pass(
     );
     let decision = decided.decision();
     before(Child::Rfpll, grant);
-    let rfpll_corrected = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+    let rfpll_corrected = crate::target_port::tracking::rfpll::<_, _, _>(
         timer,
         hardware,
         grant,
@@ -1008,7 +1008,7 @@ fn vendor_pass(
     let wifi_i2c_changed =
         crate::tracking::i2c::track(timer, hardware, state).map_err(|_| Child::WifiI2c)?;
     before(Child::TxPower, grant);
-    let wifi = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+    let wifi = crate::target_port::tracking::tx_power::<_, _, _>(
         timer,
         hardware,
         grant,
@@ -1017,7 +1017,7 @@ fn vendor_pass(
         decision.tx_power,
     );
     before(Child::Calibration, grant);
-    let calibration = calibration::<RomShortDelay, _, _, _, _>(
+    let calibration = calibration::<_, _, _, _>(
         timer,
         hardware,
         grant,
@@ -1296,7 +1296,7 @@ fn a_disabled_child_does_not_run() {
                 .expect("the temperature is read");
                 state.apply_temperature_outcome(temperature);
                 crate::tracking::i2c::track(timer, hardware, state).expect("the I2C band ends");
-                crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                crate::target_port::tracking::tx_power::<_, _, _>(
                     timer,
                     hardware,
                     grant,
@@ -1358,7 +1358,7 @@ fn vendor_tx_power<A: Answers>(
     };
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     grant.edge(true);
-    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
     let base = memory::read_table_memory_base_index(hardware);
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
     for entry in 0..32u8 {
@@ -1377,7 +1377,7 @@ fn vendor_tx_power<A: Answers>(
             ),
         );
     }
-    crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
     grant.edge(false);
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
 }
@@ -1396,7 +1396,7 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
                 log,
                 power_due,
                 async |timer, hardware, grant, state| {
-                    crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+                    crate::target_port::tracking::tx_power::<_, _, _>(
                         timer,
                         hardware,
                         grant,
@@ -1442,7 +1442,7 @@ fn an_unchanged_gain_base_touches_no_hardware() {
         &mut JournalLog::new(ready()),
         power_due,
         async |timer, hardware, grant, state| {
-            let first = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+            let first = crate::target_port::tracking::tx_power::<_, _, _>(
                 timer,
                 hardware,
                 grant,
@@ -1451,7 +1451,7 @@ fn an_unchanged_gain_base_touches_no_hardware() {
                 Branch::Run,
             );
             let accesses = grant.log.accesses().len();
-            let second = crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
+            let second = crate::target_port::tracking::tx_power::<_, _, _>(
                 timer,
                 hardware,
                 grant,
@@ -1526,9 +1526,9 @@ fn vendor_rfpll<A: Answers>(
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     grant.edge(true);
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-    RomShortDelay::settle(timer, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
-    let search = crate::analog::rfpll::track_cap::<RomShortDelay, _>(
+    let search = crate::analog::rfpll::track_cap::<_>(
         timer,
         hardware,
         state.record_mut(),
@@ -1568,7 +1568,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
                 log,
                 rfpll_due,
                 async |timer, hardware, grant, state| {
-                    let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                    let answer = crate::target_port::tracking::rfpll::<_, _, _>(
                         timer,
                         hardware,
                         grant,
@@ -1622,7 +1622,7 @@ fn an_rfpll_not_due_touches_no_hardware() {
         },
         async |timer, hardware, grant, state| {
             let accesses = grant.log.accesses().len();
-            let answer = crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+            let answer = crate::target_port::tracking::rfpll::<_, _, _>(
                 timer,
                 hardware,
                 grant,
@@ -1659,7 +1659,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
                 log,
                 rfpll_due,
                 async |timer, hardware, grant, state| {
-                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                    crate::target_port::tracking::rfpll::<_, _, _>(
                         timer,
                         hardware,
                         grant,
@@ -1734,7 +1734,7 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
                 log,
                 rfpll_due,
                 async |timer, hardware, grant, state| {
-                    crate::target_port::tracking::rfpll::<RomShortDelay, _, _, _>(
+                    crate::target_port::tracking::rfpll::<_, _, _>(
                         timer,
                         hardware,
                         grant,
@@ -1808,7 +1808,7 @@ fn stretch<A: Answers>(
     let decided = decided(&state, Measured::new(temperature_of(&state)), how);
     let (answer, micros) = with_sensed_hardware(log, memories, |hardware| {
         let began = counter.now().as_micros();
-        let answer = crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
+        let answer = crate::target_port::pass::pass::<_, _, _, _>(
             &counter,
             hardware,
             &mut Free,
