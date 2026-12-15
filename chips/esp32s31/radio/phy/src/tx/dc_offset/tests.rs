@@ -2,13 +2,8 @@ use super::*;
 
 #[test]
 fn gain_table_matches_complete_rom_object() {
-    assert_eq!(
-        (0..PHY_TX_DC_GAIN_COUNT)
-            .map(tx_bb_gain)
-            .collect::<std::vec::Vec<_>>(),
-        [0, 128, 256, 32, 160]
-    );
-    assert_eq!(tx_bb_gain(5), 128);
+    assert_eq!(PhyTxDcMode::Wifi.gains(), [0, 128, 256, 32, 160]);
+    assert_eq!(PhyTxDcMode::Bluetooth.gains(), [0, 0x80, 0x100]);
 }
 
 #[test]

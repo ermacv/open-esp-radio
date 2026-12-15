@@ -6,7 +6,7 @@ use super::{
 #[test]
 fn rx_gain_generator_reproduces_both_cold_parent_tables() {
     let wifi = *crate::rx::gain::generated_table(PhyRxGainBank::Wifi);
-    assert_eq!(wifi.last_index, 71);
+    assert_eq!(wifi.last.get(), 71);
     assert_eq!(wifi.words[0], 0x0004_0003);
     assert_eq!(wifi.words[70], 0x0007_f3c4);
     assert_eq!(wifi.words[71], 0x0007_f3c5);
@@ -15,7 +15,7 @@ fn rx_gain_generator_reproduces_both_cold_parent_tables() {
     assert_eq!(wifi.words[72], 0);
 
     let shared = *crate::rx::gain::generated_table(PhyRxGainBank::Shared);
-    assert_eq!(shared.last_index, 75);
+    assert_eq!(shared.last.get(), 75);
     assert_eq!(shared.words[0], 0x0004_0000);
     assert_eq!(shared.words[74], 0x0007_f380);
     assert_eq!(shared.words[75], 0x0007_f381);
@@ -60,7 +60,7 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
         let table = *crate::rx::gain::generated_table(bank);
         let mut entry = Some(super::PhyRxGainEntry::FIRST);
         while let Some(at) = entry
-            && at.to_u8() <= table.last_index
+            && at <= table.last
         {
             let base = (at.read(&table.words) >> 12) as u16;
             let recorded = match at.read(&table.sources) {
@@ -118,7 +118,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
                 populations[population] += 1;
             }
             match entry.next() {
-                Some(next) if entry.to_u8() != table.last_index => entry = next,
+                Some(next) if entry != table.last => entry = next,
                 _ => break,
             }
         }
@@ -136,4 +136,23 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
             .iter()
             .all(|&entries| entries == 0)
     );
+}
+
+/// `phy_rx_table_init` publishes its 79 fixed-form entries each at its own
+/// place, 0 to 78, in order.
+#[test]
+fn the_rx_table_s_entries_lie_at_their_own_places() {
+    let mut place = 0_u8;
+    for index in super::PhyRxTableEntry::every() {
+        assert_eq!(
+            super::phy_rx_table_gain_entry(index),
+            oer_chips_esp32s31_hal::radio::phy::memory::PhyGainMemoryEntry::receive_table(
+                place,
+                crate::analog::pbus::RX_PATH
+            ),
+            "{place}"
+        );
+        place += 1;
+    }
+    assert_eq!(place, 79);
 }

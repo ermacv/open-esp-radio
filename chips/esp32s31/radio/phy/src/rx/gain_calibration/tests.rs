@@ -15,7 +15,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
             stage,
             control: 0x800,
             initial: [0x100; 2],
-            gain_index: 3,
+            correction: Correction::Saturated,
             rx_saturation: crate::rx::saturation::RxSaturation::Clear,
         };
         let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
@@ -81,30 +81,30 @@ fn correction_thresholds_and_shared_mixer_commands_keep_the_reference_policy() {
     assert_eq!(rx_dc_calibration_correction(24, 2, 3), 3);
     assert_eq!(rx_dc_calibration_correction(-24, 2, 3), -3);
     assert_eq!(
-        shared_mixer_dgain_transaction(8),
+        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<8>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xb8)
     );
     assert_eq!(
-        shared_mixer_dgain_transaction(9),
+        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<9>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbc)
     );
     assert_eq!(
-        shared_mixer_dgain_transaction(10),
+        shared_mixer_dgain_transaction(oer_portable_bounded::Index::constant::<10>()),
         ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0xbf)
     );
 }
 
-/// The Wi-Fi bank's baseband search above its second gain moves each code
-/// at most five a round; at its first two gains, the whole correction.
+/// A saturated baseband search moves each code at most five a round; a
+/// whole one, the whole correction.
 #[test]
-fn the_wifi_bank_s_baseband_correction_is_saturated_above_its_second_gain() {
-    let step = |gain_index: u8| {
+fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
+    let step = |correction: Correction| {
         let request = PhyRxDcCalibrationRequest {
             bank: PhyRxGainDcBank::Wifi,
             stage: PhyRxDcCalibrationStage::Baseband,
             control: 0x800,
             initial: [0x100; 2],
-            gain_index,
+            correction,
             rx_saturation: crate::rx::saturation::RxSaturation::Clear,
         };
         let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);
@@ -133,7 +133,7 @@ fn the_wifi_bank_s_baseband_correction_is_saturated_above_its_second_gain() {
             0x100_i32 - i32::from(policy.current[1]),
         ]
     };
-    assert_eq!(step(3), [5, -5]);
-    let whole = step(1);
+    assert_eq!(step(Correction::Saturated), [5, -5]);
+    let whole = step(Correction::Whole);
     assert!(whole[0] > 5 && whole[1] < -5, "{whole:?}");
 }

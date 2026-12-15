@@ -139,20 +139,12 @@ pub struct PhyGeneratedRxGainTable {
     sources: [PhyRxGainSource; PHY_WIFI_RX_GAIN_GENERATED_CAPACITY],
     /// Highest valid generated index, matching the return value of ROM
     /// `phy_gen_rx_gain_table`.
-    pub last_index: u8,
+    pub last: PhyRxGainEntry,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxGainMemoryParameters {
     pub wifi_auxiliary: u16,
-}
-
-const fn shared_rx_mixer_digital_gain(index: u8) -> u8 {
-    match index {
-        9 => 4,
-        10 => 7,
-        _ => 0,
-    }
 }
 
 /// Reproduce one complete `phy_wr_rx_gain_mem_new` output record.
@@ -190,7 +182,9 @@ pub fn phy_generated_rx_gain_memory_entry(
     };
     let mixer_digital_gain: u8 = match source {
         PhyRxGainSource::Wifi(_) => 7,
-        PhyRxGainSource::Shared(source) => shared_rx_mixer_digital_gain(source.to_u8()),
+        PhyRxGainSource::Shared(source) => {
+            source.read(&crate::rx::gain_calibration::SHARED_MIXER_DGAIN)
+        }
     };
     let memory_index = match bank {
         PhyRxGainBank::Wifi => index.to_u8(),
@@ -320,7 +314,10 @@ impl<const SHARED: bool> GeneratedRxGain<SHARED> {
         PhyGeneratedRxGainTable {
             words,
             sources,
-            last_index: output_index as u8,
+            last: match PhyRxGainEntry::new(output_index) {
+                Ok(last) => last,
+                Err(_) => panic!("the generator stops inside the table"),
+            },
         }
     };
 }
@@ -343,9 +340,12 @@ pub struct PhyRxTableInitParameters {
     pub parameter_121: u8,
 }
 
+/// A position in the fixed-form RX table, its 79 entries.
+pub(crate) type PhyRxTableEntry = Index<{ PHY_RX_TABLE_ENTRY_COUNT as usize }>;
+
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
-pub const fn phy_rx_table_gain_entry(index: u8) -> PhyGainMemoryEntry {
-    PhyGainMemoryEntry::receive_table(index, crate::analog::pbus::RX_PATH)
+pub const fn phy_rx_table_gain_entry(index: PhyRxTableEntry) -> PhyGainMemoryEntry {
+    PhyGainMemoryEntry::receive_table(index.to_u8(), crate::analog::pbus::RX_PATH)
 }
 
 /// Terminal failures from the owned children of `phy_bb_init`.

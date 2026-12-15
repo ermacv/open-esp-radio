@@ -1,23 +1,5 @@
 use super::*;
 
-#[test]
-fn gain_index_conversion_preserves_only_the_two_rom_encodings() {
-    assert_eq!(bluetooth_gain_index_to_baseband(0), 0);
-    assert_eq!(bluetooth_gain_index_to_baseband(1), 0x80);
-    assert_eq!(bluetooth_gain_index_to_baseband(2), 0x100);
-    assert_eq!(bluetooth_gain_index_to_baseband(3), 0);
-    assert_eq!(bluetooth_gain_index_to_baseband(u32::MAX), 0);
-}
-
-#[test]
-fn baseband_conversion_rejects_noncanonical_values() {
-    assert_eq!(bluetooth_baseband_to_gain_index(0), 0);
-    assert_eq!(bluetooth_baseband_to_gain_index(0x80), 1);
-    assert_eq!(bluetooth_baseband_to_gain_index(0x100), 2);
-    assert_eq!(bluetooth_baseband_to_gain_index(0x180), 0);
-    assert_eq!(bluetooth_baseband_to_gain_index(u32::MAX), 0);
-}
-
 /// The step's initial gain image: the parameters of a chain whose places
 /// hold their initial data, no TX power curve and the vendor's base.
 fn initial_image() -> PhyBluetoothTxGainImage {

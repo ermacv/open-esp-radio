@@ -22,6 +22,7 @@ pub(crate) use oer_chips_esp32s31_hal::radio::phy::i2c::{Address, Field, analog_
 mod journal_tests;
 mod procedure;
 mod profile;
+pub(crate) use profile::StageTwoPair;
 
 #[cfg(test)]
 pub(crate) use procedure::{
@@ -75,7 +76,9 @@ pub(crate) fn configure_i2c_initialization_stage_two<
 ) -> Result<(), crate::fault::PhyFault> {
     oer_chips_esp32s31_hal::peripherals::analog_bus::write_parallel_pairs(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
-        (0..).map_while(|index| parameter.initialization_stage_two_pair(index)),
+        StageTwoPair::every()
+            .into_iter()
+            .map(|index| parameter.initialization_stage_two_pair(index)),
         crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))

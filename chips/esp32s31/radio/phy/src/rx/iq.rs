@@ -194,30 +194,14 @@ pub struct PhyRxIqInitParameters {
     pub loopback_tx_iq: u16,
 }
 
-const fn root_rx_on(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
-
-const fn root_tx_off(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        2 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        _ => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-    }
-}
+/// The five PBUS paths `phy_rxiq_cal_init`'s end forces off, in order.
+const ROOT_TX_OFF: [ForceTest; 5] = [
+    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+];
 
 const fn convert_rxiq_coefficient(value: u16) -> u16 {
     ((value >> 1) & 0x1f80) | (value & 0x007f)

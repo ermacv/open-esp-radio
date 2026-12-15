@@ -614,7 +614,7 @@ fn the_program_writes_the_temperature_it_read() {
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
         state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
             temperature: read.wrapping_add(7),
-            sensor_index: 2,
+            sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
             next_dac: 15,
             found_dac: 15,
         });

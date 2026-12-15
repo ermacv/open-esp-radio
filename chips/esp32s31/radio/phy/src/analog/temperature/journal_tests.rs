@@ -191,10 +191,14 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
 }
 
 /// The outcome of a read that found the DAC its range names.
-const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> PhyTemperatureOutcome {
+const fn outcome(
+    temperature: i16,
+    sensor_range: crate::analog::temperature::TemperatureRange,
+    next_dac: u8,
+) -> PhyTemperatureOutcome {
     PhyTemperatureOutcome {
         temperature,
-        sensor_index,
+        sensor_range,
         next_dac,
         found_dac: next_dac,
     }
@@ -207,11 +211,11 @@ const fn outcome(temperature: i16, sensor_index: u8, next_dac: u8) -> PhyTempera
 #[test]
 fn a_read_in_each_range_applies_that_range_s_offset() {
     for (dac, temperature, index) in [
-        (5, 79, 0),
-        (7, 51, 1),
-        (15, 23, 2),
-        (11, -4, 3),
-        (10, -32, 4),
+        (5, 79, crate::analog::temperature::TemperatureRange::Dac5),
+        (7, 51, crate::analog::temperature::TemperatureRange::Dac7),
+        (15, 23, crate::analog::temperature::TemperatureRange::Dac15),
+        (11, -4, crate::analog::temperature::TemperatureRange::Dac11),
+        (10, -32, crate::analog::temperature::TemperatureRange::Dac10),
     ] {
         let run = read(idle(dac, 100));
         assert_eq!(run.result, Ok(outcome(temperature, index, dac)), "{dac}");
@@ -225,17 +229,59 @@ fn a_read_in_each_range_applies_that_range_s_offset() {
 fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_one() {
     for (dac, code, expected, primed, after) in [
         // In its range: the DAC's read alone.
-        (15, 100, outcome(23, 2, 15), None, None),
-        (7, 200, outcome(95, 1, 7), None, None),
+        (
+            15,
+            100,
+            outcome(23, crate::analog::temperature::TemperatureRange::Dac15, 15),
+            None,
+            None,
+        ),
+        (
+            7,
+            200,
+            outcome(95, crate::analog::temperature::TemperatureRange::Dac7, 7),
+            None,
+            None,
+        ),
         // Out of its range above and below.
-        (15, 255, outcome(91, 2, 7), None, Some(7)),
-        (15, 0, outcome(-20, 2, 11), None, Some(11)),
+        (
+            15,
+            255,
+            outcome(91, crate::analog::temperature::TemperatureRange::Dac15, 7),
+            None,
+            Some(7),
+        ),
+        (
+            15,
+            0,
+            outcome(-20, crate::analog::temperature::TemperatureRange::Dac15, 11),
+            None,
+            Some(11),
+        ),
         // Out of the first range above its top: the same DAC written again,
         // as the vendor's does.
-        (5, 255, outcome(147, 0, 5), None, Some(5)),
+        (
+            5,
+            255,
+            outcome(147, crate::analog::temperature::TemperatureRange::Dac5, 5),
+            None,
+            Some(5),
+        ),
         // The reset DAC: primed to the first range's, then in and out of it.
-        (0, 100, outcome(79, 0, 5), Some(5), None),
-        (0, 0, outcome(35, 0, 15), Some(5), Some(15)),
+        (
+            0,
+            100,
+            outcome(79, crate::analog::temperature::TemperatureRange::Dac5, 5),
+            Some(5),
+            None,
+        ),
+        (
+            0,
+            0,
+            outcome(35, crate::analog::temperature::TemperatureRange::Dac5, 15),
+            Some(5),
+            Some(15),
+        ),
     ] {
         let run = read(idle(dac, code));
         // The outcome names the DAC the read found, the reset one included.

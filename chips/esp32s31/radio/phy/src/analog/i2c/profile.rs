@@ -13,13 +13,13 @@ const TXRF_INITIAL_RATE_CLASS: u8 = match analog_i2c::txrf::byte_0a_opaque::PHY_
 
 const PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT: usize = 22;
 
-impl PhyRfInitParameterSnapshot {
-    /// Return the retained-wake stage-two pair at `index`, or `None` after the last.
-    pub(crate) fn initialization_stage_two_pair(self, index: usize) -> Option<ParallelPair> {
-        if index >= PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT {
-            return None;
-        }
+/// A pair of the retained-wake stage two, in the vendor's order.
+pub(crate) type StageTwoPair =
+    oer_portable_bounded::Index<PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT>;
 
+impl PhyRfInitParameterSnapshot {
+    /// The retained-wake stage-two pair at `index`.
+    pub(crate) fn initialization_stage_two_pair(self, index: StageTwoPair) -> ParallelPair {
         const FIRST_ADDRESSES: [Address; PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT] = [
             analog_i2c::txrf::tx_capacitor_low::ADDRESS,
             analog_i2c::txrf::wifi_tx_temperature_tracking_0::ADDRESS,
@@ -104,33 +104,48 @@ impl PhyRfInitParameterSnapshot {
             2,
         );
         let auxiliary = self.filter_dcap().parameter_ee.wrapping_add(2);
-        let second_value = match index {
-            0 => 0x27,
-            1 | 2 => high_filter,
-            3 => low_filter,
-            4 => self.filter_dcap().parameter_ed,
-            5 | 6 => auxiliary,
-            7 | 8 | 10 => self.filter_dcap().parameter_f0,
-            9 => placed!(
-                analog_i2c::bbtop::bluetooth_tx_power_high_0::BIT_6_OPAQUE,
-                1
-            )
-            .apply(self.filter_dcap().parameter_f0),
-            11 | 12 | 15 | 16 => self.filter_dcap().parameter_e9,
-            13 | 14 | 17 | 18 => self.filter_dcap().parameter_ea,
-            19..=21 => 0,
-            _ => return None,
-        };
-        let first_value = if index == 17 {
-            self.parameter_18e()
-        } else {
-            *FIRST_FIXED_VALUES.get(index)?
-        };
+        let filter = self.filter_dcap();
+        let f0_bit_6 = placed!(
+            analog_i2c::bbtop::bluetooth_tx_power_high_0::BIT_6_OPAQUE,
+            1
+        )
+        .apply(filter.parameter_f0);
+        let (e9, ea, f0) = (
+            filter.parameter_e9,
+            filter.parameter_ea,
+            filter.parameter_f0,
+        );
+        let second_values: [u8; PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT] = [
+            0x27,
+            high_filter,
+            high_filter,
+            low_filter,
+            filter.parameter_ed,
+            auxiliary,
+            auxiliary,
+            f0,
+            f0,
+            f0_bit_6,
+            f0,
+            e9,
+            e9,
+            ea,
+            ea,
+            e9,
+            e9,
+            ea,
+            ea,
+            0,
+            0,
+            0,
+        ];
+        let mut first_values = FIRST_FIXED_VALUES;
+        *StageTwoPair::constant::<17>().slot(&mut first_values) = self.parameter_18e();
 
-        Some(ParallelPair {
-            host_0: (*FIRST_ADDRESSES.get(index)?, first_value),
-            host_1: (*SECOND_ADDRESSES.get(index)?, second_value),
-        })
+        ParallelPair {
+            host_0: (index.read(&FIRST_ADDRESSES), index.read(&first_values)),
+            host_1: (index.read(&SECOND_ADDRESSES), index.read(&second_values)),
+        }
     }
 }
 
@@ -157,26 +172,50 @@ mod tests {
             0x11,
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(0),
-            Some(ParallelPair {
+            profile.initialization_stage_two_pair(StageTwoPair::constant::<0>()),
+            ParallelPair {
                 host_0: (analog_i2c::txrf::tx_capacitor_low::ADDRESS, 0x73),
                 host_1: (analog_i2c::bbtop::rf_close_control::ADDRESS, 0x27)
-            })
+            }
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(11).unwrap().host_0,
+            profile
+                .initialization_stage_two_pair(StageTwoPair::constant::<11>())
+                .host_0,
             (analog_i2c::txrf::byte_0a_opaque::ADDRESS, 0x08)
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(17).unwrap().host_0.1,
+            profile
+                .initialization_stage_two_pair(StageTwoPair::constant::<17>())
+                .host_0
+                .1,
             0x11
         );
         assert_eq!(
-            profile.initialization_stage_two_pair(1).unwrap().host_1.1,
+            profile
+                .initialization_stage_two_pair(StageTwoPair::constant::<1>())
+                .host_1
+                .1,
             0x3c
         );
-        assert!(profile.initialization_stage_two_pair(21).is_some());
-        assert_eq!(profile.initialization_stage_two_pair(22), None);
-        assert_eq!(profile.initialization_stage_two_pair(usize::MAX), None);
+        // Pair 9 carries F0 with bit 6 set; pairs 7, 8 and 10 F0 as it is.
+        let clear_bit_6 = PhyRfInitParameterSnapshot::new(
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+                0x22, 0x33, 0x3e, 0x55, 0x26,
+            )),
+            0x11,
+        );
+        let second = |pair| clear_bit_6.initialization_stage_two_pair(pair).host_1.1;
+        assert_eq!(second(StageTwoPair::constant::<9>()), 0x66);
+        assert_eq!(second(StageTwoPair::constant::<7>()), 0x26);
+        assert_eq!(second(StageTwoPair::constant::<8>()), 0x26);
+        assert_eq!(second(StageTwoPair::constant::<10>()), 0x26);
+        assert_eq!(
+            profile.initialization_stage_two_pair(StageTwoPair::constant::<21>()),
+            ParallelPair {
+                host_0: (analog_i2c::bbpll::oc_ref_div::ADDRESS, 0x70),
+                host_1: (analog_i2c::sdm::low::ADDRESS, 0)
+            }
+        );
     }
 }

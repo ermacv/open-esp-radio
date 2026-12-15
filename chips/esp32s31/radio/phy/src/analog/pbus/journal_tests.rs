@@ -377,7 +377,10 @@ fn the_table_lays_sixty_entries_in_twelve_contiguous_groups() {
     assert_eq!(SLOTS.len(), 60);
     for (entry, slot) in SLOTS.iter().enumerate() {
         assert_eq!(slot.command.get(), 0x200 + u16::try_from(entry).unwrap());
-        assert_eq!(slot.boundary.is_some(), slot.index == 0);
+        let first = BOUNDARIES
+            .iter()
+            .any(|boundary| usize::from(boundary.entries().0) == entry);
+        assert_eq!(slot.boundary.is_some(), first);
     }
 }
 

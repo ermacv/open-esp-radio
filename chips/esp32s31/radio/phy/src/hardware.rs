@@ -54,7 +54,7 @@ pub(crate) fn configure_phy_rx_table(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::PhyInitializationAccess,
     parameters: crate::calibration::baseband::PhyRxTableInitParameters,
 ) {
-    for index in 0..crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
+    for index in crate::calibration::baseband::PhyRxTableEntry::every() {
         let entry = crate::calibration::baseband::phy_rx_table_gain_entry(index);
         oer_chips_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(registers, entry);
     }

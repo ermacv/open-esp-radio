@@ -18,9 +18,9 @@ use oer_portable_settle::SettleCounter;
 use super::{
     PhyRxIqCoefficientKind, PhyRxIqCoverOutcome, PhyRxIqCoverRequest, PhyRxIqDataOutcome,
     PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters, PhyRxIqInitParameters,
-    PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest,
+    PhyRxIqMismatchSnapshot, PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, ROOT_TX_OFF,
     bounded_rxiq_coefficient, convert_rxiq_coefficient, decode_txiq_coefficient,
-    loopback_gain_transaction, root_rx_on, root_tx_off, rxiq_mismatch, tone_pbus_transaction,
+    loopback_gain_transaction, rxiq_mismatch, tone_pbus_transaction,
 };
 use crate::{
     fault::PhyFault,
@@ -52,11 +52,6 @@ const SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::C
 /// The total power's estimator control. SOURCE: libphy
 /// `phy_set_rx_gain_cal_iq_new`.
 const POWER_CONTROL: u16 = 0x3ff;
-
-/// The receive path's seven forces of the root, and the five that undo
-/// them. SOURCE: libphy `phy_rxiq_cal_init`.
-const RX_ON_FORCES: u8 = 7;
-const TX_OFF_FORCES: u8 = 5;
 
 /// The frequency both phases calibrate at: 2 437 MHz, a frequency of the
 /// table. SOURCE: libphy `phy_rxiq_cal_init`'s
@@ -113,7 +108,7 @@ pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
             + crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
-            + (RX_ON_FORCES as u64 + TX_OFF_FORCES as u64)
+            + (crate::rx::gain_calibration::RX_ON.len() + ROOT_TX_OFF.len()) as u64
                 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
             + 2 * crate::tx::iq::TX_IQ_LOOPBACK_BOUND.as_micros()
             + RX_IQ_GAIN_BOUND.as_micros()
@@ -629,11 +624,11 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
-        for index in 0..RX_ON_FORCES {
+        for command in crate::rx::gain_calibration::RX_ON {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                root_rx_on(index),
+                command,
                 self.record,
                 WaitSite::RxIqInit,
             )?;
@@ -656,13 +651,13 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
             WaitSite::TxIqField,
         )
         .err();
-        for index in 0..TX_OFF_FORCES {
+        for command in ROOT_TX_OFF {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
             // ran out; every force runs, the first fault is the answer.
             let forced = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                root_tx_off(index),
+                command,
                 self.record,
                 WaitSite::RxIqInit,
             );

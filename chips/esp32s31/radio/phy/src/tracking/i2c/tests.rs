@@ -59,7 +59,7 @@ fn state(temperature: i16) -> PhyState {
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature,
-        sensor_index: 3,
+        sensor_range: crate::analog::temperature::TemperatureRange::Dac11,
         next_dac: 4,
         found_dac: 4,
     });

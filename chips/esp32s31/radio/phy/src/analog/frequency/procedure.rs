@@ -69,7 +69,7 @@ pub(crate) fn frequency_table(
 ) -> PhyFrequencyTableOutcome {
     let mut entry = Some(TableEntry::FIRST);
     while let Some(current) = entry {
-        let record = phy_frequency_memory_record(request, current.index());
+        let record = phy_frequency_memory_record(request, current);
         let mut word = Some(RecordWord::CapAndSdm);
         while let Some(written) = word {
             frequency::write_memory(
