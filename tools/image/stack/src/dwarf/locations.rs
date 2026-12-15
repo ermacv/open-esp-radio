@@ -4,7 +4,7 @@
 //! consumer's rules; machine-register aliases are prepared separately from
 //! instructions.
 use super::{Entry, Reader, Unit, dwarf_error, next_operation, origin_reference, reference};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_tools_analysis_address::{Address, Displacement, Image, Offset};
 use oer_tools_analysis_elf::dwarf::gimli;
 
 /// Code from its first address to the one past its end.
@@ -17,9 +17,9 @@ pub(crate) enum Place {
     /// The value (or a piece of it) is in a register.
     Register(u8),
     /// Bytes of the value are stored at register + offset.
-    Memory(u8, i64),
+    Memory(u8, Displacement),
     /// A pointer's value is register + offset.
-    Pointer(u8, i64),
+    Pointer(u8, Displacement),
     Unknown,
 }
 
@@ -28,7 +28,7 @@ pub(crate) struct Location {
     pub(crate) start: Address<Image>,
     pub(crate) end: Address<Image>,
     pub(crate) owner: usize,
-    pub(crate) offset: u64,
+    pub(crate) offset: Offset,
     pub(crate) bytes: Option<Offset>,
     pub(crate) place: Place,
 }
@@ -127,7 +127,7 @@ impl LocalLocations {
     ) -> Result<()> {
         let mut operations = expression.operations(encoding);
         let mut place = Place::Unknown;
-        let mut offset = 0_u64;
+        let mut offset = Offset::new(0);
         let mut started = false;
         let mut valid = true;
         while let Some(operation) = next_operation(&mut operations, control)? {
@@ -143,10 +143,13 @@ impl LocalLocations {
                 gimli::Operation::RegisterOffset {
                     register, offset, ..
                 } if !started => {
+                    // An offset past 32 bits, as a register past the 32,
+                    // is a place the analysis does not know.
                     place = u8::try_from(register.0)
                         .ok()
                         .filter(|r| *r < 32)
-                        .map(|r| Place::Memory(r, offset))
+                        .zip(i32::try_from(offset).ok())
+                        .map(|(r, offset)| Place::Memory(r, Displacement::new(offset)))
                         .unwrap_or(Place::Unknown);
                     started = true;
                 }
@@ -186,7 +189,12 @@ impl LocalLocations {
                             );
                         }
                     }
-                    offset = offset.saturating_add(u64::from(bytes.get()));
+                    // A piece past the address space ends the reading, as an
+                    // unsupported piece does.
+                    let Some(next) = offset.checked_add(bytes) else {
+                        return Ok(());
+                    };
+                    offset = next;
                     place = Place::Unknown;
                     started = false;
                     valid = true;

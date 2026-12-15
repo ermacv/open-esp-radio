@@ -120,6 +120,15 @@ impl<S> Address<S> {
         }
     }
 
+    /// The position `displacement` bytes from this one, either way: none
+    /// outside the space.
+    pub const fn checked_offset_by(self, displacement: Displacement) -> Option<Self> {
+        match self.value.checked_add_signed(displacement.0) {
+            Some(value) => Some(Self::new(value)),
+            None => None,
+        }
+    }
+
     /// The position as a record or a file writes it.
     pub const fn get(self) -> u32 {
         self.value
@@ -215,6 +224,12 @@ impl Offset {
 
     /// This extent less `other`, such as a stack less its guard; none where
     /// `other` is the larger.
+    /// The bytes this extent exceeds `other` by: none where `other` is
+    /// larger (what remains to reach a depth).
+    pub const fn saturating_sub(self, other: Self) -> Self {
+        Self(self.0.saturating_sub(other.0))
+    }
+
     pub const fn checked_sub(self, other: Self) -> Option<Self> {
         match self.0.checked_sub(other.0) {
             Some(bytes) => Some(Self(bytes)),

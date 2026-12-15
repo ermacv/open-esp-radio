@@ -938,3 +938,44 @@ fn a_linked_executable_given_as_a_link_input_is_refused_by_name() {
         "no relocatable object",
     );
 }
+
+#[test]
+fn an_input_section_holds_its_symbols_at_their_offsets() {
+    let mut object = WriteObject::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let data = object.add_section(Vec::new(), b".data.pair".to_vec(), SectionKind::Data);
+    object.append_section_data(data, &[1; 12], 4);
+    for (name, value, size) in [(&b"FIRST"[..], 0, 4), (&b"SECOND"[..], 8, 4)] {
+        object.add_symbol(Symbol {
+            name: name.to_vec(),
+            value,
+            size,
+            kind: SymbolKind::Data,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(data),
+            flags: SymbolFlags::None,
+        });
+    }
+    declare(&mut object, HARTS);
+    let fs = Memory::new();
+    let path = Path::new("/link/pair.o");
+    fs.put(path, &object.write().unwrap()).unwrap();
+    let inspection = inspect_inputs(&fs, &[OsString::from(path)], &zeroed(), harts()).unwrap();
+    let section = inspection
+        .data
+        .iter()
+        .find(|section| section.name == ".data.pair")
+        .expect("the data section");
+    let symbols: Vec<_> = section
+        .symbols
+        .iter()
+        .map(|symbol| (symbol.name.as_str(), symbol.offset, symbol.size))
+        .collect();
+    assert_eq!(
+        symbols,
+        [
+            ("FIRST", Offset::new(0), Offset::new(4)),
+            ("SECOND", Offset::new(8), Offset::new(4))
+        ]
+    );
+}

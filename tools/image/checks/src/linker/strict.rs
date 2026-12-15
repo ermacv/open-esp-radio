@@ -155,7 +155,7 @@ pub(crate) struct InputSections<'a> {
 #[derive(Clone, Debug)]
 pub(crate) struct InputSymbol {
     pub name: String,
-    pub offset: u64,
+    pub offset: Offset,
     pub size: Offset,
 }
 

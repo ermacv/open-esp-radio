@@ -53,8 +53,8 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
                 .field(
                     &types,
                     load.site,
-                    Reg::every()[usize::from(load.base)],
-                    load.offset,
+                    load.base,
+                    load.offset.get(),
                     &mut Work::new(u64::MAX)
                 )?
                 .is_some(),
@@ -103,7 +103,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
         debug.variables.insert(0, (Some(pointer), None));
         debug.expression(
             gimli::Expression(Reader::new(
-                &[0x70 + load.base, 0, 0x9f],
+                &[0x70 + load.base.number(), 0, 0x9f],
                 gimli::RunTimeEndian::Little,
             )),
             gimli::Encoding {
@@ -116,7 +116,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
             &queries,
             &mut Work::new(u64::MAX),
         )?;
-        assert_eq!(debug.registers[&load.base].len(), 1, "{load:?}");
+        assert_eq!(debug.registers[&load.base.number()].len(), 1, "{load:?}");
         types.locations = Some(debug);
         let mut locations = Locations::default();
         locations.read_aliases(image, &mut Work::new(u64::MAX))?;
@@ -125,8 +125,8 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
                 .field(
                     &types,
                     load.site,
-                    Reg::every()[usize::from(load.base)],
-                    load.offset,
+                    load.base,
+                    load.offset.get(),
                     &mut Work::new(u64::MAX)
                 )?
                 .is_some()

@@ -873,7 +873,8 @@ fn check_object(
                 .or_default()
                 .push(strict::InputSymbol {
                     name: symbol.name.to_owned(),
-                    offset,
+                    offset: Offset::of_field("symbol offset", offset)
+                        .map_err(|wider| wider.to_string())?,
                     size: Offset::of_field("symbol size", symbol.size)
                         .map_err(|wider| wider.to_string())?,
                 });

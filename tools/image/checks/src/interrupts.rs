@@ -786,8 +786,9 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .as_ref()
         .ok_or("the image's chip names no [memory] map or [interrupts] contract")?;
     let interrupts = &contract.interrupts;
+    // The contract's numbers, one step inside.
     let field = |(offset, size): (u32, u32)| Field {
-        offset,
+        offset: Offset::new(offset),
         size: Offset::new(size),
     };
     let mut control = crate::stack::budget::of_image();
@@ -796,13 +797,13 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &facts,
         &interrupts.table_symbol,
         &TableLayout {
-            entry: interrupts.table_entry_bytes,
+            entry: Offset::new(interrupts.table_entry_bytes),
             source: field(interrupts.table_source.into()),
             line: field(interrupts.table_line.into()),
             level: field(interrupts.table_level.into()),
             class: field(interrupts.table_class.into()),
             core: field(interrupts.table_core.into()),
-            handler: interrupts.table_handler,
+            handler: Offset::new(interrupts.table_handler),
         },
         &mut control,
     )?;
@@ -812,11 +813,11 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &facts,
         &interrupts.task_table_symbol,
         &TaskLayout {
-            entry: interrupts.task_entry_bytes,
+            entry: Offset::new(interrupts.task_entry_bytes),
             line: field(interrupts.task_line.into()),
             level: field(interrupts.task_level.into()),
             core: field(interrupts.task_core.into()),
-            handler: interrupts.task_handler,
+            handler: Offset::new(interrupts.task_handler),
         },
         &mut control,
     )?);

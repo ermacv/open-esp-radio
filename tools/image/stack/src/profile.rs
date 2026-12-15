@@ -44,9 +44,9 @@ type Node = (Address<Image>, bool);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Step {
     pub function: Address<Image>,
-    pub frame: u64,
+    pub frame: Offset,
     /// Bytes below the root's entry `sp` at the function's entry.
-    pub entry: u64,
+    pub entry: Offset,
     /// The unfolded call of a terminal recursive function.
     pub recursion: bool,
 }
@@ -55,7 +55,7 @@ pub struct Step {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Chain {
     pub steps: Vec<Step>,
-    pub depth: u64,
+    pub depth: Offset,
 }
 
 /// What a chain avoids, and the chain.
@@ -82,18 +82,18 @@ pub struct Share {
 pub enum Profile {
     Read {
         /// The bound read (proven, or `partial + ?`).
-        bound: u64,
+        bound: Offset,
         worst: Chain,
         /// The installed trap entries' depth on top of the chain.
-        installed: u64,
+        installed: Offset,
         /// Each function's cost: the bound less the bound with its frame
         /// zero.
-        costs: Vec<(Address<Image>, u64)>,
+        costs: Vec<(Address<Image>, Offset)>,
         next: Vec<Next>,
         shares: Vec<Share>,
     },
     /// The profile's worst chain is not the bound's: nothing more is given.
-    Differs { bound: u64, found: u64 },
+    Differs { bound: Offset, found: Offset },
 }
 
 /// A call of a function: the depth in it at the call, and where it goes.
@@ -108,7 +108,7 @@ enum Call {
 struct Graph<'a> {
     analysis: &'a Analysis,
     resolutions: &'a Resolutions,
-    calls: BTreeMap<Node, Vec<(u64, Call)>>,
+    calls: BTreeMap<Node, Vec<(Offset, Call)>>,
 }
 
 /// What a depth is computed under: a function whose frame counts zero, and
@@ -153,37 +153,34 @@ impl Analysis {
             zero: None,
             avoid: &none,
         };
-        let installed: u64 = installed_entries
-            .iter()
-            .map(|&entry| graph.deepest((entry, false), plain).0)
-            .fold(0, u64::saturating_add);
-        let total =
-            |graph: &Graph<'_>, scenario| graph.deepest(root, scenario).0.saturating_add(installed);
-        let found = total(&graph, plain);
-        // The profile's own walk counts in a host's width; the bound it
-        // finds again is the analysis's extent.
-        let partial = u64::from(bound.partial.get());
+        let mut installed = Offset::new(0);
+        for &entry in &installed_entries {
+            installed = sum(installed, graph.deepest((entry, false), plain)?.0)?;
+        }
+        let total = |graph: &Graph<'_>, scenario| -> Result<Offset> {
+            sum(graph.deepest(root, scenario)?.0, installed)
+        };
+        let found = total(&graph, plain)?;
+        let partial = bound.partial;
         if found != partial {
             return Ok(Profile::Differs {
                 bound: partial,
                 found,
             });
         }
-        let worst = graph.chain(root, plain);
-        let near = graph.near(root, found.saturating_mul(100 - NEAR_PERCENT) / 100);
-        let mut costs: Vec<(Address<Image>, u64)> = near
-            .into_iter()
-            .map(|function| {
-                let without = total(
-                    &graph,
-                    Scenario {
-                        zero: Some(function),
-                        avoid: &none,
-                    },
-                );
-                (function, found.saturating_sub(without))
-            })
-            .collect();
+        let worst = graph.chain(root, plain)?;
+        let near = graph.near(root, share(found, 100 - NEAR_PERCENT, Rounding::Down)?)?;
+        let mut costs: Vec<(Address<Image>, Offset)> = Vec::new();
+        for function in near {
+            let without = total(
+                &graph,
+                Scenario {
+                    zero: Some(function),
+                    avoid: &none,
+                },
+            )?;
+            costs.push((function, found.saturating_sub(without)));
+        }
         costs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         costs.truncate(COSTS);
         let mut next = Vec::new();
@@ -208,7 +205,7 @@ impl Analysis {
                         zero: None,
                         avoid: &trial,
                     },
-                );
+                )?;
                 if chain.steps.len() > 1 {
                     chosen = Some((step.function, trial, chain));
                     break;
@@ -234,21 +231,16 @@ impl Analysis {
                 chain: Some(chain),
             });
         }
-        let shares = SHARES
-            .iter()
-            .map(|&percent| {
-                let threshold = found
-                    .saturating_mul(percent)
-                    .div_ceil(100)
-                    .saturating_sub(installed);
-                let (chains, saturated) = graph.count(root, threshold);
-                Share {
-                    percent,
-                    chains,
-                    saturated,
-                }
-            })
-            .collect();
+        let mut shares = Vec::new();
+        for percent in SHARES {
+            let threshold = share(found, percent, Rounding::Up)?.saturating_sub(installed);
+            let (chains, saturated) = graph.count(root, threshold)?;
+            shares.push(Share {
+                percent,
+                chains,
+                saturated,
+            });
+        }
         Ok(Profile::Read {
             bound: found,
             worst,
@@ -284,7 +276,7 @@ impl Graph<'_> {
     /// The calls of `node` the bound's walk follows: its transfers' targets,
     /// a site the analysis left unresolved by the resolutions, an exit
     /// ending its path. What the walk reports unresolved adds nothing.
-    fn calls_of(&self, (address, terminal): Node) -> Vec<(u64, Call)> {
+    fn calls_of(&self, (address, terminal): Node) -> Vec<(Offset, Call)> {
         let Some(facts) = self.analysis.functions.get(&address) else {
             return Vec::new();
         };
@@ -321,7 +313,6 @@ impl Graph<'_> {
                 .get(&transfer.site)
                 .copied()
                 .unwrap_or(frame);
-            let at = u64::from(at.get());
             for target in targets {
                 if self.resolutions.is_exit(target) {
                     calls.push((at, Call::Exit));
@@ -334,25 +325,29 @@ impl Graph<'_> {
     }
 
     /// `node`'s frame under `scenario`.
-    fn frame(&self, (address, _): Node, scenario: Scenario<'_>) -> u64 {
+    fn frame(&self, (address, _): Node, scenario: Scenario<'_>) -> Offset {
         if scenario.zero == Some(address) {
-            return 0;
+            return Offset::new(0);
         }
         self.analysis
             .functions
             .get(&address)
             .and_then(|facts| facts.frame)
-            .map_or(0, |frame| u64::from(frame.get()))
+            .unwrap_or(Offset::new(0))
     }
 
     /// The depth in `node` at a call `at` bytes below its entry.
-    fn at(node: Node, at: u64, scenario: Scenario<'_>) -> u64 {
-        if scenario.zero == Some(node.0) { 0 } else { at }
+    fn at(node: Node, at: Offset, scenario: Scenario<'_>) -> Offset {
+        if scenario.zero == Some(node.0) {
+            Offset::new(0)
+        } else {
+            at
+        }
     }
 
     /// The deepest bytes below `node`'s entry and the next node of the
     /// path there, as the bound's walk computes them.
-    fn deepest(&self, node: Node, scenario: Scenario<'_>) -> (u64, Option<Node>) {
+    fn deepest(&self, node: Node, scenario: Scenario<'_>) -> Result<(Offset, Option<Node>)> {
         let mut memo = BTreeMap::new();
         let mut stack = Vec::new();
         self.visit(node, scenario, &mut memo, &mut stack)
@@ -362,17 +357,17 @@ impl Graph<'_> {
         &self,
         node: Node,
         scenario: Scenario<'_>,
-        memo: &mut BTreeMap<Node, (u64, Option<Node>)>,
+        memo: &mut BTreeMap<Node, (Offset, Option<Node>)>,
         stack: &mut Vec<Node>,
-    ) -> (u64, Option<Node>) {
+    ) -> Result<(Offset, Option<Node>)> {
         let (address, terminal) = node;
         if stack.iter().any(|&(at, _)| at == address)
             && !(terminal && stack.last() == Some(&(address, false)))
         {
-            return (0, None);
+            return Ok((Offset::new(0), None));
         }
         if let Some(&known) = memo.get(&node) {
-            return known;
+            return Ok(known);
         }
         stack.push(node);
         let mut deepest = (self.frame(node, scenario), None);
@@ -388,26 +383,26 @@ impl Graph<'_> {
                     if scenario.avoid.contains(&next.0) {
                         continue;
                     }
-                    let below = self.visit(next, scenario, memo, stack).0;
-                    if at.saturating_add(below) > deepest.0 {
-                        deepest = (at.saturating_add(below), Some(next));
+                    let below = sum(at, self.visit(next, scenario, memo, stack)?.0)?;
+                    if below > deepest.0 {
+                        deepest = (below, Some(next));
                     }
                 }
             }
         }
         stack.pop();
         memo.insert(node, deepest);
-        deepest
+        Ok(deepest)
     }
 
     /// The worst chain from `node` under `scenario`.
-    fn chain(&self, node: Node, scenario: Scenario<'_>) -> Chain {
+    fn chain(&self, node: Node, scenario: Scenario<'_>) -> Result<Chain> {
         let mut memo = BTreeMap::new();
         let mut stack = Vec::new();
-        let depth = self.visit(node, scenario, &mut memo, &mut stack).0;
+        let depth = self.visit(node, scenario, &mut memo, &mut stack)?.0;
         let mut steps = Vec::new();
         let mut at = Some(node);
-        let mut entry = 0_u64;
+        let mut entry = Offset::new(0);
         while let Some(current) = at {
             if steps
                 .iter()
@@ -431,17 +426,17 @@ impl Graph<'_> {
                     .filter(|(_, call)| matches!(call, Call::Function(n) if *n == next))
                     .map(|&(at, _)| Self::at(current, at, scenario))
                     .max()
-                    .unwrap_or(0);
-                entry = entry.saturating_add(site);
+                    .unwrap_or(Offset::new(0));
+                entry = sum(entry, site)?;
             }
             at = next;
         }
-        Chain { steps, depth }
+        Ok(Chain { steps, depth })
     }
 
     /// The functions of the chains from `root` whose depth reaches
     /// `threshold`.
-    fn near(&self, root: Node, threshold: u64) -> BTreeSet<Address<Image>> {
+    fn near(&self, root: Node, threshold: Offset) -> Result<BTreeSet<Address<Image>>> {
         let none = BTreeSet::new();
         let plain = Scenario {
             zero: None,
@@ -449,12 +444,12 @@ impl Graph<'_> {
         };
         let mut memo = BTreeMap::new();
         let mut stack = Vec::new();
-        self.visit(root, plain, &mut memo, &mut stack);
+        self.visit(root, plain, &mut memo, &mut stack)?;
         // The greatest entry depth of each node over the paths from the
         // root: a node is near when that and its own deepest reach the
         // threshold.
-        let mut entries: BTreeMap<Node, u64> = BTreeMap::new();
-        let mut work = vec![(root, 0_u64, Vec::<Node>::new())];
+        let mut entries: BTreeMap<Node, Offset> = BTreeMap::new();
+        let mut work = vec![(root, Offset::new(0), Vec::<Node>::new())];
         let mut near = BTreeSet::new();
         while let Some((node, entry, path)) = work.pop() {
             if path.contains(&node) {
@@ -464,8 +459,8 @@ impl Graph<'_> {
                 continue;
             }
             entries.insert(node, entry);
-            let below = memo.get(&node).map_or(0, |&(depth, _)| depth);
-            if entry.saturating_add(below) < threshold {
+            let below = memo.get(&node).map_or(Offset::new(0), |&(depth, _)| depth);
+            if sum(entry, below)? < threshold {
                 continue;
             }
             near.insert(node.0);
@@ -473,16 +468,16 @@ impl Graph<'_> {
             path.push(node);
             for &(at, call) in self.calls.get(&node).into_iter().flatten() {
                 if let Call::Function(next) = call {
-                    work.push((next, entry.saturating_add(at), path.clone()));
+                    work.push((next, sum(entry, at)?, path.clone()));
                 }
             }
         }
-        near
+        Ok(near)
     }
 
     /// The root-to-leaf chains from `root` whose deepest point reaches
     /// `threshold`, saturating at [`SATURATION`].
-    fn count(&self, root: Node, threshold: u64) -> (u64, bool) {
+    fn count(&self, root: Node, threshold: Offset) -> Result<(u64, bool)> {
         let none = BTreeSet::new();
         let plain = Scenario {
             zero: None,
@@ -490,7 +485,7 @@ impl Graph<'_> {
         };
         let mut deepest = BTreeMap::new();
         let mut stack = Vec::new();
-        self.visit(root, plain, &mut deepest, &mut stack);
+        self.visit(root, plain, &mut deepest, &mut stack)?;
         let mut all = BTreeMap::new();
         let mut memo = BTreeMap::new();
         let count = self.count_from(
@@ -501,7 +496,7 @@ impl Graph<'_> {
             &mut memo,
             &mut Vec::new(),
         );
-        (count, count >= SATURATION)
+        Ok((count, count >= SATURATION))
     }
 
     /// The chains from `node` whose deepest point lies `need` or more below
@@ -509,10 +504,10 @@ impl Graph<'_> {
     fn count_from(
         &self,
         node: Node,
-        need: u64,
-        deepest: &BTreeMap<Node, (u64, Option<Node>)>,
+        need: Offset,
+        deepest: &BTreeMap<Node, (Offset, Option<Node>)>,
         all: &mut BTreeMap<Node, u64>,
-        memo: &mut BTreeMap<(Node, u64), u64>,
+        memo: &mut BTreeMap<(Node, Offset), u64>,
         stack: &mut Vec<Node>,
     ) -> u64 {
         if stack.contains(&node) || deepest.get(&node).is_none_or(|&(depth, _)| depth < need) {
@@ -570,6 +565,42 @@ impl Graph<'_> {
         all.insert(node, count);
         count
     }
+}
+
+/// `a` and `b` bytes deep together.
+///
+/// # Errors
+///
+/// The sum passes 32 bits: no chain of an RV32 stack is that deep.
+fn sum(a: Offset, b: Offset) -> Result<Offset> {
+    a.checked_add(b).ok_or_else(|| {
+        Error::new(
+            ErrorCode::Integrity,
+            "a chain deeper than the 32-bit address space",
+        )
+    })
+}
+
+/// Which way a share of a depth rounds.
+#[derive(Clone, Copy)]
+enum Rounding {
+    Down,
+    Up,
+}
+
+/// `percent` of `depth`, rounded.
+///
+/// # Errors
+///
+/// None for a percent of at most 100: the share is no larger than `depth`.
+fn share(depth: Offset, percent: u64, rounding: Rounding) -> Result<Offset> {
+    let bytes = u64::from(depth.get()).saturating_mul(percent);
+    let share = match rounding {
+        Rounding::Down => bytes / 100,
+        Rounding::Up => bytes.div_ceil(100),
+    };
+    Offset::of_field("a share of the bound", share)
+        .map_err(|wider| Error::new(ErrorCode::Integrity, wider.to_string()))
 }
 
 #[cfg(test)]

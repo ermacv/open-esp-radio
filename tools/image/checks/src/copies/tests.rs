@@ -193,7 +193,8 @@ fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     let large = &copies.sites[0];
     assert_eq!(large.caller.name, "oer_station::poll_action");
     assert_eq!((large.caller.address, large.caller.size), (TEXT + 48, 28));
-    assert!(large.caller.contains(large.site) && !large.caller.contains(TEXT + 76));
+    let caller = large.caller.address..large.caller.address + large.caller.size;
+    assert!(caller.contains(&large.site) && !caller.contains(&(TEXT + 76)));
     // A `jal` of four bytes returns past itself.
     assert_eq!(large.returns, Some(large.site + 4));
     assert_eq!((large.entry.as_str(), large.bytes), ("memmove", Some(1240)));
