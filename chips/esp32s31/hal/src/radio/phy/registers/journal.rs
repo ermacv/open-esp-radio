@@ -44,12 +44,15 @@ impl<'a, A: Answers, M: Copy> RadioPlacement for JournalPlacement<'a, A, M> {
     type ModemPwr = Journal<'a, A, M>;
     type BtBb = Journal<'a, A, M>;
     type ModemDatadump = Journal<'a, A, M>;
+    type Coex = Journal<'a, A, M>;
+    type Coexistence = crate::radio::modem::ownership::GrantTimerBlock<Journal<'a, A, M>>;
 }
 
 /// The memories of the blocks the PHY's parts stand over, one a block.
 #[derive(Clone, Copy, Debug)]
 pub struct RadioMemories {
     bt_bb: JournalBlock,
+    coex: JournalBlock,
     fe: JournalBlock,
     hp_sys_clkrst: JournalBlock,
     i2c_ana_mst: JournalBlock,
@@ -72,6 +75,7 @@ impl RadioMemories {
     pub fn new<A: Answers, M: Copy>(log: &mut JournalLog<A, M>, fill: u32) -> Self {
         Self {
             bt_bb: log.block(regions::bt_bb::REGION, fill),
+            coex: log.block(regions::coex::REGION, fill),
             fe: log.block(regions::fe::REGION, fill),
             hp_sys_clkrst: log.block(regions::hp_sys_clkrst::REGION, fill),
             i2c_ana_mst: log.block(regions::i2c_ana_mst::REGION, fill),
@@ -167,6 +171,96 @@ fn lend<'l, A: Answers, M: Copy, R>(
         &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
     ) -> R,
 ) -> Result<R, HostTooSmall> {
+    let Parts {
+        mut registers,
+        mut bus,
+        mut sensor,
+    } = parts(log, memories)?;
+    let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
+    Ok(run(
+        PhyHardware {
+            registers: &mut registers,
+            restore: &mut restore,
+            bus: &mut bus,
+        },
+        &mut sensor,
+    ))
+}
+
+/// The PHY's module over `memories` of `log`, lent to `run`: a radio
+/// domain placed over the journal, with the PHY's right and the analog
+/// bus, its modem clocks free. What a test of the module's frames, and of
+/// the PHY's take-down over them, runs on.
+pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    run: impl FnOnce(&mut crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>) -> R,
+) -> Result<R, HostTooSmall> {
+    let Parts {
+        registers,
+        mut bus,
+        sensor: _,
+    } = parts(log, memories)?;
+    let coexistence = crate::radio::modem::ownership::GrantTimerBlock {
+        phy_grant_protect_timer: pac::coex::PhyGrantProtectTimer::new(Block::hooked(
+            log,
+            memories.coex,
+        )?),
+    };
+    let shared_radio = crate::radio::modem::ownership::SharedBasebandParts {
+        shared_radio_init_control: pac::wifi_mac::SharedRadioInitControl::new(Block::hooked(
+            log,
+            memories.wifi_mac,
+        )?),
+    };
+    let platform = crate::power::platform::PlatformClocks::of_parts(
+        pac::modem_lpcon::ModemLpconChipClocks::new(Block::hooked(log, memories.modem_lpcon)?),
+        pac::hp_sys_clkrst::HpSysClkrstPll160::new(Block::hooked(log, memories.hp_sys_clkrst)?),
+    );
+    let mut radio = crate::radio::domain::RadioDomain::new(
+        crate::radio::modem::SharedRadioRegisters {
+            radio_phy: registers,
+            coexistence,
+            shared_radio,
+            platform,
+        },
+        PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
+    );
+    let mut right = crate::radio::domain::PhyStateRight::issued();
+    let answer = run(&mut radio.phy_module(&mut right, &mut bus));
+    right.returned();
+    Ok(answer)
+}
+
+/// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
+pub use pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
+
+/// The modem's register bus clock as `log`'s memory of `HP_SYS_CLKRST`
+/// holds it now: what the PHY module's first hold opens and its last
+/// release closes, last of all. `None` where the journal holds no such
+/// memory.
+pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<RegModemClkEn> {
+    let (_, mut words) = log
+        .memories()
+        .into_iter()
+        .find(|(region, _)| *region == regions::hp_sys_clkrst::REGION)?;
+    let part = pac::hp_sys_clkrst::HpSysClkrstRadio::host(&mut words).ok()?;
+    Some(part.read_modem_ctrl0().reg_modem_clk_en())
+}
+
+/// The parts over a journal's memories: the PHY's registers, the analog
+/// bus and the temperature sensor's device.
+struct Parts<'l, A: Answers, M: Copy> {
+    registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
+    bus: super::AnalogBus<JournalPlacement<'l, A, M>>,
+    sensor: TemperatureDevice<JournalPlacement<'l, A, M>>,
+}
+
+/// The parts over `memories` of `log`.
+fn parts<A: Answers, M: Copy>(
+    log: &JournalLog<A, M>,
+    memories: RadioMemories,
+) -> Result<Parts<'_, A, M>, HostTooSmall> {
     macro_rules! parts {
         ($($name:ident: $module:ident::$part:ident @ $memory:ident),* $(,)?) => {
             $(
@@ -221,7 +315,7 @@ fn lend<'l, A: Answers, M: Copy, R>(
     }
     let mac_local_time =
         crate::radio::ieee80211::registers::MacLocalTime::hooked(log, memories.modem_pwr)?;
-    let mut registers = RadioPhyRegisters {
+    let registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {
             phy_agc_oracle: AgcRegisters {
                 fe: phy_agc_oracle_fe,
@@ -272,20 +366,16 @@ fn lend<'l, A: Answers, M: Copy, R>(
         },
         mac_local_time,
     };
-    let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
-    let mut bus = super::AnalogBus {
+    let bus = super::AnalogBus {
         master: i2c_ana_mst,
         command_memory: phy_i2c_command_ram,
     };
-    let mut sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
-    Ok(run(
-        PhyHardware {
-            registers: &mut registers,
-            restore: &mut restore,
-            bus: &mut bus,
-        },
-        &mut sensor,
-    ))
+    let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
+    Ok(Parts {
+        registers,
+        bus,
+        sensor,
+    })
 }
 
 /// When a device's status reads idle, by the run's time (made up for a

@@ -3,6 +3,7 @@
 #[cfg(test)]
 use super::CoexGrantTimerRegisters;
 use crate::radio::phy::RadioPhyRegisters;
+use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_chips_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 use oer_portable_bounded::bits::U32;
 
@@ -38,14 +39,49 @@ pub struct ForeignWifiMacWords {
     pub init_bit_31: bool,
 }
 
-/// Shared register ownership held by the radio domain (`RadioDomain`).
-pub struct SharedRadioRegisters {
-    pub(crate) radio_phy: RadioPhyRegisters,
-    pub(crate) coexistence: CoexistencePeripherals,
-    pub(crate) shared_radio: SharedBasebandParts,
+/// Shared register ownership held by the radio domain (`RadioDomain`), at
+/// a placement: the chip's, or a host test's journal.
+pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
+    pub(crate) radio_phy: RadioPhyRegisters<P>,
+    pub(crate) coexistence: P::Coexistence,
+    pub(crate) shared_radio: SharedBasebandParts<P>,
     /// The platform clocks' words, which the radio owner alone writes.
-    pub(crate) platform: crate::power::platform::PlatformClocks,
+    pub(crate) platform: crate::power::platform::PlatformClocks<P::ModemLpcon, P::HpClock>,
 }
+
+/// The coexistence blocks a radio domain holds, by what the domain reads
+/// of them: the PHY's grant-protect timer.
+pub trait CoexistenceBlocks<C: oer_portable_mmio::Placement> {
+    /// The PHY's grant-protect timer.
+    fn grant_timer(&mut self) -> &mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<C>;
+}
+
+/// On the chip, the generated partition's whole coexistence blocks, which
+/// the reunion gives back.
+impl CoexistenceBlocks<oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>>
+    for CoexistencePeripherals
+{
+    fn grant_timer(
+        &mut self,
+    ) -> &mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<
+        oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>,
+    > {
+        &mut self.phy_grant_protect_timer
+    }
+}
+
+/// Off the chip (a host test's placement), the one coexistence block the
+/// domain reads.
+pub struct GrantTimerBlock<C: oer_portable_mmio::Placement> {
+    pub(crate) phy_grant_protect_timer: oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<C>,
+}
+
+impl<C: oer_portable_mmio::Placement> CoexistenceBlocks<C> for GrantTimerBlock<C> {
+    fn grant_timer(&mut self) -> &mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<C> {
+        &mut self.phy_grant_protect_timer
+    }
+}
+
 impl SharedRadioRegisters {
     /// Assemble the unique shared parts without accessing registers. The
     /// Bluetooth and IEEE 802.15.4 baseband words have no owner in the
@@ -74,8 +110,10 @@ impl SharedRadioRegisters {
             platform: crate::power::platform::PlatformClocks::new(chip_clocks),
         }
     }
+}
 
-    pub const fn radio_phy(&self) -> &RadioPhyRegisters {
+impl<P: RadioPlacement> SharedRadioRegisters<P> {
+    pub const fn radio_phy(&self) -> &RadioPhyRegisters<P> {
         &self.radio_phy
     }
 
@@ -146,19 +184,20 @@ impl SharedRadioRegisters {
             init_bit_31: init.bit_31_opaque(),
         }
     }
-    pub fn radio_phy_mut(&mut self) -> &mut RadioPhyRegisters {
+    pub fn radio_phy_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         &mut self.radio_phy
     }
 
     #[cfg(test)]
-    pub fn coex_grant_timer_mut(&mut self) -> CoexGrantTimerRegisters<'_> {
-        CoexGrantTimerRegisters::new(&mut self.coexistence.phy_grant_protect_timer)
+    pub fn coex_grant_timer_mut(&mut self) -> CoexGrantTimerRegisters<'_, P::Coex> {
+        CoexGrantTimerRegisters::new(self.coexistence.grant_timer())
     }
 }
 
 /// The shared baseband word Wi-Fi writes: `RADIO_INIT_CONTROL`.
-pub struct SharedBasebandParts {
-    pub(crate) shared_radio_init_control: oer_chips_esp32s31_pac::wifi_mac::SharedRadioInitControl,
+pub struct SharedBasebandParts<P: RadioPlacement = ChipPlacement> {
+    pub(crate) shared_radio_init_control:
+        oer_chips_esp32s31_pac::wifi_mac::SharedRadioInitControl<P::WifiMac>,
 }
 
 /// [`SharedRadioRegisters::write_back_wifi_mac_foreign_words`] over its

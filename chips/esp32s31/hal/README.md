@@ -354,7 +354,21 @@ holds the domain, the PHY's right and the bus, with no write. The hold of
 `PERIPH_PHY_MODULE`'s modem clocks is a level whose guard is the PHY's
 owner's core: `open_clock` holds them and answers `PhyClockOn`, the proof
 that the clock is on, and `close_clock` takes the proof and releases them
-(a close, and the take-down's end).
+(a close). The take-down is one frame of the module's,
+`PhyModule::take_down`: it holds the clocks, ends the obligations, lends
+the registers to the caller's writes, then releases the calibration
+module's clocks and, last, the PHY module's; its body is lent the
+registers, not the module, so it cannot keep the clocks held or release
+them, and no caller has a release to forget. A registration's or a
+wake's calibration is a level of the module's, `PhyModule::calibrating`:
+a guard that holds the PHY calibration module's clocks against the clock's
+proof, lends the registers, and whose destructor releases them whatever
+the calibration's outcome; the hold and the release are the module's own,
+no caller's. The domain, the module and
+the loans take a placement (the chip's by default): `test-support`'s
+`registers::journal::with_phy_module` places a domain over a journal
+whose clock words answer what was written, so a host test runs the
+frame and the PHY's take-down over it.
 The PHY's registers are lent by the module for one operation, against the
 proof: `hardware` gives `PhyHardware` (the register partition and its route
 state) and `loan` gives `PhyLoan` (the same with the grant-protect request);

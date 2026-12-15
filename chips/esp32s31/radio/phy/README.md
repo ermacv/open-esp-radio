@@ -140,8 +140,10 @@ second registration does not compile (the chip-ui case
 `no_second_registration_while_a_guard_lives`); when the guard ends, its
 take-down has run, and the place is free for the next. The core is made
 before the registration's first write, the hold of the PHY module's
-clocks (`open_clock`); the take-down's last write releases them
-(`close_clock`). The proof that the clocks are held, `PhyClockOn`,
+clocks (`open_clock`); the take-down runs inside the module's frame
+(`PhyModule::take_down`), whose last write releases them, so the PHY's
+take-down has no release to leave out (a host case over a journal-placed
+domain holds it: `journal_tests/take_down.rs`). The proof that the clocks are held, `PhyClockOn`,
 belongs to the open state: `RfOpen` holds it, `close` gives it back to the
 module and `wake` takes a new one; the module lends the PHY's registers
 only against it, so a PHY whose clock is off cannot be written. The
