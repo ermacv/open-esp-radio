@@ -14,7 +14,7 @@ use super::{
     controls, irreducible, names,
 };
 use crate::{
-    chip_model::{ChipModel, Location},
+    chip_model::{ChipModel, Location, bits},
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
     chip_render::names::push_doc,
 };
@@ -262,7 +262,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             Claim::Whole(Holder::Part(id)) => {
                 if let Some(owner) = index.get(id).and_then(|position| owners.get_mut(*position)) {
                     owner.words.owned.insert(*offset);
-                    if register.width == 8 {
+                    if bits(register.width) == 8 {
                         owner.words.bytes.insert(*offset);
                     }
                 }
@@ -334,12 +334,13 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 // admits only a side-effect-free read of the instance's
                 // own registers). Only its byte registers are observed so.
                 if shared.get(*holder).copied().unwrap_or(false) {
-                    if register.width != 8 {
+                    if bits(register.width) != 8 {
                         return Err(Error::new(
                             &entity,
                             format!(
                                 "observes {}, a shared part's {}-bit word; only a shared part's byte registers are observed apart",
-                                register.identity, register.width
+                                register.identity,
+                                bits(register.width)
                             ),
                         ));
                     }
@@ -347,7 +348,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                     continue;
                 }
                 owner.words.observed.insert(*offset);
-                if register.width == 8 {
+                if bits(register.width) == 8 {
                     owner.words.bytes.insert(*offset);
                 }
                 links.push((position, *holder));
@@ -557,12 +558,15 @@ fn render_owner(
         };
         // A byte register is reached by its own byte accesses; a 16-bit
         // register by none yet: nothing uses one.
-        if template.narrow() && (template.width != 8 || owner.words.triggers.contains_key(offset)) {
+        if template.narrow()
+            && (bits(template.width) != 8 || owner.words.triggers.contains_key(offset))
+        {
             return Err(Error::new(
                 &entity,
                 format!(
                     "it reaches the {}-bit word {}; an owner reaches 32-bit words and whole byte registers",
-                    template.width, element.name
+                    bits(template.width),
+                    element.name
                 ),
             ));
         }

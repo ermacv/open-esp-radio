@@ -33,7 +33,7 @@ use super::{
     owners::Owner,
 };
 use crate::{
-    chip_model::{ChipModel, FieldClass, Location},
+    chip_model::{ChipModel, FieldClass, Location, ONE_BIT, bits},
     chip_policy::ChipPolicy,
     chip_render::names::push_doc,
 };
@@ -154,7 +154,7 @@ fn render_proven_images(
                     format!("{} is no register of the part's type", image.register),
                 )
             })?;
-        let (Some((offset, stride, count)), 8) = (template.array, template.width) else {
+        let (Some((offset, stride, count)), 8) = (template.array, bits(template.width)) else {
             return Err(Error::new(
                 name,
                 "a shared part with a hart's proof stores whole bytes of an array it holds",
@@ -768,7 +768,7 @@ fn render_snapshot(
                 .template
                 .fields
                 .iter()
-                .find(|field| field.field.name == name && field.width == 1)
+                .find(|field| field.field.name == name && field.width == ONE_BIT)
                 .ok_or_else(|| {
                     Error::new(
                         entity,

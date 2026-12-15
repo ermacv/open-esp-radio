@@ -19,9 +19,10 @@ use crate::{
     RegisterEvidenceSet,
     chip_model::{
         ChipModel, ExpandedField, ExpandedRegister, Field, FieldClass, Location, Register, Value,
-        WriteRange,
+        WriteRange, bits,
     },
 };
+use oer_portable_bounded::Length;
 
 mod error;
 mod ownership;
@@ -422,7 +423,7 @@ impl<'m> Word<'m> {
             .write_values_only
             .then_some(source.values.as_slice())
             .filter(|values| {
-                field.width >= 32
+                bits(field.width) >= 32
                     || u64::try_from(values.len()).unwrap_or(u64::MAX) <= u64::from(ones)
             });
         (range.is_some() || values.is_some()).then_some(Constraint { range, values })
@@ -471,14 +472,16 @@ impl Constraint<'_> {
 }
 
 /// The ones of a `width`-bit value.
-fn field_ones(width: u32) -> u32 {
+fn field_ones(width: Length<32>) -> u32 {
     u32::MAX
-        .checked_shr(32u32.saturating_sub(width))
+        .checked_shr(32u32.saturating_sub(bits(width)))
         .unwrap_or(0)
 }
 
 fn field_mask(field: &ExpandedField) -> u32 {
-    field_ones(field.width).checked_shl(field.low).unwrap_or(0)
+    field_ones(field.width)
+        .checked_shl(field.low.to_u32())
+        .unwrap_or(0)
 }
 
 /// What a register reference of a transaction or a part names.

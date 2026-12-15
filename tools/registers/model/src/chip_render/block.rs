@@ -2,6 +2,7 @@
 //! gives, the register modules of the type module and the accessor methods
 //! of an owner that reaches a template's words.
 
+use oer_portable_bounded::{Index, Length};
 use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,7 +11,10 @@ use std::{
 
 use super::names::push_doc;
 use super::{Error, names};
-use crate::chip_model::{BlockType, Field, FieldClass, RamRegion, Register};
+use crate::chip_model::{BlockType, Field, FieldClass, ONE_BIT, RamRegion, Register, bits};
+
+/// The width of a whole word.
+const WORD: Length<32> = Length::constant::<32>();
 
 /// What a bit of a command register is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -106,7 +110,7 @@ pub(super) struct PointerPlan {
     /// The target layout's Rust type, if the pointer has one.
     pub(super) target: Option<String>,
     pub(super) member_offset: u32,
-    pub(super) shift: u32,
+    pub(super) shift: Index<32>,
 }
 
 /// What a read-modify-write or a command start writes into a field it does
@@ -127,8 +131,8 @@ pub(super) struct FieldPlan<'m> {
     /// The snake-case stem: the model's name without the block prefix.
     pub(super) stem: String,
     indexed_stem: Option<String>,
-    pub(super) low: u32,
-    pub(super) width: u32,
+    pub(super) low: Index<32>,
+    pub(super) width: Length<32>,
     pub(super) class: FieldClass,
     pub(super) role: Option<Role>,
     /// The hardware reads the field as an address: a typed setter.
@@ -153,11 +157,11 @@ pub(super) struct FieldPlan<'m> {
 
 impl FieldPlan<'_> {
     pub(super) fn mask(&self) -> u32 {
-        (u32::MAX >> (32 - self.width)) << self.low
+        (u32::MAX >> (32 - bits(self.width))) << self.low.to_u32()
     }
 
     fn ones(&self) -> u32 {
-        u32::MAX >> (32 - self.width)
+        u32::MAX >> (32 - bits(self.width))
     }
 
     fn family_stem(&self) -> String {
@@ -225,7 +229,7 @@ impl FieldPlan<'_> {
     }
 
     pub(super) fn native(&self) -> String {
-        match self.width {
+        match bits(self.width) {
             1 => "bool".to_owned(),
             8 => "u8".to_owned(),
             16 => "u16".to_owned(),
@@ -235,7 +239,7 @@ impl FieldPlan<'_> {
     }
 
     fn native_bits(&self, var: &str) -> String {
-        match self.width {
+        match bits(self.width) {
             32 => var.to_owned(),
             1 | 8 | 16 => format!("u32::from({var})"),
             _ => format!("{var}.get()"),
@@ -311,12 +315,12 @@ impl FieldPlan<'_> {
     /// The writer's argument `var` as the number of the field's width:
     /// its typed value, or its raw bits cut to the width by geometry.
     fn number_of(&self, var: &str) -> String {
-        let width = self.width;
+        let width = bits(self.width);
         let cut = |raw: String| format!("{BITS}U32::<{width}>::field::<0>({raw})");
         match (self.setter, &self.pointer) {
             (Setter::Pointer, Some(pointer)) => format!(
                 "{BITS}U32::<{width}>::field::<{}>({})",
-                pointer.shift,
+                pointer.shift.to_u32(),
                 Self::address_of(pointer, var)
             ),
             (Setter::Enum, _) => format!("{var}.bits()"),
@@ -347,10 +351,14 @@ impl FieldPlan<'_> {
     /// `word` with the writer's argument `var` placed in the field, every
     /// other bit kept.
     pub(super) fn placed_of(&self, var: &str, word: &str) -> String {
-        if self.width == 32 {
+        if bits(self.width) == 32 {
             return self.positioned_of(var);
         }
-        format!("{}.place::<{}>({word})", self.number_of(var), self.low)
+        format!(
+            "{}.place::<{}>({word})",
+            self.number_of(var),
+            self.low.to_u32()
+        )
     }
 
     /// The writer's `value` in its register position.
@@ -362,9 +370,9 @@ impl FieldPlan<'_> {
     /// bit zero.
     pub(super) fn positioned_of(&self, var: &str) -> String {
         // A field of the whole word is the word: its raw value, no cut.
-        if self.width == 32 {
+        if bits(self.width) == 32 {
             return match (self.setter, &self.pointer) {
-                (Setter::Pointer, Some(pointer)) if pointer.shift == 0 => {
+                (Setter::Pointer, Some(pointer)) if pointer.shift.get() == 0 => {
                     Self::address_of(pointer, var)
                 }
                 (Setter::Enum, _) => format!("{var}.bits().get()"),
@@ -374,7 +382,7 @@ impl FieldPlan<'_> {
                 _ => var.to_owned(),
             };
         }
-        format!("{}.place::<{}>(0)", self.number_of(var), self.low)
+        format!("{}.place::<{}>(0)", self.number_of(var), self.low.to_u32())
     }
 
     fn range_name(&self) -> String {
@@ -384,19 +392,26 @@ impl FieldPlan<'_> {
     /// The field's value in `bits`, the register image, as its reader type:
     /// cut by its start and width into the number of its width.
     pub(super) fn read_expression(&self, bits: &str) -> String {
-        if self.width == 1 {
+        if self.width == ONE_BIT {
             return format!(
                 "oer_portable_bounded::bits::U32::<1>::field::<{}>({bits}).get() != 0",
-                self.low
+                self.low.to_u32()
             );
         }
-        match self.width {
+        match crate::chip_model::bits(self.width) {
             32 => bits.to_owned(),
-            8 => format!("{BITS}U8::<8>::field_u32::<{}>({bits}).get()", self.low),
-            16 => format!("{BITS}U16::<16>::field_u32::<{}>({bits}).get()", self.low),
+            8 => format!(
+                "{BITS}U8::<8>::field_u32::<{}>({bits}).get()",
+                self.low.to_u32()
+            ),
+            16 => format!(
+                "{BITS}U16::<16>::field_u32::<{}>({bits}).get()",
+                self.low.to_u32()
+            ),
             _ => format!(
                 "oer_portable_bounded::bits::U32::<{}>::field::<{}>({bits})",
-                self.width, self.low
+                crate::chip_model::bits(self.width),
+                self.low.to_u32()
             ),
         }
     }
@@ -420,7 +435,7 @@ pub(super) struct Template<'m> {
     /// The register module's snake-case stem.
     pub(super) stem: String,
     pub(super) register: &'m Register,
-    pub(super) width: u32,
+    pub(super) width: Length<32>,
     pub(super) elements: Vec<Elem>,
     /// `(offset, stride, count)` when the elements are one evenly spaced
     /// array, indexed by `oer_portable_bounded::Index<count>`.
@@ -574,7 +589,7 @@ impl Template<'_> {
     pub(super) fn zero_image(&self) -> u32 {
         self.fields
             .iter()
-            .filter_map(|field| field.prefix.map(|prefix| prefix << field.low))
+            .filter_map(|field| field.prefix.map(|prefix| prefix << field.low.to_u32()))
             .fold(self.reserved_reset, |image, bits| image | bits)
     }
 
@@ -654,7 +669,7 @@ impl Template<'_> {
 
     /// The narrow (8- or 16-bit) word an owner cannot reach yet.
     pub(super) fn narrow(&self) -> bool {
-        self.width != 32
+        bits(self.width) != 32
     }
 }
 
@@ -698,7 +713,7 @@ impl<'m> TypePlan<'m> {
                             "its placement is no RAM region of the root",
                         )
                     })?;
-                let value = u32::try_from(region.base >> pointer.encoding.width)
+                let value = u32::try_from(region.base >> bits(pointer.encoding.width))
                     .map_err(|_| Error::new(high, "its prefix exceeds 32 bits"))?;
                 prefixes.insert(high.clone(), value);
             }
@@ -751,7 +766,7 @@ impl<'m> TypePlan<'m> {
                 .elements
                 .iter()
                 .find(|element| element.key == *key)
-                .map_or(32, |element| element.width);
+                .map_or(WORD, |element| element.width);
             let array = if let Some(dim) = register.dim
                 && !key.contains('.')
             {
@@ -973,7 +988,7 @@ fn field_plan<'m>(
             format!("its stem {stem:?} is no identifier"),
         ));
     }
-    let ones = u32::MAX >> (32 - width);
+    let ones = u32::MAX >> (32 - bits(width));
     let range = field
         .write_range
         .map(|range| (range.min, range.max))
@@ -1018,7 +1033,7 @@ fn field_plan<'m>(
         {
             return Err(Error::new(&entity, "two values have one variant name"));
         }
-        let complete = width < 32 && seen.len() as u64 == 1_u64 << width;
+        let complete = bits(width) < 32 && seen.len() as u64 == 1_u64 << bits(width);
         Some(Values {
             name: names::camel(field.dictionary.as_deref().unwrap_or(&stem)),
             variants,
@@ -1058,7 +1073,7 @@ fn field_plan<'m>(
     } else {
         Setter::Native
     };
-    if role.is_some() && (width != 1 || field.class != FieldClass::SelfClearing) {
+    if role.is_some() && (width != ONE_BIT || field.class != FieldClass::SelfClearing) {
         return Err(Error::new(
             &entity,
             "a command register's bit is one self-clearing bit",
@@ -1130,7 +1145,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
          /// The register's width in bits.\n\
          pub const WIDTH: u32 = {};\n",
         template.declared(),
-        template.width
+        bits(template.width)
     );
     match (template.array, template.elements.as_slice()) {
         (Some((offset, stride, count)), _) => {
@@ -1198,7 +1213,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
              /// Greatest unsigned image of `{}`.\npub const {constant}_MAX: u32 = 0x{:x};\n\
              /// Positioned bits of `{}`.\npub const {constant}_MASK: u32 = 0x{:x};\n",
             field.field.name,
-            field.width,
+            bits(field.width),
             field.field.name,
             field.ones(),
             field.field.name,
@@ -1275,7 +1290,10 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                      /// placement, `0x{prefix:x}`: its one value.\n\
                      #[inline]\npub fn set_{}_prefix(&mut self) -> &mut Self {{\n\
                      self.0 = {BITS}U32::<{}>::constant::<0x{prefix:x}>().place::<{}>(self.0);\nself\n}}\n",
-                    field.field.name, field.stem, field.width, field.low,
+                    field.field.name,
+                    field.stem,
+                    bits(field.width),
+                    field.low.to_u32(),
                 );
             }
         }
@@ -1297,7 +1315,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                          /// Clear one indexed field to zero, preserving every other lane.\n#[inline]\npub fn clear_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nself.0 &= !1u32.wrapping_shl(shift);\nself\n}}\n\n\
                          /// Write one indexed field with a value the caller holds, preserving every other lane.\n#[inline]\npub fn assign_{stem}(&mut self, index: oer_portable_bounded::Index<{count}>, value: bool) -> &mut Self {{\nlet shift = {low}u32.wrapping_add(index.to_u32().wrapping_mul({stride}u32));\nlet mask = 1u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
                         count = family.count,
-                        low = field.low,
+                        low = field.low.to_u32(),
                         stride = family.stride as u32,
                     );
                     continue;
@@ -1307,7 +1325,7 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                     "/// Set one indexed field, preserving every other lane.\n#[inline]\npub fn set_{stem}(&mut self, index: oer_portable_bounded::Index<{}>, value: {}) -> &mut Self {{\nlet shift = {}u32.wrapping_add(index.to_u32().wrapping_mul({}u32));\nlet mask = {ones}u32.wrapping_shl(shift);\nself.0 = (self.0 & !mask) | ({bits}).wrapping_shl(shift);\nself\n}}",
                     family.count,
                     field.write_type(None),
-                    field.low,
+                    field.low.to_u32(),
                     family.stride as u32
                 );
                 continue;
@@ -1332,7 +1350,8 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
                 };
                 let placed = format!(
                     "{BITS}U32::<{}>::field::<0>({word}).place::<{}>(self.0)",
-                    field.width, field.low
+                    bits(field.width),
+                    field.low.to_u32()
                 );
                 let _ = writeln!(
                     output,
@@ -1388,14 +1407,14 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
              pub struct T(pub(super) u32);\n\nimpl T {\n",
         );
         for field in template.settable_triggers() {
-            if field.width == 1 {
+            if field.width == ONE_BIT {
                 let _ = writeln!(
                     output,
                     "/// Set the write-trigger field `{}`.\n#[inline]\npub fn {}(&mut self) -> &mut Self {{\n\
                      self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<{}>(self.0);\nself\n}}\n",
                     field.field.name,
                     field.method(),
-                    field.low,
+                    field.low.to_u32(),
                 );
             } else {
                 let _ = writeln!(
@@ -1428,7 +1447,9 @@ fn render_bit_setters(output: &mut String, field: &FieldPlan<'_>) {
          /// Write `{0}` with a value the caller holds: one if `value`, zero otherwise.\n#[inline]\npub fn assign_{1}(&mut self, value: bool) -> &mut Self {{\n\
          let bit = if value {{ oer_portable_bounded::bits::U32::<1>::constant::<1>() }} else {{ oer_portable_bounded::bits::U32::<1>::ZERO }};\n\
          self.0 = bit.place::<{2}>(self.0);\nself\n}}\n",
-        field.field.name, field.stem, field.low,
+        field.field.name,
+        field.stem,
+        field.low.to_u32(),
     );
 }
 
@@ -1456,10 +1477,10 @@ fn render_narrowed(
         Arithmetic::LowBits => (
             String::new(),
             from,
-            format!("bits {from}..{} of the `{ty}`", from + field.width),
+            format!("bits {from}..{} of the `{ty}`", from + bits(field.width)),
         ),
         Arithmetic::SymmetricSaturation => {
-            let limit = (1_u64 << (field.width - 1)) - 1;
+            let limit = (1_u64 << (bits(field.width) - 1)) - 1;
             (
                 format!(
                     "#[expect(\n    clippy::manual_clamp,\n    reason = \"`Ord::clamp` asserts its bounds at run time; this form has no panic path\"\n)]\nlet value = if value < -{limit}_{ty} {{\n-{limit}_{ty}\n}} else if value > {limit}_{ty} {{\n{limit}_{ty}\n}} else {{\nvalue\n}};\n"
@@ -1471,7 +1492,7 @@ fn render_narrowed(
     };
     // The field's bits of the number, cut by geometry: from a `u64` itself,
     // from any narrower number as its unsigned word.
-    let width = field.width;
+    let width = bits(field.width);
     let number = match value {
         Integer::U64 => format!("{BITS}U32::<{width}>::field_u64::<{start}>(value)"),
         Integer::U8 | Integer::U16 => {
@@ -1487,10 +1508,10 @@ fn render_narrowed(
     };
     // A field of the whole word takes the word; a narrower one is placed,
     // the word's other lanes kept.
-    let assignment = if field.width == 32 {
+    let assignment = if bits(field.width) == 32 {
         format!("self.0 = {number}.get();")
     } else {
-        format!("self.0 = {number}.place::<{}>(self.0);", field.low)
+        format!("self.0 = {number}.place::<{}>(self.0);", field.low.to_u32())
     };
     let _ = writeln!(
         output,
@@ -1516,7 +1537,7 @@ fn render_carried_getters(output: &mut String, field: &FieldPlan<'_>) {
         // reach's gaps below it cleared, into the range's word.
         let top = u32::BITS - reach.leading_zeros();
         let gaps = !reach & (u32::MAX >> (u32::BITS - top));
-        let low = field.low;
+        let low = field.low.to_u32();
         let cut = format!("{BITS}U32::<{top}>::field::<{low}>(self.0)");
         let read = match (*word, gaps) {
             ("u32", 0) => format!("{cut}.get()"),
@@ -1548,7 +1569,7 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
         return;
     }
     if let Some(family) = &field.field.family {
-        let expression = match field.width {
+        let expression = match bits(field.width) {
             1 => format!("{BITS}U32::<1>::field::<0>(bits).get() != 0"),
             8 => format!("{BITS}U8::<8>::field_u32::<0>(bits).get()"),
             16 => format!("{BITS}U16::<16>::field_u32::<0>(bits).get()"),
@@ -1561,7 +1582,7 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
             field.method(),
             family.count,
             field.native(),
-            field.low,
+            field.low.to_u32(),
             family.stride as u32
         );
         return;
@@ -1574,7 +1595,8 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
     }
     let shifted = format!(
         "{BITS}U32::<{}>::field::<{}>(self.0).get()",
-        field.width, field.low
+        bits(field.width),
+        field.low.to_u32()
     );
     // A field holding a flag set reads as the set, every bit as read.
     if field.setter == Setter::Flags {
@@ -1612,8 +1634,8 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
                 let body = format!(
                     "{}::from_bits(oer_portable_bounded::bits::U32::<{}>::field::<{}>(self.0))",
                     field.value_type(None),
-                    field.width,
-                    field.low
+                    bits(field.width),
+                    field.low.to_u32()
                 );
                 let _ = writeln!(
                     output,
@@ -1629,7 +1651,13 @@ fn render_getter(output: &mut String, field: &FieldPlan<'_>, receiver: &str) {
 
 /// The enum of `values`: a field's own (`low` its position) or a type's
 /// dictionary (no position: its fields lie at several).
-fn render_values(output: &mut String, label: &str, values: &Values, ones: u32, low: Option<u32>) {
+fn render_values(
+    output: &mut String,
+    label: &str,
+    values: &Values,
+    ones: u32,
+    low: Option<Index<32>>,
+) {
     let name = &values.name;
     let repr = if values
         .variants
@@ -1663,7 +1691,7 @@ fn render_values(output: &mut String, label: &str, values: &Values, ones: u32, l
          pub const fn bits(self) -> oer_portable_bounded::bits::U32<{width}> {{\n{}\n}}\n",
         constant_match(values, "self")
     );
-    if let Some(low) = low {
+    if let Some(low) = low.map(Index::to_u32) {
         let positioned = format!("self.bits().place::<{low}>(0)");
         let _ = writeln!(
             output,
@@ -1773,7 +1801,7 @@ pub(super) fn render_chip_definitions(
                 output,
                 "Self::{} => 0x{:x},",
                 names::camel(&bit.name),
-                1_u32 << bit.bit
+                1_u32 << bit.bit.to_u32()
             );
         }
         output.push_str("}\n}\n}\n\n");
@@ -1818,7 +1846,7 @@ fn render_dictionary_enums(
             seen.insert(value.value);
             variants.push((variant, value.value, value.description.clone()));
         }
-        let width = dictionary.width;
+        let width = bits(dictionary.width);
         let values = Values {
             name: names::camel(&dictionary.name),
             variants,
@@ -1874,7 +1902,7 @@ fn render_open_from(output: &mut String, field: &FieldPlan<'_>) {
     let name = &values.name;
     let (target, body) = match (field.setter, field.range) {
         (Setter::Native, _) => {
-            let body = match field.width {
+            let body = match bits(field.width) {
                 1 => "value.bits().get() != 0".to_owned(),
                 8 => "value.bits().to_u8()".to_owned(),
                 16 => "value.bits().to_u16()".to_owned(),
@@ -2202,7 +2230,7 @@ fn render_owned(
             .iter()
             .filter(|field| field.class == FieldClass::WriteTrigger && !field.zero)
         {
-            let (parameter, bits) = if field.width == 1 {
+            let (parameter, bits) = if field.width == ONE_BIT {
                 (String::new(), with_ones("0", field.mask()))
             } else {
                 (
@@ -2459,7 +2487,7 @@ fn render_shared(
             .iter()
             .filter(|field| field.class == FieldClass::WriteTrigger && !field.zero)
         {
-            let (parameter, bits) = if field.width == 1 {
+            let (parameter, bits) = if field.width == ONE_BIT {
                 (String::new(), with_ones("0", field.mask()))
             } else {
                 (
@@ -2569,7 +2597,7 @@ pub(super) fn render_split_triggers(
         .iter()
         .filter(|field| fields.contains(&field.field.name) && !field.zero)
     {
-        let (parameter, bits) = if field.width == 1 {
+        let (parameter, bits) = if field.width == ONE_BIT {
             (String::new(), with_ones("0", field.mask()))
         } else {
             (

@@ -1,5 +1,6 @@
 //! Fixed cross-instance hardware links, resolved against expanded MMIO fields.
 
+use oer_portable_bounded::{Index, Length};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
@@ -31,8 +32,8 @@ impl ControlKind {
 pub struct ResolvedField {
     pub identity: String,
     pub address: u64,
-    pub low: u32,
-    pub width: u32,
+    pub low: Index<32>,
+    pub width: Length<32>,
     pub class: FieldClass,
 }
 
@@ -91,14 +92,14 @@ pub(super) fn expand(
             ),
             ControlKind::Clock | ControlKind::Mux => field.class == FieldClass::Plain,
         };
-        if !valid_class || (kind != ControlKind::Mux && field.width != 1) {
+        if !valid_class || (kind != ControlKind::Mux && field.width != super::block_type::ONE_BIT) {
             return Err(context.error(
                 entity,
                 ErrorKind::ControlField {
                     field: identity.to_owned(),
                     kind: kind.label(),
                     class: field.class.label(),
-                    width: field.width,
+                    width: field.width.get(),
                 },
             ));
         }
@@ -199,12 +200,16 @@ pub(super) fn expand(
                         ErrorKind::Control("mux needs at least one sourced input".to_owned()),
                     ));
                 }
-                let limit = 1u64.checked_shl(field.width).ok_or_else(|| {
-                    context.error(
-                        &entity,
-                        ErrorKind::Control("mux field width exceeds the encoding space".to_owned()),
-                    )
-                })?;
+                let limit = 1u64
+                    .checked_shl(super::block_type::bits(field.width))
+                    .ok_or_else(|| {
+                        context.error(
+                            &entity,
+                            ErrorKind::Control(
+                                "mux field width exceeds the encoding space".to_owned(),
+                            ),
+                        )
+                    })?;
                 for (encoding, clock) in inputs {
                     let number = encoding.parse::<u32>().ok().filter(|number| {
                         number.to_string() == *encoding && u64::from(*number) < limit

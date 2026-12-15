@@ -231,8 +231,8 @@ pub(super) fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
                 ));
             }
             for index in 0..dim.count {
-                let low = i64::from(low) + i64::from(index) * i64::from(dim.stride);
-                if low < 0 || low + i64::from(width) > 32 {
+                let low = i64::from(low.to_u32()) + i64::from(index) * i64::from(dim.stride);
+                if low < 0 || low + i64::from(super::block_type::bits(width)) > 32 {
                     return Err(Error::new(
                         path,
                         &field.name,
@@ -241,7 +241,10 @@ pub(super) fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
                 }
                 let mut element = field.clone();
                 element.name = field.name.replace("%s", &index.to_string());
-                element.bits = format!("{}:{low}", low + i64::from(width) - 1);
+                element.bits = format!(
+                    "{}:{low}",
+                    low + i64::from(super::block_type::bits(width)) - 1
+                );
                 element.dim = None;
                 element.family = Some(super::source::FieldFamily {
                     name: field.name.clone(),

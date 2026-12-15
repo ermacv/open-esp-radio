@@ -133,7 +133,7 @@ pub enum ErrorKind {
         field: String,
         kind: &'static str,
         class: &'static str,
-        width: u32,
+        width: usize,
     },
     #[error("control link: {0}")]
     Control(String),

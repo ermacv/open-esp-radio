@@ -1,6 +1,7 @@
 //! One block type file: loading, every check on its own, the elements it
 //! expands to and its resolved review.
 
+use oer_portable_bounded::{Index, Length};
 use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -108,8 +109,9 @@ pub(super) fn check_name(name: &str, indexed: bool) -> Result<(), ErrorKind> {
     }
 }
 
-/// `"n"` or `"high:low"` as (low, width).
-pub(crate) fn parse_bits(bits: &str) -> Result<(u32, u32), ErrorKind> {
+/// `"n"` or `"high:low"` as (low, width): a bit of the 32 and a width of at
+/// most 32.
+pub(crate) fn parse_bits(bits: &str) -> Result<(Index<32>, Length<32>), ErrorKind> {
     let invalid = |reason: &str| ErrorKind::FieldBits {
         bits: bits.to_owned(),
         reason: reason.to_owned(),
@@ -129,18 +131,43 @@ pub(crate) fn parse_bits(bits: &str) -> Result<(u32, u32), ErrorKind> {
     if high < low {
         return Err(invalid("high is below low"));
     }
-    if high > 31 {
-        return Err(invalid("above bit 31"));
-    }
-    Ok((low, high - low + 1))
+    let bit = |number: u32| {
+        usize::try_from(number)
+            .ok()
+            .and_then(|number| Index::<32>::new(number).ok())
+            .ok_or_else(|| invalid("above bit 31"))
+    };
+    let (low, high) = (bit(low)?, bit(high)?);
+    // `low <= high < 32`: the width is 1 to 32.
+    let width = high
+        .get()
+        .checked_sub(low.get())
+        .and_then(|span| span.checked_add(1))
+        .and_then(|width| Length::<32>::new(width).ok())
+        .ok_or_else(|| invalid("high is below low"))?;
+    Ok((low, width))
 }
 
-pub(super) fn mask(low: u32, width: u32) -> u64 {
-    ((1u64 << width) - 1) << low
+/// The bits of a field `width` wide from bit `low`.
+pub(super) fn mask(low: Index<32>, width: Length<32>) -> u64 {
+    ((1u64 << width.to_u8()) - 1) << low.to_u32()
 }
 
-fn fits(value: u32, width: u32) -> bool {
-    u64::from(value) >> width == 0
+fn fits(value: u32, width: Length<32>) -> bool {
+    u64::from(value) >> width.to_u8() == 0
+}
+
+/// A width of one bit.
+pub(crate) const ONE_BIT: Length<32> = Length::constant::<1>();
+
+/// A width's bits as a number, for arithmetic and the generated text.
+pub(crate) fn bits(width: Length<32>) -> u32 {
+    u32::from(width.to_u8())
+}
+
+/// A register width's bytes.
+pub(crate) fn bytes(width: Length<32>) -> u32 {
+    bits(width) / 8
 }
 
 /// One element of a type: a register, one `dim` element or one register
@@ -154,7 +181,7 @@ pub struct Element {
     /// From the block's base.
     pub offset: Offset,
     /// Bits.
-    pub width: u32,
+    pub width: Length<32>,
     /// The group template the element repeats in, if any.
     pub group: Option<String>,
 }
@@ -162,7 +189,7 @@ pub struct Element {
 impl Element {
     /// The offset just past its last byte: none past 32 bits of the block.
     pub fn end(&self) -> Option<Offset> {
-        self.offset.checked_add(Offset::new(self.width / 8))
+        self.offset.checked_add(Offset::new(bytes(self.width)))
     }
 }
 
@@ -403,8 +430,10 @@ fn resolve_dictionaries(
                         return Err(context.error(
                             &entity,
                             ErrorKind::Values(format!(
-                                "is {field_width} bits wide; the dictionary {} is {}",
-                                dictionary.name, dictionary.width
+                                "is {} bits wide; the dictionary {} is {}",
+                                field_width.get(),
+                                dictionary.name,
+                                dictionary.width.get()
                             )),
                         ));
                     }
@@ -430,7 +459,7 @@ pub(super) fn check_dictionary(
         return Err(fail(ErrorKind::MissingDescription));
     }
     context.sources(entity, &dictionary.sources)?;
-    if dictionary.width == 0 || dictionary.width > 32 || dictionary.values.is_empty() {
+    if dictionary.width == Length::ZERO || dictionary.values.is_empty() {
         return Err(fail(ErrorKind::Values(
             "a dictionary has a width of 1 to 32 bits and values".to_owned(),
         )));
@@ -463,7 +492,7 @@ pub(super) fn check_flags(
         return Err(fail(ErrorKind::MissingDescription));
     }
     context.sources(entity, &flags.sources)?;
-    if flags.width == 0 || flags.width > 32 || flags.bits.is_empty() || flags.name == flags.flag {
+    if flags.width == Length::ZERO || flags.bits.is_empty() || flags.name == flags.flag {
         return Err(fail(ErrorKind::Values(
             "a flag set has a width of 1 to 32 bits, flags and a flag name of its own".to_owned(),
         )));
@@ -472,7 +501,10 @@ pub(super) fn check_flags(
     let mut bits = BTreeSet::new();
     for flag in &flags.bits {
         check_name(&flag.name, false).map_err(fail)?;
-        if !names.insert(flag.name.as_str()) || !bits.insert(flag.bit) || flag.bit >= flags.width {
+        if !names.insert(flag.name.as_str())
+            || !bits.insert(flag.bit)
+            || flag.bit.get() >= flags.width.get()
+        {
             return Err(fail(ErrorKind::Values(format!(
                 "flag {} is named twice, shares a bit or lies outside the set",
                 flag.name
@@ -483,7 +515,7 @@ pub(super) fn check_flags(
     Ok(())
 }
 
-fn register_width(space: Space, register: &Register) -> u32 {
+fn register_width(space: Space, register: &Register) -> Length<32> {
     register.width.unwrap_or_else(|| space.default_width())
 }
 
@@ -500,27 +532,28 @@ fn check_register(
         Space::Mmio => &[8, 16, 32],
         Space::AnalogI2c => &[8],
     };
-    if !allowed.contains(&width) {
+    if !allowed.contains(&bits(width)) {
         return Err(fail(ErrorKind::RegisterGeometry(format!(
-            "a {} register is {allowed:?} bits wide, not {width}",
-            space.label()
+            "a {} register is {allowed:?} bits wide, not {}",
+            space.label(),
+            bits(width)
         ))));
     }
-    let bytes = width / 8;
-    if !register.offset.is_multiple_of(bytes) {
+    let size = bytes(width);
+    if !register.offset.is_multiple_of(size) {
         return Err(fail(ErrorKind::RegisterGeometry(format!(
-            "offset {:#x} is not aligned to the register's {bytes} bytes",
+            "offset {:#x} is not aligned to the register's {size} bytes",
             register.offset
         ))));
     }
     if let Some(dim) = register.dim
         && (dim.count == 0
             || dim.first.checked_add(dim.count - 1).is_none()
-            || dim.stride < bytes
-            || !dim.stride.is_multiple_of(bytes))
+            || dim.stride < size
+            || !dim.stride.is_multiple_of(size))
     {
         return Err(fail(ErrorKind::Dim(format!(
-            "count {} must be at least 1 and stride {:#x} a nonzero multiple of {bytes} bytes",
+            "count {} must be at least 1 and stride {:#x} a nonzero multiple of {size} bytes",
             dim.count, dim.stride
         ))));
     }
@@ -544,10 +577,10 @@ fn check_register(
             return Err(fail(ErrorKind::Duplicate(format!("field {}", field.name))));
         }
         let (low, field_width) = parse_bits(&field.bits).map_err(fail)?;
-        if low + field_width > width {
+        if low.to_u32() + bits(field_width) > bits(width) {
             return Err(fail(ErrorKind::FieldBits {
                 bits: field.bits.clone(),
-                reason: format!("outside the {width}-bit register"),
+                reason: format!("outside the {}-bit register", bits(width)),
             }));
         }
         let field_mask = mask(low, field_width);
@@ -585,7 +618,7 @@ fn check_register(
     }
 
     for reset in register.reset.iter().chain(&register.element_resets) {
-        let reset_mask = reset.mask.unwrap_or(u32::MAX >> (32 - width));
+        let reset_mask = reset.mask.unwrap_or(u32::MAX >> (32 - bits(width)));
         if !fits(reset.value, width) || !fits(reset_mask, width) || reset.value & !reset_mask != 0 {
             return Err(fail(ErrorKind::Reset(format!(
                 "value {:#x} and mask {reset_mask:#x} must fit the register, the value within the mask",
@@ -695,7 +728,8 @@ fn check_register(
 /// A window is a slice of an unsigned quantity: the field lies inside the
 /// quantity and is not all of it, and is written by a plain setter of its
 /// own (no values, range, pointer, family or flags).
-fn check_window(field: &Field, width: u32, window: &Window) -> Result<(), ErrorKind> {
+fn check_window(field: &Field, width: Length<32>, window: &Window) -> Result<(), ErrorKind> {
+    let width = u32::from(width.to_u8());
     let fits = window
         .from
         .checked_add(width)
@@ -726,7 +760,7 @@ fn check_window(field: &Field, width: u32, window: &Window) -> Result<(), ErrorK
 
 /// Named values and write constraints fit the field and name a writable
 /// class.
-fn check_values(field: &Field, width: u32) -> Result<(), ErrorKind> {
+fn check_values(field: &Field, width: Length<32>) -> Result<(), ErrorKind> {
     let invalid = |reason: String| Err(ErrorKind::Values(reason));
     let mut names = BTreeSet::new();
     for value in &field.values {
@@ -830,12 +864,12 @@ fn check_group(
     for register in &group.registers {
         let register_entity = format!("{entity}.{}", register.name);
         check_register(context, space, &register_entity, register)?;
-        let bytes = register_width(space, register) / 8;
-        if !group.offset.is_multiple_of(bytes) || !group.stride.is_multiple_of(bytes) {
+        let size = bytes(register_width(space, register));
+        if !group.offset.is_multiple_of(size) || !group.stride.is_multiple_of(size) {
             return Err(context.error(
                 &register_entity,
                 ErrorKind::Group(format!(
-                    "offset and stride must preserve the member's {bytes}-byte alignment"
+                    "offset and stride must preserve the member's {size}-byte alignment"
                 )),
             ));
         }
@@ -849,7 +883,7 @@ fn check_group(
             .dim
             .map_or(0, |dim| u64::from(dim.count - 1) * u64::from(dim.stride));
         let end =
-            u64::from(register.offset) + repeat + u64::from(register_width(space, register) / 8);
+            u64::from(register.offset) + repeat + u64::from(bytes(register_width(space, register)));
         span = span.max(end);
     }
     if u64::from(group.stride) < span {
@@ -898,7 +932,9 @@ fn preflight_elements(
             .checked_add(group_repeat)
             .and_then(|offset| offset.checked_add(u64::from(register.offset)))
             .and_then(|offset| offset.checked_add(repeat))
-            .and_then(|offset| offset.checked_add(u64::from(register_width(space, register) / 8)))
+            .and_then(|offset| {
+                offset.checked_add(u64::from(bytes(register_width(space, register))))
+            })
             .ok_or_else(fail)?;
         if space == Space::AnalogI2c && end > 256 {
             return Err(context.error(
@@ -1048,7 +1084,7 @@ fn check_elements(
     }
     for element in elements {
         let entity = format!("{name}.{}", element.name);
-        if !element.offset.get().is_multiple_of(element.width / 8) {
+        if !element.offset.get().is_multiple_of(bytes(element.width)) {
             return Err(context.error(
                 &entity,
                 ErrorKind::RegisterGeometry("expanded offset is not naturally aligned".to_owned()),
@@ -1173,7 +1209,7 @@ fn check_commands(
                 .find(|field| &field.name == *field_name);
             let one_bit = field.is_some_and(|field| {
                 field.class == FieldClass::SelfClearing
-                    && parse_bits(&field.bits).is_ok_and(|(_, width)| width == 1)
+                    && parse_bits(&field.bits).is_ok_and(|(_, width)| width == ONE_BIT)
             });
             if !one_bit {
                 return Err(fail(format!(
@@ -1182,7 +1218,7 @@ fn check_commands(
             }
         }
         for field in &register.fields {
-            let one_bit = parse_bits(&field.bits).is_ok_and(|(_, width)| width == 1);
+            let one_bit = parse_bits(&field.bits).is_ok_and(|(_, width)| width == ONE_BIT);
             if field.class == FieldClass::SelfClearing
                 && one_bit
                 && !distinct.contains(field.name.as_str())
@@ -1242,7 +1278,7 @@ fn check_doorbells(
         let one_bit = register.fields.iter().any(|field| {
             field.name == doorbell.field
                 && field.class == FieldClass::SelfClearing
-                && parse_bits(&field.bits).is_ok_and(|(_, width)| width == 1)
+                && parse_bits(&field.bits).is_ok_and(|(_, width)| width == ONE_BIT)
         });
         if !one_bit {
             return Err(fail("is not one self-clearing bit of its register"));
@@ -1325,7 +1361,9 @@ fn review_entities(
             position,
         });
         for field in &register.fields {
-            let (low, width) = parse_bits(&field.bits).unwrap_or((0, 0));
+            let (low, width) = parse_bits(&field.bits).map_or((0, 0), |(low, width)| {
+                (low.to_u32(), u32::from(width.to_u8()))
+            });
             out.push(ReviewEntity {
                 key: format!("{key}.{}", field.name),
                 opaque: field.name.ends_with(crate::OPAQUE_SUFFIX),

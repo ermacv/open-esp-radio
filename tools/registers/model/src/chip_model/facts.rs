@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::block_type::{Context, mask, parse_bits};
+use super::block_type::{Context, bits, mask, parse_bits};
 use super::{BlockType, Error, ErrorKind, Field, FieldClass, MemoryLayout, RamRegion};
 
 pub(super) fn check(
@@ -76,10 +76,11 @@ fn check_carries(
             .map(|carried_field| carried_field.low.saturating_add(carried_field.width))
             .max()
             .unwrap_or(0);
-        if reach > width {
+        if reach > bits(width) {
             return Err(fail(format!(
-                "{carried} reaches bit {}, past the field's {width} bits",
-                reach.saturating_sub(1)
+                "{carried} reaches bit {}, past the field's {} bits",
+                reach.saturating_sub(1),
+                bits(width)
             )));
         }
     }
@@ -119,13 +120,13 @@ fn check_pointer<'b>(
     }
     let (_, width) = parse_bits(&field.bits).map_err(|kind| context.error(&entity, kind))?;
     let encoding = &pointer.encoding;
+    // The shift is a bit of the 32 (its reading refused any other).
+    let shift = encoding.shift.to_u32();
     if encoding.width != width
-        || encoding.shift >= 32
-        || encoding
-            .width
-            .checked_add(encoding.shift)
+        || bits(encoding.width)
+            .checked_add(shift)
             .is_none_or(|bits| bits > 32)
-        || (encoding.low_bits && (width == 32 || encoding.shift != 0))
+        || (encoding.low_bits && (bits(width) == 32 || shift != 0))
         || (encoding.high_field.is_some() && !encoding.low_bits)
     {
         return Err(fail("encoding must fill the field, fit a 32-bit address, and use high-field only with unshifted low-bits".into()));
@@ -140,7 +141,7 @@ fn check_pointer<'b>(
             ))
         })?;
     let end = region.base + region.size - 1; // Root ranges were checked before facts.
-    let covered = width + encoding.shift;
+    let covered = bits(width) + shift;
     if end > u64::from(u32::MAX) || (region.base >> covered) != (end >> covered) {
         return Err(fail(
             "placement crosses the encoding's fixed high-address prefix".into(),
@@ -160,14 +161,14 @@ fn check_pointer<'b>(
                 "layout {name} must be a word or array layout placed in the pointer's region alone"
             )));
         }
-        let alignment = 1u32 << encoding.shift;
+        let alignment = 1u32 << shift;
         if pointer.member_offset >= layout.size
             || !pointer.member_offset.is_multiple_of(alignment)
             || !layout.align.is_multiple_of(alignment)
         {
             return Err(fail("member-offset must lie inside the target and target alignment must preserve the encoding's omitted low bits".into()));
         }
-    } else if pointer.member_offset != 0 || encoding.shift != 0 {
+    } else if pointer.member_offset != 0 || shift != 0 {
         return Err(fail(
             "raw buffer pointers have no member-offset or omitted low bits".into(),
         ));
@@ -186,7 +187,7 @@ fn check_pointer<'b>(
             .ok_or_else(|| fail(format!("high-field {reference} is no field of this type")))?;
         let (_, high_width) =
             parse_bits(&high.bits).map_err(|kind| context.error(&entity, kind))?;
-        if high_width != 32 - width
+        if bits(high_width) != 32 - bits(width)
             || high.pointer.is_some()
             || (field.class.written() && high.class != FieldClass::Plain)
             || !high.class.readable()
@@ -203,7 +204,7 @@ fn check_pointer<'b>(
                 "high-field {reference} takes the placement's address prefix alone and has no value domain"
             )));
         }
-        let prefix = region.base >> width;
+        let prefix = region.base >> bits(width);
         if *prefixes.entry(reference.as_str()).or_insert(prefix) != prefix {
             return Err(fail(format!(
                 "high-field {reference} supplies another pointer's different prefix"

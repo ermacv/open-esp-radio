@@ -488,7 +488,10 @@ fn expands_two_instances_of_one_type_groups_and_dim() -> TestResult {
         TIMG0_BASE + REGCLK_OFFSET + REGCLK_STRIDE
     );
     let en = model.field("TIMG1.T1.CONFIG.EN").ok_or("no T1 enable")?;
-    assert_eq!((en.low, en.width, en.class), (31, 1, FieldClass::Plain));
+    assert_eq!(
+        (en.low.get(), en.width.get(), en.class),
+        (31, 1, FieldClass::Plain)
+    );
     let config = model.register("TIMG1.T1.CONFIG").ok_or("no T1 config")?;
     assert_eq!(config.key, "T%s.CONFIG");
     assert_eq!(config.instance, "TIMG1");
@@ -574,7 +577,7 @@ fn addresses_analog_bytes_by_block_code() -> TestResult {
             index: OC_DIV_INDEX,
         })
     );
-    assert_eq!(register.width, 8);
+    assert_eq!(register.width.get(), 8);
     assert_eq!(model.analog_instances().len(), 1);
     Ok(())
 }

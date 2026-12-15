@@ -6,7 +6,7 @@ use super::{
     Claim, Context, Elements, Error, ErrorKind, Holder, Index, PartId, PolicyFile, Target,
     Triggers, lower_snake, upper_camel,
 };
-use crate::chip_model::FieldClass;
+use crate::chip_model::{FieldClass, ONE_BIT};
 
 /// How one word is held while the policy loads.
 enum State {
@@ -437,7 +437,7 @@ fn select(
             || word
                 .fields()
                 .iter()
-                .any(|field| field.class != FieldClass::WriteTrigger || field.width != 1)
+                .any(|field| field.class != FieldClass::WriteTrigger || field.width != ONE_BIT)
             || !word.storable()
         {
             return Err(context.error(

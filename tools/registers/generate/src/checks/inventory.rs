@@ -305,7 +305,7 @@ pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Regi
         });
         registers.push(DeclaredRegister {
             address,
-            width_bits: register.width,
+            width_bits: u32::from(register.width.to_u8()),
             name: register.identity.clone(),
             template: format!("{}.{}", register.instance, register.key),
             reset_value: register.reset.map(|reset| u64::from(reset.value)),
@@ -316,8 +316,8 @@ pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Regi
                 .iter()
                 .map(|field| DeclaredField {
                     name: field.name.clone(),
-                    offset: field.low,
-                    width: field.width,
+                    offset: field.low.to_u32(),
+                    width: u32::from(field.width.to_u8()),
                 })
                 .collect(),
         });
