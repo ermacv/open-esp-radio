@@ -650,7 +650,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
 #[test]
 fn the_rf_calibration_runs_the_cover_inside_the_tone() {
     let request = PhyRxIqRfCalibrationRequest {
-        selector: 0x80,
+        selector: crate::hardware::ToneSelector::Calibration,
         attenuation: 0x30,
         exponent: 14,
     };
@@ -775,7 +775,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
                     counter,
                     hardware,
                     PhyRxIqDataRequest {
-                        selector: 0x80,
+                        selector: crate::hardware::ToneSelector::Calibration,
                         attenuation: 0x24,
                     },
                     record,
@@ -1277,7 +1277,7 @@ mod bounds {
                 counter,
                 registers,
                 PhyRxIqRfCalibrationRequest {
-                    selector: 0x80,
+                    selector: crate::hardware::ToneSelector::Calibration,
                     attenuation: 0x30,
                     exponent: 14,
                 },
@@ -1292,7 +1292,7 @@ mod bounds {
                 counter,
                 registers,
                 PhyRxIqDataRequest {
-                    selector: 0x80,
+                    selector: crate::hardware::ToneSelector::Calibration,
                     attenuation: 0x30,
                 },
                 record,

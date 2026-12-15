@@ -58,7 +58,7 @@ const LOOPBACK_GAIN_FORCES: u8 = 7;
 const TARGET_POWER: i16 = 0x40;
 
 /// The tone selector of both phases. SOURCE: libphy `phy_txiq_cal_init`.
-const SELECTOR: u16 = 0x80;
+const SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::Calibration;
 
 /// The second phase's attenuation below the first's. SOURCE: libphy
 /// `phy_txiq_cal_init`.
@@ -212,7 +212,7 @@ pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     registers.configure_txiq_mismatch_power_first(
         request.polarity,
         request.attenuation,
-        request.selector,
+        request.selector.word(),
     );
     crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     let first = tx_iq_linear_power::<K>(

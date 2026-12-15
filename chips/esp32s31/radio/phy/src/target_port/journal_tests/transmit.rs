@@ -531,7 +531,7 @@ pub(super) mod bounds {
     fn the_power_attenuation_spins_within_its_bound() {
         let bound = crate::tx::calibration::POWER_ATTENUATION_BOUND.as_micros();
         let request = crate::tx::calibration::PhyPowerAttenuationRequest {
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             initial_attenuation: 40,
             target_power: 0x28,
             reference_codes: REFERENCE_CODES,
@@ -553,7 +553,7 @@ pub(super) mod bounds {
     fn the_tx_capacitance_search_spins_within_its_bound() {
         let bound = crate::tx::calibration::TX_CAP_SEARCH_BOUND.as_micros();
         let request = crate::tx::calibration::PhyTxCapSearchRequest {
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             attenuation: 40,
         };
         let (result, micros) = spun(devices(last_read(), IDLE), |counter, registers, record| {
@@ -574,7 +574,7 @@ pub(super) mod bounds {
         let bound = crate::tx::power::POWER_CONTROL_POINT_BOUND.as_micros();
         let request = crate::tx::power::PhyPowerControlPointRequest {
             target: 52,
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             base_attenuation: 20,
             initial_serial_error: 4,
             reference_codes: REFERENCE_CODES,
@@ -748,7 +748,7 @@ pub(super) mod bounds {
         let mismatch = PhyTxIqMisPowerRequest {
             polarity: TxIqMismatchPolarity::Normal,
             attenuation: 0x30,
-            selector: 0x80,
+            selector: crate::hardware::ToneSelector::Calibration,
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
@@ -758,7 +758,7 @@ pub(super) mod bounds {
         assert!(micros <= TX_IQ_MIS_POWER_BOUND.as_micros(), "{micros}");
         let cover = PhyTxIqCoverRequest {
             attenuation: 0x30,
-            selector: 0x80,
+            selector: crate::hardware::ToneSelector::Calibration,
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
@@ -789,7 +789,7 @@ pub(super) mod bounds {
                         variant,
                         environment: ENVIRONMENT,
                         attenuation: 0x40,
-                        selector: 0x80,
+                        selector: crate::hardware::ToneSelector::Calibration,
                         reference_codes: REFERENCE_CODES,
                     },
                     record,

@@ -174,20 +174,57 @@ pub(crate) fn configure_phy_rx_gain_dc_registers(
 /// callback, loop, wait, allocation, or software-global access.
 pub(crate) fn start_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
-    selector: u16,
+    selector: ToneSelector,
     step: u8,
 ) {
-    registers.start_calibration_tone(selector, step);
+    registers.start_calibration_tone(selector.word(), step);
 }
 
 /// The calibration tone's stop: the disabled path of the same leaf
 /// ([`start_phy_calibration_tone`]).
 pub(crate) fn stop_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
-    selector: u16,
+    selector: ToneSelector,
     step: u8,
 ) {
-    registers.stop_calibration_tone(selector, step);
+    registers.stop_calibration_tone(selector.word(), step);
+}
+
+/// The tone the TX tone generator makes, as the vendor's
+/// `phy_start_tx_tone_step` selects it by its second argument, a word the
+/// tone's paths split into two fields; each variant names the procedures
+/// the vendor gives it to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToneSelector {
+    /// 0x80: the RX and TX IQ calibrations, the TX power's Wi-Fi mode, the
+    /// attenuation and capacitance searches, the crystal duty and the TX DC
+    /// power detector's stop. SOURCE: libphy `phy_rxiq_cal_init`,
+    /// `phy_txiq_cal_init`, `phy_tx_pwctrl_init_cal_new`,
+    /// `phy_xtal_duty_cal`, `phy_txdc_pwdet_cal`.
+    Calibration,
+    /// 0x20: the TX power's Bluetooth mode. SOURCE: pinned libphy
+    /// `phy_init.o`, the initial `.data` of `phy_param[3]`, read by
+    /// `phy_tx_pwctrl_init_cal_new`'s Bluetooth branch
+    /// (oer-notes/research/620-step2-2026-12-07.md, section 1).
+    Bluetooth,
+    /// 0x200: the TX DC power detector's tone. SOURCE: libphy
+    /// `phy_txdc_pwdet_cal`.
+    TxDcPowerDetector,
+    /// 600: the TX DC calibration's tone. SOURCE: rev0 ROM `phy_txdc_cal`
+    /// (oer-notes/research/599-tone-stop-2026-12-07.md).
+    TxDc,
+}
+
+impl ToneSelector {
+    /// The word the HAL's tone operations take.
+    pub(crate) const fn word(self) -> u16 {
+        match self {
+            Self::Calibration => 0x80,
+            Self::Bluetooth => 0x20,
+            Self::TxDcPowerDetector => 0x200,
+            Self::TxDc => 600,
+        }
+    }
 }
 
 /// Program the enabled path of rev0 ROM `phy_start_tx_tone_step`.
@@ -197,20 +234,20 @@ pub(crate) fn stop_phy_calibration_tone(
 /// power-control loop measures the tone.
 pub(crate) fn configure_phy_power_control_tone(
     registers: &mut impl SharedPhyAccess,
-    selector: u16,
+    selector: ToneSelector,
     step: u8,
 ) {
-    registers.configure_power_control_tone(selector, step);
+    registers.configure_power_control_tone(selector.word(), step);
 }
 
 /// The ROM power-control tone's stop before its 5 µs wait: selectors and
 /// paths, the first path disarmed.
 pub(crate) fn disarm_phy_power_control_tone(
     registers: &mut impl SharedPhyAccess,
-    selector: u16,
+    selector: ToneSelector,
     step: u8,
 ) {
-    registers.disarm_power_control_tone(selector, step);
+    registers.disarm_power_control_tone(selector.word(), step);
 }
 
 /// The ROM power-control tone's stop after its 5 µs wait: the stop

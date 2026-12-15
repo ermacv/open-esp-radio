@@ -233,12 +233,12 @@ impl ChannelNumber {
     /// The number of `frequency`'s channel: rev0 ROM `phy_mhz2ieee`.
     pub const fn of(frequency: TableFrequency) -> Self {
         let mhz = frequency.mhz();
+        // SOURCE: rev0 ROM `phy_mhz2ieee` numbers frequencies above 2 483 MHz
+        // other than 2 484 as 5 GHz channels; the table has none of them.
         Self(if mhz == 2_484 {
             14
-        } else if mhz <= 2_483 {
-            ((mhz.wrapping_sub(2_407) / 5) as u8 as i8) as u16
         } else {
-            (((mhz.wrapping_sub(5_008) / 20).wrapping_add(15)) as u8 as i8) as u16
+            ((mhz.wrapping_sub(2_407) / 5) as u8 as i8) as u16
         })
     }
 

@@ -297,7 +297,7 @@ fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest 
         variant,
         environment: ENVIRONMENT,
         attenuation: 0x40,
-        selector: 0x80,
+        selector: crate::hardware::ToneSelector::Calibration,
         reference_codes: REFERENCE_CODES,
     }
 }
@@ -400,7 +400,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                     PhyTxIqMisPowerRequest {
                         polarity,
                         attenuation: 0x2c,
-                        selector: 0x81,
+                        selector: crate::hardware::ToneSelector::Calibration,
                         reference_codes: REFERENCE_CODES,
                     },
                     record,
@@ -413,7 +413,7 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                     hardware,
                     polarity,
                     0x2c,
-                    0x81,
+                    0x80,
                     crate::tx::sar::ToneArm::Kept
                 ));
             },
@@ -444,7 +444,7 @@ fn covered(
                 hardware,
                 PhyTxIqCoverRequest {
                     attenuation: 0x30,
-                    selector: 0x80,
+                    selector: crate::hardware::ToneSelector::Calibration,
                     reference_codes: REFERENCE_CODES,
                 },
                 record,

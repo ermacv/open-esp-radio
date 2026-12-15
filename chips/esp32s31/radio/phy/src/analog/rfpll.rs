@@ -174,8 +174,13 @@ impl SynthesizerFrequency {
 }
 
 /// Stateless body of rev0 ROM `phy_rfpll_set_freq`, less its unread fifth
-/// byte and its offset: every caller of ours passes the offset 0, whose
-/// term `0 << 18 / 1 000` adds nothing.
+/// byte and its offset.
+///
+/// SOURCE: tasks/691 (4f068e5a): the vendor's offset is the board crystal's
+/// correction from the initialization data (`phy_param+0x9f`, `+0xa0`),
+/// stored by `phy_chip_set_chan_offset` as the signed word `phy_param+0x20`
+/// that `phy_chip_set_chan` passes the synthesizer at each channel; ours
+/// has no such correction, so the offset is zero and not a parameter.
 ///
 /// The ROM divides by the crystal's frequency in megahertz, chosen by its
 /// selector byte among 26, 32, 48 and 40 MHz; the S31 has one crystal, so
