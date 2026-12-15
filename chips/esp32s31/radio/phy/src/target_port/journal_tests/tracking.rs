@@ -966,7 +966,7 @@ enum Child {
 /// names it. Each child's answer is its part of the outcome; a step that
 /// fails ends the order there, named. Before each step, the analog bus's
 /// commands so far are kept in `commands`.
-async fn vendor_pass(
+fn vendor_pass(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, PhyDevices<AsWritten>>,
     grant: &mut Grant<'_, PhyDevices<AsWritten>>,
@@ -1068,7 +1068,7 @@ fn compared_pass(
         |log| ours = Some(pass(log, prepare, how)),
         |log| {
             theirs = Some(over(log, prepare, async |timer, hardware, grant, state| {
-                vendor_pass(timer, hardware, grant, state, how, &mut commands).await
+                vendor_pass(timer, hardware, grant, state, how, &mut commands)
             }));
         },
     );
@@ -1683,7 +1683,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
         panic!("both ran")
     };
     assert_eq!(vendor.answer, Err(crate::fault::PhyFault::AnalogBus));
-    assert_eq!(ours.answer, Err(PhyTargetPortError::WaitRanOut));
+    assert_eq!(ours.answer, Err(PhyTargetPortError));
     assert_eq!(ours.edges, vendor.edges);
     let [(true, _), (false, _)] = ours.edges[..] else {
         panic!("the grant asked and released: {:?}", ours.edges)

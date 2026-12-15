@@ -300,14 +300,12 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let timer = super::Stepping(log.time());
     let start = log.time().now();
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        super::run(crate::target_port::registration::before_calibration::<
-            RomShortDelay,
-            _,
-            _,
-        >(&timer, hardware))
+        crate::target_port::registration::before_calibration::<RomShortDelay, _, _>(
+            &timer, hardware,
+        )
     })
     .expect("each memory holds its block's window");
-    assert_eq!(answer, Ok(Ok(())));
+    assert_eq!(answer, Ok(()));
     // The wait's settle reads the counter as it goes: at least its two
     // microseconds.
     assert!(log.time().now().wrapping_sub(start) >= 2);

@@ -36,27 +36,15 @@ impl PhyShortDelay for crate::RomShortDelay {
 }
 
 impl From<crate::wait::PhyWaitRefused> for PhyTargetPortError {
-    fn from(refused: crate::wait::PhyWaitRefused) -> Self {
-        match refused {
-            crate::wait::PhyWaitRefused::Deadline => Self::DeadlineOverflow,
-        }
+    fn from(_: crate::wait::PhyWaitRefused) -> Self {
+        Self
     }
 }
 
-/// A procedure's fault at a port: a wait that ran out is its edge's
-/// timeout, an answer outside the procedure's admission the hardware's
-/// invariant. The record keeps which.
+/// A procedure's fault at a port: the record keeps its site and cause.
 impl From<crate::fault::PhyFault> for PhyTargetPortError {
-    fn from(fault: crate::fault::PhyFault) -> Self {
-        match fault {
-            crate::fault::PhyFault::AnalogBus
-            | crate::fault::PhyFault::Pbus
-            | crate::fault::PhyFault::FrequencyReady
-            | crate::fault::PhyFault::EstimatorReady
-            | crate::fault::PhyFault::SarReady
-            | crate::fault::PhyFault::TxDcReady => Self::WaitRanOut,
-            crate::fault::PhyFault::TemperatureDac => Self::HardwareInvariant,
-        }
+    fn from(_: crate::fault::PhyFault) -> Self {
+        Self
     }
 }
 
@@ -67,20 +55,9 @@ impl From<core::convert::Infallible> for PhyTargetPortError {
     }
 }
 
-/// Failure while completing a finite target PHY hardware operation.
+/// A target PHY hardware operation did not end: a wait ran out, an
+/// answer lay outside what the procedure admits, or a wait was refused.
+/// Which, and where, is the PHY's record's ([`crate::record::PhyRecord`]),
+/// written where it happened.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyTargetPortError {
-    WaitRanOut,
-    HardwareInvariant,
-    DeadlineOverflow,
-}
-
-impl oer_portable_diagnostics::DiagnosticPath for PhyTargetPortError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        path.name(match self {
-            Self::WaitRanOut => "WaitRanOut",
-            Self::HardwareInvariant => "HardwareInvariant",
-            Self::DeadlineOverflow => "DeadlineOverflow",
-        });
-    }
-}
+pub struct PhyTargetPortError;

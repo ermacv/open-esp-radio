@@ -33,8 +33,7 @@ pub async fn after_selection<'a, T>(
         &mut platform,
         channel,
         &mut observer,
-    )
-    .await;
+    );
     #[cfg(ui_reject)]
     let _ = open.state(); // ui-error: E0382
 }

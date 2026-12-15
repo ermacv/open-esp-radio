@@ -215,6 +215,8 @@ pub(crate) fn phy_record_of(record: &PhyRecord) -> service::PhyRecord {
                 Transaction::EstimatorReady => service::Transaction::EstimatorReady,
                 Transaction::SarReady => service::Transaction::SarReady,
                 Transaction::TxDcReady => service::Transaction::TxDcReady,
+                Transaction::MacIdle => service::Transaction::MacIdle,
+                Transaction::DeadlineRefused => service::Transaction::DeadlineRefused,
             },
         }),
     }
@@ -331,6 +333,8 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::CloseTemperature => S::CloseTemperature,
         WaitSite::CloseI2c => S::CloseI2c,
         WaitSite::TrackingRfpll => S::TrackingRfpll,
+        WaitSite::WakeFrequencyReady => S::WakeFrequencyReady,
+        WaitSite::ChannelMacIdle => S::ChannelMacIdle,
     }
 }
 
@@ -581,7 +585,7 @@ pub(crate) fn track<'p, 'a, 't>(
 /// registers the guard's domain and Wi-Fi's client lend, its temperature
 /// read's DAC told to `dac`: RF's proof and the selection's time in
 /// microseconds.
-async fn tune<'p, 'a, 't>(
+fn tune<'p, 'a, 't>(
     open: RfOpen<'p, 'a, 't>,
     clocked: &mut WifiClocked,
     sensor: &PoweredTemperature<'_>,
@@ -592,14 +596,14 @@ async fn tune<'p, 'a, 't>(
 ) -> Result<(RfOpen<'p, 'a, 't>, u32), Failure> {
     let mut observer = dac;
     let began = timer.now();
-    let open = apart!(oer_chips_esp32s31_radio_phy::select_channel(
+    let open = oer_chips_esp32s31_radio_phy::select_channel(
         open,
         clocked,
         sensor,
         platform,
         phy_channel(channel),
         &mut observer,
-    ))
+    )
     .map_err(|_| (phase::CHANNEL, 1))?;
     Ok((open, micros_between(began, timer.now())))
 }
@@ -806,15 +810,7 @@ pub(crate) async fn bring_up<'p, 'a, 't, O: BringUpObserver>(
     let dac = FirstDac::default();
     let (open, _pass) = track_if_due(open, sensor, timer, &dac)?;
     let channel = CHANNEL;
-    let (open, channel_micros) = apart!(tune(
-        open,
-        &mut clocked,
-        sensor,
-        platform,
-        channel,
-        timer,
-        &dac
-    ))?;
+    let (open, channel_micros) = tune(open, &mut clocked, sensor, platform, channel, timer, &dac)?;
     let mut open = apart!(observer.tuned(open, sensor, timer))?;
     let ceiling = Country::new(*b"DE")
         .ok()
@@ -895,8 +891,7 @@ pub(crate) async fn prepare<'p, 'a, 't>(
             .await
             .map_err(|_| (phase::MAC_COLD, 0))?
     };
-    let (open, channel_micros) =
-        apart!(tune(open, clocked, sensor, platform, channel, timer, dac))?;
+    let (open, channel_micros) = tune(open, clocked, sensor, platform, channel, timer, dac)?;
     Ok((prepared, open, channel_micros))
 }
 

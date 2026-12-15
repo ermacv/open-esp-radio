@@ -612,6 +612,8 @@ pub enum WaitSite {
     ChannelTxCap,
     TrackingRfpll,
     CloseI2c,
+    WakeFrequencyReady,
+    ChannelMacIdle,
 }
 
 /// The kind of the transaction whose wait ran out, as the PHY's
@@ -629,6 +631,8 @@ pub enum Transaction {
     EstimatorReady,
     SarReady,
     TxDcReady,
+    MacIdle,
+    DeadlineRefused,
 }
 
 /// An operation's waits by kind (the PHY's `wait::Waited`), and

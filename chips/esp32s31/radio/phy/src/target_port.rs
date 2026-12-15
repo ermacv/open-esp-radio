@@ -140,10 +140,7 @@ impl From<PhyTargetPortError> for TargetPhyParamTrackingError {
 impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
     fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
         match self {
-            Self::Step(error) => {
-                path.name("Step");
-                oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
-            }
+            Self::Step(PhyTargetPortError) => path.name("Step"),
             Self::Calibration(error) => {
                 path.name("Calibration");
                 oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
@@ -193,27 +190,44 @@ pub(crate) async fn with_mac_stopped<
 >(
     timer: &T,
     channel: &mut C,
-    select: impl AsyncFnOnce(&mut C) -> Result<(), E>,
+    state: &mut PhyState,
+    select: impl AsyncFnOnce(&mut C, &mut PhyState) -> Result<(), E>,
 ) -> Result<(), E> {
+    const IDLE: crate::record::WaitSite = crate::record::WaitSite::ChannelMacIdle;
     let waited = |refused| E::from(PhyTargetPortError::from(refused));
     channel.request_mac_stop();
-    delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_SETTLE_US)
-        .await
-        .map_err(waited)?;
+    delay::<D, _>(
+        timer,
+        Kind::Settle,
+        MAC_CHANNEL_SETTLE_US,
+        state.record_mut(),
+        IDLE,
+    )
+    .await
+    .map_err(waited)?;
     for _ in 0..MAC_IDLE_POLLS {
         if channel.mac_active_state() == 0 {
-            delay::<D, _>(timer, Kind::Settle, MAC_CHANNEL_IDLE_SETTLE_US)
-                .await
-                .map_err(waited)?;
-            select(channel).await?;
+            delay::<D, _>(
+                timer,
+                Kind::Settle,
+                MAC_CHANNEL_IDLE_SETTLE_US,
+                state.record_mut(),
+                IDLE,
+            )
+            .await
+            .map_err(waited)?;
+            select(channel, state).await?;
             channel.restart_mac();
             return Ok(());
         }
-        delay::<D, _>(timer, Kind::Completion, 1)
+        delay::<D, _>(timer, Kind::Completion, 1, state.record_mut(), IDLE)
             .await
             .map_err(waited)?;
     }
-    Err(E::from(PhyTargetPortError::WaitRanOut))
+    state
+        .record_mut()
+        .exhausted(IDLE, crate::record::Transaction::MacIdle);
+    Err(E::from(PhyTargetPortError))
 }
 
 /// Why a channel's selection or switch did not complete.
@@ -238,7 +252,7 @@ impl From<PhyTargetPortError> for ChannelError {
 ///
 /// The raw state is not a registration proof, so this entry stays inside the
 /// crate; callers select channels through the concurrent domain.
-pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyObserver>(
+pub(crate) fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyObserver>(
     timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally),
     state: &mut PhyState,
     request: ChannelRequest,
@@ -268,8 +282,8 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), ChannelError> {
-    with_mac_stopped::<D, _, _, _>(timer, channel, async |channel| {
-        select_phy_channel_with_hal::<D, _, _>(timer, state, request, channel, observer).await
+    with_mac_stopped::<D, _, _, _>(timer, channel, state, async |channel, state| {
+        select_phy_channel_with_hal::<D, _, _>(timer, state, request, channel, observer)
     })
     .await
 }
