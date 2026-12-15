@@ -38,8 +38,8 @@ use super::PhyObserver;
 use crate::{
     analog::{i2c::Byte, pbus::PhyForceTxRxDepth},
     channel::{
-        ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, channel_number,
-        tx_cap_value, wifi_tx_gain_image,
+        ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, tx_cap_value,
+        wifi_tx_gain_image,
     },
     record::WaitSite,
     scope::{Level, within},
@@ -269,7 +269,7 @@ where
     // truncated channel.
     frequency::configure_nrx_frequency(
         registers,
-        u32::from(crate::channel::channel_to_frequency(channel_number(tuned))),
+        u32::from(crate::channel::ChannelNumber::of(tuned).centre_mhz()),
     );
     publish_wifi_gain::<_, _>(counter, registers, state, tuned, depth);
     let captured = crate::analog::i2c::read_byte(

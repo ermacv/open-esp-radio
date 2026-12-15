@@ -194,7 +194,13 @@ fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
     let open = open(&mut place);
     assert_eq!(open.channel(), crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(open.channel_power_cap(), crate::PhyChannelPowerCap::None);
-    assert_eq!(open.calibration_snapshot().wifi.calibration_channel, 11);
+    assert_eq!(
+        open.calibration_snapshot()
+            .wifi
+            .calibration_channel
+            .number(),
+        11
+    );
     let tuned: Result<_, ()> = ended(open.tune(FOURTEEN, async |_, _, request| {
         assert_eq!(request, FOURTEEN);
         Ok(())
@@ -205,7 +211,13 @@ fn a_channel_tuned_is_the_guard_s_and_its_cap_and_snapshot_read_it() {
         open.channel_power_cap(),
         crate::PhyChannelPowerCap::Channel14Mic
     );
-    assert_eq!(open.calibration_snapshot().wifi.calibration_channel, 14);
+    assert_eq!(
+        open.calibration_snapshot()
+            .wifi
+            .calibration_channel
+            .number(),
+        14
+    );
 }
 
 /// A tuning that fails drops the core: the PHY is taken down once, and no
@@ -247,7 +259,14 @@ fn close_and_wake_carry_the_channel() {
     }))
     .expect("the wake ends");
     assert_eq!(woken.channel(), FOURTEEN);
-    assert_eq!(woken.calibration_snapshot().wifi.calibration_channel, 14);
+    assert_eq!(
+        woken
+            .calibration_snapshot()
+            .wifi
+            .calibration_channel
+            .number(),
+        14
+    );
     assert_eq!(stops.get(), 0);
 }
 

@@ -378,7 +378,7 @@ fn bank_set_up<A: Answers>(
     };
     hardware.enable_phy_calibration_clock();
     hardware.set_rx_gain_dc_calibration(PhyRxGainDcCalibration::Enabled);
-    frequency::start_channel_switch(hardware, 84);
+    frequency::start_channel_switch(hardware, oer_portable_bounded::Index::constant::<84>());
     settle(counter, 1);
     frequency::clear_channel_switch(hardware);
     settle(counter, 10);

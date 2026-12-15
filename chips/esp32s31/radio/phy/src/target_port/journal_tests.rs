@@ -473,9 +473,7 @@ fn the_wake_restores_the_state_s_channel() {
     let channel = crate::channel::REGISTRATION_CHANNEL;
     assert_eq!(
         log.answers().fe.frequency.channel_index(),
-        Some(crate::analog::frequency::phy_frequency_channel_index(
-            channel.frequency
-        ))
+        Some(channel.frequency.index().to_u8())
     );
 }
 

@@ -160,11 +160,11 @@ pub struct PhyFrequencyTableOutcome {
 
 /// Exact stateless body of pinned `libphy.a[phy_rx_cal.o]::phy_get_xtal_duty`.
 pub const fn phy_frequency_xtal_duty(
-    frequency_code: u16,
+    frequency: crate::analog::rfpll::SynthesizerFrequency,
     middle_xtal_duty: u8,
     outer_xtal_duty: u8,
 ) -> u8 {
-    if frequency_code.wrapping_sub(0x975) <= 38 {
+    if frequency.mhz().wrapping_sub(0x975) <= 38 {
         middle_xtal_duty
     } else {
         outer_xtal_duty
@@ -190,8 +190,10 @@ pub const fn phy_frequency_memory_record(
     request: PhyFrequencyTableRequest,
     index: u8,
 ) -> PhyFrequencyMemoryRecord {
-    let frequency_code = PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16);
-    let image = calculate_rfpll_sdm(frequency_code, 0);
+    let frequency = crate::analog::rfpll::SynthesizerFrequency::from_mhz(
+        PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16),
+    );
+    let image = calculate_rfpll_sdm(frequency);
     let sdm = image.bytes();
     let cap = interpolated_cap(request.low_frequency_cap, request.high_frequency_cap, index);
     const CAP_CONFIGURATION: u8 = placed!(
@@ -213,7 +215,7 @@ pub const fn phy_frequency_memory_record(
     };
     let sdm_low = image.low().apply(request.parameters.sdm_register_six_upper);
     let xtal_duty = phy_frequency_xtal_duty(
-        frequency_code,
+        frequency,
         request.parameters.middle_xtal_duty,
         request.parameters.outer_xtal_duty,
     );
@@ -301,7 +303,7 @@ pub struct PhyFrequencyCapMemoryOutcome {
     /// tuning is the one they had, lost to this correction.
     pub entries_out_of_range: u8,
     pub correction: PhyFrequencyCapCorrection,
-    pub restored_frequency_index: u8,
+    pub restored_frequency_index: oer_portable_bounded::Index<256>,
 }
 
 /// One RF frequency-memory word corrected as rev0 ROM
@@ -332,12 +334,6 @@ pub fn phy_frequency_cap_adjusted_word(
             .with_cap_low(code.low_byte())
             .with_cap_high_byte(code.high_field().apply(read.cap_high_byte())),
     )
-}
-
-/// Exact low-byte channel image restored by `phy_pll_cap_mem_update`: the
-/// low byte of the frequency in MHz less 0x60.
-pub const fn phy_frequency_channel_index(frequency: crate::analog::rfpll::TableFrequency) -> u8 {
-    frequency.mhz().wrapping_sub(0x60) as u8
 }
 
 /// Publication policy selected by the final argument of complete rev0 ROM

@@ -90,7 +90,7 @@ pub struct PhyWifiTxGainImage {
 /// The ROM's 32-bit arithmetic: bytes and a channel's difference, no wrap,
 /// on the number of `frequency`'s channel.
 const fn interpolate_tx_gain_curve(frequency: TableFrequency, curve: [u8; 6]) -> i8 {
-    let channel_index = channel_number(frequency).wrapping_sub(1);
+    let channel_index = ChannelNumber::of(frequency).number().wrapping_sub(1);
     let value = if channel_index <= 5 {
         let low = curve[0] as i8 as i32;
         let high = curve[1] as i8 as i32;
@@ -221,11 +221,52 @@ pub enum PhyChipChannelFailure {
     TxCap(crate::fault::PhyFault),
 }
 
-/// The number of `frequency`'s channel, as rev0 ROM `phy_mhz2ieee` gives
+/// The number of a frequency's channel, as rev0 ROM `phy_mhz2ieee` gives
 /// it: the vendor's arithmetic of the TX gain's curve and of the TX
 /// capacitance's group works on it, and the diagnostic record carries it.
-pub const fn channel_number(frequency: TableFrequency) -> u16 {
-    frequency_to_channel(frequency.mhz())
+/// A frequency between the grid's centres has the number it truncates
+/// to; 2 400 to 2 406 MHz the ROM's byte of a negative quotient.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChannelNumber(u16);
+
+impl ChannelNumber {
+    /// The number of `frequency`'s channel: rev0 ROM `phy_mhz2ieee`.
+    pub const fn of(frequency: TableFrequency) -> Self {
+        let mhz = frequency.mhz();
+        Self(if mhz == 2_484 {
+            14
+        } else if mhz <= 2_483 {
+            ((mhz.wrapping_sub(2_407) / 5) as u8 as i8) as u16
+        } else {
+            (((mhz.wrapping_sub(5_008) / 20).wrapping_add(15)) as u8 as i8) as u16
+        })
+    }
+
+    /// The number, as the ROM's 16-bit word: what the diagnostic record and
+    /// the vendor's argument carry.
+    pub const fn number(self) -> u16 {
+        self.0
+    }
+
+    /// The centre of the channel in MHz, as rev0 ROM `phy_chan_to_freq`
+    /// gives it for the number.
+    pub(crate) const fn centre_mhz(self) -> u16 {
+        rom_code_mhz(self.0)
+    }
+}
+
+/// rev0 ROM `phy_chan_to_freq` over its argument word, in which a channel
+/// number (up to 14) and a frequency in MHz (above 14) share one number:
+/// the frequency the word names. [`TableFrequency::new`] reads its constant
+/// as this word.
+pub(crate) const fn rom_code_mhz(code: u16) -> u16 {
+    if code > 14 {
+        code
+    } else if code == 14 {
+        2_484
+    } else {
+        2_407_u16.wrapping_add(code.wrapping_mul(5))
+    }
 }
 
 /// The Wi-Fi gain request of `frequency` from the TX chain's places, at
@@ -279,30 +320,8 @@ pub(crate) const fn packed_seed(rows: &[[u16; 4]; 3]) -> [u32; 6] {
     ]
 }
 
-/// Exact pure translation of rev0 ROM `phy_chan_to_freq`.
-pub const fn channel_to_frequency(channel: u16) -> u16 {
-    if channel > 14 {
-        channel
-    } else if channel == 14 {
-        2_484
-    } else {
-        2_407_u16.wrapping_add(channel.wrapping_mul(5))
-    }
-}
-
-/// Exact pure translation of rev0 ROM `phy_mhz2ieee`.
-pub const fn frequency_to_channel(frequency_mhz: u16) -> u16 {
-    if frequency_mhz == 2_484 {
-        14
-    } else if frequency_mhz <= 2_483 {
-        ((frequency_mhz.wrapping_sub(2_407) / 5) as u8 as i8) as u16
-    } else {
-        (((frequency_mhz.wrapping_sub(5_008) / 20).wrapping_add(15)) as u8 as i8) as u16
-    }
-}
-
 pub(crate) const fn tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
-    let channel = channel_number(frequency);
+    let channel = ChannelNumber::of(frequency).number();
     let selected = if channel <= 3 {
         capacitance[0]
     } else if channel <= 8 {
@@ -319,7 +338,7 @@ pub(crate) const fn tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]
 /// current channel group. This deliberately differs from [`tx_cap_value`],
 /// whose upper two bits select the ordinary channel-programming command.
 pub(crate) const fn retained_tx_cap_value(frequency: TableFrequency, capacitance: [u8; 6]) -> u8 {
-    let channel = channel_number(frequency);
+    let channel = ChannelNumber::of(frequency).number();
     let [c0, c1, c2, c3, c4, c5] = capacitance;
     let (low, high) = if channel <= 3 {
         (c0, c1)

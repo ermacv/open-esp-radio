@@ -418,10 +418,15 @@ pub fn read_memory_mode0<P: PhyPlacement>(
     frequency.fe.read_frequency_memory_read_result().value()
 }
 
-/// Restore the low frequency-control channel index without pulsing a switch.
-pub fn set_channel_index<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, index: u8) {
+/// Restore the low frequency-control channel index without pulsing a switch:
+/// the entry of the frequency memory a switch selects, the field's whole
+/// byte.
+pub fn set_channel_index<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    index: oer_portable_bounded::Index<256>,
+) {
     frequency.fe.modify_frequency_control(|w| {
-        w.set_channel_index(index);
+        w.set_channel_index(index.to_u8());
     });
 }
 
@@ -464,7 +469,10 @@ fn write_i2c_number_word<P: PhyPlacement>(
 }
 
 /// Publish the two pre-delay edges of `phy_freq_chan_en_sw`.
-pub fn start_channel_switch<P: PhyPlacement>(frequency: &mut FrequencyRegisters<P>, index: u8) {
+pub fn start_channel_switch<P: PhyPlacement>(
+    frequency: &mut FrequencyRegisters<P>,
+    index: oer_portable_bounded::Index<256>,
+) {
     set_channel_index(frequency, index);
     // SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL, S31_ESP_PACS_SVD.
     frequency.fe.modify_frequency_control(|w| {

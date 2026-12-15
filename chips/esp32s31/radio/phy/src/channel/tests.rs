@@ -2,27 +2,46 @@ use super::*;
 
 #[test]
 fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
-    assert_eq!(channel_to_frequency(1), 2_412);
-    assert_eq!(channel_to_frequency(11), 2_462);
-    assert_eq!(channel_to_frequency(14), 2_484);
-    assert_eq!(channel_to_frequency(2_462), 2_462);
-    assert_eq!(frequency_to_channel(2_412), 1);
-    assert_eq!(frequency_to_channel(2_462), 11);
-    assert_eq!(frequency_to_channel(2_484), 14);
+    assert_eq!(rom_code_mhz(1), 2_412);
+    assert_eq!(rom_code_mhz(11), 2_462);
+    assert_eq!(rom_code_mhz(14), 2_484);
+    assert_eq!(rom_code_mhz(2_462), 2_462);
+    let number = |mhz| ChannelNumber::of(TableFrequency::clamped(mhz)).number();
+    assert_eq!(number(2_412), 1);
+    assert_eq!(number(2_462), 11);
+    assert_eq!(number(2_484), 14);
+    // Below the first centre, the ROM's byte of a negative quotient.
+    assert_eq!(number(2_400), 49);
+    assert_eq!(
+        ChannelNumber::of(TableFrequency::clamped(2_413)).centre_mhz(),
+        2_412
+    );
 }
 
 #[test]
 fn a_frequency_s_channel_number_is_phy_mhz2ieee_s() {
-    assert_eq!(channel_number(TableFrequency::clamped(2_462)), 11);
+    assert_eq!(
+        ChannelNumber::of(TableFrequency::clamped(2_462)).number(),
+        11
+    );
     // An off-grid frequency has the number it truncates to.
-    assert_eq!(channel_number(TableFrequency::clamped(2_413)), 1);
-    assert_eq!(channel_number(TableFrequency::clamped(2_484)), 14);
+    assert_eq!(
+        ChannelNumber::of(TableFrequency::clamped(2_413)).number(),
+        1
+    );
+    assert_eq!(
+        ChannelNumber::of(TableFrequency::clamped(2_484)).number(),
+        14
+    );
 }
 
 #[test]
 fn the_registration_s_channel_is_the_vendor_s_channel_11() {
     assert_eq!(REGISTRATION_CHANNEL.frequency.mhz(), 2_462);
-    assert_eq!(channel_number(REGISTRATION_CHANNEL.frequency), 11);
+    assert_eq!(
+        ChannelNumber::of(REGISTRATION_CHANNEL.frequency).number(),
+        11
+    );
     assert_eq!(REGISTRATION_CHANNEL.width, crate::PhyChannelWidth::Mhz20);
 }
 
@@ -42,7 +61,7 @@ fn the_gain_request_reads_the_tx_power_s_curve_corrections_and_adjustment() {
     let tx = crate::tx::chain::TxResults::UNMEASURED;
     let power = tx.power();
     let request = wifi_tx_gain_request(&tx, crate::analog::rfpll::table_frequency!(6), -2);
-    assert_eq!(channel_number(request.frequency), 6);
+    assert_eq!(ChannelNumber::of(request.frequency).number(), 6);
     assert_eq!(request.base_and_delta, -2);
     assert_eq!(request.correction, power.power_adjustment);
     assert_eq!(

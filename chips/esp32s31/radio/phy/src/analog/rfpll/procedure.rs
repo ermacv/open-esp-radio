@@ -42,7 +42,7 @@ impl TableFrequency {
     /// The frequency `code` names, a channel number or MHz as rev0 ROM
     /// `phy_ieee2mhz` reads it; none outside the table.
     pub const fn new(code: u16) -> Option<Self> {
-        let mhz = crate::channel::channel_to_frequency(code);
+        let mhz = crate::channel::rom_code_mhz(code);
         if mhz >= 2_400 && mhz <= 2_484 {
             Some(Self { mhz })
         } else {
@@ -71,9 +71,16 @@ impl TableFrequency {
         self.mhz
     }
 
-    /// The table's index: MHz above 2 400, at most 84.
-    const fn index(self) -> u8 {
-        oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.mhz.wrapping_sub(2_400)).get()
+    /// The table's index, the frequency control's channel index that
+    /// selects this frequency's entry: MHz above 2 400, at most 84.
+    ///
+    /// rev0 ROM `phy_pll_cap_mem_update` restores the low byte of MHz less
+    /// 0x60; 2 400 is 0x960, so on the table's frequencies that byte is
+    /// this index.
+    pub(crate) const fn index(self) -> oer_portable_bounded::Index<256> {
+        oer_portable_bounded::Index::from_byte(
+            oer_portable_bounded::bits::U8::<8>::field_u16::<0>(self.mhz.wrapping_sub(2_400)).get(),
+        )
     }
 }
 
@@ -307,7 +314,7 @@ pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     for value in INITIAL {
         bus.write_field(value)?;
     }
-    let sdm = calculate_rfpll_sdm(request.frequency_code, request.offset);
+    let sdm = calculate_rfpll_sdm(request.frequency);
     let [_, lower_middle, upper_middle, most_significant] = sdm.bytes();
     bus.write_field(SDM_UPDATE_OFF)?;
     bus.write_byte(SDM_MOST_SIGNIFICANT, most_significant)?;

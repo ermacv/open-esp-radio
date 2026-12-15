@@ -257,11 +257,7 @@ async fn wake_body<R: PhyInitializationAccess>(
     bus::stage_two(&mut calibrating, timer, init_parameters, state.record_mut())
         .map_err(timed_out)?;
     bus::retained_frequency(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
-    crate::wake::restore_channel_frequency::<_>(
-        &mut calibrating,
-        timer,
-        crate::analog::frequency::phy_frequency_channel_index(tuned),
-    );
+    crate::wake::restore_channel_frequency::<_>(&mut calibrating, timer, tuned.index());
     // `phy_set_pbus_reg`: the six boundary words, each stored whole.
     memory::restore_pbus_memory_group_boundaries(calibrating.registers());
     crate::hardware::configure_phy_registers(

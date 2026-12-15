@@ -261,7 +261,7 @@ pub struct PhyWifiCalibration {
     /// The tuned channel's number, as `phy_mhz2ieee` gives it: a word of
     /// the diagnostic record the probes send the host, not a value any
     /// module of ours reads.
-    pub calibration_channel: u16,
+    pub calibration_channel: crate::channel::ChannelNumber,
     pub wifi_index_dc: [[u16; 2]; 8],
     pub wifi_fine_dc: [[u16; 2]; FINE_CODES],
     pub shared_index_dc: [[u16; 2]; 11],
@@ -707,7 +707,7 @@ impl PhyState {
                 rx_iq_coefficient: self.wifi.rx_iq_coefficient,
                 external_dcode: self.wifi.tx.iq().external_dcode,
                 calibration_temperature: self.wifi.tx.iq().temperature.temperature,
-                calibration_channel: crate::channel::channel_number(channel.frequency),
+                calibration_channel: crate::channel::ChannelNumber::of(channel.frequency),
                 wifi_index_dc: self.wifi.rx_gain_tables.wifi_index_dc,
                 wifi_fine_dc: self.wifi.rx_gain_tables.wifi_fine_dc,
                 shared_index_dc: self.wifi.rx_gain_tables.shared_index_dc,

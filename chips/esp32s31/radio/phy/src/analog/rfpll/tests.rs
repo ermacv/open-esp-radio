@@ -1,28 +1,23 @@
-use super::calculate_rfpll_sdm;
+use super::{SynthesizerFrequency, calculate_rfpll_sdm};
+
+fn sdm(mhz: u16) -> [u8; 4] {
+    calculate_rfpll_sdm(SynthesizerFrequency::from_mhz(mhz)).bytes()
+}
 
 #[test]
 fn sdm_image_matches_the_actual_xtal_duty_request() {
-    assert_eq!(
-        calculate_rfpll_sdm(0x983, 0).bytes(),
-        [0x05, 0xaa, 0x2a, 0x31]
-    );
-    // The 40 MHz crystal's divisor, with an offset above 4 GHz.
-    assert_eq!(
-        calculate_rfpll_sdm(0x0fa1, 7).bytes(),
-        [0x04, 0x30, 0x46, 0x1b]
-    );
+    assert_eq!(sdm(0x983), [0x05, 0xaa, 0x2a, 0x31]);
+    // The 40 MHz crystal's divisor above 4 GHz.
+    assert_eq!(sdm(0x0fa1), [0x05, 0x29, 0x46, 0x1b]);
 }
 
 #[test]
 fn modeled_sdm_split_matches_the_old_packing() {
     for frequency in [0_u16, 2400, 2484, 4000, 4001, 5000, u16::MAX] {
         {
-            for offset in [0_u8, 1, 127, u8::MAX] {
+            {
                 let divisor = 40_u64;
-                let scaled_offset = ((u32::from(offset).wrapping_shl(18) as i32) / 1_000) as u32;
-                let scaled = u32::from(frequency)
-                    .wrapping_shl(18)
-                    .wrapping_add(scaled_offset);
+                let scaled = u32::from(frequency).wrapping_shl(18);
                 let (shift, first_divisor) = if frequency > 4_000 { (5, 27) } else { (3, 3) };
                 let encoded = (((u64::from(scaled) << shift) / first_divisor / divisor) as u32)
                     .wrapping_add(0xff00_0000);
@@ -32,7 +27,7 @@ fn modeled_sdm_split_matches_the_old_packing() {
                     (encoded >> 11) as u8,
                     (encoded >> 19) as u8,
                 ];
-                assert_eq!(calculate_rfpll_sdm(frequency, offset).bytes(), old);
+                assert_eq!(sdm(frequency), old);
             }
         }
     }

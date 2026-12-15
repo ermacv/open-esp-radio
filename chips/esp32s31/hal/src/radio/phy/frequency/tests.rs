@@ -3,6 +3,7 @@
 //! accessors with literal values, and what the model holds after it.
 
 use oer_chips_esp32s31_pac::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::LayoutWord;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
@@ -205,7 +206,7 @@ fn a_mode_zero_read_selects_the_address_and_mode_pulses_and_reads_the_result() {
 fn the_channel_index_is_restored_without_a_switch() {
     same_accesses(
         0,
-        |hardware| restore_channel_index(hardware, 0x2c),
+        |hardware| restore_channel_index(hardware, Index::constant::<0x2c>()),
         |hardware| {
             phy_blocks_mut(hardware)
                 .phy_frequency_channel_oracle
@@ -217,7 +218,9 @@ fn the_channel_index_is_restored_without_a_switch() {
     );
     let mut log = JournalLog::new(devices(0));
     assert_eq!(log.answers().fe.frequency.channel_index(), None);
-    on_journal(&mut log, |hardware| restore_channel_index(hardware, 0x2c));
+    on_journal(&mut log, |hardware| {
+        restore_channel_index(hardware, Index::constant::<0x2c>())
+    });
     assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x2c));
 }
 
@@ -226,7 +229,7 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
     same_accesses(
         0,
         |hardware| {
-            start_channel_switch(hardware, 0x31);
+            start_channel_switch(hardware, Index::constant::<0x31>());
             clear_channel_switch(hardware);
         },
         |hardware| {
@@ -243,7 +246,9 @@ fn a_switch_selects_its_index_pulses_and_its_clear_ends_the_pulse() {
         },
     );
     let mut log = JournalLog::new(devices(0));
-    on_journal(&mut log, |hardware| start_channel_switch(hardware, 0x31));
+    on_journal(&mut log, |hardware| {
+        start_channel_switch(hardware, Index::constant::<0x31>())
+    });
     assert_eq!(log.answers().fe.frequency.channel_index(), Some(0x31));
 }
 
@@ -279,7 +284,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
         d.fe.frequency = FrequencySynthesizer::with_readiness(0, readiness);
         let mut log = JournalLog::new(d);
         let found = on_journal(&mut log, |hardware| {
-            start_channel_switch(hardware, 0x31);
+            start_channel_switch(hardware, Index::constant::<0x31>());
             // Reads before the switch's clear do not count after it.
             let _early = sample_frequency_ready(hardware);
             clear_channel_switch(hardware);
@@ -299,7 +304,7 @@ fn the_frequency_sticks_from_the_switch_its_readiness_names() {
     let mut log = JournalLog::new(d);
     let found = on_journal(&mut log, |hardware| {
         [0x31, 0x32, 0x33].map(|index| {
-            start_channel_switch(hardware, index);
+            start_channel_switch(hardware, Index::from_byte(index));
             clear_channel_switch(hardware);
             sample_frequency_ready(hardware)
         })

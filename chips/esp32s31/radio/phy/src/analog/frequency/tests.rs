@@ -1,8 +1,9 @@
 use super::{
     PhyFrequencyCapCorrection, PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord,
-    TableEntry, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_channel_index,
-    phy_frequency_memory_record, phy_frequency_xtal_duty, read_word, record_address,
+    TableEntry, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record,
+    phy_frequency_xtal_duty, read_word, record_address,
 };
+use crate::analog::rfpll::SynthesizerFrequency;
 use oer_portable_mmio::LayoutWord;
 
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
@@ -61,24 +62,39 @@ fn cap_adjustment_preserves_the_rom_mask_and_reencodes_bit_eight() {
         ),
         Some(read_word(0x0000_bfff))
     );
+    assert_eq!(crate::analog::rfpll::table_frequency!(11).index().get(), 62);
     assert_eq!(
-        phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(11)),
-        62
-    );
-    assert_eq!(
-        phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(2_462)),
+        crate::analog::rfpll::table_frequency!(2_462).index().get(),
         62
     );
 }
 
 #[test]
 fn crystal_duty_preserves_both_unsigned_vendor_boundaries() {
-    assert_eq!(phy_frequency_xtal_duty(0x967, 0x2a, 0x35), 0x35);
-    assert_eq!(phy_frequency_xtal_duty(0x968, 0x2a, 0x35), 0x35);
-    assert_eq!(phy_frequency_xtal_duty(0x974, 0x2a, 0x35), 0x35);
-    assert_eq!(phy_frequency_xtal_duty(0x975, 0x2a, 0x35), 0x2a);
-    assert_eq!(phy_frequency_xtal_duty(0x99b, 0x2a, 0x35), 0x2a);
-    assert_eq!(phy_frequency_xtal_duty(0x99c, 0x2a, 0x35), 0x35);
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x967), 0x2a, 0x35),
+        0x35
+    );
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x968), 0x2a, 0x35),
+        0x35
+    );
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x974), 0x2a, 0x35),
+        0x35
+    );
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x975), 0x2a, 0x35),
+        0x2a
+    );
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x99b), 0x2a, 0x35),
+        0x2a
+    );
+    assert_eq!(
+        phy_frequency_xtal_duty(SynthesizerFrequency::from_mhz(0x99c), 0x2a, 0x35),
+        0x35
+    );
 }
 
 #[test]
@@ -118,14 +134,17 @@ fn modeled_frequency_records_match_the_old_packing() {
             for index in [0, 1, 42, 64, 84] {
                 let frequency = super::PHY_FREQUENCY_TABLE_FIRST_CODE + u16::from(index);
                 let cap = super::interpolated_cap(low, high, index);
-                let sdm = crate::analog::rfpll::calculate_rfpll_sdm(frequency, 0).bytes();
+                let sdm = crate::analog::rfpll::calculate_rfpll_sdm(
+                    SynthesizerFrequency::from_mhz(frequency),
+                )
+                .bytes();
                 let cap_high = 0xbf | (((cap >> 8) as u8 & 1) << 6);
                 let sdm_low = sdm[0] | (upper & 0xf8);
                 let old = [
                     u32::from(cap as u8) | (u32::from(cap_high) << 8) | (u32::from(sdm_low) << 16),
                     u32::from(sdm[1]) | (u32::from(sdm[2]) << 8) | (u32::from(sdm[3]) << 16),
                     u32::from(phy_frequency_xtal_duty(
-                        frequency,
+                        SynthesizerFrequency::from_mhz(frequency),
                         request.parameters.middle_xtal_duty,
                         request.parameters.outer_xtal_duty,
                     )),
@@ -191,5 +210,21 @@ fn modeled_frequency_i2c_commands_match_old_bytes_and_field_updates() {
                 }
             }
         }
+    }
+}
+
+/// rev0 ROM `phy_pll_cap_mem_update` restores the low byte of MHz less
+/// 0x60: on every frequency of the table that byte is the table's index.
+#[test]
+fn the_rom_s_restored_byte_is_the_table_s_index_on_every_frequency() {
+    for mhz in 2_400_u16..=2_484 {
+        let restored = mhz.wrapping_sub(0x60).to_le_bytes()[0];
+        assert_eq!(
+            crate::analog::rfpll::TableFrequency::clamped(mhz)
+                .index()
+                .to_u8(),
+            restored,
+            "{mhz}"
+        );
     }
 }

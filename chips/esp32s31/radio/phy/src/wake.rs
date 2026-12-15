@@ -227,7 +227,7 @@ pub fn configure_i2c_master_registers<R: SharedPhyAccess>(
 pub(crate) fn restore_channel_frequency<R: SharedPhyAccess>(
     calibrating: &mut BbpllCalibrating<'_, R>,
     counter: &(impl oer_portable_settle::SettleCounter + ?Sized),
-    index: u8,
+    index: oer_portable_bounded::Index<256>,
 ) {
     oer_chips_esp32s31_hal::radio::phy::frequency::start_channel_switch(
         calibrating.registers,

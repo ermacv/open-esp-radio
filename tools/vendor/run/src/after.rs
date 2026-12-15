@@ -139,7 +139,7 @@ const BELOW_VENDOR: [u32; 2] = vendor_arguments(BELOW);
 /// gives the centre and the width's code.
 const fn vendor_arguments(request: ChannelRequest) -> [u32; 2] {
     [
-        oer_chips_esp32s31_radio_phy::channel_number(request.frequency) as u32,
+        oer_chips_esp32s31_radio_phy::ChannelNumber::of(request.frequency).number() as u32,
         request.width.vendor_code() as u32,
     ]
 }

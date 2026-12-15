@@ -14,8 +14,7 @@ use super::{
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cPublication,
     PhyFrequencyI2cRequest, PhyFrequencyTableOutcome, PhyFrequencyTableParameters,
     PhyFrequencyTableRequest, RecordWord, TableEntry, frequency_i2c_descriptor,
-    phy_frequency_cap_adjusted_word, phy_frequency_channel_index, phy_frequency_memory_record,
-    record_address,
+    phy_frequency_cap_adjusted_word, phy_frequency_memory_record, record_address,
 };
 use crate::{
     analog::{
@@ -115,7 +114,7 @@ pub(crate) fn cap_memory(
         }
         entry = current.next();
     }
-    let frequency_index = phy_frequency_channel_index(request.current);
+    let frequency_index = request.current.index();
     frequency::restore_channel_index(registers, frequency_index);
     PhyFrequencyCapMemoryOutcome {
         entries_updated: PHY_FREQUENCY_TABLE_ENTRY_COUNT.saturating_sub(out_of_range),
@@ -206,9 +205,8 @@ pub(crate) fn channel_frequency_init<K: SettleCounter + crate::wait::WaitTally +
         write_byte(counter, registers, CAP_LOW, 0xc8, record, SITE)?;
         write_field(counter, registers, CAP_HIGH_OFF, record, SITE)?;
         write_field(counter, registers, RFPLL_OFF, record, SITE)?;
-        let point = |frequency_code| RfpllFrequencyRequest {
-            frequency_code,
-            offset: 0,
+        let point = |mhz| RfpllFrequencyRequest {
+            frequency: crate::analog::rfpll::SynthesizerFrequency::from_mhz(mhz),
         };
         let nominal = set_frequency::<_>(counter, registers, point(0x985), record, SITE)?;
         write_field(counter, registers, CAP_RANGE, record, SITE)?;
