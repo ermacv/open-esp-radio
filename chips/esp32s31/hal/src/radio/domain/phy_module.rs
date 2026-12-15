@@ -246,6 +246,31 @@ mod tests {
         let _parts = radio.into_parts();
     }
 
+    /// The take-down's frame releases the calibration module too: held
+    /// before the frame (as a registration let go inside its calibration
+    /// leaves it), free after it.
+    #[test]
+    fn the_take_down_frame_releases_the_calibration_module() {
+        use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+        use oer_tools_test_journal::{AsWritten, JournalLog};
+
+        let mut log = JournalLog::new(AsWritten);
+        let memories = RadioMemories::new(&mut log, 0);
+        let (before, after) = with_phy_module(&log, memories, |module| {
+            let on = module.open_clock();
+            module.enable_calibration_clocks(&on);
+            let before = module.radio().module_held(ModemClockModule::PhyCalibration);
+            module.take_down(|_hardware| ());
+            (
+                before,
+                module.radio().module_held(ModemClockModule::PhyCalibration),
+            )
+        })
+        .expect("each memory holds its block's window");
+        assert!(before, "the calibration module is held before the frame");
+        assert!(!after, "the frame releases the calibration module");
+    }
+
     /// The take-down's frame over a domain on a journal whose clock words
     /// answer what was written: the module's clock held before it (as a
     /// registration holds it), and after it the modem's register bus clock,
