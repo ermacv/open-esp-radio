@@ -239,7 +239,7 @@ const TX_WORK_PBUS_COUNT: u8 = 7;
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
+/// [`PhyFault`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
 pub(crate) fn enter_debug<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -271,7 +271,7 @@ pub(crate) fn enter_debug<
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
+/// [`PhyFault`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
 pub(crate) fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -345,7 +345,7 @@ pub(crate) fn calibration_path_off<
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test ran out; what follows it is not
+/// [`PhyFault`]: a force test ran out; what follows it is not
 /// written and the record keeps its command and `site`.
 pub(crate) fn enter_tx_calibration<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -593,7 +593,7 @@ pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+/// [`PhyFault`]: a conversion's poll never saw ready; the
 /// record keeps `site`.
 pub(crate) fn power_attenuation<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -695,9 +695,9 @@ pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a field write's wait ran out, the record keeps
+/// [`PhyFault`]: a field write's wait ran out, the record keeps
 /// its byte and [`crate::record::WaitSite::TxCalibrationField`];
-/// [`PhyFault::SarReady`]: a conversion never saw ready, the record keeps
+/// [`PhyFault`]: a conversion never saw ready, the record keeps
 /// `site`. The tone is not stopped: the environment's take-down stops it.
 pub(crate) fn tx_cap_search<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -765,9 +765,9 @@ pub(crate) fn tx_cap_search<
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test of the environment ran out;
-/// [`PhyFault::FrequencyReady`] or [`PhyFault::AnalogBus`]: a channel's
-/// table frequency or a field write; [`PhyFault::SarReady`]: a conversion,
+/// [`PhyFault`]: a force test of the environment ran out;
+/// [`PhyFault`] or [`PhyFault`]: a channel's
+/// table frequency or a field write; [`PhyFault`]: a conversion,
 /// the record keeping `site`. The environment is left on every way out.
 pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,

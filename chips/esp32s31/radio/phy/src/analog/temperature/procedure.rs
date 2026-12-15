@@ -6,7 +6,7 @@
 //! (`SensorDac`): the DAC this procedure writes is one of them, so no write
 //! can refuse. A DAC read from
 //! the bus that is none of the table's is the hardware's
-//! ([`PhyFault::TemperatureDac`]); zero, the reset value, is primed to the
+//! ([`PhyFault`]); zero, the reset value, is primed to the
 //! first range's as the vendor-to-open handoff does.
 
 use oer_chips_esp32s31_hal::{
@@ -175,9 +175,9 @@ pub(crate) const TEMPERATURE_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// - [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
+/// - [`PhyFault`]: a wait ran out; the record keeps its byte and
 ///   `site`.
-/// - [`PhyFault::TemperatureDac`]: the DAC read from the bus is none of the
+/// - [`PhyFault`]: the DAC read from the bus is none of the
 ///   table's; the record keeps the code and `site`, and nothing was
 ///   sampled or written.
 pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
@@ -208,7 +208,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
             Some(range) => range,
             None => {
                 record.exhausted(site, Transaction::TemperatureDac(dac));
-                return Err(PhyFault::TemperatureDac);
+                return Err(PhyFault);
             }
         }
     };

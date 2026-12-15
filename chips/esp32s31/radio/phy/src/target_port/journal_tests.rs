@@ -1179,7 +1179,7 @@ mod analog_bus {
                 assert_eq!(written, Ok(()));
                 assert_eq!(record, PhyRecord::CLEAN);
             } else {
-                assert_eq!(written, Err(crate::fault::PhyFault::AnalogBus));
+                assert_eq!(written, Err(crate::fault::PhyFault));
                 assert_eq!(
                     record.last(),
                     Some(ExhaustedWait {

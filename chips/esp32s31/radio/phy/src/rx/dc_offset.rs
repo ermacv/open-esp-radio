@@ -257,8 +257,8 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Le
 ///
 /// # Errors
 ///
-/// The first fault of a force test ([`crate::fault::PhyFault::Pbus`]) or
-/// an estimate ([`crate::fault::PhyFault::EstimatorReady`]); the record
+/// The first fault of a force test ([`crate::fault::PhyFault`]) or
+/// an estimate ([`crate::fault::PhyFault`]); the record
 /// keeps `site`.
 pub(crate) fn rx_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -389,7 +389,7 @@ pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::EstimatorReady`]: an estimate's poll never saw
+/// [`crate::fault::PhyFault`]: an estimate's poll never saw
 /// ready; the record keeps `site`.
 pub(crate) fn rx_dc_minimum<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

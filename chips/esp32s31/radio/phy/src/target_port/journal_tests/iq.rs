@@ -528,10 +528,7 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
     };
     assert_eq!(
         total(never, crate::wait::Seen::NotReady),
-        (
-            Err(PhyFault::EstimatorReady),
-            never_ready(WaitSite::RxIqGain)
-        )
+        (Err(PhyFault), never_ready(WaitSite::RxIqGain))
     );
 }
 
@@ -556,10 +553,10 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
                 ..estimating(0, Signal::Constant(A))
             },
             false,
-            Err(PhyFault::EstimatorReady),
+            Err(PhyFault),
         ),
     ] {
-        let (result, _) = same(
+        let (result, record) = same(
             || models(script),
             |counter, hardware, record| {
                 rx_iq_mismatch::<_>(counter, hardware, 0x4000, 14, record, WaitSite::RxIqGain)
@@ -578,6 +575,11 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
             },
         );
         assert_eq!(result, expected, "{script:?}");
+        assert_eq!(
+            record.last_cause(),
+            (!ready).then_some((WaitSite::RxIqGain, crate::record::Cause::EstimatorReady)),
+            "{script:?}"
+        );
     }
 }
 
@@ -654,8 +656,8 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
         attenuation: 0x30,
         exponent: 14,
     };
-    for (ready, expected) in [(true, Ok([6, -4])), (false, Err(PhyFault::EstimatorReady))] {
-        let (result, _) = same(
+    for (ready, expected) in [(true, Ok([6, -4])), (false, Err(PhyFault))] {
+        let (result, record) = same(
             || {
                 models(EstimatorScript {
                     ready: if ready {
@@ -686,6 +688,11 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
         assert_eq!(
             result.map(|outcome| (outcome.request, outcome.coefficient)),
             expected.map(|coefficient| (request, coefficient)),
+            "{ready}"
+        );
+        assert_eq!(
+            record.last_cause(),
+            (!ready).then_some((WaitSite::RxIqGain, crate::record::Cause::EstimatorReady)),
             "{ready}"
         );
     }
@@ -1077,7 +1084,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             ONE_PASS,
             crate::wait::Seen::Ready,
         );
-        assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");
+        assert_eq!(result.map(|_| ()), Err(PhyFault), "{stuck}");
         assert_eq!(
             record.last().map(|last| last.site),
             Some(WaitSite::RxIqInit),
@@ -1121,7 +1128,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         ONE_PASS,
         crate::wait::Seen::NotReady,
     );
-    assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
+    assert_eq!(result.map(|_| ()), Err(PhyFault));
     assert_eq!(record, never_ready(WaitSite::RxDcOffset));
     // The set-up's loopback alone refused: its first command's completion
     // runs out (the ordinal names the transaction whose completion runs
@@ -1152,11 +1159,12 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         (record.count(), record.last().map(|last| last.site)),
         (1, Some(WaitSite::TxIqField))
     );
-    // The take-down goes on past every fault and the first answers: the
-    // loopback's last analog command stuck, and every transmit path's
-    // force after it, answer the loopback's fault, not a force's.
+    // The take-down goes on past every fault: the loopback's last analog
+    // command stuck alone is one wait at the loopback's field; with every
+    // transmit path's force after it stuck too, the forces run and each is
+    // recorded after it, the answer still a fault.
     let loopback = |pbus: PbusScript| {
-        rooted(
+        let (result, record) = rooted(
             || {
                 let mut devices = clean();
                 devices.analog = AnalogMaster::new(
@@ -1170,16 +1178,25 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             0xd3,
             ONE_PASS,
             crate::wait::Seen::Ready,
-        )
-        .0
-        .map(|_| ())
+        );
+        (result.map(|_| ()), record)
     };
-    let alone = loopback(PbusScript::Idle(
+    let (alone, record) = loopback(PbusScript::Idle(
         oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
     ));
-    assert!(alone.is_err());
-    assert_ne!(alone, Err(PhyFault::Pbus));
-    assert_eq!(loopback(PbusScript::StuckFrom(forces - 5)), alone);
+    assert_eq!(alone, Err(PhyFault));
+    assert_eq!(record.count(), 1);
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::TxIqField, crate::record::Cause::AnalogBus))
+    );
+    let (with_forces, record) = loopback(PbusScript::StuckFrom(forces - 5));
+    assert_eq!(with_forces, Err(PhyFault));
+    assert!(record.count() > 1, "{record:?}");
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::RxIqInit, crate::record::Cause::Pbus))
+    );
 }
 
 /// A fault of the search ends it where it happened, against the vendor's,
@@ -1218,13 +1235,17 @@ fn every_force_fault_of_the_search_keeps_its_site() {
                 ));
             },
         );
-        assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");
+        assert_eq!(result.map(|_| ()), Err(PhyFault), "{stuck}");
         let site = if (7..13).contains(&stuck) {
             WaitSite::RxDcOffset
         } else {
             WaitSite::RxIqGain
         };
-        assert_eq!(record.last().map(|last| last.site), Some(site), "{stuck}");
+        assert_eq!(
+            record.last_cause(),
+            Some((site, crate::record::Cause::Pbus)),
+            "{stuck}"
+        );
     }
 }
 

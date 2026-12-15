@@ -9,7 +9,7 @@
 //! state effect.
 //!
 //! An estimate that never reads ready disables the estimator all the same
-//! and answers [`crate::fault::PhyFault::EstimatorReady`].
+//! and answers [`crate::fault::PhyFault`].
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 

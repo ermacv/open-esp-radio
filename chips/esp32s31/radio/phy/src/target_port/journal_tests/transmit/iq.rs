@@ -671,15 +671,14 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
                 variant,
                 STOPPED,
             );
-            assert_eq!(
-                result.map(|_| ()),
-                Err(PhyFault::Pbus),
-                "{variant:?} {stuck}"
-            );
+            assert_eq!(result.map(|_| ()), Err(PhyFault), "{variant:?} {stuck}");
             // The exit runs last, every force test of it stuck.
             assert_eq!(
-                record.last().map(|last| last.site),
-                Some(WaitSite::TxCalibrationEnvironment),
+                record.last_cause(),
+                Some((
+                    WaitSite::TxCalibrationEnvironment,
+                    crate::record::Cause::Pbus
+                )),
                 "{variant:?} {stuck}"
             );
         }
@@ -694,14 +693,10 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
                 variant,
                 STOPPED,
             );
+            assert_eq!(result.map(|_| ()), Err(PhyFault), "{variant:?} {stuck}");
             assert_eq!(
-                result.map(|_| ()),
-                Err(PhyFault::AnalogBus),
-                "{variant:?} {stuck}"
-            );
-            assert_eq!(
-                record.last().map(|last| last.site),
-                Some(WaitSite::TxIqField),
+                record.last_cause(),
+                Some((WaitSite::TxIqField, crate::record::Cause::AnalogBus)),
                 "{variant:?} {stuck}"
             );
         }
@@ -710,10 +705,10 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             variant,
             STOPPED,
         );
-        assert_eq!(result.map(|_| ()), Err(PhyFault::SarReady), "{variant:?}");
+        assert_eq!(result.map(|_| ()), Err(PhyFault), "{variant:?}");
         assert_eq!(
-            record.last().map(|last| last.site),
-            Some(WaitSite::TxIq),
+            record.last_cause(),
+            Some((WaitSite::TxIq, crate::record::Cause::SarReady)),
             "{variant:?}"
         );
     }
@@ -741,7 +736,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
             written: STILL,
         },
     );
-    assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus));
+    assert_eq!(result.map(|_| ()), Err(PhyFault));
     assert_eq!(
         (record.count(), record.last()),
         (
@@ -783,9 +778,11 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
             written: MOVED,
         },
     );
+    assert_eq!(result.map(|_| ()), Err(PhyFault));
+    assert!(record.count() > 1, "{record:?}");
     assert_eq!(
-        (result.map(|_| ()), record.last().map(|last| last.site)),
-        (Err(PhyFault::Pbus), Some(WaitSite::TxIqField))
+        record.last_cause(),
+        Some((WaitSite::TxIqField, crate::record::Cause::AnalogBus))
     );
 }
 
@@ -1182,7 +1179,7 @@ fn the_root_s_temperature_fault_keeps_its_site() {
             phases: [still_at(0x44, 0x50), still_at(0x1c, 0x28)],
         },
     );
-    assert_eq!(result.map(|_| ()), Err(PhyFault::TemperatureDac));
+    assert_eq!(result.map(|_| ()), Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::TxIqTemperature, Transaction::TemperatureDac(1)))

@@ -55,8 +55,9 @@ samples and ended by two boundary observations, which need not be
 consecutive. The selected code is the mean of the accepted candidates, or
 the initial code if none was accepted, and is written last with no settle
 after it. Each bus call is one analog-bus transaction, each wait an
-observation settle of its own. A wait that runs out ends the search with
-`PhyFault::AnalogBus`, its site `WaitSite::TrackingRfpll` in the record; the
+observation settle of its own. A wait that runs out ends the search with a
+`PhyFault`, the analog-bus transaction and its site `WaitSite::TrackingRfpll`
+in the record; the
 levels are taken down and the reference stays the one before.
 
 The memory's correction

@@ -5,6 +5,7 @@
 use super::*;
 use crate::calibration::baseband::PhyRxGainMemoryParameters;
 use crate::journal_runs::work_mode;
+use crate::record::Cause;
 use crate::rx::{
     gain::PhyRxGainInitParameters,
     gain_calibration::{PhyRxGainDcParameters, PhyRxGainTables},
@@ -680,32 +681,29 @@ fn the_whole_graph_is_the_vendor_s_with_either_saturation() {
 #[test]
 fn a_fault_ends_the_procedure_after_the_take_downs_open() {
     use FrequencyReadiness::{After, Never};
-    let pbus = (0..=332).map(|stuck| (Fault::Pbus(stuck), (stuck < 332).then_some(PhyFault::Pbus)));
+    let pbus = (0..=332).map(|stuck| (Fault::Pbus(stuck), (stuck < 332).then_some(Cause::Pbus)));
     let estimator = (0..=43).map(|ready| {
         (
             Fault::Estimator(ready),
-            (ready < 43).then_some(PhyFault::EstimatorReady),
+            (ready < 43).then_some(Cause::EstimatorReady),
         )
     });
     let frequency = [
-        (Fault::Frequency(Never), Some(PhyFault::FrequencyReady)),
+        (Fault::Frequency(Never), Some(Cause::FrequencyReady)),
         (Fault::Frequency(After(9_999)), None),
-        (
-            Fault::Frequency(After(10_000)),
-            Some(PhyFault::FrequencyReady),
-        ),
+        (Fault::Frequency(After(10_000)), Some(Cause::FrequencyReady)),
     ];
     let analog = (0..=4).map(|stuck| {
         (
             Fault::Analog(stuck),
-            (stuck < 4).then_some(PhyFault::AnalogBus),
+            (stuck < 4).then_some(Cause::AnalogBus),
         )
     });
     // A field write is two commands, its read and its write: the off's
     // write, the on's, or both run out; the on is written after the off's
     // fault.
     let busy = [&[1][..], &[3], &[1, 3]]
-        .map(|commands| (Fault::AnalogBusy(commands), Some(PhyFault::AnalogBus)));
+        .map(|commands| (Fault::AnalogBusy(commands), Some(Cause::AnalogBus)));
     // The shared bank forces its first result with bit 1 set: either way.
     let results = [[0x105, 0], [0x107, 0x7f]].map(|results| (Fault::Results(results), None));
     let cases = pbus
@@ -725,16 +723,18 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
             },
         );
         match expected {
-            Some(fault_found) => {
-                assert_eq!(result.map(|_| ()), Err(fault_found), "{fault:?}");
-                // The fault's site, which every record after it shares.
-                let site = match fault_found {
-                    PhyFault::FrequencyReady => WaitSite::RxGainFrequency,
-                    PhyFault::AnalogBus => WaitSite::RxGainField,
+            Some(cause) => {
+                assert_eq!(result.map(|_| ()), Err(PhyFault), "{fault:?}");
+                // The fault's site and cause, which every record after it
+                // shares.
+                let site = match cause {
+                    Cause::FrequencyReady => WaitSite::RxGainFrequency,
+                    Cause::AnalogBus => WaitSite::RxGainField,
                     _ => WaitSite::RxGain,
                 };
-                assert!(
-                    matches!(record.last(), Some(ExhaustedWait { site: found, .. }) if found == site),
+                assert_eq!(
+                    record.last_cause(),
+                    Some((site, cause)),
                     "{fault:?}: {record:?}"
                 );
                 // A wait a fault: each busy completion, or the one estimate

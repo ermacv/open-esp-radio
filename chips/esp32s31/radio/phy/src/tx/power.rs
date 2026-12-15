@@ -346,7 +346,7 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: the write's bus wait ran out; the record keeps
+/// [`PhyFault`]: the write's bus wait ran out; the record keeps
 /// [`crate::record::WaitSite::TxCalibrationField`].
 pub(crate) fn bluetooth_tx_cap<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -526,7 +526,7 @@ pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the tone
+/// [`PhyFault`]: a conversion's poll never saw ready; the tone
 /// is not stopped and the record keeps `site`.
 pub(crate) fn power_control_point<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -635,9 +635,9 @@ struct Points {
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test of the environment ran out;
-/// [`PhyFault::FrequencyReady`] or [`PhyFault::AnalogBus`]: a table
-/// frequency or the capacitance's write; [`PhyFault::SarReady`]: a
+/// [`PhyFault`]: a force test of the environment ran out;
+/// [`PhyFault`] or [`PhyFault`]: a table
+/// frequency or the capacitance's write; [`PhyFault`]: a
 /// conversion, the record keeping `site`. The environment is left on
 /// every way out.
 pub(crate) fn tx_power<

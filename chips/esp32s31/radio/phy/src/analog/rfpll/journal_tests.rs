@@ -540,7 +540,7 @@ fn the_direct_frequency_stops_at_each_command_and_records_it() {
     // The question is the n-th command: the script names it by its ordinal.
     for command in 0..whole.analog().commands() {
         let run = direct(Synthesizer::SHORT.models(HostScript::StuckFrom(command)));
-        assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
+        assert_eq!(run.result, Err(PhyFault), "{command}");
         assert_eq!(run.analog().commands(), command + 1, "{command}");
         assert_eq!(run.analog().busy_at_last_read(), Some(true), "{command}");
         assert!(
@@ -594,7 +594,7 @@ fn the_direct_frequency_waits_at_most_its_bound() {
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {
-                assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
+                assert_eq!(fault, PhyFault, "{idle:?}");
                 assert!(
                     matches!(
                         run.record.last().map(|last| (last.site, last.transaction)),
@@ -610,7 +610,7 @@ fn the_direct_frequency_waits_at_most_its_bound() {
     let out = direct(
         Synthesizer::SHORT.models(HostScript::Idle(HostIdle::AfterEachCommand(PAST_LAST_READ))),
     );
-    assert_eq!(out.result, Err(PhyFault::AnalogBus));
+    assert_eq!(out.result, Err(PhyFault));
 }
 
 /// What a table run ended in: its result, its record, the microseconds its
@@ -650,7 +650,7 @@ fn the_table_frequency_polls_its_ready_samples_and_records_a_frequency_not_ready
         if done {
             assert_eq!((result, record), (Ok(()), PhyRecord::CLEAN), "{ready:?}");
         } else {
-            assert_eq!(result, Err(PhyFault::FrequencyReady), "{ready:?}");
+            assert_eq!(result, Err(PhyFault), "{ready:?}");
             assert_eq!(
                 record.last().map(|last| (last.site, last.transaction)),
                 Some((WaitSite::RxGainFrequency, Transaction::FrequencyReady)),
@@ -1160,9 +1160,9 @@ fn a_tracking_search_that_runs_out_is_recorded_at_its_site() {
         })
         .expect("each memory holds its block's window")
     };
-    assert_eq!(search, Err(PhyFault::AnalogBus));
+    assert_eq!(search, Err(PhyFault));
     assert_eq!(
-        record.last().map(|last| last.site),
-        Some(WaitSite::TrackingRfpll)
+        record.last_cause(),
+        Some((WaitSite::TrackingRfpll, crate::record::Cause::AnalogBus))
     );
 }

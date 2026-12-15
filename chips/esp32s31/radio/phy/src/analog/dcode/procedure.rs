@@ -70,7 +70,7 @@ pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait of a write ran out; the record keeps its
+/// [`PhyFault`]: a wait of a write ran out; the record keeps its
 /// byte and `site`.
 pub(crate) fn reset_ckgen<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -88,8 +88,8 @@ pub(crate) fn reset_ckgen<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::FrequencyReady`]: a channel's frequency was not ready;
-/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out. The record
+/// [`PhyFault`]: a channel's frequency was not ready;
+/// [`PhyFault`]: a wait of a bus call ran out. The record
 /// keeps `site`.
 pub fn dcode<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,

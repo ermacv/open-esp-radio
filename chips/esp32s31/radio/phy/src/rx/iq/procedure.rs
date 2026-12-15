@@ -121,7 +121,7 @@ pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 fn rx_iq_estimate<K: SettleCounter + WaitTally + ?Sized, R, T>(
     counter: &K,
@@ -141,7 +141,7 @@ where
     disable::<K>(counter, registers);
     value.ok_or_else(|| {
         record.exhausted(site, Transaction::EstimatorReady);
-        PhyFault::EstimatorReady
+        PhyFault
     })
 }
 

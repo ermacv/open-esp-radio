@@ -231,7 +231,7 @@ pub(crate) fn disable<K: SettleCounter + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -253,7 +253,7 @@ pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
         }),
         None => {
             record.exhausted(site, Transaction::EstimatorReady);
-            Err(PhyFault::EstimatorReady)
+            Err(PhyFault)
         }
     }
 }

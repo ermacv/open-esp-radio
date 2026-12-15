@@ -846,14 +846,8 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
     };
     let (at_write, _, write_count) = writes(stuck_at_the_tx_capacitance);
     let (at_read, last, read_count) = writes(stuck_at_the_tx_capacitance_read);
-    assert_eq!(
-        at_write,
-        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
-    );
-    assert_eq!(
-        at_read,
-        Err(Failure::TxCap(crate::fault::PhyFault::AnalogBus))
-    );
+    assert_eq!(at_write, Err(Failure::TxCap(crate::fault::PhyFault)));
+    assert_eq!(at_read, Err(Failure::TxCap(crate::fault::PhyFault)));
     let last = last.expect("the read's wait is recorded");
     assert_eq!(last.site, WaitSite::ChannelTxCap);
     assert_eq!(
@@ -905,7 +899,7 @@ impl crate::target_port::MacChannelSwitch for Mac {
 
 /// A channel's procedure that failed: its TX capacitance's bus write.
 const TX_CAP_FAILED: crate::target_port::ChannelError = crate::target_port::ChannelError::Channel(
-    crate::channel::PhyChipChannelFailure::TxCap(crate::fault::PhyFault::TemperatureDac),
+    crate::channel::PhyChipChannelFailure::TxCap(crate::fault::PhyFault),
 );
 
 /// A switch over `mac` whose channel answers `channel`, and the record

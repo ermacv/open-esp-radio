@@ -245,8 +245,8 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
-/// keeping its command and `site`; [`crate::fault::PhyFault::SarReady`]: a
+/// [`crate::fault::PhyFault`]: a force test ran out, the record
+/// keeping its command and `site`; [`crate::fault::PhyFault`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -404,8 +404,8 @@ impl<K: ?Sized, R> PwdetPath<'_, K, R> {
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out;
-/// [`crate::fault::PhyFault::SarReady`]: a search's conversion never saw
+/// [`crate::fault::PhyFault`]: a force test ran out;
+/// [`crate::fault::PhyFault`]: a search's conversion never saw
 /// ready. The body's fault is the answer over the cleanup's.
 pub(crate) fn tx_dc_pwdet<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

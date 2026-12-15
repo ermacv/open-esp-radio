@@ -60,7 +60,7 @@ pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 pub(crate) fn signal_power<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -80,7 +80,7 @@ pub(crate) fn signal_power<
     if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
         disable::<K>(counter, registers);
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
-        return Err(crate::fault::PhyFault::EstimatorReady);
+        return Err(crate::fault::PhyFault);
     }
     let words = iq_estimator::read_signal_power(registers);
     Ok(power(

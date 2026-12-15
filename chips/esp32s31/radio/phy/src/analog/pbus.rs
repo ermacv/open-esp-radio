@@ -102,7 +102,7 @@ pub(crate) const FORCE_TXRX_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: the force test stayed busy past its wait.
+/// [`PhyFault`]: the force test stayed busy past its wait.
 pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -117,7 +117,7 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     )
     .map_err(|fault| {
         record.exhausted(site, Transaction::Pbus(fault.command));
-        PhyFault::Pbus
+        PhyFault
     })
 }
 
@@ -128,7 +128,7 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test stayed busy past its wait.
+/// [`PhyFault`]: a force test stayed busy past its wait.
 pub fn pbus_clear<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,

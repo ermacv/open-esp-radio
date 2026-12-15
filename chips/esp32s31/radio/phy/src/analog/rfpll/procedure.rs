@@ -296,7 +296,7 @@ impl<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess> Bus
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
+/// [`PhyFault`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
 pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -413,7 +413,7 @@ fn calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedP
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// [`PhyFault`]: a read's wait ran out; the record keeps its
 /// byte and `site`.
 pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -440,7 +440,7 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
+/// [`PhyFault`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
 pub(crate) fn track_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -500,7 +500,7 @@ fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess
 ///
 /// # Errors
 ///
-/// [`PhyFault::FrequencyReady`]: the frequency was not ready within its
+/// [`PhyFault`]: the frequency was not ready within its
 /// [`FREQUENCY_READY_SAMPLES`]; the record keeps `site`, and the NRX is not
 /// set.
 pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
@@ -531,7 +531,7 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     poll_ended(counter, Polled::FrequencyReady, started, reads, ready);
     if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::FrequencyReady);
-        return Err(PhyFault::FrequencyReady);
+        return Err(PhyFault);
     }
     frequency::configure_nrx_frequency(registers, u32::from(frequency.mhz()));
     Ok(())

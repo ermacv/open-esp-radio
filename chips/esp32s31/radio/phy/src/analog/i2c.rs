@@ -164,7 +164,7 @@ pub(crate) fn bus_fault(
     address: Address,
 ) -> crate::fault::PhyFault {
     record.exhausted(site, crate::record::Transaction::AnalogBus(address));
-    crate::fault::PhyFault::AnalogBus
+    crate::fault::PhyFault
 }
 
 /// `phy_chip_i2c_readReg`: the bus's byte read, one transaction, its one

@@ -106,8 +106,14 @@ type Place = (Region, usize, Direction);
 
 /// The registration over `log`'s models, from a new state: its answer and
 /// the places of its accesses.
-fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
-    let (answer, accesses) = registered_accesses(devices);
+fn registered(
+    devices: Devices,
+) -> (
+    Result<(), PhyRegisterFailed>,
+    Vec<Place>,
+    crate::record::PhyRecord,
+) {
+    let (answer, accesses, record) = registered_accesses(devices);
     let places = accesses
         .iter()
         .map(|access| {
@@ -118,7 +124,7 @@ fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
             )
         })
         .collect();
-    (answer, places)
+    (answer, places, record)
 }
 
 /// The registration over `devices`, from a new state: its answer and its
@@ -128,6 +134,7 @@ fn registered_accesses(
 ) -> (
     Result<(), PhyRegisterFailed>,
     Vec<oer_tools_test_journal::Access>,
+    crate::record::PhyRecord,
 ) {
     let mut log = JournalLog::new(devices);
     let memories = RadioMemories::new(&mut log, 0);
@@ -148,7 +155,7 @@ fn registered_accesses(
     let answer = answer.map(|channel| {
         assert_eq!(channel, crate::channel::REGISTRATION_CHANNEL);
     });
-    (answer, log.accesses())
+    (answer, log.accesses(), *state.record())
 }
 
 /// The places of `writes`' accesses on a journal of its own.
@@ -220,7 +227,7 @@ fn holds(places: &[Place], part: &[Place]) -> bool {
 /// take-down, as the vendor's parent ends.
 #[test]
 fn the_registration_ends_done_and_its_tail_is_the_vendor_s() {
-    let (answer, places) = registered(models(HostIdle::AtFirstRead));
+    let (answer, places, _) = registered(models(HostIdle::AtFirstRead));
     assert_eq!(answer, Ok(()));
     assert!(ends_with(&places, &force_down()));
     let before = &places[..places.len() - force_down().len()];
@@ -233,7 +240,7 @@ fn the_registration_ends_done_and_its_tail_is_the_vendor_s() {
 /// clock nor the BBPLL calibration, which it did not reach, is written.
 #[test]
 fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
-    let (answer, places) = registered(models(HostIdle::Never));
+    let (answer, places, _) = registered(models(HostIdle::Never));
     assert_eq!(
         answer,
         Err(PhyRegisterFailed::Radio(
@@ -252,12 +259,17 @@ fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
 fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     let mut devices = models(HostIdle::AtFirstRead);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
-    let (answer, places) = registered(devices);
+    let (answer, places, record) = registered(devices);
     assert_eq!(
         answer,
-        Err(PhyRegisterFailed::Radio(PhyRegisterFailure::Rf(
-            PhyFault::Pbus
-        )))
+        Err(PhyRegisterFailed::Radio(PhyRegisterFailure::Rf(PhyFault)))
+    );
+    assert_eq!(
+        record.last_cause(),
+        Some((
+            crate::record::WaitSite::ColdPbusClear,
+            crate::record::Cause::Pbus
+        ))
     );
     let tail: Vec<Place> = [clock_down(), bbpll_down(), force_down()].concat();
     assert!(ends_with(&places, &tail));
@@ -276,11 +288,11 @@ fn count(places: &[Place], part: &[Place]) -> usize {
 /// reset more than the journal of masters idle at once.
 #[test]
 fn a_busy_master_is_pulsed_and_waited_for() {
-    let (answer, busy) = registered(models(HostIdle::After(
+    let (answer, busy, _) = registered(models(HostIdle::After(
         oer_portable_time::Duration::from_micros(500),
     )));
     assert_eq!(answer, Ok(()));
-    let (_, idle) = registered(models(HostIdle::AtFirstRead));
+    let (_, idle, _) = registered(models(HostIdle::AtFirstRead));
     let pulse = places_of(|hardware| hal_i2c::pulse_master_reset(hardware, Host::Host0));
     assert!(count(&busy, &pulse) > count(&idle, &pulse));
 }
@@ -290,7 +302,7 @@ fn a_busy_master_is_pulsed_and_waited_for() {
 /// host 1, with the force's take-down alone.
 #[test]
 fn a_busy_second_master_ends_the_prelude_naming_it() {
-    let (answer, places) = registered(models_of(HostScript::PerHost([
+    let (answer, places, _) = registered(models_of(HostScript::PerHost([
         HostIdle::AtFirstRead,
         HostIdle::Never,
     ])));
@@ -347,7 +359,7 @@ fn bbpll_writes(mode: PhyBbpllCalibration) -> Vec<oer_tools_test_journal::Access
 /// hold the disabled mode's in the last value written to their word.
 #[test]
 fn the_bbpll_calibration_is_left_disabled() {
-    let (answer, accesses) = registered_accesses(models(HostIdle::AtFirstRead));
+    let (answer, accesses, _) = registered_accesses(models(HostIdle::AtFirstRead));
     assert_eq!(answer, Ok(()));
     let disabled = bbpll_writes(PhyBbpllCalibration::Disabled);
     let enabled = bbpll_writes(PhyBbpllCalibration::Enabled);

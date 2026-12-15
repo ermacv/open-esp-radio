@@ -349,7 +349,7 @@ fn a_force_test_that_runs_out_ends_the_search_and_takes_its_levels_down() {
                     found: [0, 511],
                 },
             );
-            assert_eq!(result, Err(PhyFault::Pbus), "{mode:?} {stuck}");
+            assert_eq!(result, Err(PhyFault), "{mode:?} {stuck}");
             let expected = if stuck < ENTRY.len() + prefix {
                 1
             } else {
@@ -391,7 +391,7 @@ fn comparators_that_never_read_ready_take_every_level_down() {
             found: [0, 511],
         },
     );
-    assert_eq!(result, Err(PhyFault::TxDcReady));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!((record.count(), ran_out), (1, 1));
     assert_eq!(
         record.last(),

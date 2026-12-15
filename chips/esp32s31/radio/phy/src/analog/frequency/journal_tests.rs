@@ -463,7 +463,7 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bo
             match run.result {
                 Ok(_) => assert_eq!(run.record, PhyRecord::CLEAN, "{idle:?}"),
                 Err(fault) => {
-                    assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
+                    assert_eq!(fault, PhyFault, "{idle:?}");
                     assert!(
                         matches!(
                             run.record.last().map(|last| (last.site, last.transaction)),
@@ -478,11 +478,7 @@ fn the_wake_s_publication_ends_done_or_at_the_command_that_ran_out_within_its_bo
         // ordinal.
         for command in 0..PUBLICATION_COMMANDS {
             let run = publish(publication(HostScript::StuckFrom(command)), request);
-            assert_eq!(
-                run.result.map(|_| ()),
-                Err(PhyFault::AnalogBus),
-                "{command}"
-            );
+            assert_eq!(run.result.map(|_| ()), Err(PhyFault), "{command}");
             assert_eq!(run.analog().commands(), command + 1, "{command}");
             assert_eq!(run.analog().busy_at_last_read(), Some(true), "{command}");
         }
@@ -697,11 +693,7 @@ fn the_initialization_stops_at_each_command_and_records_it() {
             synthesized(Synthesizer::SHORT, HostScript::StuckFrom(command)),
             CHANNEL_INIT,
         );
-        assert_eq!(
-            run.result.map(|_| ()),
-            Err(PhyFault::AnalogBus),
-            "{command}"
-        );
+        assert_eq!(run.result.map(|_| ()), Err(PhyFault), "{command}");
         assert_eq!(run.analog().commands(), command + 1, "{command}");
         assert_eq!(run.analog().busy_at_last_read(), Some(true), "{command}");
         assert!(
@@ -774,7 +766,7 @@ fn the_initialization_waits_at_most_its_bound() {
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {
-                assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
+                assert_eq!(fault, PhyFault, "{idle:?}");
                 assert!(
                     matches!(
                         run.record.last().map(|last| (last.site, last.transaction)),

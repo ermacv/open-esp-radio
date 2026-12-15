@@ -74,8 +74,8 @@ pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test ran out, the record keeping its
-/// command and `site`; [`PhyFault::SarReady`]: a conversion's poll never
+/// [`PhyFault`]: a force test ran out, the record keeping its
+/// command and `site`; [`PhyFault`]: a conversion's poll never
 /// saw ready, the record keeping `site`. An entry that failed takes down
 /// the work mode alone; a later fault takes the calibration path down
 /// first.

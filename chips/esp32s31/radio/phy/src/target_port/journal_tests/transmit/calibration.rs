@@ -67,7 +67,7 @@ mod environment {
                     assert!(!vendor_entry(counter, hardware, ENVIRONMENT));
                 },
             );
-            assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
+            assert_eq!(result, Err(PhyFault), "{stuck}");
             assert_eq!(record.count(), 1, "{stuck}");
             assert_eq!(record.last(), Some(ran_out(SITE, force)), "{stuck}");
         }
@@ -87,7 +87,7 @@ mod environment {
                 },
                 vendor_exit,
             );
-            assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
+            assert_eq!(result, Err(PhyFault), "{stuck}");
             assert_eq!(usize::from(record.count()), all.len() - stuck, "{stuck}");
             assert_eq!(
                 record.last(),
@@ -260,8 +260,12 @@ mod power_attenuation {
                 );
             },
         );
-        assert_eq!(result, Err(PhyFault::SarReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxCap, crate::record::Cause::SarReady))
+        );
     }
 }
 
@@ -381,8 +385,12 @@ mod tx_cap {
     #[test]
     fn a_fault_ends_the_search_where_it_happened() {
         let (result, record) = search(|| devices(Conversion::Never, IDLE), [7, 13]);
-        assert_eq!(result, Err(PhyFault::SarReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxCap, crate::record::Cause::SarReady))
+        );
         for stuck in [0, 1, 2, 15, 16, 17] {
             let host = || {
                 // Every sample alike: each bank's best is its largest.
@@ -392,11 +400,14 @@ mod tx_cap {
                 models
             };
             let (result, record) = search(host, [7, 13]);
-            assert_eq!(result, Err(PhyFault::AnalogBus), "{stuck}");
+            assert_eq!(result, Err(PhyFault), "{stuck}");
             assert_eq!(record.count(), 1, "{stuck}");
             assert_eq!(
-                record.last().map(|wait| wait.site),
-                Some(WaitSite::TxCalibrationField),
+                record.last_cause(),
+                Some((
+                    WaitSite::TxCalibrationField,
+                    crate::record::Cause::AnalogBus
+                )),
                 "{stuck}"
             );
         }
@@ -542,7 +553,7 @@ mod tx_cap {
                 FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
             models
         });
-        assert_eq!(result, Err(PhyFault::FrequencyReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(
             record.last(),
             Some(ExhaustedWait {
@@ -556,12 +567,23 @@ mod tx_cap {
     /// entry that runs out, a conversion that never reads ready.
     #[test]
     fn the_environment_is_left_on_every_way_out() {
-        let (result, _) =
+        let (result, record) =
             capacitance_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(3)));
-        assert_eq!(result, Err(PhyFault::Pbus));
+        assert_eq!(result, Err(PhyFault));
+        assert_eq!(
+            record.last_cause(),
+            Some((
+                WaitSite::TxCalibrationEnvironment,
+                crate::record::Cause::Pbus
+            ))
+        );
         let (result, record) = capacitance_over(|| devices(Conversion::Never, IDLE));
-        assert_eq!(result, Err(PhyFault::SarReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxCap, crate::record::Cause::SarReady))
+        );
     }
 }
 

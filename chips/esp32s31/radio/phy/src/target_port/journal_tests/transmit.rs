@@ -457,7 +457,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             far(Conversion::Never, IDLE),
             |counter, registers, record| {
-                crate::tx::sar::convert::<_, _>(
+                let converted = crate::tx::sar::convert::<_, _>(
                     counter,
                     registers,
                     crate::tx::sar::ReadyPoll::Tone,
@@ -465,10 +465,16 @@ pub(super) mod bounds {
                     &mut crate::tx::sar::Unwatched,
                     record,
                     WaitSite::TxCap,
-                )
+                );
+                (converted, *record)
             },
         );
-        assert_eq!(result, Err(PhyFault::SarReady));
+        let (result, record) = result;
+        assert_eq!(result, Err(PhyFault));
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxCap, crate::record::Cause::SarReady))
+        );
         // The never-ready poll is the longest: it takes the bound whole.
         assert_eq!(micros, bound);
     }
@@ -479,7 +485,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             far(Conversion::Never, IDLE),
             |counter, registers, record| {
-                crate::tx::sar::convert::<_, _>(
+                let converted = crate::tx::sar::convert::<_, _>(
                     counter,
                     registers,
                     crate::tx::sar::ReadyPoll::Reference,
@@ -487,10 +493,16 @@ pub(super) mod bounds {
                     &mut crate::tx::sar::Unwatched,
                     record,
                     WaitSite::TxPowerDetector,
-                )
+                );
+                (converted, *record)
             },
         );
-        assert_eq!(result, Err(PhyFault::SarReady));
+        let (result, record) = result;
+        assert_eq!(result, Err(PhyFault));
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxPowerDetector, crate::record::Cause::SarReady))
+        );
         assert!(micros <= bound, "{micros} µs > {bound} µs");
     }
 

@@ -330,10 +330,10 @@ fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
         stuck,
         |log| {
             let (answer, state) = procedure(log);
-            assert_eq!(answer, Ok(Err(PhyFault::Pbus)));
+            assert_eq!(answer, Ok(Err(PhyFault)));
             assert_eq!(
-                state.record().last().map(|last| last.site),
-                Some(WaitSite::ColdPbusClear)
+                state.record().last_cause(),
+                Some((WaitSite::ColdPbusClear, crate::record::Cause::Pbus))
             );
             let unmeasured = ColdResults::UNMEASURED;
             assert_eq!(state.rf_init_parameter_snapshot(), unmeasured.parameter());
@@ -350,7 +350,7 @@ fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
                 let mut record = PhyRecord::CLEAN;
                 vendor_until_clear(timer, hardware, &mut record).await
             });
-            assert_eq!(answer, Err(PhyFault::Pbus));
+            assert_eq!(answer, Err(PhyFault));
         },
     );
     assert_eq!(difference, None);

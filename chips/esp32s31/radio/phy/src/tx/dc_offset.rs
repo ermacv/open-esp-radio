@@ -456,7 +456,7 @@ impl<K: ?Sized, R> Tone<'_, K, R> {
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::TxDcReady`]: no read saw ready; the record
+/// [`crate::fault::PhyFault`]: no read saw ready; the record
 /// keeps `site`.
 fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -482,7 +482,7 @@ fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + 
         Ok(())
     } else {
         record.exhausted(site, crate::record::Transaction::TxDcReady);
-        Err(crate::fault::PhyFault::TxDcReady)
+        Err(crate::fault::PhyFault)
     }
 }
 
@@ -497,8 +497,8 @@ fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + 
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
-/// keeping its command and `site`; [`crate::fault::PhyFault::TxDcReady`]:
+/// [`crate::fault::PhyFault`]: a force test ran out, the record
+/// keeping its command and `site`; [`crate::fault::PhyFault`]:
 /// the comparators never reported ready, the record keeping `site`.
 pub fn tx_dc<'a, K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,

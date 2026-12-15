@@ -175,8 +175,8 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 ///
 /// # Errors
 ///
-/// The first fault: a force test ([`PhyFault::Pbus`]) or an estimate
-/// ([`PhyFault::EstimatorReady`]) at [`WaitSite::RxGain`], the table frequency at
+/// The first fault: a force test ([`PhyFault`]) or an estimate
+/// ([`PhyFault`]) at [`WaitSite::RxGain`], the table frequency at
 /// [`WaitSite::RxGainFrequency`], the shared field's write at
 /// [`WaitSite::RxGainField`].
 pub(crate) fn rx_gain<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(

@@ -157,7 +157,7 @@ pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// [`PhyFault`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
 pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -199,7 +199,7 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// [`PhyFault`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
 pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -282,7 +282,7 @@ fn phase_delta([first, second]: [i16; 2]) -> i8 {
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
+/// [`PhyFault`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
 pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -368,7 +368,7 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: the field write's wait ran out; the record
+/// [`PhyFault`]: the field write's wait ran out; the record
 /// keeps its byte and `site`.
 pub(crate) fn tx_iq_loopback<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -667,13 +667,13 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 ///
 /// # Errors
 ///
-/// - [`PhyFault::Pbus`]: a force test of the environment ran out; the
+/// - [`PhyFault`]: a force test of the environment ran out; the
 ///   record keeps its command and its site
 ///   ([`WaitSite::TxCalibrationEnvironment`], or [`WaitSite::TxIq`] for
 ///   the loopback's gain).
-/// - [`PhyFault::AnalogBus`]: the loopback's field write ran out; the
+/// - [`PhyFault`]: the loopback's field write ran out; the
 ///   record keeps its byte and [`WaitSite::TxIqField`].
-/// - [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+/// - [`PhyFault`]: a conversion's poll never saw ready; the
 ///   record keeps [`WaitSite::TxIq`].
 ///
 /// Every level set up is taken down first.
@@ -703,7 +703,7 @@ pub(crate) struct Dcodes {
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// [`PhyFault`]: a read's wait ran out; the record keeps its
 /// byte and `site`.
 pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -731,7 +731,7 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a write's wait ran out; the record keeps its
+/// [`PhyFault`]: a write's wait ran out; the record keeps its
 /// byte and `site`.
 pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,

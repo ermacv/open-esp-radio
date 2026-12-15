@@ -1723,15 +1723,15 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
     let (Some(ours), Some(vendor)) = (ours, vendor) else {
         panic!("both ran")
     };
-    assert_eq!(vendor.answer, Err(crate::fault::PhyFault::AnalogBus));
+    assert_eq!(vendor.answer, Err(crate::fault::PhyFault));
     assert_eq!(ours.answer, Err(PhyTargetPortError));
     assert_eq!(ours.edges, vendor.edges);
     let [(true, _), (false, _)] = ours.edges[..] else {
         panic!("the grant asked and released: {:?}", ours.edges)
     };
     assert_eq!(
-        ours.state.record().last().map(|last| last.site),
-        Some(WaitSite::TrackingRfpll)
+        ours.state.record().last_cause(),
+        Some((WaitSite::TrackingRfpll, crate::record::Cause::AnalogBus))
     );
     assert_eq!(
         ours.state
