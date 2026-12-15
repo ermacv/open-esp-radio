@@ -2,6 +2,7 @@
 //! of one instance observe or split each other's words, the partitions and
 //! the one claim of the PAC root.
 
+use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -13,42 +14,42 @@ use super::{
     controls, irreducible, names,
 };
 use crate::{
-    chip_model::{ChipModel, Location},
+    chip_model::{ChipModel, Location, bits},
     chip_policy::{ChipPolicy, Claim, Holder, Part, PartId},
     chip_render::names::push_doc,
 };
 
 /// The words one part reaches, as byte offsets from its instance's base.
 pub(super) struct PartWords {
-    pub(super) owned: BTreeSet<u64>,
-    pub(super) observed: BTreeSet<u64>,
+    pub(super) owned: BTreeSet<Offset>,
+    pub(super) observed: BTreeSet<Offset>,
     /// Words of write-trigger fields split by field: the part's fields.
-    pub(super) triggers: BTreeMap<u64, BTreeSet<String>>,
+    pub(super) triggers: BTreeMap<Offset, BTreeSet<String>>,
     /// Which of the owned and observed offsets are byte registers (8-bit
     /// registers of their own inside a word): listed apart, reached by
     /// byte accesses.
-    pub(super) bytes: BTreeSet<u64>,
+    pub(super) bytes: BTreeSet<Offset>,
     /// Byte registers of a shared part of the same instance the part only
     /// reads: no division joins them, and the shared part's block claims
     /// them.
-    pub(super) observed_shared: BTreeSet<u64>,
+    pub(super) observed_shared: BTreeSet<Offset>,
 }
 
 impl PartWords {
     /// The owned 32-bit words.
-    fn owned_words(&self) -> BTreeSet<u64> {
+    fn owned_words(&self) -> BTreeSet<Offset> {
         self.owned.difference(&self.bytes).copied().collect()
     }
     /// The owned byte registers.
-    fn owned_bytes(&self) -> BTreeSet<u64> {
+    fn owned_bytes(&self) -> BTreeSet<Offset> {
         self.owned.intersection(&self.bytes).copied().collect()
     }
     /// The observed 32-bit words.
-    fn observed_words(&self) -> BTreeSet<u64> {
+    fn observed_words(&self) -> BTreeSet<Offset> {
         self.observed.difference(&self.bytes).copied().collect()
     }
     /// The observed byte registers.
-    fn observed_bytes(&self) -> BTreeSet<u64> {
+    fn observed_bytes(&self) -> BTreeSet<Offset> {
         self.observed.intersection(&self.bytes).copied().collect()
     }
 }
@@ -86,7 +87,7 @@ impl Owner<'_> {
     }
 
     /// The bits the part writes of a split trigger word at `offset`.
-    pub(super) fn trigger_mask(&self, template: &Template<'_>, offset: u64) -> u32 {
+    pub(super) fn trigger_mask(&self, template: &Template<'_>, offset: Offset) -> u32 {
         self.words.triggers.get(&offset).map_or(0, |fields| {
             template
                 .fields
@@ -99,7 +100,7 @@ impl Owner<'_> {
     /// The part's own words as its block lists them: held words and, for a
     /// part alone on its block, the split trigger words it is the only
     /// part to hold fields of.
-    fn listed(&self) -> BTreeSet<u64> {
+    fn listed(&self) -> BTreeSet<Offset> {
         let mut words = self.words.owned.clone();
         if self.division.is_none() {
             words.extend(self.words.triggers.keys());
@@ -120,7 +121,7 @@ pub(super) struct Division {
 }
 
 impl Division {
-    fn words(&self, owners: &[Owner<'_>]) -> BTreeSet<u64> {
+    fn words(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
         let mut words = BTreeSet::new();
         for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
             words.extend(&owner.words.owned);
@@ -130,7 +131,7 @@ impl Division {
     }
 
     /// The byte registers of the divided block.
-    fn bytes(&self, owners: &[Owner<'_>]) -> BTreeSet<u64> {
+    fn bytes(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
         let mut bytes = BTreeSet::new();
         for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
             bytes.extend(owner.words.owned_bytes());
@@ -139,7 +140,7 @@ impl Division {
     }
 
     /// The bytes of a shared part the divided block's parts observe.
-    fn observed_shared(&self, owners: &[Owner<'_>]) -> BTreeSet<u64> {
+    fn observed_shared(&self, owners: &[Owner<'_>]) -> BTreeSet<Offset> {
         let mut bytes = BTreeSet::new();
         for owner in self.members.iter().filter_map(|member| owners.get(*member)) {
             bytes.extend(&owner.words.observed_shared);
@@ -181,7 +182,10 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
         };
         words.insert(
             register.identity.as_str(),
-            (register, address.wrapping_sub(instance.base)),
+            (
+                register,
+                offset_in(address, instance.base, &register.identity)?,
+            ),
         );
     }
     let mut owners = Vec::new();
@@ -249,7 +253,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
         }
     }
     // The words each part holds whole or by field.
-    let mut splits: BTreeMap<(String, u64), BTreeSet<usize>> = BTreeMap::new();
+    let mut splits: BTreeMap<(String, Offset), BTreeSet<usize>> = BTreeMap::new();
     for (identity, claim) in policy.claims() {
         let Some((register, offset)) = words.get(identity.as_str()) else {
             continue;
@@ -258,7 +262,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
             Claim::Whole(Holder::Part(id)) => {
                 if let Some(owner) = index.get(id).and_then(|position| owners.get_mut(*position)) {
                     owner.words.owned.insert(*offset);
-                    if register.width == 8 {
+                    if bits(register.width) == 8 {
                         owner.words.bytes.insert(*offset);
                     }
                 }
@@ -330,12 +334,13 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 // admits only a side-effect-free read of the instance's
                 // own registers). Only its byte registers are observed so.
                 if shared.get(*holder).copied().unwrap_or(false) {
-                    if register.width != 8 {
+                    if bits(register.width) != 8 {
                         return Err(Error::new(
                             &entity,
                             format!(
                                 "observes {}, a shared part's {}-bit word; only a shared part's byte registers are observed apart",
-                                register.identity, register.width
+                                register.identity,
+                                bits(register.width)
                             ),
                         ));
                     }
@@ -343,7 +348,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                     continue;
                 }
                 owner.words.observed.insert(*offset);
-                if register.width == 8 {
+                if bits(register.width) == 8 {
                     owner.words.bytes.insert(*offset);
                 }
                 links.push((position, *holder));
@@ -479,7 +484,20 @@ pub(super) fn render_type_owners(
     Ok(())
 }
 
-fn list(words: impl IntoIterator<Item = u64>) -> String {
+/// The offset of the register at `address` from its instance's `base`.
+///
+/// # Errors
+///
+/// The register lies before its instance or past 32 bits of it.
+pub(super) fn offset_in(address: u64, base: u64, entity: &str) -> Result<Offset, Error> {
+    address
+        .checked_sub(base)
+        .and_then(|offset| u32::try_from(offset).ok())
+        .map(Offset::new)
+        .ok_or_else(|| Error::new(entity, "lies outside its instance's 32-bit offsets"))
+}
+
+fn list(words: impl IntoIterator<Item = Offset>) -> String {
     words
         .into_iter()
         .map(|word| format!("0x{word:x}"))
@@ -488,7 +506,7 @@ fn list(words: impl IntoIterator<Item = u64>) -> String {
 }
 
 /// A byte-register list constant, or nothing for none.
-fn byte_list(name: &str, bytes: &BTreeSet<u64>) -> String {
+fn byte_list(name: &str, bytes: &BTreeSet<Offset>) -> String {
     if bytes.is_empty() {
         String::new()
     } else {
@@ -540,12 +558,15 @@ fn render_owner(
         };
         // A byte register is reached by its own byte accesses; a 16-bit
         // register by none yet: nothing uses one.
-        if template.narrow() && (template.width != 8 || owner.words.triggers.contains_key(offset)) {
+        if template.narrow()
+            && (bits(template.width) != 8 || owner.words.triggers.contains_key(offset))
+        {
             return Err(Error::new(
                 &entity,
                 format!(
                     "it reaches the {}-bit word {}; an owner reaches 32-bit words and whole byte registers",
-                    template.width, element.name
+                    bits(template.width),
+                    element.name
                 ),
             ));
         }
@@ -709,7 +730,7 @@ fn render_owner(
             && let Some(register) = model.register(&snapshot.clear)
             && let Location::Mmio { address } = register.location
         {
-            acknowledged.insert(address.wrapping_sub(owner.base));
+            acknowledged.insert(offset_in(address, owner.base, &register.identity)?);
         }
     }
     for template in plan

@@ -350,8 +350,8 @@ impl ResetCauseField {
         };
         Ok(Self {
             address,
-            bit_offset: field.low,
-            bit_width: field.width,
+            bit_offset: field.low.to_u32(),
+            bit_width: u32::from(field.width.to_u8()),
             power_on: profile.power_on,
         })
     }

@@ -9,6 +9,8 @@
 //! after the shared control, never one per user, so no user's name hides
 //! that the bit is also another's. Mux links get none.
 
+use oer_portable_bounded::Index;
+use oer_tools_analysis_address::Offset;
 use std::{collections::BTreeSet, fmt::Write as _};
 
 use super::{
@@ -17,7 +19,7 @@ use super::{
     names,
     owners::Owner,
 };
-use crate::chip_model::{ChipModel, ControlKind, ExpandedControl, FieldClass};
+use crate::chip_model::{ChipModel, ControlKind, ExpandedControl, FieldClass, ONE_BIT};
 
 /// One generated control: its method, the field it sets and its sources.
 struct Control<'m> {
@@ -26,7 +28,7 @@ struct Control<'m> {
     kind: ControlKind,
     field: &'m str,
     address: u64,
-    low: u32,
+    low: Index<32>,
     sources: Vec<&'m str>,
 }
 
@@ -47,13 +49,19 @@ pub(super) fn render(
     owner: &Owner<'_>,
     mode: Mode,
     model: &ChipModel,
-    acknowledged: &BTreeSet<u64>,
+    acknowledged: &BTreeSet<Offset>,
 ) -> Result<(), Error> {
     if mode != Mode::Owned {
         return Ok(());
     }
     for control in controls(model) {
-        let Some(offset) = control.address.checked_sub(owner.base) else {
+        // A control outside the owner's instance is another owner's.
+        let Some(offset) = control
+            .address
+            .checked_sub(owner.base)
+            .and_then(|offset| u32::try_from(offset).ok())
+            .map(Offset::new)
+        else {
             continue;
         };
         if !owner.words.owned.contains(&offset) || acknowledged.contains(&offset) {
@@ -77,7 +85,7 @@ pub(super) fn render(
         let Some(field) = template
             .fields
             .iter()
-            .find(|field| field.low == control.low && field.width == 1)
+            .find(|field| field.low == control.low && field.width == ONE_BIT)
         else {
             continue;
         };
@@ -126,7 +134,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
     let gate = |link: &ExpandedControl| {
         link.kind != ControlKind::Mux
             && link.field.class == FieldClass::Plain
-            && link.field.width == 1
+            && link.field.width == ONE_BIT
     };
     let suffix = |kind: ControlKind| match kind {
         ControlKind::Clock => "clock",

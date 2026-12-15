@@ -11,6 +11,8 @@ description = "The register model of a chip: block types, the chip root, layouts
 [dependencies]
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-registers-contracts = { path = "../contracts" }
+oer-tools-analysis-address = { path = "../../analysis/address" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
 serde = { workspace = true, features = ["derive"] }
 toml_edit = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }

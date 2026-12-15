@@ -8,7 +8,9 @@ use std::{
 };
 
 use super::{Error, names};
-use crate::chip_model::{ChipModel, Location, parse_bits};
+use oer_portable_bounded::{Index, Length};
+
+use crate::chip_model::{ChipModel, Location, bits, parse_bits};
 
 /// The `analog_i2c` module, or nothing when the root has no analog block.
 pub(super) fn render(model: &ChipModel) -> Result<String, Error> {
@@ -87,11 +89,12 @@ pub(super) fn render(model: &ChipModel) -> Result<String, Error> {
             let mut field_names = BTreeMap::from([("ADDRESS".to_owned(), entity.to_owned())]);
             for field in &register.fields {
                 let field_constant = constant(names::strip(&field.name, &prefix));
-                let maximum = u32::MAX >> (32 - field.width);
+                let maximum = u32::MAX >> (32 - bits(field.width));
                 let _ = writeln!(
                     output,
                     "/// Width of `{}`.\npub const {field_constant}_WIDTH: u32 = {};\n/// Greatest field image.\npub const {field_constant}_MAX: u8 = {maximum};",
-                    field.name, field.width
+                    field.name,
+                    bits(field.width)
                 );
                 if let Some(source) = template
                     .fields
@@ -175,7 +178,7 @@ fn push_field(
     name: &str,
     doc: &str,
     (block, index): (u8, u8),
-    (low, width): (u32, u32),
+    (low, width): (Index<32>, Length<32>),
 ) -> Result<(), Error> {
     if let Some(other) = seen.insert(name.to_owned(), entity.to_owned()) {
         return Err(Error::new(
@@ -187,7 +190,8 @@ fn push_field(
         output,
         "/// {doc}\npub const {name}: Field = match Field::new(Address::new(0x{block:x}, 0x{index:x}), {}, {low}) {{\n\
          Some(field) => field,\nNone => panic!(\"the model's field lies in its byte\"),\n}};",
-        low + width - 1
+        low.to_u32() + bits(width) - 1,
+        low = low.to_u32(),
     );
     Ok(())
 }

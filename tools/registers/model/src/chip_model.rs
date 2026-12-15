@@ -9,6 +9,7 @@
 //! `INSTANCE.REGISTER.FIELD` identities. The format is specified in the
 //! crate README ("Block types and the chip root").
 
+use oer_portable_bounded::{Index, Length};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -25,9 +26,9 @@ mod facts;
 mod source;
 mod topology;
 
-pub(crate) use block_type::parse_bits;
 pub use block_type::{BlockType, Element};
 use block_type::{Context, ExpansionBudget, check_name};
+pub(crate) use block_type::{ONE_BIT, bits, parse_bits};
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 pub use error::{Error, ErrorKind};
 pub use source::{
@@ -54,8 +55,8 @@ pub struct ExpandedField {
     /// `INSTANCE.REGISTER.FIELD`.
     pub identity: String,
     pub name: String,
-    pub low: u32,
-    pub width: u32,
+    pub low: Index<32>,
+    pub width: Length<32>,
     pub class: FieldClass,
     pub review: ReviewAnnotation,
 }
@@ -70,7 +71,7 @@ pub struct ExpandedRegister {
     /// The type's template key (`REGISTER`, `GROUP.REGISTER`).
     pub key: String,
     pub location: Location,
-    pub width: u32,
+    pub width: Length<32>,
     pub reset: Option<Reset>,
     /// Reserved bits, zero when none.
     pub reserved: u32,
@@ -491,11 +492,11 @@ fn check_instances(
             }
             context.sources(&instance.name, &hart_local.sources)?;
         }
-        if let Some(element) = block_type
-            .elements
-            .iter()
-            .find(|element| element.offset + u64::from(element.width / 8) > extent.size)
-        {
+        if let Some(element) = block_type.elements.iter().find(|element| {
+            element
+                .end()
+                .is_none_or(|end| u64::from(end.get()) > extent.size)
+        }) {
             return Err(fail(ErrorKind::OutsideExtent(format!(
                 "{}.{}",
                 instance.name, element.name
@@ -821,11 +822,11 @@ fn expand(
             let fail = |kind| context.error(&identity, kind);
             let location = match placed {
                 Placed::Mmio(base) => Location::Mmio {
-                    address: base + element.offset,
+                    address: base + u64::from(element.offset.get()),
                 },
                 Placed::Analog(block) => Location::AnalogI2c(AnalogAddress {
                     block,
-                    index: u8::try_from(element.offset).map_err(|_| {
+                    index: u8::try_from(element.offset.get()).map_err(|_| {
                         fail(ErrorKind::RegisterGeometry(
                             "analog byte index is above 0xff".to_owned(),
                         ))

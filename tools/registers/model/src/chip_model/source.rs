@@ -2,8 +2,34 @@
 
 use std::collections::BTreeMap;
 
+use oer_portable_bounded::{Index, Length};
 use oer_tools_registers_contracts::{FactAccuracy, FactCompleteness, FactProvenance, NameOrigin};
 use serde::Deserialize;
+
+/// A width in bits as a file states it: refused past 32.
+fn bit_width<'de, D: serde::Deserializer<'de>>(file: D) -> Result<Length<32>, D::Error> {
+    let width = u32::deserialize(file)?;
+    usize::try_from(width)
+        .ok()
+        .and_then(|width| Length::new(width).ok())
+        .ok_or_else(|| serde::de::Error::custom(format!("a width of {width} bits is past 32")))
+}
+
+/// A register's width as a file states it, if it states one.
+fn bit_width_option<'de, D: serde::Deserializer<'de>>(
+    file: D,
+) -> Result<Option<Length<32>>, D::Error> {
+    bit_width(file).map(Some)
+}
+
+/// A bit of a 32-bit word as a file states it: refused past bit 31.
+fn bit_index<'de, D: serde::Deserializer<'de>>(file: D) -> Result<Index<32>, D::Error> {
+    let bit = u32::deserialize(file)?;
+    usize::try_from(bit)
+        .ok()
+        .and_then(|bit| Index::new(bit).ok())
+        .ok_or_else(|| serde::de::Error::custom(format!("bit {bit} is past bit 31")))
+}
 
 /// The schema of a block type file.
 pub const TYPE_SCHEMA: u32 = 3;
@@ -47,7 +73,8 @@ pub struct Dictionary {
     pub name: String,
     pub description: String,
     /// The width of every field that refers to it.
-    pub width: u32,
+    #[serde(deserialize_with = "bit_width")]
+    pub width: Length<32>,
     pub values: Vec<Value>,
     /// The sources that give its fields one meaning.
     pub sources: Vec<String>,
@@ -76,7 +103,8 @@ pub struct FlagSet {
     pub flag: String,
     pub description: String,
     /// The width of every field that holds the set.
-    pub width: u32,
+    #[serde(deserialize_with = "bit_width")]
+    pub width: Length<32>,
     pub bits: Vec<Flag>,
     pub sources: Vec<String>,
 }
@@ -86,7 +114,8 @@ pub struct FlagSet {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Flag {
     pub name: String,
-    pub bit: u32,
+    #[serde(deserialize_with = "bit_index")]
+    pub bit: Index<32>,
     #[serde(default)]
     pub description: Option<String>,
     pub sources: Vec<String>,
@@ -121,10 +150,10 @@ impl Space {
         }
     }
 
-    pub(crate) fn default_width(self) -> u32 {
+    pub(crate) const fn default_width(self) -> Length<32> {
         match self {
-            Self::Mmio => 32,
-            Self::AnalogI2c => 8,
+            Self::Mmio => Length::constant::<32>(),
+            Self::AnalogI2c => Length::constant::<8>(),
         }
     }
 }
@@ -199,8 +228,8 @@ pub struct Register {
     pub name: String,
     /// From the block's base, or from the group's start.
     pub offset: u32,
-    #[serde(default)]
-    pub width: Option<u32>,
+    #[serde(default, deserialize_with = "bit_width_option")]
+    pub width: Option<Length<32>>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -520,8 +549,10 @@ pub struct Pointer {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PointerEncoding {
-    pub width: u32,
-    pub shift: u32,
+    #[serde(deserialize_with = "bit_width")]
+    pub width: Length<32>,
+    #[serde(deserialize_with = "bit_index")]
+    pub shift: Index<32>,
     #[serde(default)]
     pub low_bits: bool,
     /// Type-local field supplying high address bits, when hardware has one.

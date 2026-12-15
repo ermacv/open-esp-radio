@@ -7,7 +7,10 @@
 use std::fmt::Write as _;
 
 use super::Error;
-use crate::{chip_model::ChipModel, layouts::DMA_REGION};
+use crate::{
+    chip_model::{ChipModel, bits},
+    layouts::DMA_REGION,
+};
 
 const CHECKS: &str = "ASSERT(__runtime_dma_bss_end <= __runtime_dma_data_start ||
        (__runtime_dma_data_start >= DMA_WINDOW_ORIGIN &&
@@ -72,7 +75,9 @@ pub fn dma_window(model: &ChipModel) -> Result<String, Error> {
                  DMA_WINDOW_ORIGIN = 0x{:08x};\n\
                  DMA_WINDOW_LENGTH = 0x{:08x};\n\
                  DMA_ADDRESS_LOW_BITS = {width};\n{CHECKS}",
-                region.base, region.size
+                region.base,
+                region.size,
+                width = bits(width)
             );
         }
         None => {

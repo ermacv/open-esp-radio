@@ -8,7 +8,7 @@ use super::{
     Context, Error, ErrorKind, Holder, Index, InterruptSnapshot, PartId, PolicyFile, SequenceStep,
     Target, WholeWordBits, Word, field_mask, lower_snake, ownership::Coverage, stored,
 };
-use crate::chip_model::{ExpandedField, FieldClass};
+use crate::chip_model::{ExpandedField, FieldClass, ONE_BIT, bits};
 
 /// The values a transaction may give one field.
 #[derive(Clone, Copy)]
@@ -673,7 +673,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
         for reference in &snapshot.consumed_fields {
             let (target, field) = self.field(entity, reference)?;
             if target != Target::Word(clear)
-                || field.width != 1
+                || field.width != ONE_BIT
                 || !matches!(
                     field.class,
                     FieldClass::WriteOneToClear | FieldClass::WriteTrigger
@@ -717,7 +717,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
             self.reads_freely(entity, target)?;
             let word = self.word(entity, target)?;
             // A byte register's record is its byte, zero-extended.
-            if !matches!(word.register.width, 8 | 32) {
+            if !matches!(bits(word.register.width), 8 | 32) {
                 return Err(self.error(
                     entity,
                     ErrorKind::Transaction(
@@ -890,11 +890,13 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 WordWrite::Store { written, .. } if mask & written != 0 => continue,
                 WordWrite::Store { .. } => Values::Fixed(0),
                 WordWrite::Image { value, .. } | WordWrite::Sequence { value } => {
-                    Values::Fixed((value & mask).checked_shr(field.low).unwrap_or(0))
+                    Values::Fixed((value & mask).checked_shr(field.low.to_u32()).unwrap_or(0))
                 }
-                WordWrite::Acknowledge { mask: sampled } => {
-                    Values::Bits((sampled & mask).checked_shr(field.low).unwrap_or(0))
-                }
+                WordWrite::Acknowledge { mask: sampled } => Values::Bits(
+                    (sampled & mask)
+                        .checked_shr(field.low.to_u32())
+                        .unwrap_or(0),
+                ),
             };
             self.constrained(entity, word, field, values)?;
         }
@@ -1029,7 +1031,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 "whole-word bits",
             )?;
             let value = (bits.value & field_mask(field))
-                .checked_shr(field.low)
+                .checked_shr(field.low.to_u32())
                 .unwrap_or(0);
             self.constrained(entity, word, field, Values::Fixed(value))?;
         }
@@ -1218,7 +1220,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 return Err(self.error(entity, ErrorKind::MissingDescription));
             }
             let (target, field) = self.field(entity, &narrowing.field)?;
-            let (width, number) = (field.width, narrowing.value.width());
+            let (width, number) = (bits(field.width), narrowing.value.width());
             let fits = match narrowing.arithmetic {
                 crate::chip_policy::Arithmetic::LowBits => {
                     narrowing

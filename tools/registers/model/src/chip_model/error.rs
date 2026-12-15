@@ -1,5 +1,6 @@
 //! Typed load errors: each names the file, the entity and the rule.
 
+use oer_tools_analysis_address::Offset;
 use std::path::{Path, PathBuf};
 
 /// A chip model that does not load: the file, the entity in it and the
@@ -74,7 +75,7 @@ pub enum ErrorKind {
     #[error("cannot allocate expanded records: {0}")]
     Allocation(#[source] std::collections::TryReserveError),
     #[error("word at offset {offset:#x} overlaps {other}")]
-    WordOverlap { offset: u64, other: String },
+    WordOverlap { offset: Offset, other: String },
     #[error("command register: {0}")]
     Command(String),
     #[error("doorbell: {0}")]
@@ -132,7 +133,7 @@ pub enum ErrorKind {
         field: String,
         kind: &'static str,
         class: &'static str,
-        width: u32,
+        width: usize,
     },
     #[error("control link: {0}")]
     Control(String),
