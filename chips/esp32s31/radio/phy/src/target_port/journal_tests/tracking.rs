@@ -152,9 +152,14 @@ struct Grant<'l, A: Answers> {
 }
 
 impl<A: Answers> Grant<'_, A> {
-    /// An edge of the vendor's order, where that order writes it.
-    fn edge(&mut self, enabled: bool) {
-        self.edges.push((enabled, self.log.accesses().len()));
+    /// The request's edge of the vendor's order, where that order writes it.
+    fn request(&mut self) {
+        self.edges.push((true, self.log.accesses().len()));
+    }
+
+    /// The release's edge of the vendor's order, where that order writes it.
+    fn release(&mut self) {
+        self.edges.push((false, self.log.accesses().len()));
     }
 }
 
@@ -165,7 +170,7 @@ struct Held<'g, 'l, A: Answers> {
 
 impl<A: Answers> Drop for Held<'_, '_, A> {
     fn drop(&mut self) {
-        self.grant.edge(false);
+        self.grant.release();
     }
 }
 
@@ -176,7 +181,7 @@ impl<'l, A: Answers> PhyGrantProtectPort for Grant<'l, A> {
         Self: 'a;
 
     fn protect(&mut self) -> Held<'_, 'l, A> {
-        self.edge(true);
+        self.request();
         Held { grant: self }
     }
 }
@@ -412,7 +417,7 @@ fn transmit_gained<A: Answers>(
 /// The compensation's restore, then the grant's release.
 fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_, A>) {
     oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(hardware);
-    grant.edge(false);
+    grant.release();
 }
 
 /// `phy_cal_param_track`'s two branches written out, step by step
@@ -441,16 +446,16 @@ fn vendor_order<A: Answers>(
     let decided_at = temperature_of(state);
     let mut progress = CalibrationProgress::default();
     if matches!(branches, Branches::Both) {
-        grant.edge(true);
+        grant.request();
         crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
         let steps = common_forced(timer, hardware, state);
         crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
         release(hardware, grant);
         steps?;
         state.commit_common_reference(decided_at);
-        progress.common = true;
+        progress.common = crate::tracking::parameters::Commit::Committed;
     }
-    grant.edge(true);
+    grant.request();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
@@ -463,7 +468,7 @@ fn vendor_order<A: Answers>(
     release(hardware, grant);
     steps?;
     state.commit_transmit_reference(decided_at);
-    progress.transmit = true;
+    progress.transmit = crate::tracking::parameters::Commit::Committed;
     Ok(progress)
 }
 
@@ -522,8 +527,8 @@ fn both_branches_trace_the_vendor_s_order() {
     assert_eq!(
         ours.answer,
         Ok(CalibrationProgress {
-            common: true,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::Committed,
+            transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
     assert_eq!(ours.answer, vendor.answer);
@@ -551,8 +556,8 @@ fn the_transmit_branch_s_reference_is_the_temperature_that_decided_it() {
     assert_eq!(
         ran.answer,
         Ok(CalibrationProgress {
-            common: true,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::Committed,
+            transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
     let (temperature, _, transmit) = ran.state.calibration_references();
@@ -569,8 +574,8 @@ fn the_transmit_branch_alone_traces_the_vendor_s_order() {
     assert_eq!(
         ours.answer,
         Ok(CalibrationProgress {
-            common: false,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::NotRun,
+            transmit: crate::tracking::parameters::Commit::Committed,
         })
     );
     assert_eq!(ours.edges, vendor.edges);
@@ -886,8 +891,12 @@ fn the_transmit_branch_is_decided_by_the_threshold_given() {
         assert_eq!(
             ran.answer,
             Ok(CalibrationProgress {
-                common: false,
-                transmit: runs,
+                common: crate::tracking::parameters::Commit::NotRun,
+                transmit: if runs {
+                    crate::tracking::parameters::Commit::Committed
+                } else {
+                    crate::tracking::parameters::Commit::NotRun
+                },
             }),
             "{threshold:?}"
         );
@@ -1027,9 +1036,16 @@ fn vendor_pass(
         decided.calibration(),
     )
     .map_err(|_| Child::Calibration)?;
+    let updated = |changed: bool| {
+        if changed {
+            crate::tracking::parameters::Updated::Updated
+        } else {
+            crate::tracking::parameters::Updated::Unchanged
+        }
+    };
     Ok(crate::tracking::parameters::PhyParamTrackingOutcome {
-        rfpll_corrected,
-        wifi_i2c_changed,
+        rfpll_corrected: updated(rfpll_corrected),
+        wifi_i2c_changed: updated(wifi_i2c_changed),
         tx_power: crate::tracking::parameters::TxPowerProgress { wifi },
         calibration,
     })
@@ -1090,13 +1106,20 @@ fn the_pass_traces_the_vendor_s_order_and_reports_each_child() {
         panic!("the pass ends: {:?}", ours.answer)
     };
     assert_eq!(Ok(outcome), theirs.answer);
-    assert!(outcome.rfpll_corrected, "the RFPLL corrects");
-    assert!(outcome.wifi_i2c_changed);
+    assert_eq!(
+        outcome.rfpll_corrected,
+        crate::tracking::parameters::Updated::Updated,
+        "the RFPLL corrects"
+    );
+    assert_eq!(
+        outcome.wifi_i2c_changed,
+        crate::tracking::parameters::Updated::Updated
+    );
     assert_eq!(
         outcome.calibration,
         CalibrationProgress {
-            common: true,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::Committed,
+            transmit: crate::tracking::parameters::Commit::Committed,
         }
     );
     assert_eq!(results(&ours.state), results(&theirs.state));
@@ -1118,7 +1141,10 @@ fn a_pass_without_the_rfpll_writes_none_of_it() {
         panic!("the pass ends: {:?}", ours.answer)
     };
     assert_eq!(Ok(outcome), theirs.answer);
-    assert!(!outcome.rfpll_corrected);
+    assert_eq!(
+        outcome.rfpll_corrected,
+        crate::tracking::parameters::Updated::Unchanged
+    );
     let with = {
         let mut log = JournalLog::new(ready());
         let _ran = pass(&mut log, warm, Decide::Fixed(ALL));
@@ -1146,8 +1172,12 @@ fn the_policy_s_calibration_threshold_decides_the_branch() {
         assert_eq!(
             outcome.calibration,
             CalibrationProgress {
-                common: false,
-                transmit: runs,
+                common: crate::tracking::parameters::Commit::NotRun,
+                transmit: if runs {
+                    crate::tracking::parameters::Commit::Committed
+                } else {
+                    crate::tracking::parameters::Commit::NotRun
+                },
             },
             "{threshold:?}"
         );
@@ -1235,7 +1265,10 @@ fn a_decision_that_names_no_branch_writes_nothing() {
     let Ok(outcome) = ran.answer else {
         panic!("the pass ends: {:?}", ran.answer)
     };
-    assert!(!outcome.rfpll_corrected);
+    assert_eq!(
+        outcome.rfpll_corrected,
+        crate::tracking::parameters::Updated::Unchanged
+    );
     assert!(!outcome.tx_power.wifi);
     assert_eq!(outcome.calibration, CalibrationProgress::default());
     assert!(ran.edges.is_empty());
@@ -1314,7 +1347,10 @@ fn a_disabled_child_does_not_run() {
     let Ok(outcome) = ran.answer else {
         panic!("the pass ends: {:?}", ran.answer)
     };
-    assert!(!outcome.rfpll_corrected);
+    assert_eq!(
+        outcome.rfpll_corrected,
+        crate::tracking::parameters::Updated::Unchanged
+    );
     assert_eq!(outcome.calibration, CalibrationProgress::default());
     assert!(outcome.tx_power.wifi);
     let [(true, _), (false, _)] = ran.edges[..] else {
@@ -1333,7 +1369,6 @@ fn power_due(state: &mut PhyState) {
 /// The gain base the TX power's decision gives over `state`.
 fn power_gain_base(state: &PhyState) -> i8 {
     crate::tracking::power::decide_tx_power_tracking(
-        crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
         Branch::Run,
     )
@@ -1357,7 +1392,7 @@ fn vendor_tx_power<A: Answers>(
         types::{PhyBbpllCalibration, PhyGainMemoryEntry},
     };
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-    grant.edge(true);
+    grant.request();
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
     let base = memory::read_table_memory_base_index(hardware);
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
@@ -1378,7 +1413,7 @@ fn vendor_tx_power<A: Answers>(
         );
     }
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Release);
-    grant.edge(false);
+    grant.release();
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
 }
 
@@ -1524,7 +1559,7 @@ fn vendor_rfpll<A: Answers>(
     state: &mut PhyState,
 ) -> Result<i16, crate::fault::PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
-    grant.edge(true);
+    grant.request();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
@@ -1548,7 +1583,7 @@ fn vendor_rfpll<A: Answers>(
         );
     }
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
-    grant.edge(false);
+    grant.release();
     search.map(|search| search.delta())
 }
 
@@ -1847,8 +1882,16 @@ fn longest() -> PhyDevices<AsWritten> {
 /// Each child of the light pass ran: the RFPLL corrected, the band
 /// changed, the TX power published.
 fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
-    assert!(outcome.rfpll_corrected, "{outcome:?}");
-    assert!(outcome.wifi_i2c_changed, "{outcome:?}");
+    assert_eq!(
+        outcome.rfpll_corrected,
+        crate::tracking::parameters::Updated::Updated,
+        "{outcome:?}"
+    );
+    assert_eq!(
+        outcome.wifi_i2c_changed,
+        crate::tracking::parameters::Updated::Updated,
+        "{outcome:?}"
+    );
     assert!(outcome.tx_power.wifi, "{outcome:?}");
 }
 
@@ -1922,8 +1965,8 @@ fn the_common_pass_is_one_stretch_within_its_bound() {
     assert_eq!(
         common.outcome.calibration,
         CalibrationProgress {
-            common: true,
-            transmit: false,
+            common: crate::tracking::parameters::Commit::Committed,
+            transmit: crate::tracking::parameters::Commit::NotRun,
         }
     );
     within_its_bound(&common, PASS_COMMON_STRETCH);
@@ -1962,8 +2005,8 @@ fn the_transmit_pass_is_one_stretch_within_its_bound() {
     assert_eq!(
         transmit.outcome.calibration,
         CalibrationProgress {
-            common: false,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::NotRun,
+            transmit: crate::tracking::parameters::Commit::Committed,
         }
     );
     within_its_bound(&transmit, PASS_TRANSMIT_STRETCH);
@@ -1986,8 +2029,8 @@ fn the_longest_pass_is_one_stretch_within_its_bound() {
     assert_eq!(
         both.outcome.calibration,
         CalibrationProgress {
-            common: true,
-            transmit: true,
+            common: crate::tracking::parameters::Commit::Committed,
+            transmit: crate::tracking::parameters::Commit::Committed,
         }
     );
     within_its_bound(&both, PASS_LONGEST_STRETCH);

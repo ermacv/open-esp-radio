@@ -109,7 +109,8 @@ impl<'o, O> ObserverSlot<'o, O> {
 
 pub trait PhyObserver {
     /// One completed or expired readiness wait, measured after the 2-us settle.
-    fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
+    fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: crate::wait::Seen) {
+    }
     /// Emitted only after the sensor child commits its observed temperature.
     fn temperature_completed(&mut self, _outcome: crate::PhyTemperatureOutcome) {}
 }

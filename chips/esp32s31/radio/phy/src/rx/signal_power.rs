@@ -76,7 +76,7 @@ pub(crate) fn signal_power<
     pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
     disable::<K>(counter, registers);
     enable::<K>(counter, registers, signal_power_estimator_control(shift));
-    if !await_ready::<K>(counter, registers).ready {
+    if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
         disable::<K>(counter, registers);
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
         return Err(crate::fault::PhyFault::EstimatorReady);

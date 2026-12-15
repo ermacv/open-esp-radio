@@ -35,7 +35,7 @@ use oer_chips_esp32s31_radio_phy::{
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
     tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
-    wait::{Polled, WaitTally, Waited},
+    wait::{Polled, Seen, WaitTally, Waited},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -143,7 +143,7 @@ impl WaitTally for WaitBook {
         self.running
             .waited(kind, saturated(asked_micros), saturated(taken_micros));
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
         use crate::book::PollKind;
         let kind = match kind {
             Polled::DcIqReadiness => PollKind::DcIqReadiness,
@@ -157,10 +157,9 @@ impl WaitTally for WaitBook {
             Polled::SdmStable => PollKind::SdmStable,
             Polled::ChargePumpLock => PollKind::ChargePumpLock,
         };
-        let seen = if ready {
-            crate::book::Seen::Ready
-        } else {
-            crate::book::Seen::NotReady
+        let seen = match ready {
+            Seen::Ready => crate::book::Seen::Ready,
+            Seen::NotReady => crate::book::Seen::NotReady,
         };
         self.running
             .polled(kind, reads, seen, saturated(taken_micros));
@@ -554,25 +553,24 @@ pub(crate) fn track<'p, 'a, 't>(
     let decided = measured.decide(policy.decide(&inputs));
     let (open, outcome) = oer_chips_esp32s31_radio_phy::track(open, sensor, observer, decided)
         .map_err(|_| (phase::MAINTAIN, 0))?;
-    let child = |updated: bool| {
-        if updated {
-            service::Child::Updated
-        } else {
-            service::Child::Unchanged
-        }
+    use oer_chips_esp32s31_radio_phy::tracking::{Commit, Updated};
+    let child = |updated: Updated| match updated {
+        Updated::Updated => service::Child::Updated,
+        Updated::Unchanged => service::Child::Unchanged,
     };
-    let branch = |committed: bool| {
-        if committed {
-            service::Branch::Committed
-        } else {
-            service::Branch::NotRun
-        }
+    let branch = |committed: Commit| match committed {
+        Commit::Committed => service::Branch::Committed,
+        Commit::NotRun => service::Branch::NotRun,
     };
     let pass = service::TrackingPass {
         temperature: open.state().temperature_observation().value,
         rfpll: child(outcome.rfpll_corrected),
         wifi_i2c: child(outcome.wifi_i2c_changed),
-        tx_power: child(outcome.tx_power.wifi),
+        tx_power: if outcome.tx_power.wifi {
+            service::Child::Updated
+        } else {
+            service::Child::Unchanged
+        },
         calibration_common: branch(outcome.calibration.common),
         calibration_transmit: branch(outcome.calibration.transmit),
     };

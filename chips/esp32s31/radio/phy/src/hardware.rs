@@ -7,18 +7,6 @@
 
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 
-/// Gate the calibration region around `phy_rf_init` and `phy_bb_init`.
-pub(crate) fn set_phy_register_calibration_clock(
-    registers: &mut impl SharedPhyAccess,
-    enabled: bool,
-) {
-    if enabled {
-        registers.enable_phy_calibration_clock();
-    } else {
-        registers.disable_phy_calibration_clock();
-    }
-}
-
 /// Complete rev0 ROM `phy_bb_agc_reg_update`, size `0xa6`.
 pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl SharedPhyAccess) {
     oer_chips_esp32s31_hal::radio::phy::agc::update_baseband_registers(registers);
@@ -27,21 +15,6 @@ pub(crate) fn configure_phy_bb_agc_register_update(registers: &mut impl SharedPh
 /// Complete rev0 ROM `phy_enable_agc`, size `0x28`.
 pub(crate) fn enable_phy_agc(registers: &mut impl SharedPhyAccess) {
     oer_chips_esp32s31_hal::radio::phy::agc::enable(registers);
-}
-
-/// Select the exact AGC state used by `phy_chip_set_chan`.
-///
-/// Complete ROM `phy_disable_agc` only sets the PAC's recovered AGC-disable
-/// field in the shared AGC/antenna control word.
-/// Re-enabling uses the already recovered three-write `phy_enable_agc`
-/// sequence. Both branches are finite and touch no software state.
-/// Complete both branches of rev0 ROM `phy_rx_11b_opt`, size `0xc4`.
-fn configure_phy_rx_11b_optimization(registers: &mut impl SharedPhyAccess, enabled: bool) {
-    if enabled {
-        oer_chips_esp32s31_hal::radio::phy::agc::enable_rx_11b_optimization(registers);
-    } else {
-        oer_chips_esp32s31_hal::radio::phy::agc::disable_rx_11b_optimization(registers);
-    }
 }
 
 /// Complete rev0 ROM `phy_reg_init` at `0x2f82_3ef8`, size `0x52`, with
@@ -60,7 +33,8 @@ pub(crate) fn configure_phy_registers(
     oer_chips_esp32s31_hal::radio::phy::baseband::initialize_baseband(registers);
     oer_chips_esp32s31_hal::radio::phy::baseband::configure_watchdog(registers);
     oer_chips_esp32s31_hal::radio::phy::baseband::configure_tx_pa_on(registers);
-    configure_phy_rx_11b_optimization(registers, true);
+    // Complete rev0 ROM `phy_rx_11b_opt` (size `0xc4`), its enabling branch.
+    oer_chips_esp32s31_hal::radio::phy::agc::enable_rx_11b_optimization(registers);
     oer_chips_esp32s31_hal::radio::phy::power_detector::configure_background(registers);
     oer_chips_esp32s31_hal::radio::phy::baseband::configure_noise_floor_auto(registers);
     oer_chips_esp32s31_hal::radio::phy::agc::configure_antenna(registers);
@@ -193,18 +167,27 @@ pub(crate) fn configure_phy_rx_gain_dc_registers(
 /// `phy_txgain_comp_pacfg_new`, size `0x5c`.
 ///
 /// The calibration caller supplies only the three nonzero-capable arguments;
-/// the second path is zero in both evidenced calls. `enabled=true` reproduces
-/// `(1, 0x80, 0, 0, 0, 0)`, while `enabled=false` reproduces
+/// the second path is zero in both evidenced calls. The start reproduces
+/// `(1, 0x80, 0, 0, 0, 0)`, the stop ([`stop_phy_calibration_tone`])
 /// `(0, 0x80, 0x28, 0, 0, 0)`. Every fresh volatile read and intermediate
 /// write is retained because the registers are hardware state. There is no
 /// callback, loop, wait, allocation, or software-global access.
-pub(crate) fn configure_phy_calibration_tone(
+pub(crate) fn start_phy_calibration_tone(
     registers: &mut impl SharedPhyAccess,
-    enabled: bool,
-    selector: u8,
+    selector: u16,
     step: u8,
 ) {
-    configure_phy_calibration_tone_wide(registers, enabled, u16::from(selector), step);
+    registers.start_calibration_tone(selector, step);
+}
+
+/// The calibration tone's stop: the disabled path of the same leaf
+/// ([`start_phy_calibration_tone`]).
+pub(crate) fn stop_phy_calibration_tone(
+    registers: &mut impl SharedPhyAccess,
+    selector: u16,
+    step: u8,
+) {
+    registers.stop_calibration_tone(selector, step);
 }
 
 /// Program the enabled path of rev0 ROM `phy_start_tx_tone_step`.
@@ -234,22 +217,6 @@ pub(crate) fn disarm_phy_power_control_tone(
 /// control, the TX gain compensation and the DAC scale.
 pub(crate) fn release_phy_power_control_tone(registers: &mut impl SharedPhyAccess) {
     registers.release_power_control_tone();
-}
-
-/// Wide-selector form used by TX-DC calibration, whose evidenced selector is
-/// 600 and therefore cannot be represented by the older `u8` child actions.
-#[inline(always)]
-pub(crate) fn configure_phy_calibration_tone_wide(
-    registers: &mut impl SharedPhyAccess,
-    enabled: bool,
-    selector: u16,
-    step: u8,
-) {
-    if enabled {
-        registers.start_calibration_tone(selector, step);
-    } else {
-        registers.stop_calibration_tone(selector, step);
-    }
 }
 
 /// Publish one bounded TX-IQ gain or phase coefficient.

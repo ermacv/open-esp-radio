@@ -140,9 +140,16 @@ where
         decided.calibration(),
     )
     .map_err(TargetPhyParamTrackingError::Calibration)?;
+    let updated = |changed: bool| {
+        if changed {
+            crate::tracking::parameters::Updated::Updated
+        } else {
+            crate::tracking::parameters::Updated::Unchanged
+        }
+    };
     Ok(PhyParamTrackingOutcome {
-        rfpll_corrected,
-        wifi_i2c_changed,
+        rfpll_corrected: updated(rfpll_corrected),
+        wifi_i2c_changed: updated(wifi_i2c_changed),
         tx_power: crate::tracking::parameters::TxPowerProgress { wifi },
         calibration,
     })

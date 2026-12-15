@@ -152,7 +152,7 @@ mod power_attenuation {
                             hardware,
                             2,
                             crate::tx::sar::ReadyPoll::Tone,
-                            false
+                            crate::tx::sar::ToneArm::Kept
                         )
                         .is_some()
                     );
@@ -249,8 +249,14 @@ mod power_attenuation {
                 vendor_tone_at(hardware, 40);
                 settle(counter, 2);
                 assert!(
-                    vendor_average(counter, hardware, 2, crate::tx::sar::ReadyPoll::Tone, false)
-                        .is_none()
+                    vendor_average(
+                        counter,
+                        hardware,
+                        2,
+                        crate::tx::sar::ReadyPoll::Tone,
+                        crate::tx::sar::ToneArm::Kept
+                    )
+                    .is_none()
                 );
             },
         );
@@ -270,7 +276,7 @@ fn vendor_search<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     step: u8,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
     best: [u8; 2],
 ) -> bool {
     vendor_tone_at(hardware, step);
@@ -325,7 +331,13 @@ mod tx_cap {
                 )
             },
             |counter, hardware| {
-                let _ended = vendor_search(counter, hardware, ATTENUATION, false, best);
+                let _ended = vendor_search(
+                    counter,
+                    hardware,
+                    ATTENUATION,
+                    crate::tx::sar::ToneArm::Kept,
+                    best,
+                );
             },
         )
     }
@@ -408,7 +420,7 @@ mod tx_cap {
     fn vendor_tx_cap<A: Answers>(
         counter: &runs::Marking<'_, A>,
         hardware: &mut Marked<'_, '_, A>,
-        clear: bool,
+        clear: crate::tx::sar::ToneArm,
         best: [u8; 2],
     ) {
         if vendor_entry(counter, hardware, ENVIRONMENT) {
@@ -470,7 +482,9 @@ mod tx_cap {
                     WaitSite::TxCap,
                 )
             },
-            |counter, hardware| vendor_tx_cap(counter, hardware, false, [7, 13]),
+            |counter, hardware| {
+                vendor_tx_cap(counter, hardware, crate::tx::sar::ToneArm::Kept, [7, 13])
+            },
         )
     }
 

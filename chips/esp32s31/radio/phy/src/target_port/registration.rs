@@ -132,12 +132,12 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
     type Fault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::Fault> {
-        crate::hardware::set_phy_register_calibration_clock(self.registers, true);
+        self.registers.enable_phy_calibration_clock();
         Ok(())
     }
 
     fn take_down(&mut self) -> Option<Self::Fault> {
-        crate::hardware::set_phy_register_calibration_clock(self.registers, false);
+        self.registers.disable_phy_calibration_clock();
         None
     }
 }

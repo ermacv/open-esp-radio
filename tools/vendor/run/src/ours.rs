@@ -4,7 +4,9 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::wait::{Departure, Edge, Kinds, Polled, Span, WaitTally, Waited};
+use oer_chips_esp32s31_radio_phy::wait::{
+    Departure, Edge, Kinds, Polled, Seen, Span, WaitTally, Waited,
+};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
@@ -79,9 +81,13 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
         self.log.mark(Mark::PollBegan);
     }
 
-    fn polled(&self, _kind: Polled, reads: u32, ready: bool, _taken_micros: u64) {
+    fn polled(&self, _kind: Polled, reads: u32, ready: Seen, _taken_micros: u64) {
         self.asked.set(None);
-        self.log.mark(Mark::Polled { reads, ready });
+        // The journal's mark keeps a word of the record: ready or not.
+        self.log.mark(Mark::Polled {
+            reads,
+            ready: ready == Seen::Ready,
+        });
     }
 
     /// Each edge of a procedure of the kind "same result" is marked, and
@@ -161,7 +167,7 @@ mod tests {
         oer_portable_settle::hold(oer_portable_settle::Settle::new(limit(2), &counter));
         // A tally's conversion: a microsecond's cycles, no sample after.
         counter.cycles(limit(1));
-        counter.polled(Polled::PbusForceTest, 3, true, 0);
+        counter.polled(Polled::PbusForceTest, 3, Seen::Ready, 0);
         counter.waited(Waited::Completion, 50, 50);
         counter.poll_began();
         // A spun settle leaves no second mark.
@@ -214,7 +220,7 @@ mod tests {
         // A tally's conversion, the poll's end, then a sample of another
         // reader: no settle began.
         counter.cycles(limit(1));
-        counter.polled(Polled::PbusForceTest, 1, true, 0);
+        counter.polled(Polled::PbusForceTest, 1, Seen::Ready, 0);
         counter.sample();
         assert_eq!(
             log.entries(),

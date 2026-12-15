@@ -1767,10 +1767,15 @@ impl PhyObserver for &mut ConversionTally<'_> {
         let mut dac = self.1;
         dac.temperature_completed(outcome);
     }
-    fn tx_sar_wait(&mut self, elapsed_micros: u64, observations: u16, ready: bool) {
+    fn tx_sar_wait(
+        &mut self,
+        elapsed_micros: u64,
+        observations: u16,
+        ready: oer_chips_esp32s31_radio_phy::wait::Seen,
+    ) {
         let conversions = &mut self.0;
         conversions.most_observations = conversions.most_observations.max(observations);
-        if !ready {
+        if ready == oer_chips_esp32s31_radio_phy::wait::Seen::NotReady {
             conversions.not_ready = conversions.not_ready.saturating_add(1);
             return;
         }

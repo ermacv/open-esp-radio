@@ -71,7 +71,13 @@ impl<K: SettleCounter + WaitTally + ?Sized> oer_chips_esp32s31_hal::wait::Wait f
                 idle()
             },
         );
-        poll_ended(self.counter, self.kind, started, reads, result.is_ok());
+        poll_ended(
+            self.counter,
+            self.kind,
+            started,
+            reads,
+            super::Seen::of(&result),
+        );
         result
     }
 }
@@ -94,7 +100,7 @@ pub(crate) fn poll_ended<K: SettleCounter + WaitTally + ?Sized>(
     kind: Polled,
     started: u32,
     reads: u32,
-    ready: bool,
+    ready: super::Seen,
 ) {
     if K::COUNTS {
         let taken = counter.sample().wrapping_sub(started);
@@ -211,7 +217,7 @@ mod tests {
     impl WaitTally for Told {
         const COUNTS: bool = true;
         fn waited(&self, _: super::super::Waited, _: u64, _: u64) {}
-        fn polled(&self, _: Polled, _: u32, _: bool, _: u64) {
+        fn polled(&self, _: Polled, _: u32, _: super::super::Seen, _: u64) {
             self.0.borrow_mut().push("polled");
         }
         fn poll_began(&self) {
@@ -223,7 +229,13 @@ mod tests {
     fn a_counting_tally_is_told_a_poll_begins_before_its_first_sample() {
         let told = Told(core::cell::RefCell::new(std::vec::Vec::new()));
         let started = poll_started(&told);
-        poll_ended(&told, Polled::FrequencyReady, started, 1, true);
+        poll_ended(
+            &told,
+            Polled::FrequencyReady,
+            started,
+            1,
+            super::super::Seen::Ready,
+        );
         assert_eq!(*told.0.borrow(), ["began", "sample", "sample", "polled"]);
         // Through a reference, as a procedure lends its counter.
         let by_reference = Told(core::cell::RefCell::new(std::vec::Vec::new()));

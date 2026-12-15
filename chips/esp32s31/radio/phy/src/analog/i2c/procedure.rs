@@ -132,7 +132,10 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
         Polled::SdmStable,
         started,
         reads,
-        stability == SdmStability::Stable,
+        match stability {
+            SdmStability::Stable => crate::wait::Seen::Ready,
+            SdmStability::NotSeen => crate::wait::Seen::NotReady,
+        },
     );
     if stability == SdmStability::NotSeen {
         record.exhausted(site, Transaction::SdmStable);
@@ -611,23 +614,17 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     }
     let started = poll_started(counter);
     let mut reads = 0_u32;
-    let mut lock_observed = false;
+    let mut lock = crate::wait::Seen::NotReady;
     for _ in 0..CHARGE_PUMP_LOCK_ATTEMPTS {
         crate::wait::short_settle(counter, CHARGE_PUMP_SETTLE);
         reads = reads.saturating_add(1);
         if read_field(counter, registers, CHARGE_PUMP_LOCK, record, site)? != 0 {
-            lock_observed = true;
+            lock = crate::wait::Seen::Ready;
             break;
         }
     }
-    poll_ended(
-        counter,
-        Polled::ChargePumpLock,
-        started,
-        reads,
-        lock_observed,
-    );
-    if !lock_observed {
+    poll_ended(counter, Polled::ChargePumpLock, started, reads, lock);
+    if lock == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::ChargePumpLock);
     }
     let result = read_field(counter, registers, CHARGE_PUMP_RESULT, record, site)?;
@@ -642,7 +639,7 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     let parameter_18e = read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site)?;
     Ok(RfpllChargePumpOutcome {
         parameter_18e,
-        lock_observed,
+        lock_observed: lock == crate::wait::Seen::Ready,
     })
 }
 

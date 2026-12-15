@@ -67,7 +67,13 @@ mod power_control_point {
                     )
                 },
                 |counter, hardware| {
-                    assert!(vendor_point(counter, hardware, 0x80, tones, true));
+                    assert!(vendor_point(
+                        counter,
+                        hardware,
+                        0x80,
+                        tones,
+                        crate::tx::sar::ToneArm::Cleared
+                    ));
                 },
             );
             assert_eq!(record, PhyRecord::CLEAN);
@@ -179,7 +185,13 @@ mod power_control_point {
                 )
             },
             |counter, hardware| {
-                assert!(!vendor_point(counter, hardware, 0x80, &[24], true));
+                assert!(!vendor_point(
+                    counter,
+                    hardware,
+                    0x80,
+                    &[24],
+                    crate::tx::sar::ToneArm::Cleared
+                ));
             },
         );
         assert_eq!(result, Err(PhyFault::SarReady));
@@ -235,7 +247,7 @@ mod tx_power {
         counter: &runs::Marking<'_, A>,
         hardware: &mut Marked<'_, '_, A>,
         mode: PhyTxPowerMode,
-        clear: bool,
+        clear: crate::tx::sar::ToneArm,
         attenuations: [u8; 3],
     ) {
         let graph = |counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>| {
@@ -299,7 +311,7 @@ mod tx_power {
                     hardware,
                     selector,
                     &[attenuation, attenuation],
-                    true,
+                    crate::tx::sar::ToneArm::Cleared,
                 ) {
                     return;
                 }
@@ -338,7 +350,15 @@ mod tx_power {
                 // COPY: the comparison takes the place's value.
                 .map(|written| written.place().clone())
             },
-            |counter, hardware| vendor_tx_power(counter, hardware, mode, false, [40, 40, 42]),
+            |counter, hardware| {
+                vendor_tx_power(
+                    counter,
+                    hardware,
+                    mode,
+                    crate::tx::sar::ToneArm::Kept,
+                    [40, 40, 42],
+                )
+            },
         )
     }
 

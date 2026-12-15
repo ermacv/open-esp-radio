@@ -33,7 +33,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                             request,
                             0,
                             3,
-                            false,
+                            super::DcLevel::Low,
                             crate::calibration::estimator::PhyDcIqEstimate {
                                 i: 0,
                                 q: 0,
@@ -48,7 +48,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                 request,
                 0,
                 3,
-                true,
+                super::DcLevel::High,
                 crate::calibration::estimator::PhyDcIqEstimate {
                     i: 64,
                     q: -64,
@@ -60,7 +60,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                 assert!(result.is_none());
             } else {
                 let result = result.expect("finite calibration");
-                assert!(!result.converged);
+                assert_eq!(result.converged, super::Convergence::Limited);
                 assert_eq!(
                     result.configuration,
                     if stage == PhyRxDcCalibrationStage::Radio {
@@ -113,13 +113,21 @@ fn the_wifi_bank_s_baseband_correction_is_saturated_above_its_second_gain() {
             q: 0,
             power: 1,
         };
-        assert!(policy.accept(request, 0, 3, false, low, 0).is_none());
+        assert!(
+            policy
+                .accept(request, 0, 3, super::DcLevel::Low, low, 0)
+                .is_none()
+        );
         let high = crate::calibration::estimator::PhyDcIqEstimate {
             i: 4_000,
             q: -4_000,
             power: 1,
         };
-        assert!(policy.accept(request, 0, 3, true, high, 0).is_none());
+        assert!(
+            policy
+                .accept(request, 0, 3, super::DcLevel::High, high, 0)
+                .is_none()
+        );
         [
             0x100_i32 - i32::from(policy.current[0]),
             0x100_i32 - i32::from(policy.current[1]),

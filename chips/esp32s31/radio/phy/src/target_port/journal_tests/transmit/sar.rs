@@ -19,7 +19,7 @@ fn converted(
             convert::<_, _>(counter, hardware, poll, arm, &mut Unwatched, record, site)
         },
         |counter, hardware| {
-            let _sample = vendor_conversion(counter, hardware, poll, arm == ToneArm::Cleared);
+            let _sample = vendor_conversion(counter, hardware, poll, arm);
         },
     )
 }
@@ -88,7 +88,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
         std::vec![crate::tx::sar::Readiness {
             elapsed_micros: 1,
             observations: 1,
-            ready: true,
+            ready: crate::wait::Seen::Ready,
         }]
     );
 }
@@ -144,8 +144,13 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
                 )
             },
             |counter, hardware| {
-                let _average =
-                    vendor_average(counter, hardware, u32::from(count), ReadyPoll::Tone, false);
+                let _average = vendor_average(
+                    counter,
+                    hardware,
+                    u32::from(count),
+                    ReadyPoll::Tone,
+                    crate::tx::sar::ToneArm::Kept,
+                );
             },
         )
     };

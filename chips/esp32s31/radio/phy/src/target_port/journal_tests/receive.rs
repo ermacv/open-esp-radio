@@ -50,7 +50,14 @@ impl oer_portable_clock::Clock for Ticking<'_> {
 impl crate::wait::WaitTally for Ticking<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 type Hardware<'a, 'b, A> =
@@ -75,9 +82,12 @@ fn on<A: Answers, T>(
     (result, record)
 }
 
-/// A level's body: its fault when it `fails`, else nothing.
-fn body(fails: bool) -> Result<(), PhyFault> {
-    if fails { Err(PhyFault::Pbus) } else { Ok(()) }
+/// A level's body: its fault when it fails, else nothing.
+fn body(ends: crate::journal_runs::Ends) -> Result<(), PhyFault> {
+    match ends {
+        crate::journal_runs::Ends::Well => Ok(()),
+        crate::journal_runs::Ends::Fails => Err(PhyFault::Pbus),
+    }
 }
 
 /// The device models of the receive leaves' runs.
@@ -152,14 +162,14 @@ pub(super) fn vendor_poll<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     not_ready: u32,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) {
     use oer_chips_esp32s31_hal::radio::phy::iq_estimator as estimator;
     for _ in 0..not_ready {
         let _ = estimator::sample_readiness(hardware);
         settle(counter, 1);
     }
-    if ready {
+    if ready == crate::wait::Seen::Ready {
         let _ = estimator::sample_readiness(hardware);
     }
 }
@@ -191,11 +201,11 @@ fn vendor_estimate<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
     not_ready: u32,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) {
     vendor_enable(counter, hardware, control);
     vendor_poll(counter, hardware, not_ready, ready);
-    if ready {
+    if ready == crate::wait::Seen::Ready {
         let _ = oer_chips_esp32s31_hal::radio::phy::iq_estimator::read_dc_iq_accumulators(hardware);
     }
     vendor_disable(counter, hardware);
@@ -222,13 +232,14 @@ fn vendor_forces<A: Answers>(
 /// When the estimator reads ready, and the samples of its poll then not
 /// ready: at once, after a few reads, at the poll's last read; one read
 /// after it, and never, both of which the poll runs out at.
-fn readiness() -> [(Readiness, u32, bool); 5] {
+fn readiness() -> [(Readiness, u32, crate::wait::Seen); 5] {
+    use crate::wait::Seen::{NotReady, Ready};
     [
-        (Readiness::After(0), 0, true),
-        (Readiness::After(3), 3, true),
-        (Readiness::After(9_999), 9_999, true),
-        (Readiness::After(10_000), 10_000, false),
-        (Readiness::Never, 10_000, false),
+        (Readiness::After(0), 0, Ready),
+        (Readiness::After(3), 3, Ready),
+        (Readiness::After(9_999), 9_999, Ready),
+        (Readiness::After(10_000), 10_000, NotReady),
+        (Readiness::Never, 10_000, NotReady),
     ]
 }
 
@@ -260,7 +271,7 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
                     vendor_estimate(counter, hardware, 0x0fa0, not_ready, readies);
                 },
             );
-            if readies {
+            if readies == crate::wait::Seen::Ready {
                 let outcome = result.expect("the estimate ends");
                 assert_eq!(outcome.request, DC_IQ_REQUEST);
                 assert_eq!(
@@ -300,7 +311,7 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
 /// 0x100), then each round's two codes, its 10 µs and its estimate at
 /// control 0x0fa0; the control left. The run ends at the force test
 /// `stuck` (counted from 0) that runs out, or at the first estimate when
-/// `never` ready.
+/// `first` is not ready.
 ///
 /// SOURCE: ROM_REV0_PHY_RX_DCO_CAL, BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
 fn vendor_rx_dco<A: Answers>(
@@ -309,7 +320,7 @@ fn vendor_rx_dco<A: Answers>(
     initial: [u16; 2],
     rounds: &[[u16; 2]],
     stuck: Option<usize>,
-    never: bool,
+    first: crate::wait::Seen,
     not_ready: u32,
 ) {
     use PbusPath::{First, Second};
@@ -344,11 +355,23 @@ fn vendor_rx_dco<A: Answers>(
                 break 'run false;
             }
             settle(counter, 10);
-            if never {
-                vendor_estimate(counter, hardware, 0x0fa0, 10_000, false);
+            if first == crate::wait::Seen::NotReady {
+                vendor_estimate(
+                    counter,
+                    hardware,
+                    0x0fa0,
+                    10_000,
+                    crate::wait::Seen::NotReady,
+                );
                 break 'run false;
             }
-            vendor_estimate(counter, hardware, 0x0fa0, not_ready, true);
+            vendor_estimate(
+                counter,
+                hardware,
+                0x0fa0,
+                not_ready,
+                crate::wait::Seen::Ready,
+            );
         }
         true
     };
@@ -375,7 +398,7 @@ mod rx_dc_offset {
         initial: [u16; 2],
         rounds: &[[u16; 2]],
         stuck: Option<usize>,
-        never: bool,
+        first: crate::wait::Seen,
     ) -> (
         Result<crate::rx::dc_offset::PhyRxDcoOutcome, PhyFault>,
         PhyRecord,
@@ -391,7 +414,7 @@ mod rx_dc_offset {
                     WaitSite::RxDcOffset,
                 )
             },
-            |counter, hardware| vendor_rx_dco(counter, hardware, initial, rounds, stuck, never, 0),
+            |counter, hardware| vendor_rx_dco(counter, hardware, initial, rounds, stuck, first, 0),
         );
         (result, record)
     }
@@ -430,7 +453,7 @@ mod rx_dc_offset {
                 initial,
                 &[initial],
                 None,
-                false,
+                crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
             assert!(outcome.converged);
@@ -455,7 +478,7 @@ mod rx_dc_offset {
                 initial,
                 &rounds,
                 None,
-                false,
+                crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
             assert!(!outcome.converged);
@@ -532,7 +555,7 @@ mod rx_dc_offset {
                 initial,
                 &rounds,
                 None,
-                false,
+                crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
             assert!(!outcome.converged);
@@ -564,7 +587,7 @@ mod rx_dc_offset {
                 INITIAL[1],
                 &rounds,
                 None,
-                false,
+                crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
             assert!(!outcome.converged);
@@ -602,7 +625,7 @@ mod rx_dc_offset {
                 INITIAL[1],
                 &rounds,
                 None,
-                false,
+                crate::wait::Seen::Ready,
             );
             assert!(!result.expect("the calibration ends").converged, "{first}");
         }
@@ -620,7 +643,7 @@ mod rx_dc_offset {
                 INITIAL[1],
                 &rounds,
                 Some(stuck),
-                false,
+                crate::wait::Seen::Ready,
             );
             assert_eq!(result, Err(PhyFault::Pbus));
             assert_eq!(record.count(), 1);
@@ -638,7 +661,7 @@ mod rx_dc_offset {
             INITIAL[1],
             &rounds,
             None,
-            true,
+            crate::wait::Seen::NotReady,
         );
         assert_eq!(result, Err(PhyFault::EstimatorReady));
         assert_eq!(record.count(), 1);
@@ -657,7 +680,10 @@ mod control_cleared {
     /// SOURCE: ROM_REV0_PHY_RX_DCO_CAL, BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
     #[test]
     fn the_take_down_runs_once_on_either_arm() {
-        for fails in [false, true] {
+        for fails in [
+            crate::journal_runs::Ends::Well,
+            crate::journal_runs::Ends::Fails,
+        ] {
             let (result, record) = same(
                 || devices(EstimatorScript::QUIET),
                 |_, hardware, _| {
@@ -668,8 +694,8 @@ mod control_cleared {
                     oer_chips_esp32s31_hal::radio::phy::rx_dco::leave_control(hardware);
                 },
             );
-            assert_eq!(result, body(fails), "fails: {fails}");
-            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails}");
+            assert_eq!(result, body(fails), "fails: {fails:?}");
+            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails:?}");
         }
     }
 }
@@ -808,14 +834,14 @@ mod signal_power {
                         vendor_disable(counter, hardware);
                         vendor_enable(counter, hardware, control);
                         vendor_poll(counter, hardware, not_ready, readies);
-                        if readies {
+                        if readies == crate::wait::Seen::Ready {
                             let _ = iq_estimator::read_signal_power(hardware);
                         } else {
                             vendor_disable(counter, hardware);
                         }
                     },
                 );
-                if readies {
+                if readies == crate::wait::Seen::Ready {
                     assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
                     assert_eq!(record, PhyRecord::CLEAN);
                 } else {
@@ -1017,7 +1043,7 @@ mod crystal_duty {
         pbus::configure_rx_clock(hardware, Enabled);
         vendor_disable(counter, hardware);
         vendor_enable(counter, hardware, 0x1000);
-        vendor_poll(counter, hardware, not_ready, true);
+        vendor_poll(counter, hardware, not_ready, crate::wait::Seen::Ready);
         let _ = iq_estimator::read_signal_power(hardware);
     }
 
@@ -1056,7 +1082,7 @@ mod crystal_duty {
     fn take_down<A: Answers>(
         counter: &runs::Marking<'_, A>,
         hardware: &mut Marked<'_, '_, A>,
-        stuck: bool,
+        stuck: crate::journal_runs::Ends,
     ) {
         use oer_chips_esp32s31_hal::{
             radio::phy::{agc, pbus},
@@ -1069,7 +1095,7 @@ mod crystal_duty {
         pbus::configure_tx_clock(hardware, Disabled);
         for (selector, path) in [(Rfrx, First), (Bb, First), (Bb, Second)] {
             let ran_out = vendor_force(counter, hardware, selector, path, 0).is_err();
-            assert_eq!(ran_out, stuck);
+            assert_eq!(ran_out, stuck == crate::journal_runs::Ends::Fails);
         }
         assert!(oer_chips_family_radio_phy::pbus::configure_work_mode(
             &mut pbus::port(hardware)
@@ -1133,7 +1159,7 @@ mod crystal_duty {
             let forces = SET_UP;
             if end == End::SetUp {
                 assert!(!vendor_forces(counter, hardware, &forces, Some(0)));
-                take_down(counter, hardware, true);
+                take_down(counter, hardware, crate::journal_runs::Ends::Fails);
                 return;
             }
             assert!(vendor_forces(counter, hardware, &forces, None));
@@ -1145,12 +1171,16 @@ mod crystal_duty {
                 [0x100, 0x100],
                 &[[0x100, 0x100]],
                 None,
-                end == End::NeverReady,
+                if end == End::NeverReady {
+                    crate::wait::Seen::NotReady
+                } else {
+                    crate::wait::Seen::Ready
+                },
                 not_ready,
             );
             rx_dco::leave_control(hardware);
             if end == End::NeverReady {
-                take_down(counter, hardware, false);
+                take_down(counter, hardware, crate::journal_runs::Ends::Well);
                 return;
             }
             counter.label("the candidates");
@@ -1162,7 +1192,15 @@ mod crystal_duty {
                 }
             }
             duty_write(counter, hardware, restore);
-            take_down(counter, hardware, end == End::TakeDown && pass == 1);
+            take_down(
+                counter,
+                hardware,
+                if end == End::TakeDown && pass == 1 {
+                    crate::journal_runs::Ends::Fails
+                } else {
+                    crate::journal_runs::Ends::Well
+                },
+            );
         }
     }
 
@@ -1227,7 +1265,14 @@ mod crystal_duty {
     impl crate::wait::WaitTally for Departing<'_> {
         const COUNTS: bool = false;
         fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+        fn polled(
+            &self,
+            _kind: crate::wait::Polled,
+            _reads: u32,
+            _ready: crate::wait::Seen,
+            _taken: u64,
+        ) {
+        }
         fn departed(&self, departure: crate::wait::Departure) {
             self.marks
                 .borrow_mut()
@@ -1518,7 +1563,10 @@ mod crystal_duty {
         use oer_chips_esp32s31_hal::{
             radio::phy::pbus, system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
         };
-        for fails in [false, true] {
+        for fails in [
+            crate::journal_runs::Ends::Well,
+            crate::journal_runs::Ends::Fails,
+        ] {
             let (result, record) = same(
                 || {
                     crystal(
@@ -1541,11 +1589,11 @@ mod crystal_duty {
                         hardware,
                     ));
                     assert!(vendor_forces(counter, hardware, &SET_UP, None));
-                    take_down(counter, hardware, false);
+                    take_down(counter, hardware, crate::journal_runs::Ends::Well);
                 },
             );
-            assert_eq!(result, body(fails), "fails: {fails}");
-            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails}");
+            assert_eq!(result, body(fails), "fails: {fails:?}");
+            assert_eq!(record, PhyRecord::CLEAN, "fails: {fails:?}");
         }
     }
 }

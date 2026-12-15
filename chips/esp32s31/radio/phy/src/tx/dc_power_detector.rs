@@ -367,7 +367,7 @@ impl<
                 first = first.or(Some(fault));
             }
         }
-        crate::hardware::configure_phy_calibration_tone_wide(self.registers, false, 0x80, 0x78);
+        crate::hardware::stop_phy_calibration_tone(self.registers, 0x80, 0x78);
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
             self.registers,
@@ -425,7 +425,7 @@ pub(crate) fn tx_dc_pwdet<
             for command in (0..5).map(tx_off).chain((0..3).map(rx_off)) {
                 force(counter, registers, command, record, site)?;
             }
-            crate::hardware::configure_phy_calibration_tone_wide(registers, true, 0x200, 0x78);
+            crate::hardware::start_phy_calibration_tone(registers, 0x200, 0x78);
             crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
             for command in (0..11).map(tx_on) {
                 force(counter, registers, command, record, site)?;

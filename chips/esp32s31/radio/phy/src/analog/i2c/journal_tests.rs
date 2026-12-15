@@ -92,7 +92,14 @@ impl oer_portable_settle::SettleCounter for Ticking<'_> {
 impl crate::wait::WaitTally for Ticking<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 /// Poll `future` to its end: every wait of the test's timers is ready at

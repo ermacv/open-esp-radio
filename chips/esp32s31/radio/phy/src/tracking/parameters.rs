@@ -23,12 +23,27 @@ pub const fn temperature_to_tracking_power(
     power as i8
 }
 
+/// Whether a calibration branch ran and committed its references.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Commit {
+    Committed,
+    #[default]
+    NotRun,
+}
+
+/// Whether a step of a pass changed what it owns and published it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Updated {
+    Updated,
+    Unchanged,
+}
+
 /// Committed calibration branches, not merely invocation of their wrapper.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CalibrationProgress {
-    pub common: bool,
+    pub common: Commit,
     /// The transmit references were committed.
-    pub transmit: bool,
+    pub transmit: Commit,
 }
 
 /// TX-power tracking branches that changed and republished their gain base.
@@ -44,9 +59,9 @@ pub struct TxPowerProgress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyParamTrackingOutcome {
     /// The RFPLL capacitance correction ran and committed its reference.
-    pub rfpll_corrected: bool,
+    pub rfpll_corrected: Updated,
     /// The Wi-Fi PHY-I2C temperature band changed and was rewritten.
-    pub wifi_i2c_changed: bool,
+    pub wifi_i2c_changed: Updated,
     pub tx_power: TxPowerProgress,
     pub calibration: CalibrationProgress,
 }

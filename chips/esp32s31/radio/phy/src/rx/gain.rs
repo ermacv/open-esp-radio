@@ -19,11 +19,12 @@ use crate::{
     rx::{
         dc_offset::{ControlCleared, PhyRxDcMinimumRequest, rx_dc_minimum},
         gain_calibration::{
-            FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome, PhyRxDcCalibrationPolicyState,
-            PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage, PhyRxGainDcBank,
-            PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, SHARED_CALIBRATION_GAIN,
-            WIFI_CALIBRATION_GAIN, calibration_path, calibration_threshold, fine_code, rx_off,
-            rx_on, set_rx_gain_transaction, shared_mixer_dgain_transaction,
+            Convergence, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
+            PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
+            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables,
+            SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
+            calibration_threshold, fine_code, rx_off, rx_on, set_rx_gain_transaction,
+            shared_mixer_dgain_transaction,
         },
     },
     scope::{Level, within},
@@ -117,8 +118,9 @@ const RX_OFF_COUNT: u8 = 3;
 /// A search round's measurements: whether each is the high one, and the
 /// level forced before it. A baseband round measures at its low level and
 /// then its high one; a radio round once, with no level.
-const BASEBAND_LEVELS: [(bool, Option<u16>); 2] = [(false, Some(0)), (true, Some(0x20))];
-const RADIO_LEVELS: [(bool, Option<u16>); 1] = [(false, None)];
+const BASEBAND_LEVELS: [(DcLevel, Option<u16>); 2] =
+    [(DcLevel::Low, Some(0)), (DcLevel::High, Some(0x20))];
+const RADIO_LEVELS: [(DcLevel, Option<u16>); 1] = [(DcLevel::Low, None)];
 
 /// The DCO's code of the radio and baseband stages before a search.
 const DCO_UNSET: u16 = 0x100;
@@ -289,7 +291,7 @@ struct Search<'a, K: ?Sized> {
 /// lies, by its gains' index.
 trait GainBank<const N: usize> {
     const BANK: PhyRxGainDcBank;
-    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<N>, converged: bool);
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<N>, convergence: Convergence);
 }
 
 /// The shared radio's eleven gains.
@@ -297,8 +299,8 @@ struct SharedGains;
 
 impl GainBank<{ SHARED_CALIBRATION_GAIN.len() }> for SharedGains {
     const BANK: PhyRxGainDcBank = PhyRxGainDcBank::Shared;
-    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<11>, converged: bool) {
-        quality.record_shared(gain, converged);
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<11>, convergence: Convergence) {
+        quality.record_shared(gain, convergence);
     }
 }
 
@@ -307,8 +309,8 @@ struct WifiGains;
 
 impl GainBank<{ WIFI_CALIBRATION_GAIN.len() }> for WifiGains {
     const BANK: PhyRxGainDcBank = PhyRxGainDcBank::Wifi;
-    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<8>, converged: bool) {
-        quality.record_wifi_baseband(gain, converged);
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<8>, convergence: Convergence) {
+        quality.record_wifi_baseband(gain, convergence);
     }
 }
 
@@ -446,7 +448,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             within(forced, |forced| {
                 let (registers, record) = forced.parts();
                 let baseband = request.stage == PhyRxDcCalibrationStage::Baseband;
-                let levels: &[(bool, Option<u16>)] = if baseband {
+                let levels: &[(DcLevel, Option<u16>)] = if baseband {
                     &BASEBAND_LEVELS
                 } else {
                     &RADIO_LEVELS
@@ -465,7 +467,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                         )?;
                     }
                     let mut terminal = None;
-                    for &(high, level) in levels {
+                    for &(which, level) in levels {
                         if let Some(level) = level {
                             force(
                                 counter,
@@ -484,7 +486,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                                 crate::calibration::estimator::PhyDcIqEstimateMode::Radio
                             },
                             rx_saturation: request.rx_saturation,
-                            previous: if baseband && !high {
+                            previous: if baseband && which == DcLevel::Low {
                                 policy.low
                             } else {
                                 policy.measurement
@@ -495,7 +497,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                             request,
                             population,
                             threshold,
-                            high,
+                            which,
                             found.estimate,
                             found.readiness_activity_edges,
                         );

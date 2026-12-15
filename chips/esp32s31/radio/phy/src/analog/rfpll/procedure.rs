@@ -318,31 +318,25 @@ pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     for value in RESTART {
         bus.write_field(value)?;
     }
-    let mut lock_observed = false;
+    let mut lock = crate::wait::Seen::NotReady;
     let started = poll_started(bus.counter);
     let mut reads = 0_u32;
     for _ in 0..LOCK_ATTEMPTS {
         crate::wait::short_settle(bus.counter, LOCK_SETTLE);
         reads = reads.saturating_add(1);
         if bus.read_field(LOCK_STATUS)? != 0 {
-            lock_observed = true;
+            lock = crate::wait::Seen::Ready;
             break;
         }
     }
-    poll_ended(
-        bus.counter,
-        Polled::RfpllLock,
-        started,
-        reads,
-        lock_observed,
-    );
-    if !lock_observed {
+    poll_ended(bus.counter, Polled::RfpllLock, started, reads, lock);
+    if lock == crate::wait::Seen::NotReady {
         bus.record.exhausted(site, Transaction::RfpllLock);
     }
     let searched = cap_search::<_, _>(&mut bus)?;
     crate::wait::short_settle(bus.counter, CAP_SETTLE);
     Ok(RfpllFrequencyOutcome {
-        lock_observed,
+        lock_observed: lock == crate::wait::Seen::Ready,
         initial_cap: searched.initial_cap,
         final_cap: searched.selected_cap,
         accepted_cap_samples: searched.accepted_samples,
@@ -514,7 +508,7 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     frequency::clear_channel_switch(registers);
     crate::wait::short_settle(counter, SWITCH_SETTLE);
-    let mut ready = false;
+    let mut ready = crate::wait::Seen::NotReady;
     let started = poll_started(counter);
     let mut reads = 0_u32;
     for sample in 0..FREQUENCY_READY_SAMPLES {
@@ -523,12 +517,12 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
         }
         reads = reads.saturating_add(1);
         if frequency::sample_frequency_ready(registers) {
-            ready = true;
+            ready = crate::wait::Seen::Ready;
             break;
         }
     }
     poll_ended(counter, Polled::FrequencyReady, started, reads, ready);
-    if !ready {
+    if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::FrequencyReady);
         return Err(PhyFault::FrequencyReady);
     }
