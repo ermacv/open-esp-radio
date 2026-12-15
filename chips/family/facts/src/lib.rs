@@ -43,6 +43,7 @@ mod irq_stack;
 mod layers;
 mod model;
 mod rom;
+pub mod sections;
 pub mod tracked;
 
 pub use irq_stack::{IrqStackAllocation, irq_stack_with_margin};
@@ -234,6 +235,7 @@ struct Stated {
     pma: Option<PmaCsrs>,
     hart_entry: Option<HartEntry>,
     staged: Option<StagedBoot>,
+    sections: Option<Vec<sections::Section>>,
     boot_chain: Option<BootChain>,
     reset_cause: Option<ResetCause>,
     observed_functions: Vec<String>,
@@ -319,6 +321,7 @@ impl Facts {
                 "interrupts.irq-stack-guard-bytes is the stack policy's, not a chip fact".into(),
             ));
         }
+        sections::resolve_spans(&mut table).map_err(at)?;
         expand_rules(&mut table).map_err(at)?;
         let stated: Stated = table
             .try_into()
@@ -461,7 +464,16 @@ impl Facts {
             core_start: stated.core_start,
             pma: stated.pma,
             hart_entry: stated.hart_entry,
-            staged: stated.staged,
+            staged: match (stated.staged, &stated.sections) {
+                (None, _) => None,
+                (Some(staged), Some(sections)) => Some(StagedBoot {
+                    zeroed_inputs: sections::zeroed_inputs(sections),
+                    ..staged
+                }),
+                (Some(_), None) => {
+                    return Err("`[staged]` needs the family's `[[sections]]`".into());
+                }
+            },
             boot_chain: stated.boot_chain,
             reset_cause: stated.reset_cause,
             observed_functions: stated.observed_functions,
@@ -732,6 +744,20 @@ pub(crate) mod tests {
         vendor-extensions = []\nrust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
         revisions = []\n[properties]\nwifi-bands = []\nbluetooth = []\nieee802154 = false\n\
         cores = 1\n";
+
+    #[test]
+    fn a_staged_boot_without_the_family_s_sections_is_refused() {
+        let mut table = load(&mut tracked::Tracked, "esp32s31").unwrap().table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        table.remove("sections");
+        let error = Facts::from_table("esp32s31", "chip.toml", table.clone()).unwrap_err();
+        assert!(error.to_string().contains("no bounded span"), "{error}");
+        table.remove("placement");
+        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
+        assert!(error.to_string().contains("`[[sections]]`"), "{error}");
+    }
 
     #[test]
     fn interrupt_contract_requires_an_explicit_boot_hart() {

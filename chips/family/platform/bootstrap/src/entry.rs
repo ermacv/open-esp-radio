@@ -3,6 +3,7 @@
 //! clears only BSS, preserving noinit and retained memory. All bounds and
 //! the stack placement are supplied by the bootstrap linker script.
 core::arch::global_asm!(
+    include_str!(concat!(env!("OUT_DIR"), "/bootstrap-entry.s")),
     r#"
     .section .init, "ax", @progbits
     .balign 4
@@ -16,18 +17,11 @@ _start:
     .option push
     .option norelax
     la gp, __global_pointer$
-    la sp, _stack_start
+    BOOTSTRAP_STACK_TOP sp
     .option pop
     la t0, _bootstrap_trap
     csrw mtvec, t0
-    la a0, _bss_start
-    la a1, _bss_end
-1:
-    beq a0, a1, 2f
-    sw zero, 0(a0)
-    addi a0, a0, 4
-    j 1b
-2:
+    BOOTSTRAP_CLEAR
     call _bootstrap_enable_fpu
     fence.i
     tail bootstrap_main

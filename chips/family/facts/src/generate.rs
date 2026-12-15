@@ -31,7 +31,10 @@ macro_rules! add_line {
 
 mod pma;
 mod roots;
+mod sections;
 mod stacks;
+
+pub use sections::{bootstrap_entry, runtime_entry, runtime_symbols, zeroed_regions};
 
 pub use roots::{Presence, Root, RootKind, Stage, layout_bounds, roots};
 

@@ -18,85 +18,9 @@ _runtime_start:
     // Leave the bootstrap's SRAM stack first: the copies and clears below
     // own the whole internal SRAM, the bootstrap's stack included.
     call _runtime_stack_bootstrap
-    la a0, __runtime_data_load_start
-    la a1, __runtime_data_start
-    la a2, __runtime_data_end
-1:
-    beq a1, a2, 2f
-    lw a3, 0(a0)
-    sw a3, 0(a1)
-    addi a0, a0, 4
-    addi a1, a1, 4
-    j 1b
-2:
-    la a0, __runtime_data_bss_start
-    la a1, __runtime_data_bss_end
-3:
-    beq a0, a1, 4f
-    sw zero, 0(a0)
-    addi a0, a0, 4
-    j 3b
-4:
-    la a0, __runtime_isr_load_start
-    la a1, __runtime_isr_start
-    la a2, __runtime_isr_end
-5:
-    beq a1, a2, 6f
-    lw a3, 0(a0)
-    sw a3, 0(a1)
-    addi a0, a0, 4
-    addi a1, a1, 4
-    j 5b
-6:
-    la a0, __runtime_critical_data_load_start
-    la a1, __runtime_critical_data_start
-    la a2, __runtime_critical_data_end
-7:
-    beq a1, a2, 8f
-    lw a3, 0(a0)
-    sw a3, 0(a1)
-    addi a0, a0, 4
-    addi a1, a1, 4
-    j 7b
-8:
-    la a0, __runtime_critical_bss_start
-    la a1, __runtime_critical_bss_end
-9:
-    beq a0, a1, 10f
-    sw zero, 0(a0)
-    addi a0, a0, 4
-    j 9b
-10:
-    la a0, __runtime_dma_data_load_start
-    la a1, __runtime_dma_data_start
-    la a2, __runtime_dma_data_end
-11:
-    beq a1, a2, 12f
-    lw a3, 0(a0)
-    sw a3, 0(a1)
-    addi a0, a0, 4
-    addi a1, a1, 4
-    j 11b
-12:
-    la a0, __runtime_dma_bss_start
-    la a1, __runtime_dma_bss_end
-13:
-    beq a0, a1, 14f
-    sw zero, 0(a0)
-    addi a0, a0, 4
-    j 13b
-14:
-    la a0, __runtime_hot_text_load_start
-    la a1, __runtime_hot_text_start
-    la a2, __runtime_hot_text_end
-15:
-    beq a1, a2, 16f
-    lw a3, 0(a0)
-    sw a3, 0(a1)
-    addi a0, a0, 4
-    addi a1, a1, 4
-    j 15b
-16:
+"#,
+    include_str!(concat!(env!("OUT_DIR"), "/entry-sections.s")),
+    r#"
     fence.i
     la t0, _start_trap
     ori t0, t0, {clic_mode}

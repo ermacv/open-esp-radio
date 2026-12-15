@@ -5,8 +5,10 @@
 //! image, and the boot clears the range. A static placed there by name must
 //! therefore start as all zero bytes, or its initializer is silently lost; the
 //! image linker (`tools/image/checks`) refuses a link in which an input there
-//! carries one. A test keeps [`RUNTIME_ZEROED_REGIONS`] equal to the linker
-//! script, and the chip profiles' `[staged] zeroed-inputs` equal to it.
+//! carries one. [`RUNTIME_ZEROED_REGIONS`] is made from the family's
+//! `[[sections]]` (`oer_chips_family_facts::sections`), which also gives the
+//! chip profiles' `[staged] zeroed-inputs`; a test keeps it equal to the
+//! linker script.
 
 /// One output section the boot zeroes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,62 +25,7 @@ pub struct ZeroedRegion {
     pub inputs: &'static [&'static str],
 }
 
-/// The runtime's zeroed regions.
-pub const RUNTIME_ZEROED_REGIONS: &[ZeroedRegion] = &[
-    ZeroedRegion {
-        output: ".dram2_uninit.unsupported",
-        start: "_dram2_uninit_bss_start",
-        end: "_dram2_uninit_bss_end",
-        zeroed_by: "unsupported: the linker requires an empty region",
-        inputs: &[
-            ".dram2_uninit.bss",
-            ".dram2_uninit.bss.*",
-            ".dram2_uninit",
-            ".dram2_uninit.*",
-        ],
-    },
-    ZeroedRegion {
-        output: ".rtc_fast.bss",
-        start: "_rtc_fast_bss_start",
-        end: "_rtc_fast_bss_end",
-        zeroed_by: "unsupported: the linker requires an empty region",
-        inputs: &[".rtc_fast.bss", ".rtc_fast.bss.*"],
-    },
-    ZeroedRegion {
-        output: ".critical.bss",
-        start: "__runtime_critical_bss_start",
-        end: "__runtime_critical_bss_end",
-        zeroed_by: "the runtime entry (`entry.rs`)",
-        inputs: &[
-            ".critical.bss",
-            ".critical.bss.*",
-            ".flash.critical.bss",
-            ".flash.critical.bss.*",
-        ],
-    },
-    ZeroedRegion {
-        output: ".dma.bss",
-        start: "__runtime_dma_bss_start",
-        end: "__runtime_dma_bss_end",
-        zeroed_by: "the runtime entry (`entry.rs`)",
-        inputs: &[".dma.bss", ".dma.bss.*"],
-    },
-    ZeroedRegion {
-        output: ".bss",
-        start: "__runtime_data_bss_start",
-        end: "__runtime_data_bss_end",
-        zeroed_by: "the bootstrap, from the stage-two header's BSS range",
-        inputs: &[
-            ".psram.bss",
-            ".psram.bss.*",
-            ".sbss",
-            ".sbss.*",
-            ".bss",
-            ".bss.*",
-            "COMMON",
-        ],
-    },
-];
+include!(concat!(env!("OUT_DIR"), "/zeroed-regions.rs"));
 
 /// Whether an input section named `name` lands in a zeroed region.
 pub fn is_zeroed_input(name: &str) -> bool {

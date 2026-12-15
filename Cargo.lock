@@ -1560,6 +1560,7 @@ dependencies = [
  "bytemuck",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-system-timer",
+ "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
  "oer-portable-clock",
@@ -1610,6 +1611,9 @@ dependencies = [
 [[package]]
 name = "oer-chips-family-platform-layout"
 version = "0.1.0"
+dependencies = [
+ "oer-chips-family-facts",
+]
 
 [[package]]
 name = "oer-chips-family-platform-port"
