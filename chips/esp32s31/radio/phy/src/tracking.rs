@@ -9,9 +9,6 @@ pub(crate) mod rfpll;
 
 pub(crate) mod temperature;
 
-/// Terminal shared-PHY policy and its required hardware postcondition.
-pub mod fail_stop;
-
 // Value results of the tracking pass that protocol owners report. The
 // pass's procedures stay crate-private.
 pub use decision::{
