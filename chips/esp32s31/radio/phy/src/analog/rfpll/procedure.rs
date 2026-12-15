@@ -365,7 +365,9 @@ impl CapSearch {
     /// The selected code's distance from the first, as the vendor's signed
     /// halfword.
     pub(crate) const fn delta(self) -> i16 {
-        self.selected_cap.wrapping_sub(self.initial_cap) as i16
+        self.selected_cap
+            .wrapping_sub(self.initial_cap)
+            .cast_signed()
     }
 }
 

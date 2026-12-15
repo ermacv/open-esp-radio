@@ -190,13 +190,13 @@ fn every_rate_reads_the_target_its_class_names() {
     );
     let expected = |rate: u8| -> Option<(i8, i8)> {
         let index: i8 = match rate {
-            0..=7 => ((rate >> 1) & 1) as i8,
+            0..=7 => i8::try_from((rate >> 1) & 1).unwrap(),
             8 | 12 => 5,
             9 | 13 => 4,
             10 | 14 => 3,
             11 | 15 => 2,
-            16..=23 => ((rate >> 1) & 7) as i8 + 6,
-            24..=31 => rate as i8 - 14,
+            16..=23 => i8::try_from((rate >> 1) & 7).unwrap() + 6,
+            24..=31 => i8::try_from(rate).unwrap() - 14,
             41 | 42 => 0,
             _ => return None,
         };
@@ -237,4 +237,23 @@ fn the_channel_s_cap_bounds_every_target_under_the_maximum() {
         lower.pair(0, PhyChannelPowerCap::Channel14Mic).primary,
         0x20 >> 2
     );
+}
+
+/// The TX IQ reads the final attenuation as a signed byte: a byte the
+/// points' wrapping sum left above 0x7f is negative there.
+#[test]
+fn the_iq_reads_the_final_attenuation_signed() {
+    for (stored, read) in [
+        (0x00, 0),
+        (0x78, 0x78),
+        (0x7f, 0x7f),
+        (0x80, -128),
+        (0xf0, -16),
+    ] {
+        let outcome = PhyTxPowerOutcome {
+            final_attenuation: stored,
+            ..PhyTxPowerOutcome::UNMEASURED
+        };
+        assert_eq!(outcome.iq_initial_attenuation(), read, "{stored:#x}");
+    }
 }

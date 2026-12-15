@@ -315,7 +315,9 @@ const fn rate_to_target_index(rate: u8) -> Option<usize> {
         14 => 3,
         15 => 2,
         // Three bits plus six, and a rate of at least 24 less 14: no wrap.
-        16..=23 => ((((rate as i8) >> 1) as u8 & 7).wrapping_add(6)) as usize,
+        // The ROM shifts the rate as a signed byte; below 128 that shift is
+        // the unsigned one.
+        16..=23 => (((rate >> 1) & 7).wrapping_add(6)) as usize,
         24..=31 => rate.wrapping_sub(14) as usize,
         41 | 42 => 0,
         _ => return None,
@@ -413,6 +415,12 @@ impl PhyTxPowerOutcome {
         power_adjustment: 0,
         final_attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
     };
+
+    /// The final attenuation as the TX IQ's initialization reads it: the
+    /// byte read signed, which its saturation then holds to 0 to 0x78.
+    pub(crate) const fn iq_initial_attenuation(&self) -> i8 {
+        self.final_attenuation.cast_signed()
+    }
 }
 
 /// The proof that [`tx_power`] wrote its place; a reader borrows the
@@ -850,7 +858,8 @@ fn reference_codes<K: oer_portable_settle::SettleCounter + crate::wait::WaitTall
             crate::tx::calibration::TONE_ARM,
             record,
             site,
-        )? as i16;
+        )?
+        .cast_signed();
     }
     write_reference(registers, last);
     Ok(codes)

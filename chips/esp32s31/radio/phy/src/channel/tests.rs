@@ -67,12 +67,12 @@ fn the_gain_request_reads_the_tx_power_s_curve_corrections_and_adjustment() {
     assert_eq!(
         request.calibration_curve,
         [
-            power.power_curve[0] as u8,
-            power.power_curve[1] as u8,
-            power.power_curve[2] as u8,
-            power.point_corrections[0] as u8,
-            power.point_corrections[1] as u8,
-            power.point_corrections[2] as u8,
+            power.power_curve[0],
+            power.power_curve[1],
+            power.power_curve[2],
+            power.point_corrections[0],
+            power.point_corrections[1],
+            power.point_corrections[2],
         ]
     );
 }
@@ -145,7 +145,7 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
 /// truncates toward zero.
 #[test]
 fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
-    let curve = [0, 20, (-10_i8) as u8, 0, 0, 0];
+    let curve = [0, 20, -10, 0, 0, 0];
     let at = |channel| {
         interpolate_tx_gain_curve(
             crate::analog::rfpll::TableFrequency::new(channel).expect("a channel of the table"),
@@ -181,4 +181,14 @@ fn the_gain_target_is_the_base_plus_0x54_less_the_correction() {
         base_and_delta: -20,
     });
     assert_eq!(generator.target, 69);
+}
+
+/// The walk over the gain table needs it to fall entry by entry.
+#[test]
+fn the_gain_table_falls_entry_by_entry() {
+    assert!(
+        WIFI_TX_GAIN_TABLE_HIGH
+            .windows(2)
+            .all(|pair| pair[0] > pair[1])
+    );
 }

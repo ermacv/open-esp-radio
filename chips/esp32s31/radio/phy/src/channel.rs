@@ -65,15 +65,14 @@ pub(crate) struct WifiTxGain {
     pub value: crate::tx::gain::Value,
     pub row: WifiGainRow,
 }
-const WIFI_TX_GAIN_TABLE_HIGH: [u16; 18] = [
-    0x001b, 0x0018, 0x0015, 0x000e, 0x0006, 0x0000, 0xfff6, 0xffe9, 0xffe1, 0xffd7, 0xffd0, 0xffc9,
-    0xffc4, 0xffbe, 0xffb8, 0xffb0, 0xffa5, 0xff97,
+const WIFI_TX_GAIN_TABLE_HIGH: [i16; 18] = [
+    27, 24, 21, 14, 6, 0, -10, -23, -31, -41, -48, -55, -60, -66, -72, -80, -91, -105,
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyWifiTxGainRequest {
     pub frequency: TableFrequency,
-    pub calibration_curve: [u8; 6],
+    pub calibration_curve: [i8; 6],
     pub correction: i8,
     pub base_and_delta: i8,
 }
@@ -89,22 +88,22 @@ pub struct PhyWifiTxGainImage {
 
 /// The ROM's 32-bit arithmetic: bytes and a channel's difference, no wrap,
 /// on the number of `frequency`'s channel.
-const fn interpolate_tx_gain_curve(frequency: TableFrequency, curve: [u8; 6]) -> i8 {
+const fn interpolate_tx_gain_curve(frequency: TableFrequency, curve: [i8; 6]) -> i8 {
     let channel_index = ChannelNumber::of(frequency).number().wrapping_sub(1);
     let value = if channel_index <= 5 {
-        let low = curve[0] as i8 as i32;
-        let high = curve[1] as i8 as i32;
+        let low = curve[0] as i32;
+        let high = curve[1] as i32;
         (high.wrapping_sub(low).wrapping_mul(channel_index as i32) / 5).wrapping_add(low)
     } else if channel_index <= 10 {
-        let low = curve[1] as i8 as i32;
-        let high = curve[2] as i8 as i32;
+        let low = curve[1] as i32;
+        let high = curve[2] as i32;
         (high
             .wrapping_sub(low)
             .wrapping_mul(channel_index.wrapping_sub(5) as i32)
             / 5)
         .wrapping_add(low)
     } else {
-        (curve[2] as i8 as i32).wrapping_add(2)
+        (curve[2] as i32).wrapping_add(2)
     };
     // The ROM's byte store of its 32-bit interpolation.
     crate::calibration::math::low_i8(value)
@@ -174,7 +173,7 @@ pub(crate) fn next_wifi_tx_gain(generator: &mut crate::tx::gain::Generator) -> W
     generator.table_index = index;
     let residual = generator
         .target
-        .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH) as i16);
+        .wrapping_sub(index.read(&WIFI_TX_GAIN_TABLE_HIGH));
     let row = index.read(&WIFI_TX_GAIN_TABLE_MID);
     let value = crate::tx::gain::Value {
         gain_72: index.read(&WIFI_TX_GAIN_TABLE_LOW),
@@ -243,7 +242,8 @@ impl ChannelNumber {
             14
         } else {
             // The ROM's byte of the quotient, read signed and widened.
-            (crate::calibration::math::low_i8((mhz.wrapping_sub(2_407) / 5) as i32)) as u16
+            (crate::calibration::math::low_i8((mhz.wrapping_sub(2_407) / 5) as i32) as i16)
+                .cast_unsigned()
         })
     }
 
@@ -285,12 +285,12 @@ pub(crate) const fn wifi_tx_gain_request(
     PhyWifiTxGainRequest {
         frequency,
         calibration_curve: [
-            power.power_curve[0] as u8,
-            power.power_curve[1] as u8,
-            power.power_curve[2] as u8,
-            power.point_corrections[0] as u8,
-            power.point_corrections[1] as u8,
-            power.point_corrections[2] as u8,
+            power.power_curve[0],
+            power.power_curve[1],
+            power.power_curve[2],
+            power.point_corrections[0],
+            power.point_corrections[1],
+            power.point_corrections[2],
         ],
         correction: power.power_adjustment,
         base_and_delta: gain_base,

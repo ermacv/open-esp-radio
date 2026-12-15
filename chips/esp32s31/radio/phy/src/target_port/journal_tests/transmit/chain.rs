@@ -133,7 +133,7 @@ fn one_by_one<A: Answers>(
             },
             capacitance: capacitance.capacitance,
             channel_6_dcode: [low, high],
-            initial_attenuation: results.power.final_attenuation as i8,
+            initial_attenuation: results.power.iq_initial_attenuation(),
             reference_codes: results.power.reference_codes,
         },
         &mut results.iq,

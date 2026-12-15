@@ -9450,18 +9450,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "only a trace build reports samples",
     ),
     (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::cast_possible_wrap",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::cast_sign_loss",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
         "portable/bounded/src/lib.rs",
         "clippy::indexing_slicing",
         2,

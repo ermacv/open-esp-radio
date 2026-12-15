@@ -226,7 +226,7 @@ where
             },
             capacitance: capacitance.capacitance,
             channel_6_dcode: [channel_6_low, channel_6_high],
-            initial_attenuation: power.place().final_attenuation as i8,
+            initial_attenuation: power.place().iq_initial_attenuation(),
             reference_codes: power.place().reference_codes,
         },
         iq,

@@ -795,7 +795,8 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
             ran,
             (
                 Ok(PhyRxIqDataOutcome {
-                    coefficient: (u16::from(gain as u8) << 8) | u16::from(phase as u8),
+                    coefficient: (u16::from(gain.cast_unsigned()) << 8)
+                        | u16::from(phase.cast_unsigned()),
                     gain,
                     phase,
                     attempts,

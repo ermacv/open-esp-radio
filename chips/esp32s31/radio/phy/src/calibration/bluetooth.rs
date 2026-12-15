@@ -49,9 +49,8 @@ const BLUETOOTH_TX_GAIN_TABLE_MID: [PhyBluetoothBasebandGain; 18] = {
         Zero, Half, Zero,
     ]
 };
-const BLUETOOTH_TX_GAIN_TABLE_HIGH: [u16; 18] = [
-    0x002f, 0x0027, 0x001a, 0x000c, 0x0005, 0x0000, 0xfffb, 0xfff3, 0xffed, 0xffe5, 0xffda, 0xffd4,
-    0xffcc, 0xffc2, 0xffb3, 0xffab, 0xff9b, 0xff93,
+const BLUETOOTH_TX_GAIN_TABLE_HIGH: [i16; 18] = [
+    47, 39, 26, 12, 5, 0, -5, -13, -19, -27, -38, -44, -52, -62, -77, -85, -101, -109,
 ];
 
 /// The attenuation the Bluetooth gain table subtracts from its base.
@@ -71,7 +70,7 @@ const TX_GAIN_ATTENUATION: u8 = 0;
 pub struct PhyBluetoothTxGainParameters {
     pub seed: [u32; 6],
     pub config: u16,
-    pub calibration_curve: [u8; 3],
+    pub calibration_curve: [i8; 3],
     pub correction: i8,
     pub base: u8,
 }
@@ -121,9 +120,12 @@ pub(crate) const fn begin_bluetooth_tx_gain(
     parameters: PhyBluetoothTxGainParameters,
 ) -> crate::tx::gain::Generator {
     crate::tx::gain::Generator {
-        target: (parameters.base.wrapping_sub(TX_GAIN_ATTENUATION) as i8 as i16)
+        target: (parameters
+            .base
+            .wrapping_sub(TX_GAIN_ATTENUATION)
+            .cast_signed() as i16)
             .wrapping_sub(parameters.correction as i16),
-        interpolation: parameters.calibration_curve[1] as i8,
+        interpolation: parameters.calibration_curve[1],
         table_index: crate::tx::gain::GainPosition::FIRST,
     }
 }
@@ -149,7 +151,7 @@ pub(crate) fn next_bluetooth_tx_gain(
     );
     generator.table_index = index;
     let residual = target
-        .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH) as i16)
+        .wrapping_sub(index.read(&BLUETOOTH_TX_GAIN_TABLE_HIGH))
         .wrapping_sub(i16::from(generator.interpolation));
     let gain = index.read(&BLUETOOTH_TX_GAIN_TABLE_MID);
     (

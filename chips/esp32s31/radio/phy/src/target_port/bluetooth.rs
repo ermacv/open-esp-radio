@@ -135,7 +135,7 @@ where
     let image = calculate_bluetooth_tx_gain(PhyBluetoothTxGainParameters {
         seed: crate::channel::packed_seed(&rows),
         config,
-        calibration_curve: power.power_curve.map(|point| point as u8),
+        calibration_curve: power.power_curve,
         correction: power.power_adjustment,
         // SOURCE: the vendor's Bluetooth gain base, 0 in the initial data
         // (oer-notes/research/620-step2-2026-12-07.md).

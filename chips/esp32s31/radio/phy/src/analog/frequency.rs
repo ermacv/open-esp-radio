@@ -156,8 +156,8 @@ pub const fn phy_frequency_xtal_duty(
 }
 
 const fn interpolated_cap(low: u16, high: u16, index: u8) -> u16 {
-    let low = low as i16 as i32;
-    let delta = (high as i16 as i32).wrapping_sub(low);
+    let low = low.cast_signed() as i32;
+    let delta = (high.cast_signed() as i32).wrapping_sub(low);
     let interpolated =
         low.wrapping_add(delta.wrapping_mul(index as i32) / CAP_INTERPOLATION_DIVISOR);
     if interpolated < 0 {
