@@ -18,7 +18,7 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
-    analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
+    analog::pbus::{ForceTxRx, ForceTxRxDepth},
     channel::ChannelRequest,
     port_error::PhyTargetPortError,
     record::WaitSite,
@@ -325,7 +325,7 @@ fn common_inner<A: Answers>(
         hardware,
         &mut NoopPhyObserver,
         state,
-        PhyForceTxRxDepth::OUTERMOST.nested(),
+        ForceTxRxDepth::Outermost.nested(),
         request,
     )
     .map(|_| ())

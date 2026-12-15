@@ -329,7 +329,7 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
 /// back to its nesting); two in, the publication alone.
 #[test]
 fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
-    use crate::analog::pbus::{ForceTxRx, PhyForceTxRxDepth};
+    use crate::analog::pbus::ForceTxRxDepth;
     let image = crate::calibration::bluetooth::calculate_bluetooth_tx_gain(
         crate::calibration::bluetooth::PhyBluetoothTxGainParameters {
             seed: [0x0101_0101; 6],
@@ -339,11 +339,10 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
             base: 0,
         },
     );
-    let outermost = PhyForceTxRxDepth::OUTERMOST;
-    for (depth, before, after) in [
-        (outermost, Some(ForceTxRx::Hold), Some(ForceTxRx::Release)),
-        (outermost.nested(), None, Some(ForceTxRx::Hold)),
-        (outermost.nested().nested(), None, None),
+    for depth in [
+        ForceTxRxDepth::Outermost,
+        ForceTxRxDepth::Outermost.nested(),
+        ForceTxRxDepth::Outermost.nested().nested(),
     ] {
         let difference = compare_runs(
             || devices(Conversion::After(0), IDLE),
@@ -356,13 +355,11 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
             },
             |log| {
                 let _ = on(log, |timer, registers, _| {
-                    if let Some(force) = before {
-                        crate::analog::pbus::force_txrx::<_>(timer, registers, force);
-                    }
+                    use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
+                    let mut count = vendor_count(depth);
+                    vendor_force_txrx_off(timer, registers, &mut count, PairCall::Enter);
                     crate::hardware::publish_bluetooth_tx_gain_memory(registers, &image);
-                    if let Some(force) = after {
-                        crate::analog::pbus::force_txrx::<_>(timer, registers, force);
-                    }
+                    vendor_force_txrx_off(timer, registers, &mut count, PairCall::Leave);
                 });
             },
         );

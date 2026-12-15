@@ -40,7 +40,7 @@ use oer_chips_esp32s31_hal::{
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
-    analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
+    analog::pbus::{ForceTxRx, ForceTxRxDepth},
     port_error::PhyTargetPortError,
     record::WaitSite,
     scope::{Level, within},
@@ -527,7 +527,7 @@ where
                                 off.registers,
                                 observer,
                                 state,
-                                PhyForceTxRxDepth::OUTERMOST.nested(),
+                                ForceTxRxDepth::Outermost.nested(),
                                 request,
                             )
                             .map_err(Failure::Channel)
@@ -680,9 +680,18 @@ where
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
     let image = state.wifi_tracking_gain_image(channel.frequency, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, &image);
-    if let Some(force) = PhyForceTxRxDepth::OUTERMOST.nested().leave() {
-        crate::analog::pbus::force_txrx::<_>(counter, registers, force);
-    }
+    // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
+    // nested inside the pass's.
+    let Ok(()) = crate::scope::within(
+        crate::analog::pbus::ForceTxRxPair {
+            counter,
+            registers,
+            depth: ForceTxRxDepth::Outermost.nested(),
+        },
+        |pair| {
+            crate::hardware::publish_phy_tx_gain_memory(pair.registers, &image);
+            Ok::<_, core::convert::Infallible>(())
+        },
+    );
     Ok(())
 }

@@ -36,7 +36,10 @@ use oer_chips_esp32s31_hal::{system::owner::SharedPhyAccess, types::PhyBbpllCali
 
 use super::PhyObserver;
 use crate::{
-    analog::{i2c::Byte, pbus::PhyForceTxRxDepth},
+    analog::{
+        i2c::Byte,
+        pbus::{ForceTxRxDepth, ForceTxRxPair},
+    },
     channel::{
         ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, tx_cap_value,
         wifi_tx_gain_image,
@@ -99,36 +102,6 @@ impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
     }
 }
 
-/// The forced TX/RX of `phy_force_txrx_off_new`'s pair at `depth`: what
-/// its enter and its leave select, nothing where they select nothing.
-struct Forced<'r, 'k, K: ?Sized, R> {
-    counter: &'k K,
-    registers: &'r mut R,
-    depth: PhyForceTxRxDepth,
-}
-
-impl<K, R> Level for Forced<'_, '_, K, R>
-where
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
-{
-    type Fault = Infallible;
-
-    fn set_up(&mut self) -> Result<(), Infallible> {
-        if let Some(force) = self.depth.enter() {
-            crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, force);
-        }
-        Ok(())
-    }
-
-    fn take_down(&mut self) -> Result<(), Infallible> {
-        if let Some(force) = self.depth.leave() {
-            crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, force);
-        }
-        Ok(())
-    }
-}
-
 /// The BBPLL's calibration: enabled at its set-up, disabled at its
 /// take-down.
 struct BbpllCalibration<'r, R> {
@@ -170,7 +143,7 @@ pub fn channel<K, R, O>(
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
     request: ChannelRequest,
 ) -> Result<(), Failure>
 where
@@ -184,12 +157,12 @@ where
         },
         |agc: &mut AgcOff<'_, R>| {
             within(
-                Forced::<_, _> {
+                ForceTxRxPair {
                     counter,
                     registers: &mut *agc.registers,
                     depth,
                 },
-                |forced: &mut Forced<'_, '_, K, R>| {
+                |forced: &mut ForceTxRxPair<'_, '_, K, R>| {
                     within(
                         BbpllCalibration {
                             registers: &mut *forced.registers,
@@ -222,7 +195,7 @@ fn tune<K, R, O>(
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
     request: ChannelRequest,
 ) -> Result<(), Failure>
 where
@@ -296,7 +269,7 @@ fn publish_wifi_gain<K, R>(
     registers: &mut R,
     state: &PhyState,
     tuned: crate::analog::rfpll::TableFrequency,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
 ) where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
@@ -312,13 +285,19 @@ fn publish_wifi_gain<K, R>(
     // section 3), so the publication is unconditional. The analysis leaves
     // 2 544 accesses with an unknown address: a write it cannot place is
     // not excluded.
-    crate::hardware::publish_phy_tx_gain_memory(registers, &image);
     // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
-    // nested inside this one: its enter selects nothing at any depth past
-    // the outermost, its leave forces again at depth one.
-    if let Some(force) = depth.nested().leave() {
-        crate::analog::pbus::force_txrx::<_>(counter, registers, force);
-    }
+    // nested inside this one.
+    let Ok(()) = within(
+        ForceTxRxPair {
+            counter,
+            registers,
+            depth: depth.nested(),
+        },
+        |pair| {
+            crate::hardware::publish_phy_tx_gain_memory(pair.registers, &image);
+            Ok::<_, Infallible>(())
+        },
+    );
 }
 
 /// Channel 14's branch, with its option on: channel 14's field for the
@@ -339,7 +318,7 @@ fn channel_14_branch<K, R>(
     registers: &mut R,
     state: &PhyState,
     tuned: crate::analog::rfpll::TableFrequency,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
 ) where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,

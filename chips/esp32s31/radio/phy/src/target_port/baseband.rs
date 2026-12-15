@@ -205,7 +205,7 @@ where
         state,
         done,
         // Nested in the registration's force-TX/RX pair.
-        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+        crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
     )
     .map_err(Stop::Port)?
     .map_err(|failure| Stop::Failure(Failure::BluetoothTxGain(failure)))?;
@@ -299,7 +299,7 @@ where
         registers,
         observer,
         state,
-        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
+        crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
         request,
     )
     .map_err(|failure| Stop::Failure(Failure::Channel(failure)))

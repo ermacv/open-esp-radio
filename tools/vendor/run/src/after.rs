@@ -8,7 +8,7 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
 };
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
-    ChannelRequest, NoopPhyObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort, PhyState,
+    ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
     PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
@@ -486,7 +486,7 @@ impl Family {
                     hardware,
                     &mut NoopPhyObserver,
                     state,
-                    PhyForceTxRxDepth::OUTERMOST,
+                    ForceTxRxDepth::Outermost,
                     width.request(),
                 )
                 .map(|()| format!("{:?}", width.request()))

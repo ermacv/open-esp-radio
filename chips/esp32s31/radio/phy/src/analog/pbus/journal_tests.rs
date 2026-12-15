@@ -384,21 +384,49 @@ fn the_table_lays_sixty_entries_in_twelve_contiguous_groups() {
     }
 }
 
+/// A pair at each depth writes what the vendor's count writes around the
+/// pair's body: at the outermost the force before and the release after;
+/// nested once nothing before and the force again after; deeper nothing.
 #[test]
-fn a_pair_runs_by_its_depth_the_force_and_release_or_the_force_again_or_nothing() {
-    use super::PhyForceTxRxDepth as Depth;
-    let outermost = Depth::OUTERMOST;
-    assert_eq!(
-        (outermost.enter(), outermost.leave()),
-        (Some(ForceTxRx::Hold), Some(ForceTxRx::Release))
-    );
-    let nested = outermost.nested();
-    assert_eq!(
-        (nested.enter(), nested.leave()),
-        (None, Some(ForceTxRx::Hold))
-    );
-    let deeper = nested.nested();
-    assert_eq!((deeper.enter(), deeper.leave()), (None, None));
+fn a_pair_writes_what_the_vendor_s_count_writes_at_each_depth() {
+    use super::{ForceTxRxDepth, ForceTxRxPair};
+    use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
+    for depth in [
+        ForceTxRxDepth::Outermost,
+        ForceTxRxDepth::Outermost.nested(),
+        ForceTxRxDepth::Outermost.nested().nested(),
+    ] {
+        let script = PbusScript::Idle(HostIdle::AtFirstRead);
+        let difference = compare_runs(
+            || devices(script, WifiBaseband::Enabled),
+            |log| {
+                marked(log, |counter, _, hardware| {
+                    let Ok(()) = crate::scope::within(
+                        ForceTxRxPair {
+                            counter,
+                            registers: hardware,
+                            depth,
+                        },
+                        |_| {
+                            settle(counter, 7);
+                            Ok::<_, core::convert::Infallible>(())
+                        },
+                    );
+                });
+            },
+            |log| {
+                marked(log, |counter, _, hardware| {
+                    let mut count = vendor_count(depth);
+                    vendor_force_txrx_off(counter, hardware, &mut count, PairCall::Enter);
+                    settle(counter, 7);
+                    vendor_force_txrx_off(counter, hardware, &mut count, PairCall::Leave);
+                });
+            },
+        );
+        assert_eq!(difference, None, "{depth:?}");
+    }
+    // The depths nest no deeper than three.
+    assert_eq!(ForceTxRxDepth::Deeper.nested(), ForceTxRxDepth::Deeper);
 }
 
 /// The groups of complete rev0 ROM `phy_set_pbus_mem`: each group's
