@@ -283,3 +283,19 @@ fn the_entries_copy_and_clear_the_spans_in_the_table_s_order() {
     let distinct: BTreeSet<&&str> = labels.iter().collect();
     assert_eq!(labels.len(), distinct.len());
 }
+
+#[test]
+fn the_committed_boot_chain_files_are_the_table_s() {
+    const REGENERATE: &str = "run `cargo registers generate --chip esp32s31`";
+    let sections = family().unwrap();
+    assert!(
+        include_str!("../../../platform/layout/src/generated/zeroed-regions.rs")
+            == generate::zeroed_regions(&sections),
+        "the layout's generated/zeroed-regions.rs is not the table's: {REGENERATE}"
+    );
+    assert!(
+        include_str!("../../../platform/bootstrap/src/generated/entry.s")
+            == generate::bootstrap_entry(&sections).unwrap(),
+        "the bootstrap's generated/entry.s is not the table's: {REGENERATE}"
+    );
+}

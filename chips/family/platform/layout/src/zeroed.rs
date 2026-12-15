@@ -5,10 +5,11 @@
 //! image, and the boot clears the range. A static placed there by name must
 //! therefore start as all zero bytes, or its initializer is silently lost; the
 //! image linker (`tools/image/checks`) refuses a link in which an input there
-//! carries one. [`RUNTIME_ZEROED_REGIONS`] is made from the family's
-//! `[[sections]]` (`oer_chips_family_facts::sections`), which also gives the
-//! chip profiles' `[staged] zeroed-inputs`; a test keeps it equal to the
-//! linker script.
+//! carries one. [`RUNTIME_ZEROED_REGIONS`] is generated into the tree
+//! (`generated/zeroed-regions.rs`, by `cargo registers generate`) from the
+//! family's `[[sections]]` (`oer_chips_family_facts::sections`), which also
+//! gives the chip profiles' `[staged] zeroed-inputs`; a test of that crate
+//! keeps it equal to the table, and one here to the linker script.
 
 /// One output section the boot zeroes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,7 +26,7 @@ pub struct ZeroedRegion {
     pub inputs: &'static [&'static str],
 }
 
-include!(concat!(env!("OUT_DIR"), "/zeroed-regions.rs"));
+include!("generated/zeroed-regions.rs");
 
 /// Whether an input section named `name` lands in a zeroed region.
 pub fn is_zeroed_input(name: &str) -> bool {

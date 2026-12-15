@@ -13,9 +13,6 @@ description = "Staged-boot layout contract of the Espressif chips: address map t
 # script (requires std).
 build = []
 
-[build-dependencies]
-oer-chips-family-facts = { path = "../../facts" }
-
 [lints]
 workspace = true
 

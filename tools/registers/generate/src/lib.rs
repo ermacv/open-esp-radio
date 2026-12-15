@@ -58,14 +58,23 @@ pub struct Outputs {
     pub pac: PathBuf,
     /// The linker fragment of the chip's images.
     pub linker: PathBuf,
+    /// The family layout crate's zeroed regions, from the family's
+    /// `[[sections]]`: every chip's run writes the same.
+    pub zeroed_regions: PathBuf,
+    /// The family bootstrap entry's stack and clear, from the family's
+    /// `[[sections]]`.
+    pub bootstrap_entry: PathBuf,
 }
 
 impl Outputs {
     pub fn of(root: &Path, chip: &str) -> Self {
+        let family = root.join("chips/family/platform");
         let chip = root.join("chips").join(chip);
         Self {
             pac: chip.join("pac/src/generated.rs"),
             linker: chip.join("platform/layout/linker/dma-window.x"),
+            zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
+            bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
         }
     }
 }
@@ -86,6 +95,10 @@ pub struct Rendered {
     pub pac: String,
     /// The linker fragment of the chip's images.
     pub linker: String,
+    /// The family layout crate's zeroed regions.
+    pub zeroed_regions: String,
+    /// The family bootstrap entry's stack and clear.
+    pub bootstrap_entry: String,
 }
 
 /// Render every output of `chip` from its model below the checkout `root`
@@ -111,7 +124,16 @@ pub fn render(
         rustfmt_limit,
     )?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
-    Ok(Rendered { pac, linker })
+    let sections = oer_chips_family_facts::sections::family().map_err(|error| error.to_string())?;
+    let zeroed_regions = oer_chips_family_facts::generate::zeroed_regions(&sections);
+    let bootstrap_entry = oer_chips_family_facts::generate::bootstrap_entry(&sections)
+        .map_err(|error| error.to_string())?;
+    Ok(Rendered {
+        pac,
+        linker,
+        zeroed_regions,
+        bootstrap_entry,
+    })
 }
 
 /// Render every output of `chip` ([`render`]) and write them in `fs`, or
@@ -129,9 +151,16 @@ pub fn generate(
     let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
     let linker_path = host::destination(fs, &outputs.linker)?;
+    let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
+    let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
     host::publish(
         fs,
-        &[(&pac_path, rendered.pac), (&linker_path, rendered.linker)],
+        &[
+            (&pac_path, rendered.pac),
+            (&linker_path, rendered.linker),
+            (&zeroed_path, rendered.zeroed_regions),
+            (&entry_path, rendered.bootstrap_entry),
+        ],
         check,
     )
 }
