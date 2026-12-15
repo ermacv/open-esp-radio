@@ -2,6 +2,7 @@
 //! gives, the register modules of the type module and the accessor methods
 //! of an owner that reaches a template's words.
 
+use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -409,7 +410,7 @@ pub(super) struct Elem {
     /// The snake-case stem of a per-element accessor.
     pub(super) stem: String,
     /// From the block's base.
-    pub(super) offset: u64,
+    pub(super) offset: Offset,
 }
 
 /// One register template of a type and the accessors its fields' classes
@@ -423,7 +424,7 @@ pub(super) struct Template<'m> {
     pub(super) elements: Vec<Elem>,
     /// `(offset, stride, count)` when the elements are one evenly spaced
     /// array, indexed by `oer_portable_bounded::Index<count>`.
-    pub(super) array: Option<(u64, u64, u64)>,
+    pub(super) array: Option<(Offset, Offset, u64)>,
     pub(super) fields: Vec<FieldPlan<'m>>,
     pub(super) fifo: bool,
     pub(super) port: bool,
@@ -754,9 +755,10 @@ impl<'m> TypePlan<'m> {
             let array = if let Some(dim) = register.dim
                 && !key.contains('.')
             {
+                // The type file's numbers, one step inside.
                 Some((
-                    u64::from(register.offset),
-                    u64::from(dim.stride),
+                    Offset::new(register.offset),
+                    Offset::new(dim.stride),
                     u64::from(dim.count),
                 ))
             } else if key.contains("%s") {
@@ -835,7 +837,7 @@ impl<'m> TypePlan<'m> {
                 template
                     .elements
                     .first()
-                    .map_or(u64::MAX, |element| element.offset),
+                    .map_or(Offset::new(u32::MAX), |element| element.offset),
                 template.key.clone(),
             )
         });
@@ -922,7 +924,7 @@ impl<'m> TypePlan<'m> {
     }
 
     /// The template and element at `offset` from the block's base.
-    pub(super) fn element(&self, offset: u64) -> Option<(&Template<'m>, &Elem)> {
+    pub(super) fn element(&self, offset: Offset) -> Option<(&Template<'m>, &Elem)> {
         self.templates.iter().find_map(|template| {
             template
                 .elements
@@ -944,7 +946,7 @@ fn key_stem(key: &str, prefix: &str) -> String {
     names::snake(&joined)
 }
 
-fn arithmetic(elements: &[Elem]) -> Option<(u64, u64, u64)> {
+fn arithmetic(elements: &[Elem]) -> Option<(Offset, Offset, u64)> {
     let [first, second, ..] = elements else {
         return None;
     };
@@ -952,7 +954,7 @@ fn arithmetic(elements: &[Elem]) -> Option<(u64, u64, u64)> {
     let even = elements
         .windows(2)
         .all(|pair| matches!(pair, [a, b] if b.offset.checked_sub(a.offset) == Some(stride)));
-    (even && stride > 0).then_some((first.offset, stride, elements.len() as u64))
+    (even && stride > Offset::new(0)).then_some((first.offset, stride, elements.len() as u64))
 }
 
 fn field_plan<'m>(
@@ -1952,18 +1954,18 @@ fn render_range(output: &mut String, field: &FieldPlan<'_>, min: u32, max: u32) 
 /// an array by an `oer_portable_bounded::Index`.
 #[derive(Clone, Copy)]
 pub(super) enum Call {
-    Fixed(u64),
+    Fixed(Offset),
     Indexed {
-        offset: u64,
-        stride: u64,
+        offset: Offset,
+        stride: Offset,
         count: u64,
     },
     /// One byte register, by its own byte access.
-    FixedByte(u64),
+    FixedByte(Offset),
     /// Every element of an array of byte registers.
     IndexedByte {
-        offset: u64,
-        stride: u64,
+        offset: Offset,
+        stride: Offset,
         count: u64,
     },
 }
@@ -2433,14 +2435,21 @@ fn render_shared(
             count,
         } => (0..count)
             .map(|element| {
+                let at = u32::try_from(element)
+                    .ok()
+                    .and_then(|element| stride.checked_mul(element))
+                    .and_then(|repeat| offset.checked_add(repeat))
+                    .ok_or_else(|| {
+                        Error::new(&template.key, "an element lies past 32 bits of its block")
+                    })?;
                 let name = template
                     .elements
                     .iter()
-                    .find(|candidate| candidate.offset == offset + element * stride)
+                    .find(|candidate| candidate.offset == at)
                     .map_or_else(|| format!("{stem}_{element}"), |found| found.stem.clone());
-                (name, offset + element * stride)
+                Ok((name, at))
             })
-            .collect(),
+            .collect::<Result<Vec<_>, Error>>()?,
     };
     let name = &template.key;
     let module = template.module();
@@ -2549,7 +2558,7 @@ pub(super) fn render_split_triggers(
     body: &mut String,
     template: &Template<'_>,
     stem: &str,
-    offset: u64,
+    offset: Offset,
     fields: &BTreeSet<String>,
     divided: bool,
 ) {

@@ -9,6 +9,7 @@
 //! after the shared control, never one per user, so no user's name hides
 //! that the bit is also another's. Mux links get none.
 
+use oer_tools_analysis_address::Offset;
 use std::{collections::BTreeSet, fmt::Write as _};
 
 use super::{
@@ -47,13 +48,19 @@ pub(super) fn render(
     owner: &Owner<'_>,
     mode: Mode,
     model: &ChipModel,
-    acknowledged: &BTreeSet<u64>,
+    acknowledged: &BTreeSet<Offset>,
 ) -> Result<(), Error> {
     if mode != Mode::Owned {
         return Ok(());
     }
     for control in controls(model) {
-        let Some(offset) = control.address.checked_sub(owner.base) else {
+        // A control outside the owner's instance is another owner's.
+        let Some(offset) = control
+            .address
+            .checked_sub(owner.base)
+            .and_then(|offset| u32::try_from(offset).ok())
+            .map(Offset::new)
+        else {
             continue;
         };
         if !owner.words.owned.contains(&offset) || acknowledged.contains(&offset) {

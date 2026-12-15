@@ -1,6 +1,7 @@
 //! One block type file: loading, every check on its own, the elements it
 //! expands to and its resolved review.
 
+use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -151,11 +152,18 @@ pub struct Element {
     /// The expanded name below the instance: `REGISTER`, `REGCLK_1`, `T1.CONFIG`.
     pub name: String,
     /// From the block's base.
-    pub offset: u64,
+    pub offset: Offset,
     /// Bits.
     pub width: u32,
     /// The group template the element repeats in, if any.
     pub group: Option<String>,
+}
+
+impl Element {
+    /// The offset just past its last byte: none past 32 bits of the block.
+    pub fn end(&self) -> Option<Offset> {
+        self.offset.checked_add(Offset::new(self.width / 8))
+    }
 }
 
 /// A validated block type.
@@ -935,45 +943,75 @@ fn elements(
     let mut out = Vec::new();
     out.try_reserve_exact(count)
         .map_err(|error| context.error(&file.header.name, ErrorKind::Allocation(error)))?;
+    // The type file's offsets and strides, one step inside; an element past
+    // 32 bits of its block is refused.
+    let past = |entity: &str| {
+        context.error(
+            entity,
+            ErrorKind::RegisterGeometry("an element lies past 32 bits of its block".to_owned()),
+        )
+    };
     let mut push = |key: String,
                     name: &str,
-                    base: u64,
+                    base: Offset,
                     prefix: &str,
                     group: Option<&str>,
-                    register: &Register| {
+                    register: &Register|
+     -> Result<(), Error> {
         let group = group.map(str::to_owned);
         let width = register_width(space, register);
-        let offset = base + u64::from(register.offset);
-        match register.dim {
-            None => out.push(Element {
-                key,
-                name: format!("{prefix}{name}"),
+        let entity = format!("{prefix}{name}");
+        let offset = base
+            .checked_add(Offset::new(register.offset))
+            .ok_or_else(|| past(&entity))?;
+        let mut place = |name: String, offset: Offset| {
+            let element = Element {
+                key: key.clone(),
+                name,
                 offset,
                 width,
-                group,
-            }),
+                group: group.clone(),
+            };
+            element.end().ok_or_else(|| past(&element.name))?;
+            out.push(element);
+            Ok::<(), Error>(())
+        };
+        match register.dim {
+            None => place(entity, offset)?,
             Some(dim) => {
                 for index in 0..dim.count {
-                    out.push(Element {
-                        key: key.clone(),
-                        name: format!(
+                    let at = Offset::new(dim.stride)
+                        .checked_mul(index)
+                        .and_then(|repeat| offset.checked_add(repeat))
+                        .ok_or_else(|| past(&entity))?;
+                    place(
+                        format!(
                             "{prefix}{}",
                             name.replace("%s", &dim.first.wrapping_add(index).to_string())
                         ),
-                        offset: offset + u64::from(index) * u64::from(dim.stride),
-                        width,
-                        group: group.clone(),
-                    });
+                        at,
+                    )?;
                 }
             }
         }
+        Ok(())
     };
     for register in &file.registers {
-        push(register.name.clone(), &register.name, 0, "", None, register);
+        push(
+            register.name.clone(),
+            &register.name,
+            Offset::new(0),
+            "",
+            None,
+            register,
+        )?;
     }
     for group in &file.groups {
         for index in 0..group.count {
-            let base = u64::from(group.offset) + u64::from(index) * u64::from(group.stride);
+            let base = Offset::new(group.stride)
+                .checked_mul(index)
+                .and_then(|repeat| Offset::new(group.offset).checked_add(repeat))
+                .ok_or_else(|| past(&group.name))?;
             let prefix = format!("{}.", group.name.replace("%s", &index.to_string()));
             for register in &group.registers {
                 push(
@@ -983,7 +1021,7 @@ fn elements(
                     &prefix,
                     Some(&group.name),
                     register,
-                );
+                )?;
             }
         }
     }
@@ -1010,7 +1048,7 @@ fn check_elements(
     }
     for element in elements {
         let entity = format!("{name}.{}", element.name);
-        if !element.offset.is_multiple_of(u64::from(element.width / 8)) {
+        if !element.offset.get().is_multiple_of(element.width / 8) {
             return Err(context.error(
                 &entity,
                 ErrorKind::RegisterGeometry("expanded offset is not naturally aligned".to_owned()),
@@ -1025,7 +1063,7 @@ fn check_elements(
                 ErrorKind::Duplicate(format!("register or group element {group}")),
             ));
         }
-        if space == Space::AnalogI2c && element.offset + u64::from(element.width / 8) > 256 {
+        if space == Space::AnalogI2c && element.end().is_none_or(|end| end > Offset::new(256)) {
             return Err(context.error(
                 &entity,
                 ErrorKind::RegisterGeometry(format!(
@@ -1037,7 +1075,7 @@ fn check_elements(
     }
     for pair in elements.windows(2) {
         if let [first, second] = pair
-            && first.offset + u64::from(first.width / 8) > second.offset
+            && first.end().is_none_or(|end| end > second.offset)
         {
             return Err(context.error(
                 format!("{name}.{}", second.name),
@@ -1063,11 +1101,10 @@ fn check_group_spans(
         let members = elements
             .iter()
             .filter(|element| element.group.as_deref() == Some(group.name.as_str()));
-        let start = u64::from(group.offset);
-        let end = members
-            .map(|element| element.offset + u64::from(element.width / 8))
-            .max()
-            .unwrap_or(start);
+        let start = Offset::new(group.offset);
+        // Every element's end is within 32 bits: the elements' reading
+        // refused any other.
+        let end = members.filter_map(Element::end).max().unwrap_or(start);
         (start, end)
     };
     for group in groups {
@@ -1075,7 +1112,7 @@ fn check_group_spans(
         if let Some(element) = elements.iter().find(|element| {
             element.group.as_deref() != Some(group.name.as_str())
                 && element.offset < end
-                && element.offset + u64::from(element.width / 8) > start
+                && element.end().is_none_or(|element_end| element_end > start)
         }) {
             return Err(context.error(
                 format!("{name}.{}", element.name),

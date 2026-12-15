@@ -23,6 +23,7 @@
 //! above renders nothing and is refused; the loader refuses the other
 //! kinds' such records, or their types cannot write them.
 
+use oer_tools_analysis_address::Offset;
 use std::fmt::Write as _;
 
 use super::{
@@ -40,7 +41,7 @@ use crate::{
 /// How the owner reaches one element.
 struct Reached<'t, 'm> {
     template: &'t Template<'m>,
-    offset: u64,
+    offset: Offset,
 }
 
 fn element<'t, 'm>(
@@ -59,7 +60,7 @@ fn element<'t, 'm>(
             format!("{identity} is no MMIO register"),
         ));
     };
-    let offset = address.wrapping_sub(owner.base);
+    let offset = super::owners::offset_in(address, owner.base, identity)?;
     let (template, _) = plan
         .element(offset)
         .ok_or_else(|| Error::new(entity, format!("{identity} is no element of its type")))?;
@@ -250,12 +251,14 @@ fn render_element_range(
             .template
             .array
             .ok_or_else(|| Error::new(entity, "an element range needs one evenly spaced array"))?;
+        // The element's place in its array: its distance from the first in
+        // whole strides.
         let position = target
             .offset
             .checked_sub(offset)
-            .filter(|from| stride != 0 && from % stride == 0)
-            .map(|from| from / stride);
-        if position != Some(u64::from(index)) {
+            .filter(|from| stride != Offset::new(0) && from.get() % stride.get() == 0)
+            .map(|from| from.get() / stride.get());
+        if position != Some(index) {
             return Err(Error::new(
                 entity,
                 format!("{identity} is not element {index} of its array"),
@@ -268,8 +271,8 @@ fn render_element_range(
     };
     // The write names only the selected elements, from element `first`: the
     // owner needs to hold exactly those words, not the whole array.
-    let base = u64::from(first)
-        .checked_mul(stride)
+    let base = stride
+        .checked_mul(first)
         .and_then(|from| offset.checked_add(from))
         .ok_or_else(|| Error::new(entity, "the element range overflows its block"))?;
     doc(

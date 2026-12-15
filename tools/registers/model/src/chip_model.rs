@@ -491,11 +491,11 @@ fn check_instances(
             }
             context.sources(&instance.name, &hart_local.sources)?;
         }
-        if let Some(element) = block_type
-            .elements
-            .iter()
-            .find(|element| element.offset + u64::from(element.width / 8) > extent.size)
-        {
+        if let Some(element) = block_type.elements.iter().find(|element| {
+            element
+                .end()
+                .is_none_or(|end| u64::from(end.get()) > extent.size)
+        }) {
             return Err(fail(ErrorKind::OutsideExtent(format!(
                 "{}.{}",
                 instance.name, element.name
@@ -821,11 +821,11 @@ fn expand(
             let fail = |kind| context.error(&identity, kind);
             let location = match placed {
                 Placed::Mmio(base) => Location::Mmio {
-                    address: base + element.offset,
+                    address: base + u64::from(element.offset.get()),
                 },
                 Placed::Analog(block) => Location::AnalogI2c(AnalogAddress {
                     block,
-                    index: u8::try_from(element.offset).map_err(|_| {
+                    index: u8::try_from(element.offset.get()).map_err(|_| {
                         fail(ErrorKind::RegisterGeometry(
                             "analog byte index is above 0xff".to_owned(),
                         ))

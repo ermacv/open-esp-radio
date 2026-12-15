@@ -3232,6 +3232,7 @@ name = "oer-tools-registers-model"
 version = "0.1.0"
 dependencies = [
  "oer-chips-family-facts",
+ "oer-tools-analysis-address",
  "oer-tools-os-durable",
  "oer-tools-registers-contracts",
  "serde",
