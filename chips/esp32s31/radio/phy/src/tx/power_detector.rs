@@ -98,7 +98,11 @@ pub(crate) fn pwdet<K: oer_portable_settle::SettleCounter + crate::wait::WaitTal
                     let (registers, record) = path.parts();
                     // Rev0 ROM `phy_pwdet_ref_code+0x1c` calls the original
                     // `phy_start_tx_tone_step(1, 0x80, 0x50, 0, 0, 0)`.
-                    crate::hardware::configure_phy_power_control_tone(registers, 0x80, 0x50);
+                    crate::hardware::configure_phy_power_control_tone(
+                        registers,
+                        crate::hardware::ToneSelector::Calibration,
+                        0x50,
+                    );
                     let [first, second, last] = REFERENCE_CONTROLS;
                     let mut reference_codes = [0_i16; 2];
                     for (code, control) in reference_codes.iter_mut().zip([first, second]) {

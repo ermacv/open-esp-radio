@@ -369,7 +369,7 @@ pub(crate) fn bluetooth_tx_cap<
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointRequest {
     pub target: i16,
-    pub tone_selector: u16,
+    pub tone_selector: crate::hardware::ToneSelector,
     pub base_attenuation: i16,
     pub initial_serial_error: i16,
     pub reference_codes: [i16; 2],
@@ -439,14 +439,6 @@ impl TxPowerWritten<'_> {
 /// (oer-notes/research/620-step2-2026-12-07.md, section 1).
 const TARGET_ADJUSTMENT: u8 = 0;
 
-/// The tone selector of the TX power's Bluetooth mode.
-///
-/// SOURCE: pinned libphy `phy_init.o`, the initial `.data` of
-/// `phy_param[3]` = 0x20, the same in the 22 vendor calibration blobs of
-/// tasks/601, read by `phy_tx_pwctrl_init_cal_new`'s Bluetooth branch
-/// (oer-notes/research/620-step2-2026-12-07.md, section 1).
-const BLUETOOTH_TONE_SELECTOR: u16 = 0x20;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PhyTxPowerMode {
     /// Mode zero, `phy_tx_pwctrl_init`'s: in its own environment, the
@@ -466,10 +458,10 @@ impl PhyTxPowerMode {
         }
     }
 
-    const fn tone_selector(self) -> u16 {
+    const fn tone_selector(self) -> crate::hardware::ToneSelector {
         match self {
-            Self::Wifi => 0x80,
-            Self::Bluetooth => BLUETOOTH_TONE_SELECTOR,
+            Self::Wifi => crate::hardware::ToneSelector::Calibration,
+            Self::Bluetooth => crate::hardware::ToneSelector::Bluetooth,
         }
     }
 
@@ -833,7 +825,11 @@ fn reference_codes<K: oer_portable_settle::SettleCounter + crate::wait::WaitTall
 ) -> Result<[i16; 2], PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::power_detector::write_reference;
     let [first, second, last] = REFERENCE_CONTROLS;
-    crate::hardware::configure_phy_power_control_tone(registers, 0x80, 0x50);
+    crate::hardware::configure_phy_power_control_tone(
+        registers,
+        crate::hardware::ToneSelector::Calibration,
+        0x50,
+    );
     let mut codes = [0_i16; 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {
         write_reference(registers, control);

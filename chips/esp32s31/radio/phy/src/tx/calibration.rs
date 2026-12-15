@@ -98,7 +98,7 @@ pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> i16 {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerAttenuationRequest {
-    pub tone_selector: u16,
+    pub tone_selector: crate::hardware::ToneSelector,
     pub initial_attenuation: u8,
     pub target_power: i16,
     pub reference_codes: [i16; 2],
@@ -128,7 +128,7 @@ type TxCapChannel = Index<{ TX_CAP_CHANNELS.len() }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxCapSearchRequest {
-    pub tone_selector: u16,
+    pub tone_selector: crate::hardware::ToneSelector,
     pub attenuation: u8,
 }
 
@@ -804,7 +804,7 @@ pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTa
                         counter,
                         registers,
                         PhyPowerAttenuationRequest {
-                            tone_selector: 0x80,
+                            tone_selector: crate::hardware::ToneSelector::Calibration,
                             initial_attenuation: attenuation,
                             target_power: 0x28,
                             reference_codes: parameters.reference_codes,
@@ -818,7 +818,7 @@ pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTa
                     counter,
                     registers,
                     PhyTxCapSearchRequest {
-                        tone_selector: 0x80,
+                        tone_selector: crate::hardware::ToneSelector::Calibration,
                         attenuation,
                     },
                     record,

@@ -116,7 +116,7 @@ pub struct PhyRxIqCoverOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationRequest {
-    pub selector: u16,
+    pub selector: crate::hardware::ToneSelector,
     pub attenuation: u8,
     pub exponent: u8,
 }
@@ -129,7 +129,7 @@ pub struct PhyRxIqRfCalibrationOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqDataRequest {
-    pub selector: u16,
+    pub selector: crate::hardware::ToneSelector,
     pub attenuation: u8,
 }
 

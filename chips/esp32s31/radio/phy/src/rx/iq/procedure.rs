@@ -47,7 +47,7 @@ const GAIN_PASSES: u8 = 2;
 
 /// The gain search's tone selector, both passes. SOURCE: libphy
 /// `phy_set_rx_gain_cal_iq_new`.
-const SELECTOR: u16 = 0x80;
+const SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::Calibration;
 
 /// The total power's estimator control. SOURCE: libphy
 /// `phy_set_rx_gain_cal_iq_new`.
@@ -299,7 +299,7 @@ impl<R: SharedPhyAccess> Level for SearchTone<'_, R> {
 struct RfTone<'a, R> {
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    selector: u16,
+    selector: crate::hardware::ToneSelector,
     attenuation: u8,
 }
 

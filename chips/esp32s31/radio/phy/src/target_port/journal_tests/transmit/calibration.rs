@@ -103,7 +103,7 @@ mod power_attenuation {
 
     fn request(initial_attenuation: u8) -> PhyPowerAttenuationRequest {
         PhyPowerAttenuationRequest {
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             initial_attenuation,
             target_power: 0,
             reference_codes: LOW_REFERENCE_CODES,
@@ -308,7 +308,7 @@ mod tx_cap {
 
     fn request() -> PhyTxCapSearchRequest {
         PhyTxCapSearchRequest {
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             attenuation: ATTENUATION,
         }
     }
@@ -445,7 +445,7 @@ mod tx_cap {
                         counter,
                         hardware,
                         PhyPowerAttenuationRequest {
-                            tone_selector: 0x80,
+                            tone_selector: crate::hardware::ToneSelector::Calibration,
                             // SOURCE: `phy_param[24]`, 0x50.
                             initial_attenuation: 0x50,
                             target_power: 0x28,

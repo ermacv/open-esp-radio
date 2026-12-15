@@ -21,7 +21,7 @@ const ENTER_PBUS_COUNT: u8 = 11;
 const EXIT_PBUS_COUNT: u8 = 7;
 const INITIAL_DCO: u16 = 0x100;
 pub(crate) const MAX_DCO: u16 = 0x1ff;
-const TONE_SELECTOR: u16 = 600;
+const TONE_SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::TxDc;
 const TONE_STEP: u8 = 120;
 const TX_GAINS: [u16; PHY_TX_DC_GAIN_COUNT as usize] = [0, 128, 256, 32, 160];
 

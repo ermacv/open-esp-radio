@@ -45,7 +45,7 @@ const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
 pub struct PhyTxIqMisPowerRequest {
     pub polarity: TxIqMismatchPolarity,
     pub attenuation: u8,
-    pub selector: u16,
+    pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
 
@@ -63,7 +63,7 @@ pub enum PhyTxIqCoefficientKind {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverRequest {
     pub attenuation: u8,
-    pub selector: u16,
+    pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
 
@@ -85,7 +85,7 @@ pub struct PhyTxIqCalibrationRequest {
     pub variant: PhyTxIqCalibrationVariant,
     pub environment: PhyTxCalibrationParameters,
     pub attenuation: u8,
-    pub selector: u16,
+    pub selector: crate::hardware::ToneSelector,
     pub reference_codes: [i16; 2],
 }
 

@@ -31,7 +31,7 @@ mod power_control_point {
     fn request(base: i16, serial: i16) -> PhyPowerControlPointRequest {
         PhyPowerControlPointRequest {
             target: TARGET,
-            tone_selector: 0x80,
+            tone_selector: crate::hardware::ToneSelector::Calibration,
             base_attenuation: base,
             initial_serial_error: serial,
             reference_codes: LOW_REFERENCE_CODES,
