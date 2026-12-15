@@ -165,7 +165,7 @@ fn vendor_power(
         Err(failure) => Ok(Err(failure)),
         Ok(outcome) => {
             restored?;
-            Ok(exited.map_or(Ok(outcome), |fault| Err(Failure::Calibration(fault))))
+            Ok(exited.map(|()| outcome).map_err(Failure::Calibration))
         }
     }
 }
@@ -314,7 +314,7 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
         level.take_down()
     });
     assert!(
-        matches!(answer, Some(BluetoothTxPowerFault::Port(_))),
+        matches!(answer, Err(BluetoothTxPowerFault::Port(_))),
         "{answer:?}"
     );
     assert_eq!(

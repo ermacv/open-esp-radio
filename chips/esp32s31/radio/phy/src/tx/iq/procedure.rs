@@ -406,10 +406,10 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         // ROM `phy_rfcal_txiq`'s suffix.
         self.registers.end_tx_iq_correction();
-        None
+        Ok(())
     }
 }
 
@@ -471,9 +471,9 @@ impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         self.word.write_back(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -535,7 +535,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         let exit = crate::tx::calibration::exit_tx_calibration::<K>(
             self.counter,
             self.registers,
@@ -550,7 +550,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
             self.record,
             WaitSite::TxIqField,
         );
-        exit.or(loopback.err())
+        exit.and(loopback)
     }
 }
 

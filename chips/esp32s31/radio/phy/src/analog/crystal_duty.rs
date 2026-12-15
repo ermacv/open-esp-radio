@@ -416,7 +416,7 @@ impl<
 
     /// Every write runs; the fault of the first force test that ran out,
     /// none when every one ended, each one that ran out in the record.
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::stop_phy_calibration_tone(
             self.registers,
@@ -425,7 +425,7 @@ impl<
         );
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
-        let mut first = None;
+        let mut first = Ok(());
         for index in 0..3 {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
@@ -434,7 +434,7 @@ impl<
                 self.record,
                 self.site,
             ) {
-                first = first.or(Some(fault));
+                first = first.and(Err(fault));
             }
         }
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);

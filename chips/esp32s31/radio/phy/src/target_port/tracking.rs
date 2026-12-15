@@ -62,9 +62,9 @@ impl<R: SharedPhyContext> Level for Compensated<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -84,12 +84,12 @@ impl<R: SharedPhyContext> Level for BbpllCalibration<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Disabled,
         );
-        None
+        Ok(())
     }
 }
 
@@ -111,9 +111,9 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, ForceTxRx::Release);
-        None
+        Ok(())
     }
 }
 
@@ -131,9 +131,9 @@ impl<R: PhyInitializationAccess> Level for BasebandOff<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::enable_mac_baseband(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -154,12 +154,12 @@ impl<R: SharedPhyContext> Level for HardwareFrequencyOff<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
         );
-        None
+        Ok(())
     }
 }
 
@@ -181,14 +181,14 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Disabled,
             -120,
             -120,
         );
-        None
+        Ok(())
     }
 }
 
@@ -210,12 +210,12 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
             self.registers,
             self.width,
         );
-        None
+        Ok(())
     }
 }
 

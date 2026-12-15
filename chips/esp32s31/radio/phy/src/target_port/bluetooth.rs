@@ -325,21 +325,20 @@ where
         .map_err(BluetoothTxPowerFault::Radio)
     }
 
-    fn take_down(&mut self) -> Option<BluetoothTxPowerFault> {
+    fn take_down(&mut self) -> Result<(), BluetoothTxPowerFault> {
         let control = self
             .control(Control::Restore {
                 registration: self.registration,
             })
-            .err()
-            .map(BluetoothTxPowerFault::Port);
+            .map_err(BluetoothTxPowerFault::Port);
         let environment = exit_tx_calibration::<_>(
             self.timer,
             self.registers,
             self.record,
             WaitSite::TxCalibrationEnvironment,
         )
-        .map(BluetoothTxPowerFault::Radio);
-        control.or(environment)
+        .map_err(BluetoothTxPowerFault::Radio);
+        control.and(environment)
     }
 }
 

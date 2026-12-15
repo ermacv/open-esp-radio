@@ -437,19 +437,20 @@ impl PhyState {
         }
     }
 
+    /// `outcome`, read between `started` and `completed` on the PHY's clock.
     pub(crate) fn apply_observed_temperature_outcome(
         &mut self,
         outcome: crate::PhyTemperatureOutcome,
-        started: Option<u64>,
-        completed: Option<u64>,
+        started: oer_portable_time::Instant,
+        completed: oer_portable_time::Instant,
     ) {
         self.apply_temperature_outcome(outcome);
-        if let (Some(started), Some(completed)) = (started, completed) {
-            self.common.temperature_acquisition =
-                crate::tracking::temperature::StoredAcquisition::new(
-                    crate::tracking::temperature::Acquisition::Window { started, completed },
-                );
-        }
+        self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
+            crate::tracking::temperature::Acquisition::Window {
+                started: started.as_micros(),
+                completed: completed.as_micros(),
+            },
+        );
     }
 
     /// The RFPLL tracking's request on the tuned `channel`, the open

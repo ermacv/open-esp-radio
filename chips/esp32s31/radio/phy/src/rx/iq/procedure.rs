@@ -277,9 +277,9 @@ impl<R: SharedPhyAccess> Level for SearchTone<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         crate::hardware::stop_phy_calibration_tone_paths(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -316,9 +316,9 @@ impl<R: SharedPhyAccess> Level for RfTone<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         crate::hardware::stop_phy_power_detector_tone(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -642,15 +642,14 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         )
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         let mut fault = tx_iq_loopback(
             self.counter,
             self.registers,
             PhyClockPair::Disabled,
             self.record,
             WaitSite::TxIqField,
-        )
-        .err();
+        );
         for command in ROOT_TX_OFF {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
             // ran out; every force runs, the first fault is the answer.
@@ -661,7 +660,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
                 self.record,
                 WaitSite::RxIqInit,
             );
-            fault = fault.or(forced.err());
+            fault = fault.and(forced);
         }
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         fault
@@ -689,9 +688,9 @@ impl<R: SharedPhyAccess> Level for Correction<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::end_rxiq_root_correction(self.registers);
-        None
+        Ok(())
     }
 }
 

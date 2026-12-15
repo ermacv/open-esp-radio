@@ -238,9 +238,9 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Le
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::rx_dco::leave_control(self.registers);
-        None
+        Ok(())
     }
 }
 

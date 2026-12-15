@@ -22,7 +22,7 @@ use crate::{
             Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
             PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, RX_OFF,
-            RX_ON, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
+            RX_ON, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
             calibration_threshold, fine_code, set_rx_gain, shared_mixer_dgain_transaction,
         },
     },
@@ -476,7 +476,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                             SITE,
                         )?;
                     }
-                    let mut terminal = None;
+                    // A round's last measurement decides it.
+                    let mut round = Round::Again;
                     for &(which, level) in levels {
                         if let Some(level) = level {
                             force(
@@ -503,7 +504,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                             },
                         };
                         let found = rx_dc_minimum::<K>(counter, registers, minimum, record, SITE)?;
-                        terminal = policy.accept(
+                        round = policy.accept(
                             request,
                             population,
                             threshold,
@@ -512,7 +513,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                             found.readiness_activity_edges,
                         );
                     }
-                    if let Some(outcome) = terminal {
+                    if let Round::Complete(outcome) = round {
                         break outcome;
                     }
                 };
@@ -590,9 +591,9 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Debug
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -651,16 +652,16 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
-        let mut first = None;
+        let mut first = Ok(());
         for command in RX_OFF {
             if let Err(fault) =
                 crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)
             {
-                first = first.or(Some(fault));
+                first = first.and(Err(fault));
             }
         }
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
@@ -717,7 +718,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         )
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         i2c::write_field(
             self.counter,
             self.registers,
@@ -725,7 +726,6 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
             self.record,
             WaitSite::RxGainField,
         )
-        .err()
     }
 }
 
@@ -780,8 +780,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
-        let mut first = None;
+    fn take_down(&mut self) -> Result<(), PhyFault> {
+        let mut first = Ok(());
         for (selector, code) in [
             (Selector::DcoA, self.leave[0]),
             (Selector::DcoB, self.leave[1]),
@@ -793,7 +793,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
                 self.record,
                 SITE,
             ) {
-                first = first.or(Some(fault));
+                first = first.and(Err(fault));
             }
         }
         first

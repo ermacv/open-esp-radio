@@ -109,6 +109,15 @@ pub(super) struct PhyRxDcCalibrationPolicyState {
     pub(super) readiness_activity_edges: u16,
 }
 
+/// What one measurement of a search's round leads to: a baseband round's
+/// low level kept as its reference, another round, or the search's end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Round {
+    LowKept,
+    Again,
+    Complete(PhyRxDcCalibrationOutcome),
+}
+
 impl PhyRxDcCalibrationPolicyState {
     pub(super) const fn new(initial: [u16; 2]) -> Self {
         Self {
@@ -136,13 +145,13 @@ impl PhyRxDcCalibrationPolicyState {
         level: DcLevel,
         estimate: crate::calibration::estimator::PhyDcIqEstimate,
         readiness_activity_edges: u16,
-    ) -> Option<PhyRxDcCalibrationOutcome> {
+    ) -> Round {
         self.readiness_activity_edges = self
             .readiness_activity_edges
             .wrapping_add(readiness_activity_edges);
         if request.stage == PhyRxDcCalibrationStage::Baseband && level == DcLevel::Low {
             self.low = estimate;
-            return None;
+            return Round::LowKept;
         }
         self.measurement = estimate;
 
@@ -200,14 +209,14 @@ impl PhyRxDcCalibrationPolicyState {
 
         self.iteration = self.iteration.wrapping_add(1);
         if !converged && self.iteration < maximum_iterations(request.stage) {
-            return None;
+            return Round::Again;
         }
         let configuration = if !converged && request.stage == PhyRxDcCalibrationStage::Baseband {
             request.initial
         } else {
             self.current
         };
-        Some(PhyRxDcCalibrationOutcome {
+        Round::Complete(PhyRxDcCalibrationOutcome {
             request,
             configuration,
             iterations: self.iteration,

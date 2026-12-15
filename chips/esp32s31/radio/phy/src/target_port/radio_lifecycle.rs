@@ -22,14 +22,14 @@ pub fn observe_temperature_with_hal<
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SensorAccess,
     state: &mut PhyState,
 ) -> Result<(), crate::fault::PhyFault> {
-    let started = Some(clock.now().as_micros());
+    let started = clock.now();
     let outcome = crate::analog::temperature::temperature(
         clock,
         registers,
         state.record_mut(),
         crate::record::WaitSite::CloseTemperature,
     )?;
-    state.apply_observed_temperature_outcome(outcome, started, Some(clock.now().as_micros()));
+    state.apply_observed_temperature_outcome(outcome, started, clock.now());
     Ok(())
 }
 

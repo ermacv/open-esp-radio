@@ -27,16 +27,16 @@ pub trait Level {
     fn set_up(&mut self) -> Result<(), Self::Fault>;
 
     /// The level's stop: every write runs, without a wait but its bounded
-    /// settles. The first fault it met, none when it met none; each one it
+    /// settles. The first fault it met, `Ok` when it met none; each one it
     /// met is in the record already, written at its site.
-    fn take_down(&mut self) -> Option<Self::Fault>;
+    fn take_down(&mut self) -> Result<(), Self::Fault>;
 }
 
 /// The scope's guard: the level, and the place for what its take-down
 /// observed.
 struct Guard<'o, L: Level> {
     level: L,
-    observed: &'o mut Option<L::Fault>,
+    observed: &'o mut Result<(), L::Fault>,
 }
 
 impl<L: Level> Drop for Guard<'_, L> {
@@ -53,7 +53,7 @@ pub fn within<L: Level, T, E: From<L::Fault>>(
     level: L,
     body: impl FnOnce(&mut L) -> Result<T, E>,
 ) -> Result<T, E> {
-    let mut observed = None;
+    let mut observed = Ok(());
     let answer = {
         // The guard before the set-up's first write.
         let mut guard = Guard {
@@ -67,8 +67,8 @@ pub fn within<L: Level, T, E: From<L::Fault>>(
     };
     match (answer, observed) {
         (Err(error), _) => Err(error),
-        (Ok(_), Some(fault)) => Err(E::from(fault)),
-        (Ok(answer), None) => Ok(answer),
+        (Ok(_), Err(fault)) => Err(E::from(fault)),
+        (Ok(answer), Ok(())) => Ok(answer),
     }
 }
 
@@ -82,7 +82,7 @@ pub(crate) async fn within_waiting<L: Level, T, E: From<L::Fault>>(
     level: L,
     body: impl AsyncFnOnce(&mut L) -> Result<T, E>,
 ) -> Result<T, E> {
-    let mut observed = None;
+    let mut observed = Ok(());
     let answer = {
         // The guard before the set-up's first write.
         let mut guard = Guard {
@@ -96,8 +96,8 @@ pub(crate) async fn within_waiting<L: Level, T, E: From<L::Fault>>(
     };
     match (answer, observed) {
         (Err(error), _) => Err(error),
-        (Ok(_), Some(fault)) => Err(E::from(fault)),
-        (Ok(answer), None) => Ok(answer),
+        (Ok(_), Err(fault)) => Err(E::from(fault)),
+        (Ok(answer), Ok(())) => Ok(answer),
     }
 }
 

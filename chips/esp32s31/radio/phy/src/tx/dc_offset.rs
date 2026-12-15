@@ -350,9 +350,9 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -382,8 +382,8 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
-        let mut first = None;
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+        let mut first = Ok(());
         for index in 0..EXIT_PBUS_COUNT {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
@@ -392,7 +392,7 @@ impl<
                 self.record,
                 self.site,
             ) {
-                first = first.or(Some(fault));
+                first = first.and(Err(fault));
             }
         }
         first
@@ -430,7 +430,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
         // Rev0 ROM `phy_txdc_cal+0x1b2` ends by a tail jump to
         // `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the selectors and
         // paths, 5 µs, then the stop control, the TX gain compensation and
@@ -438,7 +438,7 @@ impl<
         crate::hardware::disarm_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
         crate::wait::short_settle(self.counter, TONE_STOP_SETTLE);
         crate::hardware::release_phy_power_control_tone(self.registers);
-        None
+        Ok(())
     }
 }
 

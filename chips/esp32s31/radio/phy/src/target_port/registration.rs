@@ -96,10 +96,10 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::Fault> {
         frequency::set_hardware_control(self.registers, PhyFrequencyControl::Hardware);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Release);
-        None
+        Ok(())
     }
 }
 
@@ -117,9 +117,9 @@ impl<R: PhyInitializationAccess> Level for BbpllCalibration<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::Fault> {
         i2c::configure_bbpll_calibration(self.registers, PhyBbpllCalibration::Disabled);
-        None
+        Ok(())
     }
 }
 
@@ -136,9 +136,9 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::Fault> {
         self.registers.disable_phy_calibration_clock();
-        None
+        Ok(())
     }
 }
 

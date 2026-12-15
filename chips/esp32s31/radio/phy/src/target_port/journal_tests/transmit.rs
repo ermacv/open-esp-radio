@@ -523,7 +523,7 @@ pub(super) mod bounds {
                 )
             },
         );
-        assert_eq!(result, None);
+        assert_eq!(result, Ok(()));
         assert!(micros <= exit, "{micros} µs > {exit} µs");
     }
 

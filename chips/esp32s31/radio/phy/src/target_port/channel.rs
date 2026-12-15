@@ -92,10 +92,10 @@ impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::agc::clear_dc_memory(self.registers);
         oer_chips_esp32s31_hal::radio::phy::agc::enable(self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -121,11 +121,11 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         if let Some(force) = self.depth.leave() {
             crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, force);
         }
-        None
+        Ok(())
     }
 }
 
@@ -146,12 +146,12 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Disabled,
         );
-        None
+        Ok(())
     }
 }
 

@@ -71,7 +71,7 @@ where
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
     O: PhyObserver,
 {
-    let started = oer_portable_clock::Clock::now(timer).as_micros();
+    let started = oer_portable_clock::Clock::now(timer);
     let temperature = crate::analog::temperature::temperature(
         timer,
         registers,
@@ -80,8 +80,8 @@ where
     )?;
     state.apply_observed_temperature_outcome(
         temperature,
-        Some(started),
-        Some(oer_portable_clock::Clock::now(timer).as_micros()),
+        started,
+        oer_portable_clock::Clock::now(timer),
     );
     observer.temperature_completed(temperature);
     Ok(crate::tracking::decision::Measured::new(
