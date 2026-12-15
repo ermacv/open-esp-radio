@@ -105,6 +105,15 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
             },
         ]
     );
+    // A call's own marks are not inside it: its begin's entry and its end's.
+    let mark = |at| {
+        held(
+            &extents,
+            &[oer_tools_test_journal::EntryIndex::new(at)],
+            (None, None),
+        )
+    };
+    assert_eq!((mark(1), mark(3)), (None, None));
     // Inside: strictly between the marks.
     assert_eq!(
         held(
