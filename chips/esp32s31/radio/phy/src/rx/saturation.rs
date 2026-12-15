@@ -97,16 +97,17 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for DebugMode<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // SOURCE: rev0 ROM `phy_pbus_force_mode(0)` at the end of pinned
         // libphy `phy_check_rx_sat` (Blobray `function-records`,
         // `0x2f82413e`..`0x2f824186`): after the work mode it reads

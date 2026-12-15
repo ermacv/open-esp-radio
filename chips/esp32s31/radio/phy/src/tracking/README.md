@@ -253,11 +253,11 @@ its own per-gain radio DC. The fine searches follow Wi-Fi gain zero, each
 starting from the previous pair after its code is acknowledged. A timeout
 cannot advance a search to measurement.
 
-Every `phy_force_txrx_off_new` pair follows the vendor nesting count, which
-production carries as a static `PhyForceTxRxDepth`: the common branch and the
-TX envelope each enter at depth zero (force, then release), their nested
-channel and gain children release by forcing again at depth one, and deeper
-pairs touch no hardware. `phy_close_rf` does not force TX/RX. Parent semantic state is committed only after the
+Every `phy_force_txrx_off_new` pair is one level, `ForceTxRxPair`, at the
+depth its caller names (`ForceTxRxDepth`), for the vendor's nesting count: the
+common branch and the TX envelope each enter at the outermost depth (force,
+then release), their nested channel and gain children force again at their
+end, and deeper pairs touch no hardware. `phy_close_rf` does not force TX/RX. Parent semantic state is committed only after the
 complete calibration child, including channel and baseband restoration.
 
 The channel and runtime gain regeneration use the current S31 Wi-Fi coefficient

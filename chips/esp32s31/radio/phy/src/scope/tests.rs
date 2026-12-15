@@ -26,9 +26,10 @@ struct Journaled<'a> {
 }
 
 impl Level for Journaled<'_> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         self.steps.push(Step::Up(self.name, 1));
         if self.set_up == Ends::Fails {
             return Err(PhyFault::FrequencyReady);
@@ -37,7 +38,7 @@ impl Level for Journaled<'_> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         self.steps.push(Step::Down(self.name, 1));
         let answer = match self.take_down {
             Ends::Fails => Err(PhyFault::Pbus),
@@ -161,7 +162,9 @@ fn nested_scopes_are_taken_down_in_the_reverse_of_their_set_up() {
 fn an_inner_take_down_s_fault_is_the_outer_body_s_and_holds_over_the_outer_one() {
     let mut steps = Vec::new();
     let answer = within(level('o', &mut steps, Ends::Well, Ends::Fails), |outer| {
-        within(level('i', outer.steps, Ends::Well, Ends::Well), |_| Ok(()))?;
+        within(level('i', outer.steps, Ends::Well, Ends::Well), |_| {
+            Ok::<_, PhyFault>(())
+        })?;
         within(level('j', outer.steps, Ends::Well, Ends::Fails), |_| Ok(()))
     });
     // The inner `j`'s take-down fault is the outer body's; the outer

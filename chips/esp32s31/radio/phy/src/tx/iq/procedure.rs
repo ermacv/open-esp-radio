@@ -398,15 +398,16 @@ impl<R> Correction<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for Correction<'_, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         // ROM `phy_rfcal_txiq`'s prefix.
         self.registers.begin_tx_iq_correction();
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // ROM `phy_rfcal_txiq`'s suffix.
         self.registers.end_tx_iq_correction();
         Ok(())
@@ -465,13 +466,14 @@ impl<'a, R: SharedPhyAccess> ToneWordLevel<'a, R> {
 }
 
 impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         self.word.write_back(self.registers);
         Ok(())
     }
@@ -510,9 +512,10 @@ impl<'a, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, K, R> {
 }
 
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for LoopbackForm<'_, K, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
@@ -535,7 +538,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let exit = crate::tx::calibration::exit_tx_calibration::<K>(
             self.counter,
             self.registers,

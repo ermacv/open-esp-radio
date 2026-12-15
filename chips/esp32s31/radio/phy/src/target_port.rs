@@ -264,7 +264,7 @@ pub(crate) fn select_phy_channel_with_hal<P, O: PhyObserver>(
         channel,
         observer,
         state,
-        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
+        crate::analog::pbus::ForceTxRxDepth::Outermost,
         request,
     )
     .map_err(ChannelError::Channel)

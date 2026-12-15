@@ -239,3 +239,49 @@ pub(crate) enum Ends {
     Well,
     Fails,
 }
+
+/// A call of a `phy_force_txrx_off_new` pair: the first, which enters, or
+/// the second, which leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PairCall {
+    Enter,
+    Leave,
+}
+
+/// The vendor's count of the pairs around one at `depth`, as it stands in
+/// `phy_param` before the pair's first call.
+pub(crate) const fn vendor_count(depth: crate::analog::pbus::ForceTxRxDepth) -> u8 {
+    match depth {
+        crate::analog::pbus::ForceTxRxDepth::Outermost => 0,
+        crate::analog::pbus::ForceTxRxDepth::Nested => 1,
+        crate::analog::pbus::ForceTxRxDepth::Deeper => 2,
+    }
+}
+
+/// Archive `phy_force_txrx_off_new` over its count in `phy_param`: an
+/// entering call raises the count, a leaving call lowers it; a call that
+/// leaves it at one runs the force sequence, one that leaves it at zero
+/// the release, any other nothing.
+///
+/// SOURCE: archive `phy_force_txrx_off_new` over complete rev0 ROM
+/// `phy_force_txrx_off`.
+pub(crate) fn vendor_force_txrx_off<K, R>(
+    counter: &K,
+    registers: &mut R,
+    count: &mut u8,
+    call: PairCall,
+) where
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
+{
+    use crate::analog::pbus::{ForceTxRx, force_txrx};
+    *count = match call {
+        PairCall::Enter => *count + 1,
+        PairCall::Leave => *count - 1,
+    };
+    match *count {
+        1 => force_txrx(counter, registers, ForceTxRx::Hold),
+        0 => force_txrx(counter, registers, ForceTxRx::Release),
+        _ => {}
+    }
+}

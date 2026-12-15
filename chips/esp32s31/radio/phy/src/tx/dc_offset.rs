@@ -314,9 +314,10 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
@@ -350,7 +351,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         Ok(())
     }
@@ -376,13 +377,14 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
         for index in 0..EXIT_PBUS_COUNT {
             if let Err(fault) = crate::analog::pbus::force(
@@ -419,9 +421,10 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         // Rev0 ROM `phy_txdc_cal+0x56` calls the original
         // `phy_start_tx_tone_step`, not the archive `_new` replacement. The
         // original leaf deliberately leaves DAC scale and TX-gain
@@ -430,7 +433,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // Rev0 ROM `phy_txdc_cal+0x1b2` ends by a tail jump to
         // `phy_start_tx_tone_step(0, 600, 0x78, 0, 0, 0)`: the selectors and
         // paths, 5 µs, then the stop control, the TX gain compensation and
@@ -594,12 +597,12 @@ pub fn tx_dc<'a, K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
                                     force(counter, registers, command, record, site)?;
                                 }
                                 crate::hardware::clear_phy_tx_dc_measurement(registers);
-                                Ok([i, q, INITIAL_DCO, INITIAL_DCO])
+                                Ok::<_, crate::fault::PhyFault>([i, q, INITIAL_DCO, INITIAL_DCO])
                             },
                         )?;
                         gain = this.next();
                     }
-                    Ok(())
+                    Ok::<_, crate::fault::PhyFault>(())
                 },
             )
         },

@@ -344,9 +344,10 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         use oer_chips_esp32s31_hal::radio::phy::{pbus, power_detector};
         pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
         power_detector::configure_enabled(self.registers);
@@ -354,7 +355,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
         for command in (0..4).map(default_dco).chain((0..5).map(tx_off)) {
             if let Err(fault) = crate::analog::pbus::force(

@@ -35,16 +35,17 @@ impl<'r, R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> TxDcPwdetFi
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcPwdetFields<'_, R> {
     /// Plain writes: neither edge meets a fault; the procedure's own is the
     /// scope's answer.
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::power_detector::prepare_txdc_calibration(
             self.registers,
         );
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::power_detector::restore_txdc_calibration(
             self.registers,
         );

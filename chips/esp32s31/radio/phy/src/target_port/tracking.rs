@@ -40,7 +40,7 @@ use oer_chips_esp32s31_hal::{
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
-    analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
+    analog::pbus::{ForceTxRx, ForceTxRxDepth},
     port_error::PhyTargetPortError,
     record::WaitSite,
     scope::{Level, within},
@@ -56,13 +56,14 @@ struct Compensated<'r, R> {
 }
 
 impl<R: SharedPhyContext> Level for Compensated<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(self.registers);
         Ok(())
     }
@@ -74,9 +75,10 @@ struct BbpllCalibration<'r, R> {
 }
 
 impl<R: SharedPhyContext> Level for BbpllCalibration<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Enabled,
@@ -84,7 +86,7 @@ impl<R: SharedPhyContext> Level for BbpllCalibration<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Disabled,
@@ -104,14 +106,15 @@ where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, ForceTxRx::Hold);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::analog::pbus::force_txrx::<_>(self.counter, self.registers, ForceTxRx::Release);
         Ok(())
     }
@@ -124,14 +127,15 @@ struct BasebandOff<'r, R> {
 }
 
 impl<R: PhyInitializationAccess> Level for BasebandOff<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::disable_wifi(self.registers);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::enable_mac_baseband(self.registers);
         Ok(())
     }
@@ -144,9 +148,10 @@ struct HardwareFrequencyOff<'r, R> {
 }
 
 impl<R: SharedPhyContext> Level for HardwareFrequencyOff<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Calibration,
@@ -154,7 +159,7 @@ impl<R: SharedPhyContext> Level for HardwareFrequencyOff<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
@@ -169,9 +174,10 @@ struct DigitalGain<'r, R> {
 }
 
 impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Enabled,
@@ -181,7 +187,7 @@ impl<R: SharedPhyContext> Level for DigitalGain<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Disabled,
@@ -200,9 +206,10 @@ struct BandwidthZero<'r, R> {
 }
 
 impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
             self.registers,
             oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
@@ -210,7 +217,7 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::configure_channel_cbw(
             self.registers,
             self.width,
@@ -527,7 +534,7 @@ where
                                 off.registers,
                                 observer,
                                 state,
-                                PhyForceTxRxDepth::OUTERMOST.nested(),
+                                ForceTxRxDepth::Outermost.nested(),
                                 request,
                             )
                             .map_err(Failure::Channel)
@@ -680,9 +687,18 @@ where
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
     let image = state.wifi_tracking_gain_image(channel.frequency, state.wifi_tx_gain_base());
-    crate::hardware::publish_phy_tx_gain_memory(registers, &image);
-    if let Some(force) = PhyForceTxRxDepth::OUTERMOST.nested().leave() {
-        crate::analog::pbus::force_txrx::<_>(counter, registers, force);
-    }
+    // `phy_wifi_set_tx_gain_new` brackets its publication with a pair
+    // nested inside the pass's.
+    let Ok(()) = crate::scope::within(
+        crate::analog::pbus::ForceTxRxPair {
+            counter,
+            registers,
+            depth: ForceTxRxDepth::Outermost.nested(),
+        },
+        |pair| {
+            crate::hardware::publish_phy_tx_gain_memory(pair.registers, &image);
+            Ok::<_, core::convert::Infallible>(())
+        },
+    );
     Ok(())
 }

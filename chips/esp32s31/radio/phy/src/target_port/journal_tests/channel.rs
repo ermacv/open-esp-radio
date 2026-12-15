@@ -16,7 +16,7 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
-    analog::pbus::PhyForceTxRxDepth,
+    analog::pbus::ForceTxRxDepth,
     channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS},
     record::WaitSite,
     target_port::{NoopPhyObserver, channel::channel},
@@ -34,10 +34,10 @@ const REQUEST: ChannelRequest = ChannelRequest {
 /// The three depths of forced TX/RX a caller holds: none (a selected or
 /// switched channel), one (the registration's and the tracking's restore),
 /// two (no caller today; the pairs touch no hardware).
-const DEPTHS: [PhyForceTxRxDepth; 3] = [
-    PhyForceTxRxDepth::OUTERMOST,
-    PhyForceTxRxDepth::OUTERMOST.nested(),
-    PhyForceTxRxDepth::OUTERMOST.nested().nested(),
+const DEPTHS: [ForceTxRxDepth; 3] = [
+    ForceTxRxDepth::Outermost,
+    ForceTxRxDepth::Outermost.nested(),
+    ForceTxRxDepth::Outermost.nested().nested(),
 ];
 
 /// The models of a channel with the bus's hosts as `hosts` says and the
@@ -89,14 +89,14 @@ fn over_on<A: Answers, T>(
 }
 
 /// The program at `depth`: its answer.
-fn program<A: Answers>(log: &mut JournalLog<A>, depth: PhyForceTxRxDepth) -> Result<(), Failure> {
+fn program<A: Answers>(log: &mut JournalLog<A>, depth: ForceTxRxDepth) -> Result<(), Failure> {
     program_of(log, depth, REQUEST)
 }
 
 /// The program at `depth` for `request`: its answer.
 fn program_of<A: Answers>(
     log: &mut JournalLog<A>,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
     request: ChannelRequest,
 ) -> Result<(), Failure> {
     over(log, async |timer, hardware, state| {
@@ -151,15 +151,15 @@ async fn vendor_order<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
     request: ChannelRequest,
     mic: crate::Channel14Mic,
 ) -> Result<(), Failure> {
+    use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, i2c};
+    let mut count = vendor_count(depth);
     agc::disable(hardware);
-    if let Some(force) = depth.enter() {
-        crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
-    }
+    vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     let steps: Result<(), Failure> = async {
         let temperature = crate::analog::temperature::temperature(
@@ -188,10 +188,10 @@ async fn vendor_order<A: Answers>(
         // Every request here is on the channel grid: its MHz is its channel's.
         frequency::configure_nrx_frequency(hardware, u32::from(request.frequency.mhz()));
         let image = crate::channel::wifi_tx_gain_image(state.tx_results(), request.frequency, 0);
+        // `phy_wifi_set_tx_gain_new`'s own pair around its publication.
+        vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
         crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
-        if let Some(force) = depth.nested().leave() {
-            crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
-        }
+        vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
         tx_cap(timer, hardware, state, None)?;
         // The analog registers read as written: the byte read back is the
         // one the write put there, which the command memory takes.
@@ -209,19 +209,16 @@ async fn vendor_order<A: Answers>(
                     baseband::PhyChannel14Field::OtherChannel
                 },
             );
+            vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
             crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
-            if let Some(force) = depth.nested().leave() {
-                crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
-            }
+            vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
         }
         agc::configure_rx_compensation(hardware);
         Ok(())
     }
     .await;
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-    if let Some(force) = depth.leave() {
-        crate::analog::pbus::force_txrx::<_>(timer, hardware, force);
-    }
+    vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Leave);
     agc::clear_dc_memory(hardware);
     agc::enable(hardware);
     steps
@@ -231,7 +228,7 @@ async fn vendor_order<A: Answers>(
 /// `depth`: none when they are the same; each answer checked by `answers`.
 fn compared(
     make: impl Fn() -> PhyDevices<AsWritten>,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
     answers: impl Fn(&Result<(), Failure>),
 ) -> Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>> {
     oer_tools_test_journal::compare_runs(
@@ -273,7 +270,7 @@ fn each_width_s_trace_is_the_vendor_s() {
             width: PhyChannelWidth::Mhz40SecondaryBelow,
         },
     ] {
-        let depth = PhyForceTxRxDepth::OUTERMOST;
+        let depth = ForceTxRxDepth::Outermost;
         let difference = oer_tools_test_journal::compare_runs(
             ready,
             |log| assert_eq!(program_of(log, depth, request), Ok(())),
@@ -319,7 +316,7 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
         (fourteen, six, PhyChannelPowerCap::None),
         (eleven, six, PhyChannelPowerCap::None),
     ] {
-        let depth = PhyForceTxRxDepth::OUTERMOST;
+        let depth = ForceTxRxDepth::Outermost;
         let difference = oer_tools_test_journal::compare_runs(
             ready,
             |log| {
@@ -366,7 +363,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
                     hardware,
                     &mut NoopPhyObserver,
                     state,
-                    PhyForceTxRxDepth::OUTERMOST,
+                    ForceTxRxDepth::Outermost,
                     request,
                 );
                 assert_eq!(answer, Ok(()));
@@ -417,7 +414,7 @@ fn tx_capacitance_write_command() -> usize {
         .find(|commands| {
             let mut log = JournalLog::new(bus_stuck_from(*commands));
             matches!(
-                program(&mut log, PhyForceTxRxDepth::OUTERMOST),
+                program(&mut log, ForceTxRxDepth::Outermost),
                 Err(Failure::TxCap(_))
             )
         })
@@ -524,7 +521,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
         HostScript::Idle(HostIdle::AtFirstRead),
         FrequencyReadiness::Never,
     ));
-    let answer = program(&mut log, PhyForceTxRxDepth::OUTERMOST);
+    let answer = program(&mut log, ForceTxRxDepth::Outermost);
     assert!(matches!(answer, Err(Failure::Frequency(_))), "{answer:?}");
     let trace = places(&log);
     let tail = take_downs();
@@ -543,7 +540,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
             .count()
     };
     let mut success = JournalLog::new(ready());
-    assert!(program(&mut success, PhyForceTxRxDepth::OUTERMOST).is_ok());
+    assert!(program(&mut success, ForceTxRxDepth::Outermost).is_ok());
     assert!(writes(&trace) < writes(&places(&success)));
 }
 
@@ -556,7 +553,7 @@ fn channel_14_runs_the_program_and_tunes() {
         frequency: crate::analog::rfpll::table_frequency!(14),
         width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
     };
-    let depth = PhyForceTxRxDepth::OUTERMOST;
+    let depth = ForceTxRxDepth::Outermost;
     let difference = oer_tools_test_journal::compare_runs(
         ready,
         |log| {
@@ -606,7 +603,7 @@ fn the_program_writes_the_temperature_it_read() {
             hardware,
             &mut NoopPhyObserver,
             state,
-            PhyForceTxRxDepth::OUTERMOST,
+            ForceTxRxDepth::Outermost,
             REQUEST,
         )
     });
@@ -629,7 +626,7 @@ fn the_program_writes_the_temperature_it_read() {
             hardware,
             &mut NoopPhyObserver,
             state,
-            PhyForceTxRxDepth::OUTERMOST,
+            ForceTxRxDepth::Outermost,
             REQUEST,
         )
     });
@@ -653,7 +650,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
             hardware,
             &mut NoopPhyObserver,
             &mut state,
-            PhyForceTxRxDepth::OUTERMOST,
+            ForceTxRxDepth::Outermost,
             REQUEST,
         );
         assert!(answer.is_ok(), "{answer:?}");
@@ -731,7 +728,7 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
                 hardware,
                 &mut NoopPhyObserver,
                 state,
-                PhyForceTxRxDepth::OUTERMOST,
+                ForceTxRxDepth::Outermost,
                 REQUEST,
             )
         });
@@ -798,7 +795,7 @@ fn the_command_memory_takes_the_byte_read_back() {
                 hardware,
                 &mut NoopPhyObserver,
                 state,
-                PhyForceTxRxDepth::OUTERMOST,
+                ForceTxRxDepth::Outermost,
                 REQUEST,
             )
         });
@@ -840,7 +837,7 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
                 hardware,
                 &mut NoopPhyObserver,
                 state,
-                PhyForceTxRxDepth::OUTERMOST,
+                ForceTxRxDepth::Outermost,
                 REQUEST,
             )
         });

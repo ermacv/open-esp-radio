@@ -231,14 +231,15 @@ impl<'a, R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> ControlClear
 impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Level
     for ControlCleared<'_, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::rx_dco::clear_control(self.registers);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::rx_dco::leave_control(self.registers);
         Ok(())
     }

@@ -88,15 +88,16 @@ where
     T: oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
-    type Fault = core::convert::Infallible;
+    type SetUpFault = core::convert::Infallible;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), Self::Fault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         frequency::prepare_common_phy_control(self.registers);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Hold);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         frequency::set_hardware_control(self.registers, PhyFrequencyControl::Hardware);
         force_txrx::<_>(self.timer, self.registers, ForceTxRx::Release);
         Ok(())
@@ -111,13 +112,14 @@ struct BbpllCalibration<'r, R> {
 }
 
 impl<R: PhyInitializationAccess> Level for BbpllCalibration<'_, R> {
-    type Fault = core::convert::Infallible;
+    type SetUpFault = core::convert::Infallible;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), Self::Fault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         i2c::configure_bbpll_calibration(self.registers, PhyBbpllCalibration::Disabled);
         Ok(())
     }
@@ -129,14 +131,15 @@ struct CalibrationClock<'r, R> {
 }
 
 impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
-    type Fault = core::convert::Infallible;
+    type SetUpFault = core::convert::Infallible;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), Self::Fault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         self.registers.enable_phy_calibration_clock();
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Self::Fault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         self.registers.disable_phy_calibration_clock();
         Ok(())
     }

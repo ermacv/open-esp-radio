@@ -197,43 +197,80 @@ pub(crate) fn force_txrx<K: SettleCounter + WaitTally + ?Sized>(
     }
 }
 
-/// Nesting count of archive `phy_force_txrx_off_new` held by the callers of
-/// one balanced force/release call pair.
+/// The depth of a pair of archive `phy_force_txrx_off_new` calls among the
+/// pairs that hold it.
 ///
-/// The vendor keeps the count in `phy_param`. Each call changes it by one;
-/// a call leaving it at one runs the force sequence, and a call leaving it at
-/// zero runs the release sequence. A pair entered at depth zero therefore
-/// forces and releases, a pair entered at depth one releases by forcing again,
-/// and deeper pairs touch no hardware. OER radio owners are serialized, so the
-/// depth of every pair is known from its caller instead of a mutable counter.
+/// The vendor keeps a count in `phy_param`. Each call changes it by one; a
+/// call leaving it at one runs the force sequence, a call leaving it at
+/// zero the release sequence. A pair entered at the outermost depth forces
+/// and releases, a pair nested once releases by forcing again, and deeper
+/// pairs touch no hardware. The radio's owner is one, so every pair's depth
+/// is known from its caller instead of a counter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyForceTxRxDepth(u8);
-
-impl PhyForceTxRxDepth {
+pub enum ForceTxRxDepth {
     /// No caller holds a force level.
-    pub const OUTERMOST: Self = Self(0);
+    Outermost,
+    /// Inside one outermost pair.
+    Nested,
+    /// Inside two pairs or more.
+    Deeper,
+}
 
-    /// The depth seen by a pair nested inside a pair entered at `self`.
+impl ForceTxRxDepth {
+    /// The depth of a pair nested inside a pair at `self`.
     pub const fn nested(self) -> Self {
-        Self(self.0.saturating_add(1))
-    }
-
-    /// The sequence the pair's first call runs.
-    pub const fn enter(self) -> Option<ForceTxRx> {
-        match self.0 {
-            0 => Some(ForceTxRx::Hold),
-            _ => None,
+        match self {
+            Self::Outermost => Self::Nested,
+            Self::Nested | Self::Deeper => Self::Deeper,
         }
     }
+}
 
-    /// The sequence the pair's second call runs, restoring the count to
-    /// `self`.
-    pub const fn leave(self) -> Option<ForceTxRx> {
-        match self.0 {
-            0 => Some(ForceTxRx::Release),
-            1 => Some(ForceTxRx::Hold),
-            _ => None,
+/// One pair of `phy_force_txrx_off_new` at its depth, a level run by
+/// [`crate::scope::within`]: its first call the set-up, its second the
+/// take-down.
+pub(crate) struct ForceTxRxPair<'k, 'r, K: ?Sized, R> {
+    pub(crate) counter: &'k K,
+    pub(crate) registers: &'r mut R,
+    pub(crate) depth: ForceTxRxDepth,
+}
+
+impl<K, R> crate::scope::Level for ForceTxRxPair<'_, '_, K, R>
+where
+    K: SettleCounter + WaitTally + ?Sized,
+    R: SharedPhyAccess,
+{
+    type SetUpFault = core::convert::Infallible;
+    type TakeDownFault = core::convert::Infallible;
+
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
+        match self.depth {
+            ForceTxRxDepth::Outermost => force_txrx(self.counter, self.registers, ForceTxRx::Hold),
+            ForceTxRxDepth::Nested | ForceTxRxDepth::Deeper => {}
         }
+        Ok(())
+    }
+
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
+        match self.depth {
+            ForceTxRxDepth::Outermost => {
+                force_txrx(self.counter, self.registers, ForceTxRx::Release);
+            }
+            // REDUNDANT: the force sequence again, inside the outermost pair
+            // that holds it. The vendor's `phy_force_txrx_off_new` keeps a
+            // count in `phy_param` and runs the force sequence whenever a
+            // call leaves the count at one, so the nested pair's second call
+            // writes the force mode the outer pair's first call already
+            // wrote, and nothing between them writes it (both are the
+            // same function's two fresh-read replacements of bits 11:8).
+            // Not known: whether the hardware's force mode, written again,
+            // restarts what the force holds; so it stays.
+            ForceTxRxDepth::Nested => {
+                force_txrx(self.counter, self.registers, ForceTxRx::Hold);
+            }
+            ForceTxRxDepth::Deeper => {}
+        }
+        Ok(())
     }
 }
 

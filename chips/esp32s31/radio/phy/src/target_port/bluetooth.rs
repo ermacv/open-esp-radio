@@ -21,8 +21,8 @@ use oer_chips_esp32s31_hal::{
 use super::{PhyTargetPortError, Timer};
 use crate::{
     analog::pbus::{
-        BLUETOOTH_POWER_PATH, BLUETOOTH_TX_PATH, ForceTest, PbusPath, PbusPoint, PhyForceTxRxDepth,
-        Selector, force, force_txrx,
+        BLUETOOTH_POWER_PATH, BLUETOOTH_TX_PATH, ForceTest, ForceTxRxDepth, PbusPath, PbusPoint,
+        Selector, force,
     },
     calibration::bluetooth::{
         PhyBluetoothTxGainInitFailure, PhyBluetoothTxGainParameters, PhyBluetoothTxPowerFailure,
@@ -58,7 +58,7 @@ pub(super) fn bluetooth_tx_gain_init<T, R>(
     registers: &mut R,
     state: &mut PhyState,
     _done: crate::tx::chain::TxChainDone,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
 ) -> Result<Result<(), PhyBluetoothTxGainInitFailure>, PhyTargetPortError>
 where
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
@@ -152,18 +152,22 @@ pub(super) fn publish_gain<K, R>(
     timer: &K,
     registers: &mut R,
     image: &crate::calibration::bluetooth::PhyBluetoothTxGainImage,
-    depth: PhyForceTxRxDepth,
+    depth: ForceTxRxDepth,
 ) where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    if let Some(enter) = depth.enter() {
-        force_txrx::<_>(timer, registers, enter);
-    }
-    crate::hardware::publish_bluetooth_tx_gain_memory(registers, image);
-    if let Some(leave) = depth.leave() {
-        force_txrx::<_>(timer, registers, leave);
-    }
+    let Ok(()) = crate::scope::within(
+        crate::analog::pbus::ForceTxRxPair {
+            counter: timer,
+            registers,
+            depth,
+        },
+        |pair| {
+            crate::hardware::publish_bluetooth_tx_gain_memory(pair.registers, image);
+            Ok::<_, core::convert::Infallible>(())
+        },
+    );
 }
 
 /// What the TX power's level can meet: the analog control's refusal (the
@@ -310,9 +314,10 @@ where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    type Fault = BluetoothTxPowerFault;
+    type SetUpFault = BluetoothTxPowerFault;
+    type TakeDownFault = BluetoothTxPowerFault;
 
-    fn set_up(&mut self) -> Result<(), BluetoothTxPowerFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         self.control(Control::ConfigureCalibration)
             .map_err(BluetoothTxPowerFault::Port)?;
         enter_tx_calibration(
@@ -325,7 +330,7 @@ where
         .map_err(BluetoothTxPowerFault::Radio)
     }
 
-    fn take_down(&mut self) -> Result<(), BluetoothTxPowerFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let control = self
             .control(Control::Restore {
                 registration: self.registration,

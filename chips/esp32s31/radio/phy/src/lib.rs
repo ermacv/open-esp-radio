@@ -148,7 +148,7 @@ mod journal_runs;
 pub use analog::dcode::dcode;
 pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
-pub use analog::pbus::PhyForceTxRxDepth;
+pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
 pub use calibration::bluetooth::PhyBluetoothTxPowerFailure;
 /// A channel's width, as the channel's request names it: the HAL's, which

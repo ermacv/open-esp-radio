@@ -17,26 +17,29 @@
 /// A level of hardware run by [`within`]: what it borrows for the scope's
 /// life, its set-up and its take-down.
 pub trait Level {
-    /// What its set-up or take-down can meet: [`crate::fault::PhyFault`] for a level
-    /// whose writes wait, [`core::convert::Infallible`] for one of plain
-    /// writes.
-    type Fault;
+    /// What its set-up can meet: [`crate::fault::PhyFault`] where its
+    /// writes wait, [`core::convert::Infallible`] where they are plain.
+    type SetUpFault;
+
+    /// What its take-down can meet: [`crate::fault::PhyFault`] where its
+    /// writes wait, [`core::convert::Infallible`] where they are plain.
+    type TakeDownFault;
 
     /// The level's writes. A fault ends the set-up where it happened; the
     /// take-down follows it all the same, so it writes known values only.
-    fn set_up(&mut self) -> Result<(), Self::Fault>;
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault>;
 
     /// The level's stop: every write runs, without a wait but its bounded
     /// settles. The first fault it met, `Ok` when it met none; each one it
     /// met is in the record already, written at its site.
-    fn take_down(&mut self) -> Result<(), Self::Fault>;
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault>;
 }
 
 /// The scope's guard: the level, and the place for what its take-down
 /// observed.
 struct Guard<'o, L: Level> {
     level: L,
-    observed: &'o mut Result<(), L::Fault>,
+    observed: &'o mut Result<(), L::TakeDownFault>,
 }
 
 impl<L: Level> Drop for Guard<'_, L> {
@@ -49,7 +52,7 @@ impl<L: Level> Drop for Guard<'_, L> {
 /// reverse of a nesting's set-up when scopes nest. The answer: the
 /// set-up's fault; else the body's; else the take-down's; else the body's
 /// answer.
-pub fn within<L: Level, T, E: From<L::Fault>>(
+pub fn within<L: Level, T, E: From<L::SetUpFault> + From<L::TakeDownFault>>(
     level: L,
     body: impl FnOnce(&mut L) -> Result<T, E>,
 ) -> Result<T, E> {
@@ -78,7 +81,7 @@ pub fn within<L: Level, T, E: From<L::Fault>>(
 /// take-down. The take-down itself does not wait. The answer, as
 /// [`within`]'s: the set-up's fault; else the body's; else the
 /// take-down's; else the body's answer.
-pub(crate) async fn within_waiting<L: Level, T, E: From<L::Fault>>(
+pub(crate) async fn within_waiting<L: Level, T, E: From<L::SetUpFault> + From<L::TakeDownFault>>(
     level: L,
     body: impl AsyncFnOnce(&mut L) -> Result<T, E>,
 ) -> Result<T, E> {
