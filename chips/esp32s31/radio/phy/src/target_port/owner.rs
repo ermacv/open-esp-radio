@@ -244,15 +244,17 @@ where
     let on = parts.module.open_clock();
     parts.state = PhyState::new(crate::PhyConfig::production());
     let timer = parts.timer;
-    parts.module.enable_calibration_clocks(&on);
+    // The calibration module held for the registration; released when
+    // the guard goes, whatever its outcome.
+    let mut calibrating = parts.module.calibrating(&on);
     let result = register_state::<_, D, O>(
         timer,
-        &mut parts.module.sensed(&on, sensor),
+        &mut calibrating.sensed(&on, sensor),
         &mut parts.state,
         observer,
     )
     .await;
-    parts.module.release_calibration_clocks();
+    drop(calibrating);
     if result.is_ok() {
         // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
         // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:
@@ -348,15 +350,15 @@ where
     closed
         .wake_with(async |parts: &mut PhyPlace<'a, T, D>, channel| {
             let on = parts.module.open_clock();
-            parts.module.enable_calibration_clocks(&on);
+            let mut calibrating = parts.module.calibrating(&on);
             let woken = radio_lifecycle::execute_rf_wake_with_hal::<D>(
                 parts.timer,
-                &mut parts.module.hardware(&on),
+                &mut calibrating.hardware(&on),
                 &mut parts.state,
                 channel,
             )
             .await;
-            parts.module.release_calibration_clocks();
+            drop(calibrating);
             if woken.is_ok() {
                 // REDUNDANT: `WIFI_ENABLE` written 1 at the open's end, as ESP-IDF's
                 // adapter does after `esp_phy_enable` (`esp_phy_enable_wrapper`:

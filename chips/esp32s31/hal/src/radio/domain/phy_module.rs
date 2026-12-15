@@ -128,16 +128,21 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
         PhyClockOn { _private: () }
     }
 
-    /// Hold the PHY calibration module's modem clocks for one registration
-    /// or wake: ESP-IDF's `phy_module_enable`.
-    pub fn enable_calibration_clocks(&mut self, _on: &PhyClockOn) {
+    /// One registration's or wake's calibration as a level: the PHY
+    /// calibration module's modem clocks held (ESP-IDF's
+    /// `phy_module_enable`), against the proof that the PHY module's are,
+    /// for the life of the guard, which lends the PHY's registers; its
+    /// destructor releases them, whatever the calibration's outcome and
+    /// also when its future is let go. No caller holds or releases the
+    /// calibration module itself.
+    pub fn calibrating(&mut self, _on: &PhyClockOn) -> Calibrating<'_, 'a, P> {
         self.radio.acquire_module(ModemClockModule::PhyCalibration);
+        Calibrating { module: self }
     }
 
-    /// Release the PHY calibration module's modem clocks after its
-    /// registration or wake, whatever its outcome, and at the take-down. A
-    /// module not held changes nothing.
-    pub fn release_calibration_clocks(&mut self) {
+    /// Release the PHY calibration module's modem clocks: the calibration
+    /// guard's end and the take-down's. A module not held changes nothing.
+    fn release_calibration_clocks(&mut self) {
         self.radio.release_module(ModemClockModule::PhyCalibration);
     }
 
@@ -226,6 +231,40 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     }
 }
 
+/// The PHY calibration module's clocks held for one registration's or
+/// wake's calibration ([`PhyModule::calibrating`]): it lends the PHY's
+/// registers, and its destructor releases the calibration module.
+#[must_use = "letting the guard go releases the calibration module's clocks"]
+pub struct Calibrating<'m, 'a, P: RadioPlacement = ChipPlacement> {
+    module: &'m mut PhyModule<'a, P>,
+}
+
+impl<P: RadioPlacement> Calibrating<'_, '_, P> {
+    /// The PHY's registers, against the clock's proof.
+    pub fn hardware(&mut self, on: &PhyClockOn) -> PhyHardware<'_, P> {
+        self.module.hardware(on)
+    }
+}
+
+impl Calibrating<'_, '_> {
+    /// The PHY's registers with the powered temperature sensor beside
+    /// them, against the clock's proof.
+    pub fn sensed<'h>(
+        &'h mut self,
+        on: &PhyClockOn,
+        sensor: &'h crate::peripherals::temperature_sensor::PoweredTemperature<'_>,
+    ) -> crate::system::owner::SensedHardware<'h> {
+        self.module.sensed(on, sensor)
+    }
+}
+
+impl<P: RadioPlacement> Drop for Calibrating<'_, '_, P> {
+    /// The calibration module's release: no wait and no refusal.
+    fn drop(&mut self) {
+        self.module.release_calibration_clocks();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ModemClockModule, PhyModule};
@@ -246,9 +285,43 @@ mod tests {
         let _parts = radio.into_parts();
     }
 
+    /// The calibration guard over a domain on a journal: the calibration
+    /// module held while it lives, released at its end, the PHY module's
+    /// hold untouched.
+    #[test]
+    fn the_calibration_guard_releases_the_calibration_module() {
+        use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+        use oer_tools_test_journal::{AsWritten, JournalLog};
+
+        let mut log = JournalLog::new(AsWritten);
+        let memories = RadioMemories::new(&mut log, 0);
+        let (inside, after, phy) = with_phy_module(&log, memories, |module| {
+            let on = module.open_clock();
+            let calibrating = module.calibrating(&on);
+            let inside = calibrating
+                .module
+                .radio
+                .module_held(ModemClockModule::PhyCalibration);
+            drop(calibrating);
+            (
+                inside,
+                module.radio().module_held(ModemClockModule::PhyCalibration),
+                module.radio().module_held(ModemClockModule::Phy),
+            )
+        })
+        .expect("each memory holds its block's window");
+        assert!(inside);
+        assert!(!after, "the guard's end releases the calibration module");
+        assert!(
+            phy,
+            "the PHY module's hold is the PHY's guard's, not this one's"
+        );
+    }
+
     /// The take-down's frame releases the calibration module too: held
     /// before the frame (as a registration let go inside its calibration
-    /// leaves it), free after it.
+    /// leaves it; the accounting's hold, since the guard ends before the
+    /// frame can begin), free after it.
     #[test]
     fn the_take_down_frame_releases_the_calibration_module() {
         use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
@@ -257,8 +330,10 @@ mod tests {
         let mut log = JournalLog::new(AsWritten);
         let memories = RadioMemories::new(&mut log, 0);
         let (before, after) = with_phy_module(&log, memories, |module| {
-            let on = module.open_clock();
-            module.enable_calibration_clocks(&on);
+            let _on = module.open_clock();
+            module
+                .radio
+                .acquire_module(ModemClockModule::PhyCalibration);
             let before = module.radio().module_held(ModemClockModule::PhyCalibration);
             module.take_down(|_hardware| ());
             (

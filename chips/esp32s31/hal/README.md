@@ -359,7 +359,12 @@ that the clock is on, and `close_clock` takes the proof and releases them
 the registers to the caller's writes, then releases the calibration
 module's clocks and, last, the PHY module's; its body is lent the
 registers, not the module, so it cannot keep the clocks held or release
-them, and no caller has a release to forget. The domain, the module and
+them, and no caller has a release to forget. A registration's or a
+wake's calibration is a level of the module's, `PhyModule::calibrating`:
+a guard that holds the PHY calibration module's clocks against the clock's
+proof, lends the registers, and whose destructor releases them whatever
+the calibration's outcome; the hold and the release are the module's own,
+no caller's. The domain, the module and
 the loans take a placement (the chip's by default): `test-support`'s
 `registers::journal::with_phy_module` places a domain over a journal
 whose clock words answer what was written, so a host test runs the
