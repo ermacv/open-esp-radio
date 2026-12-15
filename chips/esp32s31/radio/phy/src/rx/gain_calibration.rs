@@ -70,7 +70,8 @@ const fn saturate_9bit(value: i32) -> u16 {
     } else if value > 0x1ff {
         0x1ff
     } else {
-        value as u16
+        // Within 0 to 0x1ff: its low halfword is all of it.
+        crate::calibration::math::low_u16(value)
     }
 }
 
@@ -347,11 +348,17 @@ pub(crate) const fn set_rx_gain(encoded_gain: u32) -> [ForceTest; 3] {
     [
         ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
-            (((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f)) as u16,
+            oer_portable_bounded::bits::U16::<9>::field_u32::<0>(
+                ((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f),
+            )
+            .get(),
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::First),
-            (((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40) as u16,
+            oer_portable_bounded::bits::U16::<7>::field_u32::<0>(
+                ((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40,
+            )
+            .get(),
         ),
         ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),

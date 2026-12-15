@@ -91,9 +91,12 @@ const fn tx_work_pbus(index: u8) -> ForceTest {
 
 pub fn phy_tx_power_db(sample: u16, reference_codes: [i16; 2]) -> i16 {
     let signal = sar_signal_reference(sample, reference_codes);
-    phy_linear_to_db(i32::from(signal[0]), 3)
-        .wrapping_add(i32::from(POWER_OFFSET))
-        .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3)) as i16
+    // The ROM's halfword store of the difference.
+    crate::calibration::math::low_i16(
+        phy_linear_to_db(i32::from(signal[0]), 3)
+            .wrapping_add(i32::from(POWER_OFFSET))
+            .wrapping_sub(phy_linear_to_db(i32::from(signal[1]), 3)),
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

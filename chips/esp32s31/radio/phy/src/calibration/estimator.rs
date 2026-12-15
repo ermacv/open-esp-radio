@@ -271,7 +271,10 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     } else {
         value.wrapping_shr(u32::from(scale.wrapping_sub(3)))
     };
-    let exponent = i32::from((28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32)) as i8);
+    // The ROM's byte store of 28 less the count of leading zeros.
+    let exponent = i32::from(crate::calibration::math::low_i8(
+        28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32),
+    ));
     let (exponent, fraction) = if exponent > 0 {
         (
             exponent,
@@ -280,7 +283,7 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     } else {
         (0, scaled)
     };
-    let result = (exponent as u16)
+    let result = crate::calibration::math::low_u16(exponent)
         .wrapping_mul(48)
         .wrapping_add(u16::from(fraction_of(fraction)));
     i32::from(result as i16)

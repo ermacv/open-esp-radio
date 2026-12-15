@@ -62,7 +62,7 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
         while let Some(at) = entry
             && at <= table.last
         {
-            let base = (at.read(&table.words) >> 12) as u16;
+            let base = u16::try_from(at.read(&table.words) >> 12).unwrap();
             let recorded = match at.read(&table.sources) {
                 super::PhyRxGainSource::Wifi(source) => {
                     source.read(&super::PHY_RX_GAIN_BASE_BANK_0)

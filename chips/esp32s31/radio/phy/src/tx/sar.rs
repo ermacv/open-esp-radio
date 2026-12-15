@@ -190,7 +190,10 @@ pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
         sum = sum.wrapping_add(u32::from(value));
     }
     // The average of `samples` values of 16 bits fits 16 bits.
-    Ok((sum / core::num::NonZeroU32::from(samples)) as u16)
+    Ok(oer_portable_bounded::bits::U16::<16>::field_u32::<0>(
+        sum / core::num::NonZeroU32::from(samples),
+    )
+    .get())
 }
 
 // A settle the procedures spin lies within the spun limit.

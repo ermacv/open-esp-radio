@@ -217,8 +217,8 @@ const SEARCH_STATUS: RoutedField =
 const fn sdm_low(sdm: RfpllSdmImage) -> FieldValue {
     const {
         if analog_i2c::sdm::low::LOW.bit_range().1 != 0
-            || analog_i2c::sdm::low::LOW.bit_range().0 + 1
-                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode::LOW_WIDTH as u8
+            || analog_i2c::sdm::low::LOW.bit_range().0 as u32 + 1
+                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode::LOW_WIDTH
         {
             panic!("the layout's low SDM bits are the analog field's lanes");
         }
@@ -538,11 +538,11 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
 }
 
 // A settle the procedures spin lies within the spun limit.
-const _: () = if crate::wait::SPUN_SETTLE_MICROS < LOCK_SETTLE_MICROS as u32 {
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < LOCK_SETTLE_MICROS {
     panic!("the spun limit holds the lock poll's twenty-microsecond settle");
 };
 
 // A settle the procedures spin lies within the spun limit.
-const _: () = if crate::wait::SPUN_SETTLE_MICROS < SWITCH_SETTLE_MICROS as u32 {
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SWITCH_SETTLE_MICROS {
     panic!("the spun limit holds the switch's ten-microsecond settle");
 };

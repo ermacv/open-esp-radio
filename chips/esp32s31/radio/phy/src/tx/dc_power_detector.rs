@@ -299,7 +299,9 @@ fn search_within<
             sum = sum.wrapping_add(u32::from(value));
         }
         // The mean of two 16-bit samples fits 16 bits.
-        Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
+        Ok::<u16, crate::fault::PhyFault>(
+            oer_portable_bounded::bits::U16::<16>::field_u32::<0>(sum / 2).get(),
+        )
     };
     let mut working = request.initial;
     let mut measurements = 0_u8;

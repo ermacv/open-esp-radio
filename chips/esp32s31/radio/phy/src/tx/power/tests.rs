@@ -9,7 +9,10 @@ fn target_profile(
 
 #[test]
 fn target_profile_matches_every_recovered_rate_mapping_class() {
-    let profile = target_profile(100, core::array::from_fn(|index| 8 + (index as i8 * 4)));
+    let profile = target_profile(
+        100,
+        core::array::from_fn(|index| 8 + i8::try_from(index).unwrap() * 4),
+    );
     assert_eq!(
         profile.pair(0, PhyChannelPowerCap::None),
         PhyTxTargetPowerPair {
@@ -181,7 +184,10 @@ fn the_shift_is_held_within_forty() {
 /// mapping written out by class, and every code past 42 zero.
 #[test]
 fn every_rate_reads_the_target_its_class_names() {
-    let profile = target_profile(127, core::array::from_fn(|index| (index as i8) * 4));
+    let profile = target_profile(
+        127,
+        core::array::from_fn(|index| i8::try_from(index).unwrap() * 4),
+    );
     let expected = |rate: u8| -> Option<(i8, i8)> {
         let index: i8 = match rate {
             0..=7 => ((rate >> 1) & 1) as i8,

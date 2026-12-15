@@ -165,7 +165,8 @@ const fn interpolated_cap(low: u16, high: u16, index: u8) -> u16 {
     } else if interpolated > 0x1ff {
         0x1ff
     } else {
-        interpolated as u16
+        // Within 0 to 0x1ff: its low halfword is all of it.
+        crate::calibration::math::low_u16(interpolated)
     }
 }
 
@@ -248,8 +249,11 @@ pub(crate) fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
 /// sixteen-bit frequency-memory address domain.
 #[cfg(test)]
 pub const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) -> u16 {
-    base.wrapping_add(index.wrapping_mul(stride))
-        .wrapping_add(offset) as u16
+    oer_portable_bounded::bits::U16::<16>::field_u32::<0>(
+        base.wrapping_add(index.wrapping_mul(stride))
+            .wrapping_add(offset),
+    )
+    .get()
 }
 
 const PHY_RF_FREQUENCY_MEMORY_WRITE_MODE: u8 = 3;

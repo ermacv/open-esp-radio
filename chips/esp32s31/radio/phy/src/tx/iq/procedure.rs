@@ -184,9 +184,11 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
         // dividend. The signal `<< 10` lies within 26 bits, so no quotient
         // wraps; the vendor keeps its low 16 bits.
         let dividend = i32::from(signal) << 10;
-        let ratio = dividend
-            .checked_div(i32::from(reference))
-            .unwrap_or(dividend) as i16;
+        let ratio = crate::calibration::math::low_i16(
+            dividend
+                .checked_div(i32::from(reference))
+                .unwrap_or(dividend),
+        );
         power = power.wrapping_add(ratio);
     }
     Ok(power)
@@ -251,7 +253,8 @@ fn gain_delta([first, second]: [i16; 2]) -> i8 {
     let quotient = delta
         .checked_div(i32::from(first.min(second)))
         .unwrap_or(delta);
-    (quotient.wrapping_add(0x10) >> 5) as i8
+    // The ROM's byte store of the rounded quotient.
+    crate::calibration::math::low_i8(quotient.wrapping_add(0x10) >> 5)
 }
 
 /// The phase's correction from the normal polarity's mismatch powers.
@@ -266,7 +269,8 @@ fn phase_delta([first, second]: [i16; 2]) -> i8 {
     let quotient = delta
         .checked_div(i32::from(first.wrapping_add(second)))
         .unwrap_or(delta);
-    (quotient.wrapping_add(8) >> 4) as i8
+    // The ROM's byte store of the rounded quotient.
+    crate::calibration::math::low_i8(quotient.wrapping_add(8) >> 4)
 }
 
 /// `phy_txiq_cover`, whole: seven iterations of the coefficients written,
@@ -781,11 +785,8 @@ pub(crate) fn tx_iq_init<
 ) -> Result<super::TxIqWritten<'a>, PhyFault> {
     use crate::analog::i2c::write_byte;
     let site = WaitSite::TxIqField;
-    let attenuation = crate::calibration::math::saturate_signed(
-        i32::from(parameters.initial_attenuation),
-        0x78,
-        0,
-    ) as u8;
+    let attenuation =
+        crate::calibration::math::saturate_u8(i32::from(parameters.initial_attenuation), 0x78, 0);
     crate::analog::rfpll::set_table_frequency::<K>(
         counter,
         registers,

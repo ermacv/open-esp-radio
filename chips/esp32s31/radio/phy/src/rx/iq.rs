@@ -58,12 +58,17 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> [i8; 2]
         .wrapping_add(i64::from(imaginary).wrapping_mul(i64::from(conjugate_real)))
         .wrapping_mul(0x400);
 
-    let gain = crate::division::divide_i64(gain_numerator, denominator) as i8;
-    let phase = crate::division::divide_i64(phase_numerator, denominator) as i8;
+    // The ROM's byte stores of the two quotients.
+    let gain = crate::calibration::math::low_i8(crate::calibration::math::low_i32(
+        crate::division::divide_i64(gain_numerator, denominator),
+    ));
+    let phase = crate::calibration::math::low_i8(crate::calibration::math::low_i32(
+        crate::division::divide_i64(phase_numerator, denominator),
+    ));
     // A byte plus one cannot wrap in 16 bits.
     [
-        (i16::from(gain).wrapping_add(1) >> 1) as i8,
-        (i16::from(phase).wrapping_add(1) >> 1) as i8,
+        crate::calibration::math::low_i8(i32::from(gain).wrapping_add(1) >> 1),
+        crate::calibration::math::low_i8(i32::from(phase).wrapping_add(1) >> 1),
     ]
 }
 
@@ -77,7 +82,9 @@ pub(crate) fn decode_txiq_coefficient(value: u16) -> [i8; 2] {
     } else {
         gain
     };
-    let phase = (value as u8 & 0x7f) as i8;
+    let phase = oer_portable_bounded::bits::U8::<7>::field_u16::<0>(value)
+        .get()
+        .cast_signed();
     let phase = if phase & 0x40 != 0 {
         phase.wrapping_sub(0x80_u8 as i8)
     } else {
@@ -95,10 +102,10 @@ pub enum PhyRxIqCoefficientKind {
 const fn bounded_rxiq_coefficient(value: i8, kind: PhyRxIqCoefficientKind) -> i8 {
     match kind {
         PhyRxIqCoefficientKind::Gain => {
-            crate::calibration::math::saturate_signed(value as i32, 31, -31) as i8
+            crate::calibration::math::saturate_i8(value as i32, 31, -31)
         }
         PhyRxIqCoefficientKind::Phase => {
-            crate::calibration::math::saturate_signed(value as i32, 63, -63) as i8
+            crate::calibration::math::saturate_i8(value as i32, 63, -63)
         }
     }
 }

@@ -123,7 +123,7 @@ impl RfpllSdmImage {
     pub const fn low(self) -> oer_chips_esp32s31_hal::radio::phy::i2c::Placed {
         const {
             if analog_i2c::sdm::low::LOW.bit_range().1 != 0
-                || analog_i2c::sdm::low::LOW.bit_range().0 + 1 != PhyRfpllSdmCode::LOW_WIDTH as u8
+                || analog_i2c::sdm::low::LOW.bit_range().0 as u32 + 1 != PhyRfpllSdmCode::LOW_WIDTH
             {
                 panic!("the layout's low SDM bits are the analog field's lanes");
             }
@@ -195,7 +195,10 @@ pub const fn calculate_rfpll_sdm(frequency: SynthesizerFrequency) -> RfpllSdmIma
     } else {
         (scaled as u64).wrapping_shl(3) / 3
     };
-    let encoded = ((shifted / CRYSTAL_MHZ) as u32).wrapping_add(0xff00_0000);
+    // The ROM's 32-bit register keeps the quotient's low word.
+    let encoded = oer_portable_bounded::bits::U32::<32>::field_u64::<0>(shifted / CRYSTAL_MHZ)
+        .get()
+        .wrapping_add(0xff00_0000);
 
     let parts = PhyRfpllSdmCode::split(encoded);
     RfpllSdmImage {

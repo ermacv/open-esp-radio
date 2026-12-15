@@ -26,7 +26,8 @@ pub struct PhySignalPowerAccumulatorSnapshot {
 /// are explicit. The reachable crystal-duty request is `shift = 12`, which
 /// yields `0x1000`.
 pub const fn signal_power_estimator_control(shift: u8) -> u16 {
-    1_u32.wrapping_shl((shift as u32) & 0x1f) as u16
+    oer_portable_bounded::bits::U16::<16>::field_u32::<0>(1_u32.wrapping_shl((shift as u32) & 0x1f))
+        .get()
 }
 
 /// The power of the four signal words at the estimator's `shift`.

@@ -450,7 +450,9 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         within(ControlCleared::new(registers), |cleared| {
             let registers = cleared.registers();
             let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
-            let population = (value & 0x3f).count_ones() as u8;
+            let population =
+                oer_portable_bounded::bits::U8::<8>::field_u32::<0>((value & 0x3f).count_ones())
+                    .get();
             let threshold = calibration_threshold(request, population);
             let path = calibration_path(request.stage);
             let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);

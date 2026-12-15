@@ -58,7 +58,8 @@ pub const fn temperature_from_code(code: u8, calibration: i8) -> i16 {
         if temperature < -200 {
             -200
         } else {
-            temperature as i16
+            // Within -200 to 250: its low halfword is all of it.
+            crate::calibration::math::low_i16(temperature)
         }
     }
 }

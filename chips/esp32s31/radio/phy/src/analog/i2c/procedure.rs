@@ -439,7 +439,8 @@ impl RcCalibration {
             } else if value > upper as i32 {
                 upper
             } else {
-                value as u8
+                // Between the two byte bounds: its low byte is all of it.
+                crate::calibration::math::low_u8(value)
             }
         }
         // The ROM's arithmetic is 32-bit and wraps; with a base of at most
@@ -589,7 +590,12 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
     };
     // The ROM's 16-bit arithmetic: at most 255 · 7 / 6 + 9, no wrap.
     let scaled = ((result as u16).wrapping_mul(7) / 6).wrapping_add(9);
-    let adjusted = if scaled > 0x1f { 0x1f } else { scaled as u8 };
+    let adjusted = oer_portable_bounded::bits::U8::<8>::field_u16::<0>(if scaled > 0x1f {
+        0x1f
+    } else {
+        scaled
+    })
+    .get();
     CHARGE_PUMP_VALUE.value_in(adjusted)
 }
 

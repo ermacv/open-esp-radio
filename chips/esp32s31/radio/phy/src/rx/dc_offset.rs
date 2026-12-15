@@ -174,7 +174,9 @@ const fn threshold(population: u8) -> i32 {
 }
 
 const fn initial_i(configuration: [u32; 2]) -> i16 {
-    configuration[0] as u16 as i16
+    oer_portable_bounded::bits::U16::<16>::field_u32::<0>(configuration[0])
+        .get()
+        .cast_signed()
 }
 
 const fn initial_q(configuration: [u32; 2]) -> i16 {
@@ -282,8 +284,9 @@ fn rx_dco_rounds<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
         registers,
         crate::analog::pbus::BB_SECOND,
     );
-    let population = (value & 0x3f).count_ones() as u8;
-    let upper = ((value >> 6) & 0xff) as u8;
+    let population =
+        oer_portable_bounded::bits::U8::<8>::field_u32::<0>((value & 0x3f).count_ones()).get();
+    let upper = oer_portable_bounded::bits::U8::<8>::field_u16::<6>(value).get();
     let threshold = threshold(population);
     let (initial_i, initial_q) = (initial_i(configuration), initial_q(configuration));
     for index in 0..4 {
@@ -351,11 +354,11 @@ fn rx_dco_rounds<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
         }
         if !i_within {
             let step = rx_dco_compensation_step(estimate.i, previous.i, population, upper);
-            current_i = i32::from(current_i).wrapping_sub(step) as i16;
+            current_i = crate::calibration::math::low_i16(i32::from(current_i).wrapping_sub(step));
         }
         if !q_within {
             let step = rx_dco_compensation_step(estimate.q, previous.q, population, upper);
-            current_q = i32::from(current_q).wrapping_sub(step) as i16;
+            current_q = crate::calibration::math::low_i16(i32::from(current_q).wrapping_sub(step));
         }
         previous = estimate;
         if completed >= MAX_ITERATIONS {

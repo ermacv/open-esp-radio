@@ -137,7 +137,11 @@ pub(crate) fn next_bluetooth_tx_gain(
     let driver = i16::from(entry.to_u8()).wrapping_mul(12).wrapping_sub(96);
     let target = generator
         .target
-        .wrapping_add(crate::calibration::math::saturate_signed(i32::from(driver), 80, -72) as i16);
+        .wrapping_add(crate::calibration::math::saturate_i16(
+            i32::from(driver),
+            80,
+            -72,
+        ));
     let index = crate::tx::gain::select_gain_position(
         &BLUETOOTH_TX_GAIN_TABLE_HIGH,
         generator.table_index,
@@ -152,7 +156,12 @@ pub(crate) fn next_bluetooth_tx_gain(
         crate::tx::gain::Value {
             gain_72: index.read(&BLUETOOTH_TX_GAIN_TABLE_LOW),
             gain_64: gain.word(),
-            gain_32: crate::calibration::math::saturate_signed(i32::from(residual), 24, -60) as u8,
+            // The ROM's byte store of the saturated residual.
+            gain_32: crate::calibration::math::low_u8(crate::calibration::math::saturate_signed(
+                i32::from(residual),
+                24,
+                -60,
+            )),
         },
         gain,
     )
