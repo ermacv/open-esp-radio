@@ -68,9 +68,10 @@ struct CalibrationMode<'r, R> {
 }
 
 impl<R: PhyInitializationAccess> Level for CalibrationMode<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Calibration,
@@ -78,7 +79,7 @@ impl<R: PhyInitializationAccess> Level for CalibrationMode<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
@@ -94,9 +95,10 @@ struct ForcedGain<'r, R> {
 }
 
 impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Enabled,
@@ -106,7 +108,7 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Disabled,

@@ -414,9 +414,10 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PbusDebug<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         enter_debug(
             self.counter,
             self.registers,
@@ -426,7 +427,7 @@ impl<
         )
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         Ok(())
     }
@@ -468,14 +469,15 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for CalibrationPath<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         calibration_path_on(self.registers);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         calibration_path_off(self.counter, self.registers, self.record, self.site)
     }
 }
@@ -517,9 +519,10 @@ impl<
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for TxCalibration<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         enter_tx_calibration(
             self.counter,
             self.registers,
@@ -529,7 +532,7 @@ impl<
         )
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         exit_tx_calibration::<K>(
             self.counter,
             self.registers,

@@ -582,16 +582,17 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Debug<'_, K, R>
 }
 
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Debug<'_, K, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         Ok(())
     }
@@ -628,9 +629,10 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
 {
     /// The registers' write, then the rest of the set-up: a fault in it
     /// ends the set-up there, and the whole take-down follows.
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::configure_phy_rx_gain_dc_registers(
             self.registers,
@@ -652,7 +654,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
@@ -706,9 +708,10 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
     for SharedCalibrationOff<'_, K, R>
 {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         i2c::write_field(
             self.counter,
             self.registers,
@@ -718,7 +721,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         )
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         i2c::write_field(
             self.counter,
             self.registers,
@@ -774,13 +777,14 @@ impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> ForcedCodes
 }
 
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for ForcedCodes<'_, K, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
         for (selector, code) in [
             (Selector::DcoA, self.leave[0]),

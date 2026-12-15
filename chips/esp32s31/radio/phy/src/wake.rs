@@ -59,9 +59,10 @@ impl<'r, R> CalibrationMode<'r, R> {
 }
 
 impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Calibration,
@@ -69,7 +70,7 @@ impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
@@ -101,9 +102,10 @@ where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         crate::analog::pbus::force_txrx::<_>(
             self.counter,
             self.registers,
@@ -112,7 +114,7 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::analog::pbus::force_txrx::<_>(
             self.counter,
             self.registers,
@@ -162,9 +164,10 @@ impl<R: SharedPhyAccess> SoftwareFrequency<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_hardware_control(
             self.registers,
             PhyFrequencyControl::Software,
@@ -172,7 +175,7 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         // VENDOR_ORDER: the frequency back to the hardware (step 32), then
         // the BBPLL calibration disabled (step 33), though the calibration
         // was enabled after the frequency left the hardware, so the two

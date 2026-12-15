@@ -88,14 +88,15 @@ struct AgcOff<'r, R> {
 }
 
 impl<R: SharedPhyAccess> Level for AgcOff<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::agc::disable(self.registers);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::agc::clear_dc_memory(self.registers);
         oer_chips_esp32s31_hal::radio::phy::agc::enable(self.registers);
         Ok(())
@@ -109,9 +110,10 @@ struct BbpllCalibration<'r, R> {
 }
 
 impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
-    type Fault = Infallible;
+    type SetUpFault = Infallible;
+    type TakeDownFault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Enabled,
@@ -119,7 +121,7 @@ impl<R: SharedPhyAccess> Level for BbpllCalibration<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::i2c::configure_bbpll_calibration(
             self.registers,
             PhyBbpllCalibration::Disabled,

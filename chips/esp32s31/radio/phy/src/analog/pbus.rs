@@ -240,9 +240,10 @@ where
     K: SettleCounter + WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
-    type Fault = core::convert::Infallible;
+    type SetUpFault = core::convert::Infallible;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), core::convert::Infallible> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         match self.depth {
             ForceTxRxDepth::Outermost => force_txrx(self.counter, self.registers, ForceTxRx::Hold),
             ForceTxRxDepth::Nested | ForceTxRxDepth::Deeper => {}
@@ -250,7 +251,7 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), core::convert::Infallible> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         match self.depth {
             ForceTxRxDepth::Outermost => {
                 force_txrx(self.counter, self.registers, ForceTxRx::Release);

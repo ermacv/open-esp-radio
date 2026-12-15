@@ -270,14 +270,15 @@ impl<R> SearchTone<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for SearchTone<'_, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         crate::hardware::start_phy_calibration_tone(self.registers, SELECTOR, self.attenuation);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::hardware::stop_phy_calibration_tone_paths(self.registers);
         Ok(())
     }
@@ -305,9 +306,10 @@ impl<R> RfTone<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for RfTone<'_, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         crate::hardware::configure_phy_power_control_tone(
             self.registers,
             self.selector,
@@ -316,7 +318,7 @@ impl<R: SharedPhyAccess> Level for RfTone<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         crate::hardware::stop_phy_power_detector_tone(self.registers);
         Ok(())
     }
@@ -617,9 +619,10 @@ impl<K: ?Sized, R> ReceivePath<'_, K, R> {
 }
 
 impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for ReceivePath<'_, K, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_rxiq_root_status(self.registers);
         oer_chips_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_chips_esp32s31_hal::radio::phy::pbus::port(self.registers),
@@ -642,7 +645,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         )
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut fault = tx_iq_loopback(
             self.counter,
             self.registers,
@@ -681,14 +684,15 @@ impl<R> Correction<'_, R> {
 }
 
 impl<R: SharedPhyAccess> Level for Correction<'_, R> {
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = core::convert::Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::begin_rxiq_root_correction(self.registers);
         Ok(())
     }
 
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         oer_chips_esp32s31_hal::radio::phy::baseband::end_rxiq_root_correction(self.registers);
         Ok(())
     }

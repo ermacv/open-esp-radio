@@ -314,9 +314,10 @@ where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
-    type Fault = BluetoothTxPowerFault;
+    type SetUpFault = BluetoothTxPowerFault;
+    type TakeDownFault = BluetoothTxPowerFault;
 
-    fn set_up(&mut self) -> Result<(), BluetoothTxPowerFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         self.control(Control::ConfigureCalibration)
             .map_err(BluetoothTxPowerFault::Port)?;
         enter_tx_calibration(
@@ -329,7 +330,7 @@ where
         .map_err(BluetoothTxPowerFault::Radio)
     }
 
-    fn take_down(&mut self) -> Result<(), BluetoothTxPowerFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let control = self
             .control(Control::Restore {
                 registration: self.registration,

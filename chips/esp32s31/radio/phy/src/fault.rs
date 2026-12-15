@@ -25,3 +25,10 @@ pub enum PhyFault {
     /// their poll.
     TxDcReady,
 }
+
+/// A take-down of plain writes meets no fault.
+impl From<core::convert::Infallible> for PhyFault {
+    fn from(never: core::convert::Infallible) -> Self {
+        match never {}
+    }
+}

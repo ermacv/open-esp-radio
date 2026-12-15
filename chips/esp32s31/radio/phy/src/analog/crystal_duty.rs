@@ -245,7 +245,7 @@ fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>
             record,
             site,
         )?;
-        Ok(search)
+        Ok::<_, PhyFault>(search)
     })?;
     Ok(XtalDutyPassOutcome {
         frequency,
@@ -390,9 +390,10 @@ impl<
 {
     /// The tone, the clocks and the debug mode, which cannot fail; then
     /// the ten force tests, the first that runs out the set-up's fault.
-    type Fault = crate::fault::PhyFault;
+    type SetUpFault = crate::fault::PhyFault;
+    type TakeDownFault = crate::fault::PhyFault;
 
-    fn set_up(&mut self) -> Result<(), PhyFault> {
+    fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::start_phy_calibration_tone(
             self.registers,
@@ -416,7 +417,7 @@ impl<
 
     /// Every write runs; the fault of the first force test that ran out,
     /// none when every one ended, each one that ran out in the record.
-    fn take_down(&mut self) -> Result<(), PhyFault> {
+    fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
         crate::hardware::stop_phy_calibration_tone(
             self.registers,
