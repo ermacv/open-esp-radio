@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-use oer_tools_analysis_address::{Address, Image};
+use oer_portable_address_space::{Address, Image};
 use oer_tools_analysis_elf::{Executable, LinkedSymbol as Symbol, SymbolKind};
 
 /// The input section families the script places beside the toolchain's,

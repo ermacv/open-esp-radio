@@ -1,8 +1,8 @@
 //! One block type file: loading, every check on its own, the elements it
 //! expands to and its resolved review.
 
+use oer_portable_address_space::Offset;
 use oer_portable_bounded::{Index, Length};
-use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

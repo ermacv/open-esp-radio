@@ -1,6 +1,6 @@
 use super::*;
 use crate::stack::tests::{Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, image};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_image_stack::{Class, HartStack, LevelStack, TableEntry};
 
 const BOOT: u32 = 3;
@@ -32,7 +32,7 @@ fn graph(secondary: u32, section: &'static str) -> Image {
     )
 }
 
-fn entries() -> BTreeMap<(u32, Address<oer_tools_analysis_address::Image>), String> {
+fn entries() -> BTreeMap<(u32, Address<oer_portable_address_space::Image>), String> {
     BTreeMap::from([
         ((BOOT, Address::new(TEXT)), "boot entry".into()),
         ((OTHER, Address::new(SECONDARY)), "secondary entry".into()),

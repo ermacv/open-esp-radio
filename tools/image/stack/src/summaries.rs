@@ -2,7 +2,7 @@
 //! the machine-code analysis cannot bound alone: each one's frame and the
 //! functions it calls, checked against the companion where the analysis can.
 use crate::{Analysis, FrameSource, Reason, Transfer, TransferKind};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use serde::Deserialize;
 use std::collections::BTreeSet;

@@ -1,7 +1,7 @@
 //! A structural induction proof over the existing CFG and prepared semantics.
 //! No execution samples, instruction decoding or second value interpreter.
 use super::*;
-use oer_tools_analysis_address::Displacement;
+use oer_portable_address_space::Displacement;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
 pub(super) mod relations;

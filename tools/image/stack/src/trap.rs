@@ -38,10 +38,10 @@
 //! `ra`. The entry never reads it, and the exception entry may not store
 //! into it.
 use crate::image::Function;
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_portable_riscv::clic::MINTTHRESH;
 use oer_portable_riscv::machine::{MCAUSE, MEPC, MSCRATCH, MSTATUS, status};
 use oer_portable_riscv::trigger::TCONTROL;
-use oer_tools_analysis_address::{Address, Image, Offset};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Csr, Extension, Flow, Input, Instruction, IntegerOp, Memory,
     Reg, Register, Target, Trap as DecodedTrap, TrapReturn, Width, decode,

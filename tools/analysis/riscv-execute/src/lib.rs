@@ -34,8 +34,8 @@ pub use oer_tools_analysis_riscv_decode::Reg;
 pub use runs::{C, Implemented, M, Runs};
 
 use memory::Fault;
+use oer_portable_address_space::{Address, Image};
 use oer_portable_bounded::bits::U8;
-use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Computation, Extend, Extension, Flow, Input, Instruction, Length,
     LoadWidth, LongerThan32Bits, Memory as Accesses, Register, Target, Trap as DecodedTrap,

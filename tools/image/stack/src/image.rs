@@ -1,7 +1,7 @@
 //! Functions, compiler frame records and value-analysis observations of one
 //! static RV32 image.
 use crate::TransferKind;
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_analysis::{
     FunctionInput, JumpTableSource, KnownJump, PreparedReferences, research_following_tables,
 };

@@ -1,6 +1,6 @@
 //! Expression observations and bounded CFG bit dataflow, never physical field inference.
 use crate::navigation::Facts;
-use oer_tools_analysis_address::Address;
+use oer_portable_address_space::Address;
 use oer_tools_analysis_blobray_domain::*;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp, Width};
 use oer_tools_analysis_riscv_model::*;
@@ -2132,7 +2132,7 @@ mod tests {
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
         let facts =
-            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
                 .unwrap();
         IndexedAddresses::new(facts.expressions())
             .address(&last, &mut Work::new(u64::MAX))
@@ -2270,7 +2270,7 @@ mod tests {
             integer(IntegerOp::Add, value(1), number(0x2010_0000)),
         ]);
         let facts =
-            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
                 .unwrap();
         let refused =
             IndexedAddresses::new(facts.expressions()).address(&value(2), &mut crate::exhausted());
@@ -2294,7 +2294,7 @@ mod tests {
         let last = value(expressions.len() as u32 - 1);
         let records = records(expressions);
         let facts =
-            Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+            Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX))
                 .unwrap();
         let mut count = Work::new(u64::MAX);
         let mut addresses = IndexedAddresses::new(facts.expressions());

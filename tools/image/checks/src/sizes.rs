@@ -2,7 +2,7 @@
 //! they neither run an analysis nor decide a check's verdict. What they
 //! measure is the record's ([`oer_tools_image_report::memory`]).
 use crate::{Result, stack::Image};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_chip_profile::{Profile, policy::Storage};
 use oer_tools_image_report::memory::{
     Filler, Hole, Measurements, Memory, Resources, Section, SectionClass, StackBound,

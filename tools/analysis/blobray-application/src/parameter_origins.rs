@@ -15,7 +15,7 @@
 //! parameter is followed to the callers of the caller's name. Two
 //! functions of one name are one function to the walk.
 use crate::references::{Kind, Stored};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_blobray_domain::{ArgumentValue, LibraryFunction, UnknownCause};
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::{

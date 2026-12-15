@@ -2,7 +2,7 @@
 //! of one instance observe or split each other's words, the partitions and
 //! the one claim of the PAC root.
 
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,

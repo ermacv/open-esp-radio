@@ -1,6 +1,6 @@
 //! Typed load errors: each names the file, the entity and the rule.
 
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use std::path::{Path, PathBuf};
 
 /// A chip model that does not load: the file, the entity in it and the

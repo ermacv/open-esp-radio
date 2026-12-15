@@ -5,7 +5,7 @@
 //! symbol holds (its pointer word relocated to the entries, then its length);
 //! every non-zero handler word carries the relocation that names it, and a
 //! zero word is an entry the build left out.
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 

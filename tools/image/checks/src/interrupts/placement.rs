@@ -4,7 +4,7 @@
 use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
 use oer_chips_family_facts::Region;
-use oer_tools_analysis_address::{Address, Image as Space, Offset};
+use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_analysis_elf::{Executable, SymbolKind};
 use oer_tools_chip_profile::Profile;
 use oer_tools_image_stack::{Analysis, HartStack};

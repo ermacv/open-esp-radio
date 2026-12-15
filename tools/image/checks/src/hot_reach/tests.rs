@@ -1,4 +1,4 @@
-use oer_tools_analysis_address::{Address, Image as Space};
+use oer_portable_address_space::{Address, Image as Space};
 use std::collections::BTreeSet;
 
 use super::{Cold, outside_sram, unreached_sram};

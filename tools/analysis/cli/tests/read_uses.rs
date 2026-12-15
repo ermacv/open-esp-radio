@@ -2013,7 +2013,7 @@ bnez a0, 1f
                 {
                     let computed = a
                         .summaries
-                        .summary(Callee::Address(oer_tools_analysis_address::Address::new(
+                        .summary(Callee::Address(oer_portable_address_space::Address::new(
                             address,
                         )))
                         .unwrap();

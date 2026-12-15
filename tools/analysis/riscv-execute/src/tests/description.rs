@@ -11,7 +11,7 @@ use super::{
     Bus, CODE, Called, Contents, End, Loaded, Machine, Memory, RUNS, Reg, Registers, Repeat,
     SENTINEL, Segment, Stop, Stored, Width,
 };
-use oer_tools_analysis_address::{Address, Image};
+use oer_portable_address_space::{Address, Image};
 use oer_tools_analysis_riscv_decode::{Register, decode};
 
 /// What a step asked of the bus: each load's and store's address, width and

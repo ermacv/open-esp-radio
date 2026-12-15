@@ -2,7 +2,7 @@
 
 use super::{InterruptStacks, Result};
 use oer_chips_family_facts::{InterruptContract, Memory};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_elf::{Executable, StorageBounds};
 use std::collections::BTreeMap;
 

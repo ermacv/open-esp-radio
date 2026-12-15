@@ -11,7 +11,7 @@
 //! limits the allocation is the SRAM it is placed in.
 
 use crate::{Result, interrupts::InterruptStacks};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -55,7 +55,7 @@ pub(crate) fn report_and_select(
     stacks: &InterruptStacks,
     declared: &[DeclaredIrqStack],
     unknown: &BTreeMap<
-        oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+        oer_portable_address_space::Address<oer_portable_address_space::Image>,
         String,
     >,
 ) -> Result<Vec<Allocation>> {
@@ -73,7 +73,7 @@ pub(crate) fn report_and_select(
 fn unknown_frames<'a>(
     hart: &oer_tools_image_stack::HartStack,
     unknown: &'a BTreeMap<
-        oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+        oer_portable_address_space::Address<oer_portable_address_space::Image>,
         String,
     >,
 ) -> Vec<&'a str> {
@@ -94,7 +94,7 @@ pub(crate) fn select(
     stacks: &InterruptStacks,
     declared: &[DeclaredIrqStack],
     unknown: &BTreeMap<
-        oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+        oer_portable_address_space::Address<oer_portable_address_space::Image>,
         String,
     >,
 ) -> Result<Vec<Allocation>> {
@@ -271,7 +271,7 @@ fn verify_bound(
 mod tests {
     use super::*;
     use crate::interrupts::{LinkedStack, tests::partial};
-    use oer_tools_analysis_address::Address;
+    use oer_portable_address_space::Address;
 
     fn link(stacks: &mut InterruptStacks, planned: &[Allocation]) {
         let mut bottom = u64::from(stacks.contract.memory.sram.origin());

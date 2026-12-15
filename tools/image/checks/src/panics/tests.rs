@@ -4,7 +4,7 @@ use crate::stack::tests::{
     Code, LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_UP_16, TEXT, call, executable_with_aliases,
     from_bytes, image,
 };
-use oer_tools_analysis_address::Address;
+use oer_portable_address_space::Address;
 use std::path::Path;
 
 const HAL: u32 = TEXT + 28;
@@ -344,7 +344,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
     let mut image = program();
     image.stack_sizes.insert(
         Address::new(UNREACHED),
-        oer_tools_analysis_address::Offset::new(4097),
+        oer_portable_address_space::Offset::new(4097),
     );
     let mut contract = Contract::default();
     let mut names = BTreeMap::new();

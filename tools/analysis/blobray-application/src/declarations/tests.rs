@@ -51,7 +51,7 @@ fn bytes(start: u32, length: u32) -> Declaration {
 
 fn checked(declarations: &[Declaration], records: &[FunctionRecord]) -> Result<Vec<Checked>> {
     let c = &mut Work::new(u64::MAX);
-    let facts = FunctionIndex::<oer_tools_analysis_address::Section>::new(
+    let facts = FunctionIndex::<oer_portable_address_space::Section>::new(
         records,
         RecordPolicy::Dictionary,
         c,

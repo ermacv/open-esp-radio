@@ -9,7 +9,7 @@ publish = false
 description = "A function of an image laid out from its ELF, run on a bus onto a journal over device models, and two journals compared in two planes"
 
 [dependencies]
-oer-tools-analysis-address = { path = "../address" }
+oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support"] }
 oer-tools-analysis-elf = { path = "../elf" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }

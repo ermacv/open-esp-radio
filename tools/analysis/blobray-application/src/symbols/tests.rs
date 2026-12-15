@@ -1,5 +1,5 @@
 use super::{MIN_STRING, matches, string_at, strings};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::Work;
 
 #[test]

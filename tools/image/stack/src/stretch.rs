@@ -10,7 +10,7 @@
 //! instructions. Instructions are not time: a read of a device's word, a
 //! wait of the hardware and a memory's speed are not in them.
 
-use oer_tools_analysis_address::{Address, Image};
+use oer_portable_address_space::{Address, Image};
 
 /// A node of a graph the stretch walks: an instruction's or a function's
 /// address.

@@ -7,7 +7,7 @@ fn function(name: &str, code: &str, named: &str, tokens: &[u64]) -> Function {
         name: name.into(),
         code: code.into(),
         named: named.into(),
-        size: oer_tools_analysis_address::Offset::new(u32::try_from(2 * tokens.len()).unwrap()),
+        size: oer_portable_address_space::Offset::new(u32::try_from(2 * tokens.len()).unwrap()),
         tokens: tokens.to_vec(),
         calls: vec![],
     }

@@ -308,7 +308,7 @@ fn a_functions_bytes_come_from_its_address_whatever_section_index_it_carries() {
         Some(Address::new(0x5001_3d00))
     );
     // An address no section holds has no bytes, without a panic.
-    function.address = oer_tools_analysis_address::Address::new(0x9000_0000);
+    function.address = oer_portable_address_space::Address::new(0x9000_0000);
     assert_eq!(function_code(&elf, &function), None);
 }
 

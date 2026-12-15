@@ -391,7 +391,7 @@ fn the_queries_are_refused_below_their_cost_and_whole_from_it() {
             budget::field_accesses(
                 &libraries,
                 summaries(),
-                oer_tools_analysis_address::Displacement::new(0),
+                oer_portable_address_space::Displacement::new(0),
                 None,
                 limit,
             )

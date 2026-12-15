@@ -38,7 +38,7 @@ mod time;
 use std::{io::Write as _, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
-use oer_tools_analysis_address::{Address, Image as ImageSpace};
+use oer_portable_address_space::{Address, Image as ImageSpace};
 use oer_tools_analysis_journal_run::{
     image::Image,
     link::{self, Families},

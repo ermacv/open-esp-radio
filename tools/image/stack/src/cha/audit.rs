@@ -3,7 +3,7 @@ use super::locations::Locations;
 use super::{Field, TypeFacts};
 use crate::Analysis;
 use crate::image::{length, widened};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_decode::{IntegerOp, Length};
 use oer_tools_analysis_riscv_lift::RiscvDecoder;
 use oer_tools_analysis_riscv_model::*;

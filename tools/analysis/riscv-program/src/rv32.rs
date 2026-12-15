@@ -28,7 +28,7 @@ pub use object::elf::{
 };
 
 use object::elf::{FileFlags, RelocationType};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::OutsideProfile;
 
 /// The bits of the location a relocation patches.

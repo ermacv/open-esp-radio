@@ -13,7 +13,7 @@
 //! ([`Symbolizer::shared`]): the caches it grows as it answers are the
 //! library's own, which the working memory does not account.
 use crate::cha::{TypeFacts, TypeWalk};
-use oer_tools_analysis_address::{Address, Image};
+use oer_portable_address_space::{Address, Image};
 use oer_tools_analysis_elf::dwarf::{DebugSections, SliceReader, Symbolizer, gimli};
 use oer_tools_analysis_riscv_model::{CallBehavior, Callee, Error, ErrorCode, Result, Work};
 use std::collections::{BTreeMap, BTreeSet};

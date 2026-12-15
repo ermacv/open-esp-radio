@@ -9,8 +9,8 @@
 //! after the shared control, never one per user, so no user's name hides
 //! that the bit is also another's. Mux links get none.
 
+use oer_portable_address_space::Offset;
 use oer_portable_bounded::Index;
-use oer_tools_analysis_address::Offset;
 use std::{collections::BTreeSet, fmt::Write as _};
 
 use super::{

@@ -24,7 +24,7 @@ unavailable summaries of executable inputs and incomplete signature audits. See 
 
 | Package | Owns |
 | --- | --- |
-| [`oer-tools-analysis-address`](address/README.md) | Positions and extents in an analysed 32-bit image: `Address<S>` of the image's (`Image`) or a section's (`Section`) space, `Offset`, and `Wider`, a file's field refused past 32 bits; no fact of an instruction set |
+| [`oer-portable-address-space`](../../portable/address-space/README.md) | Positions and extents in a 32-bit memory address space (no network address): `Address<S>` of the image's (`Image`) or a section's (`Section`) space, `Offset`, and `Wider`, a file's field refused past 32 bits; no fact of an instruction set |
 | [`oer-tools-analysis-riscv-model`](riscv-model/README.md) | Identities, errors, run control and the function-record vocabulary every layer shares |
 | [`oer-tools-analysis-riscv-decode`](riscv-decode/README.md) | Instruction bytes to typed instructions for a selected extension set |
 | [`oer-tools-analysis-riscv-execute`](riscv-execute/README.md) | Concrete execution of one RV32 function, under the extensions its caller gives, over memory segments and a bus |
@@ -48,14 +48,14 @@ component boundaries are described in its
 
 | Package | May depend on |
 | --- | --- |
-| `oer-tools-analysis-address`, `oer-tools-analysis-elf` | none |
-| `oer-tools-analysis-riscv-decode` | `oer-tools-analysis-address` |
-| `oer-tools-analysis-riscv-model` | `oer-tools-analysis-address`, `oer-tools-analysis-riscv-decode` |
-| `oer-tools-analysis-riscv-execute` | `oer-tools-analysis-address`, `oer-tools-analysis-riscv-decode` |
+| `oer-portable-address-space`, `oer-tools-analysis-elf` | none |
+| `oer-tools-analysis-riscv-decode` | `oer-portable-address-space` |
+| `oer-tools-analysis-riscv-model` | `oer-portable-address-space`, `oer-tools-analysis-riscv-decode` |
+| `oer-tools-analysis-riscv-execute` | `oer-portable-address-space`, `oer-tools-analysis-riscv-decode` |
 | `oer-tools-analysis-riscv-lift` | `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-program` |
-| `oer-tools-analysis-riscv-analysis` | `oer-tools-analysis-address`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model` |
-| `oer-tools-analysis-riscv-program` | `oer-tools-analysis-address`, `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model` |
-| `oer-tools-image-stack` | `oer-tools-analysis-address`, `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-analysis`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-lift`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-program` |
+| `oer-tools-analysis-riscv-analysis` | `oer-portable-address-space`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model` |
+| `oer-tools-analysis-riscv-program` | `oer-portable-address-space`, `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-model` |
+| `oer-tools-image-stack` | `oer-portable-address-space`, `oer-tools-analysis-elf`, `oer-tools-analysis-riscv-analysis`, `oer-tools-analysis-riscv-decode`, `oer-tools-analysis-riscv-lift`, `oer-tools-analysis-riscv-model`, `oer-tools-analysis-riscv-program` |
 
 The rows of the `blobray-*` crates are in
 [Blobray's architecture](blobray-docs/design/architecture.md#crates-and-modules).

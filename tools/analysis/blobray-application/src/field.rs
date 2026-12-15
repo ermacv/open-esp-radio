@@ -59,7 +59,7 @@ pub struct FieldAccess {
 /// access to an absolute address is never a field.
 pub fn field_accesses<S>(
     facts: &FunctionIndex<'_, S>,
-    offset: oer_tools_analysis_address::Displacement,
+    offset: oer_portable_address_space::Displacement,
     width: Option<oer_tools_analysis_riscv_decode::Width>,
     absolute_roots: bool,
     c: &mut Work,

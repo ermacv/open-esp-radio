@@ -16,7 +16,7 @@
 //! A store whose address the engine does not know refuses nothing and
 //! proves nothing.
 use crate::parameter_origins::{Term, term};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_blobray_domain::LibraryFunction;
 use oer_tools_analysis_riscv_model::{
     Concrete, Declaration, DeclarationIndex, Declared, Error, ErrorCode, FunctionIndex,

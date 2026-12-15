@@ -512,7 +512,7 @@ fn masks_and_stretches(context: Context<'_>, piece: &mut CheckOutcome) -> Result
     let masks = crate::interrupt_masks::sites(image)?;
     let roots: Vec<(
         String,
-        oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+        oer_portable_address_space::Address<oer_portable_address_space::Image>,
     )> = context
         .shared
         .levels()

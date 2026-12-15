@@ -1,6 +1,6 @@
 //! Read the existing bounds, never call or reproduce their graph walk. What
 //! they reach is the record's ([`oer_tools_image_report::stack::Reachability`]).
-use oer_tools_analysis_address::Address;
+use oer_portable_address_space::Address;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;

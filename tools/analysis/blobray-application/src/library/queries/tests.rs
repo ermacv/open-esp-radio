@@ -61,7 +61,7 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         let field = field_accesses(
             &inputs,
             assumptions,
-            oer_tools_analysis_address::Displacement::new(148),
+            oer_portable_address_space::Displacement::new(148),
             Some(oer_tools_analysis_riscv_decode::Width::Byte),
             &crate::sets::Riscv,
             &mut Work::new(u64::MAX),

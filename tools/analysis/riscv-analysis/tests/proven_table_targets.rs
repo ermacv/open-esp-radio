@@ -152,7 +152,7 @@ impl FunctionSemantics for Fixture {
 impl ImageMemory for Fixture {
     fn read_constant(
         &self,
-        address: oer_tools_analysis_address::Address<oer_tools_analysis_address::Image>,
+        address: oer_portable_address_space::Address<oer_portable_address_space::Image>,
         bytes: &mut [u8],
         _: &mut Work,
     ) -> Result<bool> {
@@ -237,7 +237,7 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
             None,
         )
         .expect("table research");
-        let facts = FunctionIndex::<oer_tools_analysis_address::Section>::new(
+        let facts = FunctionIndex::<oer_portable_address_space::Section>::new(
             &records.0,
             RecordPolicy::Canonical,
             &mut Work::new(u64::MAX),
@@ -246,7 +246,7 @@ fn proven_table_edges_replace_unfiltered_value_targets() {
         assert!(
             facts
                 .call_inputs(
-                    oer_tools_analysis_address::Address::new(u32::try_from(SITE).unwrap()),
+                    oer_portable_address_space::Address::new(u32::try_from(SITE).unwrap()),
                     &mut Work::new(u64::MAX)
                 )
                 .expect("pre-jump inputs")

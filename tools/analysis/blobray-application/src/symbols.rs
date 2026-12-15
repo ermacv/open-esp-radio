@@ -3,7 +3,7 @@
 //! These views replace extracting archive members and running `nm` or
 //! `strings` on input objects: the bytes stay inside the process.
 use crate::in_process::Executable;
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_blobray_domain::{
     ArtifactInventory, ElfInventory, LibraryFunction, SectionRecord,
 };

@@ -3,8 +3,8 @@
 
 use crate::memory::Fault;
 use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
+use oer_portable_address_space::{Address, Image};
 use oer_portable_bounded::bits::{U8, U16};
-use oer_tools_analysis_address::{Address, Image};
 use oer_tools_analysis_riscv_decode::Reg;
 
 /// The integer registers: `x0` is zero, every other is set by the entry or

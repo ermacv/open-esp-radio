@@ -22,7 +22,7 @@
 //! the image's configuration: the firmware gate checks where its writers run
 //! ([`crate::instances`]).
 use crate::{Analysis, Assumption, Bound, LevelDrop, Resolutions, TableEntry, TrapEntry};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use std::collections::{BTreeMap, BTreeSet};
 

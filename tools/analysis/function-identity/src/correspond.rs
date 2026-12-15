@@ -64,7 +64,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::fingerprint::{Function, similarity_ppm};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 
 /// A function with its four-instruction shingles.
 type Shingled<'a, T> = (Node<'a, T>, Vec<u64>);
@@ -1273,7 +1273,7 @@ mod tests {
         jaccard_ppm, rows,
     };
     use crate::fingerprint::Function;
-    use oer_tools_analysis_address::Offset;
+    use oer_portable_address_space::Offset;
     use oer_tools_analysis_riscv_program::code::Code;
     use std::convert::Infallible;
 

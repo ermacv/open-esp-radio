@@ -4,7 +4,7 @@
 //! them, at their places in their sections. Addresses and sizes are
 //! RV32's, 32 bits.
 
-use oer_tools_analysis_address::{Address, Image, Offset, Section};
+use oer_portable_address_space::{Address, Image, Offset, Section};
 use oer_tools_analysis_elf::{
     Contents, Error, Executable, LinkedSection, LinkedSymbol, Place, Relocation, Result, Symbol,
     SymbolKind, Target,
