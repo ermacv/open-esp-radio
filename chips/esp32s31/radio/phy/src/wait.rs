@@ -36,7 +36,7 @@ pub const SPUN_SETTLE_MICROS: u32 = {
     if micros > u32::MAX as u64 {
         panic!("a spun settle's length fits a u32");
     }
-    micros as u32
+    oer_portable_bounded::bits::U32::<32>::field_u64::<0>(micros).get()
 };
 
 /// A short settle of `limit`, spun on `counter`: the vendor's blocking

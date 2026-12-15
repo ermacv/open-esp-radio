@@ -343,8 +343,8 @@ not ready, a reference conversion reads within one observation settle. The
 ROM reference (`phy_pwdet_tone_start`) supplies the 1/2 µs minima and no
 readiness deadline; the 40 µs bound is ours, from the stand's measurement.
 A read precedes the bound's end, so a sample that reads ready succeeds,
-and the bound ends only the not-ready case, `PhyFault::SarReady`, with no
-result read. Nothing of a conversion yields; the stand's pair reports each
+and the bound ends only the not-ready case, a `PhyFault` with `SarReady`
+in the record, with no result read. Nothing of a conversion yields; the stand's pair reports each
 tracked pass's conversions (`hil/scenarios/radio-pair`, R6).
 The IQ calibrations are plain procedures in the same form, called whole by
 the baseband initialization of cold registration: the TX IQ's linear and
@@ -398,8 +398,8 @@ field's read and write over the bus) and needs no RF open: the
 registration, the close, the channel's selection and a tracking pass each
 take `&PoweredTemperature`, and the PHY keeps none of it. Each bus call is one
 analog-bus transaction, each wait one 20 µs observation settle. A DAC read
-from the bus outside the sensor's table is `PhyFault::TemperatureDac`, its
-code in the record, and nothing is sampled or written. The final
+from the bus outside the sensor's table is a `PhyFault`, the record
+holding `TemperatureDac` and its code, and nothing is sampled or written. The final
 temperature child of parameter tracking, the close's observation and the
 registration's reads call it. The sensor's power is its owner's: powered
 before a registration (the vendor's `phy_tsens_read_init` and ESP-IDF's
@@ -452,8 +452,9 @@ PHY's diagnostic record.
 The PHY's diagnostic record ([`record`](src/record.rs)) keeps the last wait
 of its hardware that ran out (a PBUS force test or an analog-bus
 transaction, with its site) and a saturating count since the registration
-began; a guard reads it as `state().record()`. A fault names only the
-hardware's cause ([`fault::PhyFault`](src/fault.rs)).
+began; a guard reads it as `state().record()`. A fault is one value
+([`fault::PhyFault`](src/fault.rs)): its cause, transaction and site are
+the record's.
 
 The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
 test (one command, then its observations in one 20 µs wait begun after the
@@ -467,14 +468,15 @@ the SDM, polls the lock at most 100 times 20 µs apart (a lock not seen goes
 on, written to the record as `RfpllLock`, and the outcome says so) and runs
 the capacitor search; the table frequency (`set_table_frequency`) switches
 to a built table's frequency and polls its ready flag at most 10 000 times
-a microsecond apart, `PhyFault::FrequencyReady` when it never comes. The
+a microsecond apart, a `PhyFault` with `FrequencyReady` in the record when
+it never comes. The
 D-code and the clock generator's reset are [`analog::dcode`](src/analog/dcode.rs)'s;
 the table, the capacitor correction of all 85 entries, the frequency's
 publication and the channel frequency's initialization are
 [`analog::frequency`](src/analog/frequency/procedure.rs)'s. Each is lent the
 registers, the settle counter and the record, and ends in its outcome or in
 one `PhyFault`; a parent's failure carries that fault, and the record keeps
-the site.
+the transaction and the site.
 
 Diagnostics retain bounded timing and command observations and report only
 after the root returns. Overflow or incomplete event pairing invalidates the

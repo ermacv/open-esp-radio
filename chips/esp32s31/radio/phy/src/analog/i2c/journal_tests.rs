@@ -156,7 +156,7 @@ impl<T, S: AnalogSpace> Run<T, S> {
     /// The run ended at the bus, with `commands` published, the last read
     /// of a host busy, and the record names `site`.
     fn ends_at_the_bus(&self, commands: usize, site: WaitSite) {
-        assert!(matches!(self.result, Err(PhyFault::AnalogBus)));
+        assert!(matches!(self.result, Err(PhyFault)));
         assert_eq!(self.commands(), commands);
         assert_eq!(self.analog().busy_at_last_read(), Some(true));
         assert!(
@@ -452,7 +452,7 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                     let mut record = PhyRecord::CLEAN;
                     assert_eq!(
                         adc_rate(counter, hardware, rate, &mut record, SITE),
-                        Err(PhyFault::AnalogBus)
+                        Err(PhyFault)
                     );
                 },
                 |counter, hardware| {

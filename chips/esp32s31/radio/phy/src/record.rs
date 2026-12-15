@@ -182,6 +182,48 @@ pub enum Transaction {
     DeadlineRefused,
 }
 
+/// A transaction's kind, without its value: what a test compares where a
+/// fault's cause is the record's.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Cause {
+    Pbus,
+    AnalogBus,
+    MasterReset,
+    RfpllLock,
+    FrequencyReady,
+    SdmStable,
+    ChargePumpLock,
+    TemperatureDac,
+    EstimatorReady,
+    SarReady,
+    TxDcReady,
+    MacIdle,
+    DeadlineRefused,
+}
+
+#[cfg(test)]
+impl Transaction {
+    /// The transaction's kind.
+    pub(crate) const fn cause(self) -> Cause {
+        match self {
+            Self::Pbus(_) => Cause::Pbus,
+            Self::AnalogBus(_) => Cause::AnalogBus,
+            Self::MasterReset(_) => Cause::MasterReset,
+            Self::RfpllLock => Cause::RfpllLock,
+            Self::FrequencyReady => Cause::FrequencyReady,
+            Self::SdmStable => Cause::SdmStable,
+            Self::ChargePumpLock => Cause::ChargePumpLock,
+            Self::TemperatureDac(_) => Cause::TemperatureDac,
+            Self::EstimatorReady => Cause::EstimatorReady,
+            Self::SarReady => Cause::SarReady,
+            Self::TxDcReady => Cause::TxDcReady,
+            Self::MacIdle => Cause::MacIdle,
+            Self::DeadlineRefused => Cause::DeadlineRefused,
+        }
+    }
+}
+
 /// A wait that ran out: its site and its transaction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExhaustedWait {
@@ -272,6 +314,16 @@ impl PhyRecord {
         match self.waits {
             Waits::Clean => None,
             Waits::Exhausted { last, .. } => Some(last),
+        }
+    }
+
+    /// The last wait that ran out, as a test compares it: its site and its
+    /// transaction's kind.
+    #[cfg(test)]
+    pub(crate) const fn last_cause(&self) -> Option<(WaitSite, Cause)> {
+        match self.last() {
+            Some(wait) => Some((wait.site, wait.transaction.cause())),
+            None => None,
         }
     }
 

@@ -217,7 +217,7 @@ fn each_channel_s_two_codes_are_their_six_bit_fields() {
 fn the_dcode_ends_at_the_channel_whose_frequency_is_not_ready() {
     for channel in 0..4 {
         let run = run(devices(FrequencyReadiness::StuckFrom(channel), AT_ONCE));
-        assert_eq!(run.result, Err(PhyFault::FrequencyReady), "{channel}");
+        assert_eq!(run.result, Err(PhyFault), "{channel}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
             Some((WaitSite::BasebandDcode, Transaction::FrequencyReady)),
@@ -240,7 +240,7 @@ fn the_dcode_stops_at_each_command_and_records_it() {
             FrequencyReadiness::After(0),
             HostScript::StuckFrom(command),
         ));
-        assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
+        assert_eq!(run.result, Err(PhyFault), "{command}");
         assert!(
             matches!(
                 run.record.last().map(|last| (last.site, last.transaction)),
@@ -276,7 +276,7 @@ fn the_dcode_waits_at_most_its_bound() {
         match run.result {
             Ok(_) => done += 1,
             Err(fault) => {
-                assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
+                assert_eq!(fault, PhyFault, "{idle:?}");
                 assert!(
                     matches!(
                         run.record.last().map(|last| (last.site, last.transaction)),
@@ -369,7 +369,7 @@ fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
                 assert_eq!(run.commands, 8, "{idle:?}");
             }
             Err(fault) => {
-                assert_eq!(fault, PhyFault::AnalogBus, "{idle:?}");
+                assert_eq!(fault, PhyFault, "{idle:?}");
                 assert!(
                     matches!(
                         run.record.last().map(|last| (last.site, last.transaction)),
@@ -383,7 +383,7 @@ fn the_clock_generator_reset_ends_done_or_at_the_command_that_ran_out() {
     // The question is the n-th command: the script names it by its ordinal.
     for command in 0..8 {
         let run = reset(HostScript::StuckFrom(command));
-        assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
+        assert_eq!(run.result, Err(PhyFault), "{command}");
         assert_eq!(run.commands, command + 1, "{command}");
     }
 }

@@ -155,7 +155,8 @@ const fn saturate_phy_i2c_value(value: i32, upper: u8, lower: u8) -> u8 {
     } else if value > upper as i32 {
         upper
     } else {
-        value as u8
+        // Between the two byte bounds: its low byte is all of it.
+        crate::calibration::math::low_u8(value)
     }
 }
 

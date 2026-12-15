@@ -9451,12 +9451,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/radio/phy/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_PHY_PROGRAMS,
-    ),
-    (
-        "chips/esp32s31/radio/phy/src/lib.rs",
         "clippy::cast_possible_wrap",
         1,
         BY_PHY_PROGRAMS,

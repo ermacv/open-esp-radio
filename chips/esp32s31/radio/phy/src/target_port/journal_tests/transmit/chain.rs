@@ -146,7 +146,13 @@ fn one_by_one<A: Answers>(
 /// The program against its procedures one by one over the models `make`
 /// gives: the same journal, record, places and answer. The program's
 /// answer and places.
-fn chain_over<M: Answers>(make: impl Fn() -> M) -> (Result<TxChainDone, Failure>, TxResults) {
+fn chain_over<M: Answers>(
+    make: impl Fn() -> M,
+) -> (
+    Result<TxChainDone, Failure>,
+    TxResults,
+    crate::record::PhyRecord,
+) {
     let mut chained = None;
     let mut direct = None;
     let difference = compare_runs(
@@ -177,7 +183,7 @@ fn chain_over<M: Answers>(make: impl Fn() -> M) -> (Result<TxChainDone, Failure>
     assert_eq!(chained.map(|_| ()), direct);
     assert_eq!(chained_results, direct_results);
     assert_eq!(chained_record, direct_record);
-    (chained, chained_results)
+    (chained, chained_results, chained_record)
 }
 
 /// The D-code bytes: the low and the high codes differ, so that their
@@ -217,7 +223,7 @@ fn with_dcodes() -> PhyDevices<AsWritten, DcodeBytes> {
 /// gives its proof.
 #[test]
 fn the_chain_is_its_procedures_in_order_to_its_end() {
-    let (answer, results) = chain_over(with_dcodes);
+    let (answer, results, _) = chain_over(with_dcodes);
     let [_, _, low, high, ..] = results.dcode.codes;
     assert_ne!(low, high, "the models' D-codes differ");
     assert_eq!(answer, Ok(TxChainDone::for_tests()));
@@ -240,10 +246,13 @@ fn a_conversion_never_ready_ends_the_chain_at_the_tx_dc() {
 /// environment.
 #[test]
 fn pbus_busy_ends_the_chain_at_the_tx_dc() {
-    assert!(matches!(
-        chain_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(0))).0,
-        Err(Failure::TxDc(PhyFault::Pbus))
-    ));
+    let (answer, _, record) =
+        chain_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(0)));
+    assert!(matches!(answer, Err(Failure::TxDc(PhyFault))));
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::TxDcOffset, crate::record::Cause::Pbus))
+    );
 }
 
 /// A frequency never ready ends the chain in its third procedure, the TX
@@ -251,12 +260,19 @@ fn pbus_busy_ends_the_chain_at_the_tx_dc() {
 /// initial data.
 #[test]
 fn a_frequency_never_ready_ends_the_chain_at_the_capacitance() {
-    let (answer, results) = chain_over(|| {
+    let (answer, results, record) = chain_over(|| {
         let mut models = devices(Conversion::After(0), IDLE);
         models.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
         models
     });
-    assert_eq!(answer, Err(Failure::TxCap(PhyFault::FrequencyReady)));
+    assert_eq!(answer, Err(Failure::TxCap(PhyFault)));
+    assert_eq!(
+        record.last_cause(),
+        Some((
+            WaitSite::TxCapFrequency,
+            crate::record::Cause::FrequencyReady
+        ))
+    );
     assert_ne!(results.dc, TxResults::UNMEASURED.dc);
     assert_eq!(
         TxResults {

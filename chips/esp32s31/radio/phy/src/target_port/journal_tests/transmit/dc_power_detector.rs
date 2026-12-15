@@ -250,8 +250,15 @@ fn a_fault_ends_the_search_where_it_happened() {
         codes(),
         [0x100; 2],
     );
-    assert_eq!(result, Err(PhyFault::SarReady));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!((record.count(), ran_out), (1, 1));
+    assert_eq!(
+        record.last_cause(),
+        Some((
+            WaitSite::TxDcPowerDetectorSearch,
+            crate::record::Cause::SarReady
+        ))
+    );
     for stuck in [0, 3, 4] {
         let (result, record, ran_out) = searched(
             || {
@@ -264,8 +271,16 @@ fn a_fault_ends_the_search_where_it_happened() {
             codes(),
             [0x100; 2],
         );
-        assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
+        assert_eq!(result, Err(PhyFault), "{stuck}");
         assert_eq!((record.count(), ran_out), (1, 1), "{stuck}");
+        assert_eq!(
+            record.last_cause(),
+            Some((
+                WaitSite::TxDcPowerDetectorSearch,
+                crate::record::Cause::Pbus
+            )),
+            "{stuck}"
+        );
     }
 }
 
@@ -491,7 +506,7 @@ fn the_take_down_tries_every_force_test_after_the_body_s_fault() {
         PhyTxDcPwdetMode::Wifi,
         [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
     );
-    assert_eq!(result, Err(PhyFault::Pbus));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!((record.count(), ran_out), (10, 10));
     assert_eq!(
         record.last(),
@@ -511,7 +526,7 @@ fn a_search_s_fault_takes_the_path_down() {
         PhyTxDcPwdetMode::Wifi,
         [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
     );
-    assert_eq!(result, Err(PhyFault::SarReady));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!((record.count(), ran_out), (1, 1));
     assert_eq!(
         record.last(),

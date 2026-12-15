@@ -121,7 +121,7 @@ pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 fn rx_iq_estimate<K: SettleCounter + WaitTally + ?Sized, R, T>(
     counter: &K,
@@ -141,7 +141,7 @@ where
     disable::<K>(counter, registers);
     value.ok_or_else(|| {
         record.exhausted(site, Transaction::EstimatorReady);
-        PhyFault::EstimatorReady
+        PhyFault
     })
 }
 
@@ -392,10 +392,13 @@ fn near(previous: i8, current: i8) -> bool {
 
 /// The rounded mean of two coefficients.
 fn mean(first: i8, second: i8) -> i8 {
-    (i16::from(first)
-        .wrapping_add(i16::from(second))
-        .wrapping_add(1)
-        >> 1) as i8
+    // Two bytes and one, halved: a byte again.
+    crate::calibration::math::low_i8(
+        i32::from(first)
+            .wrapping_add(i32::from(second))
+            .wrapping_add(1)
+            >> 1,
+    )
 }
 
 /// `phy_get_rfcal_rxiq_data`, whole: up to four RF calibrations at
@@ -443,8 +446,9 @@ pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
         ];
     }
     Ok(data_outcome(
-        (sum[0].wrapping_add(2) >> 2) as i8,
-        (sum[1].wrapping_add(2) >> 2) as i8,
+        // The ROM's byte stores of the rounded means of four.
+        crate::calibration::math::low_i8(i32::from(sum[0].wrapping_add(2) >> 2)),
+        crate::calibration::math::low_i8(i32::from(sum[1].wrapping_add(2) >> 2)),
         DATA_ATTEMPTS,
         crate::rx::gain_calibration::Convergence::Limited,
     ))

@@ -418,10 +418,13 @@ fn the_level_sets_the_fields_and_writes_them_back() {
         let (result, record) = wrapped.expect("the level ran");
         match ready {
             Conversion::Never => {
-                assert_eq!(result, Err(PhyFault::SarReady));
+                assert_eq!(result, Err(PhyFault));
                 assert_eq!(
-                    record.last().map(|wait| wait.site),
-                    Some(WaitSite::TxDcPowerDetectorSearch)
+                    record.last_cause(),
+                    Some((
+                        WaitSite::TxDcPowerDetectorSearch,
+                        crate::record::Cause::SarReady
+                    ))
                 );
             }
             Conversion::After(_) => assert!(result.is_ok(), "{result:?}"),

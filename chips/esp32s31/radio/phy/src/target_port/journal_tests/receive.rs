@@ -86,7 +86,7 @@ fn on<A: Answers, T>(
 fn body(ends: crate::journal_runs::Ends) -> Result<(), PhyFault> {
     match ends {
         crate::journal_runs::Ends::Well => Ok(()),
-        crate::journal_runs::Ends::Fails => Err(PhyFault::Pbus),
+        crate::journal_runs::Ends::Fails => Err(PhyFault),
     }
 }
 
@@ -291,7 +291,7 @@ fn the_dc_iq_estimate_is_the_vendor_s() {
                 );
                 assert_eq!(record, PhyRecord::CLEAN);
             } else {
-                assert_eq!(result, Err(PhyFault::EstimatorReady));
+                assert_eq!(result, Err(PhyFault));
                 assert_eq!(record.count(), 1);
                 assert_eq!(
                     record.last(),
@@ -536,36 +536,40 @@ mod rx_dc_offset {
 
     /// The BB group's second result sets the step: four of its low six
     /// bits set, and 4 in its field above them, shift the estimate by five
-    /// (4 192 by five: 131).
+    /// (4 192 by five: 131); with 3 in that field, by four (262). The field
+    /// begins at bit 6: from bit 5 the second word would read 7.
     #[test]
     fn the_pbus_result_sets_the_step() {
-        for (configuration, initial) in CONFIGURATIONS.into_iter().zip(INITIAL) {
-            let rounds = moving(initial, |_| (131, 131_u16.wrapping_neg()));
-            let (result, record) = run(
-                || {
-                    devices_with(
-                        Pbus::with_bb_results(
-                            PbusScript::Idle(HostIdle::AtFirstRead),
-                            Some([0, 0b100_111100]),
-                        ),
-                        constant(FAR),
-                    )
-                },
-                configuration,
-                initial,
-                &rounds,
-                None,
-                crate::wait::Seen::Ready,
-            );
-            let outcome = result.expect("the calibration ends");
-            assert!(!outcome.converged);
-            let [i, q] = initial;
-            let (i, q) = (i.wrapping_sub(12 * 131), q.wrapping_add(12 * 131));
-            assert_eq!(
-                outcome.configuration,
-                [u32::from(i) | (u32::from(q) << 16), configuration[1]]
-            );
-            assert_eq!(record, PhyRecord::CLEAN);
+        for (result_word, step) in [(0b100_111100, 131_u16), (0b011_111100, 262)] {
+            for (configuration, initial) in CONFIGURATIONS.into_iter().zip(INITIAL) {
+                let rounds = moving(initial, |_| (step, step.wrapping_neg()));
+                let (result, record) = run(
+                    || {
+                        devices_with(
+                            Pbus::with_bb_results(
+                                PbusScript::Idle(HostIdle::AtFirstRead),
+                                Some([0, result_word]),
+                            ),
+                            constant(FAR),
+                        )
+                    },
+                    configuration,
+                    initial,
+                    &rounds,
+                    None,
+                    crate::wait::Seen::Ready,
+                );
+                let outcome = result.expect("the calibration ends");
+                assert!(!outcome.converged);
+                let [i, q] = initial;
+                let (i, q) = (i.wrapping_sub(12 * step), q.wrapping_add(12 * step));
+                assert_eq!(
+                    outcome.configuration,
+                    [u32::from(i) | (u32::from(q) << 16), configuration[1]],
+                    "{result_word:#b}"
+                );
+                assert_eq!(record, PhyRecord::CLEAN);
+            }
         }
     }
 
@@ -606,7 +610,7 @@ mod rx_dc_offset {
         let divided = 64 * (0x0fa0 + 1);
         for (first, second_step) in [(-1_000, 50), (-50, 100)] {
             let rounds = moving(INITIAL[1], |round| match round {
-                0 => ((first as i16) as u16, 0),
+                0 => (i16::try_from(first).unwrap().cast_unsigned(), 0),
                 1 => (second_step, 0),
                 _ => (100, 0),
             });
@@ -645,15 +649,12 @@ mod rx_dc_offset {
                 Some(stuck),
                 crate::wait::Seen::Ready,
             );
-            assert_eq!(result, Err(PhyFault::Pbus));
+            assert_eq!(result, Err(PhyFault));
             assert_eq!(record.count(), 1);
-            assert!(matches!(
-                record.last(),
-                Some(ExhaustedWait {
-                    site: WaitSite::RxDcOffset,
-                    ..
-                })
-            ));
+            assert_eq!(
+                record.last_cause(),
+                Some((WaitSite::RxDcOffset, crate::record::Cause::Pbus))
+            );
         }
         let (result, record) = run(
             || devices(script(Readiness::Never, 0)),
@@ -663,8 +664,12 @@ mod rx_dc_offset {
             None,
             crate::wait::Seen::NotReady,
         );
-        assert_eq!(result, Err(PhyFault::EstimatorReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::RxDcOffset, crate::record::Cause::EstimatorReady))
+        );
     }
 }
 
@@ -772,7 +777,7 @@ mod rx_saturation {
                         assert_eq!(record, PhyRecord::CLEAN);
                     }
                     Some(_) => {
-                        assert_eq!(result, Err(PhyFault::Pbus));
+                        assert_eq!(result, Err(PhyFault));
                         assert_eq!(record.count(), 1);
                         assert!(matches!(
                             record.last(),
@@ -845,7 +850,7 @@ mod signal_power {
                     assert_eq!(result, Ok(power(shift, WORDS)), "{shift}");
                     assert_eq!(record, PhyRecord::CLEAN);
                 } else {
-                    assert_eq!(result, Err(PhyFault::EstimatorReady));
+                    assert_eq!(result, Err(PhyFault));
                     assert_eq!(
                         record.last(),
                         Some(ExhaustedWait {
@@ -1446,25 +1451,25 @@ mod crystal_duty {
                 End::SetUp,
                 Readiness::After(0),
                 PbusScript::StuckFrom(0),
-                PhyFault::Pbus,
+                crate::record::Cause::Pbus,
                 1 + 3,
             ),
             (
                 End::NeverReady,
                 Readiness::Never,
                 PbusScript::Idle(HostIdle::AtFirstRead),
-                PhyFault::EstimatorReady,
+                crate::record::Cause::EstimatorReady,
                 1,
             ),
             (
                 End::TakeDown,
                 Readiness::After(0),
                 PbusScript::StuckFrom(38 - 3),
-                PhyFault::Pbus,
+                crate::record::Cause::Pbus,
                 3,
             ),
         ];
-        for (end, ready, pbus, fault, records) in cases {
+        for (end, ready, pbus, cause, records) in cases {
             let (result, record) = calibrated(
                 || crystal(0x1e, ready, Power::Flat, pbus),
                 0x1e,
@@ -1473,16 +1478,11 @@ mod crystal_duty {
                 first(0x1e),
                 end,
             );
-            assert_eq!(result.map(|_| ()), Err(fault), "{end:?}");
+            assert_eq!(result.map(|_| ()), Err(PhyFault), "{end:?}");
             assert_eq!(record.count(), records, "{end:?}");
-            assert!(
-                matches!(
-                    record.last(),
-                    Some(ExhaustedWait {
-                        site: WaitSite::CrystalDuty,
-                        ..
-                    })
-                ),
+            assert_eq!(
+                record.last_cause(),
+                Some((WaitSite::CrystalDuty, cause)),
                 "{end:?}"
             );
         }
@@ -1666,7 +1666,7 @@ mod bounds {
                 )
             },
         );
-        assert_eq!(run.result, Err(PhyFault::EstimatorReady));
+        assert_eq!(run.result, Err(PhyFault));
         let samples = run.ready_reads;
         assert_eq!(samples, u64::from(READINESS_SAMPLES));
         assert_eq!(
@@ -1696,7 +1696,7 @@ mod bounds {
                 )
             },
         );
-        assert_eq!(run.result, Err(PhyFault::EstimatorReady));
+        assert_eq!(run.result, Err(PhyFault));
         let samples = run.ready_reads;
         assert_eq!(samples, u64::from(READINESS_SAMPLES));
         let bound = crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros();
@@ -1748,10 +1748,7 @@ mod bounds {
                 (result, record.last().map(|last| last.site))
             },
         );
-        assert_eq!(
-            out.result,
-            (Err(PhyFault::Pbus), Some(WaitSite::RxSaturation))
-        );
+        assert_eq!(out.result, (Err(PhyFault), Some(WaitSite::RxSaturation)));
     }
 
     /// The RX DC offset's bound is its set-up's four force tests and, for

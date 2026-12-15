@@ -69,7 +69,7 @@ fn the_codes_are_measured_between_their_controls_in_the_environment() {
 fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
     for (stuck, &(selector, path, value)) in debug_forces(ENVIRONMENT).iter().enumerate() {
         let (result, record) = run(|| devices(Conversion::After(0), PbusScript::StuckFrom(stuck)));
-        assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
+        assert_eq!(result, Err(PhyFault), "{stuck}");
         assert_eq!(record.count(), 1, "{stuck}");
         assert_eq!(
             record.last(),
@@ -90,6 +90,10 @@ fn an_entry_that_runs_out_takes_down_the_work_mode_alone() {
 #[test]
 fn a_conversion_that_never_reads_ready_takes_everything_down() {
     let (result, record) = run(|| devices(Conversion::Never, IDLE));
-    assert_eq!(result, Err(PhyFault::SarReady));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!(record.count(), 1);
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::TxPowerDetector, crate::record::Cause::SarReady))
+    );
 }

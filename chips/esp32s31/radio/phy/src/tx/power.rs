@@ -346,7 +346,7 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: the write's bus wait ran out; the record keeps
+/// [`PhyFault`]: the write's bus wait ran out; the record keeps
 /// [`crate::record::WaitSite::TxCalibrationField`].
 pub(crate) fn bluetooth_tx_cap<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -502,11 +502,11 @@ const TX_CAP_BYTE: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
 /// The attenuation a point asks for: its base and its serial error,
 /// within 0 to 100.
 const fn requested_attenuation(base_attenuation: i16, serial_error: i16) -> u8 {
-    crate::calibration::math::saturate_signed(
+    crate::calibration::math::saturate_u8(
         base_attenuation.wrapping_add(serial_error) as i32,
         100,
         0,
-    ) as u8
+    )
 }
 
 /// The longest [`power_control_point`] spins: its iterations, each two
@@ -526,7 +526,7 @@ pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the tone
+/// [`PhyFault`]: a conversion's poll never saw ready; the tone
 /// is not stopped and the record keeps `site`.
 pub(crate) fn power_control_point<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -565,11 +565,11 @@ pub(crate) fn power_control_point<
             *power = phy_tx_power_db(sample, request.reference_codes);
         }
         let [first, second] = powers;
-        let error = crate::calibration::math::saturate_signed(
+        let error = crate::calibration::math::saturate_i16(
             i32::from(average_measured_power(first, second).wrapping_sub(request.target)),
             24,
             -24,
-        ) as i16;
+        );
         let converged = (error == 0 && iteration != 0) || (error == -1 && previous_error == 1);
         let hit_limit = (requested == 0 && error < 0) || (requested == 100 && error > 0);
         if converged || hit_limit || iteration.wrapping_add(1) == POWER_CONTROL_MAX_ITERATIONS {
@@ -579,7 +579,8 @@ pub(crate) fn power_control_point<
             // 48, while Bluetooth's baseline 8 legitimately reaches 92.
             let raw = i16::from(requested).wrapping_sub(request.base_attenuation);
             return Ok(PhyPowerControlPointOutcome {
-                correction: raw.max(-24) as i8,
+                // The ROM's byte store of the correction, -24 at least.
+                correction: crate::calibration::math::low_i8(i32::from(raw.max(-24))),
                 attenuation: requested,
                 iterations: iteration.wrapping_add(1),
             });
@@ -634,9 +635,9 @@ struct Points {
 ///
 /// # Errors
 ///
-/// [`PhyFault::Pbus`]: a force test of the environment ran out;
-/// [`PhyFault::FrequencyReady`] or [`PhyFault::AnalogBus`]: a table
-/// frequency or the capacitance's write; [`PhyFault::SarReady`]: a
+/// [`PhyFault`]: a force test of the environment ran out;
+/// [`PhyFault`] or [`PhyFault`]: a table
+/// frequency or the capacitance's write; [`PhyFault`]: a
 /// conversion, the record keeping `site`. The environment is left on
 /// every way out.
 pub(crate) fn tx_power<
@@ -672,9 +673,12 @@ pub(crate) fn tx_power<
     // point and the adjustment by its distance from the mode's centre.
     let shift = shift_of(mode, points.power_curve[0]);
     let power_curve = points.power_curve.map(|point| point.wrapping_sub(shift));
-    let power_adjustment = 56_i16
-        .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
-        .wrapping_add(i16::from(shift)) as i8;
+    // The ROM's byte store of the adjustment.
+    let power_adjustment = crate::calibration::math::low_i8(i32::from(
+        56_i16
+            .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
+            .wrapping_add(i16::from(shift)),
+    ));
     *place = PhyTxPowerOutcome {
         reference_codes: points.reference_codes,
         power_curve,
@@ -692,11 +696,11 @@ fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
     if mode.accepted_first_power().contains(&first) {
         0
     } else {
-        crate::calibration::math::saturate_signed(
+        crate::calibration::math::saturate_i8(
             i32::from(first.wrapping_sub(mode.adjustment_center())),
             40,
             -40,
-        ) as i8
+        )
     }
 }
 
@@ -809,7 +813,12 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
             outcome.correction
         };
         *this.slot(&mut points.power_curve) = point;
-        points.attenuation = point.wrapping_add(base_attenuation as i8) as u8;
+        // The ROM's byte stores of the base and of the sum.
+        points.attenuation = point
+            .wrapping_add(crate::calibration::math::low_i8(i32::from(
+                base_attenuation,
+            )))
+            .cast_unsigned();
         channel = this.next();
     }
     Ok(points)

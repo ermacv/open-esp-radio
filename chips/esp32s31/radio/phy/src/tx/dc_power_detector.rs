@@ -245,8 +245,8 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
-/// keeping its command and `site`; [`crate::fault::PhyFault::SarReady`]: a
+/// [`crate::fault::PhyFault`]: a force test ran out, the record
+/// keeping its command and `site`; [`crate::fault::PhyFault`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -299,7 +299,9 @@ fn search_within<
             sum = sum.wrapping_add(u32::from(value));
         }
         // The mean of two 16-bit samples fits 16 bits.
-        Ok::<u16, crate::fault::PhyFault>((sum / 2) as u16)
+        Ok::<u16, crate::fault::PhyFault>(
+            oer_portable_bounded::bits::U16::<16>::field_u32::<0>(sum / 2).get(),
+        )
     };
     let mut working = request.initial;
     let mut measurements = 0_u8;
@@ -402,8 +404,8 @@ impl<K: ?Sized, R> PwdetPath<'_, K, R> {
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out;
-/// [`crate::fault::PhyFault::SarReady`]: a search's conversion never saw
+/// [`crate::fault::PhyFault`]: a force test ran out;
+/// [`crate::fault::PhyFault`]: a search's conversion never saw
 /// ready. The body's fault is the answer over the cleanup's.
 pub(crate) fn tx_dc_pwdet<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

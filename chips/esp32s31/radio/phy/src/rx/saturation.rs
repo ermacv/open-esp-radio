@@ -128,7 +128,7 @@ impl<
 ///
 /// # Errors
 ///
-/// [`crate::fault::PhyFault::Pbus`]: a force test ran out; the record
+/// [`crate::fault::PhyFault`]: a force test ran out; the record
 /// keeps its command and `site`.
 pub(crate) fn rx_saturation<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,

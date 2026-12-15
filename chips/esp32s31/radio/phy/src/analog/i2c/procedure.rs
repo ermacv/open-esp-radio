@@ -4,7 +4,7 @@
 //! calibration. Each bus call is one transaction of the analog bus, each of
 //! its waits an observation settle of its own; one that runs out writes the
 //! record at the caller's site and ends the procedure with
-//! [`PhyFault::AnalogBus`].
+//! [`PhyFault`].
 //!
 //! SOURCE: the pinned archive's `phy_open_i2c_xpd_new` over rev0 ROM
 //! `phy_wait_i2c_sdm_stable`, `phy_adc_rate_set`, `phy_get_rc_dout`,
@@ -80,7 +80,7 @@ pub enum SdmStability {
 /// # Errors
 ///
 /// The outer error: the timer refused the delay, and nothing after the
-/// pre-delay registers ran. The inner: [`PhyFault::AnalogBus`], a sample's
+/// pre-delay registers ran. The inner: [`PhyFault`], a sample's
 /// wait ran out; the record keeps its byte and `site`.
 pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
@@ -104,7 +104,7 @@ pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a sample's wait ran out; the record keeps its
+/// [`PhyFault`]: a sample's wait ran out; the record keeps its
 /// byte and `site`.
 pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -154,7 +154,7 @@ pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a command's wait ran out; the commands after it
+/// [`PhyFault`]: a command's wait ran out; the commands after it
 /// did not run, and the record keeps its byte and `site`.
 pub(crate) fn i2c_configuration<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -256,7 +256,7 @@ const SAR2_INITIAL_CODE: RoutedField = routed_field!(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
+/// [`PhyFault`]: a wait ran out; the record keeps its byte and
 /// `site`.
 pub(crate) fn read_parameter_18e<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -271,7 +271,7 @@ pub(crate) fn read_parameter_18e<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
+/// [`PhyFault`]: a wait ran out; the record keeps its byte and
 /// `site`.
 pub(crate) fn read_sar2_initial_code<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -287,7 +287,7 @@ pub(crate) fn read_sar2_initial_code<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: the field's write ran out; the registers were
+/// [`PhyFault`]: the field's write ran out; the registers were
 /// not written, and the record keeps its byte and `site`.
 pub(crate) fn adc_rate<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -311,7 +311,7 @@ pub(crate) fn adc_rate<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`], as [`i2c_configuration`].
+/// [`PhyFault`], as [`i2c_configuration`].
 pub(crate) fn filter_dcap<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -332,7 +332,7 @@ pub(crate) fn filter_dcap<K: SettleCounter + WaitTally + ?Sized>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`], as [`i2c_configuration`].
+/// [`PhyFault`], as [`i2c_configuration`].
 pub(crate) fn i2c_init1<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -439,7 +439,8 @@ impl RcCalibration {
             } else if value > upper as i32 {
                 upper
             } else {
-                value as u8
+                // Between the two byte bounds: its low byte is all of it.
+                crate::calibration::math::low_u8(value)
             }
         }
         // The ROM's arithmetic is 32-bit and wraps; with a base of at most
@@ -496,7 +497,7 @@ impl RcCalibration {
 /// # Errors
 ///
 /// The outer error: the timer refused the delay, after the start's writes.
-/// The inner: [`PhyFault::AnalogBus`], a wait ran out; the record keeps its
+/// The inner: [`PhyFault`], a wait ran out; the record keeps its
 /// byte and `site`.
 pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
@@ -589,7 +590,12 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
     };
     // The ROM's 16-bit arithmetic: at most 255 · 7 / 6 + 9, no wrap.
     let scaled = ((result as u16).wrapping_mul(7) / 6).wrapping_add(9);
-    let adjusted = if scaled > 0x1f { 0x1f } else { scaled as u8 };
+    let adjusted = oer_portable_bounded::bits::U8::<8>::field_u16::<0>(if scaled > 0x1f {
+        0x1f
+    } else {
+        scaled
+    })
+    .get();
     CHARGE_PUMP_VALUE.value_in(adjusted)
 }
 
@@ -601,7 +607,7 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
+/// [`PhyFault`]: a wait ran out; the record keeps its byte and
 /// `site`.
 pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,

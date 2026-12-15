@@ -141,7 +141,9 @@ fn modeled_frequency_records_match_the_old_packing() {
                 let cap_high = 0xbf | (((cap >> 8) as u8 & 1) << 6);
                 let sdm_low = sdm[0] | (upper & 0xf8);
                 let old = [
-                    u32::from(cap as u8) | (u32::from(cap_high) << 8) | (u32::from(sdm_low) << 16),
+                    (u32::from(cap) & 0xff)
+                        | (u32::from(cap_high) << 8)
+                        | (u32::from(sdm_low) << 16),
                     u32::from(sdm[1]) | (u32::from(sdm[2]) << 8) | (u32::from(sdm[3]) << 16),
                     u32::from(phy_frequency_xtal_duty(
                         SynthesizerFrequency::from_mhz(frequency),

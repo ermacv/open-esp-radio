@@ -19,13 +19,16 @@ fn modeled_sdm_split_matches_the_old_packing() {
                 let divisor = 40_u64;
                 let scaled = u32::from(frequency).wrapping_shl(18);
                 let (shift, first_divisor) = if frequency > 4_000 { (5, 27) } else { (3, 3) };
-                let encoded = (((u64::from(scaled) << shift) / first_divisor / divisor) as u32)
+                let quotient = (u64::from(scaled) << shift) / first_divisor / divisor;
+                let encoded = u32::try_from(quotient & 0xffff_ffff)
+                    .unwrap()
                     .wrapping_add(0xff00_0000);
+                let byte = |word: u32| u8::try_from(word & 0xff).unwrap();
                 let old = [
-                    (encoded & 7) as u8,
-                    (encoded >> 3) as u8,
-                    (encoded >> 11) as u8,
-                    (encoded >> 19) as u8,
+                    byte(encoded & 7),
+                    byte(encoded >> 3),
+                    byte(encoded >> 11),
+                    byte(encoded >> 19),
                 ];
                 assert_eq!(sdm(frequency), old);
             }
@@ -39,7 +42,10 @@ fn modeled_capacitor_split_matches_the_old_packing() {
         let code = super::RfpllCapacitorCode::new(value).expect("bounded code");
         assert_eq!(
             [code.low_byte(), code.high_bit()],
-            [value as u8, (value >> 8) as u8]
+            [
+                u8::try_from(value & 0xff).unwrap(),
+                u8::try_from(value >> 8).unwrap()
+            ]
         );
     }
 }

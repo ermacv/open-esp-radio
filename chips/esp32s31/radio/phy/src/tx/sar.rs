@@ -97,7 +97,7 @@ impl Watch for Unwatched {
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: the poll never saw ready; no result is read and
+/// [`PhyFault`]: the poll never saw ready; no result is read and
 /// the record keeps `site`.
 pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
@@ -160,7 +160,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
     if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::SarReady);
-        return Err(PhyFault::SarReady);
+        return Err(PhyFault);
     }
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
@@ -173,7 +173,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
 ///
 /// # Errors
 ///
-/// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
+/// [`PhyFault`]: a conversion's poll never saw ready; the
 /// conversions after it do not run and the record keeps `site`.
 pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
@@ -190,7 +190,10 @@ pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
         sum = sum.wrapping_add(u32::from(value));
     }
     // The average of `samples` values of 16 bits fits 16 bits.
-    Ok((sum / core::num::NonZeroU32::from(samples)) as u16)
+    Ok(oer_portable_bounded::bits::U16::<16>::field_u32::<0>(
+        sum / core::num::NonZeroU32::from(samples),
+    )
+    .get())
 }
 
 // A settle the procedures spin lies within the spun limit.

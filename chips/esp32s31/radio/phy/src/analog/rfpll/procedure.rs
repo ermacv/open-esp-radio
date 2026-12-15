@@ -217,8 +217,8 @@ const SEARCH_STATUS: RoutedField =
 const fn sdm_low(sdm: RfpllSdmImage) -> FieldValue {
     const {
         if analog_i2c::sdm::low::LOW.bit_range().1 != 0
-            || analog_i2c::sdm::low::LOW.bit_range().0 + 1
-                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode::LOW_WIDTH as u8
+            || analog_i2c::sdm::low::LOW.bit_range().0 as u32 + 1
+                != oer_chips_esp32s31_hal::layouts::PhyRfpllSdmCode::LOW_WIDTH
         {
             panic!("the layout's low SDM bits are the analog field's lanes");
         }
@@ -296,7 +296,7 @@ impl<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess> Bus
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
+/// [`PhyFault`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
 pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -413,7 +413,7 @@ fn calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedP
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
+/// [`PhyFault`]: a read's wait ran out; the record keeps its
 /// byte and `site`.
 pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -440,7 +440,7 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// # Errors
 ///
-/// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
+/// [`PhyFault`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
 pub(crate) fn track_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
@@ -500,7 +500,7 @@ fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess
 ///
 /// # Errors
 ///
-/// [`PhyFault::FrequencyReady`]: the frequency was not ready within its
+/// [`PhyFault`]: the frequency was not ready within its
 /// [`FREQUENCY_READY_SAMPLES`]; the record keeps `site`, and the NRX is not
 /// set.
 pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
@@ -531,18 +531,18 @@ pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?S
     poll_ended(counter, Polled::FrequencyReady, started, reads, ready);
     if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::FrequencyReady);
-        return Err(PhyFault::FrequencyReady);
+        return Err(PhyFault);
     }
     frequency::configure_nrx_frequency(registers, u32::from(frequency.mhz()));
     Ok(())
 }
 
 // A settle the procedures spin lies within the spun limit.
-const _: () = if crate::wait::SPUN_SETTLE_MICROS < LOCK_SETTLE_MICROS as u32 {
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < LOCK_SETTLE_MICROS {
     panic!("the spun limit holds the lock poll's twenty-microsecond settle");
 };
 
 // A settle the procedures spin lies within the spun limit.
-const _: () = if crate::wait::SPUN_SETTLE_MICROS < SWITCH_SETTLE_MICROS as u32 {
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SWITCH_SETTLE_MICROS {
     panic!("the spun limit holds the switch's ten-microsecond settle");
 };

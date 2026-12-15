@@ -29,7 +29,7 @@ fn converted(
 fn never_ready(site: WaitSite) -> (Result<u16, PhyFault>, PhyRecord) {
     let mut record = PhyRecord::CLEAN;
     record.exhausted(site, Transaction::SarReady);
-    (Err(PhyFault::SarReady), record)
+    (Err(PhyFault), record)
 }
 
 /// `phy_pwdet_tone_start`: the arm, 1 µs, the trigger, 2 µs, then up to
@@ -113,7 +113,7 @@ fn a_reference_conversion_polls_by_one_observation_settle() {
         ToneArm::Cleared,
         WaitSite::TxPowerDetector,
     );
-    assert_eq!(result, Err(PhyFault::SarReady));
+    assert_eq!(result, Err(PhyFault));
     assert_eq!(
         record.last(),
         Some(ExhaustedWait {

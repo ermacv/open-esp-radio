@@ -178,7 +178,7 @@ fn an_unchanged_band_finishes_without_hardware() {
 fn a_write_that_runs_out_leaves_the_band_and_is_recorded() {
     let mut state = state(100);
     let (result, log) = run(&mut state, HostIdle::Never);
-    assert_eq!(result, Err(PhyFault::AnalogBus));
+    assert_eq!(result, Err(PhyFault));
     // The host never idle: the field write's read published its command at
     // once (as the ROM's read leaf) and ran out waiting for its completion;
     // no write was published.

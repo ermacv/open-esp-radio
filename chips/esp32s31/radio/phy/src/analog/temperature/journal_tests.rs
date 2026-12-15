@@ -305,7 +305,7 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
 fn a_dac_outside_the_table_is_the_hardware_s_fault_and_nothing_is_sampled_or_written() {
     for dac in [1, 4, 6, 9, 12, 14] {
         let run = read(idle(dac, 100));
-        assert_eq!(run.result, Err(PhyFault::TemperatureDac), "{dac}");
+        assert_eq!(run.result, Err(PhyFault), "{dac}");
         assert_eq!(run.analog().commands(), 1);
         assert_eq!(run.dac_written(), None);
         assert_eq!(
@@ -329,7 +329,7 @@ fn the_read_stops_at_each_command_and_records_it() {
     for command in 0..5 {
         let stuck = || devices(HostScript::StuckFrom(command), 0, 0);
         let run = read(stuck());
-        assert_eq!(run.result, Err(PhyFault::AnalogBus), "{command}");
+        assert_eq!(run.result, Err(PhyFault), "{command}");
         assert_eq!(run.analog().commands(), command + 1);
         assert_eq!(run.analog().busy_at_last_read(), Some(true));
         assert!(

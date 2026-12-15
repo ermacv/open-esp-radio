@@ -7,16 +7,14 @@
 //! call is diagnostic-only and has no radio or retained-state effect, so it
 //! is deliberately absent.
 
-use crate::{
-    calibration::math::saturate_signed, tracking::parameters::temperature_to_tracking_power,
-};
+use crate::tracking::parameters::temperature_to_tracking_power;
 
 /// The temperature the tracking computes from: Wi-Fi's, bounded to
 /// [−60, 80]. The policy's shift for the TX power is this one's from the
 /// temperature the gain base was last computed at
 /// ([`crate::PhyState::tracking_inputs`]).
 pub(crate) const fn bounded_temperature(temperature: i16) -> i16 {
-    saturate_signed(temperature as i32, 80, -60) as i16
+    crate::calibration::math::saturate_i16(temperature as i32, 80, -60)
 }
 
 /// Caller-owned inputs that the vendor reads from the shared `phy_param` image.

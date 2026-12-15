@@ -234,8 +234,8 @@ wait that runs out is written to the PHY's record at `TrackingDcode`.
 
 D-code visits Wi-Fi channels 1, 5, 10 and 14 through the frequency-table
 switch path. Each switch waits for channel readiness (at most 10 000 samples
-a microsecond apart; a frequency never ready ends the D-code with
-`PhyFault::FrequencyReady`) and updates NRX once before CKGEN reset and two
+a microsecond apart; a frequency never ready ends the D-code with a
+`PhyFault`, `FrequencyReady` in the record) and updates NRX once before CKGEN reset and two
 D-code reads. It does not perform a full capacitor search.
 Channel readiness is not an analog lock measurement. The standalone tracking
 RFPLL operation remains distinct from these channel switches.
@@ -289,7 +289,7 @@ Compiled comparisons cover ordered control effects and calculated rows under
 modeled peripheral inputs. They do not qualify physical SAR accuracy.
 
 Each tone-SAR conversion waits for its ready bit within its own settle.
-Exhaustion is `PhyFault::SarReady`, its site in the record; it is distinct
+Exhaustion is a `PhyFault`, `SarReady` and its site in the record; it is distinct
 from the global executor operation limit. A failed conversion cannot publish a measured sample. The enclosing TX-DC root
 propagates this failure through its cleanup without publishing DC coefficients.
 

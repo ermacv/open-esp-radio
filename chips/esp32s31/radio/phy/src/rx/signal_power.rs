@@ -26,7 +26,8 @@ pub struct PhySignalPowerAccumulatorSnapshot {
 /// are explicit. The reachable crystal-duty request is `shift = 12`, which
 /// yields `0x1000`.
 pub const fn signal_power_estimator_control(shift: u8) -> u16 {
-    1_u32.wrapping_shl((shift as u32) & 0x1f) as u16
+    oer_portable_bounded::bits::U16::<16>::field_u32::<0>(1_u32.wrapping_shl((shift as u32) & 0x1f))
+        .get()
 }
 
 /// The power of the four signal words at the estimator's `shift`.
@@ -59,7 +60,7 @@ pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
+/// [`PhyFault`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 pub(crate) fn signal_power<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -79,7 +80,7 @@ pub(crate) fn signal_power<
     if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
         disable::<K>(counter, registers);
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
-        return Err(crate::fault::PhyFault::EstimatorReady);
+        return Err(crate::fault::PhyFault);
     }
     let words = iq_estimator::read_signal_power(registers);
     Ok(power(

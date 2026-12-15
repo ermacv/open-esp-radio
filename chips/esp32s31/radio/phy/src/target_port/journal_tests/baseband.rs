@@ -595,7 +595,7 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
                 for number in 0..32_u8 {
                     let data = if number < 10 { 0x0000_0e13 } else { 0 };
                     let index = memory::TableMemoryIndex::after(0xfa, number);
-                    assert_eq!(index.byte(), ((0xfa_u16 + u16::from(number)) % 256) as u8);
+                    assert_eq!(index.byte(), 0xfa_u8.wrapping_add(number));
                     memory::program_tx_cfr_entry(hardware, data, index);
                 }
             })

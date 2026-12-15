@@ -29,7 +29,7 @@ mod tests {
         );
         assert_eq!(
             DiagPath::of(&PhyCalibrationTrackingFailure::TxDcPwdet(
-                crate::fault::PhyFault::AnalogBus
+                crate::fault::PhyFault
             ))
             .names(),
             ["TxDcPwdet"]

@@ -20,7 +20,7 @@ pub const fn temperature_to_tracking_power(
 ) -> i8 {
     let delta = current_temperature.wrapping_sub(reference_temperature);
     let power = if delta > 0 { delta / 8 } else { delta / 3 };
-    power as i8
+    crate::calibration::math::low_i8(power as i32)
 }
 
 /// Whether a calibration branch ran and committed its references.

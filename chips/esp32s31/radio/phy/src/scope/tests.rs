@@ -1,7 +1,13 @@
 //! The scope's order and outcomes, over a level that journals.
 
 use super::{Level, within};
-use crate::fault::PhyFault;
+/// Which of a scope's parts failed: three faults the answer tells apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fault {
+    SetUp,
+    Body,
+    TakeDown,
+}
 use crate::journal_runs::Ends;
 use std::{vec, vec::Vec};
 
@@ -26,13 +32,13 @@ struct Journaled<'a> {
 }
 
 impl Level for Journaled<'_> {
-    type SetUpFault = crate::fault::PhyFault;
-    type TakeDownFault = crate::fault::PhyFault;
+    type SetUpFault = Fault;
+    type TakeDownFault = Fault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
         self.steps.push(Step::Up(self.name, 1));
         if self.set_up == Ends::Fails {
-            return Err(PhyFault::FrequencyReady);
+            return Err(Fault::SetUp);
         }
         self.steps.push(Step::Up(self.name, 2));
         Ok(())
@@ -41,7 +47,7 @@ impl Level for Journaled<'_> {
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         self.steps.push(Step::Down(self.name, 1));
         let answer = match self.take_down {
-            Ends::Fails => Err(PhyFault::Pbus),
+            Ends::Fails => Err(Fault::TakeDown),
             Ends::Well => Ok(()),
         };
         self.steps.push(Step::Down(self.name, 2));
@@ -59,14 +65,14 @@ fn level<'a>(name: char, steps: &'a mut Vec<Step>, set_up: Ends, take_down: Ends
 }
 
 /// One scope: whether its set-up, its body and its take-down end well.
-fn run(set_up: Ends, body: Ends, take_down: Ends) -> (Result<u8, PhyFault>, Vec<Step>) {
+fn run(set_up: Ends, body: Ends, take_down: Ends) -> (Result<u8, Fault>, Vec<Step>) {
     let mut steps = Vec::new();
     let answer = within(level('a', &mut steps, set_up, take_down), |level| {
         level.steps.push(Step::Body);
         if body == Ends::Well {
             Ok(7)
         } else {
-            Err(PhyFault::EstimatorReady)
+            Err(Fault::Body)
         }
     });
     (answer, steps)
@@ -87,34 +93,34 @@ fn the_answer_is_the_set_up_s_fault_then_the_body_s_then_the_take_down_s() {
     );
     assert_eq!(
         run(Ends::Well, Ends::Well, Ends::Fails),
-        (Err(PhyFault::Pbus), whole.clone()),
+        (Err(Fault::TakeDown), whole.clone()),
         "the take-down's fault on the success arm"
     );
     assert_eq!(
         run(Ends::Well, Ends::Fails, Ends::Fails),
-        (Err(PhyFault::EstimatorReady), whole.clone()),
+        (Err(Fault::Body), whole.clone()),
         "the body's fault before the take-down's"
     );
     assert_eq!(
         run(Ends::Well, Ends::Fails, Ends::Well),
-        (Err(PhyFault::EstimatorReady), whole)
+        (Err(Fault::Body), whole)
     );
     let failed_set_up = vec![Step::Up('a', 1), Step::Down('a', 1), Step::Down('a', 2)];
     assert_eq!(
         run(Ends::Fails, Ends::Well, Ends::Fails),
-        (Err(PhyFault::FrequencyReady), failed_set_up.clone()),
+        (Err(Fault::SetUp), failed_set_up.clone()),
         "the set-up's fault before the take-down's"
     );
     assert_eq!(
         run(Ends::Fails, Ends::Well, Ends::Well),
-        (Err(PhyFault::FrequencyReady), failed_set_up)
+        (Err(Fault::SetUp), failed_set_up)
     );
 }
 
 #[test]
 fn a_set_up_that_fails_in_its_middle_is_taken_down_once_and_its_body_never_runs() {
     let (answer, steps) = run(Ends::Fails, Ends::Well, Ends::Well);
-    assert_eq!(answer, Err(PhyFault::FrequencyReady));
+    assert_eq!(answer, Err(Fault::SetUp));
     assert!(!steps.contains(&Step::Body));
     let downs = steps
         .iter()
@@ -137,11 +143,11 @@ fn nested_scopes_are_taken_down_in_the_reverse_of_their_set_up() {
         |outer| {
             within(level('i', outer.steps, Ends::Well, Ends::Well), |inner| {
                 inner.steps.push(Step::Body);
-                Err::<(), _>(PhyFault::EstimatorReady)
+                Err::<(), _>(Fault::Body)
             })
         },
     );
-    assert_eq!(answer, Err(PhyFault::EstimatorReady));
+    assert_eq!(answer, Err(Fault::Body));
     assert_eq!(
         outer_steps,
         vec![
@@ -163,13 +169,13 @@ fn an_inner_take_down_s_fault_is_the_outer_body_s_and_holds_over_the_outer_one()
     let mut steps = Vec::new();
     let answer = within(level('o', &mut steps, Ends::Well, Ends::Fails), |outer| {
         within(level('i', outer.steps, Ends::Well, Ends::Well), |_| {
-            Ok::<_, PhyFault>(())
+            Ok::<_, Fault>(())
         })?;
         within(level('j', outer.steps, Ends::Well, Ends::Fails), |_| Ok(()))
     });
     // The inner `j`'s take-down fault is the outer body's; the outer
     // take-down's fault comes after it.
-    assert_eq!(answer, Err(PhyFault::Pbus));
+    assert_eq!(answer, Err(Fault::TakeDown));
     assert_eq!(steps.last(), Some(&Step::Down('o', 2)));
 }
 
@@ -221,7 +227,7 @@ fn the_waiting_scope_answers_and_takes_down_as_the_plain_one() {
                 if body == Ends::Well {
                     Ok(7)
                 } else {
-                    Err(PhyFault::EstimatorReady)
+                    Err(Fault::Body)
                 }
             },
         ));
@@ -244,13 +250,13 @@ fn nested_waiting_scopes_are_taken_down_in_the_reverse_of_their_set_up() {
                 level('i', outer.steps, Ends::Well, Ends::Well),
                 async |inner: &mut Journaled<'_>| {
                     inner.steps.push(Step::Body);
-                    Err::<(), _>(PhyFault::EstimatorReady)
+                    Err::<(), _>(Fault::Body)
                 },
             )
             .await
         },
     ));
-    assert_eq!(answer, Err(PhyFault::EstimatorReady));
+    assert_eq!(answer, Err(Fault::Body));
     assert_eq!(
         steps,
         vec![
@@ -279,7 +285,7 @@ fn a_waiting_scope_let_go_in_its_wait_is_taken_down_once() {
             async |level: &mut Journaled<'_>| {
                 level.steps.push(Step::Body);
                 Once(false).await;
-                Ok::<(), PhyFault>(())
+                Ok::<(), Fault>(())
             },
         ));
         let mut context = core::task::Context::from_waker(core::task::Waker::noop());

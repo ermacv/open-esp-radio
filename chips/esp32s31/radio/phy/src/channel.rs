@@ -106,7 +106,8 @@ const fn interpolate_tx_gain_curve(frequency: TableFrequency, curve: [u8; 6]) ->
     } else {
         (curve[2] as i8 as i32).wrapping_add(2)
     };
-    value as i8
+    // The ROM's byte store of its 32-bit interpolation.
+    crate::calibration::math::low_i8(value)
 }
 
 /// Two halfwords packed into one word, the first in the low half.
@@ -178,7 +179,10 @@ pub(crate) fn next_wifi_tx_gain(generator: &mut crate::tx::gain::Generator) -> W
     let value = crate::tx::gain::Value {
         gain_72: index.read(&WIFI_TX_GAIN_TABLE_LOW),
         gain_64: row.gain(),
-        gain_32: residual.wrapping_sub(i16::from(generator.interpolation)) as u8,
+        // The ROM's byte store of the residual.
+        gain_32: crate::calibration::math::low_u8(i32::from(
+            residual.wrapping_sub(i16::from(generator.interpolation)),
+        )),
     };
     generator.target = generator.target.wrapping_sub(4);
     WifiTxGain { value, row }
@@ -238,7 +242,8 @@ impl ChannelNumber {
         Self(if mhz == 2_484 {
             14
         } else {
-            ((mhz.wrapping_sub(2_407) / 5) as u8 as i8) as u16
+            // The ROM's byte of the quotient, read signed and widened.
+            (crate::calibration::math::low_i8((mhz.wrapping_sub(2_407) / 5) as i32)) as u16
         })
     }
 

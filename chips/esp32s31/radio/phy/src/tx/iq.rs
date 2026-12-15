@@ -33,10 +33,10 @@ pub(crate) use procedure::{tx_iq_calibration, tx_iq_cover, tx_iq_linear_power, t
 const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
     match kind {
         PhyTxIqCoefficientKind::Gain => {
-            crate::calibration::math::saturate_signed(value as i32, 31, -31) as i8
+            crate::calibration::math::saturate_i8(value as i32, 31, -31)
         }
         PhyTxIqCoefficientKind::Phase => {
-            crate::calibration::math::saturate_signed(value as i32, 63, -63) as i8
+            crate::calibration::math::saturate_i8(value as i32, 63, -63)
         }
     }
 }

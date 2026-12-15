@@ -110,7 +110,11 @@ fn packed_byte(words: &[u32; 8], entry: TxGainEntry) -> u8 {
 
 /// A 32-bit word's two halves, low first.
 const fn halves(word: u32) -> [u16; 2] {
-    [word as u16, (word >> 16) as u16]
+    use oer_portable_bounded::bits::U16;
+    [
+        U16::<16>::field_u32::<0>(word).get(),
+        U16::<16>::field_u32::<16>(word).get(),
+    ]
 }
 
 /// The four seed halfwords of each baseband gain: the image's seed, then the

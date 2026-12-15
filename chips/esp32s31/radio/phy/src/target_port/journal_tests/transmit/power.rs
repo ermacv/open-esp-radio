@@ -194,8 +194,12 @@ mod power_control_point {
                 ));
             },
         );
-        assert_eq!(result, Err(PhyFault::SarReady));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(record.count(), 1);
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxPower, crate::record::Cause::SarReady))
+        );
     }
 }
 
@@ -376,7 +380,7 @@ mod tx_power {
                 },
                 mode,
             );
-            assert_eq!(result, Err(PhyFault::FrequencyReady), "{mode:?}");
+            assert_eq!(result, Err(PhyFault), "{mode:?}");
             assert_eq!(
                 record.last(),
                 Some(ExhaustedWait {
@@ -463,10 +467,13 @@ mod tx_power {
             models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
             models
         });
-        assert_eq!(result, Err(PhyFault::AnalogBus));
+        assert_eq!(result, Err(PhyFault));
         assert_eq!(
-            record.last().map(|wait| wait.site),
-            Some(WaitSite::TxCalibrationField)
+            record.last_cause(),
+            Some((
+                WaitSite::TxCalibrationField,
+                crate::record::Cause::AnalogBus
+            ))
         );
     }
 
@@ -474,21 +481,33 @@ mod tx_power {
     /// leaves its parent's.
     #[test]
     fn wi_fi_s_environment_is_left_on_every_way_out() {
-        for (ready, pbus, fault) in [
-            (Conversion::Never, IDLE, PhyFault::SarReady),
+        for (ready, pbus, expected) in [
+            (
+                Conversion::Never,
+                IDLE,
+                (WaitSite::TxPower, crate::record::Cause::SarReady),
+            ),
             (
                 Conversion::After(0),
                 PbusScript::StuckFrom(0),
-                PhyFault::Pbus,
+                (
+                    WaitSite::TxCalibrationEnvironment,
+                    crate::record::Cause::Pbus,
+                ),
             ),
         ] {
-            let (result, _) = run(
+            let (result, record) = run(
                 || models(PhyTxPowerMode::Wifi, ready, pbus),
                 PhyTxPowerMode::Wifi,
             );
-            assert_eq!(result, Err(fault));
+            assert_eq!(result, Err(PhyFault));
+            assert_eq!(record.last_cause(), Some(expected));
         }
-        let (result, _) = run(|| models(BLUETOOTH, Conversion::Never, IDLE), BLUETOOTH);
-        assert_eq!(result, Err(PhyFault::SarReady));
+        let (result, record) = run(|| models(BLUETOOTH, Conversion::Never, IDLE), BLUETOOTH);
+        assert_eq!(result, Err(PhyFault));
+        assert_eq!(
+            record.last_cause(),
+            Some((WaitSite::TxPower, crate::record::Cause::SarReady))
+        );
     }
 }
