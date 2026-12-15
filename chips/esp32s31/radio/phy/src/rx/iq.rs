@@ -139,7 +139,7 @@ pub struct PhyRxIqDataOutcome {
     pub gain: i8,
     pub phase: i8,
     pub attempts: u8,
-    pub converged: bool,
+    pub converged: crate::rx::gain_calibration::Convergence,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

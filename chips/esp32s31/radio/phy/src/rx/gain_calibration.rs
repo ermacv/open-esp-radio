@@ -30,12 +30,28 @@ pub struct PhyRxDcCalibrationRequest {
     pub rx_saturation: crate::rx::saturation::RxSaturation,
 }
 
+/// Which of a baseband round's two measurements: the low level's, kept
+/// as the reference, or the high level's, against which it is weighed.
+/// A radio round measures once, at the low level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DcLevel {
+    Low,
+    High,
+}
+
+/// How a search ended: converged, or at its iteration limit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Convergence {
+    Converged,
+    Limited,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcCalibrationOutcome {
     pub request: PhyRxDcCalibrationRequest,
     pub configuration: [u16; 2],
     pub iterations: u8,
-    pub converged: bool,
+    pub converged: Convergence,
     pub readiness_activity_edges: u16,
 }
 
@@ -108,14 +124,14 @@ impl PhyRxDcCalibrationPolicyState {
         request: PhyRxDcCalibrationRequest,
         population: u8,
         threshold: i32,
-        high: bool,
+        level: DcLevel,
         estimate: crate::calibration::estimator::PhyDcIqEstimate,
         readiness_activity_edges: u16,
     ) -> Option<PhyRxDcCalibrationOutcome> {
         self.readiness_activity_edges = self
             .readiness_activity_edges
             .wrapping_add(readiness_activity_edges);
-        if request.stage == PhyRxDcCalibrationStage::Baseband && !high {
+        if request.stage == PhyRxDcCalibrationStage::Baseband && level == DcLevel::Low {
             self.low = estimate;
             return None;
         }
@@ -186,7 +202,11 @@ impl PhyRxDcCalibrationPolicyState {
             request,
             configuration,
             iterations: self.iteration,
-            converged,
+            converged: if converged {
+                Convergence::Converged
+            } else {
+                Convergence::Limited
+            },
             readiness_activity_edges: self.readiness_activity_edges,
         })
     }

@@ -24,21 +24,29 @@ impl PhyRxGainDcQuality {
     pub(crate) const EMPTY: Self = Self { converged: 0 };
     const ALL: u32 = (1 << (19 + super::FINE_CODES)) - 1;
     const BASEBAND: u32 = (1 << 19) - 1;
-    fn record(&mut self, index: u8, converged: bool) {
+    fn record(&mut self, index: u8, convergence: super::Convergence) {
         let mask = 1 << index;
-        self.converged = (self.converged & !mask) | if converged { mask } else { 0 };
+        self.converged = (self.converged & !mask)
+            | match convergence {
+                super::Convergence::Converged => mask,
+                super::Convergence::Limited => 0,
+            };
     }
     /// A shared gain's search: bits 0 to 10.
-    pub(crate) fn record_shared(&mut self, gain: Index<11>, converged: bool) {
-        self.record(gain.to_u8(), converged);
+    pub(crate) fn record_shared(&mut self, gain: Index<11>, convergence: super::Convergence) {
+        self.record(gain.to_u8(), convergence);
     }
     /// A Wi-Fi baseband gain's search: bits 11 to 18.
-    pub(crate) fn record_wifi_baseband(&mut self, gain: Index<8>, converged: bool) {
-        self.record(11_u8.wrapping_add(gain.to_u8()), converged);
+    pub(crate) fn record_wifi_baseband(&mut self, gain: Index<8>, convergence: super::Convergence) {
+        self.record(11_u8.wrapping_add(gain.to_u8()), convergence);
     }
     /// A fine code's search: bits 19 on.
-    pub(crate) fn record_wifi_fine(&mut self, fine: super::FinePosition, converged: bool) {
-        self.record(19_u8.wrapping_add(fine.to_u8()), converged);
+    pub(crate) fn record_wifi_fine(
+        &mut self,
+        fine: super::FinePosition,
+        convergence: super::Convergence,
+    ) {
+        self.record(19_u8.wrapping_add(fine.to_u8()), convergence);
     }
     /// Shared-radio baseband results, indexed by gain 0 through 10.
     pub fn shared_baseband(self) -> [bool; 11] {

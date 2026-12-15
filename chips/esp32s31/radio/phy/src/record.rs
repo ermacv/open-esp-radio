@@ -365,17 +365,21 @@ mod tests {
         use crate::rx::gain_calibration::{FINE_CODES, PhyRxGainDcQuality};
         let mut converged = PhyRxGainDcQuality::EMPTY;
         for gain in oer_portable_bounded::Index::<11>::every() {
-            converged.record_shared(gain, true);
+            converged.record_shared(gain, crate::rx::gain_calibration::Convergence::Converged);
         }
         for gain in oer_portable_bounded::Index::<8>::every() {
-            converged.record_wifi_baseband(gain, true);
+            converged
+                .record_wifi_baseband(gain, crate::rx::gain_calibration::Convergence::Converged);
         }
         for fine in oer_portable_bounded::Index::<FINE_CODES>::every() {
-            converged.record_wifi_fine(fine, true);
+            converged.record_wifi_fine(fine, crate::rx::gain_calibration::Convergence::Converged);
         }
         assert!(converged.all_converged());
         let mut one_limited = converged;
-        one_limited.record_wifi_fine(oer_portable_bounded::Index::constant::<2>(), false);
+        one_limited.record_wifi_fine(
+            oer_portable_bounded::Index::constant::<2>(),
+            crate::rx::gain_calibration::Convergence::Limited,
+        );
 
         let mut record = PhyRecord::CLEAN;
         record.rx_dc_calibrated(converged);

@@ -101,7 +101,7 @@ const STILL: [(i8, i8); 8] = [(0, 0); 8];
 fn vendor_linear_power<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     (0..2).all(|_| vendor_average(counter, hardware, 2, ReadyPoll::Tone, cleared).is_some())
 }
@@ -117,7 +117,7 @@ fn vendor_mis_power<A: Answers>(
     polarity: TxIqMismatchPolarity,
     attenuation: u8,
     selector: u16,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     hardware.configure_txiq_mismatch_power_first(polarity, attenuation, selector);
     settle(counter, 2);
@@ -140,7 +140,7 @@ fn vendor_cover<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     [inverted, normal]: [u8; 2],
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
     written: [(i8, i8); 8],
 ) -> bool {
     let [iterations @ .., (gain, phase)] = written;
@@ -261,9 +261,22 @@ fn vendor_calibration<A: Answers>(
             hardware.configure_power_control_tone(0x80, step);
             // `phy_get_power_atten`: the tone step, then 2 µs.
             settle(counter, 2);
-            vendor_average(counter, hardware, 2, ReadyPoll::Tone, false).is_some()
+            vendor_average(
+                counter,
+                hardware,
+                2,
+                ReadyPoll::Tone,
+                crate::tx::sar::ToneArm::Kept,
+            )
+            .is_some()
         })
-        && vendor_cover(counter, hardware, measured.cover, false, measured.written);
+        && vendor_cover(
+            counter,
+            hardware,
+            measured.cover,
+            crate::tx::sar::ToneArm::Kept,
+            measured.written,
+        );
     vendor_exit(counter, hardware);
     write_back_txiq_tone_control(hardware, word);
     if variant == Loopback {
@@ -353,7 +366,15 @@ fn the_linear_power_sums_two_passes_of_the_signal_over_the_reference() {
                     )
                 },
                 |counter, hardware| {
-                    assert!(vendor_linear_power(counter, hardware, cleared));
+                    assert!(vendor_linear_power(
+                        counter,
+                        hardware,
+                        if cleared {
+                            crate::tx::sar::ToneArm::Cleared
+                        } else {
+                            crate::tx::sar::ToneArm::Kept
+                        }
+                    ));
                 },
             );
             assert_eq!(ran, (Ok(power), PhyRecord::CLEAN), "{codes:?} {signal}");
@@ -388,7 +409,12 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
             },
             |counter, hardware| {
                 assert!(vendor_mis_power(
-                    counter, hardware, polarity, 0x2c, 0x81, false
+                    counter,
+                    hardware,
+                    polarity,
+                    0x2c,
+                    0x81,
+                    crate::tx::sar::ToneArm::Kept
                 ));
             },
         );
@@ -430,7 +456,7 @@ fn covered(
                 counter,
                 hardware,
                 [0x24, 0x30],
-                false,
+                crate::tx::sar::ToneArm::Kept,
                 written
             ));
         },

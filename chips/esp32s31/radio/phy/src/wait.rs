@@ -87,6 +87,25 @@ pub enum Polled {
     ChargePumpLock,
 }
 
+/// Whether a poll saw its hardware report ready before it ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Seen {
+    /// The hardware reported ready.
+    Ready,
+    /// The poll ended without the report.
+    NotReady,
+}
+
+impl Seen {
+    /// A poll's result: ready where it holds a value.
+    pub(crate) const fn of<T, E>(result: &Result<T, E>) -> Self {
+        match result {
+            Ok(_) => Self::Ready,
+            Err(_) => Self::NotReady,
+        }
+    }
+}
+
 /// Where a timer's waits are counted: each wait's kind, the time it asked
 /// and the time it took, both in microseconds; and each poll of readiness
 /// made with no wait: its kind, how many reads it made, whether it ended
@@ -95,7 +114,7 @@ pub trait WaitTally {
     /// Whether this tally counts: one that does not reads no clock.
     const COUNTS: bool;
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64);
-    fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64);
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64);
     /// A poll begins: its first read follows, and whatever was waited
     /// before it is no part of it. Only a tally that places a poll's start
     /// (a journal's) does anything here.
@@ -230,7 +249,7 @@ pub fn polled<T, R>(
     timer: &T,
     kind: Polled,
     poll: impl FnOnce() -> R,
-    seen: impl FnOnce(&R) -> Option<(u32, bool)>,
+    seen: impl FnOnce(&R) -> Option<(u32, Seen)>,
 ) -> R
 where
     T: oer_portable_clock::Clock + WaitTally + ?Sized,
@@ -250,7 +269,7 @@ where
 impl WaitTally for Uncounted {
     const COUNTS: bool = false;
     fn waited(&self, _kind: Waited, _asked_micros: u64, _taken_micros: u64) {}
-    fn polled(&self, _kind: Polled, _reads: u32, _ready: bool, _taken_micros: u64) {}
+    fn polled(&self, _kind: Polled, _reads: u32, _ready: Seen, _taken_micros: u64) {}
 }
 
 impl<W: WaitTally + ?Sized> WaitTally for &W {
@@ -258,7 +277,7 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
         (**self).waited(kind, asked_micros, taken_micros);
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
         (**self).polled(kind, reads, ready, taken_micros);
     }
     fn poll_began(&self) {
@@ -318,7 +337,7 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     fn waited(&self, kind: Waited, asked_micros: u64, taken_micros: u64) {
         self.tally.waited(kind, asked_micros, taken_micros);
     }
-    fn polled(&self, kind: Polled, reads: u32, ready: bool, taken_micros: u64) {
+    fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken_micros: u64) {
         self.tally.polled(kind, reads, ready, taken_micros);
     }
     fn poll_began(&self) {

@@ -18,7 +18,7 @@ const TRIGGER_SETTLE_MICROS: u64 = 2;
 pub struct Readiness {
     pub elapsed_micros: u64,
     pub observations: u16,
-    pub ready: bool,
+    pub ready: crate::wait::Seen,
 }
 
 /// The tone SAR's ready poll: [`READY_SAMPLES`] samples at most, the
@@ -125,11 +125,11 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     let (kind, reads, ready) = match poll {
         ReadyPoll::Tone => {
             let mut reads = 0_u16;
-            let mut ready = false;
+            let mut ready = crate::wait::Seen::NotReady;
             for sample in 1..=READY_SAMPLES {
                 reads = sample;
                 if power_detector::sample_ready(registers) {
-                    ready = true;
+                    ready = crate::wait::Seen::Ready;
                     break;
                 }
                 if sample < READY_SAMPLES {
@@ -140,11 +140,10 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
         }
         ReadyPoll::Reference => {
             let mut reads = 0_u16;
-            let ready = crate::wait::poll::settled(counter, || {
+            let ready = crate::wait::Seen::of(&crate::wait::poll::settled(counter, || {
                 reads = reads.saturating_add(1);
                 power_detector::sample_ready(registers).then_some(())
-            })
-            .is_ok();
+            }));
             (Polled::PwdetReady, reads, ready)
         }
     };
@@ -159,7 +158,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
         });
     }
     crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
-    if !ready {
+    if ready == crate::wait::Seen::NotReady {
         record.exhausted(site, Transaction::SarReady);
         return Err(PhyFault::SarReady);
     }

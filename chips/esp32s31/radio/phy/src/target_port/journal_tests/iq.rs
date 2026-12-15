@@ -104,16 +104,17 @@ fn vendor_estimate<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
-    ready: bool,
+    ready: crate::wait::Seen,
     read: impl FnOnce(&mut Marked<'_, '_, A>),
 ) -> bool {
     vendor_enable(counter, hardware, control);
-    vendor_poll(counter, hardware, if ready { 0 } else { 10_000 }, ready);
-    if ready {
+    let seen = ready == crate::wait::Seen::Ready;
+    vendor_poll(counter, hardware, if seen { 0 } else { 10_000 }, ready);
+    if seen {
         read(hardware);
     }
     vendor_disable(counter, hardware);
-    ready
+    seen
 }
 
 /// The vendor's mismatch (`phy_rxiq_get_mis`) at `control`: its estimate
@@ -124,7 +125,7 @@ fn vendor_mismatch<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     vendor_estimate(counter, hardware, control, ready, |hardware| {
         let _words = iq_estimator::read_rxiq_mismatch(hardware);
@@ -138,7 +139,7 @@ fn vendor_mismatch<A: Answers>(
 fn vendor_total_power<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     vendor_estimate(counter, hardware, 0x3ff, ready, |hardware| {
         let _power = iq_estimator::read_total_power(hardware);
@@ -155,7 +156,7 @@ fn vendor_cover<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     control: u16,
     [first, second, (gain, phase)]: Cover,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     for (gain, phase) in [first, second] {
         hardware.set_rx_iq_gain_coefficient(gain);
@@ -180,7 +181,7 @@ fn vendor_rf_calibration<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     attenuation: u8,
     cover: Cover,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     hardware.configure_rx_iq_calibration_mode();
     hardware.configure_power_control_tone(0x80, attenuation);
@@ -199,9 +200,15 @@ fn vendor_data<A: Answers>(
     attenuation: u8,
     covers: &[Cover],
 ) -> bool {
-    covers
-        .iter()
-        .all(|&cover| vendor_rf_calibration(counter, hardware, attenuation, cover, true))
+    covers.iter().all(|&cover| {
+        vendor_rf_calibration(
+            counter,
+            hardware,
+            attenuation,
+            cover,
+            crate::wait::Seen::Ready,
+        )
+    })
 }
 
 /// The vendor's RX DC offset under the search (`phy_pbus_rx_dco_cal`):
@@ -216,7 +223,7 @@ fn vendor_dc_offset<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     [i, q]: [u16; 2],
     rounds: &[[u16; 2]],
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     rx_dco::clear_control(hardware);
     let _result = pbus::read_result(hardware, PbusPoint::new(Bb, Second));
@@ -332,7 +339,7 @@ fn vendor_search<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     search: Search,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> bool {
     use crate::analog::i2c::analog_i2c::rfpll::{
         dcode_0_source_select::EXTERNAL_DCODE_0, dcode_1_source_select::EXTERNAL_DCODE_1,
@@ -363,7 +370,7 @@ fn vendor_search<A: Answers>(
             }
         }
         hardware.start_calibration_tone(0x80, pass.attenuation);
-        let ended = vendor_total_power(counter, hardware, true);
+        let ended = vendor_total_power(counter, hardware, crate::wait::Seen::Ready);
         hardware.stop_calibration_tone_paths();
         if !ended {
             return false;
@@ -423,7 +430,7 @@ fn vendor_root<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     capacitance: u8,
     search: Search,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) {
     let mut record = PhyRecord::CLEAN;
     if crate::analog::rfpll::set_table_frequency::<_>(
@@ -472,7 +479,7 @@ fn rooted<A: Answers>(
     parameters: PhyRxIqInitParameters,
     capacitance: u8,
     search: Search,
-    ready: bool,
+    ready: crate::wait::Seen,
 ) -> (Result<u16, PhyFault>, PhyRecord) {
     same(
         make,
@@ -507,7 +514,10 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
     };
     for (power, expected) in [(0x0123_4580, 0x0002_468b), (-0x100, -2), (0x7f, 0)] {
         assert_eq!(
-            total(estimating(power, Signal::Constant([0; 4])), true),
+            total(
+                estimating(power, Signal::Constant([0; 4])),
+                crate::wait::Seen::Ready
+            ),
             (Ok(expected), PhyRecord::CLEAN),
             "{power:#x}"
         );
@@ -517,7 +527,7 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
         ..estimating(0x100, Signal::Constant([0; 4]))
     };
     assert_eq!(
-        total(never, false),
+        total(never, crate::wait::Seen::NotReady),
         (
             Err(PhyFault::EstimatorReady),
             never_ready(WaitSite::RxIqGain)
@@ -555,7 +565,16 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
                 rx_iq_mismatch::<_>(counter, hardware, 0x4000, 14, record, WaitSite::RxIqGain)
             },
             |counter, hardware| {
-                let _ended = vendor_mismatch(counter, hardware, 0x4000, ready);
+                let _ended = vendor_mismatch(
+                    counter,
+                    hardware,
+                    0x4000,
+                    if ready {
+                        crate::wait::Seen::Ready
+                    } else {
+                        crate::wait::Seen::NotReady
+                    },
+                );
             },
         );
         assert_eq!(result, expected, "{script:?}");
@@ -581,7 +600,13 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
                 )
             },
             |counter, hardware| {
-                assert!(vendor_cover(counter, hardware, control, writes, true));
+                assert!(vendor_cover(
+                    counter,
+                    hardware,
+                    control,
+                    writes,
+                    crate::wait::Seen::Ready
+                ));
             },
         )
     };
@@ -645,7 +670,17 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
                 rx_iq_rf_calibration::<_>(counter, hardware, request, record, WaitSite::RxIqGain)
             },
             |counter, hardware| {
-                let _ended = vendor_rf_calibration(counter, hardware, 0x30, COVER_A, ready);
+                let _ended = vendor_rf_calibration(
+                    counter,
+                    hardware,
+                    0x30,
+                    COVER_A,
+                    if ready {
+                        crate::wait::Seen::Ready
+                    } else {
+                        crate::wait::Seen::NotReady
+                    },
+                );
             },
         );
         assert_eq!(
@@ -757,7 +792,11 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
                     gain,
                     phase,
                     attempts,
-                    converged,
+                    converged: if converged {
+                        crate::rx::gain_calibration::Convergence::Converged
+                    } else {
+                        crate::rx::gain_calibration::Convergence::Limited
+                    },
                 }),
                 PhyRecord::CLEAN
             ),
@@ -787,7 +826,14 @@ fn searched(
                 record,
             )
         },
-        |counter, hardware| assert!(vendor_search(counter, hardware, search, true)),
+        |counter, hardware| {
+            assert!(vendor_search(
+                counter,
+                hardware,
+                search,
+                crate::wait::Seen::Ready
+            ))
+        },
     )
 }
 
@@ -958,7 +1004,7 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
         root_parameters(),
         0xd3,
         ONE_PASS,
-        true,
+        crate::wait::Seen::Ready,
     );
     assert_eq!(result, Ok(0x037c));
     assert_eq!(record, PhyRecord::CLEAN);
@@ -975,7 +1021,7 @@ fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
         parameters,
         0xd3,
         ONE_PASS,
-        true,
+        crate::wait::Seen::Ready,
     );
     assert!(result.is_ok());
 }
@@ -1029,7 +1075,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             root_parameters(),
             0xd3,
             ONE_PASS,
-            true,
+            crate::wait::Seen::Ready,
         );
         assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");
         assert_eq!(
@@ -1051,7 +1097,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             root_parameters(),
             0xd3,
             ONE_PASS,
-            true,
+            crate::wait::Seen::Ready,
         );
         assert!(result.is_err(), "{stuck}");
         let site = if stuck < frequency {
@@ -1073,7 +1119,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         root_parameters(),
         0xd3,
         ONE_PASS,
-        false,
+        crate::wait::Seen::NotReady,
     );
     assert_eq!(result.map(|_| ()), Err(PhyFault::EstimatorReady));
     assert_eq!(record, never_ready(WaitSite::RxDcOffset));
@@ -1099,7 +1145,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         root_parameters(),
         0xd3,
         ONE_PASS,
-        true,
+        crate::wait::Seen::Ready,
     );
     assert!(result.is_err());
     assert_eq!(
@@ -1123,7 +1169,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             root_parameters(),
             0xd3,
             ONE_PASS,
-            true,
+            crate::wait::Seen::Ready,
         )
         .0
         .map(|_| ())
@@ -1164,7 +1210,12 @@ fn every_force_fault_of_the_search_keeps_its_site() {
                 )
             },
             |counter, hardware| {
-                assert!(!vendor_search(counter, hardware, ONE_PASS, true));
+                assert!(!vendor_search(
+                    counter,
+                    hardware,
+                    ONE_PASS,
+                    crate::wait::Seen::Ready
+                ));
             },
         );
         assert_eq!(result.map(|_| ()), Err(PhyFault::Pbus), "{stuck}");

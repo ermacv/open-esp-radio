@@ -101,7 +101,7 @@ fn vendor_conversion<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
     use oer_chips_esp32s31_hal::{
         radio::phy::power_detector, system::owner::SharedPhyAccess, types::PhyTone,
@@ -134,7 +134,7 @@ fn vendor_conversion<A: Answers>(
     if !ready {
         return None;
     }
-    if cleared {
+    if cleared == crate::tx::sar::ToneArm::Cleared {
         hardware.set_power_detector_tone(PhyTone::Disarmed);
     }
     Some(power_detector::sample_sar(hardware))
@@ -150,7 +150,7 @@ fn vendor_average<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     count: u32,
     poll: crate::tx::sar::ReadyPoll,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> Option<u16> {
     let mut sum = 0_u32;
     for _ in 0..count {
@@ -292,7 +292,7 @@ fn vendor_reference_codes<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
     poll: crate::tx::sar::ReadyPoll,
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     use oer_chips_esp32s31_hal::{
         radio::phy::power_detector::write_reference, system::owner::SharedPhyAccess,
@@ -320,7 +320,7 @@ fn vendor_point<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     selector: u16,
     tones: &[u8],
-    cleared: bool,
+    cleared: crate::tx::sar::ToneArm,
 ) -> bool {
     use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
     for &step in tones {
@@ -399,7 +399,14 @@ pub(super) mod bounds {
     impl crate::wait::WaitTally for Counting<'_> {
         const COUNTS: bool = false;
         fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+        fn polled(
+            &self,
+            _kind: crate::wait::Polled,
+            _reads: u32,
+            _ready: crate::wait::Seen,
+            _taken: u64,
+        ) {
+        }
     }
 
     /// `run` over the chip's blocks answering `answers`: its result and

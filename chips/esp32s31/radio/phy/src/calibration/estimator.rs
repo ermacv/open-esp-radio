@@ -57,14 +57,6 @@ pub struct PhyDcIqAccumulatorSnapshot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyDcIqReadinessSnapshot {
-    /// PAC `ESTIMATOR_READY_STATUS.READY`.
-    pub ready: bool,
-    /// Whether PAC `WORD_08D0_OPAQUE.BITS_20_21_OPAQUE` is nonzero.
-    pub activity: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcIqEstimate {
     pub i: i32,
     pub q: i32,
@@ -112,26 +104,6 @@ pub(crate) fn set_enable_target(
     }
 }
 
-pub(crate) fn sample_readiness_target(
-    registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-) -> PhyDcIqReadinessSnapshot {
-    use oer_chips_esp32s31_hal::radio::phy::iq_estimator::EstimatorReadiness;
-    match oer_chips_esp32s31_hal::radio::phy::iq_estimator::sample_readiness(registers) {
-        EstimatorReadiness::Ready => PhyDcIqReadinessSnapshot {
-            ready: true,
-            activity: false,
-        },
-        EstimatorReadiness::Quiet => PhyDcIqReadinessSnapshot {
-            ready: false,
-            activity: false,
-        },
-        EstimatorReadiness::Active => PhyDcIqReadinessSnapshot {
-            ready: false,
-            activity: true,
-        },
-    }
-}
-
 pub(crate) fn read_accumulators_target(
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 ) -> PhyDcIqAccumulatorSnapshot {
@@ -176,7 +148,7 @@ pub(crate) const DC_IQ_BOUND: Duration = Duration::from_micros(
 /// vendor's wrap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Readiness {
-    pub(crate) ready: bool,
+    pub(crate) ready: crate::wait::Seen,
     pub(crate) activity_edges: u16,
 }
 
@@ -191,17 +163,20 @@ pub(crate) fn await_ready<K: SettleCounter + WaitTally + ?Sized>(
     let started = poll_started(counter);
     let mut reads = 0_u32;
     let mut readiness = Readiness {
-        ready: false,
+        ready: crate::wait::Seen::NotReady,
         activity_edges: 0,
     };
     for _ in 0..READINESS_SAMPLES {
         reads = reads.saturating_add(1);
-        let sample = sample_readiness_target(registers);
-        if sample.ready {
-            readiness.ready = true;
+        use oer_chips_esp32s31_hal::radio::phy::iq_estimator::{
+            EstimatorReadiness, sample_readiness,
+        };
+        let sample = sample_readiness(registers);
+        if sample == EstimatorReadiness::Ready {
+            readiness.ready = crate::wait::Seen::Ready;
             break;
         }
-        if sample.activity {
+        if sample == EstimatorReadiness::Active {
             // SOURCE: rev0 ROM `phy_iq_est_enable` counts the indication
             // in a halfword that wraps.
             readiness.activity_edges = readiness.activity_edges.wrapping_add(1);
@@ -267,7 +242,8 @@ pub(crate) fn dc_iq<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<PhyDcIqEstimateOutcome, PhyFault> {
     enable::<K>(counter, registers, request.control);
     let readiness = await_ready::<K>(counter, registers);
-    let accumulators = readiness.ready.then(|| read_accumulators_target(registers));
+    let accumulators =
+        (readiness.ready == crate::wait::Seen::Ready).then(|| read_accumulators_target(registers));
     disable::<K>(counter, registers);
     match accumulators {
         Some(accumulators) => Ok(PhyDcIqEstimateOutcome {

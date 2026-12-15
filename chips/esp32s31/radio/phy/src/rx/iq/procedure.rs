@@ -142,7 +142,7 @@ where
     use crate::calibration::estimator::{await_ready, disable, enable};
     enable::<K>(counter, registers, control);
     let readiness = await_ready::<K>(counter, registers);
-    let value = readiness.ready.then(|| read(registers));
+    let value = (readiness.ready == crate::wait::Seen::Ready).then(|| read(registers));
     disable::<K>(counter, registers);
     value.ok_or_else(|| {
         record.exhausted(site, Transaction::EstimatorReady);
@@ -278,12 +278,7 @@ impl<R: SharedPhyAccess> Level for SearchTone<'_, R> {
     type Fault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
-        crate::hardware::configure_phy_calibration_tone_wide(
-            self.registers,
-            true,
-            SELECTOR,
-            self.attenuation,
-        );
+        crate::hardware::start_phy_calibration_tone(self.registers, SELECTOR, self.attenuation);
         Ok(())
     }
 
@@ -373,7 +368,12 @@ pub(crate) fn rx_iq_rf_calibration<K: SettleCounter + WaitTally + ?Sized>(
 }
 
 /// A data outcome: the bounded coefficients, packed gain over phase.
-const fn data_outcome(gain: i8, phase: i8, attempts: u8, converged: bool) -> PhyRxIqDataOutcome {
+const fn data_outcome(
+    gain: i8,
+    phase: i8,
+    attempts: u8,
+    converged: crate::rx::gain_calibration::Convergence,
+) -> PhyRxIqDataOutcome {
     let gain = bounded_rxiq_coefficient(gain, PhyRxIqCoefficientKind::Gain);
     let phase = bounded_rxiq_coefficient(phase, PhyRxIqCoefficientKind::Phase);
     PhyRxIqDataOutcome {
@@ -436,7 +436,7 @@ pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
                 mean(gain, previous[0]),
                 mean(phase, previous[1]),
                 attempt.wrapping_add(1),
-                true,
+                crate::rx::gain_calibration::Convergence::Converged,
             ));
         }
         previous = [gain, phase];
@@ -449,7 +449,7 @@ pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
         (sum[0].wrapping_add(2) >> 2) as i8,
         (sum[1].wrapping_add(2) >> 2) as i8,
         DATA_ATTEMPTS,
-        false,
+        crate::rx::gain_calibration::Convergence::Limited,
     ))
 }
 

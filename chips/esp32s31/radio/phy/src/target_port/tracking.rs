@@ -365,7 +365,6 @@ where
 {
     let frequency = channel.frequency;
     let decision = crate::tracking::power::decide_tx_power_tracking(
-        crate::tracking::power::PhyTxPowerTrackingRequest { enabled: true },
         state.tx_power_tracking_parameters(),
         recompute,
     );
@@ -467,12 +466,12 @@ where
     if let Branch::Run = common {
         self::common::<_, _, _, _>(counter, registers, grant, observer, state, channel)?;
         state.commit_common_reference(decided_at);
-        progress.common = true;
+        progress.common = crate::tracking::parameters::Commit::Committed;
     }
     if let Branch::Run = transmit {
         self::transmit::<_, _, _, _>(counter, registers, grant, observer, state, channel)?;
         state.commit_transmit_reference(decided_at);
-        progress.transmit = true;
+        progress.transmit = crate::tracking::parameters::Commit::Committed;
     }
     Ok(progress)
 }

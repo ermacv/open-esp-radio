@@ -57,7 +57,14 @@ impl oer_portable_settle::SettleCounter for Stepping<'_> {
 impl crate::wait::WaitTally for Stepping<'_> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 /// Poll `future` to its end.
@@ -525,7 +532,14 @@ impl<A: Answers> oer_portable_settle::SettleCounter for AtEnd<'_, A> {
 impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 /// The wake's second I2C stage spins its observation settles and reads no
@@ -825,7 +839,14 @@ impl<A: Answers> oer_portable_clock::Timer for Late<'_, '_, A> {
 impl<A: Answers> crate::wait::WaitTally for Late<'_, '_, A> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 /// A readiness deadline past the timer's range ends the wake after its
@@ -1002,10 +1023,19 @@ mod analog_bus {
         }
     }
 
-    const fn end(commands: usize, busy: bool) -> End {
+    /// A run's end after `commands`, its host idle at its last read.
+    const fn idle_end(commands: usize) -> End {
         End {
             commands,
-            busy_at_last_read: Some(busy),
+            busy_at_last_read: Some(false),
+        }
+    }
+
+    /// A run's end after `commands`, its host busy at its last read.
+    const fn busy_end(commands: usize) -> End {
+        End {
+            commands,
+            busy_at_last_read: Some(true),
         }
     }
 
@@ -1050,7 +1080,7 @@ mod analog_bus {
         /// busy alike after each command, so a field write's read runs out
         /// first: the write's own fault is the bus's tests' (`PerCommand`).
         fn ends(self) -> &'static [(bool, End)] {
-            const ONE: [(bool, End); 2] = [(true, end(1, false)), (false, end(1, true))];
+            const ONE: [(bool, End); 2] = [(true, idle_end(1)), (false, busy_end(1))];
             match self {
                 Self::ReadByte => &ONE,
             }
@@ -1103,7 +1133,7 @@ mod analog_bus {
                 }
                 // A host idle at once ends the read done.
                 if matches!(idle, HostIdle::AtFirstRead) {
-                    assert_eq!((outcome.is_ok(), left), (true, end(1, false)), "{case:?}");
+                    assert_eq!((outcome.is_ok(), left), (true, idle_end(1)), "{case:?}");
                 }
                 ends.insert((outcome.is_ok(), left));
             }

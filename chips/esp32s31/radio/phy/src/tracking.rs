@@ -17,7 +17,9 @@ pub mod fail_stop;
 pub use decision::{
     Branch, CalibrationBranches, Decided, Measured, TrackingDecision, TrackingInputs,
 };
-pub use parameters::{CalibrationProgress, PhyParamTrackingOutcome, TxPowerProgress};
+pub use parameters::{
+    CalibrationProgress, Commit, PhyParamTrackingOutcome, TxPowerProgress, Updated,
+};
 pub use temperature::{
     Acquisition as TemperatureAcquisition, Observation as TemperatureObservation, Temperature,
     TemperatureShift,

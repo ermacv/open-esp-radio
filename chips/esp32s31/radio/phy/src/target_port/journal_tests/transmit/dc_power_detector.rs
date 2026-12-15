@@ -104,8 +104,13 @@ fn measured_search<A: Answers>(
             }
             settle(counter, 10);
             for _ in 0..2 {
-                if vendor_conversion(counter, hardware, crate::tx::sar::ReadyPoll::Tone, false)
-                    .is_none()
+                if vendor_conversion(
+                    counter,
+                    hardware,
+                    crate::tx::sar::ReadyPoll::Tone,
+                    crate::tx::sar::ToneArm::Kept,
+                )
+                .is_none()
                 {
                     counter.ran_out();
                     return false;
@@ -536,7 +541,14 @@ impl<A: Answers> oer_portable_settle::SettleCounter for Spanned<'_, A> {
 impl<A: Answers> crate::wait::WaitTally for Spanned<'_, A> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
     fn span(&self, span: crate::wait::Span, edge: crate::wait::Edge) {
         let accesses = self.log.entries().len();
         self.edges.borrow_mut().push((span, edge, accesses));

@@ -392,7 +392,7 @@ impl<
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
-        crate::hardware::configure_phy_calibration_tone(self.registers, true, 0x80, 0);
+        crate::hardware::start_phy_calibration_tone(self.registers, 0x80, 0);
         pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
         oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(self.registers));
@@ -412,7 +412,7 @@ impl<
     /// none when every one ended, each one that ran out in the record.
     fn take_down(&mut self) -> Option<PhyFault> {
         use oer_chips_esp32s31_hal::radio::phy::pbus;
-        crate::hardware::configure_phy_calibration_tone(self.registers, false, 0x80, 0x28);
+        crate::hardware::stop_phy_calibration_tone(self.registers, 0x80, 0x28);
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = None;

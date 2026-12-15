@@ -15,7 +15,7 @@ use crate::tx::sar::ReadyPoll;
 fn vendor_pwdet<A: Answers>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
-    clear: bool,
+    clear: crate::tx::sar::ToneArm,
 ) {
     if vendor_entry(counter, hardware, ENVIRONMENT) {
         let _ended = vendor_reference_codes(counter, hardware, ReadyPoll::Reference, clear);
@@ -39,7 +39,7 @@ fn run(make: impl Fn() -> Devices) -> (Result<[i16; 2], PhyFault>, PhyRecord) {
                 WaitSite::TxPowerDetector,
             )
         },
-        |counter, hardware| vendor_pwdet(counter, hardware, false),
+        |counter, hardware| vendor_pwdet(counter, hardware, crate::tx::sar::ToneArm::Kept),
     )
 }
 

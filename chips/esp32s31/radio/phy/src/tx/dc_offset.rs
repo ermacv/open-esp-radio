@@ -161,8 +161,10 @@ impl Search {
     }
 
     fn apply_comparators(&mut self, comparator_high: [bool; 2]) {
-        self.i = adjusted_dco(self.i, self.step, DcoMove::after(comparator_high[0]));
-        self.q = adjusted_dco(self.q, self.step, DcoMove::after(comparator_high[1]));
+        // Down when the comparator reads high, up when it reads low.
+        let [i, q] = comparator_high.map(|high| if high { DcoMove::Down } else { DcoMove::Up });
+        self.i = adjusted_dco(self.i, self.step, i);
+        self.q = adjusted_dco(self.q, self.step, q);
         self.step = if self.step == 2 {
             1
         } else {
@@ -237,17 +239,6 @@ pub const fn tx_bb_gain(index: u8) -> u16 {
 pub enum DcoMove {
     Down,
     Up,
-}
-
-impl DcoMove {
-    /// The move a comparator's reading asks for.
-    pub const fn after(comparator_high: bool) -> Self {
-        if comparator_high {
-            Self::Down
-        } else {
-            Self::Up
-        }
-    }
 }
 
 pub const fn adjusted_dco(current: u16, step: u16, direction: DcoMove) -> u16 {
@@ -489,11 +480,10 @@ fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + 
     use crate::wait::poll::{poll_ended, poll_started, settled};
     let started = poll_started(counter);
     let mut reads = 0_u32;
-    let ready = settled(counter, || {
+    let ready = crate::wait::Seen::of(&settled(counter, || {
         reads = reads.saturating_add(1);
         crate::hardware::read_phy_tx_dc_ready_status(registers).then_some(())
-    })
-    .is_ok();
+    }));
     poll_ended(
         counter,
         crate::wait::Polled::TxDcReady,
@@ -501,7 +491,7 @@ fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + 
         reads,
         ready,
     );
-    if ready {
+    if ready == crate::wait::Seen::Ready {
         Ok(())
     } else {
         record.exhausted(site, crate::record::Transaction::TxDcReady);

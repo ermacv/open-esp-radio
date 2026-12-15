@@ -770,7 +770,10 @@ fn a_fault_ends_the_procedure_after_the_take_downs_open() {
 fn each_level_takes_itself_down_once_on_either_arm() {
     use crate::rx::gain::{CalibrationBank, ForcedCodes, SharedCalibrationOff};
     use crate::scope::within;
-    for fails in [false, true] {
+    for fails in [
+        crate::journal_runs::Ends::Well,
+        crate::journal_runs::Ends::Fails,
+    ] {
         let (result, record) = same(
             || models(Receiver::Quiet),
             |counter, hardware, record| {
@@ -785,7 +788,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         assert_eq!(
             (result, record),
             (body(fails), PhyRecord::CLEAN),
-            "fails: {fails}"
+            "fails: {fails:?}"
         );
 
         let (result, record) = same(
@@ -803,11 +806,15 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         assert_eq!(
             (result, record),
             (body(fails), PhyRecord::CLEAN),
-            "fails: {fails}"
+            "fails: {fails:?}"
         );
 
         let (initial, found) = ([0x101, 0x102], [0x0a1, 0x0a2]);
-        let ended = if fails { initial } else { found };
+        let ended = if fails == crate::journal_runs::Ends::Fails {
+            initial
+        } else {
+            found
+        };
         let (result, record) = same(
             || models(Receiver::Quiet),
             |counter, hardware, record| {
@@ -829,7 +836,7 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         assert_eq!(
             (result, record),
             (body(fails), PhyRecord::CLEAN),
-            "fails: {fails}"
+            "fails: {fails:?}"
         );
     }
 }

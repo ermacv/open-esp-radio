@@ -29,18 +29,13 @@ pub struct PhyTxPowerTrackingParameters {
     pub wifi_gain_base: i8,
 }
 
-/// One invocation of Wi-Fi's transmit-power tracking.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyTxPowerTrackingRequest {
-    pub enabled: bool,
-}
-
 /// Pure decision result before any retained state or hardware is changed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerTrackingDecision {
     pub bounded_temperature: i16,
     pub gain_base: i8,
-    pub recomputed: bool,
+    /// Whether the gain base was recomputed: the policy's branch.
+    pub recomputed: crate::tracking::decision::Branch,
     pub update_required: bool,
 }
 
@@ -50,13 +45,11 @@ pub struct PhyTxPowerTrackingDecision {
 /// gain base recomputed from the bounded temperature, or kept, and whether
 /// it differs from the published one.
 pub const fn decide_tx_power_tracking(
-    request: PhyTxPowerTrackingRequest,
     parameters: PhyTxPowerTrackingParameters,
     recompute: crate::tracking::decision::Branch,
 ) -> PhyTxPowerTrackingDecision {
     let bounded_temperature = bounded_temperature(parameters.current_temperature);
-    let recomputed = matches!(recompute, crate::tracking::decision::Branch::Run);
-    let gain_base = if recomputed {
+    let gain_base = if matches!(recompute, crate::tracking::decision::Branch::Run) {
         temperature_to_tracking_power(bounded_temperature, parameters.reference_temperature)
     } else {
         parameters.previous_tracking_gain_base
@@ -66,8 +59,8 @@ pub const fn decide_tx_power_tracking(
     PhyTxPowerTrackingDecision {
         bounded_temperature,
         gain_base,
-        recomputed,
-        update_required: request.enabled && gain_base != published_gain_base,
+        recomputed: recompute,
+        update_required: gain_base != published_gain_base,
     }
 }
 

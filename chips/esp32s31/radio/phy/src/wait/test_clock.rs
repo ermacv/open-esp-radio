@@ -56,13 +56,27 @@ pub(crate) fn sample_at(now: Instant) -> u32 {
 impl crate::wait::WaitTally for oer_portable_time_virtual::VirtualCounter {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 /// A test counts no wait unless it says so.
 impl<const N: usize> crate::wait::WaitTally for VirtualClock<N> {
     const COUNTS: bool = false;
     fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn polled(
+        &self,
+        _kind: crate::wait::Polled,
+        _reads: u32,
+        _ready: crate::wait::Seen,
+        _taken: u64,
+    ) {
+    }
 }
 
 impl<const N: usize> Default for VirtualClock<N> {

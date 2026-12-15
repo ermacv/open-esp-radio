@@ -79,7 +79,7 @@ mod delays {
     #[derive(Default)]
     struct Kept(
         core::cell::RefCell<Vec<(super::super::Waited, u64, u64)>>,
-        core::cell::RefCell<Vec<(super::super::Polled, u32, bool, u64)>>,
+        core::cell::RefCell<Vec<(super::super::Polled, u32, super::super::Seen, u64)>>,
     );
 
     impl super::super::WaitTally for Kept {
@@ -87,7 +87,13 @@ mod delays {
         fn waited(&self, kind: super::super::Waited, asked: u64, taken: u64) {
             self.0.borrow_mut().push((kind, asked, taken));
         }
-        fn polled(&self, kind: super::super::Polled, reads: u32, ready: bool, taken: u64) {
+        fn polled(
+            &self,
+            kind: super::super::Polled,
+            reads: u32,
+            ready: super::super::Seen,
+            taken: u64,
+        ) {
             self.1.borrow_mut().push((kind, reads, ready, taken));
         }
     }
@@ -147,17 +153,22 @@ mod delays {
                 clock.advance(Duration::from_micros(7)).unwrap();
                 5_u32
             },
-            |reads| Some((*reads, true)),
+            |reads| Some((*reads, super::super::Seen::Ready)),
         );
         assert_eq!(result, 5, "the poll's own result comes back unchanged");
         let unnamed = polled(&timer, Polled::DcIqReadiness, || 9_u32, |_| None);
         assert_eq!(unnamed, 9);
-        polled(&timer, Polled::ToneSarReady, || (), |()| Some((1, false)));
+        polled(
+            &timer,
+            Polled::ToneSarReady,
+            || (),
+            |()| Some((1, super::super::Seen::NotReady)),
+        );
         assert_eq!(
             *kept.1.borrow(),
             [
-                (Polled::PwdetReady, 5, true, 7),
-                (Polled::ToneSarReady, 1, false, 0),
+                (Polled::PwdetReady, 5, super::super::Seen::Ready, 7),
+                (Polled::ToneSarReady, 1, super::super::Seen::NotReady, 0),
             ],
             "a poll whose result names no reads is not counted"
         );
@@ -177,7 +188,7 @@ mod delays {
     impl super::super::WaitTally for Watched {
         const COUNTS: bool = false;
         fn waited(&self, _: super::super::Waited, _: u64, _: u64) {}
-        fn polled(&self, _: super::super::Polled, _: u32, _: bool, _: u64) {}
+        fn polled(&self, _: super::super::Polled, _: u32, _: super::super::Seen, _: u64) {}
     }
 
     #[test]
@@ -191,7 +202,7 @@ mod delays {
             || 3_u8,
             |_| {
                 seen = true;
-                Some((1, true))
+                Some((1, super::super::Seen::Ready))
             },
         );
         assert_eq!(result, 3);
