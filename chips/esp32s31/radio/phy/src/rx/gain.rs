@@ -264,24 +264,23 @@ fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedP
                     let field = SharedCalibrationOff::new(counter, registers, record);
                     within(field, |field| {
                         let (registers, record) = field.parts();
-                        search.bank::<D, R, { SHARED_CALIBRATION_GAIN.len() }>(
+                        search.bank::<D, R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
                             registers,
                             record,
-                            bank,
                             &SHARED_CALIBRATION_GAIN,
                             &mut tables.shared_index_dc,
                             &mut tables.wifi_fine_dc,
                         )
                     })
                 }
-                PhyRxGainDcBank::Wifi => search.bank::<D, R, { WIFI_CALIBRATION_GAIN.len() }>(
-                    registers,
-                    record,
-                    bank,
-                    &WIFI_CALIBRATION_GAIN,
-                    &mut tables.wifi_index_dc,
-                    &mut tables.wifi_fine_dc,
-                ),
+                PhyRxGainDcBank::Wifi => search
+                    .bank::<D, R, WifiGains, { WIFI_CALIBRATION_GAIN.len() }>(
+                        registers,
+                        record,
+                        &WIFI_CALIBRATION_GAIN,
+                        &mut tables.wifi_index_dc,
+                        &mut tables.wifi_fine_dc,
+                    ),
             }
         })?;
     }
@@ -296,19 +295,46 @@ struct Search<'a, K: ?Sized> {
     quality: PhyRxGainDcQuality,
 }
 
+/// A bank of baseband gains: its name and where its searches' convergence
+/// lies, by its gains' index.
+trait GainBank<const N: usize> {
+    const BANK: PhyRxGainDcBank;
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<N>, converged: bool);
+}
+
+/// The shared radio's eleven gains.
+struct SharedGains;
+
+impl GainBank<{ SHARED_CALIBRATION_GAIN.len() }> for SharedGains {
+    const BANK: PhyRxGainDcBank = PhyRxGainDcBank::Shared;
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<11>, converged: bool) {
+        quality.record_shared(gain, converged);
+    }
+}
+
+/// Wi-Fi's eight gains.
+struct WifiGains;
+
+impl GainBank<{ WIFI_CALIBRATION_GAIN.len() }> for WifiGains {
+    const BANK: PhyRxGainDcBank = PhyRxGainDcBank::Wifi;
+    fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<8>, converged: bool) {
+        quality.record_wifi_baseband(gain, converged);
+    }
+}
+
 impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
     /// One bank's gains in order, each set up and searched; after the
     /// Wi-Fi bank's first gain, the five fine searches.
-    fn bank<D: PhyShortDelay, R: SharedPhyContext, const N: usize>(
+    fn bank<D: PhyShortDelay, R: SharedPhyContext, B: GainBank<N>, const N: usize>(
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
-        bank: PhyRxGainDcBank,
         gains: &[u16; N],
         index_dc: &mut [[u16; 2]; N],
         fine_dc: &mut [[u16; 2]; FINE_CODES],
     ) -> Result<(), PhyFault> {
         use crate::analog::pbus::force;
+        let bank = B::BANK;
         let mut position = Some(Index::<N>::FIRST);
         while let Some(gain) = position {
             let index = gain.to_u8();
@@ -360,12 +386,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             };
             let outcome = self.search::<D, R>(registers, record, request)?;
             *gain.slot(index_dc) = outcome.configuration;
-            match bank {
-                PhyRxGainDcBank::Shared => self.quality.record_shared(index, outcome.converged),
-                PhyRxGainDcBank::Wifi => {
-                    self.quality.record_wifi_baseband(index, outcome.converged);
-                }
-            }
+            B::recorded(&mut self.quality, gain, outcome.converged);
             if bank == PhyRxGainDcBank::Wifi && index == 0 {
                 self.fine::<D, R>(registers, record, fine_dc)?;
             }
@@ -401,8 +422,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<D, R>(registers, record, request)?;
-            self.quality
-                .record_wifi_fine(fine.to_u8(), outcome.converged);
+            self.quality.record_wifi_fine(fine, outcome.converged);
             current = outcome.configuration;
             *fine.slot(fine_dc) = outcome.configuration;
             position = fine.next();

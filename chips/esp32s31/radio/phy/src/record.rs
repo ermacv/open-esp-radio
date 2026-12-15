@@ -364,18 +364,18 @@ mod tests {
     fn an_rx_dc_calibration_is_kept_only_when_a_search_reached_its_limit() {
         use crate::rx::gain_calibration::{FINE_CODES, PhyRxGainDcQuality};
         let mut converged = PhyRxGainDcQuality::EMPTY;
-        for index in 0..11 {
-            converged.record_shared(index, true);
+        for gain in oer_portable_bounded::Index::<11>::every() {
+            converged.record_shared(gain, true);
         }
-        for index in 0..8 {
-            converged.record_wifi_baseband(index, true);
+        for gain in oer_portable_bounded::Index::<8>::every() {
+            converged.record_wifi_baseband(gain, true);
         }
-        for index in 0..FINE_CODES as u8 {
-            converged.record_wifi_fine(index, true);
+        for fine in oer_portable_bounded::Index::<FINE_CODES>::every() {
+            converged.record_wifi_fine(fine, true);
         }
         assert!(converged.all_converged());
         let mut one_limited = converged;
-        one_limited.record_wifi_fine(2, false);
+        one_limited.record_wifi_fine(oer_portable_bounded::Index::constant::<2>(), false);
 
         let mut record = PhyRecord::CLEAN;
         record.rx_dc_calibrated(converged);
