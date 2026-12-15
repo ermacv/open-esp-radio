@@ -58,6 +58,19 @@ const HIGHEST_CENTRE: u16 = {
     FIELD_MAX - SPACING
 };
 
+/// `code` brought into `LOWEST_CENTRE..=HIGHEST_CENTRE`, which the bounds'
+/// const items order (`HIGHEST_CENTRE` is `FIELD_MAX - SPACING`, at least
+/// `SPACING`).
+const fn centred(code: u16) -> u16 {
+    if code < LOWEST_CENTRE {
+        LOWEST_CENTRE
+    } else if code > HIGHEST_CENTRE {
+        HIGHEST_CENTRE
+    } else {
+        code
+    }
+}
+
 /// The measurements one search may take, at most: three a fit. A move of
 /// one spacing measures one code; only a move the field's edge shortened
 /// measures up to three.
@@ -295,7 +308,7 @@ fn at(have: &[Option<Point>; 3], place: usize) -> Option<Point> {
 impl Search {
     fn new(start: u16) -> Self {
         Self {
-            centre: start.clamp(LOWEST_CENTRE, HIGHEST_CENTRE),
+            centre: centred(start),
             phase: Phase::Opening { have: [None; 3] },
             fits: 0,
             measurements: 0,
@@ -356,7 +369,7 @@ impl Search {
         let next = match fit(low, middle, high) {
             Fit::Vertex(code) => return Filled::Ask(self.done(Vertex::Found { code })),
             Fit::Flat => return Filled::Ask(self.done(Vertex::Missed { code: least.code })),
-            Fit::Toward(code) => code.clamp(LOWEST_CENTRE, HIGHEST_CENTRE),
+            Fit::Toward(code) => centred(code),
         };
         if self.fits >= FIT_LIMIT || next == self.centre {
             return Filled::Ask(self.done(Vertex::Missed { code: least.code }));

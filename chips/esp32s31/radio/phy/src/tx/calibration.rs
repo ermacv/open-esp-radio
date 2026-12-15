@@ -654,7 +654,7 @@ pub(crate) fn power_attenuation<
         // only one within [0, 120] is measured again.
         if !(0..=120).contains(&next) {
             return Ok(PhyPowerAttenuationOutcome {
-                attenuation: attenuation_byte(next.clamp(0, 120)),
+                attenuation: attenuation_byte(if next < 0 { 0 } else { 120 }),
                 iterations: iteration.wrapping_add(1),
             });
         }

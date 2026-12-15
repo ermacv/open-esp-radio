@@ -1,5 +1,12 @@
 //! Convergence retained by a completed RX DC-calibration product.
 
+use oer_portable_bounded::Index;
+
+// Every bit lies in the word: 19 baseband searches and the fine codes.
+const _: () = if 19 + super::FINE_CODES > 32 {
+    panic!("the searches' bits fit one word")
+};
+
 /// Results of all searches in one completed common RX DC calibration.
 ///
 /// False means the bounded outer search exhausted its iteration limit.
@@ -21,17 +28,17 @@ impl PhyRxGainDcQuality {
         let mask = 1 << index;
         self.converged = (self.converged & !mask) | if converged { mask } else { 0 };
     }
-    pub(crate) fn record_shared(&mut self, index: u8, converged: bool) {
-        debug_assert!(index < 11);
-        self.record(index, converged);
+    /// A shared gain's search: bits 0 to 10.
+    pub(crate) fn record_shared(&mut self, gain: Index<11>, converged: bool) {
+        self.record(gain.to_u8(), converged);
     }
-    pub(crate) fn record_wifi_baseband(&mut self, index: u8, converged: bool) {
-        debug_assert!(index < 8);
-        self.record(11_u8.wrapping_add(index), converged);
+    /// A Wi-Fi baseband gain's search: bits 11 to 18.
+    pub(crate) fn record_wifi_baseband(&mut self, gain: Index<8>, converged: bool) {
+        self.record(11_u8.wrapping_add(gain.to_u8()), converged);
     }
-    pub(crate) fn record_wifi_fine(&mut self, index: u8, converged: bool) {
-        debug_assert!(usize::from(index) < super::FINE_CODES);
-        self.record(19_u8.wrapping_add(index), converged);
+    /// A fine code's search: bits 19 on.
+    pub(crate) fn record_wifi_fine(&mut self, fine: super::FinePosition, converged: bool) {
+        self.record(19_u8.wrapping_add(fine.to_u8()), converged);
     }
     /// Shared-radio baseband results, indexed by gain 0 through 10.
     pub fn shared_baseband(self) -> [bool; 11] {

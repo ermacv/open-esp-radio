@@ -135,7 +135,9 @@ pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8,
     let shift = u32::from(population).wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
     let delta = measurement.wrapping_sub(previous).wrapping_abs();
-    let reference = measurement.wrapping_mul(3).wrapping_div(2).wrapping_abs();
+    // `phy_get_dco_comp`'s halving truncates toward zero, as `/` does; a
+    // divisor neither 0 nor -1 makes no dividend overflow.
+    let reference = (measurement.wrapping_mul(3) / 2).wrapping_abs();
     if reference < delta {
         compensation >>= 1;
     }
