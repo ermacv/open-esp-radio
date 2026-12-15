@@ -313,7 +313,7 @@ pub(crate) fn calibration_path_on(
 
 /// The calibration path off: the tone stopped, the TX clock off, then the
 /// seven force tests of the exit ([`tx_work_pbus`]). Every write runs; the
-/// answer is the first force test that ran out, none when every one ended,
+/// answer is the first force test that ran out, `Ok` when every one ended,
 /// each one that ran out in the record at `site`.
 pub(crate) fn calibration_path_off<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -322,16 +322,14 @@ pub(crate) fn calibration_path_off<
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Option<PhyFault> {
+) -> Result<(), PhyFault> {
     crate::hardware::stop_phy_power_detector_tone(registers);
     oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
-    let mut first = None;
+    let mut first = Ok(());
     for index in 0..TX_WORK_PBUS_COUNT {
-        if let Err(fault) =
-            crate::analog::pbus::force(counter, registers, tx_work_pbus(index), record, site)
-        {
-            first = first.or(Some(fault));
-        }
+        let forced =
+            crate::analog::pbus::force(counter, registers, tx_work_pbus(index), record, site);
+        first = first.and(forced);
     }
     first
 }
@@ -371,7 +369,7 @@ pub(crate) fn exit_tx_calibration<
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Option<PhyFault> {
+) -> Result<(), PhyFault> {
     let first = calibration_path_off(counter, registers, record, site);
     crate::analog::pbus::work_mode::<K>(counter, registers);
     first
@@ -428,9 +426,9 @@ impl<
         )
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        None
+        Ok(())
     }
 }
 
@@ -477,7 +475,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         calibration_path_off(self.counter, self.registers, self.record, self.site)
     }
 }
@@ -531,7 +529,7 @@ impl<
         )
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         exit_tx_calibration::<K>(
             self.counter,
             self.registers,

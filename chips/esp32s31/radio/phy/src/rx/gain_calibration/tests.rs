@@ -28,20 +28,18 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
             let forced = policy.current;
             if stage == PhyRxDcCalibrationStage::Baseband {
                 assert!(
-                    policy
-                        .accept(
-                            request,
-                            0,
-                            3,
-                            super::DcLevel::Low,
-                            crate::calibration::estimator::PhyDcIqEstimate {
-                                i: 0,
-                                q: 0,
-                                power: 1
-                            },
-                            0
-                        )
-                        .is_none()
+                    policy.accept(
+                        request,
+                        0,
+                        3,
+                        super::DcLevel::Low,
+                        crate::calibration::estimator::PhyDcIqEstimate {
+                            i: 0,
+                            q: 0,
+                            power: 1
+                        },
+                        0
+                    ) == super::Round::LowKept
                 );
             }
             let result = policy.accept(
@@ -57,9 +55,11 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                 0,
             );
             if index + 1 < iterations {
-                assert!(result.is_none());
+                assert_eq!(result, super::Round::Again);
             } else {
-                let result = result.expect("finite calibration");
+                let super::Round::Complete(result) = result else {
+                    panic!("finite calibration: {result:?}");
+                };
                 assert_eq!(result.converged, super::Convergence::Limited);
                 assert_eq!(
                     result.configuration,
@@ -113,21 +113,13 @@ fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
             q: 0,
             power: 1,
         };
-        assert!(
-            policy
-                .accept(request, 0, 3, super::DcLevel::Low, low, 0)
-                .is_none()
-        );
+        assert!(policy.accept(request, 0, 3, super::DcLevel::Low, low, 0) == super::Round::LowKept);
         let high = crate::calibration::estimator::PhyDcIqEstimate {
             i: 4_000,
             q: -4_000,
             power: 1,
         };
-        assert!(
-            policy
-                .accept(request, 0, 3, super::DcLevel::High, high, 0)
-                .is_none()
-        );
+        assert!(policy.accept(request, 0, 3, super::DcLevel::High, high, 0) == super::Round::Again);
         [
             0x100_i32 - i32::from(policy.current[0]),
             0x100_i32 - i32::from(policy.current[1]),

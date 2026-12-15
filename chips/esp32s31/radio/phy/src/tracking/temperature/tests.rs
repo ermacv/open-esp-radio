@@ -46,7 +46,7 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
         next_dac: 15,
         found_dac: 15,
     };
-    state.apply_observed_temperature_outcome(outcome, Some(100), Some(110));
+    state.apply_observed_temperature_outcome(outcome, at(100), at(110));
     assert_eq!(
         state.temperature_observation().freshness(120, 30),
         Freshness::Fresh { age_micros: 20 }
@@ -56,11 +56,6 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
     state.apply_temperature_outcome(outcome);
     assert_eq!(
         state.temperature_observation().freshness(120, 30),
-        Freshness::Unknown
-    );
-    state.apply_observed_temperature_outcome(outcome, None, Some(130));
-    assert_eq!(
-        state.temperature_observation().freshness(130, 30),
         Freshness::Unknown
     );
 }
@@ -74,19 +69,24 @@ fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_
         next_dac: 15,
         found_dac: 15,
     };
-    state.apply_observed_temperature_outcome(outcome, Some(100), Some(99));
+    state.apply_observed_temperature_outcome(outcome, at(100), at(99));
     assert_eq!(
         state.temperature_observation().freshness(200, 1000),
         Freshness::ClockReversed
     );
-    state.apply_observed_temperature_outcome(outcome, Some(0), Some(u64::MAX));
+    state.apply_observed_temperature_outcome(outcome, at(0), at(u64::MAX));
     assert_eq!(
         state.temperature_observation().acquisition,
         Acquisition::Overlong
     );
-    state.apply_observed_temperature_outcome(outcome, Some(u64::MAX - 10), Some(u64::MAX));
+    state.apply_observed_temperature_outcome(outcome, at(u64::MAX - 10), at(u64::MAX));
     assert_eq!(
         state.temperature_observation().freshness(u64::MAX, 20),
         Freshness::Fresh { age_micros: 10 }
     );
+}
+
+/// The instant `micros` on the PHY's clock.
+const fn at(micros: u64) -> oer_portable_time::Instant {
+    oer_portable_time::Instant::from_micros(micros)
 }

@@ -106,7 +106,7 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
         // SOURCE: rev0 ROM `phy_pbus_force_mode(0)` at the end of pinned
         // libphy `phy_check_rx_sat` (Blobray `function-records`,
         // `0x2f82413e`..`0x2f824186`): after the work mode it reads
@@ -115,7 +115,7 @@ impl<
         // (oer-notes/research/671-the-22-blocks-2026-12-13.md, block 18).
         // The two settles are the take-down's bounded settles.
         crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
-        None
+        Ok(())
     }
 }
 

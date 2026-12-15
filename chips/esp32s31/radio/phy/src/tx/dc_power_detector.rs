@@ -354,8 +354,8 @@ impl<
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
-        let mut first = None;
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
+        let mut first = Ok(());
         for command in (0..4).map(default_dco).chain((0..5).map(tx_off)) {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
@@ -364,7 +364,7 @@ impl<
                 self.record,
                 self.site,
             ) {
-                first = first.or(Some(fault));
+                first = first.and(Err(fault));
             }
         }
         crate::hardware::stop_phy_calibration_tone(

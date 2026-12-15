@@ -44,11 +44,11 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcP
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
+    fn take_down(&mut self) -> Result<(), crate::fault::PhyFault> {
         oer_chips_esp32s31_hal::radio::phy::power_detector::restore_txdc_calibration(
             self.registers,
         );
-        None
+        Ok(())
     }
 }
 

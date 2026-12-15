@@ -37,11 +37,14 @@ impl Level for Journaled<'_> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyFault> {
+    fn take_down(&mut self) -> Result<(), PhyFault> {
         self.steps.push(Step::Down(self.name, 1));
-        let fault = (self.take_down == Ends::Fails).then_some(PhyFault::Pbus);
+        let answer = match self.take_down {
+            Ends::Fails => Err(PhyFault::Pbus),
+            Ends::Well => Ok(()),
+        };
         self.steps.push(Step::Down(self.name, 2));
-        fault
+        answer
     }
 }
 

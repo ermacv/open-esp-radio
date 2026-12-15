@@ -49,7 +49,7 @@ mod environment {
                 vendor_exit(counter, hardware);
             },
         );
-        assert_eq!(result, (Ok(()), None));
+        assert_eq!(result, (Ok(()), Ok(())));
         assert_eq!(record, PhyRecord::CLEAN);
     }
 
@@ -87,7 +87,7 @@ mod environment {
                 },
                 vendor_exit,
             );
-            assert_eq!(result, Some(PhyFault::Pbus), "{stuck}");
+            assert_eq!(result, Err(PhyFault::Pbus), "{stuck}");
             assert_eq!(usize::from(record.count()), all.len() - stuck, "{stuck}");
             assert_eq!(
                 record.last(),

@@ -78,12 +78,12 @@ impl<R: PhyInitializationAccess> Level for CalibrationMode<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
         );
-        None
+        Ok(())
     }
 }
 
@@ -106,14 +106,14 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::baseband::configure_forced_digital_gain(
             self.registers,
             PhyForcedDigitalGain::Disabled,
             -120,
             -120,
         );
-        None
+        Ok(())
     }
 }
 

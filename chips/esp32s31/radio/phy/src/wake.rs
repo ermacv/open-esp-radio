@@ -69,12 +69,12 @@ impl<R: SharedPhyAccess> Level for CalibrationMode<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         oer_chips_esp32s31_hal::radio::phy::frequency::set_baseband_mode(
             self.registers,
             BasebandMode::Idle,
         );
-        None
+        Ok(())
     }
 }
 
@@ -112,13 +112,13 @@ where
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         crate::analog::pbus::force_txrx::<_>(
             self.counter,
             self.registers,
             crate::analog::pbus::ForceTxRx::Release,
         );
-        None
+        Ok(())
     }
 }
 
@@ -172,7 +172,7 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
         Ok(())
     }
 
-    fn take_down(&mut self) -> Option<Infallible> {
+    fn take_down(&mut self) -> Result<(), Infallible> {
         // VENDOR_ORDER: the frequency back to the hardware (step 32), then
         // the BBPLL calibration disabled (step 33), though the calibration
         // was enabled after the frequency left the hardware, so the two
@@ -189,7 +189,7 @@ impl<R: SharedPhyAccess> Level for SoftwareFrequency<'_, R> {
             self.registers,
             PhyBbpllCalibration::Disabled,
         );
-        None
+        Ok(())
     }
 }
 
