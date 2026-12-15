@@ -163,7 +163,7 @@ pub fn register_accesses(
 pub fn field_accesses(
     inputs: &[Executable],
     assumptions: Assumptions<'_>,
-    offset: oer_tools_analysis_address::Displacement,
+    offset: oer_portable_address_space::Displacement,
     width: Option<oer_tools_analysis_riscv_decode::Width>,
     limit: u64,
 ) -> Ran<(Vec<String>, String)> {

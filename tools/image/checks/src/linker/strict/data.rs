@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 
 use super::{Fill, InputSection, Pieces, script_name};
 use crate::Result;

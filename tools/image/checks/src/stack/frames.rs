@@ -1,7 +1,7 @@
 //! Each recorded frame, reachable or not, is reported against the move limit.
 //! Missing records belong to the separate coverage check.
 
-use oer_tools_analysis_address::Address;
+use oer_portable_address_space::Address;
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;

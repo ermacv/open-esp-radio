@@ -5,7 +5,7 @@ use crate::tests::{
     LOAD_RA, RET, SAVE_RA, SP_DOWN_16, SP_DOWN_32, SP_UP_16, SP_UP_32, Symbol, TEXT, analyze, call,
     executable,
 };
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::ErrorCode;
 
 const ROOT: u32 = TEXT;

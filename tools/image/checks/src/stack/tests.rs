@@ -364,7 +364,7 @@ mod frame_limits {
         let address = image.symbol("test::large::<u8>").unwrap();
         image
             .stack_sizes
-            .insert(address, oer_tools_analysis_address::Offset::new(bytes));
+            .insert(address, oer_portable_address_space::Offset::new(bytes));
         image
     }
 

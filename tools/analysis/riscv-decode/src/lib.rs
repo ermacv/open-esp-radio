@@ -402,7 +402,7 @@ impl Length {
     }
 }
 
-impl From<Length> for oer_tools_analysis_address::Offset {
+impl From<Length> for oer_portable_address_space::Offset {
     /// An instruction's length: the offset of the next one.
     fn from(length: Length) -> Self {
         Self::new(match length {

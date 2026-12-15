@@ -1,6 +1,6 @@
 //! Static RV32 image values: load segments and executable mappings. No
 //! loading or relocation.
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

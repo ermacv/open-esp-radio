@@ -19,7 +19,7 @@ use oer_chips_esp32s31_radio_phy::{
     },
     tx_dc, tx_power,
 };
-use oer_tools_analysis_address::{Address, Image as Space, Offset};
+use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Mark},

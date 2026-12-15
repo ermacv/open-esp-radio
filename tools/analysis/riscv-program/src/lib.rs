@@ -46,7 +46,7 @@ pub mod facts;
 pub mod mapping;
 pub mod rv32;
 pub mod tables;
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_elf::{ProgramHeaderKind, SectionKind};
 use oer_tools_analysis_riscv_model::*;
 

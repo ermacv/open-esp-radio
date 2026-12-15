@@ -1,9 +1,12 @@
-# Addresses of an analysed image
+# Memory address space
 
-`oer-tools-analysis-address` holds the positions and extents of an analysed
-32-bit image, for every reader of one. It holds no fact of an instruction
-set: the instruction decoder, the ELF readers, the stack analysis, Blobray
-and the vendor comparisons read the same types.
+`oer-portable-address-space` holds positions in a 32-bit memory address
+space and the extents between them: an address here is where a byte lies
+in the space an RV32 image runs in, never a network address (a MAC or an
+IP address). It holds no fact of an instruction set and no chip: the
+instruction decoder, the ELF readers, the stack analysis, Blobray, the
+vendor comparisons and the register model's generator read the same
+types.
 
 - `Address<S>` is a position in one space, named by its marker: `Image`
   (the linked image's VMAs) or `Section` (one section of a relocatable

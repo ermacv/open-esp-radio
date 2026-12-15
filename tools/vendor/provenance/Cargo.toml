@@ -20,7 +20,7 @@ oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
 toml = { workspace = true }
 
 [dev-dependencies]
-oer-tools-analysis-address = { path = "../../analysis/address" }
+oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 
 [lints]

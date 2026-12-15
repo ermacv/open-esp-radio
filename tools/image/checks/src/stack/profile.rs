@@ -3,7 +3,7 @@
 //! them ([`oer_tools_image_report::stack::Profiles`]); the report decides
 //! nothing and fails no build.
 
-use oer_tools_analysis_address::Address;
+use oer_portable_address_space::Address;
 use oer_tools_image_report::stack::{
     ChainRecord, Cost, NextRecord, Profiles, RootProfile, ShareRecord, StepRecord,
 };

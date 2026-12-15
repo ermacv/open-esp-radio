@@ -2,8 +2,8 @@
 //! gives, the register modules of the type module and the accessor methods
 //! of an owner that reaches a template's words.
 
+use oer_portable_address_space::Offset;
 use oer_portable_bounded::{Index, Length};
-use oer_tools_analysis_address::Offset;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,

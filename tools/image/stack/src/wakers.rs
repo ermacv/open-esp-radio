@@ -45,7 +45,7 @@
 use crate::Analysis;
 use crate::cha::TypeFacts;
 use crate::dwarf::{Dwarf, Returned};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result, Work};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_analysis_riscv_program::facts::addresses::TargetValue;

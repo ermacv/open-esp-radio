@@ -75,7 +75,7 @@
     clippy::unwrap_used,
     reason = "host tool: the ban covers the code an image reaches"
 )]
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::*;
 mod dispatch;
 #[cfg(test)]

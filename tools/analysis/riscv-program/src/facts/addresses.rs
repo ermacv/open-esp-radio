@@ -2,7 +2,7 @@
 use super::invalid;
 use crate::code::Function;
 use crate::rv32;
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_elf::{
     Executable, LinkedRelocation as Relocation, LinkedSymbol as Symbol, Target,
 };

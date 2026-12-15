@@ -8,7 +8,7 @@
 use super::audit::{Code, lifetime};
 use crate::dwarf::locations::LocationQueries;
 use crate::image::{length, widened};
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_decode::IntegerOp;
 use oer_tools_analysis_riscv_model::*;
 use oer_tools_analysis_riscv_program::facts::ImageFacts;

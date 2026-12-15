@@ -4,7 +4,7 @@
 //! consumer's rules; machine-register aliases are prepared separately from
 //! instructions.
 use super::{Entry, Reader, Unit, dwarf_error, next_operation, origin_reference, reference};
-use oer_tools_analysis_address::{Address, Displacement, Image, Offset};
+use oer_portable_address_space::{Address, Displacement, Image, Offset};
 use oer_tools_analysis_elf::dwarf::gimli;
 
 /// Code from its first address to the one past its end.

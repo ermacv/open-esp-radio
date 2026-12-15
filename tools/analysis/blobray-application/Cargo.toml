@@ -10,7 +10,7 @@ description = "Blobray operations over captured executables inside the calling p
 
 [dependencies]
 oer-portable-bounded = { path = "../../../portable/bounded" }
-oer-tools-analysis-address = { path = "../address" }
+oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-tools-analysis-riscv-decode = { path = "../riscv-decode" }
 toml = { workspace = true }
 oer-tools-analysis-elf = { path = "../elf" }

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of};
 use crate::stack::{Image, StackAudit};
-use oer_tools_analysis_address::{Address, Image as Space, Offset};
+use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_os_durable::inputs::Inputs;
 

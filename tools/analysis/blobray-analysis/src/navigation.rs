@@ -30,10 +30,10 @@ mod tests {
             expression: Expression::EntryRegister { register: 10 },
         }];
         assert!(
-            matches!(Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
+            matches!(Facts::<oer_portable_address_space::Section>::new(&records, &mut Work::new(u64::MAX)), Err(e) if e.code == ErrorCode::Invariant)
         );
         assert!(
-            matches!(Facts::<oer_tools_analysis_address::Section>::new(&[], &mut crate::exhausted()), Err(e) if e.code == ErrorCode::ResourceLimited)
+            matches!(Facts::<oer_portable_address_space::Section>::new(&[], &mut crate::exhausted()), Err(e) if e.code == ErrorCode::ResourceLimited)
         );
     }
 }

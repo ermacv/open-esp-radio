@@ -1,5 +1,5 @@
 use super::*;
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::UnknownCallBehavior;
 
 /// The image address of a test's word.
@@ -2457,8 +2457,8 @@ fn only_data_neither_writable_nor_executable_reads_as_constant() {
     );
     let words = with_facts(&elf, |facts| {
         Ok([
-            facts.read_only_word(oer_tools_analysis_address::Address::new(RODATA)),
-            facts.read_only_word(oer_tools_analysis_address::Address::new(TEXT)),
+            facts.read_only_word(oer_portable_address_space::Address::new(RODATA)),
+            facts.read_only_word(oer_portable_address_space::Address::new(TEXT)),
         ])
     })
     .unwrap();
@@ -3143,7 +3143,7 @@ fn a_waker_vtable_in_writable_data_is_counted() {
             .collect();
         assert_eq!(words.len(), 1, "{words:x?}");
         assert_eq!(
-            facts.read_only_word(oer_tools_analysis_address::Address::new(words[0])),
+            facts.read_only_word(oer_portable_address_space::Address::new(words[0])),
             None,
             "{words:x?}"
         );
@@ -3838,7 +3838,7 @@ fn shared_sections_give_the_inline_chain_copied_ones_give() {
                 (function.address.get()..function.address.get() + function.size.get()).step_by(2)
             {
                 let expected: Vec<String> = copied
-                    .frames(oer_tools_analysis_address::Address::new(address))
+                    .frames(oer_portable_address_space::Address::new(address))
                     .unwrap()
                     .into_iter()
                     .filter_map(|frame| frame.function)
@@ -4004,11 +4004,11 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
             let b = &companion.address_uses()[0];
             assert_eq!(
                 a.function.nearest.unwrap().entry,
-                oer_tools_analysis_address::Address::new(TEXT)
+                oer_portable_address_space::Address::new(TEXT)
             );
             assert_eq!(
                 b.function.nearest.unwrap().entry,
-                oer_tools_analysis_address::Address::new(companion_base)
+                oer_portable_address_space::Address::new(companion_base)
             );
             assert_eq!(
                 function_use(a, &analysis)?.unwrap().function,
@@ -4157,7 +4157,7 @@ fn a_source_line_is_the_innermost_frame_s_file_and_line() {
             (function.address.get()..function.address.get() + function.size.get()).step_by(2)
         {
             let expected = copied
-                .frames(oer_tools_analysis_address::Address::new(address))
+                .frames(oer_portable_address_space::Address::new(address))
                 .unwrap()
                 .into_iter()
                 .find_map(|frame| match (frame.file, frame.line) {

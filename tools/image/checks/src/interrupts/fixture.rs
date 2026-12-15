@@ -6,7 +6,7 @@ use super::{
     Analysis, BTreeMap, BTreeSet, Class, Contract, HandlerCode, HartStack, InterruptStacks,
     LinkedStack,
 };
-use oer_tools_analysis_address::{Address, Offset};
+use oer_portable_address_space::{Address, Offset};
 use oer_tools_image_stack::{Function, FunctionFacts, Resolutions, Stacks, TableEntry, TrapEntry};
 
 pub(crate) fn contract() -> Contract {
@@ -88,8 +88,8 @@ pub(crate) fn partial(partial: u32) -> InterruptStacks {
 }
 
 pub(crate) fn facts(
-    address: Address<oer_tools_analysis_address::Image>,
-    size: oer_tools_analysis_address::Offset,
+    address: Address<oer_portable_address_space::Image>,
+    size: oer_portable_address_space::Offset,
 ) -> FunctionFacts {
     FunctionFacts {
         function: Function {

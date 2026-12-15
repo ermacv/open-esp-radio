@@ -1,8 +1,8 @@
 //! Calls and out-of-function jumps of one function by a linear sweep over its
 //! whole extent, independent of which code its control-flow graph reaches.
 use crate::image::{Function, Walk, code_end, function_bytes};
+use oer_portable_address_space::{Address, Displacement, Image, Offset};
 use oer_portable_riscv::{clic, machine::float};
-use oer_tools_analysis_address::{Address, Displacement, Image, Offset};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,

@@ -111,7 +111,7 @@ mod trap;
 mod trap_semantics;
 mod wakers;
 
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_decode::Reg;
 use oer_tools_analysis_riscv_model::{
     CallBehavior, CodeRange, Error, ErrorCode, FunctionRecord, JumpDispatch, Result, Work,

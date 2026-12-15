@@ -17,7 +17,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
-use oer_tools_analysis_address::{Address, Image as Space, Offset};
+use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_analysis_elf::{SectionKind, SymbolKind};
 use oer_tools_analysis_riscv_execute::{Contents, Layout, Memory, Segment};
 

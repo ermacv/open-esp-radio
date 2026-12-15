@@ -4,7 +4,7 @@
 //! also admits affine expression bases; different bases may alias.
 use super::value_sets::Sets;
 use super::*;
-use oer_tools_analysis_address::{Address, Offset};
+use oer_portable_address_space::{Address, Offset};
 use oer_tools_analysis_riscv_decode::{IntegerOp, Width};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -2557,7 +2557,7 @@ mod tests {
         impl ImageMemory for Image {
             fn read_constant(
                 &self,
-                _: Address<oer_tools_analysis_address::Image>,
+                _: Address<oer_portable_address_space::Image>,
                 _: &mut [u8],
                 _: &mut Work,
             ) -> Result<bool> {
@@ -2647,7 +2647,7 @@ mod tests {
         impl ImageMemory for Image {
             fn read_constant(
                 &self,
-                _: Address<oer_tools_analysis_address::Image>,
+                _: Address<oer_portable_address_space::Image>,
                 _: &mut [u8],
                 _: &mut Work,
             ) -> Result<bool> {
@@ -2741,7 +2741,7 @@ mod tests {
                     true,
                 )
                 .expect("mixed target analysis");
-                let facts = FunctionIndex::<oer_tools_analysis_address::Section>::new(
+                let facts = FunctionIndex::<oer_portable_address_space::Section>::new(
                     &sink.0,
                     RecordPolicy::Canonical,
                     &mut Work::new(u64::MAX),

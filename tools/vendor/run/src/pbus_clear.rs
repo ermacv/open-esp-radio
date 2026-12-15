@@ -13,9 +13,9 @@ use oer_chips_esp32s31_radio_phy::{
     pbus_clear,
     record::{PhyRecord, WaitSite},
 };
+use oer_portable_address_space::{Address, Image as Space};
 use oer_portable_mmio::HostTooSmall;
 use oer_portable_time::Duration;
-use oer_tools_analysis_address::{Address, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::Image,
     planes::{self, Viewed},

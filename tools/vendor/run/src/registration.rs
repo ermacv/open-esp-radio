@@ -18,8 +18,8 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyRegisterFailed, PhyState, register_state,
 };
+use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
-use oer_tools_analysis_address::{Address as ImageAddress, Image as Space};
 use oer_tools_analysis_journal_run::{
     image::{Image, LoadError},
     planes::{self, Mark, Viewed},

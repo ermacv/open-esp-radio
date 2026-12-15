@@ -344,7 +344,7 @@ fn incomplete_state_gives_no_arguments_and_a_missing_expression_fails() {
     // An argument naming an expression its function does not hold is a
     // broken record, not an unknown value.
     records.push(inputs(0, &[(10, AbstractValue::Expression { id: 999 })]));
-    let facts = FunctionIndex::<oer_tools_analysis_address::Section>::new(
+    let facts = FunctionIndex::<oer_portable_address_space::Section>::new(
         &records,
         RecordPolicy::Dictionary,
         &mut Work::new(u64::MAX),
@@ -371,7 +371,7 @@ fn call_sites(
     image: Option<&[(u64, u64, String)]>,
 ) -> Vec<CallSite> {
     let facts =
-        oer_tools_analysis_riscv_model::FunctionIndex::<oer_tools_analysis_address::Section>::new(
+        oer_tools_analysis_riscv_model::FunctionIndex::<oer_portable_address_space::Section>::new(
             records,
             oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
             &mut Work::new(u64::MAX),
@@ -408,7 +408,7 @@ fn call_argument_lookup_errors_reach_the_caller_after_any_checkpoint() {
         ),
         reference(0, "data", 2, ReferenceKind::Address),
     ];
-    let facts = FunctionIndex::<oer_tools_analysis_address::Section>::new(
+    let facts = FunctionIndex::<oer_portable_address_space::Section>::new(
         &records,
         RecordPolicy::Dictionary,
         &mut Work::new(u64::MAX),

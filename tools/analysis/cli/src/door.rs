@@ -171,7 +171,7 @@ enum Command<B: Binding> {
         inputs: Vec<B>,
         /// The field's byte displacement from its pointer or root.
         #[arg(long, allow_negative_numbers = true, value_parser = parse_displacement)]
-        offset: oer_tools_analysis_address::Displacement,
+        offset: oer_portable_address_space::Displacement,
         /// Only accesses of this many bytes: 1, 2 or 4.
         #[arg(long, value_parser = parse_width)]
         width: Option<oer_tools_analysis_riscv_decode::Width>,
@@ -388,9 +388,9 @@ struct InProcessOptions {
 /// number of bytes, the input's one step to its type.
 fn parse_displacement(
     text: &str,
-) -> std::result::Result<oer_tools_analysis_address::Displacement, String> {
+) -> std::result::Result<oer_portable_address_space::Displacement, String> {
     text.parse::<i32>()
-        .map(oer_tools_analysis_address::Displacement::new)
+        .map(oer_portable_address_space::Displacement::new)
         .map_err(|error| format!("{text}: {error}"))
 }
 
@@ -719,7 +719,7 @@ fn run<B: Binding>(
 /// access of the field at `offset` (of `width` bytes, when given).
 fn field_accesses(
     inputs: Vec<Given>,
-    offset: oer_tools_analysis_address::Displacement,
+    offset: oer_portable_address_space::Displacement,
     width: Option<oer_tools_analysis_riscv_decode::Width>,
     assumptions: app::library::Assumptions<'_>,
     limits: InProcessOptions,

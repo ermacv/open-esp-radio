@@ -23,7 +23,7 @@ use oer_chips_family_facts::generate::{Presence, Root, RootKind};
 use oer_tools_analysis_elf::Executable;
 
 use crate::Result;
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_portable_address_space::{Address, Image, Offset};
 
 /// A trap entry an image installs in place of the chip's, for a window it
 /// opens and closes itself (`[package.metadata.open-radio] installed-trap`):

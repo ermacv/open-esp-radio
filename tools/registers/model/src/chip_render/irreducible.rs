@@ -23,7 +23,7 @@
 //! above renders nothing and is refused; the loader refuses the other
 //! kinds' such records, or their types cannot write them.
 
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use std::fmt::Write as _;
 
 use super::{

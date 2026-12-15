@@ -1,5 +1,6 @@
-//! Positions in an analysed RV32 address space and the distances in code
-//! between them.
+//! An address here is a position in a 32-bit memory address space, the
+//! space an RV32 image runs in, and the distances between positions: it is
+//! not a network address, neither a MAC address nor an IP address.
 //!
 //! An [`Address`] is a position in one space, named by its marker: the
 //! linked image's ([`Image`], its VMAs) or one section's of a relocatable
@@ -32,6 +33,14 @@
 //! same index.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 use core::cmp::Ordering;
 use core::fmt;

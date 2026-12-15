@@ -31,7 +31,7 @@ fn call(
         callee.as_bytes().to_vec(),
         Edge {
             caller: function(Some(caller)),
-            offset: oer_tools_analysis_address::Offset::of_field("fixture", offset).unwrap(),
+            offset: oer_portable_address_space::Offset::of_field("fixture", offset).unwrap(),
             kind: Kind::Transfer,
             arguments: arguments.to_vec(),
             declarations: Vec::new(),
@@ -272,7 +272,7 @@ fn every_stop_names_its_site_and_cause() {
         b"target".to_vec(),
         Edge {
             caller: function(None),
-            offset: oer_tools_analysis_address::Offset::new(0x5),
+            offset: oer_portable_address_space::Offset::new(0x5),
             kind: Kind::Relocation,
             arguments: vec![parameter(0)],
             declarations: Vec::new(),
@@ -393,7 +393,7 @@ fn masked(id: u32, source: u32, mask: u32) -> FunctionRecord {
 
 fn stored(records: &[FunctionRecord], parameter: u8) -> Result<Vec<Store>> {
     let facts =
-        oer_tools_analysis_riscv_model::FunctionIndex::<oer_tools_analysis_address::Section>::new(
+        oer_tools_analysis_riscv_model::FunctionIndex::<oer_portable_address_space::Section>::new(
             records,
             oer_tools_analysis_riscv_model::RecordPolicy::Dictionary,
             &mut Work::new(u64::MAX),

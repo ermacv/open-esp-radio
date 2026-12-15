@@ -2,7 +2,7 @@
 //! ([`FunctionFacts::edges`](crate::FunctionFacts::edges)): whether an
 //! address lies in one, and the head of the innermost one around it.
 
-use oer_tools_analysis_address::{Address, Image};
+use oer_portable_address_space::{Address, Image};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The head of the innermost loop of `edges` that holds `address`, or

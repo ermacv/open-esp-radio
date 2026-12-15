@@ -1,5 +1,5 @@
 //! Section-scoped normalization. ISA owns pairing; consumers use bounded indexes.
-use oer_tools_analysis_address::Offset;
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_riscv_model::*;
 use std::ops::Deref;
 

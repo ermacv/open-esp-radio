@@ -23,7 +23,7 @@ Each path below contains a `Cargo.toml`. Braces list sibling package
 folders. This inventory corresponds to `cargo metadata --no-deps`.
 
 ```text
-tools/analysis/{address, blobray, blobray-analysis, blobray-application, blobray-artifacts,
+tools/analysis/{blobray, blobray-analysis, blobray-application, blobray-artifacts,
     blobray-domain, cli, elf, function-identity, journal-run,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
@@ -40,9 +40,9 @@ tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, lineage, provenance, run}/
-portable/{aes-software, bounded, clock, cooperate, crypto, diagnostics, events,
-    hand-over, hot, memory, mmio, receive-keeper, riscv, riscv-isa, settle,
-    sync, time, time-virtual, trace, waker, wire}/
+portable/{address-space, aes-software, bounded, clock, cooperate, crypto,
+    diagnostics, events, hand-over, hot, memory, mmio, receive-keeper, riscv,
+    riscv-isa, settle, sync, time, time-virtual, trace, waker, wire}/
 portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/
