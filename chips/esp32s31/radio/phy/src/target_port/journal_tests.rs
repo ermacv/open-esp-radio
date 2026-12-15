@@ -394,10 +394,7 @@ fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
 #[test]
 fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
     let (reset, pulses, record) = master_reset(HostIdle::Never);
-    assert_eq!(
-        (reset, pulses),
-        (Err(super::PhyTargetPortError::WaitRanOut), 1)
-    );
+    assert_eq!((reset, pulses), (Err(super::PhyTargetPortError), 1));
     assert_eq!(record.count(), 1);
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
@@ -498,13 +495,13 @@ fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
 
 /// The wake's wait for the frequency reads it again after its cadence
 /// while its 20 µs last: ready at the second read, the wake ends done;
-/// never ready, at the edge's timeout.
+/// never ready, with the port's error.
 #[test]
 fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
     assert_eq!(woken(frequency_ready(FrequencyReadiness::After(1))), Ok(()));
     assert_eq!(
         woken(frequency_ready(FrequencyReadiness::Never)),
-        Err(super::PhyTargetPortError::WaitRanOut)
+        Err(super::PhyTargetPortError)
     );
 }
 
@@ -575,7 +572,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
         })
         .expect("each memory holds its block's window")
     };
-    assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut));
+    assert_eq!(woken, Err(super::PhyTargetPortError));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -743,7 +740,7 @@ fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
 /// A close whose bus never goes idle still makes every write of its own
 /// off the bus, as the vendor's close has no exit; the record keeps the
 /// bus write that ran out at the close's site, and the close answers its
-/// edge's timeout.
+/// port's error.
 #[test]
 fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
     let off_the_bus = |log: &JournalLog<Devices, Mark>| -> std::vec::Vec<Place> {
@@ -780,7 +777,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         FrequencyReadiness::After(0),
     );
     let (failed, record, written_stuck) = close(stuck);
-    assert_eq!(failed, Err(super::PhyTargetPortError::WaitRanOut));
+    assert_eq!(failed, Err(super::PhyTargetPortError));
     assert_eq!(
         record.last().map(|last| last.site),
         Some(crate::record::WaitSite::CloseI2c)
@@ -788,7 +785,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
     assert_eq!(written_stuck, written, "every write off the bus is made");
 }
 
-/// A frequency never ready ends the wake at its edge's timeout, after the
+/// A frequency never ready ends the wake with the port's error, after the
 /// three take-downs.
 #[test]
 fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
@@ -802,12 +799,78 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
             crate::channel::REGISTRATION_CHANNEL,
         ))
     });
-    assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut));
+    assert_eq!(woken, Err(super::PhyTargetPortError));
     assert!(places(&log).ends_with(&wake_take_downs()));
+    assert_eq!(
+        state.record().last(),
+        Some(crate::record::ExhaustedWait {
+            site: crate::record::WaitSite::WakeFrequencyReady,
+            transaction: crate::record::Transaction::FrequencyReady,
+        }),
+        "the readiness that ran out is in the record, at the wake's site"
+    );
+}
+
+/// The journal's timer read ten microseconds before the end of the
+/// timer's range: a deadline of more is refused.
+struct Late<'t, 'l, A: Answers>(&'t Marking<'l, A>);
+
+impl<A: Answers> oer_portable_settle::SettleCounter for Late<'_, '_, A> {
+    fn cycles(&self, limit: oer_portable_settle::SettleLimit) -> u32 {
+        self.0.cycles(limit)
+    }
+
+    fn sample(&self) -> u32 {
+        self.0.sample()
+    }
+}
+
+impl<A: Answers> oer_portable_clock::Clock for Late<'_, '_, A> {
+    fn now(&self) -> oer_portable_time::Instant {
+        oer_portable_time::Instant::from_micros(u64::MAX - 10)
+    }
+}
+
+impl<A: Answers> oer_portable_clock::Timer for Late<'_, '_, A> {
+    fn wait_until(&self, _at: oer_portable_time::Instant) -> impl Future<Output = ()> {
+        core::future::ready(())
+    }
+}
+
+impl<A: Answers> crate::wait::WaitTally for Late<'_, '_, A> {
+    const COUNTS: bool = false;
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+}
+
+/// A readiness deadline past the timer's range ends the wake after its
+/// take-downs, and the record keeps the refusal at the wake's site.
+#[test]
+fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
+    let mut log = JournalLog::marked(frequency_ready(FrequencyReadiness::Never));
+    let mut state = PhyState::new(PhyConfig::production());
+    let woken = on(&mut log, |timer, hardware| {
+        run(radio_lifecycle::execute_rf_wake_with_hal::<RomShortDelay>(
+            &Late(timer),
+            hardware,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        ))
+    });
+    assert_eq!(woken, Err(super::PhyTargetPortError));
+    assert!(places(&log).ends_with(&wake_take_downs()));
+    assert_eq!(
+        state.record().last(),
+        Some(crate::record::ExhaustedWait {
+            site: crate::record::WaitSite::WakeFrequencyReady,
+            transaction: crate::record::Transaction::DeadlineRefused,
+        })
+    );
+    assert_eq!(state.record().count(), 1, "nothing ran out before it");
 }
 
 /// The wake with the bus's hosts busy from each of its commands: every
-/// run ends as its edge's timeout and its record keeps where, in the
+/// run ends with the port's error and its record keeps where, in the
 /// wake's order, after the wake's three take-downs; the second I2C stage's
 /// and the TX capacitance's runs keep the byte they stopped at. Past its
 /// last command the wake ends and the record is clean.
@@ -851,7 +914,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             woke = true;
             break;
         }
-        assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut), "{from}");
+        assert_eq!(woken, Err(super::PhyTargetPortError), "{from}");
         assert!(
             places(&log).ends_with(&take_downs),
             "{from}: the three take-downs end the failed wake"

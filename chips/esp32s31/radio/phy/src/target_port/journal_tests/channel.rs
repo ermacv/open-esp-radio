@@ -906,23 +906,30 @@ const TX_CAP_FAILED: crate::target_port::ChannelError = crate::target_port::Chan
     crate::channel::PhyChipChannelFailure::TxCap(crate::fault::PhyFault::TemperatureDac),
 );
 
-/// A switch over `mac` whose channel answers `channel`.
+/// A switch over `mac` whose channel answers `channel`, and the record
+/// it leaves.
 fn switch(
     mac: &mut Mac,
     channel: Result<(), crate::target_port::ChannelError>,
-) -> Result<(), crate::target_port::ChannelError> {
+) -> (
+    Result<(), crate::target_port::ChannelError>,
+    crate::record::PhyRecord,
+) {
     let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
     let timer = super::Stepping(&counter);
-    super::run(
+    let mut state = PhyState::new(crate::PhyConfig::production());
+    let answer = super::run(
         crate::target_port::with_mac_stopped::<RomShortDelay, _, _, _>(
             &timer,
             mac,
-            async |mac: &mut Mac| {
+            &mut state,
+            async |mac: &mut Mac, _state: &mut PhyState| {
                 mac.steps.push(Step::Channel);
                 channel
             },
         ),
-    )
+    );
+    (answer, *state.record())
 }
 
 #[test]
@@ -931,7 +938,10 @@ fn a_channel_switch_restarts_the_mac_once_after_the_channel_s_writes() {
         busy: 2,
         steps: std::vec::Vec::new(),
     };
-    assert_eq!(switch(&mut mac, Ok(())), Ok(()));
+    assert_eq!(
+        switch(&mut mac, Ok(())),
+        (Ok(()), crate::record::PhyRecord::CLEAN)
+    );
     assert_eq!(
         mac.steps,
         [
@@ -951,17 +961,26 @@ fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
         busy: 0,
         steps: std::vec::Vec::new(),
     };
-    assert_eq!(switch(&mut mac, Err(TX_CAP_FAILED)), Err(TX_CAP_FAILED));
+    assert_eq!(switch(&mut mac, Err(TX_CAP_FAILED)).0, Err(TX_CAP_FAILED));
     assert_eq!(mac.steps, [Step::Stop, Step::State, Step::Channel]);
     let mut never = Mac {
         busy: u32::MAX,
         steps: std::vec::Vec::new(),
     };
+    let (answer, record) = switch(&mut never, Ok(()));
     assert_eq!(
-        switch(&mut never, Ok(())),
+        answer,
         Err(crate::target_port::ChannelError::Mac(
-            crate::port_error::PhyTargetPortError::WaitRanOut
+            crate::port_error::PhyTargetPortError
         ))
+    );
+    assert_eq!(
+        record.last(),
+        Some(crate::record::ExhaustedWait {
+            site: crate::record::WaitSite::ChannelMacIdle,
+            transaction: crate::record::Transaction::MacIdle,
+        }),
+        "the MAC not idle is in the record, at the switch's site"
     );
     assert!(!never.steps.contains(&Step::Channel));
     assert!(!never.steps.contains(&Step::Restart));

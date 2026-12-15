@@ -79,18 +79,13 @@ fn program_on<A: Answers>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(crate::target_port::baseband::baseband::<
-            RomShortDelay,
-            _,
-            _,
-            _,
-        >(
+        crate::target_port::baseband::baseband::<RomShortDelay, _, _, _>(
             &timer,
             hardware,
             &mut NoopPhyObserver,
             state,
             crate::channel::REGISTRATION_CHANNEL,
-        ))
+        )
     })
     .expect("each memory holds its block's window")
 }
@@ -100,7 +95,7 @@ fn program_on<A: Answers>(
 /// side, the gain's disable after PBUS memory, the receive side, the AGC's
 /// enable, the channel, the idle mode, the I2C TX rate and the TX power
 /// tracking (SOURCE: libphy `phy_bb_init`).
-async fn vendor_order<A: Answers>(
+fn vendor_order<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
@@ -113,7 +108,7 @@ async fn vendor_order<A: Answers>(
     hardware.enable_phy_calibration_clock();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
-    transmit::<RomShortDelay, _, _>(timer, hardware, state).await?;
+    transmit::<RomShortDelay, _, _>(timer, hardware, state)?;
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
     receive::<RomShortDelay, _, _>(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
@@ -153,7 +148,7 @@ fn the_success_trace_is_the_vendor_s() {
         |log| assert_eq!(program(log), Ok(Ok(()))),
         |log| {
             let answer = over(log, async |timer, hardware, state| {
-                vendor_order(timer, hardware, state).await
+                vendor_order(timer, hardware, state)
             });
             assert!(answer.is_ok());
         },
@@ -330,18 +325,13 @@ fn the_core_s_take_down_follows_the_program_s() {
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let answer = super::run(crate::target_port::baseband::baseband::<
-            RomShortDelay,
-            _,
-            _,
-            _,
-        >(
+        let answer = crate::target_port::baseband::baseband::<RomShortDelay, _, _, _>(
             &timer,
             hardware,
             &mut NoopPhyObserver,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
-        ));
+        );
         crate::target_port::owner::take_down_phy_registers::<RomShortDelay, _>(&timer, hardware);
         answer
     })

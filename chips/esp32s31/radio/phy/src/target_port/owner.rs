@@ -264,7 +264,7 @@ where
 /// `PHY` is released; the sensor's switch-off (`phy_xpd_tsens`, the
 /// override's release) is its owner's, after this close. The registration stays, for [`wake`]. A failure,
 /// the temperature observation's among them, takes the PHY down.
-pub async fn close<'p, 'a, T, D, P>(
+pub fn close<'p, 'a, T, D, P>(
     open: RfOpen<'p, 'a, T, D>,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     _platform: &mut P,
@@ -361,7 +361,7 @@ where
 /// Select the Wi-Fi channel: `phy_chip_set_chan`, over the channel
 /// operation's registers, which the guard's domain and Wi-Fi's client
 /// lend.
-pub async fn select_channel<'p, 'a, T, D, P, O>(
+pub fn select_channel<'p, 'a, T, D, P, O>(
     open: RfOpen<'p, 'a, T, D>,
     clocked: &mut WifiClocked,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
@@ -374,22 +374,17 @@ where
     D: PhyShortDelay,
     O: PhyObserver,
 {
-    open.tune(
-        request,
-        async |parts: &mut PhyPlace<'a, T, D>, on, request| {
-            let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
-            select_phy_channel_with_hal::<D, _, _>(
-                parts.timer,
-                &mut parts.state,
-                request,
-                &mut channel,
-                observer,
-            )
-            .await
-            .map_err(|error| ChannelFailure { error })
-        },
-    )
-    .await
+    open.tune_with(request, |parts: &mut PhyPlace<'a, T, D>, on, request| {
+        let mut channel = clocked.channel_hal(platform, &mut parts.module, on, sensor);
+        select_phy_channel_with_hal::<D, _, _>(
+            parts.timer,
+            &mut parts.state,
+            request,
+            &mut channel,
+            observer,
+        )
+        .map_err(|error| ChannelFailure { error })
+    })
 }
 
 /// Switch the Wi-Fi channel with the MAC's restart around it, over the

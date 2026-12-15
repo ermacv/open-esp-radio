@@ -33,7 +33,7 @@ use crate::{
     record::WaitSite,
     scope::{Level, within_waiting},
     state::PhyState,
-    wait::{Kind, PhyShortDelay, delay},
+    wait::PhyShortDelay,
 };
 
 /// The samples of a busy I2C master after its reset pulse, each 1 µs
@@ -150,10 +150,7 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
 /// The prelude inside the force's level: the frequency module's reset, the
 /// hardware frequency control off and its 2 µs, each I2C master reset when
 /// busy (`phy_i2c_master_reset`). The master that stays busy, if one does.
-pub(super) async fn before_calibration<D, T, R>(
-    timer: &T,
-    registers: &mut R,
-) -> Result<Result<(), Host>, PhyTargetPortError>
+pub(super) fn before_calibration<D, T, R>(timer: &T, registers: &mut R) -> Result<(), Host>
 where
     D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
@@ -161,24 +158,24 @@ where
 {
     frequency::reset_module(registers);
     frequency::set_hardware_control(registers, PhyFrequencyControl::Software);
-    delay::<D, _>(timer, Kind::Settle, 2).await?;
+    crate::wait::settle::<D, _>(timer, crate::wait::SETTLE_TWO_MICROS);
     for host in [Host::Host0, Host::Host1] {
         if i2c::sample_master_reset_busy(registers, host) {
             i2c::pulse_master_reset(registers, host);
             let mut idle = false;
             for _ in 0..PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT {
-                delay::<D, _>(timer, Kind::Settle, 1).await?;
+                crate::wait::settle::<D, _>(timer, crate::wait::SETTLE_ONE_MICRO);
                 if !i2c::sample_master_reset_busy(registers, host) {
                     idle = true;
                     break;
                 }
             }
             if !idle {
-                return Ok(Err(host));
+                return Err(host);
             }
         }
     }
-    Ok(Ok(()))
+    Ok(())
 }
 
 /// `register_chipv7_phy`, whole, over `state`, tuning to `channel`. The
@@ -228,7 +225,7 @@ where
         delay: PhantomData,
     };
     within_waiting(held, async |held: &mut ForceHeld<'_, '_, D, T, R>| {
-        if let Err(host) = before_calibration::<D, T, R>(timer, held.registers).await? {
+        if let Err(host) = before_calibration::<D, T, R>(timer, held.registers) {
             return Ok(Err(PhyRegisterFailure::I2cMasterResetTimedOut { host }));
         }
         state.begin_full_calibration(crate::PhyConfig::production());
@@ -255,9 +252,7 @@ where
                             observer,
                             state,
                             channel,
-                        )
-                        .await?
-                        {
+                        )? {
                             return Ok(Err(PhyRegisterFailure::Baseband(failure)));
                         }
                         Ok::<_, PhyTargetPortError>(Ok(()))

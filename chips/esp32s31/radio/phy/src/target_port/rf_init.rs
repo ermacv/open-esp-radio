@@ -71,7 +71,14 @@ where
     {
         return Ok(Err(fault));
     }
-    delay::<D, _>(timer, Kind::Settle, POST_I2C_MICROS).await?;
+    delay::<D, _>(
+        timer,
+        Kind::Settle,
+        POST_I2C_MICROS,
+        record,
+        WaitSite::ColdOpenI2c,
+    )
+    .await?;
     if let Err(fault) = pbus_clear::<D, _>(timer, registers, record, WaitSite::ColdPbusClear) {
         return Ok(Err(fault));
     }

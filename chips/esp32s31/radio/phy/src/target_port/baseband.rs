@@ -5,7 +5,7 @@
 //! mode, the I2C TX rate and the TX power tracking.
 //!
 //! Two scopes hold the baseband's levels, each taken down once on every
-//! way out ([`crate::scope::within_waiting`]): the calibration mode (its
+//! way out ([`crate::scope::within`]): the calibration mode (its
 //! take-down the idle mode) and the forced digital gain inside it (its
 //! take-down the gain's disable). The success trace is the vendor's, write
 //! for write: the gain's scope ends after PBUS memory, the calibration
@@ -44,7 +44,7 @@ use crate::{
     },
     channel::ChannelRequest,
     record::WaitSite,
-    scope::{Level, within_waiting},
+    scope::{Level, within},
     state::PhyState,
     wait::PhyShortDelay,
 };
@@ -121,7 +121,7 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
 /// The program, whole, over `state`'s places; the channel the registration
 /// tunes to is `request`. The radio's failure is the inner
 /// answer, with its site in the record; the port's the outer.
-pub(super) async fn baseband<D, T, R, O>(
+pub(super) fn baseband<D, T, R, O>(
     timer: &T,
     registers: &mut R,
     observer: &mut O,
@@ -135,20 +135,17 @@ where
     O: PhyObserver,
 {
     registers.enable_phy_calibration_clock();
-    let calibrated = within_waiting(
+    let calibrated = within(
         CalibrationMode {
             registers: &mut *registers,
         },
-        async |mode: &mut CalibrationMode<'_, R>| {
-            within_waiting(
+        |mode: &mut CalibrationMode<'_, R>| {
+            within(
                 ForcedGain {
                     registers: &mut *mode.registers,
                 },
-                async |gain: &mut ForcedGain<'_, R>| {
-                    transmit::<D, _, _>(timer, gain.registers, state).await
-                },
-            )
-            .await?;
+                |gain: &mut ForcedGain<'_, R>| transmit::<D, _, _>(timer, gain.registers, state),
+            )?;
             receive::<D, _, _>(timer, mode.registers, state)?;
             // REDUNDANT: the AGC's second enable (`phy_bb_init`'s, after the RX
             // table's init enabled it): its first write clears the disable bit
@@ -163,8 +160,7 @@ where
             crate::hardware::enable_phy_agc(mode.registers);
             channel::<D, _, _, _>(timer, mode.registers, observer, state, request)
         },
-    )
-    .await;
+    );
     match calibrated {
         Ok(()) => {}
         Err(Stop::Failure(failure)) => return Ok(Err(failure)),
@@ -180,7 +176,7 @@ where
 
 /// Under the forced gain: the TX chain, TX CFR, the Bluetooth step and PBUS
 /// memory.
-pub(super) async fn transmit<D, T, R>(
+pub(super) fn transmit<D, T, R>(
     timer: &T,
     registers: &mut R,
     state: &mut PhyState,
@@ -218,7 +214,6 @@ where
         // Nested in the registration's force-TX/RX pair.
         crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST.nested(),
     )
-    .await
     .map_err(Stop::Port)?
     .map_err(|failure| Stop::Failure(Failure::BluetoothTxGain(failure)))?;
     crate::analog::pbus::memory::pbus_memory(registers);

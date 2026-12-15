@@ -1705,10 +1705,9 @@ async fn power_turn<'a, 'q, 't>(
     dac: &FirstDac,
 ) -> Result<PowerTurned<'a, 'q, 't>, Failure> {
     let began = timer.now();
-    let mut closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
-        open, &sensor, platform
-    ))
-    .map_err(|_| (POWER_TURN, 0))?;
+    let mut closed =
+        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, &sensor, platform)
+            .map_err(|_| (POWER_TURN, 0))?;
     // The override's release after `phy_close_rf`: the sensor's owner's.
     let off = sensor.switch_off();
     let close_micros = crate::radio::micros_between(began, timer.now());
@@ -1831,9 +1830,8 @@ async fn close_and_wake<'a, 'q, 't>(
     record: &mut PowerRecord,
 ) -> Result<(RfOpen<'a, 'q, 't>, PoweredTemperature<'a>, u32, u32), Failure> {
     let began = timer.now();
-    let closed = apart!(oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(
-        open, &sensor, platform
-    ));
+    let closed =
+        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, &sensor, platform);
     let close_micros = crate::radio::micros_between(began, timer.now());
     let closed = closed.map_err(|_| (CLOSE, 0))?;
     // The override's release after `phy_close_rf`, then its acquire at
@@ -2860,7 +2858,7 @@ async fn take_down(
             Taken::Registration { polls }
         }
         service::TakeDownKind::FromClosed => {
-            let closed = apart!(close::<_, RomShortDelay, _>(open, &sensor, platform));
+            let closed = close::<_, RomShortDelay, _>(open, &sensor, platform);
             // The override's release after `phy_close_rf`: the sensor's
             // owner's.
             drop(sensor);

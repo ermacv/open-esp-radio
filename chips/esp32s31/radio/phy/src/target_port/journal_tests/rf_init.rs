@@ -159,7 +159,7 @@ async fn vendor_until_clear<A: Answers>(
     open_i2c_xpd::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdOpenI2c)
         .await
         .expect("the timer waits")?;
-    delay::<RomShortDelay, _>(timer, Kind::Settle, 10)
+    delay::<RomShortDelay, _>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c)
         .await
         .expect("the timer waits");
     pbus_clear::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdPbusClear)

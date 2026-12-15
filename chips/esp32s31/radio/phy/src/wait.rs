@@ -376,6 +376,21 @@ const fn synchronous_settle<S: PhyShortDelay>(kind: Kind, micros: u64) -> Option
     }
 }
 
+/// A short settle of `limit`, spun at once through `S` on `timer`'s
+/// counter and tallied as [`Waited::SettleSpun`] where the tally counts,
+/// as [`delay`] tallies one. It takes no deadline, so nothing refuses it.
+pub(crate) fn settle<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
+    timer: &T,
+    limit: SettleLimit,
+) {
+    let start = T::COUNTS.then(|| timer.now());
+    S::settle(timer, limit);
+    if let Some(start) = start {
+        let taken = timer.now().saturating_duration_since(start).as_micros();
+        timer.waited(Waited::SettleSpun, u64::from(limit.micros()), taken);
+    }
+}
+
 /// Why a wait could not run its full length.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyWaitRefused {
@@ -392,11 +407,14 @@ pub enum PhyWaitRefused {
 /// # Errors
 ///
 /// The wait did not run its length; the caller must not act as if it had.
-pub fn delay<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
-    timer: &T,
+/// `record` keeps the refusal at `site` before it is returned.
+pub fn delay<'a, S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
+    timer: &'a T,
     kind: Kind,
     micros: u64,
-) -> impl Future<Output = Result<(), PhyWaitRefused>> + '_ {
+    record: &'a mut crate::record::PhyRecord,
+    site: crate::record::WaitSite,
+) -> impl Future<Output = Result<(), PhyWaitRefused>> + 'a {
     let settle = synchronous_settle::<S>(kind, micros);
     // A spun settle reads the clock only for a tally that counts.
     let start = (T::COUNTS || settle.is_none()).then(|| timer.now());
@@ -417,7 +435,10 @@ pub fn delay<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
                     Kind::Completion => Waited::Completion,
                 }
             }
-            (None, _) => return Err(PhyWaitRefused::Deadline),
+            (None, _) => {
+                record.exhausted(site, crate::record::Transaction::DeadlineRefused);
+                return Err(PhyWaitRefused::Deadline);
+            }
         };
         if let (true, Some(start)) = (T::COUNTS, start) {
             let taken = timer.now().saturating_duration_since(start).as_micros();

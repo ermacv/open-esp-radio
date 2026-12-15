@@ -39,7 +39,7 @@ fn control(
         operation,
         crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
     )
-    .map_err(|_| PhyTargetPortError::WaitRanOut)
+    .map_err(|_| PhyTargetPortError)
 }
 
 /// `phy_bt_tx_pwctrl_init` as ours runs it, written out: the control's
@@ -211,13 +211,14 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
             || devices(ready, pbus),
             |log| {
                 ours = Some(on(log, |timer, registers, record| {
-                    super::super::run(super::super::super::bluetooth::bluetooth_tx_power::<
-                        RomShortDelay,
-                        _,
-                        _,
-                    >(
-                        timer, registers, record, TX_POWER, REGISTRATION, DCO
-                    ))
+                    super::super::super::bluetooth::bluetooth_tx_power::<RomShortDelay, _, _>(
+                        timer,
+                        registers,
+                        record,
+                        TX_POWER,
+                        REGISTRATION,
+                        DCO,
+                    )
                 }));
             },
             |log| vendor = Some(on(log, vendor_power)),
@@ -254,7 +255,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
 
 /// The Bluetooth TX power with the analog bus's hosts busy from their
 /// first command: the control's first operation runs out and the answer
-/// is its edge's timeout; the level's end runs all the same (its guard is
+/// is the port's error; the level's end runs all the same (its guard is
 /// made before the set-up's first write) and its restore runs out too. The
 /// record keeps both, the control's site and the byte the last stopped at.
 #[test]
@@ -266,15 +267,16 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
     models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
-        super::super::run(super::super::super::bluetooth::bluetooth_tx_power::<
-            RomShortDelay,
-            _,
-            _,
-        >(
-            timer, registers, record, TX_POWER, REGISTRATION, DCO
-        ))
+        super::super::super::bluetooth::bluetooth_tx_power::<RomShortDelay, _, _>(
+            timer,
+            registers,
+            record,
+            TX_POWER,
+            REGISTRATION,
+            DCO,
+        )
     });
-    assert_eq!(answer, Err(PhyTargetPortError::WaitRanOut));
+    assert_eq!(answer, Err(PhyTargetPortError));
     assert_eq!(record.count(), 2, "{record:?}");
     assert!(
         matches!(

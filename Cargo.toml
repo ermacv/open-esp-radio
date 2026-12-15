@@ -467,6 +467,10 @@ disallowed_macros = "deny"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"
 unnecessary_safety_comment = "deny"
+# A function is `async` only where it waits (tasks/691): an `async fn`
+# with no `.await` is a plain function. The lint sees the leaves; a chain
+# that awaits only functions that do not wait is held by review.
+unused_async = "deny"
 # A level is a guard: a guard is never forgotten.
 mem_forget = "deny"
 # Unsafe: a pointer conversion names both its types and its constness.

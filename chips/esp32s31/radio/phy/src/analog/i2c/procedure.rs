@@ -92,7 +92,7 @@ pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
-    delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS).await?;
+    delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS, record, site).await?;
     Ok(open_i2c_power::<D, T>(timer, registers, record, site))
 }
 
@@ -514,7 +514,7 @@ pub(crate) async fn rc_calibration<
             return Ok(Err(fault));
         }
     }
-    delay::<D, T>(timer, Kind::Settle, RC_DELAY_MICROS).await?;
+    delay::<D, T>(timer, Kind::Settle, RC_DELAY_MICROS, record, site).await?;
     Ok(rc_result(timer, registers, record, site).map(RcCalibration::from_result))
 }
 

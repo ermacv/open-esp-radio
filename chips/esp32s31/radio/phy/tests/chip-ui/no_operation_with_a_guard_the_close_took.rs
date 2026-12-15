@@ -19,7 +19,7 @@ where
     };
     let open = registered.open;
     let Ok(_closed) =
-        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, sensor, &mut platform).await
+        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, sensor, &mut platform)
     else {
         return;
     };

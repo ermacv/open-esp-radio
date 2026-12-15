@@ -159,6 +159,18 @@ impl<'p, S: Parts> RfOpen<'p, S> {
         Ok(self)
     }
 
+    /// A channel tuned by `tune` over the parts, which does not wait: as
+    /// [`Self::tune`].
+    pub(crate) fn tune_with<E>(
+        mut self,
+        request: crate::channel::ChannelRequest,
+        tune: impl FnOnce(&mut S, &S::ClockOn, crate::channel::ChannelRequest) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        tune(self.0.parts(), &self.2, request)?;
+        self.1 = request;
+        Ok(self)
+    }
+
     /// RF closed by `close` over the parts and the clock's proof, which it
     /// gives back to the module on its success: the core and the channel
     /// move to the closed guard; a failure drops the core, which takes the
