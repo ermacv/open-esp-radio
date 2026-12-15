@@ -1,4 +1,4 @@
-use super::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect, PhyGrantProtectError};
+use super::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 use crate::radio::modem::CoexGrantTimerRegisters;
 use oer_chips_esp32s31_pac::{
     coex::{PhyGrantProtectTimer, configuration::Parameter1},
@@ -55,49 +55,20 @@ fn withdrawn(timer: &mut PhyGrantProtectTimer<oer_portable_mmio::Host<'_>>) {
 }
 
 #[test]
-fn the_grant_protect_request_programs_timer_5_and_its_release_disables_it() {
+fn the_grant_protect_guard_programs_timer_5_and_its_end_disables_it() {
     for fill in [0, u32::MAX, 0x5a5a_a5a5] {
-        let mut protected = false;
-        let acquired = bank(fill, |timer| {
-            let mut request = PhyGrantProtect::new(
-                CoexGrantTimerRegisters::new(timer),
-                CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT),
-                &mut protected,
-            );
-            assert_eq!(request.acquire(), Ok(()));
-            assert_eq!(
-                request.acquire(),
-                Err(PhyGrantProtectError::AlreadyProtected)
-            );
-        });
-        assert!(protected);
-        assert_eq!(acquired, bank(fill, requested));
-
-        let released = bank(fill, |timer| {
-            let mut request = PhyGrantProtect::new(
-                CoexGrantTimerRegisters::new(timer),
-                CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT),
-                &mut protected,
-            );
-            assert_eq!(request.release(), Ok(()));
-            assert_eq!(request.release(), Err(PhyGrantProtectError::NotProtected));
-        });
-        assert!(!protected);
-        assert_eq!(released, bank(fill, withdrawn));
-
-        let mut idle = false;
-        let withdrawn_idle = bank(fill, |timer| {
-            PhyGrantProtect::new(
-                CoexGrantTimerRegisters::new(timer),
-                CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT),
-                &mut idle,
-            )
-            .withdraw();
+        let ended = bank(fill, |timer| {
+            let mut request = PhyGrantProtect::new(CoexGrantTimerRegisters::new(timer));
+            let protected = request.protect();
+            drop(protected);
         });
         assert_eq!(
-            withdrawn_idle,
-            bank(fill, withdrawn),
-            "the take-down's form writes the same"
+            ended,
+            bank(fill, |timer| {
+                requested(timer);
+                withdrawn(timer);
+            }),
+            "the guard's end is the release"
         );
     }
 }

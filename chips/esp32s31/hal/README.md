@@ -87,8 +87,12 @@ The radio domain answers each coexistence event's priority from the family's
 vendor table ([`oer-chips-family-radio-coex`](../../family/radio/coex/README.md)),
 which no code changes; Wi-Fi's cold initialisation publishes those
 priorities to its MAC. Coexistence timer 5 carries the PHY grant-protect
-request (`coex::PhyGrantProtect`), with the priority of event 48; no other
-coexistence timer is programmed.
+request (`coex::PhyGrantProtect`), with the priority of event 48, checked
+against the timer's field at compile time; no other coexistence timer is
+programmed. The request is a guard (`PhyGrantProtect::protect` gives
+`PhyGrantProtected`): its making programs the timer, its end disables it,
+and it borrows the request's place, so it does not nest and outlives no
+operation.
 
 `Root::into_bootstrap` returns unstarted owners without installing the console,
 opening the timer clock or checking its latch. The family cold-start runner
@@ -373,9 +377,9 @@ The PHY's registers are lent by the module for one operation, against the
 proof: `hardware` gives `PhyHardware` (the register partition and its route
 state) and `loan` gives `PhyLoan` (the same with the grant-protect request);
 at rest, while no guard holds the PHY's place, its owner reads them
-through `PhyModule::registers_at_rest`. The PHY's take-down ends what such loans left:
-`PhyModule::end_obligations` withdraws the
-grant-protect request. No loan leaves a field to write back: a calibration
+through `PhyModule::registers_at_rest`. No loan leaves a request programmed
+(the grant-protect request is a guard that ends with its scope) and no loan
+leaves a field to write back: a calibration
 that changes a field the registration set writes the registration's value
 back at its own end (`power_detector::restore_txdc_calibration` writes
 `baseband::POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the

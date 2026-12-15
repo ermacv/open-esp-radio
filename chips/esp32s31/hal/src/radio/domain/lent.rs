@@ -1,8 +1,8 @@
 //! The PHY's registers and books, lent from the radio domain for the length
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
-use super::{CoexPtiTable, PhyRouteState, RadioDomain, SharedRadioState};
-use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
+use super::{PhyRouteState, RadioDomain, SharedRadioState};
+use crate::radio::coex::PhyGrantProtect;
 use crate::radio::modem::ownership::CoexistenceBlocks as _;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
@@ -45,7 +45,6 @@ impl<P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'_, P> {
 pub struct PhyLoan<'a, P: RadioPlacement = ChipPlacement> {
     hardware: PhyHardware<'a, P>,
     grant_timer: &'a mut oer_chips_esp32s31_pac::coex::PhyGrantProtectTimer<P::Coex>,
-    grant_protected: &'a mut bool,
 }
 
 impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
@@ -58,14 +57,11 @@ impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
     pub fn hardware_and_grant(
         &mut self,
     ) -> (&mut PhyHardware<'a, P>, PhyGrantProtect<'_, P::Coex>) {
-        let pti = CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT);
         (
             &mut self.hardware,
-            PhyGrantProtect::new(
-                crate::radio::modem::CoexGrantTimerRegisters::new(self.grant_timer),
-                pti,
-                self.grant_protected,
-            ),
+            PhyGrantProtect::new(crate::radio::modem::CoexGrantTimerRegisters::new(
+                self.grant_timer,
+            )),
         )
     }
 }
@@ -91,12 +87,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
         &'a mut self,
         bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
     ) -> PhyLoan<'a, P> {
-        let SharedRadioState {
-            registers,
-            phy,
-            phy_grant_protected,
-            ..
-        } = &mut self.state;
+        let SharedRadioState { registers, phy, .. } = &mut self.state;
         PhyLoan {
             hardware: PhyHardware {
                 registers: &mut registers.radio_phy,
@@ -104,7 +95,6 @@ impl<P: RadioPlacement> RadioDomain<P> {
                 bus,
             },
             grant_timer: registers.coexistence.grant_timer(),
-            grant_protected: phy_grant_protected,
         }
     }
 }

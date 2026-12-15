@@ -30,12 +30,8 @@ use crate::radio::ieee80211::registers::WifiRadioRegisters;
 
 use crate::power::clock::{ModemClockModule, ModemClocks, ModemExecution};
 pub use crate::power::radio::{RadioClient, RadioMember, WifiMember};
-#[cfg(test)]
-use crate::radio::coex::PhyGrantProtectError;
 pub use crate::radio::coex::participation::{CoexAbsent, Coexisting};
 use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
-#[cfg(test)]
-use crate::radio::coex::{PHY_GRANT_PROTECT_EVENT, PhyGrantProtect};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
@@ -48,7 +44,6 @@ struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
     registers: SharedRadioRegisters<P>,
     phy: PhyRouteState,
     clocks: ModemClocks,
-    phy_grant_protected: bool,
     last_phy_take_down: Option<PhyTakeDown>,
 }
 
@@ -138,7 +133,6 @@ impl<P: RadioPlacement> RadioDomain<P> {
                 registers,
                 phy,
                 clocks: ModemClocks::new(),
-                phy_grant_protected: false,
                 last_phy_take_down: None,
             },
         }
@@ -222,14 +216,6 @@ impl RadioDomain {
     ) -> crate::system::owner::PhyRegistrationGrant {
         crate::system::owner::PhyRegistrationGrant::new(self.state.phy.begin_registration_epoch())
     }
-
-    /// Record a programmed PHY grant-protect request without register
-    /// access, so a host test or a probe image can check the release alone.
-    #[cfg(test)]
-    #[doc(hidden)]
-    pub fn hold_phy_grant_protect_for_host_test(&mut self) {
-        self.state.phy_grant_protected = true;
-    }
 }
 
 impl RadioDomain {
@@ -306,43 +292,6 @@ impl RadioDomain {
     /// code of this tree changes.
     pub fn coex_pti(&self, event: CoexEventId) -> CoexPti {
         CoexPtiTable::VENDOR.pti(event)
-    }
-
-    /// Borrow the PHY grant-protect request for one maintenance operation.
-    #[cfg(test)]
-    pub fn phy_grant_protect(&mut self) -> PhyGrantProtect<'_> {
-        let state = self.state_mut();
-        let pti = CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT);
-        PhyGrantProtect::new(
-            state.registers.coex_grant_timer_mut(),
-            pti,
-            &mut state.phy_grant_protected,
-        )
-    }
-
-    /// Program the PHY grant-protect request ([`PhyGrantProtect::acquire`]).
-    ///
-    /// # Errors
-    ///
-    /// The request is already programmed; nothing is written.
-    #[cfg(test)]
-    pub fn acquire_phy_grant_protect(&mut self) -> Result<(), PhyGrantProtectError> {
-        self.phy_grant_protect().acquire()
-    }
-
-    /// Withdraw the PHY grant-protect request ([`PhyGrantProtect::release`]).
-    ///
-    /// # Errors
-    ///
-    /// No request is programmed; nothing is written.
-    #[cfg(test)]
-    pub fn release_phy_grant_protect(&mut self) -> Result<(), PhyGrantProtectError> {
-        self.phy_grant_protect().release()
-    }
-
-    /// Whether the PHY grant-protect request is programmed.
-    pub fn phy_grant_protected(&self) -> bool {
-        self.state().phy_grant_protected
     }
 
     /// The radio's power, clock and reset words under this domain, and the

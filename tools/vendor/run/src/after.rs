@@ -9,9 +9,8 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort, PhyState,
-    PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel, dcode,
-    execute_rf_close_with_hal, execute_rf_wake_with_hal, measure, observe_temperature_with_hal,
-    pass,
+    PhyTxDcMode, RomShortDelay, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
+    execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
@@ -544,18 +543,20 @@ impl Family {
                     .map(|changed| format!("changed {changed}"))
                     .map_err(|fault| format!("{fault:?}")),
             ),
-            Self::TrackTxPower => Some(
-                tx_power::<RomShortDelay, _, _, _>(
+            Self::TrackTxPower => {
+                let tracked = tx_power::<RomShortDelay, _, _, _>(
                     counter,
                     hardware,
                     &mut grant,
                     state,
                     tuned,
                     at(inputs_now(state).tx_power, VENDOR_TX_POWER),
-                )
-                .map(|tracked| format!("tracked {tracked}, grant edges {:?}", grant.edges))
-                .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
-            ),
+                );
+                Some(Ok(format!(
+                    "tracked {tracked}, grant edges {:?}",
+                    grant.edges
+                )))
+            }
             Self::TrackCalibration | Self::TrackCalibrationForced => {
                 let inputs = inputs_now(state);
                 let decision = vendor_decision(&inputs, self == Self::TrackCalibrationForced);
@@ -574,7 +575,7 @@ impl Family {
                         },
                     )
                     .map(|progress| format!("{progress:?}, grant edges {:?}", grant.edges))
-                    .map_err(|stop: Stop| format!("{stop:?}, grant edges {:?}", grant.edges)),
+                    .map_err(|failure| format!("{failure:?}, grant edges {:?}", grant.edges)),
                 )
             }
             // Ours measures first, then decides by the vendor's numbers,
@@ -624,8 +625,9 @@ fn close(
         })
 }
 
-/// Our side's grant protect: it keeps each edge it is asked for, and
-/// refuses an edge to the state it is in, as the HAL's port does. The
+/// Our side's grant protect: it keeps each edge, the request at its
+/// guard's making and the release at its end, as the HAL's guard writes
+/// them. The
 /// vendor's `phy_acquire_grant_protect` and `phy_release_grant_protect`
 /// in the pinned `libphy.a` are weak stubs (`phy_track.o`, 4 bytes each);
 /// the global ones that write the coexistence block are `libcoexist.a`'s
@@ -634,18 +636,26 @@ fn close(
 /// image has.
 #[derive(Debug, Default)]
 pub(crate) struct Grant {
-    held: bool,
     edges: Vec<bool>,
 }
 
+/// The request held: its end keeps the release.
+pub(crate) struct Held<'g> {
+    grant: &'g mut Grant,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.grant.edges.push(false);
+    }
+}
+
 impl PhyGrantProtectPort for Grant {
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
-        if self.held == enabled {
-            return Err(PhyTargetPortError::HardwareInvariant);
-        }
-        self.held = enabled;
-        self.edges.push(enabled);
-        Ok(())
+    type Protected<'a> = Held<'a>;
+
+    fn protect(&mut self) -> Held<'_> {
+        self.edges.push(true);
+        Held { grant: self }
     }
 }
 
@@ -825,18 +835,10 @@ mod tests {
     }
 
     #[test]
-    fn the_grant_keeps_each_edge_and_refuses_one_to_its_own_state() {
+    fn the_grant_keeps_the_request_at_its_making_and_the_release_at_its_end() {
         let mut grant = Grant::default();
-        assert_eq!(
-            grant.set_grant_protect(false),
-            Err(PhyTargetPortError::HardwareInvariant)
-        );
-        assert_eq!(grant.set_grant_protect(true), Ok(()));
-        assert_eq!(
-            grant.set_grant_protect(true),
-            Err(PhyTargetPortError::HardwareInvariant)
-        );
-        assert_eq!(grant.set_grant_protect(false), Ok(()));
+        let held = grant.protect();
+        drop(held);
         assert_eq!(grant.edges, [true, false]);
     }
 }

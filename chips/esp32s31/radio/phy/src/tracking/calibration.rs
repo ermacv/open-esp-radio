@@ -18,3 +18,10 @@ pub enum PhyCalibrationTrackingFailure {
     /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
     TxDcPwdet(crate::fault::PhyFault),
 }
+
+/// A level that cannot fail ends no pass.
+impl From<core::convert::Infallible> for PhyCalibrationTrackingFailure {
+    fn from(never: core::convert::Infallible) -> Self {
+        match never {}
+    }
+}

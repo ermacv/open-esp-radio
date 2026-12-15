@@ -47,28 +47,34 @@ use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAc
 /// `phy_acquire_grant_protect` and `phy_release_grant_protect`. The request
 /// raises the PHY's coexistence priority; it is never an ownership proof.
 pub trait PhyGrantProtectPort {
-    /// Program (`true`) or withdraw (`false`) the request.
-    ///
-    /// # Errors
-    ///
-    /// The request is not in the opposite state; nothing is written.
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError>;
+    /// The request programmed: a guard whose end withdraws it.
+    type Protected<'a>
+    where
+        Self: 'a;
+
+    /// Program the request; it stays while the guard lives.
+    fn protect(&mut self) -> Self::Protected<'_>;
 }
 
-impl PhyGrantProtectPort for oer_chips_esp32s31_hal::radio::coex::PhyGrantProtect<'_> {
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
-        if enabled {
-            self.acquire()
-        } else {
-            self.release()
-        }
-        .map_err(|_| PhyTargetPortError::HardwareInvariant)
+impl<'o> PhyGrantProtectPort for oer_chips_esp32s31_hal::radio::coex::PhyGrantProtect<'o> {
+    type Protected<'a>
+        = oer_chips_esp32s31_hal::radio::coex::ChipPhyGrantProtected<'a, 'o>
+    where
+        Self: 'a;
+
+    fn protect(&mut self) -> Self::Protected<'_> {
+        oer_chips_esp32s31_hal::radio::coex::PhyGrantProtect::protect(self)
     }
 }
 
 impl<G: PhyGrantProtectPort + ?Sized> PhyGrantProtectPort for &mut G {
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
-        (**self).set_grant_protect(enabled)
+    type Protected<'a>
+        = G::Protected<'a>
+    where
+        Self: 'a;
+
+    fn protect(&mut self) -> Self::Protected<'_> {
+        (**self).protect()
     }
 }
 

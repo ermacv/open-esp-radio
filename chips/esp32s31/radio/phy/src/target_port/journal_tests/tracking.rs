@@ -22,10 +22,7 @@ use crate::{
     channel::ChannelRequest,
     port_error::PhyTargetPortError,
     record::WaitSite,
-    target_port::{
-        NoopPhyObserver, PhyGrantProtectPort,
-        tracking::{Stop, calibration},
-    },
+    target_port::{NoopPhyObserver, PhyGrantProtectPort, tracking::calibration},
     tracking::calibration::PhyCalibrationTrackingFailure as Failure,
     tracking::decision::{Branch, Decided, Measured, TrackingDecision},
     tracking::parameters::CalibrationProgress,
@@ -151,18 +148,36 @@ fn ready() -> PhyDevices<AsWritten> {
 /// accesses the journal held when it came.
 struct Grant<'l, A: Answers> {
     log: &'l JournalLog<A>,
-    held: bool,
     edges: std::vec::Vec<(bool, usize)>,
 }
 
-impl<A: Answers> PhyGrantProtectPort for Grant<'_, A> {
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
-        if self.held == enabled {
-            return Err(PhyTargetPortError::HardwareInvariant);
-        }
-        self.held = enabled;
+impl<A: Answers> Grant<'_, A> {
+    /// An edge of the vendor's order, where that order writes it.
+    fn edge(&mut self, enabled: bool) {
         self.edges.push((enabled, self.log.accesses().len()));
-        Ok(())
+    }
+}
+
+/// The request held: its end keeps the release where it comes.
+struct Held<'g, 'l, A: Answers> {
+    grant: &'g mut Grant<'l, A>,
+}
+
+impl<A: Answers> Drop for Held<'_, '_, A> {
+    fn drop(&mut self) {
+        self.grant.edge(false);
+    }
+}
+
+impl<'l, A: Answers> PhyGrantProtectPort for Grant<'l, A> {
+    type Protected<'a>
+        = Held<'a, 'l, A>
+    where
+        Self: 'a;
+
+    fn protect(&mut self) -> Held<'_, 'l, A> {
+        self.edge(true);
+        Held { grant: self }
     }
 }
 
@@ -211,7 +226,6 @@ fn over<A: Answers, T>(
     prepare(&mut state);
     let mut grant = Grant {
         log,
-        held: false,
         edges: std::vec::Vec::new(),
     };
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
@@ -266,7 +280,7 @@ fn program<A: Answers>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
     threshold: u16,
-) -> Ran<Result<CalibrationProgress, Stop>> {
+) -> Ran<Result<CalibrationProgress, Failure>> {
     over(log, prepare, async |timer, hardware, grant, state| {
         let decided = vendor_decided(state, Measured::new(temperature_of(state)), threshold);
         calibration::<RomShortDelay, _, _, _, _>(
@@ -398,7 +412,7 @@ fn transmit_gained<A: Answers>(
 /// The compensation's restore, then the grant's release.
 fn release<A: Answers>(hardware: &mut Hardware<'_, '_, A>, grant: &mut Grant<'_, A>) {
     oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(hardware);
-    grant.set_grant_protect(false).expect("the grant is held");
+    grant.edge(false);
 }
 
 /// `phy_cal_param_track`'s two branches written out, step by step
@@ -427,7 +441,7 @@ fn vendor_order<A: Answers>(
     let decided_at = temperature_of(state);
     let mut progress = CalibrationProgress::default();
     if matches!(branches, Branches::Both) {
-        grant.set_grant_protect(true).expect("the grant is free");
+        grant.edge(true);
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
         let steps = common_forced(timer, hardware, state);
         crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
@@ -436,7 +450,7 @@ fn vendor_order<A: Answers>(
         state.commit_common_reference(decided_at);
         progress.common = true;
     }
-    grant.set_grant_protect(true).expect("the grant is free");
+    grant.edge(true);
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     <RomShortDelay as crate::wait::PhyShortDelay>::settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
@@ -476,10 +490,7 @@ fn compared(
         |log| {
             let ran = program(log, prepare, threshold);
             first = Some(Ran {
-                answer: ran.answer.map_err(|stop| match stop {
-                    Stop::Failure(failure) => failure,
-                    Stop::Port(error) => panic!("the port refused: {error:?}"),
-                }),
+                answer: ran.answer,
                 state: ran.state,
                 edges: ran.edges,
             });
@@ -581,7 +592,6 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
     let decided = vendor_decided(&state, Measured::new(temperature_of(&state)), THRESHOLD);
     let mut grant = Grant {
         log: &log,
-        held: false,
         edges: std::vec::Vec::new(),
     };
     let timer = super::Stepping(log.time());
@@ -719,10 +729,10 @@ fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
             let mut log = JournalLog::new(stuck_from(*commands));
             matches!(
                 program(&mut log, fresh, DUE).answer,
-                Err(Stop::Failure(Failure::Channel(
+                Err(Failure::Channel(
                     crate::channel::PhyChipChannelFailure::Temperature(_)
                         | crate::channel::PhyChipChannelFailure::TxCap(_)
-                )))
+                ))
             )
         })
         .expect("the channel's restore reaches the bus after the RX gain");
@@ -841,7 +851,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
     for (make, prepare, threshold, fault, site) in cases {
         let mut log = JournalLog::new(make());
         let ran = program(&mut log, prepare, threshold);
-        let Err(Stop::Failure(failure)) = ran.answer else {
+        let Err(failure) = ran.answer else {
             panic!("the pass fails: {:?}", ran.answer)
         };
         assert!(fault(&failure), "{failure:?}");
@@ -1005,8 +1015,7 @@ async fn vendor_pass(
         state,
         TUNED,
         decision.tx_power,
-    )
-    .map_err(|_| Child::TxPower)?;
+    );
     before(Child::Calibration, grant);
     let calibration = calibration::<RomShortDelay, _, _, _, _>(
         timer,
@@ -1294,8 +1303,7 @@ fn a_disabled_child_does_not_run() {
                     state,
                     TUNED,
                     Branch::Run,
-                )
-                .expect("the TX power ends");
+                );
             });
         },
     );
@@ -1349,7 +1357,7 @@ fn vendor_tx_power<A: Answers>(
         types::{PhyBbpllCalibration, PhyGainMemoryEntry},
     };
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-    grant.set_grant_protect(true).expect("the grant is free");
+    grant.edge(true);
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     let base = memory::read_table_memory_base_index(hardware);
     let mut generator = state.tracking_gain_generator(TUNED.frequency, gain_base);
@@ -1370,7 +1378,7 @@ fn vendor_tx_power<A: Answers>(
         );
     }
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Release);
-    grant.set_grant_protect(false).expect("the grant is held");
+    grant.edge(false);
     configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
 }
 
@@ -1415,7 +1423,7 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
     let (Some(ours), Some(vendor)) = (ours, vendor) else {
         panic!("both ran")
     };
-    assert_eq!(ours.answer, Ok(true));
+    assert!(ours.answer);
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(ours.edges.len(), 2);
     let gain_base = vendor.answer;
@@ -1454,67 +1462,8 @@ fn an_unchanged_gain_base_touches_no_hardware() {
             (first, second, grant.log.accesses().len() - accesses)
         },
     );
-    assert_eq!(ran.answer, (Ok(true), Ok(false), 0));
+    assert_eq!(ran.answer, (true, false, 0));
     assert_eq!(ran.edges.len(), 2, "the first pass's grant alone");
-}
-
-/// A refused grant ends the TX power with its error after the take-downs:
-/// the grant's own, which releases all the same (a level's stop writes
-/// known values, `scope::within`), then the BBPLL calibration's, on and
-/// then off; the force and the gain are never reached, and the state
-/// keeps the gain base and the reference it had.
-#[test]
-fn a_refused_grant_takes_down_the_bbpll_calibration() {
-    use oer_chips_esp32s31_hal::{
-        radio::phy::i2c::configure_bbpll_calibration, types::PhyBbpllCalibration,
-    };
-    let mut ours = None;
-    let difference = oer_tools_test_journal::compare_runs(
-        ready,
-        |log| {
-            ours = Some(over(
-                log,
-                power_due,
-                async |timer, hardware, grant, state| {
-                    // Held already: the request is refused.
-                    grant.held = true;
-                    crate::target_port::tracking::tx_power::<RomShortDelay, _, _, _>(
-                        timer,
-                        hardware,
-                        grant,
-                        state,
-                        TUNED,
-                        Branch::Run,
-                    )
-                },
-            ));
-        },
-        |log| {
-            let _ran = over(log, power_due, async |_timer, hardware, _grant, _state| {
-                configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-                configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-            });
-        },
-    );
-    assert_eq!(difference, None);
-    let Some(ours) = ours else {
-        panic!("the TX power ran")
-    };
-    assert_eq!(ours.answer, Err(PhyTargetPortError::HardwareInvariant));
-    let [(false, _)] = ours.edges[..] else {
-        panic!("the grant's take-down alone: {:?}", ours.edges)
-    };
-    let mut before = PhyState::new(PhyConfig::production());
-    power_due(&mut before);
-    assert_eq!(
-        ours.state.tx_power_tracking_parameters(),
-        before.tx_power_tracking_parameters()
-    );
-    assert_ne!(
-        power_gain_base(&ours.state),
-        ours.state.tx_power_tracking_parameters().wifi_gain_base,
-        "the decision still asks for the change"
-    );
 }
 
 /// The RFPLL's analog bytes of a correction: the lock seen at once, the
@@ -1575,7 +1524,7 @@ fn vendor_rfpll<A: Answers>(
     state: &mut PhyState,
 ) -> Result<i16, crate::fault::PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
-    grant.set_grant_protect(true).expect("the grant is free");
+    grant.edge(true);
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     RomShortDelay::settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
@@ -1599,7 +1548,7 @@ fn vendor_rfpll<A: Answers>(
         );
     }
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
-    grant.set_grant_protect(false).expect("the grant is held");
+    grant.edge(false);
     search.map(|search| search.delta())
 }
 
@@ -1823,16 +1772,12 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
 
 /// The grant over nothing: the stretch tests count the pass's time, not
 /// its edges.
-struct Free(bool);
+struct Free;
 
 impl PhyGrantProtectPort for Free {
-    fn set_grant_protect(&mut self, enabled: bool) -> Result<(), PhyTargetPortError> {
-        if self.0 == enabled {
-            return Err(PhyTargetPortError::HardwareInvariant);
-        }
-        self.0 = enabled;
-        Ok(())
-    }
+    type Protected<'a> = ();
+
+    fn protect(&mut self) {}
 }
 
 /// What a marked pass left: its outcome, the microseconds it took on the
@@ -1866,7 +1811,7 @@ fn stretch<A: Answers>(
         let answer = crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
             &counter,
             hardware,
-            &mut Free(false),
+            &mut Free,
             &mut NoopPhyObserver,
             &mut state,
             TUNED,

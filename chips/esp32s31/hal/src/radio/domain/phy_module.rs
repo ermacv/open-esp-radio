@@ -31,9 +31,8 @@
 //!     let _registers = module.hardware(&on);
 //! }
 //! ```
+use super::RadioDomain;
 use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
-use super::{RadioDomain, SharedRadioState};
-use crate::radio::modem::ownership::CoexistenceBlocks as _;
 use crate::radio::phy::registers::{AnalogBus, ChipPlacement, RadioPlacement};
 
 /// The proof that the PHY module's modem clocks are held: made only by
@@ -177,30 +176,8 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
         (registers, restore, self.bus)
     }
 
-    /// End the PHY's obligation in this domain, its take-down's part here:
-    /// the grant-protect request is withdrawn where it is programmed. No
-    /// wait and no refusal.
-    pub fn end_obligations(&mut self) {
-        let SharedRadioState {
-            registers,
-            phy_grant_protected,
-            ..
-        } = &mut self.radio.state;
-        if *phy_grant_protected {
-            crate::radio::coex::PhyGrantProtect::new(
-                crate::radio::modem::CoexGrantTimerRegisters::new(
-                    registers.coexistence.grant_timer(),
-                ),
-                super::CoexPtiTable::VENDOR.pti(crate::radio::coex::PHY_GRANT_PROTECT_EVENT),
-                phy_grant_protected,
-            )
-            .withdraw();
-        }
-    }
-
     /// The PHY's take-down as one frame: the module's clocks held (a hold
-    /// of a module held already changes nothing), the obligations ended,
-    /// the PHY's registers lent to `run` for the take-down's own writes,
+    /// of a module held already changes nothing), the PHY's registers lent to `run` for the take-down's own writes,
     /// then the calibration module's clocks released and, last, the PHY
     /// module's. The frame takes the clock's proof and gives it back
     /// itself: its body is lent the registers and not the module, so it can
@@ -217,7 +194,6 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     /// ```
     pub fn take_down<R>(&mut self, run: impl FnOnce(&mut PhyHardware<'_, P>) -> R) -> R {
         let on = self.open_clock();
-        self.end_obligations();
         let answer = run(&mut self.hardware(&on));
         self.release_calibration_clocks();
         self.close_clock(on);

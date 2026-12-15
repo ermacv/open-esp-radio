@@ -136,11 +136,12 @@ This register operation is not a substitute for physical maintenance admission.
 The vendor RX branch and shared TX branch each acquire and release grant
 protection separately, as does RFPLL. The pinned `libcoexist.a` (`fa152b3b`)
 provides strong hooks that request/release an event through the coex timer
-engine. OER follows those brackets: each calibration branch runs inside a
-grant scope (set at its set-up; at its take-down the TX gain compensation
-restored, then the request released), the RFPLL and the TX power run inside
-one at the vendor's positions, and all go through `PhyGrantProtectPort`. The radio domain lends one
-`PhyGrantProtect` request beside the shared PHY, so
+engine. OER follows those brackets: each calibration branch runs inside the
+request's guard (programmed at its making; inside it a level whose take-down
+restores the TX gain compensation, so the restore comes before the release),
+the RFPLL and the TX power run inside one at the vendor's positions, and all
+go through `PhyGrantProtectPort`, whose `protect` gives the guard. The radio
+domain lends one `PhyGrantProtect` request beside the shared PHY, so
 the request is programmed in every configuration, including Wi-Fi alone. The
 hooks do not themselves wait for a grant acknowledgement or prove MAC/DMA
 quiescence. OER retains the exclusive mutable radio-domain borrow through the
