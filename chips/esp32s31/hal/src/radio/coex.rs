@@ -24,99 +24,72 @@ pub use oer_chips_family_radio_coex::{COEX_EVENT_COUNT, CoexEventId, CoexPti, Co
 pub(crate) mod participation;
 pub mod timer_bank;
 
-/// Why the PHY grant-protect request cannot change.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyGrantProtectError {
-    /// The request is already programmed; the vendor event has no nesting.
-    AlreadyProtected,
-    /// No request is programmed.
-    NotProtected,
-    /// The client or the priority is outside its register domain.
-    Domain,
-}
-
 /// The vendor PHY grant-protect event.
 pub(crate) const PHY_GRANT_PROTECT_EVENT: CoexEventId = match CoexEventId::new(48) {
     Some(event) => event,
-    None => unreachable!(),
+    None => panic!("event 48 is a coexistence event"),
 };
 
-/// The PHY grant-protect request of one radio owner.
+/// The grant-protect request's priority: the vendor table's for event 48,
+/// checked against timer 5's field at compile time.
+const PHY_GRANT_PROTECT_PTI: CoexTimerPtiValue = match CoexTimerPtiValue::new(
+    CoexPtiTable::VENDOR.pti(PHY_GRANT_PROTECT_EVENT).value() as u32,
+) {
+    Some(pti) => pti,
+    None => panic!("the grant-protect priority fits timer 5's field"),
+};
+
+/// The PHY grant-protect request's place: timer 5 of one radio owner.
 ///
 /// This is the pinned archive's `phy_acquire_grant_protect` /
 /// `phy_release_grant_protect` pair: `coex_core_request(2, 48, 0, 0)` and
-/// `coex_core_release(2, 48)` on timer 5. The owner keeps one flag, so the
-/// request is serialized as the vendor event has no nesting. It is a priority
-/// request to the hardware arbiter, never a grant acknowledgement: it does not
-/// prove that any other radio stopped.
+/// `coex_core_release(2, 48)` on timer 5. The request is a guard
+/// ([`PhyGrantProtected`]) that borrows the place, so it cannot nest, as
+/// the vendor event has no nesting. It is a priority request to the
+/// hardware arbiter, never a grant acknowledgement: it does not prove that
+/// any other radio stopped.
 pub struct PhyGrantProtect<
     'owner,
     P: Placement = Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>,
 > {
     timers: CoexGrantTimerRegisters<'owner, P>,
-    pti: CoexPti,
-    protected: &'owner mut bool,
 }
 
 impl<'owner, P: Placement> PhyGrantProtect<'owner, P> {
-    pub(crate) fn new(
-        timers: CoexGrantTimerRegisters<'owner, P>,
-        pti: CoexPti,
-        protected: &'owner mut bool,
-    ) -> Self {
-        Self {
-            timers,
-            pti,
-            protected,
-        }
+    pub(crate) fn new(timers: CoexGrantTimerRegisters<'owner, P>) -> Self {
+        Self { timers }
     }
 
     /// Program the request: timer 5 receives the request-kind client field,
     /// the event-48 priority and zero primary and secondary targets, then is
-    /// enabled.
+    /// enabled. The guard's end withdraws it.
     ///
     /// Zero timing arguments convert to zero tick images for every clock
     /// selection, so no clock sample is taken.
-    ///
-    /// # Errors
-    ///
-    /// The request is already programmed; nothing is written.
-    pub fn acquire(&mut self) -> Result<(), PhyGrantProtectError> {
-        if *self.protected {
-            return Err(PhyGrantProtectError::AlreadyProtected);
-        }
+    pub fn protect(&mut self) -> PhyGrantProtected<'_, 'owner, P> {
         let client = CoexTimerClientValue::from(
             oer_chips_esp32s31_pac::coex::configuration::Parameter1::PhyGrantProtect,
         );
-        let Some(pti) = CoexTimerPtiValue::new(u32::from(self.pti.value())) else {
-            return Err(PhyGrantProtectError::Domain);
-        };
-        self.timers.configure(client, pti);
+        self.timers.configure(client, PHY_GRANT_PROTECT_PTI);
         self.timers.set_primary_target(0);
         self.timers.set_secondary_target(0);
         self.timers.enable();
-        *self.protected = true;
-        Ok(())
+        PhyGrantProtected { request: self }
     }
+}
 
-    /// Withdraw the request by disabling timer 5.
-    ///
-    /// # Errors
-    ///
-    /// No request is programmed; nothing is written.
-    pub fn release(&mut self) -> Result<(), PhyGrantProtectError> {
-        if !*self.protected {
-            return Err(PhyGrantProtectError::NotProtected);
-        }
-        self.withdraw();
-        Ok(())
-    }
+/// The chip's grant-protect request programmed.
+pub type ChipPhyGrantProtected<'r, 'owner> =
+    PhyGrantProtected<'r, 'owner, Fixed<{ oer_chips_esp32s31_pac::instances::coex::BASE }>>;
 
-    /// Withdraw the request, programmed or not: the timer is disabled. The
-    /// PHY's take-down's form, which cannot refuse.
-    pub(crate) fn withdraw(&mut self) {
-        self.timers.disable();
-        *self.protected = false;
+/// The PHY grant-protect request programmed: its end disables timer 5.
+pub struct PhyGrantProtected<'r, 'owner, P: Placement> {
+    request: &'r mut PhyGrantProtect<'owner, P>,
+}
+
+impl<P: Placement> Drop for PhyGrantProtected<'_, '_, P> {
+    fn drop(&mut self) {
+        self.request.timers.disable();
     }
 }
 

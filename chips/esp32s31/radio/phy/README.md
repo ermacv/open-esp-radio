@@ -128,9 +128,9 @@ place in the owner's frame, `PhyPlace`: the HAL's `PhyModule` (the
 radio's domain, the one right the radio's split hands out,
 `PhyStateRight<P>`, which the reunion takes back, and the analog bus), the
 PHY's state and the timer. `PhyPlace::place` makes it where it lives: the
-PHY's take and the one reset of its block (the grant-protect request
-withdrawn where one is programmed; after the radio's split none is). No
-registration resets the block again.
+PHY's take, which writes no register: the grant-protect request is a guard
+that lives inside a tracking pass alone, so none is programmed at the take.
+No registration resets the block.
 
 A registration borrows the place for the life of RF's guards, and that
 borrow is the guards' core (`owner::Core`, one word, over the target's
@@ -189,7 +189,8 @@ The operations (`target_port::owner`):
 - `track` takes `RfOpen` and gives it back with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
   only. As the vendor's periodic timer, it runs under the PHY lock alone
   (the guard's domain) and brackets its RF-sensitive regions with the
-  grant-protect request. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
+  grant-protect request, a guard of the HAL (`coex::PhyGrantProtected`)
+  whose end releases it. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
   to 511 is not written, and the pass's RFPLL outcome counts it
   (`entries_out_of_range`): that entry keeps the tuning it had;
 - `measure_temperature` is lent `&mut RfOpen`: a sensor read whose wait ran
@@ -212,8 +213,7 @@ at their end, and the close clears it at its start and again inside
 
 The take-down, the core's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
-it holds `PHY` (so the registers are clocked), withdraws the grant-protect
-request (`PhyModule::end_obligations`), makes each edge of `phy_close_rf`, writes the
+it holds `PHY` (so the registers are clocked), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
 values (`hal::radio::phy::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
 the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;

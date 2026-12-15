@@ -56,12 +56,11 @@ where
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
     /// take. It holds the radio's domain, the PHY's right and the analog
-    /// bus from here to its end, and writes the production state. Its one
-    /// reset of the block: the HAL's state of the PHY made idle with its
-    /// hardware (the grant-protect request withdrawn where one is
-    /// programmed, none after the radio's split). No registration resets
-    /// the block again: each begins from what the take or the last
-    /// guard's take-down left.
+    /// bus from here to its end, and writes the production state. It
+    /// writes no register: the grant-protect request is a guard that
+    /// lives inside a tracking pass alone, so none is programmed at the
+    /// take. No registration resets the block: each begins from what the
+    /// take or the last guard's take-down left.
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         radio: &'a mut RadioDomain,
@@ -69,14 +68,12 @@ where
         bus: &'a mut AnalogBus,
         timer: &'a T,
     ) -> &'s mut Self {
-        let place = slot.write(Self {
+        slot.write(Self {
             module: radio.phy_module(right, bus),
             state: PhyState::new(crate::PhyConfig::production()),
             timer,
             _delay: core::marker::PhantomData,
-        });
-        place.module.end_obligations();
-        place
+        })
     }
 
     /// The radio's domain, reached through the place while no guard holds

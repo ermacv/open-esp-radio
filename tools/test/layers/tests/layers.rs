@@ -6911,7 +6911,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
-    ("chips/esp32s31/hal/src/radio/coex.rs", 1, BY_RECEIVE),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
     (
         "chips/family/drivers/watchdog/src/policy.rs",

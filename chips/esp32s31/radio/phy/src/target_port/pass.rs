@@ -137,7 +137,7 @@ where
         state,
         channel,
         decision.tx_power,
-    )?;
+    );
     let calibration = super::tracking::calibration::<D, _, _, _, _>(
         timer,
         registers,
@@ -147,12 +147,7 @@ where
         channel,
         decided.calibration(),
     )
-    .map_err(|stop| match stop {
-        super::tracking::Stop::Failure(failure) => {
-            TargetPhyParamTrackingError::Calibration(failure)
-        }
-        super::tracking::Stop::Port(error) => TargetPhyParamTrackingError::Step(error),
-    })?;
+    .map_err(TargetPhyParamTrackingError::Calibration)?;
     Ok(PhyParamTrackingOutcome {
         rfpll_corrected,
         wifi_i2c_changed,

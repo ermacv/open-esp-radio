@@ -10,9 +10,10 @@
 //!   forced TX/RX ⊃ the forced digital gain ⊃ the baseband off ⊃ the
 //!   baseband channel at bandwidth 0.
 //!
-//! The grant's take-down writes the TX gain compensation's restore first,
-//! then releases the request: the vendor's `g_phyFuns[48](1)` before
-//! `phy_release_grant_protect`, in both branches.
+//! The grant protect is the HAL's guard (`PhyGrantProtectPort::protect`);
+//! inside it a level whose take-down restores the TX gain compensation, so
+//! the restore comes before the release: the vendor's `g_phyFuns[48](1)`
+//! before `phy_release_grant_protect`, in both branches.
 //!
 //! SOURCE: libphy `phy_cal_param_track` (Blobray `function-records`, pin
 //! `esp32s31/libphy`; tasks/622, "the tracking's vendor failure path"): the
@@ -49,64 +50,22 @@ use crate::{
     wait::PhyShortDelay,
 };
 
-/// What ends a pass before its end: the radio's failure, its site in the
-/// record, or the port's (the grant's request).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Stop {
-    Failure(Failure),
-    Port(PhyTargetPortError),
-}
-
-impl From<Infallible> for Stop {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
-}
-
-impl From<PhyTargetPortError> for Stop {
-    fn from(error: PhyTargetPortError) -> Self {
-        Self::Port(error)
-    }
-}
-
-/// The grant protect: requested at its set-up; at its take-down the TX
-/// gain compensation restored, then the request released.
-struct Granted<'r, 'g, R, G> {
+/// The TX gain compensation restored at its take-down: the grant's
+/// take-down's first write, inside the grant's guard.
+struct Compensated<'r, R> {
     registers: &'r mut R,
-    grant: &'g mut G,
 }
 
-impl<R: SharedPhyContext, G: PhyGrantProtectPort> Level for Granted<'_, '_, R, G> {
-    type Fault = PhyTargetPortError;
+impl<R: SharedPhyContext> Level for Compensated<'_, R> {
+    type Fault = Infallible;
 
-    fn set_up(&mut self) -> Result<(), PhyTargetPortError> {
-        self.grant.set_grant_protect(true)
+    fn set_up(&mut self) -> Result<(), Infallible> {
+        Ok(())
     }
 
-    fn take_down(&mut self) -> Option<PhyTargetPortError> {
+    fn take_down(&mut self) -> Option<Infallible> {
         oer_chips_esp32s31_hal::radio::phy::baseband::restore_tx_gain_compensation(self.registers);
-        self.grant.set_grant_protect(false).err()
-    }
-}
-
-/// The grant protect of the TX power's gain publication: requested at its
-/// set-up, released at its take-down, with no TX-gain compensation
-/// restore (`phy_wifi_set_tx_gain_new` has none, unlike
-/// `phy_cal_param_track`).
-struct Protected<'r, 'g, R, G> {
-    registers: &'r mut R,
-    grant: &'g mut G,
-}
-
-impl<R, G: PhyGrantProtectPort> Level for Protected<'_, '_, R, G> {
-    type Fault = PhyTargetPortError;
-
-    fn set_up(&mut self) -> Result<(), PhyTargetPortError> {
-        self.grant.set_grant_protect(true)
-    }
-
-    fn take_down(&mut self) -> Option<PhyTargetPortError> {
-        self.grant.set_grant_protect(false).err()
+        None
     }
 }
 
@@ -318,8 +277,8 @@ pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time::Duration =
 ///
 /// # Errors
 ///
-/// The grant's request, or the bus's fault on a wait that ran out (its
-/// site in the record), after the take-downs of the levels it had opened;
+/// The bus's fault on a wait that ran out (its site in the record), after
+/// the take-downs of the levels it had opened;
 /// the reference stays the one before.
 pub fn rfpll<D, K, R, G>(
     counter: &K,
@@ -339,41 +298,36 @@ where
         return Ok(false);
     }
     let request = state.rfpll_tracking_request(channel);
-    within(
-        Protected { registers, grant },
-        |protected: &mut Protected<'_, '_, R, G>| {
-            within(
-                HardwareFrequencyOff {
-                    registers: &mut *protected.registers,
-                },
-                |frequency: &mut HardwareFrequencyOff<'_, R>| {
-                    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
-                    oer_chips_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
-                        frequency.registers,
-                    );
-                    let search = crate::analog::rfpll::track_cap::<D, _>(
-                        counter,
-                        frequency.registers,
-                        state.record_mut(),
-                        WaitSite::TrackingRfpll,
-                    )?;
-                    if search.delta() != 0 {
-                        crate::analog::frequency::cap_memory(
-                            frequency.registers,
-                            crate::analog::frequency::PhyFrequencyCapMemoryRequest {
-                                correction:
-                                    crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
-                                        search.delta(),
-                                    ),
-                                current: request.current,
-                            },
-                        );
-                    }
-                    Ok::<(), PhyTargetPortError>(())
-                },
-            )
+    let protected = grant.protect();
+    let corrected = within(
+        HardwareFrequencyOff { registers },
+        |frequency: &mut HardwareFrequencyOff<'_, R>| {
+            D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
+            oer_chips_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
+                frequency.registers,
+            );
+            let search = crate::analog::rfpll::track_cap::<D, _>(
+                counter,
+                frequency.registers,
+                state.record_mut(),
+                WaitSite::TrackingRfpll,
+            )?;
+            if search.delta() != 0 {
+                crate::analog::frequency::cap_memory(
+                    frequency.registers,
+                    crate::analog::frequency::PhyFrequencyCapMemoryRequest {
+                        correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
+                            search.delta(),
+                        ),
+                        current: request.current,
+                    },
+                );
+            }
+            Ok::<(), PhyTargetPortError>(())
         },
-    )?;
+    );
+    drop(protected);
+    corrected?;
     state.commit_rfpll_tracking(request.current_temperature);
     Ok(true)
 }
@@ -387,12 +341,9 @@ where
 /// protect ⊃ the forced TX/RX ⊃ the 32 gain records of Wi-Fi's bank from
 /// the table memory's base. After the take-downs the tracking's temperature
 /// and gain base are written into the state. The vendor writes them
-/// before the publication, which cannot fail there; ours can (the grant's
-/// request), and a state written first would then hold a base the
-/// hardware does not have, which no later pass mends until the
-/// temperature moves again. The records do not depend on the order: the
-/// generator takes the base as its argument and reads Wi-Fi's TX results
-/// alone.
+/// before the publication; neither can fail, and the records do not
+/// depend on the order: the generator takes the base as its argument and
+/// reads Wi-Fi's TX results alone.
 ///
 /// SOURCE: libphy `phy_txpwr_cal_track_new` (`phy_bbpll_cal(1)`, the
 /// state's writes, `phy_wifi_set_tx_gain_new`, `phy_bbpll_cal(0)` as its
@@ -403,14 +354,6 @@ where
 /// publication when the byte at `phy_param+7` is set; its initial data
 /// leaves it clear. No wait leaves through the timer: the force's settles
 /// are 1 µs each.
-///
-/// # Errors
-///
-/// The grant's request, after the take-downs of the levels it had opened; the state keeps the base and
-/// the reference it had. A failure in the middle of the publication
-/// leaves Wi-Fi's bank half-written: the pass ends with it and its caller
-/// (`owner::track`) is left no PHY, so the bank is written whole again
-/// only by a new registration.
 pub fn tx_power<D, K, R, G>(
     counter: &K,
     registers: &mut R,
@@ -418,7 +361,7 @@ pub fn tx_power<D, K, R, G>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     recompute: crate::tracking::decision::Branch,
-) -> Result<bool, PhyTargetPortError>
+) -> bool
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -432,39 +375,29 @@ where
         recompute,
     );
     if !decision.update_required {
-        return Ok(false);
+        return false;
     }
-    within(
+    let Ok(()) = within(
         BbpllCalibration { registers },
         |calibration: &mut BbpllCalibration<'_, R>| {
-            within(
-                Protected {
+            let protected = grant.protect();
+            let published = within(
+                Forced::<D, _, _> {
+                    counter,
                     registers: &mut *calibration.registers,
-                    grant,
+                    delay: core::marker::PhantomData,
                 },
-                |protected: &mut Protected<'_, '_, R, G>| {
-                    within(
-                        Forced::<D, _, _> {
-                            counter,
-                            registers: &mut *protected.registers,
-                            delay: core::marker::PhantomData,
-                        },
-                        |forced: &mut Forced<'_, '_, D, K, R>| {
-                            publish_wifi_gain(
-                                forced.registers,
-                                state,
-                                frequency,
-                                decision.gain_base,
-                            );
-                            Ok::<(), PhyTargetPortError>(())
-                        },
-                    )
+                |forced: &mut Forced<'_, '_, D, K, R>| {
+                    publish_wifi_gain(forced.registers, state, frequency, decision.gain_base);
+                    Ok::<(), Infallible>(())
                 },
-            )
+            );
+            drop(protected);
+            published
         },
-    )?;
+    );
     state.set_tx_power_tracking(decision.gain_base);
-    Ok(true)
+    true
 }
 
 /// Wi-Fi's 32 gain records, generated for `frequency` at `gain_base` and
@@ -521,7 +454,7 @@ pub fn calibration<D, K, R, G, O>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     branches: crate::tracking::decision::CalibrationBranches,
-) -> Result<CalibrationProgress, Stop>
+) -> Result<CalibrationProgress, Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -560,7 +493,7 @@ fn common<D, K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Stop>
+) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -570,9 +503,10 @@ where
     G: PhyGrantProtectPort,
     O: PhyObserver,
 {
-    within(
-        Granted { registers, grant },
-        |granted: &mut Granted<'_, '_, R, G>| {
+    let protected = grant.protect();
+    let ended = within(
+        Compensated { registers },
+        |granted: &mut Compensated<'_, R>| {
             within(
                 Forced::<D, _, _> {
                     counter,
@@ -587,7 +521,7 @@ where
                         state.record_mut(),
                         WaitSite::TrackingDcode,
                     )
-                    .map_err(|fault| Stop::Failure(Failure::Dcode(fault)))?;
+                    .map_err(Failure::Dcode)?;
                     state.apply_dcode_outcome(codes);
                     within(
                         BasebandOff {
@@ -606,13 +540,15 @@ where
                                 PhyForceTxRxDepth::OUTERMOST.nested(),
                                 request,
                             )
-                            .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
+                            .map_err(Failure::Channel)
                         },
                     )
                 },
             )
         },
-    )
+    );
+    drop(protected);
+    ended
 }
 
 /// The transmit branch: the hardware frequency control off and its 2 µs
@@ -627,7 +563,7 @@ fn transmit<D, K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Stop>
+) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -636,9 +572,10 @@ where
     O: PhyObserver,
 {
     let width = channel.width;
-    within(
-        Granted { registers, grant },
-        |granted: &mut Granted<'_, '_, R, G>| {
+    let protected = grant.protect();
+    let ended = within(
+        Compensated { registers },
+        |granted: &mut Compensated<'_, R>| {
             within(
                 HardwareFrequencyOff {
                     registers: &mut *granted.registers,
@@ -690,11 +627,13 @@ where
                 },
             )
         },
-    )
+    );
+    drop(protected);
+    ended
 }
 
 /// The PBUS clear of a branch.
-fn pbus_clear<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Stop>
+fn pbus_clear<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -706,13 +645,13 @@ where
         state.record_mut(),
         WaitSite::TrackingPbusClear,
     )
-    .map_err(|_| Stop::Failure(Failure::PbusClearTimedOut))
+    .map_err(|_| Failure::PbusClearTimedOut)
 }
 
 /// The RX gain, whole, over the state's tables: written in their place, as
 /// the registration's. Its common reference is the branch's, written at the
 /// branch's end.
-fn rx_gain<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Stop>
+fn rx_gain<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -721,7 +660,7 @@ where
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<D, K, R>(counter, registers, parameters, tables, record)
-        .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))
+        .map_err(Failure::RxGain)
 }
 
 /// Under the baseband off at bandwidth 0: the TX DC through the power
@@ -733,7 +672,7 @@ fn tx_dc_and_gain<D, K, R, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Stop>
+) -> Result<(), Failure>
 where
     D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
@@ -752,7 +691,7 @@ where
         &mut super::calibration::Conversions(&slot),
         record,
     )
-    .map_err(|fault| Stop::Failure(Failure::TxDcPwdet(fault)))?;
+    .map_err(Failure::TxDcPwdet)?;
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
     let image = state.wifi_tracking_gain_image(channel.frequency, state.wifi_tx_gain_base());

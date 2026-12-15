@@ -128,39 +128,6 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
 }
 
 #[test]
-fn the_phy_grant_protect_request_cannot_be_withdrawn_before_it_is_programmed() {
-    let mut radio = radio_domain();
-    let domain = &mut radio;
-    assert!(!domain.phy_grant_protected());
-    // Rejected before any register access.
-    assert_eq!(
-        domain.release_phy_grant_protect(),
-        Err(crate::radio::coex::PhyGrantProtectError::NotProtected)
-    );
-    let _parts = radio.into_parts();
-}
-
-#[test]
-fn a_held_host_test_grant_protect_is_owned_by_the_domain() {
-    let mut radio = radio_domain();
-    {
-        let domain = &mut radio;
-        assert!(!domain.phy_grant_protected());
-        assert_eq!(
-            domain.release_phy_grant_protect(),
-            Err(PhyGrantProtectError::NotProtected)
-        );
-    }
-    radio.hold_phy_grant_protect_for_host_test();
-    let domain = &mut radio;
-    assert!(domain.phy_grant_protected());
-    assert_eq!(
-        domain.acquire_phy_grant_protect(),
-        Err(PhyGrantProtectError::AlreadyProtected)
-    );
-}
-
-#[test]
 fn the_mac_block_reset_pulses_before_it_writes_back() {
     #[derive(Debug, PartialEq)]
     enum Write {
@@ -293,19 +260,6 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
     };
     assert_eq!(radio.registration_epoch(), Some(through_split));
     assert_ne!(through_hardware, through_split);
-    right.returned();
-    let _parts = radio.into_parts();
-}
-
-/// With no grant-protect request, the obligations end with no write.
-#[test]
-fn the_obligations_of_an_idle_phy_end_with_nothing() {
-    let mut radio = radio_domain();
-    let mut right = PhyStateRight::issued();
-    let mut bus = host_bus();
-    super::PhyModule::for_host_test(&mut radio, &mut right, &mut bus)
-        .0
-        .end_obligations();
     right.returned();
     let _parts = radio.into_parts();
 }
