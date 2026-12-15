@@ -53,7 +53,7 @@ fn saved() -> impl Iterator<Item = Reg> {
     let saved = CallAbi::RiscvInteger.callee_saved();
     Reg::every()
         .into_iter()
-        .filter(move |register| saved.contains(&register.number()))
+        .filter(move |register| saved.contains(register))
 }
 
 /// The value the entry gives callee-saved register `x<n>`, but `sp`.

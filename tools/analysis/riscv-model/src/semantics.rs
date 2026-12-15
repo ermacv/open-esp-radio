@@ -380,16 +380,25 @@ pub enum CallAbi {
 impl CallAbi {
     /// The integer registers that carry a call's first argument words, in
     /// order (`a0` to `a7`).
-    pub const fn arguments(self) -> [u8; 8] {
+    pub const fn arguments(self) -> [Reg; 8] {
         match self {
-            Self::RiscvInteger => [10, 11, 12, 13, 14, 15, 16, 17],
+            Self::RiscvInteger => [
+                Reg::constant::<10>(),
+                Reg::constant::<11>(),
+                Reg::constant::<12>(),
+                Reg::constant::<13>(),
+                Reg::constant::<14>(),
+                Reg::constant::<15>(),
+                Reg::constant::<16>(),
+                Reg::constant::<17>(),
+            ],
         }
     }
 
     /// The integer registers that carry a call's result (`a0`, `a1`).
-    pub const fn results(self) -> [u8; 2] {
+    pub const fn results(self) -> [Reg; 2] {
         match self {
-            Self::RiscvInteger => [10, 11],
+            Self::RiscvInteger => [Reg::A0, Reg::A1],
         }
     }
 
@@ -398,9 +407,23 @@ impl CallAbi {
     ///
     /// SOURCE: RISC-V ELF psABI, Integer Register Convention: "Preserved
     /// across calls" is "Yes" for `sp` and `s0`–`s11`.
-    pub const fn callee_saved(self) -> [u8; 13] {
+    pub const fn callee_saved(self) -> [Reg; 13] {
         match self {
-            Self::RiscvInteger => [2, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+            Self::RiscvInteger => [
+                Reg::constant::<2>(),
+                Reg::constant::<8>(),
+                Reg::constant::<9>(),
+                Reg::constant::<18>(),
+                Reg::constant::<19>(),
+                Reg::constant::<20>(),
+                Reg::constant::<21>(),
+                Reg::constant::<22>(),
+                Reg::constant::<23>(),
+                Reg::constant::<24>(),
+                Reg::constant::<25>(),
+                Reg::constant::<26>(),
+                Reg::constant::<27>(),
+            ],
         }
     }
 
@@ -409,16 +432,16 @@ impl CallAbi {
     ///
     /// SOURCE: RISC-V ELF psABI, Integer Register Convention: `gp` and `tp`
     /// are "Unallocatable".
-    pub const fn unallocatable(self) -> [u8; 2] {
+    pub const fn unallocatable(self) -> [Reg; 2] {
         match self {
-            Self::RiscvInteger => [3, 4],
+            Self::RiscvInteger => [Reg::constant::<3>(), Reg::constant::<4>()],
         }
     }
 
     /// The integer registers a call leaves as it found them: the
     /// callee-saved and the unallocatable ones, ascending.
-    pub fn preserved(self) -> Vec<u8> {
-        let mut preserved: Vec<u8> = self
+    pub fn preserved(self) -> Vec<Reg> {
+        let mut preserved: Vec<Reg> = self
             .callee_saved()
             .into_iter()
             .chain(self.unallocatable())
@@ -429,9 +452,26 @@ impl CallAbi {
 
     /// The integer registers a call may clobber: every one but `zero` and
     /// the preserved ones.
-    pub const fn clobbered(self) -> [u8; 16] {
+    pub const fn clobbered(self) -> [Reg; 16] {
         match self {
-            Self::RiscvInteger => [1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31],
+            Self::RiscvInteger => [
+                Reg::constant::<1>(),
+                Reg::constant::<5>(),
+                Reg::constant::<6>(),
+                Reg::constant::<7>(),
+                Reg::constant::<10>(),
+                Reg::constant::<11>(),
+                Reg::constant::<12>(),
+                Reg::constant::<13>(),
+                Reg::constant::<14>(),
+                Reg::constant::<15>(),
+                Reg::constant::<16>(),
+                Reg::constant::<17>(),
+                Reg::constant::<28>(),
+                Reg::constant::<29>(),
+                Reg::constant::<30>(),
+                Reg::constant::<31>(),
+            ],
         }
     }
 }
@@ -817,7 +857,10 @@ mod tests {
     fn the_preserved_registers_are_the_callee_saved_and_the_unallocatable() {
         let abi = CallAbi::RiscvInteger;
         assert_eq!(
-            abi.preserved(),
+            abi.preserved()
+                .into_iter()
+                .map(Reg::number)
+                .collect::<Vec<_>>(),
             [2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
         );
         assert!(
@@ -830,12 +873,17 @@ mod tests {
     #[test]
     fn the_psabi_register_roles_partition_the_integer_registers() {
         let abi = CallAbi::RiscvInteger;
-        let mut roles: Vec<u8> = abi.preserved().into_iter().chain(abi.clobbered()).collect();
+        let mut roles: Vec<u8> = abi
+            .preserved()
+            .into_iter()
+            .chain(abi.clobbered())
+            .map(Reg::number)
+            .collect();
         roles.sort_unstable();
         assert_eq!(roles, (1..32).collect::<Vec<u8>>());
         let clobbered = abi.clobbered();
         for register in abi.arguments().into_iter().chain(abi.results()) {
-            assert!(clobbered.contains(&register), "x{register}");
+            assert!(clobbered.contains(&register), "{register:?}");
         }
         assert_eq!(abi.results(), [abi.arguments()[0], abi.arguments()[1]]);
     }

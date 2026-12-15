@@ -57,6 +57,16 @@ pub mod wire;
 
 /// The ABI name of the integer register `register`, or `x<n>` for a number
 /// no register has.
+/// The ABI argument word a record's register number names (`x10` is word
+/// 0), if it names an argument register.
+fn argument_word(register: u8) -> Option<usize> {
+    let register = oer_tools_analysis_riscv_decode::Reg::of_number(register).ok()?;
+    oer_tools_analysis_riscv_model::CallAbi::RiscvInteger
+        .arguments()
+        .iter()
+        .position(|argument| *argument == register)
+}
+
 fn register_name(register: u8) -> String {
     oer_tools_analysis_riscv_decode::Reg::every()
         .get(usize::from(register))
@@ -64,4 +74,16 @@ fn register_name(register: u8) -> String {
             || format!("x{register}"),
             |&register| oer_tools_analysis_riscv_decode::register_name(register).to_owned(),
         )
+}
+
+#[cfg(test)]
+mod register_tests {
+    #[test]
+    fn an_argument_word_is_an_argument_register_s_place_and_nothing_else() {
+        assert_eq!(super::argument_word(10), Some(0));
+        assert_eq!(super::argument_word(17), Some(7));
+        assert_eq!(super::argument_word(9), None);
+        assert_eq!(super::argument_word(18), None);
+        assert_eq!(super::argument_word(40), None);
+    }
 }

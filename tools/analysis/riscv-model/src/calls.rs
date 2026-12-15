@@ -6,6 +6,7 @@
 //! dependencies describe consumed bits and physical result positions.
 use crate::{Deserialize, LocalBudgetExceeded, Serialize};
 use oer_tools_analysis_address::{Address, Image};
+use oer_tools_analysis_riscv_decode::Reg;
 
 /// Absence of proof and exhaustion of a local resource are different outcomes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -57,8 +58,8 @@ pub struct ArgumentConsumption {
 /// explicit so an inverted bit can never prove unchanged preservation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReturnedArgument {
-    pub argument: u8,
-    pub register: u8,
+    pub argument: Reg,
+    pub register: Reg,
     pub exact: [u32; 32],
     pub may: [u32; 32],
     pub inverted: u32,
@@ -93,17 +94,26 @@ pub struct CallSummary {
     pub arguments: ArgumentSummary,
 }
 impl CallSummary {
-    pub fn returns(&self, register: u8) -> bool {
+    pub fn returns(&self, register: Reg) -> bool {
         register
+            .number()
             .checked_sub(10)
             .is_some_and(|word| word < self.contract.map_or(2, |c| c.results))
     }
-    pub fn result(&self, register: u8) -> Option<&[u32]> {
+    /// Whether argument word `word` lies past the arguments of a signature
+    /// that alone gives this contract.
+    pub fn past_signature(&self, word: usize) -> bool {
+        self.contract_only
+            && self
+                .contract
+                .is_some_and(|shape| word >= usize::from(shape.arguments))
+    }
+    pub fn result(&self, register: Reg) -> Option<&[u32]> {
         if !self.returns(register) {
             return None;
         }
         self.results
-            .get(usize::from(register.checked_sub(10)?))?
+            .get(usize::from(register.number().checked_sub(10)?))?
             .as_deref()
     }
 }
@@ -141,5 +151,35 @@ pub struct UnknownCallBehavior;
 impl CallBehavior for UnknownCallBehavior {
     fn noreturn(&self, _: Callee<'_>) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn a_signature_s_contract_ends_at_its_arguments() {
+        let shape = Some(CallContract {
+            arguments: 2,
+            results: 1,
+        });
+        let signature = CallSummary {
+            contract: shape,
+            contract_only: true,
+            ..CallSummary::default()
+        };
+        assert!(!signature.past_signature(1));
+        assert!(signature.past_signature(2));
+        let computed = CallSummary {
+            contract: shape,
+            contract_only: false,
+            ..CallSummary::default()
+        };
+        assert!(!computed.past_signature(2));
+        assert!(!CallSummary::default().past_signature(7));
+        // Its results: `a0` only.
+        assert!(signature.returns(Reg::A0));
+        assert!(!signature.returns(Reg::A1));
     }
 }

@@ -202,8 +202,8 @@ impl Domain for Provenance {
         }
         Ok(())
     }
-    fn entry_source(register: u8, _: bool) -> bool {
-        register != 0 && register != 2
+    fn entry_source(register: Reg, _: bool) -> bool {
+        register != Reg::ZERO && register != Reg::SP
     }
     fn fact_known(value: &AbstractValue) -> ReadKnown {
         ReadKnown::from_fact(value)
@@ -415,7 +415,7 @@ impl Domain for Provenance {
         }
         Ok(result)
     }
-    fn call_constants(cell: &mut ReadCell<Self::Flow>, summary: &CallSummary, register: u8) {
+    fn call_constants(cell: &mut ReadCell<Self::Flow>, summary: &CallSummary, register: Reg) {
         if let Some(values) = CallAbi::RiscvInteger
             .results()
             .iter()
@@ -506,7 +506,7 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
                     else {
                         return None;
                     };
-                    node.input.map(|input| input.register(register.number()))
+                    node.input.map(|input| input.register(register))
                 })
                 .unwrap_or_default()
         } else {
@@ -540,9 +540,10 @@ impl<S> StoredProvenanceEvaluator<'_, '_, S> {
                             ReadOrigin::MissingResult { .. } | ReadOrigin::CallResult { .. } => {
                                 StoredBitsSource::Unknown
                             }
-                            ReadOrigin::Entry(register) => {
-                                StoredBitsSource::EntryRegister { register, low }
-                            }
+                            ReadOrigin::Entry(register) => StoredBitsSource::EntryRegister {
+                                register: register.number(),
+                                low,
+                            },
                             ReadOrigin::Load {
                                 address: loaded,
                                 width: loaded_width,
@@ -610,7 +611,7 @@ mod tests {
         value: Option<&AbstractValue>,
     ) -> Vec<StoredBits> {
         let mut input = ReadState::entry();
-        input.set(6, cell);
+        input.set(Reg::constant::<6>(), cell);
         if reads.engine.nodes.is_empty() {
             reads.engine.nodes.push(ReadNode {
                 instruction: ReadInstruction {
@@ -814,8 +815,8 @@ mod tests {
                 .expect("facts");
         let mut engine = FlowEngine::<Provenance>::new(facts.expressions());
         let mapping = ReturnedArgument {
-            argument: 10,
-            register: 10,
+            argument: Reg::A0,
+            register: Reg::A0,
             exact: std::array::from_fn(|i| 1 << i),
             may: [0; 32],
             inverted: 0,

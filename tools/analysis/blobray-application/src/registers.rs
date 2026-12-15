@@ -41,7 +41,7 @@ pub(crate) struct ReadObservations<'f, 'a, S> {
     summaries: &'f dyn CallSummaries,
     links: Option<CallLinks>,
     result_names: &'f [String],
-    result_sources: Vec<(u64, u8)>,
+    result_sources: Vec<(u64, Reg)>,
     symbolic_stores: bool,
 }
 
@@ -142,7 +142,7 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
                             .and_then(|callee| self.summaries.summary(callee))
                             .and_then(|summary| summary.contract);
                         let words = contract.map_or(1, |contract| contract.results);
-                        for register in 10..10 + words {
+                        for register in result_registers(words) {
                             self.result_sources.push((*offset, register));
                         }
                     }
@@ -205,7 +205,7 @@ impl<'f, 'a, S> ReadObservations<'f, 'a, S> {
                     function: self.function.clone(),
                     site,
                     callee: Box::new(callee),
-                    register,
+                    register: register.number(),
                     arguments: crate::call_arguments::arguments(
                         self.facts,
                         Address::of_field("call site", site)?,
@@ -415,7 +415,7 @@ fn candidates(value: &AbstractValue, c: &mut Work, emit: &mut CandidateSink<'_>)
 /// Query source selection wraps the same callee port; summaries remain unchanged.
 struct SelectedCalls<'s> {
     calls: Calls<'s>,
-    sources: &'s [(u64, u8)],
+    sources: &'s [(u64, Reg)],
 }
 impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for SelectedCalls<'s> {
     fn summary(&self, site: u64) -> Option<&'s CallSummary> {
@@ -424,8 +424,33 @@ impl<'s> oer_tools_analysis_blobray_analysis::registers::CallAt<'s> for Selected
     fn current(&self) -> Option<&'s CallSummary> {
         oer_tools_analysis_blobray_analysis::registers::CallAt::current(&self.calls)
     }
-    fn result_sources(&self) -> &[(u64, u8)] {
+    fn result_sources(&self) -> &[(u64, Reg)] {
         self.sources
+    }
+}
+
+/// The registers of a call's `words` result words, `a0` on: past the two the
+/// ABI returns, a register the read flow refuses as no result.
+fn result_registers(words: u8) -> impl Iterator<Item = Reg> {
+    CallAbi::RiscvInteger
+        .arguments()
+        .into_iter()
+        .take(usize::from(words))
+}
+
+#[cfg(test)]
+mod result_tests {
+    use super::*;
+
+    #[test]
+    fn a_call_s_result_words_are_its_registers_from_a0() {
+        assert_eq!(result_registers(0).count(), 0);
+        assert_eq!(result_registers(1).collect::<Vec<_>>(), [Reg::A0]);
+        assert_eq!(result_registers(2).collect::<Vec<_>>(), [Reg::A0, Reg::A1]);
+        assert_eq!(
+            result_registers(3).map(Reg::number).collect::<Vec<_>>(),
+            [10, 11, 12]
+        );
     }
 }
 

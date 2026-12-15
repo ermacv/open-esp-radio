@@ -1893,7 +1893,7 @@ fn evaluate(
         state = unknown_state();
         if let Some(abi) = abi {
             for r in abi.preserved() {
-                state[usize::from(r)] = incoming[usize::from(r)];
+                state[r.get()] = incoming[r.get()];
             }
         }
         // A call's result registers name its results whatever is assumed
@@ -1905,7 +1905,7 @@ fn evaluate(
                 .and_then(|callee| input.returns.summary(callee))
                 .is_some_and(|s| !s.returns(r))
             {
-                state[usize::from(r)] = Value::Unknown;
+                state[r.get()] = Value::Unknown;
                 continue;
             }
             let returned = match callee {
@@ -1919,13 +1919,13 @@ fn evaluate(
                 )?,
                 None => None,
             };
-            state[usize::from(r)] = match returned {
+            state[r.get()] = match returned {
                 Some(value) => value,
                 None => symbols.expression(
                     node.offset,
                     Expression::CallResult {
                         callsite: node.offset,
-                        register: r,
+                        register: r.number(),
                     },
                     c,
                 )?,

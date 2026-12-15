@@ -379,9 +379,9 @@ impl<F: FlowValue> ReadState<F> {
             registers: [ReadCell::default(); 32],
             slots: 0,
         };
-        state.set(0, ReadCell::constant(0));
+        state.set(Reg::ZERO, ReadCell::constant(0));
         state.set(
-            2,
+            Reg::SP,
             ReadCell {
                 flow: F::default(),
                 atom: ReadAtom::Stack(0),
@@ -390,20 +390,20 @@ impl<F: FlowValue> ReadState<F> {
         );
         state
     }
-    fn register(&self, register: u8) -> ReadCell<F> {
+    fn register(&self, register: Reg) -> ReadCell<F> {
         self.registers
-            .get(usize::from(register))
+            .get(register.get())
             .copied()
             .unwrap_or_default()
     }
     fn operand(&self, operand: Operand) -> ReadCell<F> {
         match operand {
-            Operand::Register(register) => self.register(register.number()),
+            Operand::Register(register) => self.register(register),
             Operand::Immediate(value) => ReadCell::constant(value),
         }
     }
-    fn set(&mut self, register: u8, value: ReadCell<F>) {
-        if let Some(slot) = self.registers.get_mut(usize::from(register)) {
+    fn set(&mut self, register: Reg, value: ReadCell<F>) {
+        if let Some(slot) = self.registers.get_mut(register.get()) {
             *slot = value;
         }
     }
@@ -417,7 +417,7 @@ struct ReadInstruction<'a> {
     branch: Option<(Comparison, Operand, Operand)>,
     flow: InstructionFlow,
     address: Option<&'a AbstractValue>,
-    value: Option<(u8, ReadAtom, ReadKnown)>,
+    value: Option<(Reg, ReadAtom, ReadKnown)>,
     address_atom: ReadAtom,
     source: Option<usize>,
     arguments: bool,
@@ -444,14 +444,14 @@ enum ReadOrigin<'a> {
         address: &'a AbstractValue,
         width: u8,
     },
-    Entry(u8),
+    Entry(Reg),
     CallResult {
         site: u64,
-        register: u8,
+        register: Reg,
     },
     MissingResult {
         site: u64,
-        register: u8,
+        register: Reg,
     },
 }
 struct ReadSource<'a> {
@@ -468,7 +468,7 @@ struct ReadEvent {
 #[derive(Clone, Copy)]
 struct ReadDispatch {
     producer: usize,
-    register: u8,
+    register: Reg,
     site: u64,
 }
 
@@ -503,7 +503,7 @@ struct FlowEngine<'f, 'a, D: Domain> {
     summary_mode: bool,
     audit_results: bool,
     entry_registers: u32,
-    result_sources: Vec<(u64, u8, usize)>,
+    result_sources: Vec<(u64, Reg, usize)>,
     audit_stack_gc_at: usize,
     prepared: bool,
     converged: bool,
@@ -726,8 +726,10 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     ..
                 } => {
                     if let Some(id) = self.at(*offset) {
+                        // The record's number, one step inside.
+                        let register = Reg::of_number(*register).map_err(|_| read_invariant())?;
                         self.node_mut(id)?.instruction.value =
-                            Some((*register, ReadAtom::from_fact(value), D::fact_known(value)));
+                            Some((register, ReadAtom::from_fact(value), D::fact_known(value)));
                     }
                 }
                 FunctionRecord::CallInputs { offset, .. } => {
@@ -775,7 +777,9 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                         {
                             self.dispatches.push(ReadDispatch {
                                 producer,
-                                register: *register,
+                                // The record's number, one step inside.
+                                register: Reg::of_number(*register)
+                                    .map_err(|_| read_invariant())?,
                                 site: *offset,
                             });
                         }
@@ -987,9 +991,9 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         }
         let mut entry = ReadState::entry();
         {
-            for register in 1..32 {
+            for register in Reg::every().into_iter().skip(1) {
                 if !D::entry_source(register, self.summary_mode)
-                    || self.entry_registers & (1 << register) == 0
+                    || self.entry_registers & (1 << register.number()) == 0
                 {
                     continue;
                 }
@@ -1012,7 +1016,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         }
         for &(site, register) in calls.result_sources() {
             c.checkpoint(1)?;
-            if self.at(site).is_none() || ![10, 11].contains(&register) {
+            if self.at(site).is_none() || ![Reg::A0, Reg::A1].contains(&register) {
                 return Err(read_invariant());
             }
             let source = self.sources.len();
@@ -1035,7 +1039,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             for id in 0..self.nodes.len() {
                 let instruction = self.node(id)?.instruction;
                 if instruction.call {
-                    for register in [10, 11] {
+                    for register in CallAbi::RiscvInteger.results() {
                         if calls
                             .summary(instruction.site)
                             .is_some_and(|s| !s.returns(register))
@@ -1124,7 +1128,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             if let InstructionFlow::Indirect { base, offset, .. } = instruction.flow {
                 let value = self.integer(
                     IntegerOp::Add,
-                    input.register(base.number()),
+                    input.register(base),
                     ReadCell::constant(offset as u32),
                     c,
                 )?;
@@ -1164,8 +1168,8 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         // stop there; they never poison other loads in the function.
         let opaque = instruction.opaque;
         if emit {
-            for register in 1..32 {
-                if opaque & (1 << register) != 0 {
+            for register in Reg::every().into_iter().skip(1) {
+                if opaque & (1 << register.number()) != 0 {
                     D::limit(
                         self,
                         input.register(register).flow,
@@ -1184,7 +1188,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             } => {
                 let value = self.integer(op, input.operand(left), input.operand(right), c)?;
                 if dest != Reg::ZERO {
-                    output.set(dest.number(), value);
+                    output.set(dest, value);
                 }
             }
             SemanticOp::Upper {
@@ -1194,7 +1198,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             } => {
                 if dest != Reg::ZERO {
                     output.set(
-                        dest.number(),
+                        dest,
                         if pc_relative {
                             ReadCell::default()
                         } else {
@@ -1205,7 +1209,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             }
             SemanticOp::Link { dest } | SemanticOp::Opaque { dest } => {
                 if dest != Reg::ZERO {
-                    output.set(dest.number(), ReadCell::default());
+                    output.set(dest, ReadCell::default());
                 }
             }
             SemanticOp::Memory {
@@ -1220,7 +1224,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             } => {
                 let address = self.integer(
                     IntegerOp::Add,
-                    input.register(base.number()),
+                    input.register(base),
                     ReadCell::constant(displacement as u32),
                     c,
                 )?;
@@ -1248,7 +1252,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 let mask = width_mask(width);
                 let bytes = width.bytes();
                 if let Some(source) = source {
-                    let value = input.register(source.number());
+                    let value = input.register(source);
                     if let Some(offset) = stack {
                         for byte in 0..usize::from(bytes) {
                             let flow =
@@ -1349,12 +1353,12 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     if let Some(dest) = dest
                         && dest != Reg::ZERO
                     {
-                        output.set(dest.number(), value);
+                        output.set(dest, value);
                     }
                 } else if let Some(dest) = dest
                     && dest != Reg::ZERO
                 {
-                    output.set(dest.number(), ReadCell::default());
+                    output.set(dest, ReadCell::default());
                 }
                 if emit
                     && matches!(kind, MemoryKind::Atomic | MemoryKind::FloatLoad)
@@ -1365,13 +1369,13 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             }
             SemanticOp::Unsupported => {
                 output.registers = ReadState::entry().registers;
-                output.set(2, ReadCell::default());
+                output.set(Reg::SP, ReadCell::default());
                 output.slots = 0;
             }
             SemanticOp::None | SemanticOp::Fence { .. } => {}
         }
         if let Some((register, atom, known)) = instruction.value
-            && register != 0
+            && register != Reg::ZERO
         {
             let mut value = output.register(register);
             if atom != ReadAtom::Unknown {
@@ -1470,11 +1474,11 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     self.limit_state(output, ReadLimitKind::UnsupportedOperation, c)?;
                 }
                 output.registers = ReadState::entry().registers;
-                output.set(2, ReadCell::default());
+                output.set(Reg::SP, ReadCell::default());
             }
         }
         if !self.audit_results && !self.result_sources.is_empty() && instruction.arguments {
-            for register in [10, 11] {
+            for register in CallAbi::RiscvInteger.results() {
                 if let Ok(index) = self
                     .result_sources
                     .binary_search_by_key(&(instruction.site, register), |&(site, register, _)| {
@@ -1550,25 +1554,22 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         calls: &dyn CallAt<'_>,
         c: &mut Work,
     ) -> Result<()> {
-        for register in abi.arguments() {
+        // Each argument register by its ABI word: `a0` is word 0.
+        for (word, register) in abi.arguments().into_iter().enumerate() {
             let consumed = calls
                 .summary(site)
                 .map(|s| &s.arguments)
-                .and_then(|s| s.consumed.get(usize::from(register - 10)).copied())
+                .and_then(|s| s.consumed.get(word).copied())
                 .unwrap_or(ArgumentConsumption {
                     exact: 0,
                     may: u32::MAX,
                 });
-            if calls.summary(site).is_some_and(|s| {
-                s.contract_only
-                    && s.contract
-                        .is_some_and(|shape| register >= 10 + shape.arguments)
-            }) {
+            if calls.summary(site).is_some_and(|s| s.past_signature(word)) {
                 D::narrow(self, input.register(register).flow, u32::MAX, false, c)?;
             }
             if let Some(bits) = calls
                 .summary(site)
-                .and_then(|s| s.narrowed_may.get(usize::from(register - 10)))
+                .and_then(|s| s.narrowed_may.get(word))
                 .copied()
                 .filter(|bits| *bits != 0)
             {
@@ -1589,7 +1590,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
         &mut self,
         input: ReadState<D::Flow>,
         summary: &ArgumentSummary,
-        register: u8,
+        register: Reg,
         c: &mut Work,
     ) -> Result<D::Flow> {
         let mut result = D::Flow::default();
@@ -1632,7 +1633,7 @@ impl<'f, 'a, S> ReadUsesEvaluator<'f, 'a, S> {
     ) -> Result<()> {
         self.engine.analyze(abi, decoder, select, calls, c)
     }
-    pub fn result_reads(&self, at: Address<S>, register: u8, c: &mut Work) -> Result<ReadUses> {
+    pub fn result_reads(&self, at: Address<S>, register: Reg, c: &mut Work) -> Result<ReadUses> {
         let site = u64::from(at.get());
         let source = self
             .engine

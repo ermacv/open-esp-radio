@@ -704,14 +704,19 @@ pub(super) fn analyze(
                                     c.checkpoint(1)?;
                                     let (origin, target) = match raw.origin {
                                         ArgumentSource::Entry(register) => {
-                                            (SignatureOrigin::Argument { register }, None)
+                                            (
+                                                SignatureOrigin::Argument {
+                                                    register: register.number(),
+                                                },
+                                                None,
+                                            )
                                         }
                                         ArgumentSource::MissingResult { site, register } => {
                                             let target = sites.at(site, function, catalog, c)?;
                                             (
                                                 SignatureOrigin::Result {
                                                     site,
-                                                    register,
+                                                    register: register.number(),
                                                     callee: target.clone(),
                                                 },
                                                 target,
@@ -789,19 +794,20 @@ pub(super) fn analyze(
                                 }
                                 let shape = signature.summary().contract;
                                 summary.value.contract = shape;
-                                for register in [10, 11] {
+                                // Each result register with its slot, `a0` first.
+                                for (slot, register) in
+                                    CallAbi::RiscvInteger.results().into_iter().enumerate()
+                                {
                                     if !summary.value.returns(register)
-                                        && let Some(result) = summary
-                                            .value
-                                            .results
-                                            .get_mut(usize::from(register - 10))
+                                        && let Some(result) = summary.value.results.get_mut(slot)
                                     {
                                         *result = None;
                                     }
                                 }
                                 summary.value.arguments.returned.retain(|r| {
                                     shape.is_none_or(|s| {
-                                        r.register < 10 + s.results && r.argument < 10 + s.arguments
+                                        r.register.number() < 10 + s.results
+                                            && r.argument.number() < 10 + s.arguments
                                     })
                                 });
                             }
@@ -1122,12 +1128,12 @@ fn argument_summary<S>(
     let mut observe = |origin, usage: &ReadUse, _: &mut Work| {
         let conflict = match origin {
             ArgumentSource::Entry(register) => {
-                rom_signature.is_some_and(|s| register >= 10 + s.arguments)
+                rom_signature.is_some_and(|s| register.number() >= 10 + s.arguments)
                     || usage.precision == ReadPrecision::Exact
                         && summaries
                             .current()
                             .and_then(|s| s.contract)
-                            .is_some_and(|s| register >= 10 + s.arguments)
+                            .is_some_and(|s| register.number() >= 10 + s.arguments)
             }
             ArgumentSource::MissingResult { .. } => usage.precision == ReadPrecision::Exact,
         };

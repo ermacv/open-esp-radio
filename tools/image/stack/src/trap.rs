@@ -484,10 +484,8 @@ impl State {
         self.pc = next;
         self.phase = Phase::Exit;
         let preserved = CallAbi::RiscvInteger.preserved();
-        for (register, value) in self.registers.iter_mut().enumerate() {
-            if register != 0
-                && !u8::try_from(register).is_ok_and(|register| preserved.contains(&register))
-            {
+        for (register, value) in Reg::every().into_iter().zip(self.registers.iter_mut()) {
+            if register != Reg::ZERO && !preserved.contains(&register) {
                 *value = Value::Unknown;
             }
         }

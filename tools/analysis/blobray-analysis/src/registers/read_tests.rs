@@ -908,3 +908,16 @@ fn a_store_through_sp_off_the_stack_is_a_spill_limit_not_a_store() {
         "{result:?}"
     );
 }
+
+#[test]
+fn a_summary_s_entry_sources_are_the_argument_registers() {
+    use super::domain::{Domain, Reads};
+    for register in Reg::every() {
+        assert_eq!(
+            <Reads as Domain>::entry_source(register, true),
+            (10..18).contains(&register.number()),
+            "{register:?}"
+        );
+        assert!(!<Reads as Domain>::entry_source(register, false));
+    }
+}
