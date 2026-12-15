@@ -118,7 +118,6 @@ fn pointer_rules_reject_invalid_facts_in_the_type_file() -> TestResult {
         ("points-to = \"RX_DESCRIPTOR\"", "points-to = \"MISSING\""),
         ("placement = \"dma-window\"", "placement = \"missing\""),
         ("width = 20, shift = 2", "width = 19, shift = 2"),
-        ("width = 20, shift = 2", "width = 20, shift = 32"),
         ("width = 20, shift = 2", "width = 20, shift = 13"),
         (
             "width = 20, shift = 2",
@@ -181,6 +180,23 @@ fn pointer_rules_reject_invalid_facts_in_the_type_file() -> TestResult {
         );
         assert!(error.path.ends_with("types/timg.toml"));
         assert_eq!(error.entity, "TIMG.DMA.ADDRESS");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_type_file_refuses_a_shift_past_bit_31_and_a_width_past_32_bits_where_it_is_read()
+-> TestResult {
+    for (to, refusal) in [
+        ("width = 20, shift = 32", "bit 32 is past bit 31"),
+        ("width = 33, shift = 2", "a width of 33 bits is past 32"),
+    ] {
+        let fixture = fixture()?;
+        fixture.edit("types/timg.toml", "width = 20, shift = 2", to)?;
+        let error = fixture.rejection()?;
+        assert!(matches!(error.kind, ErrorKind::Parse(_)), "{to}: {error}");
+        assert!(error.to_string().contains(refusal), "{to}: {error}");
+        assert!(error.path.ends_with("types/timg.toml"));
     }
     Ok(())
 }
