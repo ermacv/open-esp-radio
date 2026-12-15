@@ -380,7 +380,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::CalibrationSensorIndex,
-        [u32::from(common.sensor_index)],
+        [u32::from(common.sensor_range.index())],
     );
     words(
         readings,

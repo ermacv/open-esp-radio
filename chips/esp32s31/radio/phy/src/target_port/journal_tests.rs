@@ -589,8 +589,9 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
             _ => None,
         })
         .collect();
-    let pairs: std::vec::Vec<(Address, u8)> = (0..)
-        .map_while(|index| parameters.initialization_stage_two_pair(index))
+    let pairs: std::vec::Vec<(Address, u8)> = crate::analog::i2c::StageTwoPair::every()
+        .into_iter()
+        .map(|index| parameters.initialization_stage_two_pair(index))
         .flat_map(|pair| [pair.host_0, pair.host_1])
         .collect();
     assert_eq!(pairs.len(), 44, "the stage's 22 pairs");

@@ -248,7 +248,7 @@ fn over<A: Answers, T>(
 const fn at(celsius: i16) -> crate::PhyTemperatureOutcome {
     crate::PhyTemperatureOutcome {
         temperature: celsius,
-        sensor_index: 2,
+        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
         next_dac: 15,
         found_dac: 15,
     }

@@ -366,7 +366,7 @@ fn the_program_writes_its_results_into_the_state() {
     });
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
         temperature: 33,
-        sensor_index: 2,
+        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
         next_dac: 15,
         found_dac: 15,
     });

@@ -5,32 +5,12 @@
 //! leaves are the complete rev0 ROM conversions used by
 //! `phy_bt_tx_gain_init`.
 
-/// Convert the three Bluetooth gain indices to their baseband encodings.
+/// The baseband encodings of the three Bluetooth gain indices, in order.
 ///
 /// Basis: complete rev0 ROM `phy_bt_index_to_bb` at `0x2f82_6b1a`, size
-/// `0x1c`. All values outside the two nonzero indices map to zero.
-#[inline]
-pub const fn bluetooth_gain_index_to_baseband(index: u32) -> u32 {
-    match index {
-        1 => 0x80,
-        2 => 0x100,
-        _ => 0,
-    }
-}
-
-/// Convert a Bluetooth baseband gain encoding back to its table index.
-///
-/// Basis: complete rev0 ROM `phy_bt_bb_to_index` at `0x2f82_6b36`, size
-/// `0x1c`. Noncanonical encodings map to index zero exactly as in ROM.
-#[inline]
-#[cfg(test)]
-pub const fn bluetooth_baseband_to_gain_index(baseband: u32) -> u32 {
-    match baseband {
-        0x80 => 1,
-        0x100 => 2,
-        _ => 0,
-    }
-}
+/// `0x1c`: indices one and two encode 0x80 and 0x100, every other zero; its
+/// callers pass the three indices.
+pub(crate) const BLUETOOTH_GAIN_BASEBAND: [u16; 3] = [0, 0x80, 0x100];
 
 // ESP32-S31 BT/154 gain profile from `phy_bt_get_tx_tab_new` in esp-phy-lib
 // 20f1db053a0e6cb9f1c09d255c43bf42483041d0, libphy.a SHA-256
@@ -128,17 +108,11 @@ pub fn calculate_bluetooth_tx_gain(
     };
     let mut generator = begin_bluetooth_tx_gain(parameters);
     // The sixteen entries in order, each written into its three images.
-    for (entry, ((word_72, word_64), word_32)) in (0_u8..).zip(
-        image
-            .output_72
-            .iter_mut()
-            .zip(image.output_64.iter_mut())
-            .zip(image.output_32.iter_mut()),
-    ) {
+    for entry in oer_portable_bounded::Index::<16>::every() {
         let (value, gain) = next_bluetooth_tx_gain(&mut generator, entry);
-        *word_72 = value.gain_72;
-        *word_64 = gain;
-        *word_32 = value.gain_32;
+        *entry.slot(&mut image.output_72) = value.gain_72;
+        *entry.slot(&mut image.output_64) = gain;
+        *entry.slot(&mut image.output_32) = value.gain_32;
     }
     image
 }
@@ -157,10 +131,10 @@ pub(crate) const fn begin_bluetooth_tx_gain(
 #[inline(always)]
 pub(crate) fn next_bluetooth_tx_gain(
     generator: &mut crate::tx::gain::Generator,
-    entry: u8,
+    entry: oer_portable_bounded::Index<16>,
 ) -> (crate::tx::gain::Value, PhyBluetoothBasebandGain) {
     // The ROM's 16-bit arithmetic: an entry below sixteen, no wrap.
-    let driver = i16::from(entry).wrapping_mul(12).wrapping_sub(96);
+    let driver = i16::from(entry.to_u8()).wrapping_mul(12).wrapping_sub(96);
     let target = generator
         .target
         .wrapping_add(crate::calibration::math::saturate_signed(i32::from(driver), 80, -72) as i16);

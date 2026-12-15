@@ -137,7 +137,7 @@ impl PhyTxIqInitOutcome {
         external_dcode: [0; 2],
         temperature: crate::PhyTemperatureOutcome {
             temperature: 0,
-            sensor_index: 0,
+            sensor_range: crate::analog::temperature::TemperatureRange::Dac5,
             next_dac: 0,
             found_dac: 0,
         },

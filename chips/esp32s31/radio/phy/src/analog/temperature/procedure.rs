@@ -57,8 +57,8 @@ impl TemperatureRange {
         }
     }
 
-    /// The range's index in the table.
-    const fn index(self) -> u8 {
+    /// The range's index in the table: the word the probes' record carries.
+    pub const fn index(self) -> u8 {
         match self {
             Self::Dac5 => 0,
             Self::Dac7 => 1,
@@ -222,7 +222,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     }
     Ok(PhyTemperatureOutcome {
         temperature,
-        sensor_index: current.index(),
+        sensor_range: current,
         next_dac: next.dac(),
         found_dac: dac,
     })

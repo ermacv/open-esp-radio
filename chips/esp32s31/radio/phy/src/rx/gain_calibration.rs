@@ -26,8 +26,17 @@ pub struct PhyRxDcCalibrationRequest {
     pub stage: PhyRxDcCalibrationStage,
     pub control: u16,
     pub initial: [u16; 2],
-    pub gain_index: u8,
+    pub correction: Correction,
     pub rx_saturation: crate::rx::saturation::RxSaturation,
+}
+
+/// How far a baseband round may move each code: the whole correction, or
+/// at most five codes (the Wi-Fi bank above its second gain, as
+/// `phy_pbus_rx_dco_cal_1step_new` limits it).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Correction {
+    Whole,
+    Saturated,
 }
 
 /// Which of a baseband round's two measurements: the low level's, kept
@@ -163,7 +172,7 @@ impl PhyRxDcCalibrationPolicyState {
                 correction_i = 0;
                 correction_q = 0;
             }
-            if request.bank == PhyRxGainDcBank::Wifi && request.gain_index > 1 {
+            if request.correction == Correction::Saturated {
                 correction_i = saturate_signed_5(correction_i);
                 correction_q = saturate_signed_5(correction_q);
             }
@@ -289,28 +298,27 @@ impl PhyRxGainTables {
     };
 }
 
-pub(crate) const fn rx_on(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
+/// The PBUS paths the receive calibrations force on, in the vendor's
+/// order: `phy_rx_gain_dc_init`'s and `phy_rxiq_cal_init`'s seven.
+pub(crate) const RX_ON: [ForceTest; 7] = [
+    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
+    ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
+    ForceTest::new(
+        PbusPoint::new(Selector::Rfrx, PbusPath::Second),
+        crate::analog::pbus::RX_PATH as u16,
+    ),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+];
 
-pub(crate) const fn rx_off(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
+/// The three the gain calibration's take-down forces off, in order.
+pub(crate) const RX_OFF: [ForceTest; 3] = [
+    ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
+    ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
+];
 
 /// Radio control codes `phy_rxdc_fine_cal` forces before each of its searches.
 const FINE_CODE_TABLE: [u16; FINE_CODES] = [0x00, 0x20, 0x30, 0x38, 0x3c];
@@ -324,43 +332,33 @@ pub(crate) fn fine_code(index: FinePosition) -> u16 {
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three
-/// independently completed PBus commands. The final command's vendor
-/// `phy_param[0x002]` dependency is an explicit Rust-owned input.
-pub(crate) const fn set_rx_gain_transaction(encoded_gain: u32, transaction: u8) -> ForceTest {
-    match transaction {
-        0 => ForceTest::new(
+/// independently completed PBus commands, in order. The final command's
+/// vendor `phy_param[0x002]` dependency is an explicit Rust-owned input.
+pub(crate) const fn set_rx_gain(encoded_gain: u32) -> [ForceTest; 3] {
+    [
+        ForceTest::new(
             PbusPoint::new(Selector::Bb, PbusPath::Second),
             (((encoded_gain << 6) & 0x1c0) | ((encoded_gain >> 4) & 0x3f)) as u16,
         ),
-        1 => ForceTest::new(
+        ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::First),
             (((encoded_gain >> 12) & 0x38) | ((encoded_gain >> 12) & 7) | 0x40) as u16,
         ),
-        _ => ForceTest::new(
+        ForceTest::new(
             PbusPoint::new(Selector::Rfrx, PbusPath::Second),
             crate::analog::pbus::RX_PATH as u16,
         ),
-    }
+    ]
 }
 
-/// Exact stack-local lookup constructed by vendor `phy_bt_rx_mx_dgain`.
-///
-/// Indices 0..=8 select zero, index 9 selects four, and index 10 (plus the
-/// out-of-range fallback) selects seven.
-const fn shared_mixer_dgain(index: u8) -> u8 {
-    if index >= 10 {
-        7
-    } else if index == 9 {
-        4
-    } else {
-        0
-    }
-}
+/// The mixer's digital gain of each of the shared bank's eleven gains, the
+/// stack-local table vendor `phy_bt_rx_mx_dgain` builds.
+pub(crate) const SHARED_MIXER_DGAIN: [u8; 11] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 7];
 
-pub(crate) const fn shared_mixer_dgain_transaction(index: u8) -> ForceTest {
+pub(crate) fn shared_mixer_dgain_transaction(gain: oer_portable_bounded::Index<11>) -> ForceTest {
     ForceTest::new(
         PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-        ((crate::analog::pbus::RX_PATH & 0xf8) | shared_mixer_dgain(index)) as u16,
+        u16::from((crate::analog::pbus::RX_PATH & 0xf8) | gain.read(&SHARED_MIXER_DGAIN)),
     )
 }
 

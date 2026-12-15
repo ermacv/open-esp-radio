@@ -146,21 +146,20 @@ pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUP_COUNT as usize] = {
     boundaries
 };
 
-/// The table's entries: their group, their place in it, the boundary its
-/// first entry publishes, and their command, from 0x200 on.
+/// The table's entries: the boundary a group's first entry publishes,
+/// the entry's data word ([`data_word`] of its group and place) and its
+/// command, from 0x200 on.
 #[derive(Clone, Copy)]
 pub(super) struct Slot {
-    group: u8,
-    pub(super) index: u8,
     pub(super) boundary: Option<PbusMemoryGroupBoundary>,
+    pub(super) word: u32,
     pub(super) command: PbusMemoryCommand,
 }
 
 /// The slot every place of the table holds before it is built.
 const FILLER: Slot = Slot {
-    group: 0,
-    index: 0,
     boundary: None,
+    word: 0,
     command: match PbusMemoryCommand::new(0x200) {
         Some(command) => command,
         None => panic!("the first command fits ten bits"),
@@ -192,9 +191,8 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
                 panic!("the table holds every group's entries");
             };
             *place = Slot {
-                group,
-                index,
                 boundary: if index == 0 { Some(*boundary) } else { None },
+                word: data_word(group, index),
                 command: match PbusMemoryCommand::new(0x200 + entry) {
                     Some(command) => command,
                     None => panic!("every command fits ten bits"),
@@ -220,7 +218,7 @@ pub(crate) fn pbus_memory(
         oer_chips_esp32s31_hal::radio::phy::memory::program_pbus_memory_entry(
             registers,
             slot.boundary,
-            data_word(slot.group, slot.index),
+            slot.word,
             slot.command,
         );
     }

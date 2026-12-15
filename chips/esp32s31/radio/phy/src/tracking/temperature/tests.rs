@@ -42,7 +42,7 @@ fn undated_replacement_cannot_inherit_a_previous_measurement_time() {
     );
     let outcome = PhyTemperatureOutcome {
         temperature: 20,
-        sensor_index: 2,
+        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
         next_dac: 15,
         found_dac: 15,
     };
@@ -70,7 +70,7 @@ fn acquisition_provenance_fails_closed_for_unrepresentable_duration_or_reversed_
     let mut state = PhyState::new(PhyConfig::production());
     let outcome = PhyTemperatureOutcome {
         temperature: 20,
-        sensor_index: 2,
+        sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
         next_dac: 15,
         found_dac: 15,
     };

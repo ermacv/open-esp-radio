@@ -174,7 +174,7 @@ struct CommonPhyState {
     temperature_acquisition: crate::tracking::temperature::StoredAcquisition,
     references: TemperatureReferences,
     tracking_gain_base: i8,
-    sensor_index: u8,
+    sensor_range: crate::analog::temperature::TemperatureRange,
     /// The cold calibration's results: written whole by it, from
     /// [`crate::calibration::cold::ColdResults::UNMEASURED`] at every
     /// registration.
@@ -234,7 +234,7 @@ pub struct PhyCommonCalibration {
     /// `phy_param[302]`, which the vendor's retained calibration restores and
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: i16,
-    pub sensor_index: u8,
+    pub sensor_range: crate::analog::temperature::TemperatureRange,
     pub rc_result: u8,
     pub filter_dcap: [u8; 5],
     pub dcode: [u8; 8],
@@ -278,7 +278,7 @@ impl PhyState {
                     crate::tracking::temperature::StoredAcquisition::UNOBSERVED,
                 references: TemperatureReferences::ZERO,
                 tracking_gain_base: 0,
-                sensor_index: 2,
+                sensor_range: crate::analog::temperature::TemperatureRange::Dac15,
                 cold: crate::calibration::cold::ColdResults::UNMEASURED,
             },
             wifi: WifiPhyState {
@@ -425,7 +425,7 @@ impl PhyState {
         self.common.temperature_acquisition = crate::tracking::temperature::StoredAcquisition::new(
             crate::tracking::temperature::Acquisition::Undated,
         );
-        self.common.sensor_index = outcome.sensor_index;
+        self.common.sensor_range = outcome.sensor_range;
     }
 
     /// Retained sensor value and its acquisition provenance, independent of
@@ -686,7 +686,7 @@ impl PhyState {
                 rxcal_reference_temperature: self.common.references.common(),
                 txcal_reference_temperature: self.common.references.transmit(),
                 power_reference_temperature: self.common.references.power(),
-                sensor_index: self.common.sensor_index,
+                sensor_range: self.common.sensor_range,
                 rc_result: self.common.cold.parameter().rc().result(),
                 filter_dcap: self.common.cold.parameter().filter_dcap().codes(),
                 dcode: self.wifi.tx.dcode().codes,

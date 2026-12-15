@@ -35,7 +35,7 @@ fn record_addresses_match_the_rom_arithmetic() {
         while let Some(written) = word {
             assert_eq!(
                 record_address(current, written).get(),
-                super::phy_get_freq_mem_addr(0x20, 7, current.index().into(), word_index * 3)
+                super::phy_get_freq_mem_addr(0x20, 7, current.to_u32(), word_index * 3)
             );
             words += 1;
             word_index += 1;
@@ -100,19 +100,19 @@ fn crystal_duty_preserves_both_unsigned_vendor_boundaries() {
 #[test]
 fn record_packs_cap_sdm_and_duty_without_a_backing_table() {
     assert_eq!(
-        phy_frequency_memory_record(REQUEST, 0)
+        phy_frequency_memory_record(REQUEST, TableEntry::constant::<0>())
             .payloads()
             .map(payload_bits),
         [0x00a8_bfc8, 0x0030_0000, 0x35]
     );
     assert_eq!(
-        phy_frequency_memory_record(REQUEST, 64)
+        phy_frequency_memory_record(REQUEST, TableEntry::constant::<64>())
             .payloads()
             .map(payload_bits),
         [0x00a9_ff18, 0x0032_2222, 0x35]
     );
     assert_eq!(
-        phy_frequency_memory_record(REQUEST, 84)
+        phy_frequency_memory_record(REQUEST, TableEntry::constant::<84>())
             .payloads()
             .map(payload_bits),
         [0x00ae_ff31, 0x0032_cccc, 0x35]
@@ -150,9 +150,12 @@ fn modeled_frequency_records_match_the_old_packing() {
                     )),
                 ];
                 assert_eq!(
-                    phy_frequency_memory_record(request, index)
-                        .payloads()
-                        .map(payload_bits),
+                    phy_frequency_memory_record(
+                        request,
+                        TableEntry::try_from_byte(index).expect("an entry of the table"),
+                    )
+                    .payloads()
+                    .map(payload_bits),
                     old
                 );
             }

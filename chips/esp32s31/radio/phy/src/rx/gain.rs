@@ -19,12 +19,11 @@ use crate::{
     rx::{
         dc_offset::{ControlCleared, PhyRxDcMinimumRequest, rx_dc_minimum},
         gain_calibration::{
-            Convergence, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
+            Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
-            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables,
-            SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
-            calibration_threshold, fine_code, rx_off, rx_on, set_rx_gain_transaction,
-            shared_mixer_dgain_transaction,
+            PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, RX_OFF,
+            RX_ON, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
+            calibration_threshold, fine_code, set_rx_gain, shared_mixer_dgain_transaction,
         },
     },
     scope::{Level, within},
@@ -66,10 +65,16 @@ pub struct PhyRxGainInitParameters {
 /// count as the vendor's `phy_set_rx_gain_table` stores them
 /// (`phy_param+0x121` for Wi-Fi, `+0x120` for the shared bank): constants
 /// of the build, evaluated here at compile time.
-pub(crate) const WIFI_TABLE_LAST_INDEX: u8 =
-    capped(crate::calibration::baseband::WIFI_RX_GAIN_TABLE.last_index);
-pub(crate) const SHARED_TABLE_LAST_INDEX: u8 =
-    capped(crate::calibration::baseband::SHARED_RX_GAIN_TABLE.last_index);
+pub(crate) const WIFI_TABLE_LAST_INDEX: u8 = capped(
+    crate::calibration::baseband::WIFI_RX_GAIN_TABLE
+        .last
+        .to_u8(),
+);
+pub(crate) const SHARED_TABLE_LAST_INDEX: u8 = capped(
+    crate::calibration::baseband::SHARED_RX_GAIN_TABLE
+        .last
+        .to_u8(),
+);
 
 const fn capped(last: u8) -> u8 {
     if last < crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT {
@@ -110,11 +115,6 @@ const SEARCH_SETTLE: SettleLimit = match SettleLimit::new(oer_portable_time::Dur
     None => panic!("the search's settle lies within the longest a settle may wait"),
 };
 
-/// The PBUS paths the calibration forces on, as the bank's set-up writes
-/// them; the take-down's three are its `rx_off`.
-const RX_ON_COUNT: u8 = 7;
-const RX_OFF_COUNT: u8 = 3;
-
 /// A search round's measurements: whether each is the high one, and the
 /// level forced before it. A baseband round measures at its low level and
 /// then its high one; a radio round once, with no level.
@@ -146,9 +146,9 @@ pub(crate) const RX_GAIN_BOUND: oer_portable_time::Duration = {
     let gains = wifi * (7 * force + baseband) + shared * (8 * force + baseband);
     let fine = FINE_CODES as u64 * (force + radio);
     let bank = crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-        + (RX_ON_COUNT + RX_OFF_COUNT) as u64 * force
+        + (RX_ON.len() + RX_OFF.len()) as u64 * force
         + 3;
-    let publish = 2 * (2 * RX_ON_COUNT as u64 * force + 3);
+    let publish = 2 * (2 * RX_ON.len() as u64 * force + 3);
     oer_portable_time::Duration::from_micros(2 * bank + force + 2 * field + gains + fine + publish)
 };
 #[cfg(test)]
@@ -209,7 +209,7 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     }
     oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_gain_limits(
         registers,
-        generated_table(PhyRxGainBank::Wifi).last_index,
+        generated_table(PhyRxGainBank::Wifi).last.to_u8(),
     );
     // REDUNDANT: the IQ correction's enable, the second of three in a
     // registration's baseband: the RX table's init's `phy_reg_init` wrote
@@ -292,6 +292,10 @@ struct Search<'a, K: ?Sized> {
 trait GainBank<const N: usize> {
     const BANK: PhyRxGainDcBank;
     fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<N>, convergence: Convergence);
+    /// The force `gain` adds after its gain's three, if any.
+    fn mixer(gain: Index<N>) -> Option<ForceTest>;
+    /// How far `gain`'s baseband rounds move each code.
+    fn correction(gain: Index<N>) -> Correction;
 }
 
 /// The shared radio's eleven gains.
@@ -302,6 +306,12 @@ impl GainBank<{ SHARED_CALIBRATION_GAIN.len() }> for SharedGains {
     fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<11>, convergence: Convergence) {
         quality.record_shared(gain, convergence);
     }
+    fn mixer(gain: Index<11>) -> Option<ForceTest> {
+        Some(shared_mixer_dgain_transaction(gain))
+    }
+    fn correction(_: Index<11>) -> Correction {
+        Correction::Whole
+    }
 }
 
 /// Wi-Fi's eight gains.
@@ -311,6 +321,16 @@ impl GainBank<{ WIFI_CALIBRATION_GAIN.len() }> for WifiGains {
     const BANK: PhyRxGainDcBank = PhyRxGainDcBank::Wifi;
     fn recorded(quality: &mut PhyRxGainDcQuality, gain: Index<8>, convergence: Convergence) {
         quality.record_wifi_baseband(gain, convergence);
+    }
+    fn mixer(_: Index<8>) -> Option<ForceTest> {
+        None
+    }
+    fn correction(gain: Index<8>) -> Correction {
+        if gain.get() > 1 {
+            Correction::Saturated
+        } else {
+            Correction::Whole
+        }
     }
 }
 
@@ -329,8 +349,8 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         let bank = B::BANK;
         let mut position = Some(Index::<N>::FIRST);
         while let Some(gain) = position {
-            let index = gain.to_u8();
-            let baseband = if bank == PhyRxGainDcBank::Wifi && index != 0 {
+            let first = gain == Index::<N>::FIRST;
+            let baseband = if bank == PhyRxGainDcBank::Wifi && !first {
                 FinePosition::FIRST.read(fine_dc)
             } else {
                 [DCO_UNSET; 2]
@@ -347,39 +367,29 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                     PbusPoint::new(Selector::DcoB, PbusPath::Second),
                     baseband[1],
                 ),
-                set_rx_gain_transaction(encoded, 0),
-                set_rx_gain_transaction(encoded, 1),
-                set_rx_gain_transaction(encoded, 2),
             ]
-            .into_iter();
+            .into_iter()
+            .chain(set_rx_gain(encoded))
+            .chain(B::mixer(gain));
             for command in &mut commands {
                 force(self.counter, registers, command, record, SITE)?;
-            }
-            if bank == PhyRxGainDcBank::Shared {
-                force(
-                    self.counter,
-                    registers,
-                    shared_mixer_dgain_transaction(index),
-                    record,
-                    SITE,
-                )?;
             }
             let request = PhyRxDcCalibrationRequest {
                 bank,
                 stage: PhyRxDcCalibrationStage::Baseband,
                 control: SEARCH_CONTROL,
-                initial: if index == 0 {
+                initial: if first {
                     [DCO_UNSET; 2]
                 } else {
                     Index::<N>::FIRST.read(index_dc)
                 },
-                gain_index: index,
+                correction: B::correction(gain),
                 rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<R>(registers, record, request)?;
             *gain.slot(index_dc) = outcome.configuration;
             B::recorded(&mut self.quality, gain, outcome.converged);
-            if bank == PhyRxGainDcBank::Wifi && index == 0 {
+            if bank == PhyRxGainDcBank::Wifi && first {
                 self.fine::<R>(registers, record, fine_dc)?;
             }
             position = gain.next();
@@ -410,7 +420,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 stage: PhyRxDcCalibrationStage::Radio,
                 control: SEARCH_CONTROL,
                 initial: current,
-                gain_index: 0,
+                correction: Correction::Whole,
                 rx_saturation: self.dc.rx_saturation,
             };
             let outcome = self.search::<R>(registers, record, request)?;
@@ -530,8 +540,8 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     let level = Debug::<K, R> { counter, registers };
     within(level, |level| {
         let registers = level.registers();
-        for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(counter, registers, rx_on(index), record, SITE)?;
+        for command in RX_ON {
+            crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
@@ -543,14 +553,14 @@ fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                 phy_generated_rx_gain_memory_entry(tables, memory, bank, table, entry),
             );
             match entry.next() {
-                Some(next) if entry.to_u8() != table.last_index => entry = next,
+                Some(next) if entry != table.last => entry = next,
                 _ => break,
             }
         }
         pbus::configure_rx_clock(registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(registers, PhyClockPair::Disabled);
-        for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(counter, registers, rx_on(index), record, SITE)?;
+        for command in RX_ON {
+            crate::analog::pbus::force(counter, registers, command, record, SITE)?;
         }
         Ok(())
     })
@@ -633,14 +643,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
             WaitSite::RxGainFrequency,
         )?;
         oer_chips_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(self.registers));
-        for index in 0..RX_ON_COUNT {
-            crate::analog::pbus::force(
-                self.counter,
-                self.registers,
-                rx_on(index),
-                self.record,
-                SITE,
-            )?;
+        for command in RX_ON {
+            crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)?;
         }
         pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
@@ -652,14 +656,10 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = None;
-        for index in 0..RX_OFF_COUNT {
-            if let Err(fault) = crate::analog::pbus::force(
-                self.counter,
-                self.registers,
-                rx_off(index),
-                self.record,
-                SITE,
-            ) {
+        for command in RX_OFF {
+            if let Err(fault) =
+                crate::analog::pbus::force(self.counter, self.registers, command, self.record, SITE)
+            {
                 first = first.or(Some(fault));
             }
         }
@@ -804,3 +804,31 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
 const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SEARCH_SETTLE_MICROS {
     panic!("the spun limit holds the search's settle");
 };
+
+#[cfg(test)]
+mod tests {
+    use super::{Correction, GainBank, Index, SharedGains, WifiGains};
+
+    /// The Wi-Fi bank's baseband search above its second gain is saturated,
+    /// at its first two whole; the shared bank's always whole, and only it
+    /// forces the mixer.
+    #[test]
+    fn each_bank_s_gains_name_their_correction_and_mixer() {
+        use Correction::{Saturated, Whole};
+        let expected = [
+            Whole, Whole, Saturated, Saturated, Saturated, Saturated, Saturated, Saturated,
+        ];
+        for gain in Index::<8>::every() {
+            assert_eq!(
+                WifiGains::correction(gain),
+                gain.read(&expected),
+                "{gain:?}"
+            );
+            assert_eq!(WifiGains::mixer(gain), None);
+        }
+        for gain in Index::<11>::every() {
+            assert_eq!(SharedGains::correction(gain), Correction::Whole);
+            assert!(SharedGains::mixer(gain).is_some());
+        }
+    }
+}

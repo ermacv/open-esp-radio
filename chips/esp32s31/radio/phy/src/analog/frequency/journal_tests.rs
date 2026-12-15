@@ -121,7 +121,7 @@ fn table_words(request: PhyFrequencyTableRequest) -> Vec<(u16, u32, u8)> {
     let mut expected = Vec::new();
     let mut entry = Some(TableEntry::FIRST);
     while let Some(current) = entry {
-        let record = phy_frequency_memory_record(request, current.index());
+        let record = phy_frequency_memory_record(request, current);
         let mut word = Some(RecordWord::CapAndSdm);
         while let Some(written) = word {
             expected.push((

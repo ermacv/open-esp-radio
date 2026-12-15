@@ -206,30 +206,14 @@ pub enum PhyTxDcMode {
 }
 
 impl PhyTxDcMode {
-    const fn gain_count(self) -> u8 {
+    /// The baseband gains the mode searches, in order: Wi-Fi's five of
+    /// `phy_get_tx_bb_gain`'s table, Bluetooth's three of
+    /// `phy_bt_index_to_bb`.
+    const fn gains(self) -> &'static [u16] {
         match self {
-            Self::Wifi => PHY_TX_DC_GAIN_COUNT,
-            Self::Bluetooth { .. } => 3,
+            Self::Wifi => &TX_GAINS,
+            Self::Bluetooth => &crate::calibration::bluetooth::BLUETOOTH_GAIN_BASEBAND,
         }
-    }
-
-    const fn selected_gain(self, gain_index: u8) -> u16 {
-        match self {
-            Self::Wifi => tx_bb_gain(gain_index),
-            Self::Bluetooth { .. } => {
-                crate::calibration::bluetooth::bluetooth_gain_index_to_baseband(gain_index as u32)
-                    as u16
-            }
-        }
-    }
-}
-
-/// The gain of `index`. An index past the table is the ROM's own case,
-/// which answers 128.
-pub const fn tx_bb_gain(index: u8) -> u16 {
-    match TX_GAINS.split_at_checked(index as usize) {
-        Some((_, [gain, ..])) => *gain,
-        _ => 128,
     }
 }
 
@@ -543,11 +527,12 @@ pub fn tx_dc<'a, K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
                     let (registers, record) = exiting.parts();
                     place.dco = [[INITIAL_DCO; 4]; PHY_TX_DC_GAIN_COUNT as usize];
                     let mut gain = Some(GainPosition::FIRST);
-                    while let Some(this) = gain.filter(|gain| gain.to_u8() < mode.gain_count()) {
+                    for &baseband in mode.gains() {
+                        let Some(this) = gain else { break };
                         for command in [
                             ForceTest::new(
                                 PbusPoint::new(Selector::Bb, PbusPath::Second),
-                                mode.selected_gain(this.to_u8()),
+                                baseband,
                             ),
                             ForceTest::new(
                                 PbusPoint::new(Selector::DcoA, PbusPath::Second),

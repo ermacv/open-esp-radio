@@ -48,24 +48,8 @@ const PHY_FREQUENCY_MEMORY_ENTRY_STRIDE: u16 = 7;
 const PHY_FREQUENCY_MEMORY_WORD_STRIDE: u16 = 3;
 const PHY_FREQUENCY_MEMORY_MODE: u8 = 7;
 
-/// One entry of the frequency table, below the table's count by construction.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TableEntry(u8);
-
-impl TableEntry {
-    const FIRST: Self = Self(0);
-
-    const fn next(self) -> Option<Self> {
-        match self.0.checked_add(1) {
-            Some(next) if next < PHY_FREQUENCY_TABLE_ENTRY_COUNT => Some(Self(next)),
-            _ => None,
-        }
-    }
-
-    const fn index(self) -> u8 {
-        self.0
-    }
-}
+/// One entry of the frequency table.
+type TableEntry = oer_portable_bounded::Index<{ PHY_FREQUENCY_TABLE_ENTRY_COUNT as usize }>;
 
 /// One word of a frequency-memory record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,16 +78,16 @@ const fn record_address(entry: TableEntry, word: RecordWord) -> FrequencyMemoryA
     const BASE: u8 = PHY_RF_FREQUENCY_MEMORY_BASE;
     match word {
         RecordWord::CapAndSdm => {
-            FrequencyMemoryAddress::scaled::<{ STRIDE as u32 }, { BASE as u32 }>(entry.index())
+            FrequencyMemoryAddress::scaled::<{ STRIDE as u32 }, { BASE as u32 }>(entry.to_u8())
         }
         RecordWord::SdmHigh => FrequencyMemoryAddress::scaled::<
             { STRIDE as u32 },
             { BASE as u32 + WORD as u32 },
-        >(entry.index()),
+        >(entry.to_u8()),
         RecordWord::XtalDuty => FrequencyMemoryAddress::scaled::<
             { STRIDE as u32 },
             { BASE as u32 + 2 * WORD as u32 },
-        >(entry.index()),
+        >(entry.to_u8()),
     }
 }
 
@@ -186,10 +170,11 @@ const fn interpolated_cap(low: u16, high: u16, index: u8) -> u16 {
 }
 
 /// Reproduce one packed three-word `phy_wr_rf_freq_mem` input record.
-pub const fn phy_frequency_memory_record(
+pub(crate) const fn phy_frequency_memory_record(
     request: PhyFrequencyTableRequest,
-    index: u8,
+    entry: TableEntry,
 ) -> PhyFrequencyMemoryRecord {
+    let index = entry.to_u8();
     let frequency = crate::analog::rfpll::SynthesizerFrequency::from_mhz(
         PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16),
     );
