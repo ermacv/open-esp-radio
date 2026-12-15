@@ -70,7 +70,9 @@ impl PbusTable {
     /// Told of `write`: a write of the data, the command or a boundary
     /// word.
     pub fn written(&self, write: &Write) {
-        let word = write.offset / 4;
+        let Ok(word) = usize::try_from(write.offset.get() / 4) else {
+            return;
+        };
         let mut words = [0; FE_WORDS];
         let Some(place) = words.get_mut(word) else {
             return;

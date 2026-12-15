@@ -888,11 +888,11 @@ mod crystal_duty {
     }
 
     impl AnalogSpace for Bytes {
-        fn written(&self, address: Address, byte: u8, now: u32) {
+        fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
             self.rest.written(address, byte, now);
         }
 
-        fn answer(&self, address: Address, now: u32) -> u8 {
+        fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
             let initial = analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL;
             if address == initial.address() {
                 return initial

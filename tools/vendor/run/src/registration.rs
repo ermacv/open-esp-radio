@@ -26,7 +26,7 @@ use oer_tools_analysis_journal_run::{
     run,
 };
 use oer_tools_analysis_riscv_execute::{Contents, Reg, Segment};
-use oer_tools_test_journal::{AsWritten, JournalLog, Region};
+use oer_tools_test_journal::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 
 use crate::{
     ours::{Counting, to_end},
@@ -101,11 +101,11 @@ pub const ARGUMENTS: [(Reg, u32); 3] = [
 pub struct Settled(pub AnalogAsWritten);
 
 impl AnalogSpace for Settled {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: RunInstant) {
         self.0.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: RunInstant) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{ADDRESS, CHARGE_PUMP_LOCK_STATUS};
         let byte = self.0.answer(address, now);
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
@@ -282,7 +282,7 @@ pub struct Compared {
     pub procedures: Option<crate::procedures::Procedures>,
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
-    pub vendor_calls: Vec<(usize, ImageAddress<Space>)>,
+    pub vendor_calls: Vec<(EntryIndex, ImageAddress<Space>)>,
     /// Each call of a function a pair holds, by its record entries: where a
     /// parting is held by its pair ([`crate::pairs::Extent`]).
     pub vendor_paired: Vec<crate::pairs::Extent>,
@@ -537,12 +537,16 @@ mod tests {
         let space = Settled(AnalogAsWritten::new(0));
         let sdm = analog_i2c::sdm::update_enable::UPDATE_ENABLE.address();
         assert_eq!(
-            space.answer(sdm, 0),
+            space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(0)),
             oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE
         );
-        space.written(sdm, 0x11, 0);
+        space.written(
+            sdm,
+            0x11,
+            oer_tools_test_journal::RunInstant::from_micros(0),
+        );
         assert_eq!(
-            space.answer(sdm, 1),
+            space.answer(sdm, oer_tools_test_journal::RunInstant::from_micros(1)),
             oer_chips_esp32s31_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
             "a write does not unsettle the sample"
         );
@@ -551,17 +555,35 @@ mod tests {
             .place(0)
             .expect("one bit")
             .apply(0xff);
-        space.written(ADDRESS, unlocked, 0);
-        assert_eq!(space.answer(ADDRESS, 0), 0xff);
-        space.written(ADDRESS, 0, 0);
+        space.written(
+            ADDRESS,
+            unlocked,
+            oer_tools_test_journal::RunInstant::from_micros(0),
+        );
         assert_eq!(
-            space.answer(ADDRESS, 0),
+            space.answer(ADDRESS, oer_tools_test_journal::RunInstant::from_micros(0)),
+            0xff
+        );
+        space.written(
+            ADDRESS,
+            0,
+            oer_tools_test_journal::RunInstant::from_micros(0),
+        );
+        assert_eq!(
+            space.answer(ADDRESS, oer_tools_test_journal::RunInstant::from_micros(0)),
             CHARGE_PUMP_LOCK_STATUS.place(1).expect("one bit").apply(0)
         );
         // Another address reads as written.
         let other = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
-        space.written(other, 0x2a, 0);
-        assert_eq!(space.answer(other, 0), 0x2a);
+        space.written(
+            other,
+            0x2a,
+            oer_tools_test_journal::RunInstant::from_micros(0),
+        );
+        assert_eq!(
+            space.answer(other, oer_tools_test_journal::RunInstant::from_micros(0)),
+            0x2a
+        );
     }
 
     #[test]

@@ -151,11 +151,11 @@ impl<F: Fn(Address, u32) -> Option<u8>> CountedSpace<F> {
 }
 
 impl<F: Fn(Address, u32) -> Option<u8>> AnalogSpace for CountedSpace<F> {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
         self.rest.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         let mut reads = self.reads.take();
         let count = reads.entry(address).or_insert(0);
         let earlier = *count;

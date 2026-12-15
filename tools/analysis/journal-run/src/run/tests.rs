@@ -2,14 +2,23 @@
 
 use super::*;
 use oer_portable_address_space::Offset;
-use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, Region};
+use oer_tools_test_journal::{Access, AsWritten, Direction, Entry, EntryIndex, Region};
+
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
 
 /// The image address of a test's word.
 const fn at(address: u32) -> Address<Space> {
     Address::new(address)
 }
 
-const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
+const STATUS: Region = region("status", 0x6000_0000, 0x10);
 /// The held function's address in these tests.
 const HOLD: u32 = 0x4000_1000;
 const CODE: u32 = 0x4000_0100;
@@ -42,10 +51,10 @@ fn log() -> JournalLog<AsWritten, Mark> {
     log
 }
 
-fn read(offset: usize) -> Entry<Mark> {
+fn read(offset: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset,
+        offset: Offset::new(offset),
         width: oer_tools_test_journal::Width::Word,
         direction: Direction::Read,
         value: 0x55,
@@ -119,7 +128,7 @@ fn a_repeat_moves_one_microsecond_is_answered_and_counted_not_recorded() {
     );
     assert_eq!(entries.len(), 3);
     // One address, one label, from the first entry.
-    assert_eq!(bus.labels, [(0, at(CODE))]);
+    assert_eq!(bus.labels, [(EntryIndex::new(0), at(CODE))]);
 }
 
 #[test]
@@ -201,7 +210,7 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
         log.entries(),
         [Entry::Mark(Mark::Hold(Asked::from_micros(7)))]
     );
-    assert_eq!(bus.labels, [(0, at(CODE.wrapping_add(4)))]);
+    assert_eq!(bus.labels, [(EntryIndex::new(0), at(CODE.wrapping_add(4)))]);
     // A store after it is the next entry, from another address.
     assert_eq!(
         bus.store(at(0x6000_0000), Width::Word, 1, at(CODE.wrapping_add(8))),
@@ -209,7 +218,10 @@ fn a_hold_is_marked_moves_its_microseconds_and_is_taken() {
     );
     assert_eq!(
         bus.labels,
-        [(0, at(CODE.wrapping_add(4))), (1, at(CODE.wrapping_add(8)))]
+        [
+            (EntryIndex::new(0), at(CODE.wrapping_add(4))),
+            (EntryIndex::new(1), at(CODE.wrapping_add(8)))
+        ]
     );
 }
 
@@ -298,14 +310,14 @@ fn a_byte_is_read_and_written_in_its_place_and_the_rest_of_its_word_is_kept() {
         bus.store(at(0x6000_0006), Width::Byte, 0xab, at(CODE)),
         Stored::Done
     );
-    assert_eq!(log.word(STATUS, 4), Some(0x11ab_3344));
+    assert_eq!(log.word(STATUS, Offset::new(4)), Some(0x11ab_3344));
     assert_eq!(
         bus.load(at(0x6000_0006), Width::Byte, at(CODE), Repeat::Changed),
         Loaded::Value(0xab)
     );
     // The word beside it is untouched.
-    assert_eq!(log.word(STATUS, 0), Some(0x55));
-    assert_eq!(log.word(STATUS, 8), Some(0x55));
+    assert_eq!(log.word(STATUS, Offset::new(0)), Some(0x55));
+    assert_eq!(log.word(STATUS, Offset::new(8)), Some(0x55));
 }
 
 #[test]
@@ -359,7 +371,7 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
     use oer_tools_analysis_riscv_execute::{Contents, Memory, Segment};
 
     const STACK_TOP: u32 = 0x3000_0100;
-    const SAVED_AT: Region = Region::new("saved", 0x6100_0000, 0x40);
+    const SAVED_AT: Region = region("saved", 0x6100_0000, 0x40);
     // The function stores `ra` and each saved register, in `saved()`'s order,
     // to the block `a0` points to, then returns: what it stores is what
     // the set-up gave it before its first instruction.
@@ -393,12 +405,16 @@ fn the_saved_registers_hold_their_marks_and_sp_the_stack_s_top_at_the_first_inst
         "{:?}",
         run.ended
     );
-    assert_eq!(log.word(SAVED_AT, 0), Some(SENTINEL.get()), "ra");
-    assert_eq!(log.word(SAVED_AT, 4), Some(STACK_TOP), "sp");
+    assert_eq!(
+        log.word(SAVED_AT, Offset::new(0)),
+        Some(SENTINEL.get()),
+        "ra"
+    );
+    assert_eq!(log.word(SAVED_AT, Offset::new(4)), Some(STACK_TOP), "sp");
     let marks: Vec<(u8, Option<u32>)> = saved()
-        .zip((4_usize..).step_by(4))
+        .zip((4_u32..).step_by(4))
         .skip(1)
-        .map(|(register, offset)| (register.number(), log.word(SAVED_AT, offset)))
+        .map(|(register, offset)| (register.number(), log.word(SAVED_AT, Offset::new(offset))))
         .collect();
     let expected: Vec<(u8, Option<u32>)> = [8_u8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
         .into_iter()
@@ -413,7 +429,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
 
     const DATA: u32 = 0x3000_0200;
     const SECOND: u32 = CODE + 0x40;
-    const OUT: Region = Region::new("out", 0x6100_0000, 0x10);
+    const OUT: Region = region("out", 0x6100_0000, 0x10);
     // `sw a1, offset(a2)`.
     let store_at_a2 = |offset: u32| (offset << 7) | (11 << 20) | (12 << 15) | (0b010 << 12) | 0x23;
     // `lw a1, 0(a0)`.
@@ -462,7 +478,7 @@ fn the_second_entry_runs_from_the_memory_the_first_left_on_one_journal() {
         second.run.ended
     );
     // The second read what the first left in RAM, and was given it.
-    assert_eq!(log.word(OUT, 4), Some(0x1234));
+    assert_eq!(log.word(OUT, Offset::new(4)), Some(0x1234));
     assert_eq!(given.take(), Some(0x1234_u32.to_le_bytes().to_vec()));
     // The first made one entry; the second's begin after it.
     assert_eq!(second.begins, 1);
@@ -499,7 +515,7 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
     const DATA: u32 = 0x3000_0200;
     const BETWEEN: u32 = CODE + 0x20;
     const SECOND: u32 = CODE + 0x40;
-    const OUT: Region = Region::new("out", 0x6100_0000, 0x10);
+    const OUT: Region = region("out", 0x6100_0000, 0x10);
     const RET: u32 = 0x0000_8067;
     // `sw a1, offset(a2)` and `lw a1, 0(a0)`.
     let store_at_a2 = |offset: u32| (offset << 7) | (11 << 20) | (12 << 15) | (0b010 << 12) | 0x23;
@@ -546,7 +562,7 @@ fn an_entry_between_runs_from_the_first_s_memory_and_leaves_its_own_to_the_secon
         second.run.ended
     );
     // The second read what the entry between left, not the first's.
-    assert_eq!(log.word(OUT, 0), Some(0x5678));
+    assert_eq!(log.word(OUT, Offset::new(0)), Some(0x5678));
     assert_eq!(second.begins, 0);
 
     // An entry between that stops is the second; the second does not run.

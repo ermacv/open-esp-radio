@@ -5,13 +5,13 @@ use oer_tools_test_journal::{Direction, Width};
 
 fn access(
     region: oer_tools_test_journal::Region,
-    offset: usize,
+    offset: u32,
     direction: Direction,
     value: u32,
 ) -> Access {
     Access {
         region,
-        offset,
+        offset: oer_portable_address_space::Offset::new(offset),
         width: Width::Word,
         direction,
         value,
@@ -35,7 +35,9 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
     ];
     let steps = steps(&entries);
     assert_eq!(steps.len(), 4, "{steps:?}");
-    assert!(matches!(steps.first(), Some(Step::Access(first)) if first.offset == 0x20));
+    assert!(
+        matches!(steps.first(), Some(Step::Access(first)) if first.offset == oer_portable_address_space::Offset::new(0x20))
+    );
     assert!(matches!(steps.get(1), Some(Step::Command(command)) if command.byte == 0x05));
     assert_eq!(
         steps.get(2),
@@ -48,7 +50,7 @@ fn a_side_s_steps_are_its_commands_its_other_accesses_and_its_time() {
 fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
     let word = Word {
         region: regions::i2c_ana_mst::REGION,
-        offset: 0,
+        offset: oer_portable_address_space::Offset::new(0),
     };
     let wait = |bound| {
         Step::Time(Time::Wait {
@@ -91,31 +93,79 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         extents,
         [
             Extent {
-                begins: 1,
-                ends: 3,
+                begins: oer_tools_test_journal::EntryIndex::new(1),
+                ends: oer_tools_test_journal::EntryIndex::new(3),
                 function: Address::new(0x40)
             },
             // A call the record does not see return runs to its end.
             Extent {
-                begins: 4,
-                ends: 6,
+                begins: oer_tools_test_journal::EntryIndex::new(4),
+                ends: oer_tools_test_journal::EntryIndex::new(6),
                 function: Address::new(0x40)
             },
         ]
     );
     // Inside: strictly between the marks.
-    assert_eq!(held(&extents, &[2], (None, None)), extents.first().copied());
-    assert_eq!(held(&extents, &[2, 3], (None, None)), None);
     assert_eq!(
-        held(&extents, &[2, 5], (None, None)),
+        held(
+            &extents,
+            &[oer_tools_test_journal::EntryIndex::new(2)],
+            (None, None)
+        ),
+        extents.first().copied()
+    );
+    assert_eq!(
+        held(
+            &extents,
+            &[
+                oer_tools_test_journal::EntryIndex::new(2),
+                oer_tools_test_journal::EntryIndex::new(3)
+            ],
+            (None, None)
+        ),
+        None
+    );
+    assert_eq!(
+        held(
+            &extents,
+            &[
+                oer_tools_test_journal::EntryIndex::new(2),
+                oer_tools_test_journal::EntryIndex::new(5)
+            ],
+            (None, None)
+        ),
         None,
         "two calls hold no one parting"
     );
     // Ours alone: the vendor's accesses around it, both inside one call.
     assert_eq!(
-        held(&extents, &[], (Some(2), Some(2))),
+        held(
+            &extents,
+            &[],
+            (
+                Some(oer_tools_test_journal::EntryIndex::new(2)),
+                Some(oer_tools_test_journal::EntryIndex::new(2))
+            )
+        ),
         extents.first().copied()
     );
-    assert_eq!(held(&extents, &[], (Some(2), Some(4))), None);
-    assert_eq!(held(&extents, &[], (None, Some(2))), None);
+    assert_eq!(
+        held(
+            &extents,
+            &[],
+            (
+                Some(oer_tools_test_journal::EntryIndex::new(2)),
+                Some(oer_tools_test_journal::EntryIndex::new(4))
+            )
+        ),
+        None
+    );
+    assert_eq!(
+        held(
+            &extents,
+            &[],
+            (None, Some(oer_tools_test_journal::EntryIndex::new(2)))
+        ),
+        None
+    );
 }

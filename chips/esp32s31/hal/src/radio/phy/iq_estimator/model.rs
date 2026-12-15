@@ -13,7 +13,7 @@ use oer_chips_esp32s31_pac::fe::{
     signal_power_difference_q, signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
 };
 use oer_chips_esp32s31_pac::instances;
-use oer_tools_test_journal::{Read, Write};
+use oer_tools_test_journal::{Read, Write, offset};
 
 use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
 
@@ -282,7 +282,7 @@ impl Estimator {
 
     /// Told of `write`: a write of the control word.
     pub fn written(&self, write: &Write) {
-        if write.offset / 4 == estimator_control::OFFSET / 4 {
+        if write.offset.get() / 4 == offset!(estimator_control::OFFSET).get() / 4 {
             self.control.set(write.word);
             self.since_control.set(Some(0));
         }
@@ -304,7 +304,7 @@ impl Estimator {
             Some(at(self.script.signal.at(self.earlier(word))).cast_unsigned())
         };
         match read.offset {
-            estimator_ready_status::OFFSET => {
+            at if at == offset!(estimator_ready_status::OFFSET) => {
                 let earlier = self.ready_reads.get();
                 let since = self.since_control.get().unwrap_or(earlier);
                 let ready = match self.script.ready {
@@ -320,7 +320,7 @@ impl Estimator {
                 bump(&self.ready_reads);
                 Some(flag(ready, estimator_ready_status::READY_MASK))
             }
-            word_08d0_opaque::OFFSET => {
+            at if at == offset!(word_08d0_opaque::OFFSET) => {
                 let active = match self.script.activity {
                     Activity::First(reads) => self.activity_reads.get() < reads,
                     Activity::FromEstimate(estimate) => self.estimates.get() >= estimate,
@@ -328,29 +328,31 @@ impl Estimator {
                 bump(&self.activity_reads);
                 Some(flag(active, word_08d0_opaque::BITS_20_21_OPAQUE_MASK))
             }
-            dc_i_accumulator::OFFSET => {
+            at if at == offset!(dc_i_accumulator::OFFSET) => {
                 bump(&self.estimates);
                 word(self.accumulators(self.earlier(Answered::DcI), pbus)[0])
             }
-            dc_q_accumulator::OFFSET => {
+            at if at == offset!(dc_q_accumulator::OFFSET) => {
                 word(self.accumulators(self.earlier(Answered::DcQ), pbus)[1])
             }
-            power_accumulator::OFFSET => {
+            at if at == offset!(power_accumulator::OFFSET) => {
                 word(self.accumulators(self.earlier(Answered::Power), pbus)[2])
             }
-            signal_power_sum_i::OFFSET => {
+            at if at == offset!(signal_power_sum_i::OFFSET) => {
                 bump(&self.measurements);
                 signal(Answered::SumI, |[sum_i, ..]| sum_i)
             }
-            signal_power_difference_i::OFFSET => {
+            at if at == offset!(signal_power_difference_i::OFFSET) => {
                 signal(Answered::DifferenceI, |[_, difference_i, ..]| difference_i)
             }
-            signal_power_difference_q::OFFSET => {
+            at if at == offset!(signal_power_difference_q::OFFSET) => {
                 signal(Answered::DifferenceQ, |[_, _, difference_q, _]| {
                     difference_q
                 })
             }
-            signal_power_sum_q::OFFSET => signal(Answered::SumQ, |[.., sum_q]| sum_q),
+            at if at == offset!(signal_power_sum_q::OFFSET) => {
+                signal(Answered::SumQ, |[.., sum_q]| sum_q)
+            }
             _ => None,
         }
     }

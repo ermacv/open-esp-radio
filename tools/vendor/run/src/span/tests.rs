@@ -4,23 +4,32 @@ use super::*;
 use oer_tools_analysis_journal_run::planes::{Asked, view};
 use oer_tools_test_journal::{Access, Width};
 
-const BLOCK: Region = Region::new("block", 0x6000_0000, 0x40);
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
 
-fn access(direction: Direction, offset: usize, value: u32) -> Entry<Mark> {
+const BLOCK: Region = region("block", 0x6000_0000, 0x40);
+
+fn access(direction: Direction, offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: BLOCK,
-        offset,
+        offset: oer_portable_address_space::Offset::new(offset),
         width: Width::Word,
         direction,
         value,
     })
 }
 
-fn write(offset: usize, value: u32) -> Entry<Mark> {
+fn write(offset: u32, value: u32) -> Entry<Mark> {
     access(Direction::Write, offset, value)
 }
 
-fn read(offset: usize, value: u32) -> Entry<Mark> {
+fn read(offset: u32, value: u32) -> Entry<Mark> {
     access(Direction::Read, offset, value)
 }
 
@@ -137,12 +146,12 @@ fn inside_a_span_the_accesses_and_the_time_are_counted_and_each_word_keeps_its_l
         [
             Written {
                 region: BLOCK,
-                offset: 4,
+                offset: oer_portable_address_space::Offset::new(4),
                 value: 2
             },
             Written {
                 region: BLOCK,
-                offset: 16,
+                offset: oer_portable_address_space::Offset::new(16),
                 value: 7
             },
         ]
@@ -179,19 +188,19 @@ fn a_word_of_another_value_or_written_by_one_side_alone_parts_the_pair() {
         [
             Parted {
                 region: BLOCK,
-                offset: 4,
+                offset: oer_portable_address_space::Offset::new(4),
                 ours: Some(2),
                 vendor: Some(3)
             },
             Parted {
                 region: BLOCK,
-                offset: 8,
+                offset: oer_portable_address_space::Offset::new(8),
                 ours: None,
                 vendor: Some(1)
             },
             Parted {
                 region: BLOCK,
-                offset: 12,
+                offset: oer_portable_address_space::Offset::new(12),
                 ours: Some(6),
                 vendor: None
             },

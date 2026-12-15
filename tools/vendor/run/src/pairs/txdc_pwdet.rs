@@ -10,6 +10,7 @@ use oer_chips_esp32s31_hal::radio::phy::{
     registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
 };
 use oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within};
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog};
@@ -115,7 +116,7 @@ fn run_ours<'c>(
 }
 
 /// Whether `step` accesses `fe` at `offset` in `direction`.
-fn of_fe(step: &Step, offset: usize, direction: Direction) -> bool {
+fn of_fe(step: &Step, offset: Offset, direction: Direction) -> bool {
     matches!(step, Step::Access(access)
         if access.region.name() == "fe" && access.offset == offset && access.direction == direction)
 }
@@ -148,14 +149,17 @@ fn expected(_case: Use, vendor: &[Step]) -> Vec<Step> {
     let entry = vendor
         .iter()
         .take(2)
-        .filter(|step| of_fe(step, 0x814, Direction::Read) || of_fe(step, 0x808, Direction::Read))
+        .filter(|step| {
+            of_fe(step, Offset::new(0x814), Direction::Read)
+                || of_fe(step, Offset::new(0x808), Direction::Read)
+        })
         .count();
     let last = |offset| {
         vendor
             .iter()
             .rposition(|step| of_fe(step, offset, Direction::Write))
     };
-    let (table_at, control_at) = (last(0x814), last(0x808));
+    let (table_at, control_at) = (last(Offset::new(0x814)), last(Offset::new(0x808)));
     vendor
         .iter()
         .enumerate()

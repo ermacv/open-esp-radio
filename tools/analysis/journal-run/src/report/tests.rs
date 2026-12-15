@@ -2,9 +2,19 @@
 
 use super::*;
 use crate::planes::{Asked, Mark, view};
-use oer_tools_test_journal::{Entry, Region};
+use oer_portable_address_space::Offset;
+use oer_tools_test_journal::{Entry, EntryIndex, Region};
 
-const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
+
+const STATUS: Region = region("status", 0x6000_0000, 0x10);
 const CODE: Address<Image> = Address::new(0x4000_0100);
 const OTHER: Address<Image> = Address::new(0x4000_0200);
 
@@ -22,7 +32,7 @@ fn two_functions(pc: Address<Image>) -> Option<&'static str> {
 fn write(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: 4,
+        offset: Offset::new(4),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -48,7 +58,7 @@ fn a_function_no_name_is_given_for_is_its_address() {
         Side {
             label: "second",
             view: &second,
-            functions: Some(&[(0, Address::new(0x4000_0300))]),
+            functions: Some(&[(EntryIndex::new(0), Address::new(0x4000_0300))]),
         },
     );
     assert_eq!(verdict, Verdict::Differs, "{out}");
@@ -79,7 +89,7 @@ fn two_views_that_part_are_printed_each_under_its_own_label() {
         Side {
             label: "bb",
             view: &second,
-            functions: Some(&[(0, CODE), (2, OTHER)]),
+            functions: Some(&[(EntryIndex::new(0), CODE), (EntryIndex::new(2), OTHER)]),
         },
     );
     assert_eq!(verdict, Verdict::Differs);
@@ -108,7 +118,7 @@ fn each_side_that_knows_its_functions_places_its_entries_in_them() {
         Side {
             label: "a",
             view: &first,
-            functions: Some(&[(0, OTHER)]),
+            functions: Some(&[(EntryIndex::new(0), OTHER)]),
         },
         Side {
             label: "b",
@@ -142,7 +152,7 @@ fn the_same_views_are_same_and_print_no_side() {
         Side {
             label: "b",
             view: &first,
-            functions: Some(&[(0, CODE)]),
+            functions: Some(&[(EntryIndex::new(0), CODE)]),
         },
     );
     assert_eq!(verdict, Verdict::Same);
@@ -168,12 +178,16 @@ fn both_sides_place_their_entries_in_their_own_functions_in_the_sides_order() {
         Side {
             label: "a",
             view: &first,
-            functions: Some(&[(0, CODE), (2, OTHER)]),
+            functions: Some(&[(EntryIndex::new(0), CODE), (EntryIndex::new(2), OTHER)]),
         },
         Side {
             label: "bb",
             view: &second,
-            functions: Some(&[(0, OTHER), (2, CODE), (3, OTHER)]),
+            functions: Some(&[
+                (EntryIndex::new(0), OTHER),
+                (EntryIndex::new(2), CODE),
+                (EntryIndex::new(3), OTHER),
+            ]),
         },
     );
     assert_eq!(verdict, Verdict::Differs);
@@ -207,7 +221,7 @@ fn a_side_that_ended_at_the_parting_is_in_no_function() {
         Side {
             label: "bb",
             view: &second,
-            functions: Some(&[(0, CODE)]),
+            functions: Some(&[(EntryIndex::new(0), CODE)]),
         },
     );
     assert!(out.contains("\n           bb     (ended)\n"), "{out}");

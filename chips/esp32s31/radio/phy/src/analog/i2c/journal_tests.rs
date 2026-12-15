@@ -585,7 +585,7 @@ const RC_RESULT: u8 = 0x2a;
 /// before; every other register reads `fill`, whatever was written.
 struct Rc {
     fill: u8,
-    pulse_at: Cell<Option<u32>>,
+    pulse_at: Cell<Option<oer_tools_test_journal::RunInstant>>,
 }
 
 impl Rc {
@@ -598,20 +598,20 @@ impl Rc {
 }
 
 impl AnalogSpace for Rc {
-    fn written(&self, address: Address, _: u8, now: u32) {
+    fn written(&self, address: Address, _: u8, now: oer_tools_test_journal::RunInstant) {
         if address == analog_i2c::txrf::rc_calibration_enable::RC_CALIBRATION_PULSE.address() {
             self.pulse_at.set(Some(now));
         }
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         let field = analog_i2c::txrf::rc_calibration_result::RC_CALIBRATION_RESULT;
         // SOURCE: `super::procedure::RC_DELAY_MICROS`, the vendor's 100 µs
         // between the pulse and the result.
-        let settled = self
-            .pulse_at
-            .get()
-            .is_some_and(|at| u64::from(now.wrapping_sub(at)) >= 100);
+        let settled = self.pulse_at.get().is_some_and(|at| {
+            now.checked_duration_since(at)
+                .is_some_and(|passed| passed.as_micros() >= 100)
+        });
         if address == field.address() && settled {
             field
                 .place(RC_RESULT)
@@ -752,11 +752,15 @@ enum Lock {
 
 impl Lock {
     /// Reached at `now`, started at `start`; never before a start.
-    fn reached(self, now: u32, start: Option<u32>) -> bool {
+    fn reached(
+        self,
+        now: oer_tools_test_journal::RunInstant,
+        start: Option<oer_tools_test_journal::RunInstant>,
+    ) -> bool {
         match (self, start) {
-            (Lock::After(after), Some(start)) => {
-                u64::from(now.wrapping_sub(start)) >= after.as_micros()
-            }
+            (Lock::After(after), Some(start)) => now
+                .checked_duration_since(start)
+                .is_some_and(|passed| passed.as_micros() >= after.as_micros()),
             _ => false,
         }
     }
@@ -787,7 +791,7 @@ struct Pump {
     /// The value's byte as last written; none before.
     value: Cell<Option<u8>>,
     /// When the calibration's byte was last written; none before.
-    pulsed_at: Cell<Option<u32>>,
+    pulsed_at: Cell<Option<oer_tools_test_journal::RunInstant>>,
 }
 
 fn pump(lock: Lock, result: u8) -> Pump {
@@ -801,14 +805,14 @@ fn pump(lock: Lock, result: u8) -> Pump {
 }
 
 impl AnalogSpace for Pump {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
         if address == analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS {
             self.value.set(Some(byte));
             self.pulsed_at.set(Some(now));
         }
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         use analog_i2c::rfpll::charge_pump_lock_status::{
             ADDRESS, CHARGE_PUMP_LOCK_STATUS, CHARGE_PUMP_RESULT,
         };
@@ -1009,14 +1013,17 @@ fn sdm(stable: Lock) -> Sdm {
 }
 
 impl AnalogSpace for Sdm {
-    fn written(&self, _: Address, _: u8, _: u32) {}
+    fn written(&self, _: Address, _: u8, _: oer_tools_test_journal::RunInstant) {}
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         if address != analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             return ANSWERED;
         }
         self.samples.set(self.samples.get().saturating_add(1));
-        if self.stable.reached(now, Some(0)) {
+        if self
+            .stable
+            .reached(now, Some(oer_tools_test_journal::RunInstant::EPOCH))
+        {
             PHY_I2C_SDM_STABLE_VALUE
         } else {
             !PHY_I2C_SDM_STABLE_VALUE

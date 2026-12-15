@@ -39,11 +39,11 @@ type Hardware<'a, 'b, A> =
 struct SdmStable(AnalogAsWritten);
 
 impl AnalogSpace for SdmStable {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
         self.0.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
         } else {
@@ -110,7 +110,13 @@ fn registered(devices: Devices) -> (Result<(), PhyRegisterFailed>, Vec<Place>) {
     let (answer, accesses) = registered_accesses(devices);
     let places = accesses
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect();
     (answer, places)
 }
@@ -153,7 +159,13 @@ fn places_of(writes: impl FnOnce(&mut Hardware<'_, '_, Devices>)) -> Vec<Place> 
     with_sensed_hardware(log, memories, writes).expect("each memory holds its block's window");
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 
@@ -171,7 +183,13 @@ fn force_down() -> Vec<Place> {
     .expect("each memory holds its block's window");
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 

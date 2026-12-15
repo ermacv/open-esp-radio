@@ -150,3 +150,19 @@ fn an_extent_less_a_larger_one_is_nothing_left() {
         Offset::new(0)
     );
 }
+
+#[test]
+fn a_host_usize_is_an_address_or_an_offset_only_within_32_bits() {
+    assert_eq!(
+        Address::<Image>::of_usize(0x6000_1000),
+        Some(Address::new(0x6000_1000))
+    );
+    assert_eq!(
+        Address::<Image>::of_usize(0xffff_ffff),
+        Some(Address::new(u32::MAX))
+    );
+    assert_eq!(Address::<Image>::of_usize(0x1_0000_0000), None);
+    assert_eq!(Address::<Image>::of_usize(0x8000_0000_0000_0000), None);
+    assert_eq!(Offset::of_usize(0x40), Some(Offset::new(0x40)));
+    assert_eq!(Offset::of_usize(0x1_0000_0004), None);
+}

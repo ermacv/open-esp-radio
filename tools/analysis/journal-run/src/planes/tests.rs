@@ -1,24 +1,33 @@
 use super::*;
-use oer_tools_test_journal::Width;
+use oer_tools_test_journal::{EntryIndex, Width};
+
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
 
 /// A length the run's code asks for.
 const fn us(micros: u64) -> Asked {
     Asked::from_micros(micros)
 }
 
-const STATUS: Region = Region::new("status", 0x1000, 0x100);
+const STATUS: Region = region("status", 0x1000, 0x100);
 
-fn read(offset: usize, value: u32) -> Entry<Mark> {
+fn read(offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset,
+        offset: Offset::new(offset),
         width: Width::Word,
         direction: Direction::Read,
         value,
     })
 }
 
-fn write(offset: usize, value: u32) -> Entry<Mark> {
+fn write(offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         direction: Direction::Write,
         ..match read(offset, value) {
@@ -41,7 +50,7 @@ fn accessed(entry: Entry<Mark>) -> Planed {
 
 const WORD: Word = Word {
     region: STATUS,
-    offset: 8,
+    offset: Offset::new(8),
 };
 
 #[test]
@@ -73,8 +82,8 @@ fn a_poll_keeps_its_first_read_and_counts_the_rest_as_its_wait_s_samples() {
         ]
     );
     // The wait stands at its first read, with every read of the poll.
-    assert_eq!((view[2].at, view[2].samples), (2, 3));
-    assert_eq!(view[3].at, 6);
+    assert_eq!((view[2].at, view[2].samples), (EntryIndex::new(2), 3));
+    assert_eq!(view[3].at, EntryIndex::new(6));
 }
 
 #[test]
@@ -148,8 +157,8 @@ fn the_machine_s_repeats_of_a_read_are_the_samples_of_a_wait_without_a_bound() {
             accessed(read(8, 0)),
         ]
     );
-    assert_eq!((view[2].at, view[2].samples), (1, 3));
-    assert_eq!(view[3].at, 3);
+    assert_eq!((view[2].at, view[2].samples), (EntryIndex::new(1), 3));
+    assert_eq!(view[3].at, EntryIndex::new(3));
 }
 
 #[test]
@@ -369,7 +378,7 @@ fn a_wait_is_compared_by_its_word_and_end_and_its_bound_only_where_both_state_on
     let other = Planed::Time(Time::Wait {
         word: Word {
             region: STATUS,
-            offset: 12,
+            offset: Offset::new(12),
         },
         bound: None,
         ended: Ended::Ready,

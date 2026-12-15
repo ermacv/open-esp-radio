@@ -138,11 +138,11 @@ fn wake<A: Answers>(log: &mut JournalLog<A, Mark>) {
 struct SdmStable(AnalogAsWritten);
 
 impl AnalogSpace for SdmStable {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
         self.0.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
         } else {
@@ -228,7 +228,7 @@ fn the_comparison_names_the_first_access_where_two_paths_part() {
         wake,
     )
     .expect("a close's first access is not a wake's");
-    assert_eq!(difference.index, 0);
+    assert_eq!(difference.index, oer_tools_test_journal::EntryIndex::new(0));
     assert_eq!(difference.first, close_first.first().copied());
     assert_eq!(difference.second, wake_first.first().copied());
 }
@@ -613,7 +613,13 @@ type Place = (
 fn places<A: Answers>(log: &JournalLog<A, Mark>) -> std::vec::Vec<Place> {
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 
@@ -983,9 +989,9 @@ mod analog_bus {
     struct Answered;
 
     impl AnalogSpace for Answered {
-        fn written(&self, _: Address, _: u8, _: u32) {}
+        fn written(&self, _: Address, _: u8, _: oer_tools_test_journal::RunInstant) {}
 
-        fn answer(&self, _: Address, _: u32) -> u8 {
+        fn answer(&self, _: Address, _: oer_tools_test_journal::RunInstant) -> u8 {
             ANSWERED
         }
     }

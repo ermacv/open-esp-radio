@@ -76,14 +76,14 @@ fn the_grant_protect_guard_programs_timer_5_and_its_end_disables_it() {
 /// The coexistence block's writes `log` holds, in their order.
 fn writes(
     log: &oer_tools_test_journal::JournalLog<oer_tools_test_journal::AsWritten>,
-) -> Vec<(usize, u32)> {
+) -> Vec<(u32, u32)> {
     log.accesses()
         .into_iter()
         .filter(|access| {
             access.region == crate::regions::coex::REGION
                 && access.direction == oer_tools_test_journal::Direction::Write
         })
-        .map(|access| (access.offset, access.value))
+        .map(|access| (access.offset.get(), access.value))
         .collect()
 }
 

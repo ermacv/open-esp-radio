@@ -13,10 +13,29 @@ impl Registers for Words {
     const BYTES: &'static [usize] = &[9];
 }
 
+/// The region of `bytes` bytes from `base`, named `name`: the tests'
+/// regions all end inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
+
+/// `bytes` bytes from a block's base.
+const fn at(bytes: u32) -> Offset {
+    Offset::new(bytes)
+}
+
+/// The run's time at `micros` microseconds.
+const fn us(micros: u64) -> RunInstant {
+    RunInstant::from_micros(micros)
+}
+
 /// The region of the tests' memory: 16 bytes at 0x6000_1000.
-const REGION: Region = Region::new("block", 0x6000_1000, 16);
+const REGION: Region = region("block", 0x6000_1000, 16);
 /// A region of 12 bytes at the same base, for the runs compared.
-const TWELVE: Region = Region::new("block", 0x6000_1000, 12);
+const TWELVE: Region = region("block", 0x6000_1000, 12);
 
 /// A journal with one memory of 16 bytes, every word `fill`.
 fn log<A: Answers>(answers: A, fill: u32) -> (JournalLog<A>, JournalBlock) {
@@ -37,7 +56,7 @@ fn every_access_is_recorded_in_order_with_its_value() {
     assert_eq!((read, byte, first), (0x1234_5678, 0xab, 0x55));
     let access = |offset, width, direction, value| Access {
         region: REGION,
-        offset,
+        offset: at(offset),
         width,
         direction,
         value,
@@ -53,13 +72,13 @@ fn every_access_is_recorded_in_order_with_its_value() {
         ]
     );
     // The byte's write kept the other bytes of its word.
-    assert_eq!(log.word(REGION, 8), Some(0x0000_ab55));
+    assert_eq!(log.word(REGION, at(8)), Some(0x0000_ab55));
 }
 
 #[test]
 fn a_read_is_answered_by_the_tests_function_of_its_word_as_written() {
     // Word 4 answers what was written there plus one; word 0 as written.
-    let answers = |read: &Read| match read.offset {
+    let answers = |read: &Read| match read.offset.get() {
         4 => read.written().wrapping_add(1),
         _ => read.written(),
     };
@@ -87,7 +106,7 @@ fn blocks_over_one_memory_see_each_others_writes() {
 #[test]
 fn a_memory_too_small_for_the_block_is_refused() {
     let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(Region::new("small", 0x6000_2000, 8), 0);
+    let memory = log.block(region("small", 0x6000_2000, 8), 0);
     assert_eq!(
         Block::<_, Words>::hooked(&log, memory).err(),
         Some(HostTooSmall {
@@ -109,7 +128,7 @@ fn the_first_difference_names_the_first_access_where_two_runs_part() {
     };
     let write = |offset, value| Access {
         region: REGION,
-        offset,
+        offset: at(offset),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -117,14 +136,14 @@ fn the_first_difference_names_the_first_access_where_two_runs_part() {
     let (same, other) = (run(3), run(4));
     assert_eq!(first_difference(&same, &run(3)), None);
     let difference = first_difference(&same, &other).unwrap();
-    assert_eq!(difference.index, 1);
+    assert_eq!(difference.index, EntryIndex::new(1));
     assert_eq!(difference.first, Some(Entry::Access(write(4, 3))));
     assert_eq!(difference.second, Some(Entry::Access(write(4, 4))));
     let shorter = &same[..2];
     assert_eq!(
         first_difference(&same, shorter),
         Some(Difference {
-            index: 2,
+            index: EntryIndex::new(2),
             first: same.get(2).copied(),
             second: None,
             label: None,
@@ -148,11 +167,11 @@ fn two_runs_over_the_same_answers_are_compared_by_their_journals() {
         None
     );
     let difference = compare_runs(|| AsWritten, writes([1, 2]), writes([1, 3])).unwrap();
-    assert_eq!(difference.index, 2);
+    assert_eq!(difference.index, EntryIndex::new(2));
     let access = |value| {
         Some(Entry::Access(Access {
             region: TWELVE,
-            offset: 0,
+            offset: at(0),
             width: Width::Word,
             direction: Direction::Write,
             value,
@@ -174,14 +193,14 @@ struct Counter {
 
 impl Answers for Counter {
     fn written(&self, write: &Write) {
-        if write.offset / 4 == 0 {
+        if write.offset.get() / 4 == 0 {
             self.writes.set(self.writes.get().saturating_add(1));
             self.last_word.set(write.word);
         }
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        match read.offset {
+        match read.offset.get() {
             4 => self.writes.get(),
             _ => read.written(),
         }
@@ -193,7 +212,11 @@ struct TriggerAtFour;
 
 impl Answers for TriggerAtFour {
     fn kept(&self, write: &Write) -> u32 {
-        if write.offset / 4 == 1 { 0 } else { write.word }
+        if write.offset.get() / 4 == 1 {
+            0
+        } else {
+            write.word
+        }
     }
 
     fn written(&self, _: &Write) {}
@@ -211,12 +234,12 @@ fn a_word_keeps_what_its_model_says_it_holds_after_a_write() {
     block.write::<0>(0x1234_5678);
     let (trigger, plain) = (block.read::<4>(), block.read::<0>());
     assert_eq!((trigger, plain), (0, 0x1234_5678));
-    assert_eq!(log.word(REGION, 4), Some(0));
-    assert_eq!(log.word(REGION, 0), Some(0x1234_5678));
+    assert_eq!(log.word(REGION, at(4)), Some(0));
+    assert_eq!(log.word(REGION, at(0)), Some(0x1234_5678));
     // The record keeps the value written, not the word kept.
     assert!(log.accesses().contains(&Access {
         region: REGION,
-        offset: 4,
+        offset: at(4),
         width: Width::Word,
         direction: Direction::Write,
         value: 0x1000_0000,
@@ -274,13 +297,13 @@ fn marks_take_their_place_among_the_accesses_and_part_in_equality() {
     run(2, false)(&mut log);
     let write = Access {
         region: TWELVE,
-        offset: 0,
+        offset: at(0),
         width: Width::Word,
         direction: Direction::Write,
         value: 1,
     };
     let read = Access {
-        offset: 4,
+        offset: at(4),
         direction: Direction::Read,
         value: 0,
         ..write
@@ -303,7 +326,7 @@ fn marks_take_their_place_among_the_accesses_and_part_in_equality() {
     assert_eq!(
         (other_micros.index, other_micros.first, other_micros.second),
         (
-            2,
+            EntryIndex::new(2),
             Some(Entry::Mark(Settle(2))),
             Some(Entry::Mark(Settle(3)))
         )
@@ -311,7 +334,11 @@ fn marks_take_their_place_among_the_accesses_and_part_in_equality() {
     let other_place = compare_runs(|| AsWritten, run(2, false), run(2, true)).unwrap();
     assert_eq!(
         (other_place.index, other_place.first, other_place.second),
-        (2, Some(Entry::Mark(Settle(2))), Some(Entry::Access(read)))
+        (
+            EntryIndex::new(2),
+            Some(Entry::Mark(Settle(2))),
+            Some(Entry::Access(read))
+        )
     );
     // A mark after the last access ends the record.
     let mut after = JournalLog::<_, Settle>::marked(AsWritten);
@@ -343,7 +370,7 @@ fn a_difference_names_the_step_it_lies_in_and_labels_are_not_entries() {
     let difference = compare_runs(|| AsWritten, procedure, expectation(5)).unwrap();
     assert_eq!(
         (difference.index, difference.label),
-        (2, Some("parameter and end"))
+        (EntryIndex::new(2), Some("parameter and end"))
     );
     // The first run's label where the second has none.
     let difference = compare_runs(|| AsWritten, expectation(5), procedure).unwrap();
@@ -358,28 +385,37 @@ fn a_difference_names_the_step_it_lies_in_and_labels_are_not_entries() {
         expectation(4),
     )
     .unwrap();
-    assert_eq!((before.index, before.label), (0, Some("start")));
+    assert_eq!(
+        (before.index, before.label),
+        (EntryIndex::new(0), Some("start"))
+    );
 }
 
 #[test]
 fn a_journal_gives_the_memory_and_offset_that_hold_an_address() {
     let mut log = JournalLog::new(AsWritten);
-    let low = log.block(Region::new("low", 0x6000_0000, 0x10), 0);
-    let high = log.block(Region::new("high", 0x6000_0100, 8), 0);
-    assert_eq!(log.block_at(0x6000_0000), Some((low, 0)));
-    assert_eq!(log.block_at(0x6000_000f), Some((low, 0xf)));
-    assert_eq!(log.block_at(0x6000_0010), None);
+    let low = log.block(region("low", 0x6000_0000, 0x10), 0);
+    let high = log.block(region("high", 0x6000_0100, 8), 0);
+    assert_eq!(log.block_at(Address::new(0x6000_0000)), Some((low, at(0))));
+    assert_eq!(
+        log.block_at(Address::new(0x6000_000f)),
+        Some((low, at(0xf)))
+    );
+    assert_eq!(log.block_at(Address::new(0x6000_0010)), None);
     // Each memory's first and last byte; the byte past each; below both.
-    assert_eq!(log.block_at(0x6000_0100), Some((high, 0)));
-    assert_eq!(log.block_at(0x6000_0104), Some((high, 4)));
-    assert_eq!(log.block_at(0x6000_0107), Some((high, 7)));
-    assert_eq!(log.block_at(0x6000_0108), None);
-    assert_eq!(log.block_at(0x5fff_ffff), None);
+    assert_eq!(log.block_at(Address::new(0x6000_0100)), Some((high, at(0))));
+    assert_eq!(log.block_at(Address::new(0x6000_0104)), Some((high, at(4))));
+    assert_eq!(log.block_at(Address::new(0x6000_0107)), Some((high, at(7))));
+    assert_eq!(log.block_at(Address::new(0x6000_0108)), None);
+    assert_eq!(log.block_at(Address::new(0x5fff_ffff)), None);
     // A journal with no memory placed gives none.
-    assert_eq!(JournalLog::new(AsWritten).block_at(0x6000_0000), None);
+    assert_eq!(
+        JournalLog::new(AsWritten).block_at(Address::new(0x6000_0000)),
+        None
+    );
     // An access by the memory found reaches the word at that offset.
     log.store(high, 4, 7);
-    assert_eq!(log.word(Region::new("high", 0x6000_0100, 8), 4), Some(7));
+    assert_eq!(log.word(region("high", 0x6000_0100, 8), at(4)), Some(7));
 }
 
 #[test]
@@ -387,26 +423,26 @@ fn two_regions_at_one_base_are_two_memories() {
     // The same base and bytes with another name is another region: a model
     // compares regions, and the name is part of the value.
     let mut log = JournalLog::new(AsWritten);
-    let one = Region::new("one", 0x6000_0000, 8);
-    let other = Region::new("other", 0x6000_0000, 8);
+    let one = region("one", 0x6000_0000, 8);
+    let other = region("other", 0x6000_0000, 8);
     log.block(one, 0);
     log.block(other, 7);
-    assert_eq!(log.word(one, 0), Some(0));
-    assert_eq!(log.word(other, 0), Some(7));
+    assert_eq!(log.word(one, at(0)), Some(0));
+    assert_eq!(log.word(other, at(0)), Some(7));
     assert_eq!(
         (one.name(), one.base(), one.bytes()),
-        ("one", 0x6000_0000, 8)
+        ("one", Address::new(0x6000_0000), 8)
     );
 }
 
 /// The view of the tests: each write's value, its source entry's index.
-fn writes_only(entries: &[Entry<Settle>]) -> Vec<(usize, Entry<u32>)> {
+fn writes_only(entries: &[Entry<Settle>]) -> Vec<(EntryIndex, Entry<u32>)> {
     entries
         .iter()
         .enumerate()
         .filter_map(|(at, entry)| match entry {
             Entry::Access(access) if access.direction == Direction::Write => {
-                Some((at, Entry::Mark(access.value)))
+                Some((EntryIndex::new(at), Entry::Mark(access.value)))
             }
             _ => None,
         })
@@ -441,7 +477,7 @@ fn two_runs_compared_by_a_view_part_where_the_views_part_with_its_step() {
     assert_eq!(
         compare_runs_by(|| AsWritten, writes_only, run(3, true), run(4, false)),
         Some(Difference {
-            index: 2,
+            index: EntryIndex::new(2),
             first: Some(Entry::Mark(3)),
             second: Some(Entry::Mark(4)),
             label: Some("third"),
@@ -457,7 +493,7 @@ fn two_runs_compared_by_a_view_part_where_the_views_part_with_its_step() {
     assert_eq!(
         compare_runs_by(|| AsWritten, writes_only, run(3, false), shorter),
         Some(Difference {
-            index: 1,
+            index: EntryIndex::new(1),
             first: Some(Entry::Mark(2)),
             second: None,
             label: Some("second"),
@@ -470,14 +506,14 @@ fn a_byte_write_keeps_every_other_byte_of_its_word() {
     let (log, memory) = log(AsWritten, 0x5555_5555);
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
     block.write_byte::<9>(0xab);
-    assert_eq!(log.word(REGION, 8), Some(0x5555_ab55));
+    assert_eq!(log.word(REGION, at(8)), Some(0x5555_ab55));
 }
 
 /// What a model saw of the run's time: each write's and each read's.
 #[derive(Default)]
 struct Clocked {
-    writes: RefCell<Vec<(usize, u32)>>,
-    reads: RefCell<Vec<(usize, u32)>>,
+    writes: RefCell<Vec<(Offset, RunInstant)>>,
+    reads: RefCell<Vec<(Offset, RunInstant)>>,
 }
 
 impl Answers for Clocked {
@@ -524,11 +560,23 @@ fn each_access_carries_the_run_s_time() {
     block.read::<0>();
     assert_eq!(
         *log.answers().writes.borrow(),
-        [(0, 3), (9, 9), (0, 9), (4, 10)]
+        [
+            (at(0), us(3)),
+            (at(9), us(9)),
+            (at(0), us(9)),
+            (at(4), us(10))
+        ]
     );
     assert_eq!(
         *log.answers().reads.borrow(),
-        [(4, 0), (4, 7), (0, 7), (9, 9), (4, 9), (0, 10)]
+        [
+            (at(4), us(0)),
+            (at(4), us(7)),
+            (at(0), us(7)),
+            (at(9), us(9)),
+            (at(4), us(9)),
+            (at(0), us(10))
+        ]
     );
     assert_eq!(log.time().now(), 10);
 }
@@ -551,14 +599,14 @@ fn each_run_compared_has_a_time_of_its_own() {
 #[test]
 fn the_memories_are_given_as_the_run_left_them() {
     let (mut log, memory) = log(AsWritten, 0x55);
-    log.block(Region::new("other", 0x6000_2000, 8), 0);
+    log.block(region("other", 0x6000_2000, 8), 0);
     let mut block = Block::<_, Words>::hooked(&log, memory).unwrap();
     block.write::<4>(0x1234_5678);
     assert_eq!(
         log.memories(),
         [
             (REGION, alloc::vec![0x55, 0x1234_5678, 0x55, 0x55]),
-            (Region::new("other", 0x6000_2000, 8), alloc::vec![0, 0]),
+            (region("other", 0x6000_2000, 8), alloc::vec![0, 0]),
         ]
     );
 }
@@ -570,12 +618,56 @@ fn a_sample_is_answered_by_the_models_and_not_recorded() {
     impl Answers for Clocked {
         fn written(&self, _: &Write) {}
         fn answer(&self, read: &Read) -> u32 {
-            read.now.wrapping_add(read.written())
+            u32::try_from(read.now.as_micros())
+                .unwrap()
+                .wrapping_add(read.written())
         }
     }
     let (log, memory) = log(Clocked, 0x10);
     log.time().advance(3);
-    assert_eq!(log.sample(memory, 4, Width::Word), 0x13);
-    assert_eq!(log.sample(memory, 4, Width::Byte), 0x13);
+    assert_eq!(log.sample(memory, at(4), Width::Word), 0x13);
+    assert_eq!(log.sample(memory, at(4), Width::Byte), 0x13);
     assert_eq!(log.entries(), []);
+}
+
+#[test]
+fn a_region_ends_inside_the_32_bit_space() {
+    let base = Address::new(0xffff_fff0);
+    assert!(Region::new("last", base, 0xf).is_some());
+    assert_eq!(Region::new("past", base, 0x10), None);
+    assert_eq!(Region::new("wide", Address::new(0), 0x1_0000_0000), None);
+}
+
+#[test]
+fn an_offset_mmio_hands_keeps_its_bits_below_2_32_and_its_low_32_above() {
+    assert_eq!(handed(0), at(0));
+    assert_eq!(handed(0xffff_fffc), at(0xffff_fffc));
+    // Never handed, by mmio's contract and `Region::new`: what it would do.
+    assert_eq!(handed(0x1_0000_0008), at(8));
+}
+
+#[test]
+fn an_access_is_recorded_at_the_offset_mmio_hands() {
+    let (log, memory) = log(AsWritten, 0);
+    log.store(memory, 8, 3);
+    assert_eq!(log.load_byte(memory, 9), 0);
+    assert_eq!(
+        log.accesses(),
+        [
+            Access {
+                region: REGION,
+                offset: at(8),
+                width: Width::Word,
+                direction: Direction::Write,
+                value: 3,
+            },
+            Access {
+                region: REGION,
+                offset: at(9),
+                width: Width::Byte,
+                direction: Direction::Read,
+                value: 0,
+            },
+        ]
+    );
 }

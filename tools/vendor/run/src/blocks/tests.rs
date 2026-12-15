@@ -1,12 +1,21 @@
 use super::*;
 use oer_tools_test_journal::{Region, Width};
 
-const BLOCK: Region = Region::new("fe", 0x2010_0000, 0x100);
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
 
-fn write(offset: usize, value: u32) -> Access {
+const BLOCK: Region = region("fe", 0x2010_0000, 0x100);
+
+fn write(offset: u32, value: u32) -> Access {
     Access {
         region: BLOCK,
-        offset,
+        offset: oer_portable_address_space::Offset::new(offset),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -15,22 +24,36 @@ fn write(offset: usize, value: u32) -> Access {
 
 /// `accesses` as a record's items, each at its own entry.
 fn record(accesses: &[Access]) -> Vec<Item> {
-    accesses.iter().copied().enumerate().collect()
+    accesses
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(at, access)| (oer_tools_test_journal::EntryIndex::new(at), access))
+        .collect()
 }
 
 /// A vendor's items `accesses` with a call marked before each index of
 /// `starts`: the record's entries are the accesses, the marks between
 /// them, and the calls are numbered by their index.
-fn marked(accesses: &[Access], starts: &[usize]) -> (Vec<Item>, Vec<(usize, Address<Image>)>) {
+fn marked(
+    accesses: &[Access],
+    starts: &[usize],
+) -> (
+    Vec<Item>,
+    Vec<(oer_tools_test_journal::EntryIndex, Address<Image>)>,
+) {
     let mut items = Vec::new();
     let mut calls = Vec::new();
     let mut entry = 0_usize;
     for (index, access) in accesses.iter().enumerate() {
         if starts.contains(&index) {
-            calls.push((entry, Address::new(u32::try_from(index).unwrap())));
+            calls.push((
+                oer_tools_test_journal::EntryIndex::new(entry),
+                Address::new(u32::try_from(index).unwrap()),
+            ));
             entry = entry.checked_add(1).unwrap();
         }
-        items.push((entry, *access));
+        items.push((oer_tools_test_journal::EntryIndex::new(entry), *access));
         entry = entry.checked_add(1).unwrap();
     }
     (items, calls)
@@ -118,7 +141,9 @@ fn a_run_the_vendor_s_record_repeats_is_no_opening() {
     let run: Vec<Access> = (0..OPENING)
         .map(|at| {
             write(
-                0x80_usize.checked_add(at.checked_mul(4).unwrap()).unwrap(),
+                0x80_u32
+                    .checked_add(u32::try_from(at).unwrap().checked_mul(4).unwrap())
+                    .unwrap(),
                 u32::try_from(at).unwrap(),
             )
         })
@@ -207,24 +232,30 @@ fn the_writes_plane_holds_the_writes_and_a_call_cuts_at_its_entry() {
     };
     let view = [
         Viewed {
-            at: 0,
+            at: oer_tools_test_journal::EntryIndex::new(0),
             entry: Planed::Access(read),
             samples: 0,
         },
         Viewed {
-            at: 2,
+            at: oer_tools_test_journal::EntryIndex::new(2),
             entry: Planed::Access(write(4, 1)),
             samples: 0,
         },
     ];
     assert_eq!(super::items(&view, Plane::Accesses).len(), 2);
-    assert_eq!(super::items(&view, Plane::Writes), [(2, write(4, 1))]);
+    assert_eq!(
+        super::items(&view, Plane::Writes),
+        [(oer_tools_test_journal::EntryIndex::new(2), write(4, 1))]
+    );
     assert_eq!(
         calls(&[
             Entry::Access(read),
             Entry::Mark(Mark::Called(Address::new(0x40))),
             Entry::Access(write(4, 1))
         ]),
-        [(1, Address::new(0x40))]
+        [(
+            oer_tools_test_journal::EntryIndex::new(1),
+            Address::new(0x40)
+        )]
     );
 }

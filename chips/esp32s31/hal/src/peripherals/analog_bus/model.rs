@@ -28,7 +28,10 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, i2c0_ctrl, i2c1_ctrl},
     instances,
 };
-use oer_tools_test_journal::{Access, Answers, Direction, Entry, Read, Region, Width, Write};
+use oer_portable_address_space::Offset;
+use oer_tools_test_journal::{
+    Access, Answers, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width, Write, offset,
+};
 
 use oer_portable_time::Duration;
 
@@ -39,14 +42,14 @@ const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
 
 /// The devices behind the bus, as the master meets them: a write command
 /// leaves a byte at an address, a read command is answered a byte, each at
-/// the run's time `now` of the command (microseconds of the journal's
-/// time), which the master passes on.
+/// the run's time `now` of the command (the journal's time), which the
+/// master passes on.
 pub trait AnalogSpace {
     /// A write command left `byte` at `address` at `now`.
-    fn written(&self, address: Address, byte: u8, now: u32);
+    fn written(&self, address: Address, byte: u8, now: RunInstant);
 
     /// The byte a read command of `address` finds at `now`.
-    fn answer(&self, address: Address, now: u32) -> u8;
+    fn answer(&self, address: Address, now: RunInstant) -> u8;
 }
 
 /// The analog registers as a register file alone: each reads the byte its
@@ -95,13 +98,13 @@ impl AnalogAsWritten {
 }
 
 impl AnalogSpace for AnalogAsWritten {
-    fn written(&self, address: Address, byte: u8, _: u32) {
+    fn written(&self, address: Address, byte: u8, _: RunInstant) {
         let mut bytes = self.bytes.take();
         bytes.insert(address, byte);
         self.bytes.set(bytes);
     }
 
-    fn answer(&self, address: Address, _: u32) -> u8 {
+    fn answer(&self, address: Address, _: RunInstant) -> u8 {
         self.byte(address).unwrap_or(self.fill)
     }
 }
@@ -132,7 +135,7 @@ pub enum HostScript {
 #[derive(Clone, Copy, Debug, Default)]
 struct HostState {
     /// The run's time of its last command; none before the first.
-    command_at: Option<u32>,
+    command_at: Option<RunInstant>,
     /// The byte the space answered its last command, a read; none after a
     /// write command.
     read: Option<u8>,
@@ -344,11 +347,12 @@ pub enum OnTheBus<M> {
 /// the view comes with the index of the record's entry it stands for (a
 /// command's is its write), so a comparison by the view
 /// (`compare_runs_by`) names the step a difference lies in.
-pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Entry<OnTheBus<M>>)> {
+pub fn bus_view<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<OnTheBus<M>>)> {
     let mut view = Vec::with_capacity(entries.len());
     // The view's index of each host's last read command.
     let mut reading: [Option<usize>; 2] = [None, None];
     for (at, entry) in entries.iter().enumerate() {
+        let at = EntryIndex::new(at);
         let access = match *entry {
             Entry::Mark(mark) => {
                 view.push((at, Entry::Mark(OnTheBus::Mark(mark))));
@@ -405,13 +409,13 @@ fn control_word(access: &Access) -> Option<Host> {
 }
 
 /// The host whose control word is at `offset` of `region`.
-fn host_of(region: Region, offset: usize) -> Option<Host> {
+fn host_of(region: Region, offset: Offset) -> Option<Host> {
     if region != regions::i2c_ana_mst::REGION {
         return None;
     }
-    match offset / 4 {
-        word if word == i2c0_ctrl::OFFSET / 4 => Some(Host::Host0),
-        word if word == i2c1_ctrl::OFFSET / 4 => Some(Host::Host1),
+    match offset.get() / 4 {
+        word if word == offset!(i2c0_ctrl::OFFSET).get() / 4 => Some(Host::Host0),
+        word if word == offset!(i2c1_ctrl::OFFSET).get() / 4 => Some(Host::Host1),
         _ => None,
     }
 }

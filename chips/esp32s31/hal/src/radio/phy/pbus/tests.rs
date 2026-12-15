@@ -227,7 +227,10 @@ fn a_force_test_s_first_observation_is_its_wait_s_first_attempt() {
             .iter()
             .filter(|access| {
                 access.region == regions::fe::REGION
-                    && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
+                    && access.offset
+                        == oer_tools_test_journal::offset!(
+                            oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
+                        )
             })
             .count();
         (forced.is_ok(), reads)
@@ -261,7 +264,10 @@ fn a_second_force_test_in_a_run_is_as_long_busy_as_the_first() {
             .iter()
             .filter(|access| {
                 access.region == regions::fe::REGION
-                    && access.offset == oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
+                    && access.offset
+                        == oer_tools_test_journal::offset!(
+                            oer_chips_esp32s31_pac::fe::status_clock_force::OFFSET
+                        )
             })
             .count()
     };
@@ -345,7 +351,7 @@ fn a_force_txrx_phase_replaces_its_four_bits() {
 /// own: word `n`'s fields at bits 0, 9 and 18 read `3n + 1`, `3n + 2` and
 /// `3n + 3`.
 fn every_field_its_own(read: &oer_tools_test_journal::Read) -> u32 {
-    let word = u32::try_from(read.offset / 4).unwrap_or(u32::MAX);
+    let word = read.offset.get() / 4;
     let field = |place: u32| word.wrapping_mul(3).wrapping_add(place) & 0x1ff;
     field(1) | field(2) << 9 | field(3) << 18
 }
@@ -461,12 +467,7 @@ fn each_point_reads_its_own_result_and_the_fifth_selector_one_for_both_paths() {
     use oer_tools_test_journal::Read;
     // Every word answers an image of its own: a field read from it names
     // the word and its place in it.
-    let answers = |read: &Read| {
-        u32::try_from(read.offset)
-            .unwrap_or(u32::MAX)
-            .wrapping_mul(0x9e37_79b1)
-            .rotate_left(7)
-    };
+    let answers = |read: &Read| read.offset.get().wrapping_mul(0x9e37_79b1).rotate_left(7);
     let selectors = [
         Selector::Rfrx,
         Selector::Bb,

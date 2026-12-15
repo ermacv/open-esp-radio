@@ -6,7 +6,9 @@
 //! here once.
 
 use oer_chips_esp32s31_hal::radio::phy::registers::journal::{RadioMemories, with_sensed_hardware};
-use oer_tools_test_journal::{Answers, Entry, JournalLog, compare_runs, compare_runs_by};
+use oer_tools_test_journal::{
+    Answers, Entry, EntryIndex, JournalLog, compare_runs, compare_runs_by,
+};
 
 use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use crate::record::PhyRecord;
@@ -180,7 +182,7 @@ pub(crate) fn same<A: Answers, T>(
 /// procedure departs from the vendor's order in what the view leaves out.
 pub(crate) fn same_by<A: Answers, T, V: Copy + Eq + core::fmt::Debug>(
     make: impl Fn() -> A,
-    view: impl Fn(&[Entry<Mark>]) -> std::vec::Vec<(usize, Entry<V>)>,
+    view: impl Fn(&[Entry<Mark>]) -> std::vec::Vec<(EntryIndex, Entry<V>)>,
     run: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>, &mut PhyRecord) -> T,
     vendor: impl FnOnce(&Marking<'_, A>, &mut Marked<'_, '_, A>),
 ) -> (T, PhyRecord) {

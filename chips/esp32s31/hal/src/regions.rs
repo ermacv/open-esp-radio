@@ -5,7 +5,11 @@
 //! difference's message alone.
 
 use oer_chips_esp32s31_pac::instances;
+use oer_portable_address_space::{Address, Image};
 use oer_tools_test_journal::Region;
+
+/// A position of the image's address space: an instance's base.
+type Base = Address<Image>;
 
 /// For each PAC instance named, a module of its name whose `REGION` is
 /// that instance's, made from the one name so that it cannot cite two.
@@ -14,14 +18,20 @@ macro_rules! regions {
         $(
             #[doc = concat!("The `", stringify!($instance), "` instance.")]
             pub mod $instance {
-                use super::{Region, instances};
+                use super::{Base, Region, instances};
 
                 /// The instance's region: its name, base address and bytes.
-                pub const REGION: Region = Region::new(
-                    stringify!($instance),
-                    instances::$instance::BASE,
-                    instances::$instance::SIZE,
-                );
+                pub const REGION: Region = match Base::of_usize(instances::$instance::BASE) {
+                    Some(base) => match Region::new(
+                        stringify!($instance),
+                        base,
+                        instances::$instance::SIZE,
+                    ) {
+                        Some(region) => region,
+                        None => panic!("an instance ends inside the 32-bit space"),
+                    },
+                    None => panic!("an instance's base fits 32 bits"),
+                };
             }
         )*
     };

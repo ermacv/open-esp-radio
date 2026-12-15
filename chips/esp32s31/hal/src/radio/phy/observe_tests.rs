@@ -14,7 +14,9 @@ use crate::regions;
 /// anything was written.
 fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let answers = move |read: &Read| {
-        if read.region == regions::fe::REGION && read.offset == offset {
+        if read.region == regions::fe::REGION
+            && Some(read.offset) == oer_portable_address_space::Offset::of_usize(offset)
+        {
             u32::MAX
         } else {
             0
@@ -72,13 +74,18 @@ struct OnesUntilWritten {
 
 impl Answers for OnesUntilWritten {
     fn written(&self, write: &Write) {
-        if write.region == regions::fe::REGION && write.offset == self.offset {
+        if write.region == regions::fe::REGION
+            && Some(write.offset) == oer_portable_address_space::Offset::of_usize(self.offset)
+        {
             self.written.set(true);
         }
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        if read.region == regions::fe::REGION && read.offset == self.offset && !self.written.get() {
+        if read.region == regions::fe::REGION
+            && Some(read.offset) == oer_portable_address_space::Offset::of_usize(self.offset)
+            && !self.written.get()
+        {
             u32::MAX
         } else {
             read.written()

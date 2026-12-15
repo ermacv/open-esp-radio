@@ -17,7 +17,7 @@ use oer_chips_esp32s31_hal::{
         registers::journal::{HostIdle, RadioMemories, with_temperature_device},
     },
 };
-
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::{Asked, Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{Access, AsWritten, Direction, JournalLog, Region, Width};
@@ -86,7 +86,7 @@ fn run_ours<'c>(
 
 /// The word of `region` at `offset` the steps say it holds: its last read
 /// or write, the models' reset value zero where they never reached it.
-fn last_of(steps: &[Step], region: Region, offset: usize) -> u32 {
+fn last_of(steps: &[Step], region: Region, offset: Offset) -> u32 {
     steps
         .iter()
         .rev()
@@ -105,7 +105,7 @@ fn last_of(steps: &[Step], region: Region, offset: usize) -> u32 {
 fn modify(
     into: &mut Vec<Step>,
     word: &mut u32,
-    (region, offset): (Region, usize),
+    (region, offset): (Region, Offset),
     set: u32,
     clear: u32,
 ) {

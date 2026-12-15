@@ -27,10 +27,10 @@
 
 use std::collections::BTreeMap;
 
-use oer_portable_address_space::{Address, Image};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_portable_time::DomainDuration;
 
-use oer_tools_test_journal::{Access, Direction, Entry, Region};
+use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex, Region};
 
 /// The clock of a run: the one both sides ask their holds, settles and
 /// waits of.
@@ -128,7 +128,7 @@ pub enum Ended {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Word {
     pub region: Region,
-    pub offset: usize,
+    pub offset: Offset,
 }
 
 /// An entry of the time plane.
@@ -160,7 +160,7 @@ pub enum Planed {
 /// the entry, and for a wait its samples, which are not compared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Viewed {
-    pub at: usize,
+    pub at: EntryIndex,
     pub entry: Planed,
     pub samples: u32,
 }
@@ -208,7 +208,7 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
 
 const fn time(at: usize, time: Time) -> Viewed {
     Viewed {
-        at,
+        at: EntryIndex::new(at),
         entry: Planed::Time(time),
         samples: 0,
     }
@@ -216,7 +216,7 @@ const fn time(at: usize, time: Time) -> Viewed {
 
 const fn access(at: usize, access: Access) -> Viewed {
     Viewed {
-        at,
+        at: EntryIndex::new(at),
         entry: Planed::Access(access),
         samples: 0,
     }
@@ -250,7 +250,7 @@ fn access_and_repeats(
         return next;
     };
     viewed.push(Viewed {
-        at,
+        at: EntryIndex::new(at),
         entry: Planed::Time(Time::Wait {
             word,
             bound: None,
@@ -292,7 +292,7 @@ fn settle(entries: &[Entry<Mark>], at: usize, micros: Asked, viewed: &mut Vec<Vi
                 // machine's read that no repeat follows shows none.
                 if !(ready && reads <= 1) {
                     viewed.push(Viewed {
-                        at: index,
+                        at: EntryIndex::new(index),
                         entry: Planed::Time(Time::Wait {
                             word: first,
                             bound: Some(micros),

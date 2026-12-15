@@ -173,7 +173,13 @@ fn places_of<A: Answers>(
     with_sensed_hardware(&log, memories, writes).expect("each memory holds its block's window");
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 
@@ -212,7 +218,13 @@ fn failed(make: impl Fn() -> PhyDevices<AsWritten>) -> (Result<(), Failure>, std
     let places = log
         .accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect();
     (answer, places)
 }
@@ -340,7 +352,13 @@ fn the_core_s_take_down_follows_the_program_s() {
     let places: std::vec::Vec<Place> = log
         .accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect();
     let take_down = places_of(make, |hardware| {
         crate::target_port::owner::take_down_phy_registers::<_>(
@@ -414,7 +432,13 @@ fn atom_writes(
     log.accesses()
         .iter()
         .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
-        .map(|access| (access.region, access.offset, access.value))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.value,
+            )
+        })
         .collect()
 }
 
@@ -470,7 +494,13 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
         .accesses()
         .iter()
         .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
-        .map(|access| (access.region, access.offset, access.value))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.value,
+            )
+        })
         .collect();
     let mut word = 0;
     let mut branches = std::vec::Vec::new();
@@ -522,7 +552,7 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
         .iter()
         .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
     {
-        let place = (access.region, access.offset);
+        let place = (access.region, usize::try_from(access.offset.get()).unwrap());
         if place == off.marker {
             assert_ne!(word, before, "a write before the check");
             assert_eq!(

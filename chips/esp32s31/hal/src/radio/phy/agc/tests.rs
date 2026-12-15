@@ -85,9 +85,9 @@ fn the_baseband_update_stores_the_rx_11b_path_words_whole() {
         .accesses()
         .iter()
         .filter(|access| {
-            access.region.name() == "wifi_bb" && [0x044, 0x124].contains(&access.offset)
+            access.region.name() == "wifi_bb" && [0x044, 0x124].contains(&access.offset.get())
         })
-        .map(|access| (access.offset, access.direction, access.value))
+        .map(|access| (access.offset.get(), access.direction, access.value))
         .collect();
     let write = oer_tools_test_journal::Direction::Write;
     assert_eq!(

@@ -32,7 +32,7 @@
 
 use oer_portable_address_space::{Address, Image};
 use oer_tools_analysis_journal_run::planes::{Departure, Kinds, Mark, Planed, Viewed};
-use oer_tools_test_journal::{Access, Direction, Entry};
+use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex};
 
 /// The accesses of the vendor's next procedure our record is searched for,
 /// where it has as many.
@@ -63,7 +63,7 @@ impl Plane {
 }
 
 /// One access of a plane: its record entry and the access.
-pub type Item = (usize, Access);
+pub type Item = (EntryIndex, Access);
 
 /// The accesses of `view` that `plane` compares, each by its record entry.
 pub fn items(view: &[Viewed], plane: Plane) -> Vec<Item> {
@@ -77,12 +77,12 @@ pub fn items(view: &[Viewed], plane: Plane) -> Vec<Item> {
 
 /// Each call the vendor's run marked in `entries`: its record entry and the
 /// function called.
-pub fn calls(entries: &[Entry<Mark>]) -> Vec<(usize, Address<Image>)> {
+pub fn calls(entries: &[Entry<Mark>]) -> Vec<(EntryIndex, Address<Image>)> {
     entries
         .iter()
         .enumerate()
         .filter_map(|(at, entry)| match entry {
-            Entry::Mark(Mark::Called(target)) => Some((at, *target)),
+            Entry::Mark(Mark::Called(target)) => Some((EntryIndex::new(at), *target)),
             _ => None,
         })
         .collect()
@@ -121,7 +121,7 @@ pub enum Declaration {
 /// [`Declaration::Overridden`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Marked {
-    pub at: usize,
+    pub at: EntryIndex,
     pub declaration: Declaration,
 }
 
@@ -168,7 +168,7 @@ pub fn marks(
         .enumerate()
         .filter_map(|(at, entry)| match entry {
             Entry::Mark(Mark::Departed(departure)) => Some(Marked {
-                at,
+                at: EntryIndex::new(at),
                 declaration: Declaration::Departed(*departure),
             }),
             _ => None,
@@ -181,7 +181,7 @@ pub fn marks(
                 .iter()
                 .find(|one| one.function == *function)
                 .map(|one| Marked {
-                    at,
+                    at: EntryIndex::new(at),
                     declaration: Declaration::Overridden(one),
                 }),
             _ => None,
@@ -194,8 +194,8 @@ pub fn marks(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Admitted {
     pub mark: Marked,
-    pub ours: Vec<usize>,
-    pub vendor: Vec<usize>,
+    pub ours: Vec<EntryIndex>,
+    pub vendor: Vec<EntryIndex>,
 }
 
 /// The marks one block may hold: a set of them is a word's bits.
@@ -246,7 +246,7 @@ pub fn declared(
     block: &Block,
     (ours, vendor): (&[Item], &[Item]),
     (marks, plane): (&[Marked], Plane),
-    made_in: impl Fn(usize, &str) -> bool,
+    made_in: impl Fn(EntryIndex, &str) -> bool,
 ) -> Option<Vec<Admitted>> {
     let most = marks.iter().map(Marked::at_most).max().unwrap_or(0);
     let back = (0..=most)
@@ -277,7 +277,7 @@ pub fn declared(
     // A mark is the block's where it lies after the side's access before
     // the walk and before its access after the block; its place is the
     // count of the side's accesses of the walk before it.
-    let place = |all: &[Item], start: usize, end: usize, items: &[Item], at: usize| {
+    let place = |all: &[Item], start: usize, end: usize, items: &[Item], at: EntryIndex| {
         let after_before = start
             .checked_sub(1)
             .and_then(|before| all.get(before))
@@ -485,7 +485,7 @@ struct Procedure {
 }
 
 /// The vendor's `items` cut at its `calls`.
-fn procedures(items: &[Item], calls: &[(usize, Address<Image>)]) -> Vec<Procedure> {
+fn procedures(items: &[Item], calls: &[(EntryIndex, Address<Image>)]) -> Vec<Procedure> {
     let mut procedures = Vec::with_capacity(calls.len().saturating_add(1));
     let mut start = 0;
     let mut called = None;
@@ -627,7 +627,11 @@ fn trimmed(
 
 /// Every block where `ours` and `vendor` part, the vendor's procedures cut
 /// at its `calls`.
-pub fn blocks(ours: &[Item], vendor: &[Item], calls: &[(usize, Address<Image>)]) -> Vec<Block> {
+pub fn blocks(
+    ours: &[Item],
+    vendor: &[Item],
+    calls: &[(EntryIndex, Address<Image>)],
+) -> Vec<Block> {
     let procedures = procedures(vendor, calls);
     let mut blocks = Vec::new();
     // Our border of the procedure at `index`.

@@ -19,12 +19,11 @@
 //!   a function neither file defines, whose answer is a fact of the chip.
 //! - Every other call runs as the image's code.
 
-use oer_portable_mmio::hook::Hook;
 use oer_tools_analysis_riscv_decode::Width;
 use oer_tools_analysis_riscv_execute::{
     Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs, Stop, Stored,
 };
-use oer_tools_test_journal::{Answers, JournalLog};
+use oer_tools_test_journal::{Answers, EntryIndex, JournalLog};
 
 use oer_tools_analysis_riscv_model::CallAbi;
 
@@ -39,6 +38,14 @@ mod tests;
 
 /// The set a function is run with.
 const RUNS: Runs = Runs::base().with(M).with(C);
+
+/// The journal's width of a machine's access: a half is refused before.
+const fn journal_width(width: Width) -> oer_tools_test_journal::Width {
+    match width {
+        Width::Byte => oer_tools_test_journal::Width::Byte,
+        Width::Half | Width::Word => oer_tools_test_journal::Width::Word,
+    }
+}
 
 /// The address a return to ends the run at: one no segment holds.
 const SENTINEL: Address<Space> = Address::new(0xffff_fff0);
@@ -123,7 +130,7 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     /// models' answers: what the caller takes of the models' state there.
     at_edge: &'l mut F,
     /// The entries the run made.
-    entries: usize,
+    entries: EntryIndex,
     /// The samples counted since the last entry: reads that repeated a load
     /// that changed nothing, answered and not recorded.
     samples: u32,
@@ -132,7 +139,7 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     waited: Option<Address<Space>>,
     /// The address each run of entries was made from, with the index of
     /// the entry it begins at; the report names its function.
-    labels: Vec<(usize, Address<Space>)>,
+    labels: Vec<(EntryIndex, Address<Space>)>,
     /// The return into each marked function of the call last marked from
     /// it, in the order of `marked`, while
     /// no transfer went back into that function.
@@ -152,7 +159,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
             log,
             calls,
             at_edge,
-            entries: 0,
+            entries: EntryIndex::new(0),
             samples: 0,
             waited: None,
             labels: Vec::new(),
@@ -180,7 +187,7 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
 
     fn mark(&mut self, mark: Mark) {
         self.log.mark(mark);
-        self.entries = self.entries.saturating_add(1);
+        self.entries = self.entries.next();
     }
 
     /// A span's edge marked, then told to the caller with the models.
@@ -202,10 +209,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
     ) -> Loaded {
         // The journal's blocks lie at the host's addresses the caller placed
         // them at: the image's word is the host's address.
-        let Some((memory, offset)) = usize::try_from(address.get())
-            .ok()
-            .and_then(|address| self.log.block_at(address))
-        else {
+        let Some((memory, offset)) = self.log.block_at(address) else {
             return Loaded::NotMine;
         };
         if width == Width::Half {
@@ -216,20 +220,13 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
             // it is counted, not recorded.
             self.log.time().advance(1);
             self.samples = self.samples.saturating_add(1);
-            let width = match width {
-                Width::Byte => oer_tools_test_journal::Width::Byte,
-                Width::Half | Width::Word => oer_tools_test_journal::Width::Word,
-            };
-            return Loaded::Value(self.log.sample(memory, offset, width));
+            return Loaded::Value(self.log.sample(memory, offset, journal_width(width)));
         }
         self.flush();
         self.label(pc);
         self.waited = Some(address);
-        let value = match width {
-            Width::Byte => self.log.load_byte(memory, offset),
-            Width::Half | Width::Word => self.log.load(memory, offset),
-        };
-        self.entries = self.entries.saturating_add(1);
+        let value = self.log.read_at(memory, offset, journal_width(width));
+        self.entries = self.entries.next();
         Loaded::Value(value)
     }
 
@@ -240,10 +237,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         value: u32,
         pc: Address<Space>,
     ) -> Stored {
-        let Some((memory, offset)) = usize::try_from(address.get())
-            .ok()
-            .and_then(|address| self.log.block_at(address))
-        else {
+        let Some((memory, offset)) = self.log.block_at(address) else {
             return Stored::NotMine;
         };
         if width == Width::Half {
@@ -252,11 +246,9 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         self.flush();
         self.waited = None;
         self.label(pc);
-        match width {
-            Width::Byte => self.log.store_byte(memory, offset, value),
-            Width::Half | Width::Word => self.log.store(memory, offset, value),
-        }
-        self.entries = self.entries.saturating_add(1);
+        self.log
+            .write_at(memory, offset, journal_width(width), value);
+        self.entries = self.entries.next();
         Stored::Done
     }
 
@@ -350,7 +342,7 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
 /// was made from, with the index of the entry it begins at.
 pub struct Run {
     pub ended: Ended,
-    pub labels: Vec<(usize, Address<Space>)>,
+    pub labels: Vec<(EntryIndex, Address<Space>)>,
 }
 
 /// Run the function at `entry` of `image` with `arguments` in its

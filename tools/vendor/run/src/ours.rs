@@ -198,7 +198,11 @@ mod tests {
         counter.poll_began();
         // An analog register written inside the span.
         let address = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
-        log.answers().analog.space().written(address, 0x2a, 0);
+        log.answers().analog.space().written(
+            address,
+            0x2a,
+            oer_tools_test_journal::RunInstant::from_micros(0),
+        );
         counter.span(Span::TxDcPowerDetector, Edge::Ended);
         assert_eq!(counter.edges(), [vec![], vec![(address, 0x2a)]]);
         assert_eq!(

@@ -1,25 +1,34 @@
 use super::*;
 use oer_tools_test_journal::Width;
 
-const BLOCK: Region = Region::new("fe", 0x2010_0000, 0x100);
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
+
+const BLOCK: Region = region("fe", 0x2010_0000, 0x100);
 const CHILD: Address<Image> = Address::new(0x2f00_4000);
 const OTHER: Address<Image> = Address::new(0x2f00_5000);
 
-fn access(direction: Direction, offset: usize, value: u32) -> Entry<Mark> {
+fn access(direction: Direction, offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: BLOCK,
-        offset,
+        offset: oer_portable_address_space::Offset::new(offset),
         width: Width::Word,
         direction,
         value,
     })
 }
 
-fn write(offset: usize, value: u32) -> Entry<Mark> {
+fn write(offset: u32, value: u32) -> Entry<Mark> {
     access(Direction::Write, offset, value)
 }
 
-fn read(offset: usize) -> Entry<Mark> {
+fn read(offset: u32) -> Entry<Mark> {
     access(Direction::Read, offset, 0)
 }
 
@@ -122,10 +131,10 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
         panic!("the writes part before the last start");
     };
     assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
-    let values = |writes: &[(usize, Access)]| -> Vec<(usize, u32)> {
+    let values = |writes: &[(oer_tools_test_journal::EntryIndex, Access)]| -> Vec<(usize, u32)> {
         writes
             .iter()
-            .map(|(entry, access)| (*entry, access.value))
+            .map(|(entry, access)| (entry.get(), access.value))
             .collect()
     };
     assert_eq!(values(&parted.ours), [(0, 1), (2, 9), (8, 3), (10, 4)]);
