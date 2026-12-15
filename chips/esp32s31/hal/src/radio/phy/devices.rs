@@ -11,7 +11,7 @@
 //! levels it forces) the front end passes them by name. PBUS's modem
 //! enables are a model of their own region.
 
-use oer_tools_test_journal::{Answers, Read, Region, Write};
+use oer_tools_test_journal::{Answers, Read, Region, Write, offset};
 
 use crate::regions;
 
@@ -113,18 +113,43 @@ enum Route {
     Temperature,
 }
 
-/// The model of `region`'s accesses; none for the rest. Each region is
-/// one arm: a second arm of one region is an unreachable pattern, which the
-/// workspace refuses.
-fn route(region: Region) -> Option<Route> {
-    match region {
-        regions::i2c_ana_mst::REGION => Some(Route::Analog),
-        regions::fe::REGION => Some(Route::FrontEnd),
-        regions::modem_syscon::REGION => Some(Route::Modem),
-        regions::pmu::REGION => Some(Route::Pmu),
-        regions::lp_tsens::REGION => Some(Route::Temperature),
-        _ => None,
+impl Route {
+    /// The region whose accesses this model answers.
+    const fn region(self) -> Region {
+        match self {
+            Self::Analog => regions::i2c_ana_mst::REGION,
+            Self::FrontEnd => regions::fe::REGION,
+            Self::Modem => regions::modem_syscon::REGION,
+            Self::Pmu => regions::pmu::REGION,
+            Self::Temperature => regions::lp_tsens::REGION,
+        }
     }
+}
+
+/// The base of a model's region, a pattern of [`route`].
+const fn base(route: Route) -> u32 {
+    route.region().base().get()
+}
+
+/// The model of `region`'s accesses; none for the rest. Each model is one
+/// arm, by its region's base: a second arm of one base is an unreachable
+/// pattern, which the workspace refuses. The region found is then the
+/// model's whole region, its name and bytes too.
+fn route(region: Region) -> Option<Route> {
+    const ANALOG: u32 = base(Route::Analog);
+    const FRONT_END: u32 = base(Route::FrontEnd);
+    const MODEM: u32 = base(Route::Modem);
+    const PMU: u32 = base(Route::Pmu);
+    const TEMPERATURE: u32 = base(Route::Temperature);
+    let route = match region.base().get() {
+        ANALOG => Route::Analog,
+        FRONT_END => Route::FrontEnd,
+        MODEM => Route::Modem,
+        PMU => Route::Pmu,
+        TEMPERATURE => Route::Temperature,
+        _ => return None,
+    };
+    (route.region() == region).then_some(route)
 }
 
 impl<A> PhyDevices<A> {
@@ -160,7 +185,9 @@ impl<A, S: AnalogSpace> PhyDevices<A, S> {
 /// word as zero after a write of bit 28 and after the vendor's clearing
 /// write).
 fn pmu_kept(write: &Write) -> Option<u32> {
-    (write.offset / 4 == oer_chips_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET / 4).then_some(0)
+    (write.offset.get() / 4
+        == offset!(oer_chips_esp32s31_pac::pmu::imm_hp_ck_power_0::OFFSET).get() / 4)
+        .then_some(0)
 }
 
 impl<A: Answers, S: AnalogSpace> Answers for PhyDevices<A, S> {
@@ -225,11 +252,11 @@ mod tests {
     fn ones(region: Region, offset: usize) -> Write {
         Write {
             region,
-            offset,
+            offset: oer_portable_address_space::Offset::of_usize(offset).unwrap(),
             width: Width::Word,
             value: u32::MAX,
             word: u32::MAX,
-            now: 0,
+            now: oer_tools_test_journal::RunInstant::EPOCH,
         }
     }
 

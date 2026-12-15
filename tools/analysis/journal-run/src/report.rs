@@ -6,7 +6,7 @@
 //! [`viewed`].
 
 use oer_portable_address_space::{Address, Image};
-use oer_tools_test_journal::{Access, Direction, Width};
+use oer_tools_test_journal::{Access, Direction, EntryIndex, Width};
 
 use crate::planes::{self, Ended, Mark, Parting, Planed, Time, Viewed};
 
@@ -35,7 +35,7 @@ pub enum Verdict {
 pub struct Side<'s> {
     pub label: &'s str,
     pub view: &'s [Viewed],
-    pub functions: Option<&'s [(usize, Address<Image>)]>,
+    pub functions: Option<&'s [(EntryIndex, Address<Image>)]>,
 }
 
 fn access(access: &Access) -> String {
@@ -108,8 +108,8 @@ pub fn viewed(viewed: Option<&Viewed>) -> String {
 /// begins at), named by `names` or by its address.
 pub fn made_in<'n>(
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    functions: &[(usize, Address<Image>)],
-    at: usize,
+    functions: &[(EntryIndex, Address<Image>)],
+    at: EntryIndex,
 ) -> String {
     functions
         .iter()
@@ -126,7 +126,7 @@ pub fn made_in<'n>(
 fn in_function<'n>(
     side: Side<'_>,
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    at: Option<usize>,
+    at: Option<EntryIndex>,
 ) -> String {
     match (side.functions, at) {
         (Some(functions), Some(at)) => format!("   in {}", made_in(names, functions, at)),
@@ -174,7 +174,7 @@ fn surroundings<'n>(
         for entry in around(side.view, index) {
             out.push_str(&format!(
                 "             #{:<7} {}{}\n",
-                entry.at,
+                entry.at.get(),
                 viewed(Some(entry)),
                 in_function(side, names, Some(entry.at))
             ));

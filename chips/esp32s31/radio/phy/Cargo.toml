@@ -27,6 +27,7 @@ oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 oer-chips-esp32s31-hal = { path = "../../hal", features = ["test-support"] }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 tempfile = "=3.27.0"
 

@@ -95,7 +95,7 @@ fn the_boundaries_restore_stores_six_whole_words_in_order_without_a_read() {
     let stores: std::vec::Vec<_> = log
         .accesses()
         .iter()
-        .map(|access| (access.offset, access.direction, access.value))
+        .map(|access| (access.offset.get(), access.direction, access.value))
         .collect();
     let write = oer_tools_test_journal::Direction::Write;
     assert_eq!(

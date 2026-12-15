@@ -530,7 +530,13 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
     let stores: Vec<(usize, oer_tools_test_journal::Direction, u32)> = log
         .accesses()
         .iter()
-        .map(|access| (access.offset, access.direction, access.value))
+        .map(|access| {
+            (
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+                access.value,
+            )
+        })
         .collect();
     let packed: Vec<(usize, oer_tools_test_journal::Direction, u32)> = GROUPS
         .chunks(2)

@@ -4,7 +4,7 @@
 //! written.
 
 use oer_chips_esp32s31_pac::tsens::ctrl;
-use oer_tools_test_journal::Read;
+use oer_tools_test_journal::{Read, offset};
 
 /// What the sensor's output reads (made up for a test: the code is the
 /// sensor's measure of a temperature, which no run has).
@@ -41,7 +41,7 @@ impl TemperatureSensor {
         let SensorOutput::Code(code) = self.output else {
             return None;
         };
-        if read.offset != ctrl::OFFSET {
+        if read.offset != offset!(ctrl::OFFSET) {
             return None;
         }
         Some(

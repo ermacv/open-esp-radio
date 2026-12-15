@@ -19,7 +19,8 @@ use oer_chips_esp32s31_pac::{
     },
     instances,
 };
-use oer_tools_test_journal::{Read, Write};
+use oer_portable_address_space::Offset;
+use oer_tools_test_journal::{Read, Write, offset};
 
 use super::ops::RF_MEMORY_READ_MODE;
 
@@ -152,17 +153,17 @@ impl FrequencySynthesizer {
     pub fn channel_index(&self) -> Option<u8> {
         let control = self.control.get()?;
         let mut words = [0; FE_WORDS];
-        let block = Self::over(&mut words, frequency_control::OFFSET, control)?;
+        let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         Some(block.read_frequency_control().channel_index())
     }
 
     /// The block over `words`, which hold `word` at `offset`.
     fn over(
         words: &mut [u32; FE_WORDS],
-        offset: usize,
+        offset: Offset,
         word: u32,
     ) -> Option<PhyFrequencyChannelOracleFe<oer_portable_mmio::Host<'_>>> {
-        *words.get_mut(offset / 4)? = word;
+        *words.get_mut(usize::try_from(offset.get() / 4).ok()?)? = word;
         PhyFrequencyChannelOracleFe::host(words).ok()
     }
 
@@ -170,7 +171,7 @@ impl FrequencySynthesizer {
     fn address(&self) -> Option<u16> {
         let control = self.control.get()?;
         let mut words = [0; FE_WORDS];
-        let block = Self::over(&mut words, frequency_control::OFFSET, control)?;
+        let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         let control = block.read_frequency_control();
         let low = u16::try_from(control.memory_address_low().get()).ok()?;
         let high = u16::from(control.memory_address_high());
@@ -182,7 +183,7 @@ impl FrequencySynthesizer {
     pub fn written(&self, write: &Write) {
         let mut words = [0; FE_WORDS];
         match write.offset {
-            frequency_control::OFFSET => {
+            at if at == offset!(frequency_control::OFFSET) => {
                 self.control.set(Some(write.word));
                 self.ready_reads.set(0);
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
@@ -200,7 +201,7 @@ impl FrequencySynthesizer {
                     self.memory.set(memory);
                 }
             }
-            frequency_memory_data::OFFSET => {
+            at if at == offset!(frequency_memory_data::OFFSET) => {
                 let field = |mask: u32| (write.word & mask) >> mask.trailing_zeros();
                 // The mode's field is eight bits wide: it fits.
                 let Ok(mode) = u8::try_from(field(frequency_memory_data::MODE_MASK)) else {
@@ -211,8 +212,8 @@ impl FrequencySynthesizer {
                     mode,
                 });
             }
-            i2c_number_control::OFFSET => self.number.set(write.word),
-            frequency_memory_read_control::OFFSET => {
+            at if at == offset!(i2c_number_control::OFFSET) => self.number.set(write.word),
+            at if at == offset!(frequency_memory_read_control::OFFSET) => {
                 let Some(block) = Self::over(&mut words, write.offset, write.word) else {
                     return;
                 };
@@ -220,9 +221,11 @@ impl FrequencySynthesizer {
                     return;
                 }
                 let mut number = [0; FE_WORDS];
-                let Some(numbers) =
-                    Self::over(&mut number, i2c_number_control::OFFSET, self.number.get())
-                else {
+                let Some(numbers) = Self::over(
+                    &mut number,
+                    offset!(i2c_number_control::OFFSET),
+                    self.number.get(),
+                ) else {
                     return;
                 };
                 if numbers.read_i2c_number_control().memory_read_mode() != RF_MEMORY_READ_MODE {
@@ -242,8 +245,8 @@ impl FrequencySynthesizer {
     /// pulse latched one, or the parameter status.
     pub fn answer(&self, read: &Read) -> Option<u32> {
         match read.offset {
-            frequency_memory_read_result::OFFSET => self.result.get(),
-            frequency_parameter_1_status::OFFSET => {
+            at if at == offset!(frequency_memory_read_result::OFFSET) => self.result.get(),
+            at if at == offset!(frequency_parameter_1_status::OFFSET) => {
                 let reads = self.ready_reads.get();
                 self.ready_reads.set(reads.saturating_add(1));
                 let ready = match self.readiness {

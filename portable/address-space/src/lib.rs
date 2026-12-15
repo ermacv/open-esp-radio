@@ -47,7 +47,9 @@ use core::fmt;
 use core::hash::{Hash, Hasher};
 use core::marker::PhantomData;
 
-/// The linked image's address space: its VMAs.
+/// The linked image's address space: its VMAs. It is the 32-bit address
+/// space the image runs in, its memory-mapped registers included: a
+/// register block's base is a position of this space.
 #[derive(Clone, Copy, Debug)]
 pub enum Image {}
 
@@ -56,6 +58,26 @@ pub enum Image {}
 /// reader keeps each beside its section's index.
 #[derive(Clone, Copy, Debug)]
 pub enum Section {}
+
+/// `value` as 32 bits: none where a byte above the low four is not zero.
+const fn low_word(value: usize) -> Option<u32> {
+    let bytes = value.to_le_bytes();
+    let (low, mut high): (&[u8], &[u8]) = match bytes.as_slice().split_at_checked(4) {
+        Some(parts) => parts,
+        None => (bytes.as_slice(), &[]),
+    };
+    while let [byte, rest @ ..] = high {
+        if *byte != 0 {
+            return None;
+        }
+        high = rest;
+    }
+    match low {
+        [b0, b1, b2, b3] => Some(u32::from_le_bytes([*b0, *b1, *b2, *b3])),
+        [b0, b1] => Some(u32::from_le_bytes([*b0, *b1, 0, 0])),
+        _ => None,
+    }
+}
 
 /// A position in the analysed RV32 address space `S`.
 pub struct Address<S> {
@@ -102,6 +124,15 @@ impl<S> Address<S> {
         u32::try_from(value)
             .map(Self::new)
             .map_err(|_| Wider { field, value })
+    }
+
+    /// The position a host's `usize` gives, such as a register block's base
+    /// in a generated table: none where it does not fit 32 bits.
+    pub const fn of_usize(value: usize) -> Option<Self> {
+        match low_word(value) {
+            Some(value) => Some(Self::new(value)),
+            None => None,
+        }
     }
 
     /// The bytes from `start` to this position: none where `start` lies
@@ -215,6 +246,15 @@ impl Offset {
         u32::try_from(value)
             .map(Self)
             .map_err(|_| Wider { field, value })
+    }
+
+    /// The offset a host's `usize` gives, such as a length in memory: none
+    /// where it does not fit 32 bits.
+    pub const fn of_usize(bytes: usize) -> Option<Self> {
+        match low_word(bytes) {
+            Some(bytes) => Some(Self(bytes)),
+            None => None,
+        }
     }
 
     /// The offset as a record or a file writes it.

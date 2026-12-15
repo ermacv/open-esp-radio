@@ -11,9 +11,9 @@
 
 use std::collections::BTreeMap;
 
-use oer_portable_address_space::{Address, Image};
+use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_journal_run::planes::{self, Asked, Mark, Planed, Time};
-use oer_tools_test_journal::{Access, Direction, Entry, Region};
+use oer_tools_test_journal::{Access, Direction, Entry, EntryIndex, Region};
 
 /// What one side asked in one procedure.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -72,13 +72,13 @@ pub enum Procedures {
 pub struct WritesParted {
     pub at: usize,
     pub called: Option<Address<Image>>,
-    pub ours: Vec<(usize, Access)>,
-    pub vendor: Vec<(usize, Access)>,
+    pub ours: Vec<(EntryIndex, Access)>,
+    pub vendor: Vec<(EntryIndex, Access)>,
 }
 
 /// The compared writes of `entries` from write `at - AROUND` to write
 /// `at + AROUND`, each by its record entry.
-fn writes_around(entries: &[Entry<Mark>], at: usize) -> Vec<(usize, Access)> {
+fn writes_around(entries: &[Entry<Mark>], at: usize) -> Vec<(EntryIndex, Access)> {
     let around = oer_tools_analysis_journal_run::report::AROUND;
     compared_writes(entries)
         .into_iter()
@@ -108,19 +108,19 @@ fn compared(entries: &[Entry<Mark>]) -> Vec<bool> {
 }
 
 /// The writes of `entries` the split compares, each by its record entry.
-fn compared_writes(entries: &[Entry<Mark>]) -> Vec<(usize, Access)> {
+fn compared_writes(entries: &[Entry<Mark>]) -> Vec<(EntryIndex, Access)> {
     entries
         .iter()
         .zip(compared(entries))
         .enumerate()
         .filter_map(|(at, (entry, counted))| match entry {
-            Entry::Access(access) if counted => Some((at, *access)),
+            Entry::Access(access) if counted => Some((EntryIndex::new(at), *access)),
             _ => None,
         })
         .collect()
 }
 
-fn write(entry: &Entry<Mark>) -> Option<(Region, usize, u32)> {
+fn write(entry: &Entry<Mark>) -> Option<(Region, Offset, u32)> {
     match entry {
         Entry::Access(Access {
             region,
@@ -150,7 +150,7 @@ fn next_write(entries: &[Entry<Mark>]) -> Vec<usize> {
 }
 
 /// The words `entries` polls: the first read after each poll's start.
-fn polled_words(entries: &[Entry<Mark>]) -> Vec<(Region, usize)> {
+fn polled_words(entries: &[Entry<Mark>]) -> Vec<(Region, Offset)> {
     let mut words = Vec::new();
     let mut began = false;
     for entry in entries {
@@ -170,7 +170,7 @@ fn polled_words(entries: &[Entry<Mark>]) -> Vec<(Region, usize)> {
 
 /// `entries` tallied into procedures, each entry by the index of its write
 /// (`writes`) against the procedures' first writes (`starts`).
-fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, usize)]) -> Vec<Tally> {
+fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, Offset)]) -> Vec<Tally> {
     let mut tallies = vec![Tally::default(); starts.len()];
     let of = next_write(entries);
     let procedure = |at: usize| {
@@ -198,7 +198,7 @@ fn tally(entries: &[Entry<Mark>], starts: &[usize], words: &[(Region, usize)]) -
         }
     }
     for viewed in planes::view(entries) {
-        let Some(tally) = tallies.get_mut(procedure(viewed.at)) else {
+        let Some(tally) = tallies.get_mut(procedure(viewed.at.get())) else {
             continue;
         };
         match viewed.entry {
@@ -235,7 +235,7 @@ pub fn split(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Procedures {
         }
     }
     let last = starts.last().copied().unwrap_or(0);
-    let values = |entries: &[Entry<Mark>]| -> Vec<(Region, usize, u32)> {
+    let values = |entries: &[Entry<Mark>]| -> Vec<(Region, Offset, u32)> {
         compared_writes(entries)
             .iter()
             .filter_map(|(_, access)| write(&Entry::Access(*access)))

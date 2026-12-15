@@ -482,7 +482,13 @@ type Place = (
 fn places<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<Place> {
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 
@@ -743,11 +749,20 @@ struct TxCapReadsBack {
 }
 
 impl oer_chips_esp32s31_hal::radio::phy::devices::AnalogSpace for TxCapReadsBack {
-    fn written(&self, address: crate::analog::i2c::Address, byte: u8, now: u32) {
+    fn written(
+        &self,
+        address: crate::analog::i2c::Address,
+        byte: u8,
+        now: oer_tools_test_journal::RunInstant,
+    ) {
         self.written.written(address, byte, now);
     }
 
-    fn answer(&self, address: crate::analog::i2c::Address, now: u32) -> u8 {
+    fn answer(
+        &self,
+        address: crate::analog::i2c::Address,
+        now: oer_tools_test_journal::RunInstant,
+    ) -> u8 {
         if address == TX_CAP_ADDRESS {
             self.answer
         } else {
@@ -800,7 +815,11 @@ fn places_and_values<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<(Place, u
         .filter(|access| access.direction == oer_tools_test_journal::Direction::Write)
         .map(|access| {
             (
-                (access.region, access.offset, access.direction),
+                (
+                    access.region,
+                    usize::try_from(access.offset.get()).unwrap(),
+                    access.direction,
+                ),
                 access.value,
             )
         })

@@ -21,7 +21,7 @@ use oer_tools_analysis_journal_run::{
     report, run,
 };
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
-use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
+use oer_tools_test_journal::{Access, AsWritten, Entry, EntryIndex, JournalLog};
 
 use oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices;
 
@@ -97,14 +97,14 @@ impl Step {
 /// ([`bus_view`]), and the reads of those words (the busy polls) left out.
 pub fn steps(entries: &[Entry<Mark>]) -> Vec<Step> {
     let bus = bus_view(entries);
-    let commands: std::collections::BTreeMap<usize, Command> = bus
+    let commands: std::collections::BTreeMap<EntryIndex, Command> = bus
         .iter()
         .filter_map(|(at, entry)| match entry {
             Entry::Mark(OnTheBus::Command(command)) => Some((*at, *command)),
             _ => None,
         })
         .collect();
-    let kept: std::collections::BTreeSet<usize> = bus
+    let kept: std::collections::BTreeSet<EntryIndex> = bus
         .iter()
         .filter_map(|(at, entry)| matches!(entry, Entry::Access(_)).then_some(*at))
         .collect();
@@ -481,15 +481,15 @@ pub fn addresses(image: &Image) -> Vec<Address<Space>> {
 /// call's mark and its return's, and the call's target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Extent {
-    pub begins: usize,
-    pub ends: usize,
+    pub begins: EntryIndex,
+    pub ends: EntryIndex,
     pub function: Address<Space>,
 }
 
 impl Extent {
     /// Whether the record's entry `at` lies inside the call.
-    pub const fn holds(&self, at: usize) -> bool {
-        at > self.begins && at < self.ends
+    pub const fn holds(&self, at: EntryIndex) -> bool {
+        at.get() > self.begins.get() && at.get() < self.ends.get()
     }
 }
 
@@ -498,15 +498,17 @@ impl Extent {
 /// the record does not hold runs to the record's end.
 pub fn extents(entries: &[Entry<Mark>]) -> Vec<Extent> {
     let mut out = Vec::new();
-    let mut open: Option<(usize, Address<Space>)> = None;
+    let mut open: Option<(EntryIndex, Address<Space>)> = None;
     for (at, entry) in entries.iter().enumerate() {
         match entry {
-            Entry::Mark(Mark::PairedBegan(function)) => open = Some((at, *function)),
+            Entry::Mark(Mark::PairedBegan(function)) => {
+                open = Some((EntryIndex::new(at), *function));
+            }
             Entry::Mark(Mark::PairedEnded(_)) => {
                 if let Some((begins, function)) = open.take() {
                     out.push(Extent {
                         begins,
-                        ends: at,
+                        ends: EntryIndex::new(at),
                         function,
                     });
                 }
@@ -517,7 +519,7 @@ pub fn extents(entries: &[Entry<Mark>]) -> Vec<Extent> {
     if let Some((begins, function)) = open {
         out.push(Extent {
             begins,
-            ends: entries.len(),
+            ends: EntryIndex::new(entries.len()),
             function,
         });
     }
@@ -532,10 +534,10 @@ pub fn extents(entries: &[Entry<Mark>]) -> Vec<Extent> {
 /// both inside the call. The call of `extents` that holds them, if one.
 pub fn held(
     extents: &[Extent],
-    inside: &[usize],
-    around: (Option<usize>, Option<usize>),
+    inside: &[EntryIndex],
+    around: (Option<EntryIndex>, Option<EntryIndex>),
 ) -> Option<Extent> {
-    let entries: Vec<usize> = if inside.is_empty() {
+    let entries: Vec<EntryIndex> = if inside.is_empty() {
         match around {
             (Some(before), Some(after)) => vec![before, after],
             _ => return None,

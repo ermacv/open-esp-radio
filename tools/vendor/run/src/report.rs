@@ -17,7 +17,7 @@ use crate::{
     registration::{self, Owner},
     span,
 };
-use oer_tools_test_journal::Access;
+use oer_tools_test_journal::{Access, EntryIndex};
 
 #[cfg(test)]
 mod tests;
@@ -75,7 +75,7 @@ fn vendor_end<'n>(
         run::Ended::Stopped { pc, stop, steps } => {
             let mut text = format!(
                 "stopped at {pc:#010x} in {} after {steps} steps: {stop:?}",
-                made_in(names, &run.labels, usize::MAX)
+                made_in(names, &run.labels, EntryIndex::new(usize::MAX))
             );
             if let Some(address) = stopped_at(*stop) {
                 let what = match registration::owner(address) {
@@ -128,7 +128,7 @@ fn procedures<'n>(
     out: &mut String,
     split: &Procedures,
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    vendor_functions: &[(usize, Address<Image>)],
+    vendor_functions: &[(EntryIndex, Address<Image>)],
 ) {
     let procedures = match split {
         Procedures::Split(procedures) => procedures,
@@ -174,7 +174,7 @@ fn writes_part<'n>(
     out: &mut String,
     parted: &WritesParted,
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    vendor_functions: &[(usize, Address<Image>)],
+    vendor_functions: &[(EntryIndex, Address<Image>)],
 ) {
     let procedure = parted.called.map_or_else(
         || "before the first call".to_owned(),
@@ -195,12 +195,17 @@ fn writes_part<'n>(
     };
     out.push_str("           ours writes around it:\n");
     for (entry, access) in &parted.ours {
-        out.push_str(&format!("             #{entry:<7} {}\n", write(access)));
+        out.push_str(&format!(
+            "             #{:<7} {}\n",
+            entry.get(),
+            write(access)
+        ));
     }
     out.push_str("           vendor writes around it:\n");
     for (entry, access) in &parted.vendor {
         out.push_str(&format!(
-            "             #{entry:<7} {}   in {}\n",
+            "             #{:<7} {}   in {}\n",
+            entry.get(),
             write(access),
             made_in(names, vendor_functions, *entry)
         ));
@@ -293,9 +298,9 @@ fn access(access: &Access) -> String {
 fn parts<'n>(
     out: &mut String,
     (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-    calls: &[(usize, Address<Image>)],
+    calls: &[(EntryIndex, Address<Image>)],
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    vendor_functions: &[(usize, Address<Image>)],
+    vendor_functions: &[(EntryIndex, Address<Image>)],
     paired: &[crate::pairs::Extent],
 ) -> Parted {
     let mut parted = Parted::default();
@@ -311,7 +316,7 @@ fn parts<'n>(
         let held: Vec<Option<crate::pairs::Extent>> = found
             .iter()
             .map(|block| {
-                let inside: Vec<usize> = vendor
+                let inside: Vec<EntryIndex> = vendor
                     .get(block.vendor.clone())
                     .unwrap_or_default()
                     .iter()
@@ -353,8 +358,8 @@ fn parts<'n>(
                     "    block {}, in {} (#{} to #{}): held by its pair (`cargo vendor-run pair`); ours {}, vendor {}\n",
                     number.saturating_add(1),
                     names(extent.function).unwrap_or("?"),
-                    extent.begins,
-                    extent.ends,
+                    extent.begins.get(),
+                    extent.ends.get(),
                     block.ours.len(),
                     block.vendor.len()
                 )),
@@ -450,7 +455,7 @@ fn time<'n>(
     (ours_view, vendor_view): (&[Viewed], &[Viewed]),
     blocks: &[Block],
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    vendor_functions: &[(usize, Address<Image>)],
+    vendor_functions: &[(EntryIndex, Address<Image>)],
 ) -> usize {
     let (ours, vendor) = (
         blocks::items(ours_view, Plane::Accesses),
@@ -544,18 +549,18 @@ impl Declared {
     /// the function names.
     pub fn of<'n>(
         (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-        (calls, marks): (&[(usize, Address<Image>)], &[blocks::Marked]),
+        (calls, marks): (&[(EntryIndex, Address<Image>)], &[blocks::Marked]),
         names: &impl Fn(Address<Image>) -> Option<&'n str>,
-        functions: &[(usize, Address<Image>)],
+        functions: &[(EntryIndex, Address<Image>)],
     ) -> Self {
-        let last_before = |list: &[(usize, Address<Image>)], entry: usize| {
+        let last_before = |list: &[(EntryIndex, Address<Image>)], entry: EntryIndex| {
             let after = list.partition_point(|(start, _)| *start <= entry);
             after
                 .checked_sub(1)
                 .and_then(|at| list.get(at))
                 .and_then(|(_, address)| names(*address))
         };
-        let made_in = |entry: usize, function: &str| {
+        let made_in = |entry: EntryIndex, function: &str| {
             last_before(functions, entry) == Some(function)
                 || last_before(calls, entry) == Some(function)
         };
@@ -602,7 +607,7 @@ impl Declared {
     /// every access, its entries from its first access to its last, its
     /// time between them included; one on the plane of writes, its writes.
     pub fn view(&self, view: &[Viewed], ours: bool) -> Vec<Viewed> {
-        let ranges: Vec<(usize, usize)> = self
+        let ranges: Vec<(EntryIndex, EntryIndex)> = self
             .admitted
             .iter()
             .flat_map(|(plane, one)| {
@@ -673,14 +678,16 @@ impl Declared {
                     unused_departed = true;
                     out.push_str(&format!(
                         "  departed and not admitted: our mark at #{} names the vendor's {}, and no block it stands in is explained whole by the marks\n",
-                        mark.at, departure.vendor_function
+                        mark.at.get(),
+                        departure.vendor_function
                     ));
                 }
                 // The replacement may find its work done and make no
                 // access: the call explains nothing, and nothing parts.
                 Declaration::Overridden(declared) => out.push_str(&format!(
                     "  overridden: the vendor's call of {} at #{} admits no access of ours\n",
-                    declared.function, mark.at
+                    declared.function,
+                    mark.at.get()
                 )),
             }
         }
@@ -696,7 +703,7 @@ fn block_text<'n>(
     block: &Block,
     (ours, vendor): (&[Item], &[Item]),
     names: &impl Fn(Address<Image>) -> Option<&'n str>,
-    vendor_functions: &[(usize, Address<Image>)],
+    vendor_functions: &[(EntryIndex, Address<Image>)],
 ) {
     let procedure = |called: &Option<Address<Image>>| {
         called.map_or_else(
@@ -730,7 +737,7 @@ fn block_text<'n>(
                 label: &str,
                 items: &[Item],
                 range: &std::ops::Range<usize>,
-                functions: Option<&[(usize, Address<Image>)]>| {
+                functions: Option<&[(EntryIndex, Address<Image>)]>| {
         out.push_str(&format!("      {label}:\n"));
         let before = range.start.saturating_sub(AROUND)..range.start;
         let after = range.end..range.end.saturating_add(AROUND).min(items.len());
@@ -741,7 +748,8 @@ fn block_text<'n>(
                     format!("   in {}", made_in(names, functions, *entry))
                 });
                 out.push_str(&format!(
-                    "        {mark} #{entry:<7} {}{place}\n",
+                    "        {mark} #{:<7} {}{place}\n",
+                    entry.get(),
                     access(item)
                 ));
             }

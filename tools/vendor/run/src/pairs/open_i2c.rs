@@ -12,6 +12,7 @@ use oer_chips_esp32s31_radio_phy::{
     open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
 };
+use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
@@ -112,7 +113,7 @@ fn run_ours<'c>(
 }
 
 /// Whether `step` is an access to `offset` of the PMU.
-fn of_pmu(step: &Step, offset: usize) -> Option<Direction> {
+fn of_pmu(step: &Step, offset: Offset) -> Option<Direction> {
     match step {
         Step::Access(access) if access.region.name() == "pmu" && access.offset == offset => {
             Some(access.direction)

@@ -11,6 +11,7 @@
 //! counts differ, nothing pairs, and the planes are compared whole.
 
 use core::ops::Range;
+use oer_portable_address_space::Offset;
 
 use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
 use oer_tools_analysis_journal_run::planes::{Mark, Planed, Time, Viewed};
@@ -62,7 +63,7 @@ pub struct Counts {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Written {
     pub region: Region,
-    pub offset: usize,
+    pub offset: Offset,
     pub value: u32,
 }
 
@@ -115,7 +116,7 @@ pub enum AnalogEnd {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Parted {
     pub region: Region,
-    pub offset: usize,
+    pub offset: Offset,
     pub ours: Option<u32>,
     pub vendor: Option<u32>,
 }
@@ -181,7 +182,7 @@ impl Spans {
             .filter(|viewed| {
                 !pairs
                     .iter()
-                    .any(|pair| side(pair).entries.contains(&viewed.at))
+                    .any(|pair| side(pair).entries.contains(&viewed.at.get()))
             })
             .copied()
             .collect()
@@ -274,7 +275,10 @@ fn sides(record: Record<'_>) -> Vec<Side> {
                 }
             }
             let mut counts = Counts::default();
-            for viewed in view.iter().filter(|viewed| range.contains(&viewed.at)) {
+            for viewed in view
+                .iter()
+                .filter(|viewed| range.contains(&viewed.at.get()))
+            {
                 match viewed.entry {
                     Planed::Access(access) => match access.direction {
                         Direction::Write => counts.writes = counts.writes.saturating_add(1),
@@ -308,7 +312,7 @@ fn sides(record: Record<'_>) -> Vec<Side> {
 
 /// Two sides' spans, their states at the end compared.
 fn pair(ours: Side, vendor: Side) -> Pair {
-    let value = |side: &Side, region: Region, offset: usize| {
+    let value = |side: &Side, region: Region, offset: Offset| {
         side.written
             .iter()
             .find(|word| word.region == region && word.offset == offset)

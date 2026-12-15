@@ -14,7 +14,7 @@ use oer_chips_esp32s31_pac::{
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
 use oer_portable_bounded::bits::U32;
-use oer_tools_test_journal::{Read, Write};
+use oer_tools_test_journal::{Read, RunInstant, Write, offset};
 
 use crate::radio::phy::registers::journal::HostIdle;
 
@@ -83,7 +83,7 @@ pub struct Pbus {
     bb_results: Option<[u16; 2]>,
     /// The run's time of the last write of the command word; none before
     /// the first.
-    command_word_at: Cell<Option<u32>>,
+    command_word_at: Cell<Option<RunInstant>>,
     /// The force tests published, in their order.
     published: Cell<Vec<Published>>,
     /// Whether the last write of the command word set its transaction bit.
@@ -165,7 +165,7 @@ impl Pbus {
 
     /// Told of `write`: a write of the command word.
     pub fn written(&self, write: &Write) {
-        if write.offset / 4 != pbus_command::OFFSET / 4 {
+        if write.offset.get() / 4 != offset!(pbus_command::OFFSET).get() / 4 {
             return;
         }
         self.command_word_at.set(Some(write.now));
@@ -199,7 +199,7 @@ impl Pbus {
     /// The answer of `read` if it reads the status word: what was written,
     /// with the busy bit the script gives.
     pub fn answer(&self, read: &Read) -> Option<u32> {
-        if read.offset / 4 == read_result_0::OFFSET / 4 {
+        if read.offset.get() / 4 == offset!(read_result_0::OFFSET).get() / 4 {
             // Both results are read-only fields: placed by their generated
             // masks over the word as written.
             let [first, second] = self.bb_results?;
@@ -212,7 +212,7 @@ impl Pbus {
                     | place(second, read_result_0::RESULT_WINDOW_0_RX_DCO_MASK),
             );
         }
-        if read.offset / 4 != status_clock_force::OFFSET / 4 {
+        if read.offset.get() / 4 != offset!(status_clock_force::OFFSET).get() / 4 {
             return None;
         }
         let idle = match self.script {
@@ -286,7 +286,7 @@ impl ModemEnables {
 
     /// Told of `write`: a write of the configuration word sets the enable.
     pub fn written(&self, write: &Write) {
-        if write.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if write.offset.get() / 4 != offset!(wifi_bb_cfg::OFFSET).get() / 4 {
             return;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];
@@ -307,7 +307,7 @@ impl ModemEnables {
     /// The answer of `read` if it reads the configuration word: what was
     /// written, with the Wi-Fi baseband's enable as it stands.
     pub fn answer(&self, read: &Read) -> Option<u32> {
-        if read.offset / 4 != wifi_bb_cfg::OFFSET / 4 {
+        if read.offset.get() / 4 != offset!(wifi_bb_cfg::OFFSET).get() / 4 {
             return None;
         }
         let mut words = [0; MODEM_SYSCON_WORDS];

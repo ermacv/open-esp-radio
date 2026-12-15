@@ -66,11 +66,11 @@ const SAR2_CODE: hal_i2c::Field =
     analog_i2c::saradc::adc_sar2_initial_code_high_addr::ADC_SAR2_INITIAL_CODE_HIGH_ADDR;
 
 impl AnalogSpace for Analog {
-    fn written(&self, address: Address, byte: u8, now: u32) {
+    fn written(&self, address: Address, byte: u8, now: oer_tools_test_journal::RunInstant) {
         self.written.written(address, byte, now);
     }
 
-    fn answer(&self, address: Address, now: u32) -> u8 {
+    fn answer(&self, address: Address, now: oer_tools_test_journal::RunInstant) -> u8 {
         if address == analog_i2c::sdm::update_enable::UPDATE_ENABLE.address() {
             crate::analog::i2c::PHY_I2C_SDM_STABLE_VALUE
         } else if address == SAR2_CODE.address() && self.sar2 == Sar2::Set {

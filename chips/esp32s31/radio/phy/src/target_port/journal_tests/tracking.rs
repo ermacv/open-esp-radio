@@ -627,7 +627,13 @@ fn places<A: Answers>(
 )> {
     log.accesses()
         .iter()
-        .map(|access| (access.region, access.offset, access.direction))
+        .map(|access| {
+            (
+                access.region,
+                usize::try_from(access.offset.get()).unwrap(),
+                access.direction,
+            )
+        })
         .collect()
 }
 

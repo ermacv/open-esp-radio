@@ -9,13 +9,23 @@ keeps the placement sealed and calls the journal on each load and store;
 the journal records, answers and compares.
 
 - **Regions and memories.** A `Region` is a value made once from the
-  instance it stands for: its base address and bytes, and a name for a
-  difference's message alone; it names no kind of contents. The journal
-  holds one memory a region (`JournalLog::block`); several register blocks
-  or parts stand over one. A model knows a block by its region, never by
-  its name. `JournalLog::block_at` gives the memory that holds an address,
-  with the address's offset in it, for a reader that reaches the memories
-  by address (a machine's bus: `tools/analysis/journal-run`).
+  instance it stands for: its base address (an `Address<Image>` of
+  `oer-portable-address-space`) and bytes, and a name for a difference's
+  message alone; it names no kind of contents. `Region::new` refuses a
+  region that does not end inside the 32-bit space, so a const item makes
+  one or the build fails. The journal holds one memory a region
+  (`JournalLog::block`); several register blocks or parts stand over one.
+  A model knows a block by its region, never by its name.
+  `JournalLog::block_at` gives the memory that holds an address, with the
+  address's offset in it, and `JournalLog::read_at` and
+  `JournalLog::write_at` access it there, for a reader that reaches the
+  memories by address (a machine's bus: `tools/analysis/journal-run`).
+- **Offsets.** A byte offset in a memory is an `Offset` of the address
+  crate. `mmio` hands the journal a `usize`: one function takes its low
+  32 bits, which keep every bit, since `mmio` hands only offsets below a
+  memory's bytes and a region's bytes are below 2^32. A model compares an
+  access with a register's generated `usize` offset through `offset!`,
+  which makes the `Offset` in a const block.
 - **The record.** Each access (region, byte offset, width, direction,
   value) in its order, and the test's marks among them
   (`JournalLog::mark`): a value of the test's own type, such as a settle
@@ -25,8 +35,10 @@ the journal records, answers and compares.
   of one cycle a microsecond that the code under test is lent as its
   settle counter, clock and timer. A settle's or a timed poll's sample
   moves it one microsecond, a timer's wait to the wait's end. Each write
-  and read carries it (`Write::now`, `Read::now`), so a device ready
-  after a time is ready after that many microseconds of its own count.
+  and read carries it as an instant of the run's clock (`Write::now`,
+  `Read::now`: a `RunInstant`, the `DomainInstant` of `RunClock`), so a
+  device ready after a time is ready after that many microseconds of its
+  own count.
   Between
   two waits the code takes no device time: what depends on how long the
   code runs against the hardware is the stand's.
@@ -48,8 +60,9 @@ the journal records, answers and compares.
   (`Difference`); `first_difference` compares two records.
   `compare_runs_by(make, view, first, second)` compares a view of each
   record instead: the caller's function of the entries, giving each entry
-  it keeps with the index of the record's entry it stands for, so the
-  difference keeps the step's label.
+  it keeps with the place of the record's entry it stands for (an
+  `EntryIndex`, the type a reader names an entry by beside a list of its
+  own), so the difference keeps the step's label.
 
 The HAL takes the crate only under its `test-support` feature, and the
 layer tests hold that no image and no library build of a product package

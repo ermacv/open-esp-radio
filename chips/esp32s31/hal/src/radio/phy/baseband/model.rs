@@ -10,7 +10,7 @@ use core::cell::Cell;
 use alloc::vec::Vec;
 use oer_chips_esp32s31_pac::fe::{PhyBasebandConfigOracleFe, tx_dc_measurement_control_status};
 use oer_chips_esp32s31_pac::instances;
-use oer_tools_test_journal::{Direction, Entry, Read, Write};
+use oer_tools_test_journal::{Direction, Entry, EntryIndex, Read, Write, offset};
 
 use crate::regions;
 
@@ -128,7 +128,7 @@ impl TxDcMeasurement {
 
     /// Told of `write`: a write of the word.
     pub fn written(&self, write: &Write) {
-        if write.offset != tx_dc_measurement_control_status::OFFSET {
+        if write.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return;
         }
         if Self::started(write.word) && !Self::started(self.control.get()) {
@@ -144,7 +144,7 @@ impl TxDcMeasurement {
         use tx_dc_measurement_control_status::{
             I_COMPARATOR_HIGH_MASK, MEASUREMENT_READY_MASK, Q_COMPARATOR_HIGH_MASK,
         };
-        if read.offset != tx_dc_measurement_control_status::OFFSET {
+        if read.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return None;
         }
         let since = self.since_start.get();
@@ -173,7 +173,7 @@ impl TxDcMeasurement {
 /// word in different places. Every write of the word stays, so a write
 /// back of what a read found shows what was written between the two
 /// places.
-pub fn without_tone_word_reads<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Entry<M>)> {
+pub fn without_tone_word_reads<M: Copy>(entries: &[Entry<M>]) -> Vec<(EntryIndex, Entry<M>)> {
     use oer_chips_esp32s31_pac::fe::tone_path_0_control;
     entries
         .iter()
@@ -182,9 +182,10 @@ pub fn without_tone_word_reads<M: Copy>(entries: &[Entry<M>]) -> Vec<(usize, Ent
         .filter(|(_, entry)| {
             !matches!(entry, Entry::Access(access)
                 if access.region == regions::fe::REGION
-                    && access.offset == tone_path_0_control::OFFSET
+                    && access.offset == offset!(tone_path_0_control::OFFSET)
                     && access.direction == Direction::Read)
         })
+        .map(|(at, entry)| (EntryIndex::new(at), entry))
         .collect()
 }
 
@@ -214,12 +215,12 @@ mod tests {
         let entries = log.entries();
         let view = without_tone_word_reads(&entries);
         let left: std::vec::Vec<usize> = (0..entries.len())
-            .filter(|at| !view.iter().any(|(kept, _)| kept == at))
+            .filter(|at| !view.iter().any(|(kept, _)| kept.get() == *at))
             .collect();
         // The capture's read, the tone's read of the word before its
         // write, and the write back's own.
         assert_eq!(left, [0, 14, 18], "{entries:?}");
-        assert!(view.iter().all(|(at, entry)| entries[*at] == *entry));
+        assert!(view.iter().all(|(at, entry)| entries[at.get()] == *entry));
         assert!(view.iter().any(|(_, entry)| *entry == Entry::Mark(1)));
         assert_eq!(view.len() + left.len(), entries.len());
         // A read at the word's offset in another region is another
@@ -231,6 +232,9 @@ mod tests {
             region: crate::regions::wifi_bb::REGION,
             ..read
         })];
-        assert_eq!(without_tone_word_reads(&elsewhere), [(0, elsewhere[0])]);
+        assert_eq!(
+            without_tone_word_reads(&elsewhere),
+            [(oer_tools_test_journal::EntryIndex::new(0), elsewhere[0])]
+        );
     }
 }

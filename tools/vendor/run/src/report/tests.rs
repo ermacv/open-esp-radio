@@ -8,7 +8,16 @@ use oer_tools_analysis_journal_run::planes::{Asked, Departure, Kinds, Mark, view
 use oer_tools_analysis_riscv_execute::{Attempt, Stop};
 use oer_tools_test_journal::{Access, Direction, Entry, Region, Width};
 
-const STATUS: Region = Region::new("status", 0x6000_0000, 0x10);
+/// The region of `bytes` bytes from `base`, named `name`: a test's region
+/// ends inside the 32-bit space.
+const fn region(name: &'static str, base: u32, bytes: usize) -> Region {
+    match Region::new(name, oer_portable_address_space::Address::new(base), bytes) {
+        Some(region) => region,
+        None => panic!("a test's region ends inside the 32-bit space"),
+    }
+}
+
+const STATUS: Region = region("status", 0x6000_0000, 0x10);
 const CODE: Address<Image> = Address::new(0x4000_0100);
 
 /// Names one function, at CODE.
@@ -19,7 +28,7 @@ fn one_function(pc: Address<Image>) -> Option<&'static str> {
 fn write(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: 4,
+        offset: oer_portable_address_space::Offset::new(4),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -38,7 +47,7 @@ fn compared(ours: &[Entry<Mark>], vendor: &[Entry<Mark>], ended: run::Ended) -> 
         ours_state: Default::default(),
         vendor: run::Run {
             ended,
-            labels: vec![(0, CODE)],
+            labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
         },
         vendor_view: view(vendor),
         vendor_state: Default::default(),
@@ -208,7 +217,7 @@ fn registration_of(
         ours_state: Default::default(),
         vendor: run::Run {
             ended,
-            labels: vec![(0, CODE)],
+            labels: vec![(oer_tools_test_journal::EntryIndex::new(0), CODE)],
         },
         vendor_view: view(vendor),
         vendor_state: Default::default(),
@@ -515,8 +524,8 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
     assert!(out.contains("holds ours   2x1+1x10 = 12 us"), "{out}");
     let mut out = String::new();
     let write = |value| Access {
-        region: Region::new("fe", 0x2010_0000, 0x100),
-        offset: 0x34,
+        region: region("fe", 0x2010_0000, 0x100),
+        offset: oer_portable_address_space::Offset::new(0x34),
         width: oer_tools_test_journal::Width::Word,
         direction: oer_tools_test_journal::Direction::Write,
         value,
@@ -526,11 +535,23 @@ fn the_procedures_are_printed_by_name_with_each_side_s_counts_and_holds() {
         &Procedures::WritesPart(WritesParted {
             at: 7,
             called: Some(CODE),
-            ours: vec![(40, write(1)), (42, write(2))],
-            vendor: vec![(50, write(1)), (53, write(3))],
+            ours: vec![
+                (oer_tools_test_journal::EntryIndex::new(40), write(1)),
+                (oer_tools_test_journal::EntryIndex::new(42), write(2)),
+            ],
+            vendor: vec![
+                (oer_tools_test_journal::EntryIndex::new(50), write(1)),
+                (oer_tools_test_journal::EntryIndex::new(53), write(3)),
+            ],
         }),
         &|pc| (pc == CODE).then_some("phy_set_rx_gain_table"),
-        &[(0, CODE), (52, Address::new(0x2f00_9000))],
+        &[
+            (oer_tools_test_journal::EntryIndex::new(0), CODE),
+            (
+                oer_tools_test_journal::EntryIndex::new(52),
+                Address::new(0x2f00_9000),
+            ),
+        ],
     );
     assert!(
         out.contains(
@@ -573,10 +594,10 @@ fn spanned(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> registration::Compar
     compared
 }
 
-fn write_at(offset: usize, value: u32) -> Entry<Mark> {
+fn write_at(offset: u32, value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset,
+        offset: oer_portable_address_space::Offset::new(offset),
         width: Width::Word,
         direction: Direction::Write,
         value,
@@ -658,7 +679,7 @@ fn a_word_parted_at_a_span_s_end_or_unpaired_spans_differ() {
 fn read(value: u32) -> Entry<Mark> {
     Entry::Access(Access {
         region: STATUS,
-        offset: 8,
+        offset: oer_portable_address_space::Offset::new(8),
         width: Width::Word,
         direction: Direction::Read,
         value,

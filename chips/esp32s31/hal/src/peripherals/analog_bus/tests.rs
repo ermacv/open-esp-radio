@@ -413,8 +413,8 @@ fn the_data_is_one_read_of_the_host_s_data_field() {
     /// SARADC's register 4 reads 0x3c, BBTOP's register 2 0xc3.
     struct TwoRegisters;
     impl AnalogSpace for TwoRegisters {
-        fn written(&self, _: Address, _: u8, _: u32) {}
-        fn answer(&self, address: Address, _: u32) -> u8 {
+        fn written(&self, _: Address, _: u8, _: oer_tools_test_journal::RunInstant) {}
+        fn answer(&self, address: Address, _: oer_tools_test_journal::RunInstant) -> u8 {
             match (address.block(), address.index()) {
                 (0x69, 4) => 0x3c,
                 (0x67, 2) => 0xc3,
@@ -943,14 +943,20 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     // Of the master's accesses, the control words' leave: their writes
     // become the two commands, their reads (the busy and the data) leave;
     // every other access of the master stays, in its order.
-    let control = |offset: usize| {
-        offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
-            || offset == oer_chips_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
+    let control = |offset: oer_portable_address_space::Offset| {
+        offset
+            == oer_tools_test_journal::offset!(
+                oer_chips_esp32s31_pac::i2c_ana_mst::i2c0_ctrl::OFFSET
+            )
+            || offset
+                == oer_tools_test_journal::offset!(
+                    oer_chips_esp32s31_pac::i2c_ana_mst::i2c1_ctrl::OFFSET
+                )
     };
     // Each entry of the view stands for the record's entry at its index: an
     // access kept is that entry, a command is the write of its control word.
     for (at, entry) in &view {
-        match (entry, entries.get(*at)) {
+        match (entry, entries.get(at.get())) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
                 assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
@@ -959,7 +965,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
             (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
                 assert_eq!(mark, source);
             }
-            (entry, source) => panic!("view entry {entry:?} at {at} stands for {source:?}"),
+            (entry, source) => panic!("view entry {entry:?} at {at:?} stands for {source:?}"),
         }
     }
     // The indices themselves: each command's is its own control word's
@@ -980,7 +986,9 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         .collect();
     let command_indices: std::vec::Vec<usize> = view
         .iter()
-        .filter_map(|(at, entry)| matches!(entry, Entry::Mark(OnTheBus::Command(_))).then_some(*at))
+        .filter_map(|(at, entry)| {
+            matches!(entry, Entry::Mark(OnTheBus::Command(_))).then_some(at.get())
+        })
         .collect();
     assert_eq!(command_indices, writes);
     let marked = entries
@@ -991,7 +999,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     assert_eq!(
         view.iter()
             .filter(|(_, entry)| matches!(entry, Entry::Mark(OnTheBus::Mark(_))))
-            .map(|(at, _)| *at)
+            .map(|(at, _)| at.get())
             .collect::<std::vec::Vec<_>>(),
         [marked]
     );
@@ -1016,9 +1024,21 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
 fn the_register_file_gives_every_register_written_with_its_last_byte() {
     let space = AnalogAsWritten::new(ANSWERED);
     assert_eq!(space.written_bytes(), []);
-    space.written(Address::new(0x69, 4), 1, 0);
-    space.written(Address::new(0x67, 2), 2, 1);
-    space.written(Address::new(0x69, 4), 3, 2);
+    space.written(
+        Address::new(0x69, 4),
+        1,
+        oer_tools_test_journal::RunInstant::from_micros(0),
+    );
+    space.written(
+        Address::new(0x67, 2),
+        2,
+        oer_tools_test_journal::RunInstant::from_micros(1),
+    );
+    space.written(
+        Address::new(0x69, 4),
+        3,
+        oer_tools_test_journal::RunInstant::from_micros(2),
+    );
     let written = space.written_bytes();
     assert_eq!(written.len(), 2);
     assert!(written.contains(&(Address::new(0x67, 2), 2)));

@@ -7,7 +7,7 @@ use crate::regions;
 use oer_chips_esp32s31_pac as pac;
 use oer_portable_mmio::{Block, HostTooSmall, hook::Hooked};
 use oer_portable_time::Duration;
-use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
+use oer_tools_test_journal::{Answers, JournalBlock, JournalLog, RunInstant};
 
 use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
@@ -418,14 +418,15 @@ impl HostIdle {
 
     /// Whether a read at the run's time `now` finds the device idle, its
     /// last command made at `command`; none before the first.
-    pub(crate) fn idle(self, now: u32, command: Option<u32>) -> bool {
-        let at_least = |since: u32, length: Duration| u64::from(since) >= length.as_micros();
+    pub(crate) fn idle(self, now: RunInstant, command: Option<RunInstant>) -> bool {
+        let at_least = |since: RunInstant, length: Duration| {
+            now.checked_duration_since(since)
+                .is_some_and(|passed| passed.as_micros() >= length.as_micros())
+        };
         match self {
             Self::AtFirstRead => true,
-            Self::After(length) => at_least(now, length),
-            Self::AfterEachCommand(length) => {
-                command.is_none_or(|at| at_least(now.wrapping_sub(at), length))
-            }
+            Self::After(length) => at_least(RunInstant::EPOCH, length),
+            Self::AfterEachCommand(length) => command.is_none_or(|at| at_least(at, length)),
             Self::NeverAfterCommand => command.is_none(),
             Self::Never => false,
         }
@@ -437,7 +438,8 @@ impl HostIdle {
 /// tests: what a tool outside the HAL writes an expectation with.
 pub mod words {
     use super::{pac, regions};
-    use oer_tools_test_journal::Region;
+    use oer_portable_address_space::Offset;
+    use oer_tools_test_journal::{Region, offset};
 
     /// A word of a block on the journal.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -445,19 +447,19 @@ pub mod words {
         /// Its block's region.
         pub region: Region,
         /// Its byte offset in the block.
-        pub offset: usize,
+        pub offset: Offset,
     }
 
     /// `PMU.IMM_HP_CK_POWER_0`: the baseband I2C tie's trigger word.
     pub const BB_I2C_TIE: Word = Word {
         region: regions::pmu::REGION,
-        offset: pac::pmu::imm_hp_ck_power_0::OFFSET,
+        offset: offset!(pac::pmu::imm_hp_ck_power_0::OFFSET),
     };
 
     /// `PMU.ANA_PERI_PWR_CTRL`: the SAR's analog I2C power and reset.
     pub const SAR_POWER_WORD: Word = Word {
         region: regions::pmu::REGION,
-        offset: pac::pmu::ana_peri_pwr_ctrl::OFFSET,
+        offset: offset!(pac::pmu::ana_peri_pwr_ctrl::OFFSET),
     };
     /// The SAR's analog I2C powered (`XPD_PERIF_I2C`).
     pub const SAR_POWERED: u32 = pac::pmu::ana_peri_pwr_ctrl::XPD_PERIF_I2C_MASK;
@@ -467,7 +469,7 @@ pub mod words {
     /// `LP_PERI_CLKRST.TSENS_CTRL`: the sensor's clock and reset.
     pub const SENSOR_CLOCK_RESET: Word = Word {
         region: regions::lp_periclkrst::REGION,
-        offset: pac::lp_peri_clkrst::tsens_ctrl::OFFSET,
+        offset: offset!(pac::lp_peri_clkrst::tsens_ctrl::OFFSET),
     };
     /// The sensor's clock enabled (`LP_TSENS_CLK_EN`).
     pub const SENSOR_CLOCK: u32 = pac::lp_peri_clkrst::tsens_ctrl::LP_TSENS_CLK_EN_MASK;
@@ -477,7 +479,7 @@ pub mod words {
     /// `LP_TSENS.CTRL`: the sensor's control word.
     pub const SENSOR_CONTROL: Word = Word {
         region: regions::lp_tsens::REGION,
-        offset: pac::tsens::ctrl::OFFSET,
+        offset: offset!(pac::tsens::ctrl::OFFSET),
     };
     /// The sensor powered (`POWER_UP`).
     pub const SENSOR_POWER: u32 = pac::tsens::ctrl::POWER_UP_MASK;

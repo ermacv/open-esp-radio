@@ -1337,6 +1337,7 @@ dependencies = [
  "oer-chips-family-radio-phy",
  "oer-chips-family-radio-power",
  "oer-chips-family-registers-analog-i2c",
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
@@ -1458,6 +1459,7 @@ dependencies = [
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
  "oer-chips-family-registers-analog-i2c",
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
@@ -2642,7 +2644,6 @@ name = "oer-tools-analysis-journal-run"
 version = "0.1.0"
 dependencies = [
  "oer-portable-address-space",
- "oer-portable-mmio",
  "oer-portable-time",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-decode",
@@ -3294,7 +3295,9 @@ dependencies = [
 name = "oer-tools-test-journal"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-address-space",
  "oer-portable-mmio",
+ "oer-portable-time",
  "oer-portable-time-virtual",
 ]
 

@@ -1168,7 +1168,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
             })
             .map(|access| {
                 let mut words = memory(instances::lp_periclkrst::SIZE, fill);
-                words[access.offset / 4] = access.value;
+                words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
                 LpPericlkrstRngInit::host(&mut words)
                     .expect("host memory holds it")
                     .read_rng_ctrl()
@@ -1184,7 +1184,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
         let mut trng_words = memory(instances::trng::SIZE, fill);
         for access in log.accesses() {
             if access.region == regions::trng::REGION && access.direction == Direction::Write {
-                trng_words[access.offset / 4] = access.value;
+                trng_words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
             }
         }
         let (trng, _) =
@@ -1262,7 +1262,7 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
         if access.region != regions::hp_sys_clkrst::REGION || access.direction != Direction::Write {
             continue;
         }
-        words[access.offset / 4] = access.value;
+        words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
         let ctrl = HpSysClkrst::host(&mut words)
             .expect("host memory holds it")
             .read_psram_ctrl0();
@@ -1314,7 +1314,7 @@ fn a_suspension_shuts_the_fetch_bus_and_opens_it_again() {
         if access.region != regions::cache::REGION || access.direction != Direction::Write {
             continue;
         }
-        words[access.offset / 4] = access.value;
+        words[usize::try_from(access.offset.get() / 4).unwrap()] = access.value;
         let (_buses, view) = cache_host(&mut words).expect("host memory holds it");
         let state = view.read_l1_icache_ctrl().l1_icache_shut_ibus0();
         if accesses.last() != Some(&state) {

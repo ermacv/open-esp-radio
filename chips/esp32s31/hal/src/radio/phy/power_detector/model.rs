@@ -11,7 +11,7 @@ use oer_chips_esp32s31_pac::fe::{
     power_detector_sar_result,
 };
 use oer_chips_esp32s31_pac::instances;
-use oer_tools_test_journal::{Read, Write};
+use oer_tools_test_journal::{Read, Write, offset};
 
 use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
 
@@ -151,7 +151,7 @@ impl Sar {
 
     /// Told of `write`: a write of the control word.
     pub fn written(&self, write: &Write) {
-        if write.offset != power_detector_control::OFFSET {
+        if write.offset != offset!(power_detector_control::OFFSET) {
             return;
         }
         if Self::triggered(write.word) && !Self::triggered(self.control.get()) {
@@ -165,7 +165,7 @@ impl Sar {
     /// The answer of `read` if it reads the ready status or the sample.
     pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         match read.offset {
-            power_detector_sar_control_status::OFFSET => {
+            at if at == offset!(power_detector_sar_control_status::OFFSET) => {
                 let since = self.since_trigger.get();
                 let ready = match (self.script.ready, since) {
                     (Conversion::After(reads), Some(since)) => since >= reads,
@@ -176,7 +176,7 @@ impl Sar {
                 let mask = power_detector_sar_control_status::SAR_READY_MASK;
                 Some(read.written() & !mask | if ready { mask } else { 0 })
             }
-            power_detector_sar_result::OFFSET => {
+            at if at == offset!(power_detector_sar_result::OFFSET) => {
                 let earlier = self.samples.get();
                 self.samples.set(earlier.saturating_add(1));
                 let mask = power_detector_sar_result::SAR_SAMPLE_MASK;
