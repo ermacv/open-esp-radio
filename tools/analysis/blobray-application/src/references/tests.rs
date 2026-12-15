@@ -189,7 +189,7 @@ fn an_executable_of_another_machine_refuses_the_scan() {
 mod feeds {
     use super::super::Flow;
     use oer_tools_analysis_riscv_model::{
-        AbstractValue, DecodedOp, FunctionRecord, InstructionFlow, MemoryKind, Result, Work,
+        AbstractValue, DecodedOp, FunctionRecord, InstructionFlow, MemoryKind, Reg, Result, Work,
     };
 
     /// The scan before it was one pass: every record for each value. The
@@ -215,7 +215,7 @@ mod feeds {
                     decoded,
                     ..
                 } if *next > offset => {
-                    if matches!(decoded.flow, InstructionFlow::Indirect { base, offset: 0, .. } if base == register)
+                    if matches!(decoded.flow, InstructionFlow::Indirect { base, offset: 0, .. } if base.number() == register)
                     {
                         transfer = Some(transfer.unwrap_or(u64::MAX).min(*next));
                     } else if decoded.flow != InstructionFlow::Next {
@@ -286,7 +286,7 @@ mod feeds {
         instruction(
             offset,
             InstructionFlow::Indirect {
-                base,
+                base: Reg::every()[usize::from(base)],
                 offset: 0,
                 link: true,
             },
@@ -398,7 +398,7 @@ mod feeds {
             |records| records.push(value(8, 10, 0x5000)),
             |records| records.push(store(8, A)),
             |records| records.push(block(8, 32)),
-            |records| records.push(instruction(10, InstructionFlow::Return { base: 1 })),
+            |records| records.push(instruction(10, InstructionFlow::Return { base: Reg::RA })),
             |records| {
                 records.push(value(16, 11, A));
                 records.push(call_through(20, 11));

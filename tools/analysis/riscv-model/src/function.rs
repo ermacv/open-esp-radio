@@ -108,8 +108,8 @@ pub struct NormalizedReference {
     pub paired: Option<(u32, u64)>,
     pub known: bool,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(into = "FlowRecord")]
 /// `link` identifies the ABI link registers x1/x5, not every nonzero destination.
 pub enum InstructionFlow {
     Next,
@@ -122,7 +122,7 @@ pub enum InstructionFlow {
     },
     /// A jump through a register that is not a return.
     Indirect {
-        base: u8,
+        base: Reg,
         offset: i32,
         link: bool,
     },
@@ -132,7 +132,7 @@ pub enum InstructionFlow {
     /// (`oer_tools_analysis_riscv_decode::Flow::Return`), so no consumer
     /// tests registers.
     Return {
-        base: u8,
+        base: Reg,
     },
     /// A return from a trap (`mret`, `sret`, `dret`): it leaves the
     /// function as a return does. Where control goes (the trap's saved
@@ -143,10 +143,45 @@ pub enum InstructionFlow {
     Stop,
 }
 
+/// An instruction's flow as a record writes it: a register by its number.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum FlowRecord {
+    Next,
+    Branch { displacement: i32 },
+    Jump { displacement: i32, link: bool },
+    Indirect { base: u8, offset: i32, link: bool },
+    Return { base: u8 },
+    TrapReturn,
+    Trap,
+    Stop,
+}
+
+impl From<InstructionFlow> for FlowRecord {
+    fn from(flow: InstructionFlow) -> Self {
+        match flow {
+            InstructionFlow::Next => Self::Next,
+            InstructionFlow::Branch { displacement } => Self::Branch { displacement },
+            InstructionFlow::Jump { displacement, link } => Self::Jump { displacement, link },
+            InstructionFlow::Indirect { base, offset, link } => Self::Indirect {
+                base: base.number(),
+                offset,
+                link,
+            },
+            InstructionFlow::Return { base } => Self::Return {
+                base: base.number(),
+            },
+            InstructionFlow::TrapReturn => Self::TrapReturn,
+            InstructionFlow::Trap => Self::Trap,
+            InstructionFlow::Stop => Self::Stop,
+        }
+    }
+}
+
 impl InstructionFlow {
     /// The base register, offset and link of a jump through a register, a
     /// return included.
-    pub const fn through_register(self) -> Option<(u8, i32, bool)> {
+    pub const fn through_register(self) -> Option<(Reg, i32, bool)> {
         match self {
             Self::Indirect { base, offset, link } => Some((base, offset, link)),
             Self::Return { base } => Some((base, 0, false)),
@@ -154,7 +189,7 @@ impl InstructionFlow {
         }
     }
 }
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DecodedOp {
     pub length: u8,
     pub text: String,
@@ -398,4 +433,30 @@ pub enum SymbolDefinition {
     Absolute,
     Common,
     Other,
+}
+
+#[cfg(test)]
+mod flow_record_tests {
+    use super::*;
+
+    #[test]
+    fn a_flow_s_record_writes_its_register_by_number() {
+        let flows = [
+            InstructionFlow::Indirect {
+                base: Reg::A0,
+                offset: 4,
+                link: true,
+            },
+            InstructionFlow::Return { base: Reg::RA },
+            InstructionFlow::Jump {
+                displacement: -8,
+                link: false,
+            },
+            InstructionFlow::Next,
+        ];
+        assert_eq!(
+            serde_json::to_string(&flows).unwrap(),
+            r#"[{"kind":"indirect","base":10,"offset":4,"link":true},{"kind":"return","base":1},{"kind":"jump","displacement":-8,"link":false},{"kind":"next"}]"#
+        );
+    }
 }

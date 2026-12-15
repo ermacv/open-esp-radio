@@ -580,7 +580,7 @@ fn analyze_pass(
                 let first =
                     u32::from_le_bytes(input.bytes[position..position + 4].try_into().unwrap());
                 if first & 0x7f != 0x17
-                    || !matches!(decoded.flow.through_register(), Some((base, ..)) if u32::from(base) == (first >> 7) & 31)
+                    || !matches!(decoded.flow.through_register(), Some((base, ..)) if u32::from(base.number()) == (first >> 7) & 31)
                 {
                     unknown = true;
                     continue;
@@ -635,7 +635,7 @@ fn analyze_pass(
                 }
             }
             flow @ (InstructionFlow::Indirect { .. } | InstructionFlow::Return { .. }) => {
-                let (_, _, link) = flow.through_register().unwrap_or_default();
+                let link = flow.through_register().is_some_and(|(_, _, link)| link);
                 let returns = matches!(decoded.flow, InstructionFlow::Return { .. });
                 let known = if link || returns {
                     None
@@ -887,7 +887,7 @@ mod tests {
                 text: String::new(),
                 flow: if bytes[0] == 1 {
                     InstructionFlow::Indirect {
-                        base: 15,
+                        base: Reg::constant::<15>(),
                         offset: 0,
                         link: false,
                     }

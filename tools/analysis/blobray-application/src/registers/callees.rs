@@ -460,7 +460,7 @@ impl<'f, 'a, S> CallSites<'f, 'a, S> {
                     ..
                 } = record
                 {
-                    self.indirect.push((*offset, *base, *displacement));
+                    self.indirect.push((*offset, base.number(), *displacement));
                 }
                 if let FunctionRecord::Reference {
                     raw,

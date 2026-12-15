@@ -283,8 +283,8 @@ mod tests {
                     | (u32::from(register) << 7);
                 let expected = SemanticOp::Integer {
                     op: IntegerOp::And,
-                    dest: register as u8,
-                    left: Operand::Register(register as u8),
+                    dest: Reg::every()[usize::from(register)],
+                    left: Operand::Register(Reg::every()[usize::from(register)]),
                     right: Operand::Immediate(signed as u32),
                 };
                 assert_eq!(riscv().lift(&half.to_le_bytes()).operation(), expected);
@@ -325,7 +325,7 @@ mod tests {
     fn only_a_jump_through_a_link_register_at_zero_that_links_nothing_returns() {
         let flow = |word: u32| riscv().decode(&word.to_le_bytes()).unwrap().flow;
         // jr t0
-        assert_eq!(flow(0x0002_8067), InstructionFlow::Return { base: 5 });
+        assert_eq!(flow(0x0002_8067), InstructionFlow::Return { base: Reg::T0 });
         // jalr zero, 4(ra); jalr ra, 0(t0); jr a5; jalr t1, 0(ra), which
         // writes a register and so does not return, though the ISA's
         // return-address-stack hints would pop for it
@@ -337,14 +337,18 @@ mod tests {
         ] {
             assert_eq!(
                 flow(word),
-                InstructionFlow::Indirect { base, offset, link },
+                InstructionFlow::Indirect {
+                    base: Reg::every()[base],
+                    offset,
+                    link
+                },
                 "{word:#x}"
             );
         }
         // c.jr ra
         assert_eq!(
             riscv().decode(&0x8082u16.to_le_bytes()).unwrap().flow,
-            InstructionFlow::Return { base: 1 }
+            InstructionFlow::Return { base: Reg::RA }
         );
     }
     #[test]
@@ -358,7 +362,7 @@ mod tests {
         assert!(riscv().decode(&[0xff, 0xff, 0xff, 0xff]).is_none());
         assert_eq!(
             riscv().decode(&[0x67, 0x80, 0, 0]).unwrap().flow,
-            InstructionFlow::Return { base: 1 }
+            InstructionFlow::Return { base: Reg::RA }
         );
     }
 }
@@ -383,13 +387,11 @@ fn flow(flow: Flow) -> InstructionFlow {
             target: Target::Indirect { base, offset },
             link,
         } => InstructionFlow::Indirect {
-            base: base.number(),
+            base,
             offset: offset.as_i32(),
             link: calls(link),
         },
-        Flow::Return { through } => InstructionFlow::Return {
-            base: through.number(),
-        },
+        Flow::Return { through } => InstructionFlow::Return { base: through },
         Flow::TrapReturn(_) => InstructionFlow::TrapReturn,
         Flow::Trap(Trap::Illegal) => InstructionFlow::Trap,
         Flow::Trap(Trap::EnvironmentCall | Trap::Breakpoint) => InstructionFlow::Stop,

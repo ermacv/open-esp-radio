@@ -30,7 +30,7 @@ impl Locations {
         &self,
         types: &TypeFacts,
         pc: Address<Image>,
-        base: u8,
+        base: Reg,
         displacement: i32,
         control: &mut Work,
     ) -> Result<BTreeSet<Field>> {
@@ -38,7 +38,11 @@ impl Locations {
         let Some(debug) = types.locations.as_ref() else {
             return Ok(fields);
         };
-        let aliases = self.aliases.get(&(pc, base)).copied().unwrap_or(1 << base);
+        let aliases = self
+            .aliases
+            .get(&(pc, base.number()))
+            .copied()
+            .unwrap_or(1 << base.number());
         for register in 0..32_u8 {
             if aliases & (1 << register) == 0 {
                 continue;
@@ -101,7 +105,7 @@ impl Locations {
         &self,
         types: &TypeFacts,
         pc: Address<Image>,
-        base: u8,
+        base: Reg,
         displacement: i32,
         control: &mut Work,
     ) -> Result<Option<Field>> {
@@ -175,52 +179,30 @@ impl Locations {
                     aliases = identity();
                 }
                 let op = isa.lift(bytes).operation();
+                // The key is the register's number, as the debug
+                // information's register locations name it.
                 if let SemanticOp::Memory { base, .. } = op
-                    && let Some(group) = aliases.get(base as usize).copied()
+                    && let Some(group) = aliases.get(base.get()).copied()
                     && group.count_ones() > 1
                 {
-                    self.aliases.insert((pc, base), group);
+                    self.aliases.insert((pc, base.number()), group);
                 }
-                let copied = match op {
-                    SemanticOp::Integer {
-                        op: IntegerOp::Add,
-                        dest,
-                        left: Operand::Register(source),
-                        right: Operand::Immediate(0),
-                    } if dest != 0 && dest < 32 && source != 0 => aliases
-                        .get(source as usize)
+                let copied = copy(op).and_then(|(dest, source)| {
+                    aliases
+                        .get(source.get())
                         .copied()
-                        .map(|group| (dest, group)),
-                    SemanticOp::Integer {
-                        op: IntegerOp::Add,
-                        dest,
-                        left: Operand::Register(0),
-                        right: Operand::Register(source),
-                    }
-                    | SemanticOp::Integer {
-                        op: IntegerOp::Add,
-                        dest,
-                        left: Operand::Register(source),
-                        right: Operand::Register(0),
-                    } if dest != 0 && dest < 32 && source != 0 => aliases
-                        .get(source as usize)
-                        .copied()
-                        .map(|group| (dest, group)),
-                    _ => None,
-                };
-                if let Some(dest) = op
-                    .destination_register()
-                    .filter(|dest| *dest != 0 && *dest < 32)
-                {
+                        .map(|group| (dest, group))
+                });
+                if let Some(dest) = op.destination_register().filter(|dest| *dest != Reg::ZERO) {
                     for group in &mut aliases {
-                        *group &= !(1 << dest);
+                        *group &= !(1 << dest.number());
                     }
-                    if let Some(group) = aliases.get_mut(dest as usize) {
-                        *group = 1 << dest;
+                    if let Some(group) = aliases.get_mut(dest.get()) {
+                        *group = 1 << dest.number();
                     }
                 }
                 if let Some((dest, source)) = copied {
-                    let group = source | (1 << dest);
+                    let group = source | (1 << dest.number());
                     for (register, members) in aliases.iter_mut().enumerate() {
                         if group & (1 << register) != 0 {
                             *members = group;
@@ -236,5 +218,67 @@ impl Locations {
             }
         }
         Ok(())
+    }
+}
+
+/// A copy of one register into another, `(dest, source)`: `dest = source +
+/// 0`, `dest = zero + source` or `dest = source + zero`, neither of them
+/// `zero`.
+fn copy(op: SemanticOp) -> Option<(Reg, Reg)> {
+    let SemanticOp::Integer {
+        op: IntegerOp::Add,
+        dest,
+        left,
+        right,
+    } = op
+    else {
+        return None;
+    };
+    let source = match (left, right) {
+        (Operand::Register(source), Operand::Immediate(0)) => source,
+        (Operand::Register(zero), Operand::Register(source))
+        | (Operand::Register(source), Operand::Register(zero))
+            if zero == Reg::ZERO =>
+        {
+            source
+        }
+        _ => return None,
+    };
+    (dest != Reg::ZERO && source != Reg::ZERO).then_some((dest, source))
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    fn add(dest: Reg, left: Operand, right: Operand) -> SemanticOp {
+        SemanticOp::Integer {
+            op: IntegerOp::Add,
+            dest,
+            left,
+            right,
+        }
+    }
+
+    #[test]
+    fn a_copy_is_an_addition_of_zero_either_way() {
+        use Operand::{Immediate as I, Register as R};
+        let (t1, a0) = (Reg::constant::<6>(), Reg::A0);
+        for op in [
+            add(t1, R(a0), I(0)),
+            add(t1, R(Reg::ZERO), R(a0)),
+            add(t1, R(a0), R(Reg::ZERO)),
+        ] {
+            assert_eq!(copy(op), Some((t1, a0)), "{op:?}");
+        }
+        for op in [
+            add(t1, R(a0), I(4)),
+            add(t1, R(a0), R(Reg::SP)),
+            add(Reg::ZERO, R(a0), I(0)),
+            add(t1, R(Reg::ZERO), I(0)),
+            add(t1, R(Reg::ZERO), R(Reg::ZERO)),
+        ] {
+            assert_eq!(copy(op), None, "{op:?}");
+        }
     }
 }

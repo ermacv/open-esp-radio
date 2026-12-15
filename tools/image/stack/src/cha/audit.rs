@@ -55,7 +55,7 @@ pub struct AddressUseAudit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TypedStore {
     pub site: Address<Image>,
-    pub base: u8,
+    pub base: Reg,
     pub displacement: i32,
     pub field: super::FunctionPointerType,
 }
@@ -490,7 +490,9 @@ fn code_use(
     else {
         unknown!(UnsupportedMaterialization, high.site);
     };
-    if first.length != 4 || high_register == 0 || pc_relative != (high.role == Role::PcRelativeHigh)
+    if first.length != 4
+        || high_register == Reg::ZERO
+        || pc_relative != (high.role == Role::PcRelativeHigh)
     {
         unknown!(UnsupportedMaterialization, high.site);
     }
@@ -624,7 +626,7 @@ pub(super) enum Lifetime {
 pub(super) struct LifetimeStore {
     pub(super) site: Address<Image>,
     pub(super) next: Address<Image>,
-    pub(super) base: u8,
+    pub(super) base: Reg,
     pub(super) displacement: i32,
 }
 
@@ -650,7 +652,7 @@ pub(super) fn lifetime(
     }: Code<'_>,
     incoming: &dyn Fn(Address<Image>) -> bool,
     mut site: Address<Image>,
-    register: u8,
+    register: Reg,
     store: &mut dyn FnMut(LifetimeStore, &mut Work) -> Result<bool>,
     control: &mut Work,
 ) -> Result<Lifetime> {

@@ -398,7 +398,7 @@ impl<F: FlowValue> ReadState<F> {
     }
     fn operand(&self, operand: Operand) -> ReadCell<F> {
         match operand {
-            Operand::Register(register) => self.register(register),
+            Operand::Register(register) => self.register(register.number()),
             Operand::Immediate(value) => ReadCell::constant(value),
         }
     }
@@ -1124,7 +1124,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             if let InstructionFlow::Indirect { base, offset, .. } = instruction.flow {
                 let value = self.integer(
                     IntegerOp::Add,
-                    input.register(base),
+                    input.register(base.number()),
                     ReadCell::constant(offset as u32),
                     c,
                 )?;
@@ -1183,8 +1183,8 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 right,
             } => {
                 let value = self.integer(op, input.operand(left), input.operand(right), c)?;
-                if dest != 0 {
-                    output.set(dest, value);
+                if dest != Reg::ZERO {
+                    output.set(dest.number(), value);
                 }
             }
             SemanticOp::Upper {
@@ -1192,9 +1192,9 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 value,
                 pc_relative,
             } => {
-                if dest != 0 {
+                if dest != Reg::ZERO {
                     output.set(
-                        dest,
+                        dest.number(),
                         if pc_relative {
                             ReadCell::default()
                         } else {
@@ -1204,8 +1204,8 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 }
             }
             SemanticOp::Link { dest } | SemanticOp::Opaque { dest } => {
-                if dest != 0 {
-                    output.set(dest, ReadCell::default());
+                if dest != Reg::ZERO {
+                    output.set(dest.number(), ReadCell::default());
                 }
             }
             SemanticOp::Memory {
@@ -1220,7 +1220,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
             } => {
                 let address = self.integer(
                     IntegerOp::Add,
-                    input.register(base),
+                    input.register(base.number()),
                     ReadCell::constant(displacement as u32),
                     c,
                 )?;
@@ -1248,7 +1248,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                 let mask = width_mask(width);
                 let bytes = width.bytes();
                 if let Some(source) = source {
-                    let value = input.register(source);
+                    let value = input.register(source.number());
                     if let Some(offset) = stack {
                         for byte in 0..usize::from(bytes) {
                             let flow =
@@ -1269,7 +1269,7 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                                 c,
                             )?;
                         }
-                    } else if emit && base == 2 {
+                    } else if emit && base == Reg::SP {
                         let selected =
                             D::map(self, value.flow, |i| (mask & (1 << i) != 0).then_some(i), c)?;
                         D::limit(self, selected, ReadLimitKind::StackSpill, c)?;
@@ -1347,14 +1347,14 @@ impl<'f, 'a, D: Domain> FlowEngine<'f, 'a, D> {
                     }
                     value.flow = D::refine(value.flow, value.known);
                     if let Some(dest) = dest
-                        && dest != 0
+                        && dest != Reg::ZERO
                     {
-                        output.set(dest, value);
+                        output.set(dest.number(), value);
                     }
                 } else if let Some(dest) = dest
-                    && dest != 0
+                    && dest != Reg::ZERO
                 {
-                    output.set(dest, ReadCell::default());
+                    output.set(dest.number(), ReadCell::default());
                 }
                 if emit
                     && matches!(kind, MemoryKind::Atomic | MemoryKind::FloatLoad)

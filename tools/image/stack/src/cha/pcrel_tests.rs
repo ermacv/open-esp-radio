@@ -134,7 +134,7 @@ fn a_store_through_a_moved_base_keeps_the_location_of_its_alias() {
                 StorageEvidence::Unknown(_) => None,
             })
             .expect("a typed store through the moved base");
-        assert_eq!(store.base, 6, "the store's base is t1");
+        assert_eq!(store.base.number(), 6, "the store's base is t1");
         // DWARF names the storage parameter's own register, never t1: the
         // field comes from the alias's location at the store's PC.
         let debug = types.locations.as_ref().unwrap();

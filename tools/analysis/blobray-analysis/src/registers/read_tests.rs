@@ -1,6 +1,11 @@
 use super::*;
 use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
+/// Integer register `number`, as a test states it.
+fn x(number: u8) -> Reg {
+    Reg::every()[usize::from(number)]
+}
+
 #[test]
 fn read_flow_uses_the_formula_written_in_the_report() {
     let report = AnalysisResources::new(
@@ -42,7 +47,7 @@ impl FunctionSemantics for Decoder {
     fn branch(&self, bytes: &[u8]) -> Option<(Comparison, Operand, Operand)> {
         (bytes.first() == Some(&3)).then_some((
             Comparison::NotEqual,
-            Operand::Register(6),
+            Operand::Register(x(6)),
             Operand::Immediate(0),
         ))
     }
@@ -51,51 +56,51 @@ impl FunctionSemantics for Decoder {
             match bytes.first() {
                 Some(1) => SemanticOp::Memory {
                     kind: MemoryKind::Load,
-                    base: 5,
+                    base: x(5),
                     displacement: 0,
                     width: Width::Word,
-                    dest: Some(6),
+                    dest: Some(x(6)),
                     source: None,
                     signed: false,
                     swap: false,
                 },
                 Some(2) => SemanticOp::Integer {
                     op: IntegerOp::And,
-                    dest: 6,
-                    left: Operand::Register(6),
+                    dest: x(6),
+                    left: Operand::Register(x(6)),
                     right: Operand::Immediate(u32::MAX),
                 },
                 Some(4) => SemanticOp::Memory {
                     kind: MemoryKind::Load,
-                    base: 5,
+                    base: x(5),
                     displacement: 0,
                     width: Width::Word,
-                    dest: Some(7),
+                    dest: Some(x(7)),
                     source: None,
                     signed: false,
                     swap: false,
                 },
                 Some(7) | Some(8) => SemanticOp::Integer {
                     op: IntegerOp::Or,
-                    dest: 6,
-                    left: Operand::Register(6),
+                    dest: x(6),
+                    left: Operand::Register(x(6)),
                     right: Operand::Immediate(if bytes.first() == Some(&7) { 1 } else { 2 }),
                 },
                 Some(6) => SemanticOp::Memory {
                     kind: MemoryKind::Store,
-                    base: 5,
+                    base: x(5),
                     displacement: 0,
                     width: Width::Word,
                     dest: None,
-                    source: Some(6),
+                    source: Some(x(6)),
                     signed: false,
                     swap: false,
                 },
                 Some(5) => SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest: 6,
-                    left: Operand::Register(6),
-                    right: Operand::Register(7),
+                    dest: x(6),
+                    left: Operand::Register(x(6)),
+                    right: Operand::Register(x(7)),
                 },
                 _ => SemanticOp::None,
             }
@@ -130,7 +135,7 @@ fn graph(depth: u64) -> Vec<FunctionRecord> {
                 length: 4,
                 text: String::new(),
                 flow: if id == depth + 1 {
-                    InstructionFlow::Return { base: 1 }
+                    InstructionFlow::Return { base: x(1) }
                 } else {
                     InstructionFlow::Next
                 },
@@ -427,7 +432,7 @@ fn distinct_loads_at_a_join_preserve_the_same_word() {
                     length: 4,
                     text: String::new(),
                     flow: if site == 20 {
-                        InstructionFlow::Return { base: 1 }
+                        InstructionFlow::Return { base: x(1) }
                     } else {
                         InstructionFlow::Next
                     },
@@ -545,7 +550,7 @@ fn a_word_and_a_forced_bit_at_a_join_remain_unknown_while_other_bits_are_kept() 
                 length: 4,
                 text: String::new(),
                 flow: if site == 28 {
-                    InstructionFlow::Return { base: 1 }
+                    InstructionFlow::Return { base: x(1) }
                 } else {
                     InstructionFlow::Next
                 },
@@ -771,4 +776,135 @@ fn audit_stack_collection_preserves_live_maps_and_shared_roots() {
             "unknown overwrites erase an earlier tracked byte"
         );
     }
+}
+
+/// `lui sp, 0x1`; `lw t1, 0(t0)`; `sw t1, 0(sp)`; `ret`, by their first
+/// byte: a store through `sp` whose address is no stack slot.
+struct SpDecoder;
+impl FunctionDecoder for SpDecoder {
+    fn decode(&self, _bytes: &[u8]) -> Option<DecodedOp> {
+        None
+    }
+    fn reference(
+        &self,
+        _relocation: &FunctionRelocation,
+        _all: &[FunctionRelocation],
+        _section: u32,
+        _c: &mut Work,
+    ) -> Result<NormalizedReference> {
+        Err(read_invariant())
+    }
+}
+impl FunctionSemantics for SpDecoder {
+    fn lift(&self, bytes: &[u8]) -> Lifted {
+        Lifted::one(match bytes.first() {
+            Some(10) => SemanticOp::Upper {
+                dest: Reg::SP,
+                value: 0x1000,
+                pc_relative: false,
+            },
+            Some(1) => SemanticOp::Memory {
+                kind: MemoryKind::Load,
+                base: x(5),
+                displacement: 0,
+                width: Width::Word,
+                dest: Some(x(6)),
+                source: None,
+                signed: false,
+                swap: false,
+            },
+            Some(11) => SemanticOp::Memory {
+                kind: MemoryKind::Store,
+                base: Reg::SP,
+                displacement: 0,
+                width: Width::Word,
+                dest: None,
+                source: Some(x(6)),
+                signed: false,
+                swap: false,
+            },
+            _ => SemanticOp::None,
+        })
+    }
+    fn value_relocation(
+        &self,
+        _relocation: &FunctionRelocation,
+        _operation: SemanticOp,
+    ) -> ValueRelocation {
+        ValueRelocation::Ignore
+    }
+}
+
+#[test]
+fn a_store_through_sp_off_the_stack_is_a_spill_limit_not_a_store() {
+    let mut records = Vec::new();
+    for (site, byte) in [(0, 10), (4, 1), (8, 11), (12, 0)] {
+        records.push(FunctionRecord::Instruction {
+            offset: site,
+            bytes: vec![byte],
+            decoded: DecodedOp {
+                length: 4,
+                text: String::new(),
+                flow: if site == 12 {
+                    InstructionFlow::Return { base: Reg::RA }
+                } else {
+                    InstructionFlow::Next
+                },
+            },
+        });
+        records.push(FunctionRecord::Edge {
+            from: site,
+            target: (site < 12).then_some(site + 4),
+            relation: if site == 12 {
+                EdgeKind::Return
+            } else {
+                EdgeKind::Fallthrough
+            },
+            external: site == 12,
+        });
+    }
+    records.push(FunctionRecord::MemoryAccess {
+        offset: 4,
+        access: MemoryKind::Load,
+        width: 4,
+        address: number(0x20000),
+        value: None,
+        relocation: None,
+    });
+    let facts =
+        Facts::<oer_tools_analysis_address::Section>::new(&records, &mut Work::new(u64::MAX))
+            .expect("facts");
+    let mut reads = ReadUsesEvaluator::new(&facts);
+    reads
+        .analyze(
+            None,
+            &SpDecoder,
+            &mut |_, _, _| Ok(true),
+            &|_| None,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("read domain");
+    let result = reads
+        .reads(
+            oer_tools_analysis_address::Address::new(4),
+            &number(0x20000),
+            Width::Word,
+            MemoryKind::Load,
+            &mut Work::new(u64::MAX),
+        )
+        .expect("read uses");
+    assert!(
+        result
+            .unknown
+            .iter()
+            .any(|limit| limit.limit == ReadLimitKind::StackSpill),
+        "{result:?}"
+    );
+    assert!(
+        !result
+            .uses
+            .iter()
+            .any(|used| matches!(used.sink, ReadSink::Store { .. })),
+        "{result:?}"
+    );
 }

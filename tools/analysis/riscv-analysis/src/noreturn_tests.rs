@@ -1,5 +1,10 @@
 use super::*;
 
+/// Integer register `number`, as a test states it.
+fn x(number: u8) -> Reg {
+    Reg::every()[usize::from(number)]
+}
+
 /// A two-byte relocated call followed by an unsupported instruction.
 struct Isa;
 impl FunctionDecoder for Isa {
@@ -32,7 +37,7 @@ impl FunctionDecoder for Isa {
 }
 impl FunctionSemantics for Isa {
     fn lift(&self, _: &[u8]) -> Lifted {
-        Lifted::one(SemanticOp::Link { dest: 1 })
+        Lifted::one(SemanticOp::Link { dest: x(1) })
     }
     fn value_relocation(&self, _: &FunctionRelocation, _: SemanticOp) -> ValueRelocation {
         ValueRelocation::Ignore

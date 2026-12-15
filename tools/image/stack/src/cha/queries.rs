@@ -58,7 +58,7 @@ pub fn location_queries(image: &ImageFacts<'_>, control: &mut Work) -> Result<Lo
             else {
                 continue;
             };
-            if dest == 0 || dest != base {
+            if dest == Reg::ZERO || dest != base {
                 continue;
             }
             lifetime(

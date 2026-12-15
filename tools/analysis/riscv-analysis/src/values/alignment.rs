@@ -55,7 +55,7 @@ pub(super) fn prove(
     else {
         return Ok(None);
     };
-    if pointer == 0 {
+    if pointer == Reg::ZERO {
         return Ok(None);
     }
     // The supported cycle is one straight body followed by a masked test.
@@ -89,14 +89,14 @@ pub(super) fn prove(
         return Ok(None);
     };
     // Bounded expansion, with a power-of-two modulus dividing 2^32.
-    if base != pointer || residue == 0 || residue == pointer || !matches!(mask, 1 | 3 | 7) {
+    if base != pointer || residue == Reg::ZERO || residue == pointer || !matches!(mask, 1 | 3 | 7) {
         return Ok(None);
     }
     let start = (nodes[latch].offset - input.extent.start) as usize;
     let condition = isa.branch(&input.bytes[start..start + nodes[latch].decoded.length as usize]);
     if !matches!(
         condition,
-        Some((Comparison::NotEqual, Operand::Register(r), Operand::Register(0))) if r == residue
+        Some((Comparison::NotEqual, Operand::Register(r), Operand::Register(zero))) if r == residue && zero == Reg::ZERO
     ) {
         return Ok(None);
     }
@@ -199,7 +199,7 @@ pub(super) fn prove(
     let Some(state) = states[entry] else {
         return Ok(None);
     };
-    let initial = state[usize::from(pointer)];
+    let initial = state[pointer.get()];
     if !matches!(
         initial,
         Value::Expr(_) | Value::Constant(_) | Value::Image(_) | Value::Stack(_)
@@ -225,7 +225,7 @@ pub(super) fn prove(
             back_edge: nodes[latch].offset,
             step: nodes[step].offset,
             entry_edge: nodes[entry].offset,
-            pointer,
+            pointer: pointer.number(),
             mask: mask as u8,
         },
     }))

@@ -526,7 +526,7 @@ impl Flow {
                         base,
                         offset: 0,
                         ..
-                    } => flow.flows.push((*offset, Some(base))),
+                    } => flow.flows.push((*offset, Some(base.number()))),
                     _ => flow.flows.push((*offset, None)),
                 },
                 FunctionRecord::MemoryAccess {

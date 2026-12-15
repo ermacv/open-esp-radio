@@ -1,11 +1,12 @@
 //! Typed local semantics. No machine state, memory environment or repository access.
 use crate::*;
+pub use oer_tools_analysis_riscv_decode::Reg;
 pub(crate) use oer_tools_analysis_riscv_decode::{Comparison, IntegerOp};
 
-/// RV32 operations; register operands are always in 0..32.
+/// RV32 operations; a register operand is one of the 32 integer registers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Operand {
-    Register(u8),
+    Register(Reg),
     Immediate(u32),
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -32,32 +33,32 @@ pub enum SemanticOp {
     },
     Integer {
         op: IntegerOp,
-        dest: u8,
+        dest: Reg,
         left: Operand,
         right: Operand,
     },
     Upper {
-        dest: u8,
+        dest: Reg,
         value: u32,
         pc_relative: bool,
     },
     Link {
-        dest: u8,
+        dest: Reg,
     },
     Memory {
         kind: MemoryKind,
-        base: u8,
+        base: Reg,
         displacement: i32,
         width: Width,
-        dest: Option<u8>,
-        source: Option<u8>,
+        dest: Option<Reg>,
+        source: Option<Reg>,
         swap: bool,
         signed: bool,
     },
     /// `dest` takes a value outside the integer model, such as a
     /// floating-point comparison, move or conversion result.
     Opaque {
-        dest: u8,
+        dest: Reg,
     },
     None,
     Unsupported,
@@ -72,7 +73,7 @@ impl SemanticOp {
     /// can omit inputs. A false result alone cannot prove a register unused;
     /// callers must retain their ISA and control-flow checks. Register zero
     /// is treated like any other explicitly named operand.
-    pub fn reads_register(self, register: u8) -> bool {
+    pub fn reads_register(self, register: Reg) -> bool {
         match self {
             Self::Integer { left, right, .. } => {
                 [left, right].contains(&Operand::Register(register))
@@ -93,7 +94,7 @@ impl SemanticOp {
     /// `None` means no destination is described, not that the machine
     /// instruction writes nothing. In particular, `Unsupported` must still
     /// invalidate proofs that require known effects.
-    pub fn destination_register(self) -> Option<u8> {
+    pub fn destination_register(self) -> Option<Reg> {
         match self {
             Self::Integer { dest, .. }
             | Self::Upper { dest, .. }
@@ -619,11 +620,20 @@ mod tests {
         }
     }
 
+    /// Integer register `number`, as a test states it.
+    fn x(number: u8) -> Reg {
+        Reg::every()[usize::from(number)]
+    }
+
     fn assert_registers(op: SemanticOp, inputs: &[u8], destination: Option<u8>) {
-        assert_eq!(op.destination_register(), destination, "{op:?}");
+        assert_eq!(
+            op.destination_register().map(Reg::number),
+            destination,
+            "{op:?}"
+        );
         for register in 0..32 {
             assert_eq!(
-                op.reads_register(register),
+                op.reads_register(x(register)),
                 inputs.contains(&register),
                 "{op:?}, x{register}"
             );
@@ -636,8 +646,8 @@ mod tests {
             assert_registers(
                 SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest,
-                    left: Operand::Register(0),
+                    dest: x(dest),
+                    left: Operand::Register(x(0)),
                     right: Operand::Immediate(10),
                 },
                 &[0],
@@ -646,9 +656,9 @@ mod tests {
             assert_registers(
                 SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest,
-                    left: Operand::Register(11),
-                    right: Operand::Register(12),
+                    dest: x(dest),
+                    left: Operand::Register(x(11)),
+                    right: Operand::Register(x(12)),
                 },
                 &[11, 12],
                 Some(dest),
@@ -656,26 +666,26 @@ mod tests {
             assert_registers(
                 SemanticOp::Integer {
                     op: IntegerOp::Add,
-                    dest,
+                    dest: x(dest),
                     left: Operand::Immediate(11),
-                    right: Operand::Register(12),
+                    right: Operand::Register(x(12)),
                 },
                 &[12],
                 Some(dest),
             );
             for op in [
                 SemanticOp::Upper {
-                    dest,
+                    dest: x(dest),
                     value: 11,
                     pc_relative: false,
                 },
                 SemanticOp::Upper {
-                    dest,
+                    dest: x(dest),
                     value: 12,
                     pc_relative: true,
                 },
-                SemanticOp::Link { dest },
-                SemanticOp::Opaque { dest },
+                SemanticOp::Link { dest: x(dest) },
+                SemanticOp::Opaque { dest: x(dest) },
             ] {
                 assert_registers(op, &[], Some(dest));
             }
@@ -712,11 +722,11 @@ mod tests {
             assert_registers(
                 SemanticOp::Memory {
                     kind,
-                    base: 11,
+                    base: x(11),
                     displacement: 10,
                     width: Width::Word,
-                    dest,
-                    source,
+                    dest: dest.map(x),
+                    source: source.map(x),
                     swap: false,
                     signed: false,
                 },
@@ -727,10 +737,10 @@ mod tests {
         assert_registers(
             SemanticOp::Memory {
                 kind: MemoryKind::Load,
-                base: 0,
+                base: x(0),
                 displacement: 12,
                 width: Width::Word,
-                dest: Some(10),
+                dest: Some(x(10)),
                 source: None,
                 swap: false,
                 signed: false,
@@ -745,7 +755,7 @@ mod tests {
         assert_eq!(SemanticOp::Unsupported.destination_register(), None);
         for register in 0..32 {
             assert!(
-                SemanticOp::Unsupported.reads_register(register),
+                SemanticOp::Unsupported.reads_register(x(register)),
                 "x{register}"
             );
         }
