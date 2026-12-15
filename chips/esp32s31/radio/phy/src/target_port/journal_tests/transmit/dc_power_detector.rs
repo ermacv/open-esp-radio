@@ -134,7 +134,7 @@ fn searched(
                 counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {
-                    identity: 1,
+                    row: oer_portable_bounded::Index::constant::<1>(),
                     initial: INITIAL,
                 },
                 &mut crate::tx::sar::Unwatched,
@@ -158,11 +158,7 @@ fn powered(power: fn([u16; 2]) -> u16) -> Devices {
 
 /// The search's outcome of `dco` after `measurements`.
 const fn outcome(dco: [u16; 4], measurements: u8) -> PhyTxDcPwdetSearchOutcome {
-    PhyTxDcPwdetSearchOutcome {
-        identity: 1,
-        dco,
-        measurements,
-    }
+    PhyTxDcPwdetSearchOutcome { dco, measurements }
 }
 
 /// A bowl whose least lies at the codes 0x104 and 0xfb: within a
@@ -525,13 +521,7 @@ fn a_search_s_fault_takes_the_path_down() {
 /// the edge and how many accesses the journal held when it came.
 struct Spanned<'l, A: Answers> {
     log: &'l JournalLog<A>,
-    edges: core::cell::RefCell<
-        Vec<(
-            crate::executor::wait::Span,
-            crate::executor::wait::Edge,
-            usize,
-        )>,
-    >,
+    edges: core::cell::RefCell<Vec<(crate::wait::Span, crate::wait::Edge, usize)>>,
 }
 
 impl<A: Answers> oer_portable_settle::SettleCounter for Spanned<'_, A> {
@@ -543,12 +533,11 @@ impl<A: Answers> oer_portable_settle::SettleCounter for Spanned<'_, A> {
     }
 }
 
-impl<A: Answers> crate::executor::wait::WaitTally for Spanned<'_, A> {
+impl<A: Answers> crate::wait::WaitTally for Spanned<'_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
-    }
-    fn span(&self, span: crate::executor::wait::Span, edge: crate::executor::wait::Edge) {
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+    fn span(&self, span: crate::wait::Span, edge: crate::wait::Edge) {
         let accesses = self.log.entries().len();
         self.edges.borrow_mut().push((span, edge, accesses));
     }
@@ -558,7 +547,7 @@ impl<A: Answers> crate::executor::wait::WaitTally for Spanned<'_, A> {
 /// last, also when a fault ends it.
 #[test]
 fn the_search_is_one_span_from_its_first_access_to_its_last() {
-    use crate::executor::wait::{
+    use crate::wait::{
         Edge::{Began, Ended},
         Span::TxDcPowerDetector,
     };
@@ -590,7 +579,7 @@ fn the_search_is_one_span_from_its_first_access_to_its_last() {
                 &counter,
                 hardware,
                 PhyTxDcPwdetSearchRequest {
-                    identity: 1,
+                    row: oer_portable_bounded::Index::constant::<1>(),
                     initial: INITIAL,
                 },
                 &mut crate::tx::sar::Unwatched,

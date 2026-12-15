@@ -1,11 +1,11 @@
-//! Compile-time SRAM budgets for the largest PHY transitions.
+//! Compile-time SRAM budgets for the largest PHY values.
 
 use core::mem::size_of;
 
 use crate::PhyState;
 
 // These are reviewed RV32 budgets, rounded above the 1.97.1 layouts rather
-// than snapshots of compiler-selected padding. A transition that crosses a
+// than snapshots of compiler-selected padding. A value that crosses a
 // boundary must be split or receive an explicit SRAM-budget review.
 //
 // These ceilings are rounded above the reviewed RV32 layouts; they prevent

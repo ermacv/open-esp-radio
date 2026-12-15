@@ -397,17 +397,10 @@ pub(super) mod bounds {
         }
     }
 
-    impl crate::executor::wait::WaitTally for Counting<'_> {
+    impl crate::wait::WaitTally for Counting<'_> {
         const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::executor::wait::Polled,
-            _reads: u32,
-            _ready: bool,
-            _taken: u64,
-        ) {
-        }
+        fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+        fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
     }
 
     /// `run` over the chip's blocks answering `answers`: its result and
@@ -436,9 +429,7 @@ pub(super) mod bounds {
     /// command.
     pub(in crate::target_port::journal_tests) fn slow_pbus() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_time::Duration::from_micros(
-                crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-            ),
+            oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
         ))
     }
 
@@ -576,7 +567,6 @@ pub(super) mod bounds {
     fn the_power_control_point_spins_within_its_bound() {
         let bound = crate::tx::power::POWER_CONTROL_POINT_BOUND.as_micros();
         let request = crate::tx::power::PhyPowerControlPointRequest {
-            identity: 1,
             target: 52,
             tone_selector: 0x80,
             base_attenuation: 20,
@@ -680,7 +670,7 @@ pub(super) mod bounds {
     fn the_tx_dc_through_the_power_detector_spins_within_its_bounds() {
         let search = crate::tx::dc_power_detector::TX_DC_PWDET_SEARCH_BOUND.as_micros();
         let request = crate::tx::dc_power_detector::PhyTxDcPwdetSearchRequest {
-            identity: 0,
+            row: oer_portable_bounded::Index::constant::<0>(),
             initial: [0x100; 4],
         };
         let (result, micros) = spun(
@@ -750,7 +740,6 @@ pub(super) mod bounds {
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_LINEAR_POWER_BOUND.as_micros(), "{micros}");
         let mismatch = PhyTxIqMisPowerRequest {
-            identity: 0,
             polarity: TxIqMismatchPolarity::Normal,
             attenuation: 0x30,
             selector: 0x80,
@@ -768,7 +757,6 @@ pub(super) mod bounds {
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_MIS_POWER_BOUND.as_micros(), "{micros}");
         let cover = PhyTxIqCoverRequest {
-            identity: 0,
             attenuation: 0x30,
             selector: 0x80,
             reference_codes: REFERENCE_CODES,
@@ -798,7 +786,6 @@ pub(super) mod bounds {
                     counter,
                     registers,
                     PhyTxIqCalibrationRequest {
-                        identity: 0,
                         variant,
                         environment: ENVIRONMENT,
                         attenuation: 0x40,

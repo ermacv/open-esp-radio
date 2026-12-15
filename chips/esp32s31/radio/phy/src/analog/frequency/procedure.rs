@@ -22,9 +22,9 @@ use crate::{
         i2c::{Byte, FieldValue, analog_i2c, read_byte, write_byte, write_field},
         rfpll::{RfpllFrequencyRequest, read_calibrated_cap, set_frequency},
     },
-    executor::wait::PhyShortDelay,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
+    wait::PhyShortDelay,
 };
 use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
 
@@ -48,7 +48,7 @@ const FRONT_END_REGISTER_3: Byte = routed_byte!(
 #[cfg(test)]
 pub(crate) const FREQUENCY_I2C_BOUND: Duration = Duration::from_micros(
     (crate::analog::i2c::FIELD_WRITE_WAITS + 3 * crate::analog::i2c::COMMAND_WAITS)
-        * crate::executor::wait::poll::OBSERVATION_MICROS,
+        * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a channel frequency's initialization waits: its three
@@ -59,7 +59,7 @@ pub(crate) const FREQUENCY_I2C_BOUND: Duration = Duration::from_micros(
 pub(crate) const CHANNEL_FREQUENCY_INIT_BOUND: Duration = Duration::from_micros(
     3 * crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
         + (4 * crate::analog::i2c::FIELD_WRITE_WAITS + 6 * crate::analog::i2c::COMMAND_WAITS)
-            * crate::executor::wait::poll::OBSERVATION_MICROS
+            * crate::wait::poll::OBSERVATION_MICROS
         + FREQUENCY_I2C_BOUND.as_micros(),
 );
 
@@ -134,7 +134,7 @@ pub(crate) fn cap_memory(
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn frequency_i2c<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+pub(crate) fn frequency_i2c<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyFrequencyI2cRequest,
@@ -197,7 +197,7 @@ const SDM_REGISTER_SIX: Byte = routed_byte!(analog_i2c::sdm::low::LOW.address())
 /// keeps its byte and [`WaitSite::ChannelFrequencyInit`].
 pub(crate) fn channel_frequency_init<
     D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,

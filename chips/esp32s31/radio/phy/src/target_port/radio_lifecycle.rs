@@ -18,7 +18,7 @@ use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 pub fn observe_temperature_with_hal<
     K: oer_portable_clock::Clock
         + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally
+        + crate::wait::WaitTally
         + ?Sized,
 >(
     clock: &K,
@@ -53,12 +53,12 @@ pub fn observe_temperature_with_hal<
 ///
 /// # Errors
 ///
-/// A bus write whose wait ran out: [`PhyTargetPortError::HardwareEdgeTimedOut`],
+/// A bus write whose wait ran out: [`PhyTargetPortError::WaitRanOut`],
 /// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
 /// close's other writes run all the same: a stop writes known values.
 pub fn execute_rf_close_with_hal<
     D: PhyShortDelay,
-    C: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    C: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &C,
     registers: &mut impl SharedPhyAccess,
@@ -80,7 +80,7 @@ pub fn execute_rf_close_with_hal<
             crate::record::WaitSite::CloseI2c,
         );
         if written.is_err() && first.is_ok() {
-            first = Err(PhyTargetPortError::HardwareEdgeTimedOut);
+            first = Err(PhyTargetPortError::WaitRanOut);
         }
     };
     frequency::set_hardware_control(
@@ -89,10 +89,10 @@ pub fn execute_rf_close_with_hal<
     );
     // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control word's
     // bit 31 set, then `ets_delay_us(2)` as its tail call.
-    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
     agc::disable(registers);
     clock::clear_rf_baseband_control(registers);
-    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
     bus(
         registers,
         routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
@@ -140,17 +140,16 @@ pub(crate) fn reset_wake_i2c_master<
             continue;
         }
         pulse_master_reset(registers, host);
-        let idle =
-            crate::executor::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
-                Ok(!sample_master_reset_busy(registers, host))
-            })
-            .unwrap_or_else(|never| match never {});
+        let idle = crate::wait::poll::bounded::<core::convert::Infallible, _>(clock, || {
+            Ok(!sample_master_reset_busy(registers, host))
+        })
+        .unwrap_or_else(|never| match never {});
         if !idle {
             record.exhausted(
                 crate::record::WaitSite::WakeMasterReset,
                 crate::record::Transaction::MasterReset(host),
             );
-            return Err(PhyTargetPortError::HardwareEdgeTimedOut);
+            return Err(PhyTargetPortError::WaitRanOut);
         }
     }
     Ok(())
@@ -172,14 +171,12 @@ pub(crate) fn reset_wake_i2c_master<
 ///
 /// # Errors
 ///
-/// A wait that ran out: [`PhyTargetPortError::HardwareEdgeTimedOut`], the
+/// A wait that ran out: [`PhyTargetPortError::WaitRanOut`], the
 /// record keeping its site, after the three take-downs. The SDM not seen
 /// stable goes on (the record keeps it).
 pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
     timer: &(
-         impl oer_portable_clock::Timer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
+         impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
     registers: &mut impl PhyInitializationAccess,
     state: &mut PhyState,
@@ -211,9 +208,7 @@ pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
 /// the BBPLL calibration's proof, the others the registers.
 async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     timer: &(
-         impl oer_portable_clock::Timer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
+         impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
     software: &mut SoftwareFrequency<'_, R>,
     state: &mut PhyState,
@@ -221,7 +216,7 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
 ) -> Result<(), PhyTargetPortError> {
     use crate::wake::bus;
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, memory, prelude};
-    let timed_out = |_: crate::fault::PhyFault| PhyTargetPortError::HardwareEdgeTimedOut;
+    let timed_out = |_: crate::fault::PhyFault| PhyTargetPortError::WaitRanOut;
 
     let init_parameters = state.rf_init_parameter_snapshot();
     let crate::channel::ChannelRequest {
@@ -232,7 +227,7 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     // `phy_wakeup_init` holds 2 µs after the frequency leaves the
     // hardware, before the master's reset (BLOB_LIBPHY_PHY_WAKEUP_INIT:
     // its `ets_delay_us(2)`).
-    D::settle(timer, crate::executor::wait::SETTLE_TWO_MICROS);
+    D::settle(timer, crate::wait::SETTLE_TWO_MICROS);
     reset_wake_i2c_master(timer, software.registers(), state.record_mut())?;
     software
         .registers()
@@ -307,10 +302,10 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     // vendor's 10 µs cadence through the timer.
     let deadline = timer
         .deadline_after(oer_portable_time::Duration::from_micros(20))
-        .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)?;
+        .map_err(|_| PhyTargetPortError::WaitRanOut)?;
     while !crate::wake::frequency_ready(&mut calibrating) {
         if timer.now() >= deadline {
-            return Err(PhyTargetPortError::HardwareEdgeTimedOut);
+            return Err(PhyTargetPortError::WaitRanOut);
         }
         delay::<D, _>(timer, Kind::Completion, 10).await?;
     }

@@ -14,7 +14,6 @@ pub(crate) enum WaitKind {
     SettleSpun,
     SettleTimed,
     Completion,
-    BusBusy,
 }
 
 /// Which readiness a poll observed (the PHY's `Polled`).
@@ -113,7 +112,6 @@ pub(crate) struct Book {
     settle_spun: WaitCells,
     settle_timed: WaitCells,
     completion: WaitCells,
-    bus_busy: WaitCells,
     dc_iq_readiness: PollCells,
     tone_sar_ready: PollCells,
     pwdet_ready: PollCells,
@@ -133,7 +131,6 @@ impl Book {
             WaitKind::SettleSpun => &self.settle_spun,
             WaitKind::SettleTimed => &self.settle_timed,
             WaitKind::Completion => &self.completion,
-            WaitKind::BusBusy => &self.bus_busy,
         };
         cells.add(asked_micros, taken_micros);
     }
@@ -161,7 +158,6 @@ impl Book {
             settle_spun: self.settle_spun.take(),
             settle_timed: self.settle_timed.take(),
             completion: self.completion.take(),
-            bus_busy: self.bus_busy.take(),
             polls: ReadinessPolls {
                 dc_iq_readiness: self.dc_iq_readiness.take(),
                 tone_sar_ready: self.tone_sar_ready.take(),
@@ -240,7 +236,7 @@ mod tests {
     fn a_take_leaves_an_empty_book() {
         let book = Book::default();
         book.polled(PollKind::SdmStable, 1, Seen::Ready, 1);
-        book.waited(WaitKind::BusBusy, 0, 0);
+        book.waited(WaitKind::Completion, 0, 0);
         let _ = book.take();
         assert_eq!(book.take(), Waits::default());
     }
@@ -252,7 +248,6 @@ mod tests {
             WaitKind::SettleSpun,
             WaitKind::SettleTimed,
             WaitKind::Completion,
-            WaitKind::BusBusy,
         ] {
             book.waited(kind, 1, 1);
         }
@@ -289,7 +284,6 @@ mod tests {
                 settle_spun: one_wait,
                 settle_timed: one_wait,
                 completion: one_wait,
-                bus_busy: one_wait,
                 polls: ReadinessPolls {
                     dc_iq_readiness: one_poll,
                     tone_sar_ready: one_poll,

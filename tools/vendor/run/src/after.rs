@@ -8,10 +8,10 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
 };
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
-    ChannelRequest, NoopPhyTargetObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort,
-    PhyState, PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel,
-    dcode, execute_rf_close_with_hal, execute_rf_wake_with_hal, measure,
-    observe_temperature_with_hal, pass,
+    ChannelRequest, NoopPhyObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort, PhyState,
+    PhyTargetPortError, PhyTxDcMode, RomShortDelay, Stop, TxDc, calibration, channel, dcode,
+    execute_rf_close_with_hal, execute_rf_wake_with_hal, measure, observe_temperature_with_hal,
+    pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
@@ -441,7 +441,7 @@ impl Family {
     ) -> Result<Option<Measured>, String> {
         match self {
             Self::Pass | Self::PassForced => {
-                measure(counter, hardware, state, &mut NoopPhyTargetObserver)
+                measure(counter, hardware, state, &mut NoopPhyObserver)
                     .map(Some)
                     .map_err(|error| format!("our measurement before the pass: {error:?}"))
             }
@@ -485,7 +485,7 @@ impl Family {
                 channel::<RomShortDelay, _, _, _>(
                     counter,
                     hardware,
-                    &mut NoopPhyTargetObserver,
+                    &mut NoopPhyObserver,
                     state,
                     PhyForceTxRxDepth::OUTERMOST,
                     width.request(),
@@ -564,7 +564,7 @@ impl Family {
                         counter,
                         hardware,
                         &mut grant,
-                        &mut NoopPhyTargetObserver,
+                        &mut NoopPhyObserver,
                         state,
                         tuned,
                         CalibrationBranches {
@@ -594,7 +594,7 @@ impl Family {
                             counter,
                             hardware,
                             &mut grant,
-                            &mut NoopPhyTargetObserver,
+                            &mut NoopPhyObserver,
                             state,
                             tuned,
                             decided,

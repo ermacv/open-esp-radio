@@ -292,8 +292,7 @@ const fn exit_pbus_transaction(index: u8) -> ForceTest {
 }
 
 /// The 2 µs before each comparator measurement.
-const COMPARATOR_SETTLE: oer_portable_settle::SettleLimit =
-    crate::executor::wait::SETTLE_TWO_MICROS;
+const COMPARATOR_SETTLE: oer_portable_settle::SettleLimit = crate::wait::SETTLE_TWO_MICROS;
 /// The 5 µs between the tone's paths and its stop control.
 const TONE_STOP_MICROS: u64 = 5;
 const TONE_STOP_SETTLE: oer_portable_settle::SettleLimit =
@@ -312,7 +311,7 @@ const TONE_STOP_SETTLE: oer_portable_settle::SettleLimit =
 #[cfg(test)]
 pub(crate) const TX_DC_BOUND: oer_portable_time::Duration = {
     let force = crate::analog::pbus::FORCE_TEST_BOUND.as_micros();
-    let iteration = 2 * force + 2 + crate::executor::wait::poll::OBSERVATION_MICROS;
+    let iteration = 2 * force + 2 + crate::wait::poll::OBSERVATION_MICROS;
     let gain =
         3 * force + PHY_TX_DC_ITERATION_COUNT as u64 * iteration + 2 * force + TONE_STOP_MICROS;
     oer_portable_time::Duration::from_micros(
@@ -337,8 +336,8 @@ struct Entered<'a, D, K: ?Sized, R> {
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Entered<'_, D, K, R>
 {
@@ -400,7 +399,7 @@ struct Exiting<'a, K: ?Sized, R> {
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Exiting<'_, K, R>
 {
@@ -444,7 +443,7 @@ struct Tone<'a, D, K: ?Sized, R> {
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
+    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
 > crate::scope::Level for Tone<'_, D, K, R>
@@ -479,21 +478,19 @@ impl<D, K: ?Sized, R> Tone<'_, D, K, R> {
 }
 
 /// The comparators' ready poll: one observation settle of reads, tallied
-/// as [`crate::executor::wait::Polled::TxDcReady`].
+/// as [`crate::wait::Polled::TxDcReady`].
 ///
 /// # Errors
 ///
 /// [`crate::fault::PhyFault::TxDcReady`]: no read saw ready; the record
 /// keeps `site`.
-fn await_ready<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<(), crate::fault::PhyFault> {
-    use crate::executor::wait::poll::{poll_ended, poll_started, settled};
+    use crate::wait::poll::{poll_ended, poll_started, settled};
     let started = poll_started(counter);
     let mut reads = 0_u32;
     let ready = settled(counter, || {
@@ -503,7 +500,7 @@ fn await_ready<
     .is_ok();
     poll_ended(
         counter,
-        crate::executor::wait::Polled::TxDcReady,
+        crate::wait::Polled::TxDcReady,
         started,
         reads,
         ready,
@@ -532,8 +529,8 @@ fn await_ready<
 /// the comparators never reported ready, the record keeping `site`.
 pub fn tx_dc<
     'a,
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,

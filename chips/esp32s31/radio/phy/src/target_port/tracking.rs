@@ -37,16 +37,16 @@ use oer_chips_esp32s31_hal::{
     types::{BasebandMode, PhyBbpllCalibration, PhyForcedDigitalGain, PhyGainMemoryEntry},
 };
 
-use super::{ObserverSlot, PhyGrantProtectPort, PhyTargetObserver};
+use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
     analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
-    executor::wait::PhyShortDelay,
+    port_error::PhyTargetPortError,
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
-    target_executor::PhyTargetPortError,
     tracking::calibration::PhyCalibrationTrackingFailure as Failure,
     tracking::parameters::CalibrationProgress,
+    wait::PhyShortDelay,
 };
 
 /// What ends a pass before its end: the radio's failure, its site in the
@@ -145,7 +145,7 @@ struct Forced<'r, 'k, D, K: ?Sized, R> {
 impl<D, K, R> Level for Forced<'_, '_, D, K, R>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     type Fault = Infallible;
@@ -331,7 +331,7 @@ pub fn rfpll<D, K, R, G>(
 ) -> Result<bool, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
@@ -347,7 +347,7 @@ where
                     registers: &mut *protected.registers,
                 },
                 |frequency: &mut HardwareFrequencyOff<'_, R>| {
-                    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+                    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
                     oer_chips_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
                         frequency.registers,
                     );
@@ -421,7 +421,7 @@ pub fn tx_power<D, K, R, G>(
 ) -> Result<bool, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
@@ -524,12 +524,12 @@ pub fn calibration<D, K, R, G, O>(
 ) -> Result<CalibrationProgress, Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyContext
         + PhyInitializationAccess,
     G: PhyGrantProtectPort,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     use crate::tracking::decision::{Branch, CalibrationBranches};
     let CalibrationBranches {
@@ -563,12 +563,12 @@ fn common<D, K, R, G, O>(
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyContext
         + PhyInitializationAccess,
     G: PhyGrantProtectPort,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     within(
         Granted { registers, grant },
@@ -630,10 +630,10 @@ fn transmit<D, K, R, G, O>(
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext + PhyInitializationAccess,
     G: PhyGrantProtectPort,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let width = channel.width;
     within(
@@ -644,7 +644,7 @@ where
                     registers: &mut *granted.registers,
                 },
                 |frequency: &mut HardwareFrequencyOff<'_, R>| {
-                    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+                    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
                     oer_chips_esp32s31_hal::radio::phy::frequency::observe_software_frequency_boundary(
                         frequency.registers,
                     );
@@ -697,7 +697,7 @@ where
 fn pbus_clear<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     crate::analog::pbus::pbus_clear::<D, _>(
@@ -715,7 +715,7 @@ where
 fn rx_gain<D, K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let parameters = state.rx_gain_init_parameters();
@@ -736,9 +736,9 @@ fn tx_dc_and_gain<D, K, R, O>(
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let slot = ObserverSlot::new(observer);
     let (dc, record) = state.tx_dc_and_record();

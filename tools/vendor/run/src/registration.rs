@@ -16,7 +16,7 @@ use oer_chips_esp32s31_hal::{
     system::owner::PhyInitializationAccess,
 };
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
+    NoopPhyObserver, PhyConfig, PhyRegisterFailed, PhyState, RomShortDelay, register_state,
 };
 use oer_portable_mmio::HostTooSmall;
 use oer_tools_analysis_address::{Address as ImageAddress, Image as Space};
@@ -360,7 +360,7 @@ pub async fn ours<
     hardware: &mut R,
     state: &mut PhyState,
 ) -> Result<oer_chips_esp32s31_radio_phy::ChannelRequest, PhyRegisterFailed> {
-    register_state::<_, RomShortDelay, _>(counter, hardware, state, NoopPhyTargetObserver).await
+    register_state::<_, RomShortDelay, _>(counter, hardware, state, NoopPhyObserver).await
 }
 
 /// The weak functions of the vendor's library the product's link replaces

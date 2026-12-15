@@ -239,7 +239,7 @@ const TX_WORK_PBUS_COUNT: u8 = 7;
 /// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
 pub(crate) fn enter_debug<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -270,9 +270,7 @@ pub(crate) fn enter_debug<
 ///
 /// [`PhyFault::Pbus`]: a force test ran out; the tests after it do not
 /// run and the record keeps its command and `site`.
-pub(crate) fn force_dco<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+pub(crate) fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     parameters: PhyTxCalibrationParameters,
@@ -318,7 +316,7 @@ pub(crate) fn calibration_path_on(
 /// answer is the first force test that ran out, none when every one ended,
 /// each one that ran out in the record at `site`.
 pub(crate) fn calibration_path_off<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -349,7 +347,7 @@ pub(crate) fn calibration_path_off<
 /// [`PhyFault::Pbus`]: a force test ran out; what follows it is not
 /// written and the record keeps its command and `site`.
 pub(crate) fn enter_tx_calibration<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -367,8 +365,8 @@ pub(crate) fn enter_tx_calibration<
 /// ([`crate::analog::pbus::work_mode`]). Every write runs; the answer is
 /// the path's.
 pub(crate) fn exit_tx_calibration<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -417,8 +415,8 @@ impl<'a, D, K: ?Sized, R> PbusDebug<'a, D, K, R> {
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PbusDebug<'_, D, K, R>
 {
@@ -472,7 +470,7 @@ impl<'a, K: ?Sized, R> CalibrationPath<'a, K, R> {
 }
 
 impl<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for CalibrationPath<'_, K, R>
 {
@@ -523,8 +521,8 @@ impl<'a, D, K: ?Sized, R> TxCalibration<'a, D, K, R> {
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for TxCalibration<'_, D, K, R>
 {
@@ -601,8 +599,8 @@ pub(crate) const fn attenuation_byte(attenuation: i16) -> u8 {
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
 /// record keeps `site`.
 pub(crate) fn power_attenuation<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -622,7 +620,7 @@ pub(crate) fn power_attenuation<
         );
         // SOURCE: libphy `phy_get_power_atten` (+0x114..+0x11a): the tone
         // step, then `ets_delay_us(2)`, then `phy_get_power_db`.
-        D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+        D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
         let sample = crate::tx::sar::tone_sar::<D, K>(
             counter,
             registers,
@@ -680,7 +678,7 @@ const TX_CAP_CANDIDATES: u64 = 8 + 14;
 /// The longest one field write waits: its four observation settles.
 #[cfg(test)]
 const TX_CAP_FIELD_WRITE_MICROS: u64 =
-    crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+    crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
 
 /// The longest [`tx_cap_search`] spins: each candidate's field write and
 /// conversion, each bank's best written.
@@ -706,8 +704,8 @@ pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
 /// [`PhyFault::SarReady`]: a conversion never saw ready, the record keeps
 /// `site`. The tone is not stopped: the environment's take-down stops it.
 pub(crate) fn tx_cap_search<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -777,8 +775,8 @@ pub(crate) fn tx_cap_search<
 /// table frequency or a field write; [`PhyFault::SarReady`]: a conversion,
 /// the record keeping `site`. The environment is left on every way out.
 pub(crate) fn tx_cap<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,

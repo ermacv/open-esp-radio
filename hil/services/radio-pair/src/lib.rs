@@ -456,7 +456,7 @@ pub struct ReadinessPoll {
 }
 
 /// An operation's polls of readiness by kind (the PHY's
-/// `executor::wait::Polled`).
+/// `wait::Polled`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadinessPolls {
     /// The DC/IQ estimator's ready word.
@@ -631,7 +631,7 @@ pub enum Transaction {
     TxDcReady,
 }
 
-/// An operation's waits by kind (the PHY's `executor::wait::Waited`), and
+/// An operation's waits by kind (the PHY's `wait::Waited`), and
 /// its polls of readiness, which are no waits. The answer to
 /// [`RegistrationWaits`]: the last registration's, whether it completed or
 /// failed, and none when no registration ran: a true count, never refused.
@@ -643,8 +643,6 @@ pub struct Waits {
     pub settle_timed: Wait,
     /// Completion waits, on the timer.
     pub completion: Wait,
-    /// Waits for a busy bus, on the timer.
-    pub bus_busy: Wait,
     /// The polls of readiness made with no wait.
     pub polls: ReadinessPolls,
 }

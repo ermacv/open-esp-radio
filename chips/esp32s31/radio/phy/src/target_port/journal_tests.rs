@@ -54,11 +54,10 @@ impl oer_portable_settle::SettleCounter for Stepping<'_> {
     }
 }
 
-impl crate::executor::wait::WaitTally for Stepping<'_> {
+impl crate::wait::WaitTally for Stepping<'_> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
-    }
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
 }
 
 /// Poll `future` to its end.
@@ -298,16 +297,13 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A, Mark>) {
         };
         frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
         // `phy_dis_hw_set_freq`'s tail call: `ets_delay_us(2)`.
-        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
+        <RomShortDelay as crate::wait::PhyShortDelay>::settle(
             timer,
-            crate::executor::wait::SETTLE_TWO_MICROS,
+            crate::wait::SETTLE_TWO_MICROS,
         );
         agc::disable(hardware);
         clock::clear_rf_baseband_control(hardware);
-        <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
-            timer,
-            crate::executor::wait::SETTLE_ONE_MICRO,
-        );
+        <RomShortDelay as crate::wait::PhyShortDelay>::settle(timer, crate::wait::SETTLE_ONE_MICRO);
         bus(
             hardware,
             routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
@@ -400,7 +396,7 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
     let (reset, pulses, record) = master_reset(HostIdle::Never);
     assert_eq!(
         (reset, pulses),
-        (Err(super::PhyTargetPortError::HardwareEdgeTimedOut), 1)
+        (Err(super::PhyTargetPortError::WaitRanOut), 1)
     );
     assert_eq!(record.count(), 1);
     assert_eq!(
@@ -459,7 +455,7 @@ fn the_wake_s_master_reset_takes_host_0_then_host_1() {
                 // The vendor polls host 0 until idle, with no bound
                 // (+0x66…+0x6e); the bound is ours: 20 µs, the worst direct
                 // wait the W2 measurements on s31-a saw (18.6 µs), as
-                // `executor::wait::poll::OBSERVATION_MICROS` names it.
+                // `wait::poll::OBSERVATION_MICROS` names it.
                 let idle = oer_portable_settle::settle(runs::poll(counter, 20), || {
                     (!sample_master_reset_busy(hardware, Host::Host0)).then_some(())
                 });
@@ -508,7 +504,7 @@ fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
     assert_eq!(woken(frequency_ready(FrequencyReadiness::After(1))), Ok(()));
     assert_eq!(
         woken(frequency_ready(FrequencyReadiness::Never)),
-        Err(super::PhyTargetPortError::HardwareEdgeTimedOut)
+        Err(super::PhyTargetPortError::WaitRanOut)
     );
 }
 
@@ -536,11 +532,10 @@ impl<A: Answers> oer_portable_settle::SettleCounter for AtEnd<'_, A> {
     }
 }
 
-impl<A: Answers> crate::executor::wait::WaitTally for AtEnd<'_, A> {
+impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
-    }
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
 }
 
 /// The wake's second I2C stage spins its observation settles and reads no
@@ -580,7 +575,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
         })
         .expect("each memory holds its block's window")
     };
-    assert_eq!(woken, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -785,7 +780,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         FrequencyReadiness::After(0),
     );
     let (failed, record, written_stuck) = close(stuck);
-    assert_eq!(failed, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(failed, Err(super::PhyTargetPortError::WaitRanOut));
     assert_eq!(
         record.last().map(|last| last.site),
         Some(crate::record::WaitSite::CloseI2c)
@@ -807,7 +802,7 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
             crate::channel::REGISTRATION_CHANNEL,
         ))
     });
-    assert_eq!(woken, Err(super::PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut));
     assert!(places(&log).ends_with(&wake_take_downs()));
 }
 
@@ -856,11 +851,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             woke = true;
             break;
         }
-        assert_eq!(
-            woken,
-            Err(super::PhyTargetPortError::HardwareEdgeTimedOut),
-            "{from}"
-        );
+        assert_eq!(woken, Err(super::PhyTargetPortError::WaitRanOut), "{from}");
         assert!(
             places(&log).ends_with(&take_downs),
             "{from}: the three take-downs end the failed wake"
@@ -912,7 +903,7 @@ mod analog_bus {
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
     use super::{Address, Mark, Marking, analog_i2c};
-    use crate::executor::wait::poll::observation_settle;
+    use crate::wait::poll::observation_settle;
 
     /// The byte an analog read is answered with.
     const ANSWERED: u8 = 0b1010_0101;

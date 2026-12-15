@@ -1124,9 +1124,7 @@ fn the_rx_gain_spins_within_its_bound() {
     };
     let mut devices = models(Receiver::Loud);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::AfterEachCommand(
-        oer_portable_time::Duration::from_micros(
-            crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-        ),
+        oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
     )));
     let mut log = JournalLog::marked(devices);
     let ((result, _), _) = marked(&mut log, |counter, hardware, record| {
@@ -1159,8 +1157,7 @@ fn the_rx_gain_spins_within_its_bound() {
             + 2 * 2 * 7
     );
     let settles = 2 * baseband + radio;
-    let field =
-        crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+    let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
     assert_eq!(
         RX_GAIN_BOUND.as_micros(),
         forces * FORCE_TEST_BOUND.as_micros()

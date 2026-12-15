@@ -37,9 +37,9 @@ fn control(
     oer_chips_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
         registers,
         operation,
-        crate::executor::wait::poll::observed(timer, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
     )
-    .map_err(|_| PhyTargetPortError::HardwareEdgeTimedOut)
+    .map_err(|_| PhyTargetPortError::WaitRanOut)
 }
 
 /// `phy_bt_tx_pwctrl_init` as ours runs it, written out: the control's
@@ -274,7 +274,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
             timer, registers, record, TX_POWER, REGISTRATION, DCO
         ))
     });
-    assert_eq!(answer, Err(PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(answer, Err(PhyTargetPortError::WaitRanOut));
     assert_eq!(record.count(), 2, "{record:?}");
     assert!(
         matches!(

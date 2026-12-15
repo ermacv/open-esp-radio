@@ -25,12 +25,12 @@ use super::{
     write_field,
 };
 use crate::{
-    executor::wait::{
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    wait::{
         Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
-    fault::PhyFault,
-    record::{PhyRecord, Transaction, WaitSite},
 };
 
 /// The SDM byte whose value says the analog supply has settled.
@@ -44,7 +44,7 @@ const SDM_SAMPLE: Byte = routed_byte!(analog_i2c::sdm::update_enable::UPDATE_ENA
 /// microsecond counter shows more than 9 999 µs since the pulse.
 pub(crate) const SDM_SAMPLES: u32 = 500;
 /// The hold after an unstable sample: the observation settle's length.
-const SDM_HOLD_MICROS: u64 = crate::executor::wait::poll::OBSERVATION_MICROS;
+const SDM_HOLD_MICROS: u64 = crate::wait::poll::OBSERVATION_MICROS;
 const SDM_HOLD: SettleLimit = oer_portable_settle::SettleLimit::constant::<SDM_HOLD_MICROS>();
 const _: () = {
     if (SDM_SAMPLES as u64) * SDM_HOLD_MICROS < 10_000 {
@@ -58,8 +58,7 @@ const _: () = {
 #[cfg(test)]
 pub(crate) const OPEN_I2C_POWER_BOUND: Duration = Duration::from_micros(
     SDM_SAMPLES as u64
-        * (SDM_HOLD_MICROS
-            + super::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS),
+        * (SDM_HOLD_MICROS + super::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS),
 );
 
 /// The vendor's delay between the pre-delay registers and the power.
@@ -247,7 +246,7 @@ pub(crate) const fn configuration_bound(operation: PhyI2cConfigurationOperation)
         };
         index += 1;
     }
-    Duration::from_micros(waits * crate::executor::wait::poll::OBSERVATION_MICROS)
+    Duration::from_micros(waits * crate::wait::poll::OBSERVATION_MICROS)
 }
 
 /// The SAR2's initial code, whose zero asks for the SAR2's initialization.
@@ -396,8 +395,7 @@ const RC_DELAY_MICROS: u64 = 100;
 /// The longest the RC calibration spins: its six field writes and its read.
 #[cfg(test)]
 pub(crate) const RC_CALIBRATION_BOUND: Duration = Duration::from_micros(
-    (6 * super::FIELD_WRITE_WAITS + super::COMMAND_WAITS)
-        * crate::executor::wait::poll::OBSERVATION_MICROS,
+    (6 * super::FIELD_WRITE_WAITS + super::COMMAND_WAITS) * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The RC calibration's result and the five filter-DCAP codes it gives:
@@ -579,7 +577,7 @@ pub(crate) const CHARGE_PUMP_BOUND: Duration = Duration::from_micros(
     CHARGE_PUMP_LOCK_ATTEMPTS as u64 * CHARGE_PUMP_SETTLE_MICROS
         + ((3 + 2) * super::FIELD_WRITE_WAITS
             + (CHARGE_PUMP_LOCK_ATTEMPTS as u64 + 2) * super::COMMAND_WAITS)
-            * crate::executor::wait::poll::OBSERVATION_MICROS,
+            * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The charge pump's value from the calibration's result: `v · 7 / 6 + 9`,

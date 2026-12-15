@@ -203,7 +203,7 @@ explain is not compared. Each goes as its procedure gets a pair.
 **A departure of ours.** Where ours departs from the vendor's operations by
 the owner's word (an operation left out under `CLAUDE.md`'s `REDUNDANT:`
 rule, or one done differently), the PHY declares it: a variant of
-`executor::wait::Departure` names the stand record and the owner's word,
+`wait::Departure` names the stand record and the owner's word,
 and its `accesses()` what a comparison admits there: the vendor's function
 or the procedure its accesses are made in, their kinds (reads, or reads and
 writes) and count at most, the count of ours in their place at most (zero

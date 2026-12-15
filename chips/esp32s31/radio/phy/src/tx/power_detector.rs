@@ -80,8 +80,8 @@ pub(crate) const PWDET_BOUND: oer_portable_time::Duration =
 /// the work mode alone; a later fault takes the calibration path down
 /// first.
 pub(crate) fn pwdet<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,

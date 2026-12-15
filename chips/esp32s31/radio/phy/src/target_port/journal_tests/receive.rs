@@ -48,11 +48,10 @@ impl oer_portable_clock::Clock for Ticking<'_> {
     }
 }
 
-impl crate::executor::wait::WaitTally for Ticking<'_> {
+impl crate::wait::WaitTally for Ticking<'_> {
     const COUNTS: bool = false;
-    fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-    fn polled(&self, _kind: crate::executor::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {
-    }
+    fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+    fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
 }
 
 type Hardware<'a, 'b, A> =
@@ -235,7 +234,6 @@ fn readiness() -> [(Readiness, u32, bool); 5] {
 }
 
 const DC_IQ_REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
-    iteration: 2,
     control: 0x0fa0,
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
 };
@@ -1215,7 +1213,7 @@ mod crystal_duty {
     /// of the journal's entries before it; it counts no wait.
     struct Departing<'l> {
         log: &'l JournalLog<Crystal>,
-        marks: core::cell::RefCell<std::vec::Vec<(crate::executor::wait::Departure, usize)>>,
+        marks: core::cell::RefCell<std::vec::Vec<(crate::wait::Departure, usize)>>,
     }
 
     impl oer_portable_settle::SettleCounter for Departing<'_> {
@@ -1227,18 +1225,11 @@ mod crystal_duty {
         }
     }
 
-    impl crate::executor::wait::WaitTally for Departing<'_> {
+    impl crate::wait::WaitTally for Departing<'_> {
         const COUNTS: bool = false;
-        fn waited(&self, _kind: crate::executor::wait::Waited, _asked: u64, _taken: u64) {}
-        fn polled(
-            &self,
-            _kind: crate::executor::wait::Polled,
-            _reads: u32,
-            _ready: bool,
-            _taken: u64,
-        ) {
-        }
-        fn departed(&self, departure: crate::executor::wait::Departure) {
+        fn waited(&self, _kind: crate::wait::Waited, _asked: u64, _taken: u64) {}
+        fn polled(&self, _kind: crate::wait::Polled, _reads: u32, _ready: bool, _taken: u64) {}
+        fn departed(&self, departure: crate::wait::Departure) {
             self.marks
                 .borrow_mut()
                 .push((departure, self.log.entries().len()));
@@ -1280,7 +1271,7 @@ mod crystal_duty {
                 .iter()
                 .map(|(departure, _)| *departure)
                 .collect::<std::vec::Vec<_>>(),
-            [crate::executor::wait::Departure::RxDcoControlSavedByCrystalDuty; 2]
+            [crate::wait::Departure::RxDcoControlSavedByCrystalDuty; 2]
         );
         // Each mark opens its pass: the first command of the analog bus
         // after it is the pass's first, the path field's read before its
@@ -1498,7 +1489,7 @@ mod crystal_duty {
         // frequency, the set-up's ten and the take-down's three force
         // tests, the RX DC offset, each candidate's settle and the
         // take-down's two settles.
-        use crate::executor::wait::poll::OBSERVATION_MICROS;
+        use crate::wait::poll::OBSERVATION_MICROS;
         let command = crate::analog::i2c::COMMAND_WAITS * OBSERVATION_MICROS;
         let field = crate::analog::i2c::FIELD_WRITE_WAITS * OBSERVATION_MICROS;
         assert_eq!(
@@ -1612,9 +1603,7 @@ mod bounds {
     /// A force test idle at its window's last read.
     fn longest() -> PbusScript {
         PbusScript::Idle(HostIdle::AfterEachCommand(
-            oer_portable_time::Duration::from_micros(
-                crate::executor::wait::poll::OBSERVATION_MICROS + 1,
-            ),
+            oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS + 1),
         ))
     }
 

@@ -19,7 +19,7 @@ use crate::{
     analog::pbus::PhyForceTxRxDepth,
     channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS},
     record::WaitSite,
-    target_port::{NoopPhyTargetObserver, channel::channel},
+    target_port::{NoopPhyObserver, channel::channel},
 };
 
 type Hardware<'a, 'b, A> =
@@ -103,7 +103,7 @@ fn program_of<A: Answers>(
         channel::<RomShortDelay, _, _, _>(
             timer,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             depth,
             request,
@@ -334,7 +334,7 @@ fn channel_14_s_branch_is_the_vendor_s_to_14_from_14_and_between_others() {
                     channel::<RomShortDelay, _, _, _>(
                         timer,
                         hardware,
-                        &mut NoopPhyTargetObserver,
+                        &mut NoopPhyObserver,
                         state,
                         depth,
                         request,
@@ -378,7 +378,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
                 let answer = channel::<RomShortDelay, _, _, _>(
                     timer,
                     hardware,
-                    &mut NoopPhyTargetObserver,
+                    &mut NoopPhyObserver,
                     state,
                     PhyForceTxRxDepth::OUTERMOST,
                     request,
@@ -572,7 +572,7 @@ fn channel_14_runs_the_program_and_tunes() {
                 channel::<RomShortDelay, _, _, _>(
                     timer,
                     hardware,
-                    &mut NoopPhyTargetObserver,
+                    &mut NoopPhyObserver,
                     state,
                     depth,
                     fourteen,
@@ -612,7 +612,7 @@ fn the_program_writes_the_temperature_it_read() {
         channel::<RomShortDelay, _, _, _>(
             timer,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
@@ -635,7 +635,7 @@ fn the_program_writes_the_temperature_it_read() {
         channel::<RomShortDelay, _, _, _>(
             timer,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
@@ -659,7 +659,7 @@ fn stretch(make: impl Fn() -> PhyDevices<AsWritten>) -> u64 {
         let answer = channel::<RomShortDelay, _, _, _>(
             &counter,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             &mut state,
             PhyForceTxRxDepth::OUTERMOST,
             REQUEST,
@@ -737,7 +737,7 @@ fn each_fault_is_recorded_at_the_channel_s_site() {
             channel::<RomShortDelay, _, _, _>(
                 timer,
                 hardware,
-                &mut NoopPhyTargetObserver,
+                &mut NoopPhyObserver,
                 state,
                 PhyForceTxRxDepth::OUTERMOST,
                 REQUEST,
@@ -795,7 +795,7 @@ fn the_command_memory_takes_the_byte_read_back() {
             channel::<RomShortDelay, _, _, _>(
                 timer,
                 hardware,
-                &mut NoopPhyTargetObserver,
+                &mut NoopPhyObserver,
                 state,
                 PhyForceTxRxDepth::OUTERMOST,
                 REQUEST,
@@ -833,7 +833,7 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
             channel::<RomShortDelay, _, _, _>(
                 timer,
                 hardware,
-                &mut NoopPhyTargetObserver,
+                &mut NoopPhyObserver,
                 state,
                 PhyForceTxRxDepth::OUTERMOST,
                 REQUEST,
@@ -960,7 +960,7 @@ fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
     assert_eq!(
         switch(&mut never, Ok(())),
         Err(crate::target_port::ChannelError::Mac(
-            crate::target_executor::PhyTargetPortError::HardwareEdgeTimedOut
+            crate::port_error::PhyTargetPortError::WaitRanOut
         ))
     );
     assert!(!never.steps.contains(&Step::Channel));

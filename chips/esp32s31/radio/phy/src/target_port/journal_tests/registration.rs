@@ -26,7 +26,7 @@ use crate::{
     analog::pbus::{ForceTxRx, force_txrx},
     fault::PhyFault,
     target_port::{
-        NoopPhyTargetObserver,
+        NoopPhyObserver,
         registration::{PhyRegisterFailed, PhyRegisterFailure},
     },
 };
@@ -133,7 +133,7 @@ fn registered_accesses(
             &timer,
             hardware,
             &mut state,
-            NoopPhyTargetObserver,
+            NoopPhyObserver,
         ))
     })
     .expect("each memory holds its block's window");

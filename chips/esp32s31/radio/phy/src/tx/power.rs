@@ -349,7 +349,7 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 /// [`PhyFault::AnalogBus`]: the write's bus wait ran out; the record keeps
 /// [`crate::record::WaitSite::TxCalibrationField`].
 pub(crate) fn bluetooth_tx_cap<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -368,7 +368,6 @@ pub(crate) fn bluetooth_tx_cap<
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointRequest {
-    pub identity: u8,
     pub target: i16,
     pub tone_selector: u16,
     pub base_attenuation: i16,
@@ -378,7 +377,6 @@ pub struct PhyPowerControlPointRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointOutcome {
-    pub identity: u8,
     pub correction: i8,
     pub attenuation: u8,
     pub iterations: u8,
@@ -539,8 +537,8 @@ pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time::Duration =
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the tone
 /// is not stopped and the record keeps `site`.
 pub(crate) fn power_control_point<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -590,7 +588,6 @@ pub(crate) fn power_control_point<
             // 48, while Bluetooth's baseline 8 legitimately reaches 92.
             let raw = i16::from(requested).wrapping_sub(request.base_attenuation);
             return Ok(PhyPowerControlPointOutcome {
-                identity: request.identity,
                 correction: raw.max(-24) as i8,
                 attenuation: requested,
                 iterations: iteration.wrapping_add(1),
@@ -612,8 +609,7 @@ pub(crate) fn power_control_point<
 /// written again after them.
 #[cfg(test)]
 pub(crate) const TX_POWER_BOUND: oer_portable_time::Duration = {
-    let byte_write =
-        crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+    let byte_write = crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS;
     oer_portable_time::Duration::from_micros(
         crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND.as_micros()
             + crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND.as_micros()
@@ -654,8 +650,8 @@ struct Points {
 /// every way out.
 pub(crate) fn tx_power<
     'a,
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -717,8 +713,8 @@ fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
 /// `phy_tx_pwctrl_init_cal_new`'s channels, in the environment its mode
 /// names.
 fn calibrate<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -810,7 +806,6 @@ fn calibrate<
             counter,
             registers,
             PhyPowerControlPointRequest {
-                identity: this.to_u8(),
                 target: 56_i16.wrapping_sub(i16::from(TARGET_ADJUSTMENT)),
                 tone_selector: mode.tone_selector(),
                 base_attenuation,
@@ -836,8 +831,8 @@ fn calibrate<
 /// The SAR's two reference codes: the reference tone, then for each code
 /// its control written and four tone conversions; then the last control.
 fn reference_codes<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

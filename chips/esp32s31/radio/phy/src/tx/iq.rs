@@ -43,7 +43,6 @@ const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqMisPowerRequest {
-    pub identity: u8,
     pub polarity: TxIqMismatchPolarity,
     pub attenuation: u8,
     pub selector: u16,
@@ -52,7 +51,6 @@ pub struct PhyTxIqMisPowerRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqMisPowerOutcome {
-    pub identity: u8,
     pub power: [i16; 2],
 }
 
@@ -64,7 +62,6 @@ pub enum PhyTxIqCoefficientKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverRequest {
-    pub identity: u8,
     pub attenuation: u8,
     pub selector: u16,
     pub reference_codes: [i16; 2],
@@ -72,7 +69,6 @@ pub struct PhyTxIqCoverRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCoverOutcome {
-    pub identity: u8,
     pub gain: i8,
     pub phase: i8,
     pub iterations: u8,
@@ -86,7 +82,6 @@ pub enum PhyTxIqCalibrationVariant {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCalibrationRequest {
-    pub identity: u8,
     pub variant: PhyTxIqCalibrationVariant,
     pub environment: PhyTxCalibrationParameters,
     pub attenuation: u8,
@@ -96,7 +91,6 @@ pub struct PhyTxIqCalibrationRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqCalibrationOutcome {
-    pub identity: u8,
     pub coefficient: u16,
     pub gain: i8,
     pub phase: i8,

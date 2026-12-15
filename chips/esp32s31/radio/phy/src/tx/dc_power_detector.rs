@@ -24,13 +24,13 @@ type Row = Index<{ TX_BB_GAIN.len() }>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchRequest {
-    pub identity: u8,
+    /// The power detector's row the search runs for.
+    pub row: Row,
     pub initial: [u16; 4],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxDcPwdetSearchOutcome {
-    pub identity: u8,
     pub dco: [u16; 4],
     pub measurements: u8,
 }
@@ -191,7 +191,7 @@ impl Component {
 }
 
 /// The four DCO force tests of `word`, in the archive's order.
-fn force_dco<K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     word: [u16; 4],
@@ -239,7 +239,7 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::executor::wait::Wait
 /// the gain memory's first data word, at bits 22 and 13
 /// (`PhyGainMemoryEntry::transmit`, SOURCE `ROM_REV0_PHY_WRITE_GAIN_MEM`).
 ///
-/// The search is the span [`crate::executor::wait::Span::TxDcPowerDetector`]:
+/// The search is the span [`crate::wait::Span::TxDcPowerDetector`]:
 /// `counter` is told its edges before its first access and after its
 /// last, on every way out.
 ///
@@ -249,8 +249,8 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::executor::wait::Wait
 /// keeping its command and `site`; [`crate::fault::PhyFault::SarReady`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -260,7 +260,7 @@ pub(crate) fn tx_dc_pwdet_search<
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
-    use crate::executor::wait::{Edge, Span};
+    use crate::wait::{Edge, Span};
     counter.span(Span::TxDcPowerDetector, Edge::Began);
     let searched = search_within::<D, K, W>(counter, registers, request, watch, record, site);
     counter.span(Span::TxDcPowerDetector, Edge::Ended);
@@ -272,8 +272,8 @@ pub(crate) fn tx_dc_pwdet_search<
 // as before the span, keeps the image's text unchanged (tasks/657).
 #[inline(always)]
 fn search_within<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -315,7 +315,7 @@ fn search_within<
         component.set(&mut working, vertex.code());
         if let crate::tx::dc_parabola::Vertex::Missed { code } = vertex {
             record.missed_vertex(crate::record::MissedVertex {
-                row: request.identity,
+                row: request.row.to_u8(),
                 component: component.index(),
                 fits: searched.fits,
                 code,
@@ -324,7 +324,6 @@ fn search_within<
     }
     force_dco(counter, registers, working, record, site)?;
     Ok(PhyTxDcPwdetSearchOutcome {
-        identity: request.identity,
         dco: working,
         measurements,
     })
@@ -344,8 +343,8 @@ struct PwdetPath<'a, D, K: ?Sized, R> {
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for PwdetPath<'_, D, K, R>
 {
@@ -406,8 +405,8 @@ impl<D, K: ?Sized, R> PwdetPath<'_, D, K, R> {
 /// [`crate::fault::PhyFault::SarReady`]: a search's conversion never saw
 /// ready. The body's fault is the answer over the cleanup's.
 pub(crate) fn tx_dc_pwdet<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -433,7 +432,7 @@ pub(crate) fn tx_dc_pwdet<
                 force(counter, registers, command, record, site)?;
             }
             crate::hardware::configure_phy_calibration_tone_wide(registers, true, 0x200, 0x78);
-            D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+            D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
             for command in (0..11).map(tx_on) {
                 force(counter, registers, command, record, site)?;
             }
@@ -473,7 +472,7 @@ pub(crate) fn tx_dc_pwdet<
                     counter,
                     registers,
                     PhyTxDcPwdetSearchRequest {
-                        identity: row.to_u8(),
+                        row,
                         initial: dc.power_detector_row(row),
                     },
                     watch,

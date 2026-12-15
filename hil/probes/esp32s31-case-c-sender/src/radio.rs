@@ -30,12 +30,12 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
-    ChannelRequest, NoopPhyTargetObserver, PhyChannelWidth, PhyTargetObserver,
-    PhyTxTargetPowerProfile, RomShortDelay, TableFrequency,
-    executor::wait::{Polled, WaitTally, Waited},
+    ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile,
+    RomShortDelay, TableFrequency,
     owner::{ChipPhy, PhyStateRight, Tracking, tracking_due},
     record::{PhyRecord, RxDcSearches, Transaction, Vertices, WaitSite},
     tracking::{Branch, TemperatureShift, TrackingDecision, TrackingInputs},
+    wait::{Polled, WaitTally, Waited},
 };
 use oer_hil_services_radio_pair as service;
 use oer_portable_clock::Clock as _;
@@ -99,7 +99,7 @@ pub(crate) type TaskTimer = oer_chips_family_platform_executor::LevelTimer<Embas
 /// The executor's cooperative timer beside the settle counter at the adopted
 /// CPU rate, counting its waits in the session's book: what the PHY's
 /// operations take.
-pub(crate) type RadioTimer<'t> = oer_chips_esp32s31_radio_phy::executor::wait::PhyTimer<
+pub(crate) type RadioTimer<'t> = oer_chips_esp32s31_radio_phy::wait::PhyTimer<
     't,
     TaskTimer,
     oer_chips_esp32s31_hal::system::cycles::CycleCounter,
@@ -141,7 +141,6 @@ impl WaitTally for WaitBook {
             Waited::SettleSpun => WaitKind::SettleSpun,
             Waited::SettleTimed => WaitKind::SettleTimed,
             Waited::Completion => WaitKind::Completion,
-            Waited::BusBusy => WaitKind::BusBusy,
         };
         self.running
             .waited(kind, saturated(asked_micros), saturated(taken_micros));
@@ -189,7 +188,7 @@ impl FirstDac {
     }
 }
 
-impl PhyTargetObserver for &FirstDac {
+impl PhyObserver for &FirstDac {
     fn temperature_completed(
         &mut self,
         outcome: oer_chips_esp32s31_radio_phy::PhyTemperatureOutcome,
@@ -463,7 +462,7 @@ pub(crate) async fn register<'p, 'a, 't>(
     let registration = core::pin::pin!(oer_chips_esp32s31_radio_phy::register(
         place,
         sensor,
-        NoopPhyTargetObserver,
+        NoopPhyObserver,
     ));
     let (registered, polls) = counted(registration).await;
     let registered = registered.map_err(|_| (phase::REGISTER, 0))?;
@@ -543,7 +542,7 @@ pub(crate) fn track<'p, 'a, 't>(
     mut open: RfOpen<'p, 'a, 't>,
     sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
-    mut observer: impl PhyTargetObserver,
+    mut observer: impl PhyObserver,
     policy: Policy,
 ) -> Result<(RfOpen<'p, 'a, 't>, service::TrackingPass), Failure> {
     let measured =

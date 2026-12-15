@@ -36,10 +36,10 @@ use crate::{
         pbus::pbus_clear,
     },
     calibration::cold::ColdResults,
-    executor::wait::{Kind, delay},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    target_port::{PhyTargetPortError, TargetCompleter},
+    target_port::PhyTargetPortError,
+    wait::{Kind, delay},
 };
 
 type Hardware<'a, 'b, A> =
@@ -138,12 +138,7 @@ fn procedure<A: Answers>(
     log: &mut JournalLog<A>,
 ) -> (Result<Result<(), PhyFault>, PhyTargetPortError>, PhyState) {
     over(log, async |timer, hardware, state| {
-        crate::target_port::rf_init::rf_init(
-            &TargetCompleter::<RomShortDelay, _>::new(timer),
-            hardware,
-            state,
-        )
-        .await
+        crate::target_port::rf_init::rf_init::<RomShortDelay, _, _>(timer, hardware, state).await
     })
 }
 

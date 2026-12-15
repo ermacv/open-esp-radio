@@ -20,7 +20,7 @@ use oer_chips_esp32s31_hal::{
     system::owner::SharedPhyContext,
 };
 
-use super::{PhyTargetPortError, TargetCompleter, Timer};
+use super::{PhyTargetPortError, Timer};
 use crate::{
     analog::pbus::{
         BLUETOOTH_POWER_PATH, BLUETOOTH_TX_PATH, ForceTest, PbusPath, PbusPoint, PhyForceTxRxDepth,
@@ -30,7 +30,6 @@ use crate::{
         PhyBluetoothTxGainInitFailure, PhyBluetoothTxGainParameters, PhyBluetoothTxPowerFailure,
         PhyBluetoothTxPowerOutcome, calculate_bluetooth_tx_gain,
     },
-    executor::wait::{PhyShortDelay, Polled, poll::observed},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within_waiting},
@@ -44,6 +43,7 @@ use crate::{
         },
         sar::Unwatched,
     },
+    wait::{PhyShortDelay, Polled, poll::observed},
 };
 
 /// The path the TX power calibration reads and forces again.
@@ -56,7 +56,7 @@ const FORCED_PATH: PbusPoint = PbusPoint::new(Selector::Bb, PbusPath::First);
 /// The radio's failure is the inner answer, with its site in the record;
 /// the port's the outer.
 pub(super) async fn bluetooth_tx_gain_init<D, T, R>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     state: &mut PhyState,
     _done: crate::tx::chain::TxChainDone,
@@ -64,11 +64,10 @@ pub(super) async fn bluetooth_tx_gain_init<D, T, R>(
 ) -> Result<Result<(), PhyBluetoothTxGainInitFailure>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
     use PhyBluetoothTxGainInitFailure as Failure;
-    let timer = completer.timer;
     // The byte the registration's analog I2C configuration wrote into the
     // four Bluetooth TX-power control registers: what their level writes
     // back at its end.
@@ -161,7 +160,7 @@ pub(super) fn publish_gain<D, K, R>(
     depth: PhyForceTxRxDepth,
 ) where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     if let Some(enter) = depth.enter() {
@@ -241,7 +240,7 @@ impl<'a, D, K: ?Sized, R> BluetoothTxPowerLevel<'a, D, K, R> {
 
 impl<D, K, R> BluetoothTxPowerLevel<'_, D, K, R>
 where
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     /// One operation of the analog control, whole. Its polls, an observation
@@ -260,7 +259,7 @@ where
                 WaitSite::BluetoothTxPowerControl,
                 crate::record::Transaction::AnalogBus(fault.address),
             );
-            PhyTargetPortError::HardwareEdgeTimedOut
+            PhyTargetPortError::WaitRanOut
         })
     }
 
@@ -317,7 +316,7 @@ where
 impl<D, K, R> Level for BluetoothTxPowerLevel<'_, D, K, R>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     type Fault = BluetoothTxPowerFault;
@@ -367,7 +366,7 @@ pub(super) async fn bluetooth_tx_power<D, K, R>(
 ) -> Result<Result<PhyBluetoothTxPowerOutcome, PhyBluetoothTxPowerFailure>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
 {
     let level = BluetoothTxPowerLevel::<D, K, R> {

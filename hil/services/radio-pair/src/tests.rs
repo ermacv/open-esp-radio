@@ -245,7 +245,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         settle_spun: wait,
         settle_timed: wait,
         completion: wait,
-        bus_busy: wait,
         polls: ReadinessPolls {
             dc_iq_readiness: poll,
             tone_sar_ready: poll,

@@ -34,17 +34,17 @@ use core::convert::Infallible;
 
 use oer_chips_esp32s31_hal::{system::owner::SharedPhyAccess, types::PhyBbpllCalibration};
 
-use super::PhyTargetObserver;
+use super::PhyObserver;
 use crate::{
     analog::{i2c::Byte, pbus::PhyForceTxRxDepth},
     channel::{
         ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, channel_number,
         tx_cap_value, wifi_tx_gain_image,
     },
-    executor::wait::PhyShortDelay,
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
+    wait::PhyShortDelay,
 };
 
 /// The channel's longest stretch nested in a caller's pair (the common
@@ -67,8 +67,7 @@ pub(crate) const LONGEST_STRETCH: oer_portable_time::Duration =
         3 * crate::analog::pbus::FORCE_TXRX_BOUND.as_micros()
             + crate::analog::temperature::TEMPERATURE_BOUND.as_micros()
             + crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
-            + 2 * crate::analog::i2c::COMMAND_WAITS
-                * crate::executor::wait::poll::OBSERVATION_MICROS,
+            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS,
     );
 
 /// The TX capacitance's byte on the analog bus.
@@ -113,7 +112,7 @@ struct Forced<'r, 'k, D, K: ?Sized, R> {
 impl<D, K, R> Level for Forced<'_, '_, D, K, R>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     type Fault = Infallible;
@@ -179,9 +178,9 @@ pub fn channel<D, K, R, O>(
 ) -> Result<(), Failure>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     within(
         AgcOff {
@@ -233,9 +232,9 @@ fn tune<D, K, R, O>(
 ) -> Result<(), Failure>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     use oer_chips_esp32s31_hal::radio::phy::{agc, frequency};
     let temperature = crate::analog::temperature::temperature(
@@ -306,7 +305,7 @@ fn publish_wifi_gain<D, K, R>(
     depth: PhyForceTxRxDepth,
 ) where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     // DATUM: the gain image, 186 bytes, built in this frame from the TX
@@ -350,7 +349,7 @@ fn channel_14_branch<D, K, R>(
     depth: PhyForceTxRxDepth,
 ) where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     use oer_chips_esp32s31_hal::radio::phy::baseband::{

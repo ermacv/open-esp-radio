@@ -1,7 +1,7 @@
 //! One SAR/PWDET conversion, in the task of its caller, lent the registers.
-use crate::executor::wait::{PhyShortDelay, Polled, WaitTally};
 use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
+use crate::wait::{PhyShortDelay, Polled, WaitTally};
 use oer_portable_settle::SettleCounter;
 use oer_portable_time::Duration;
 
@@ -32,7 +32,7 @@ const _: () = {
         panic!("a tone conversion's poll holds for at least its measured bound");
     }
 };
-const READY_HOLD: oer_portable_settle::SettleLimit = crate::executor::wait::SETTLE_ONE_MICRO;
+const READY_HOLD: oer_portable_settle::SettleLimit = crate::wait::SETTLE_ONE_MICRO;
 
 /// The longest one tone conversion spins: its two settles and every hold
 /// of a poll that never sees ready; the reads are reads.
@@ -45,7 +45,7 @@ pub(crate) const TONE_CONVERSION_BOUND: Duration = Duration::from_micros(
 /// two settles and its observation settle.
 #[cfg(test)]
 pub(crate) const REFERENCE_CONVERSION_BOUND: Duration = Duration::from_micros(
-    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + crate::executor::wait::poll::OBSERVATION_MICROS,
+    ARM_SETTLE_MICROS + TRIGGER_SETTLE_MICROS + crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// Which poll reads a conversion's readiness.
@@ -115,13 +115,13 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
         }
     }
     crate::hardware::arm_phy_power_detector_tone(registers);
-    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
     power_detector::trigger_sar(registers);
-    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
     // bound, and a counting tally is told so (`poll_started`).
     let started = if K::COUNTS {
-        crate::executor::wait::poll::poll_started(counter)
+        crate::wait::poll::poll_started(counter)
     } else if W::WATCHES {
         counter.sample()
     } else {
@@ -145,7 +145,7 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
         }
         ReadyPoll::Reference => {
             let mut reads = 0_u16;
-            let ready = crate::executor::wait::poll::settled(counter, || {
+            let ready = crate::wait::poll::settled(counter, || {
                 reads = reads.saturating_add(1);
                 power_detector::sample_ready(registers).then_some(())
             })
@@ -155,7 +155,7 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
     };
     if W::WATCHES {
         watch.conversion(Readiness {
-            elapsed_micros: crate::executor::wait::poll::micros_of(
+            elapsed_micros: crate::wait::poll::micros_of(
                 counter,
                 counter.sample().wrapping_sub(started),
             ),
@@ -163,7 +163,7 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
             ready,
         });
     }
-    crate::executor::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
+    crate::wait::poll::poll_ended(counter, kind, started, u32::from(reads), ready);
     if !ready {
         record.exhausted(site, Transaction::SarReady);
         return Err(PhyFault::SarReady);

@@ -1,10 +1,9 @@
 //! Rust-owned slices of the ESP32-S31 baseband cold initializer.
 //!
 //! The pinned parent is `libphy.a[phy_init.o]::phy_bb_init`, size `0x18e`.
-//! This module is intentionally built from independently completed child
-//! transitions. It must not grow a generic "call vendor calibration" action:
-//! every child becomes either pure Rust state or an explicit I2C, MMIO,
-//! observation, timer, or interrupt edge before the parent can use it.
+//! This module is built from its children as procedures. It must not grow a
+//! generic "call vendor calibration" action: every child is either pure Rust
+//! state or an explicit I2C, MMIO, observation or timer step.
 //!
 //! One child is `libphy.a[phy_tx_gain.o]::phy_set_tx_cfr_mem`, size `0x76`,
 //! called by the parent with exactly 32 entries: [`tx_cfr`]. It reads
