@@ -6,7 +6,6 @@
 
 use super::PhyObserver;
 use crate::scope::{Level, within};
-use crate::wait::PhyShortDelay;
 
 /// The TX DC through the power detector's two fields, a level: its set-up
 /// writes 0xf0 and 0x78 (`POWER_DETECTOR_TABLE_1` 7:0 and
@@ -57,7 +56,6 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcP
 /// ([`TxDcPwdetFields`]).
 ///
 pub(crate) fn tx_dc_pwdet<
-    D: PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
@@ -69,7 +67,7 @@ pub(crate) fn tx_dc_pwdet<
     record: &mut crate::record::PhyRecord,
 ) -> Result<u16, crate::fault::PhyFault> {
     within(TxDcPwdetFields::new(registers), |level| {
-        crate::tx::dc_power_detector::tx_dc_pwdet::<D, K, W>(
+        crate::tx::dc_power_detector::tx_dc_pwdet::<K, W>(
             counter,
             level.registers,
             dc,
@@ -114,7 +112,7 @@ impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
 ///
 /// The procedure that stopped the chain, as the baseband's failure names
 /// it; the record keeps its site.
-pub(crate) fn tx_chain<D: PhyShortDelay, K>(
+pub(crate) fn tx_chain<K>(
     counter: &K,
     registers: &mut (
              impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext
@@ -137,7 +135,7 @@ where
         dcode,
         iq,
     } = results;
-    let dc = crate::tx::dc_offset::tx_dc::<D, K>(
+    let dc = crate::tx::dc_offset::tx_dc::<K>(
         counter,
         registers,
         crate::tx::dc_offset::PhyTxDcMode::Wifi,
@@ -149,7 +147,7 @@ where
     let environment = PhyTxCalibrationParameters {
         dco: dc.place().first_row(),
     };
-    let reference_codes = crate::tx::power_detector::pwdet::<D, K>(
+    let reference_codes = crate::tx::power_detector::pwdet::<K>(
         counter,
         registers,
         environment,
@@ -157,7 +155,7 @@ where
         WaitSite::TxPowerDetector,
     )
     .map_err(|fault| stop(Failure::Pwdet(fault)))?;
-    *capacitance = crate::tx::calibration::tx_cap::<D, K>(
+    *capacitance = crate::tx::calibration::tx_cap::<K>(
         counter,
         registers,
         &PhyTxCapParameters {
@@ -187,7 +185,7 @@ where
             fault,
         })
     })?;
-    let power = crate::tx::power::tx_power::<D, K>(
+    let power = crate::tx::power::tx_power::<K>(
         counter,
         registers,
         &crate::tx::power::PhyTxPowerParameters {
@@ -203,7 +201,7 @@ where
     )
     .map_err(|fault| stop(Failure::TxPower(fault)))?;
     let (dc, _) = dc.revise(|dc| {
-        match tx_dc_pwdet::<D, K, _>(
+        match tx_dc_pwdet::<K, _>(
             counter,
             registers,
             dc,
@@ -215,11 +213,10 @@ where
             Err(fault) => Err(stop(Failure::TxDcPwdet(fault))),
         }
     })?;
-    *dcode =
-        crate::analog::dcode::dcode::<D, K>(counter, registers, record, WaitSite::BasebandDcode)
-            .map_err(|fault| stop(Failure::Dcode(fault)))?;
+    *dcode = crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)
+        .map_err(|fault| stop(Failure::Dcode(fault)))?;
     let [_, _, channel_6_low, channel_6_high, ..] = dcode.codes;
-    let iq = crate::tx::iq::tx_iq_init::<D, K, _>(
+    let iq = crate::tx::iq::tx_iq_init::<K, _>(
         counter,
         registers,
         &crate::tx::iq::PhyTxIqInitParameters {

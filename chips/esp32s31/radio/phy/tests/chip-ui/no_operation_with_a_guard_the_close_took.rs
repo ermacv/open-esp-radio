@@ -1,10 +1,10 @@
 #![no_std]
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
+    NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
 
-pub async fn after_close<'a, T>(place: &mut PhyPlace<'a, T, RomShortDelay>, sensor: &PoweredTemperature<'_>)
+pub async fn after_close<'a, T>(place: &mut PhyPlace<'a, T>, sensor: &PoweredTemperature<'_>)
 where
     T: oer_portable_clock::Timer
         + oer_portable_settle::SettleCounter
@@ -19,7 +19,7 @@ where
     };
     let open = registered.open;
     let Ok(_closed) =
-        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, sensor, &mut platform)
+        oer_chips_esp32s31_radio_phy::close::<_, _>(open, sensor, &mut platform)
     else {
         return;
     };

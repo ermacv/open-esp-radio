@@ -1,9 +1,6 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
-use super::{
-    Kind, PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetPortError, SharedPhyAccess,
-    delay,
-};
+use super::{Kind, PhyInitializationAccess, PhyState, PhyTargetPortError, SharedPhyAccess, delay};
 use crate::scope::within_waiting;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
@@ -57,7 +54,6 @@ pub fn observe_temperature_with_hal<
 /// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
 /// close's other writes run all the same: a stop writes known values.
 pub fn execute_rf_close_with_hal<
-    D: PhyShortDelay,
     C: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &C,
@@ -89,10 +85,10 @@ pub fn execute_rf_close_with_hal<
     );
     // SOURCE: rev0 ROM `phy_dis_hw_set_freq` (+0x10): the control word's
     // bit 31 set, then `ets_delay_us(2)` as its tail call.
-    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     agc::disable(registers);
     clock::clear_rf_baseband_control(registers);
-    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
     bus(
         registers,
         routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
@@ -174,7 +170,7 @@ pub(crate) fn reset_wake_i2c_master<
 /// A wait that ran out: [`PhyTargetPortError`], the
 /// record keeping its site, after the three take-downs. The SDM not seen
 /// stable goes on (the record keeps it).
-pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
+pub async fn execute_rf_wake_with_hal(
     timer: &(
          impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
@@ -186,12 +182,12 @@ pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
         CalibrationMode::over(registers),
         async |mode: &mut CalibrationMode<'_, _>| {
             within_waiting(
-                ForcedTxRx::<D, _, _>::within(mode, timer),
-                async |forced: &mut ForcedTxRx<'_, '_, D, _, _>| {
+                ForcedTxRx::<_, _>::within(mode, timer),
+                async |forced: &mut ForcedTxRx<'_, '_, _, _>| {
                     within_waiting(
                         SoftwareFrequency::within(forced),
                         async |software: &mut SoftwareFrequency<'_, _>| {
-                            wake_body::<D, _>(timer, software, state, channel).await
+                            wake_body::<_>(timer, software, state, channel).await
                         },
                     )
                     .await
@@ -206,7 +202,7 @@ pub async fn execute_rf_wake_with_hal<D: PhyShortDelay>(
 /// The wake's steps 4 to 31, inside its three levels, in the vendor's
 /// order: the steps through the analog-I2C master and the synthesizer take
 /// the BBPLL calibration's proof, the others the registers.
-async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
+async fn wake_body<R: PhyInitializationAccess>(
     timer: &(
          impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
@@ -227,7 +223,7 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     // `phy_wakeup_init` holds 2 µs after the frequency leaves the
     // hardware, before the master's reset (BLOB_LIBPHY_PHY_WAKEUP_INIT:
     // its `ets_delay_us(2)`).
-    D::settle(timer, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     reset_wake_i2c_master(timer, software.registers(), state.record_mut())?;
     software
         .registers()
@@ -238,11 +234,10 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     let mut calibrating = software.enable_bbpll_calibration();
     bus::bias_registers(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
     prelude::configure_fixed_xtal_40mhz(calibrating.registers());
-    bus::open_i2c_power::<D, _, _>(&mut calibrating, timer, state.record_mut())
-        .map_err(timed_out)?;
+    bus::open_i2c_power::<_, _>(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
     // The wake's input until its own area: a force test that ran out ends
     // the wake as the port's error, the record keeping which.
-    crate::analog::pbus::pbus_clear::<D, _>(
+    crate::analog::pbus::pbus_clear::<_>(
         timer,
         calibrating.registers(),
         state.record_mut(),
@@ -262,7 +257,7 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
     bus::stage_two(&mut calibrating, timer, init_parameters, state.record_mut())
         .map_err(timed_out)?;
     bus::retained_frequency(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
-    crate::wake::restore_channel_frequency::<D, _>(
+    crate::wake::restore_channel_frequency::<_>(
         &mut calibrating,
         timer,
         crate::analog::frequency::phy_frequency_channel_index(tuned),
@@ -315,7 +310,7 @@ async fn wake_body<D: PhyShortDelay, R: PhyInitializationAccess>(
                 .exhausted(READY, Transaction::FrequencyReady);
             return Err(PhyTargetPortError);
         }
-        delay::<D, _>(timer, Kind::Completion, 10, state.record_mut(), READY).await?;
+        delay::<_>(timer, Kind::Completion, 10, state.record_mut(), READY).await?;
     }
     bus::reset_clock_generator(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
     Ok(())

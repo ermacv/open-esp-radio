@@ -9,7 +9,6 @@ use oer_chips_esp32s31_hal::radio::phy::{
     registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
 };
 use oer_chips_esp32s31_radio_phy::{
-    RomShortDelay,
     fault::PhyFault,
     pbus_clear,
     record::{PhyRecord, WaitSite},
@@ -103,7 +102,7 @@ pub fn compare(
         let counter = Counting::new(log);
         let mut record = PhyRecord::CLEAN;
         with_sensed_hardware(log, memories, |hardware| {
-            pbus_clear::<RomShortDelay, _>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
+            pbus_clear::<_>(&counter, hardware, &mut record, WaitSite::WakePbusClear)
         })
         .map(|cleared| (cleared, record))
     };

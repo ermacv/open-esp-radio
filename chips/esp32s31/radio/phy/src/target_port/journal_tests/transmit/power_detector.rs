@@ -31,7 +31,7 @@ fn run(make: impl Fn() -> Devices) -> (Result<[i16; 2], PhyFault>, PhyRecord) {
     same(
         make,
         |counter, hardware, record| {
-            crate::tx::power_detector::pwdet::<RomShortDelay, _>(
+            crate::tx::power_detector::pwdet::<_>(
                 counter,
                 hardware,
                 ENVIRONMENT,

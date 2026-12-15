@@ -2,7 +2,6 @@
 //! inputs and its outcome. The gain encodings are generated at compile
 //! time; the measured DC tables live in the caller's place.
 
-use core::marker::PhantomData;
 use oer_portable_bounded::Index;
 
 use crate::{
@@ -28,7 +27,7 @@ use crate::{
         },
     },
     scope::{Level, within},
-    wait::{PhyShortDelay, WaitTally},
+    wait::WaitTally,
 };
 use oer_chips_esp32s31_hal::{
     system::owner::SharedPhyContext,
@@ -178,26 +177,17 @@ pub(crate) const RADIO_ROUNDS: u8 = 8;
 /// ([`PhyFault::EstimatorReady`]) at [`WaitSite::RxGain`], the table frequency at
 /// [`WaitSite::RxGainFrequency`], the shared field's write at
 /// [`WaitSite::RxGainField`].
-pub(crate) fn rx_gain<
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
->(
+pub(crate) fn rx_gain<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < SEARCH_SETTLE_MICROS {
-            panic!("the backend completes the search's settle");
-        }
-    }
-    rx_gain_whole::<D, K, R>(counter, registers, parameters, tables, record)
+    rx_gain_whole::<K, R>(counter, registers, parameters, tables, record)
 }
 
-fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     parameters: PhyRxGainInitParameters,
@@ -208,12 +198,12 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
     // leaves it as every calibration leaves it.
     counter.departed(crate::wait::Departure::RxDcoControlSavedByRxGainTable);
     let dc = within(ControlCleared::new(&mut *registers), |root| {
-        calibrate::<D, K, R>(counter, root.registers(), parameters.dc, tables, record)
+        calibrate::<K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
     // The searches' convergence, kept in the record (tasks/661).
     record.rx_dc_calibrated(dc);
     for bank in [PhyRxGainBank::Wifi, PhyRxGainBank::Shared] {
-        publish::<D, K, R>(counter, registers, parameters.memory, tables, bank, record)?;
+        publish::<K, R>(counter, registers, parameters.memory, tables, bank, record)?;
     }
     oer_chips_esp32s31_hal::radio::phy::agc::configure_rx_gain_limits(
         registers,
@@ -233,7 +223,7 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
 
 /// Both banks' DC searches, the shared bank first: each in its bank's
 /// level, the shared one inside its field's.
-fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+fn calibrate<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     dc: PhyRxGainDcParameters,
@@ -247,7 +237,7 @@ fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedP
         quality: PhyRxGainDcQuality::EMPTY,
     };
     for bank in [PhyRxGainDcBank::Shared, PhyRxGainDcBank::Wifi] {
-        let level = CalibrationBank::<D, K, R>::new(counter, &mut *registers, &mut *record);
+        let level = CalibrationBank::<K, R>::new(counter, &mut *registers, &mut *record);
         within(level, |level| {
             let (registers, record) = level.parts();
             match bank {
@@ -264,7 +254,7 @@ fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedP
                     let field = SharedCalibrationOff::new(counter, registers, record);
                     within(field, |field| {
                         let (registers, record) = field.parts();
-                        search.bank::<D, R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
+                        search.bank::<R, SharedGains, { SHARED_CALIBRATION_GAIN.len() }>(
                             registers,
                             record,
                             &SHARED_CALIBRATION_GAIN,
@@ -274,7 +264,7 @@ fn calibrate<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedP
                     })
                 }
                 PhyRxGainDcBank::Wifi => search
-                    .bank::<D, R, WifiGains, { WIFI_CALIBRATION_GAIN.len() }>(
+                    .bank::<R, WifiGains, { WIFI_CALIBRATION_GAIN.len() }>(
                         registers,
                         record,
                         &WIFI_CALIBRATION_GAIN,
@@ -325,7 +315,7 @@ impl GainBank<{ WIFI_CALIBRATION_GAIN.len() }> for WifiGains {
 impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
     /// One bank's gains in order, each set up and searched; after the
     /// Wi-Fi bank's first gain, the five fine searches.
-    fn bank<D: PhyShortDelay, R: SharedPhyContext, B: GainBank<N>, const N: usize>(
+    fn bank<R: SharedPhyContext, B: GainBank<N>, const N: usize>(
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
@@ -384,11 +374,11 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 gain_index: index,
                 rx_saturation: self.dc.rx_saturation,
             };
-            let outcome = self.search::<D, R>(registers, record, request)?;
+            let outcome = self.search::<R>(registers, record, request)?;
             *gain.slot(index_dc) = outcome.configuration;
             B::recorded(&mut self.quality, gain, outcome.converged);
             if bank == PhyRxGainDcBank::Wifi && index == 0 {
-                self.fine::<D, R>(registers, record, fine_dc)?;
+                self.fine::<R>(registers, record, fine_dc)?;
             }
             position = gain.next();
         }
@@ -397,7 +387,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
 
     /// `phy_rxdc_fine_cal`: a radio search at each fine code, each from
     /// the last one's codes.
-    fn fine<D: PhyShortDelay, R: SharedPhyContext>(
+    fn fine<R: SharedPhyContext>(
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
@@ -421,7 +411,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                 gain_index: 0,
                 rx_saturation: self.dc.rx_saturation,
             };
-            let outcome = self.search::<D, R>(registers, record, request)?;
+            let outcome = self.search::<R>(registers, record, request)?;
             self.quality.record_wifi_fine(fine, outcome.converged);
             current = outcome.configuration;
             *fine.slot(fine_dc) = outcome.configuration;
@@ -434,7 +424,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
     /// cleared, the population of the PBUS result's six low bits, then
     /// rounds of the forced codes, the level, the settle and the minimum
     /// until the policy ends it; the codes it found are forced last.
-    fn search<D: PhyShortDelay, R: SharedPhyContext>(
+    fn search<R: SharedPhyContext>(
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
@@ -485,7 +475,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                                 SITE,
                             )?;
                         }
-                        D::settle(counter, SEARCH_SETTLE);
+                        crate::wait::short_settle(counter, SEARCH_SETTLE);
                         let minimum = PhyRxDcMinimumRequest {
                             control: request.control,
                             mode: if baseband {
@@ -500,8 +490,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
                                 policy.measurement
                             },
                         };
-                        let found =
-                            rx_dc_minimum::<D, K>(counter, registers, minimum, record, SITE)?;
+                        let found = rx_dc_minimum::<K>(counter, registers, minimum, record, SITE)?;
                         terminal = policy.accept(
                             request,
                             population,
@@ -527,7 +516,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
 /// PBUS level. The receive paths on, both clocks on, every entry of the
 /// bank's generated table with its DC pairs, both clocks off, the paths
 /// forced again.
-fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+fn publish<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     memory: PhyRxGainMemoryParameters,
@@ -536,11 +525,7 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::{memory as gain_memory, pbus};
-    let level = Debug::<D, K, R> {
-        counter,
-        registers,
-        delay: PhantomData,
-    };
+    let level = Debug::<K, R> { counter, registers };
     within(level, |level| {
         let registers = level.registers();
         for index in 0..RX_ON_COUNT {
@@ -572,23 +557,18 @@ fn publish<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhy
 /// PBUS in its debug mode, a level run by [`within`]: the debug mode its
 /// set-up, the work mode with its two settles its take-down; neither can
 /// fail.
-struct Debug<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
+struct Debug<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
     counter: &'a K,
     registers: &'a mut R,
-    delay: PhantomData<fn() -> D>,
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
-    Debug<'_, D, K, R>
-{
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Debug<'_, K, R> {
     fn registers(&mut self) -> &mut R {
         self.registers
     }
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
-    for Debug<'_, D, K, R>
-{
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Debug<'_, K, R> {
     type Fault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
@@ -599,7 +579,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         None
     }
 }
@@ -610,27 +590,18 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 /// both clocks on. Its take-down is `phy_rxdc_cal_clear`'s: both clocks
 /// off, three paths forced off, the work mode, the registers back, of
 /// known values all.
-pub(crate) struct CalibrationBank<
-    'a,
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
-> {
+pub(crate) struct CalibrationBank<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
-    delay: PhantomData<fn() -> D>,
 }
 
-impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>
-    CalibrationBank<'a, D, K, R>
-{
+impl<'a, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> CalibrationBank<'a, K, R> {
     pub(crate) fn new(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
         Self {
             counter,
             registers,
             record,
-            delay: PhantomData,
         }
     }
 
@@ -639,8 +610,8 @@ impl<'a, D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyCo
     }
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
-    for CalibrationBank<'_, D, K, R>
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
+    for CalibrationBank<'_, K, R>
 {
     /// The registers' write, then the rest of the set-up: a fault in it
     /// ends the set-up there, and the whole take-down follows.
@@ -652,7 +623,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
             self.registers,
             PhyRxGainDcCalibration::Enabled,
         );
-        crate::analog::rfpll::set_table_frequency::<D, K>(
+        crate::analog::rfpll::set_table_frequency::<K>(
             self.counter,
             self.registers,
             CALIBRATION_FREQUENCY,
@@ -690,7 +661,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
                 first = first.or(Some(fault));
             }
         }
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         crate::hardware::configure_phy_rx_gain_dc_registers(
             self.registers,
             PhyRxGainDcCalibration::Disabled,
@@ -826,3 +797,8 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Force
         first
     }
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SEARCH_SETTLE_MICROS {
+    panic!("the spun limit holds the search's settle");
+};

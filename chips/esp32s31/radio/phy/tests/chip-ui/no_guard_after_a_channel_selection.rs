@@ -2,13 +2,13 @@
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
+    NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
 
 /// A channel selection takes the guard: its success gives it back, its
 /// failure takes the PHY down; the guard it took is not used after it.
 pub async fn after_selection<'a, T>(
-    place: &mut PhyPlace<'a, T, RomShortDelay>,
+    place: &mut PhyPlace<'a, T>,
     sensor: &PoweredTemperature<'_>,
     clocked: &mut WifiClocked,
 ) where

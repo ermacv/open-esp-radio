@@ -15,7 +15,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_radio_phy::{
     BluetoothTxPowerFault, BluetoothTxPowerLevel, PhyBluetoothTxPowerFailure,
-    PhyTxCalibrationParameters, RomShortDelay, record::PhyRecord, within,
+    PhyTxCalibrationParameters, record::PhyRecord, within,
 };
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
@@ -105,7 +105,7 @@ fn run_ours<'c>(
     let mut record = PhyRecord::CLEAN;
     with_sensed_hardware(log, memories, |hardware| {
         within(
-            BluetoothTxPowerLevel::<RomShortDelay, _, _>::new(
+            BluetoothTxPowerLevel::<_, _>::new(
                 counter,
                 hardware,
                 &mut record,

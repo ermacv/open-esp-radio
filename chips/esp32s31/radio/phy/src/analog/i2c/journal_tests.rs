@@ -38,7 +38,6 @@ use super::{
     rfpll_charge_pump,
 };
 use crate::{
-    RomShortDelay,
     analog::rfpll::journal_tests::{
         COMMAND_LONGEST, LOCK_SETTLE_LONGEST, OBSERVATION_BOUND, SAMPLE_PAST,
     },
@@ -619,10 +618,8 @@ impl AnalogSpace for Rc {
 
 fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<crate::analog::i2c::RcCalibration, S> {
     on(devices, |timer, hardware, record| {
-        run(rc_calibration::<RomShortDelay, _>(
-            timer, hardware, record, RC_SITE,
-        ))
-        .expect("the ticking timer takes every delay")
+        run(rc_calibration::<_>(timer, hardware, record, RC_SITE))
+            .expect("the ticking timer takes every delay")
     })
 }
 
@@ -688,13 +685,8 @@ fn the_rc_calibration_runs_the_rom_s_order() {
             || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(fill)),
             |counter, hardware| {
                 let mut record = PhyRecord::CLEAN;
-                let result = run(rc_calibration::<RomShortDelay, _>(
-                    counter,
-                    hardware,
-                    &mut record,
-                    RC_SITE,
-                ))
-                .expect("the marking timer takes every delay");
+                let result = run(rc_calibration::<_>(counter, hardware, &mut record, RC_SITE))
+                    .expect("the marking timer takes every delay");
                 assert_eq!(result.map(|rc| rc.result()), Ok(RC_RESULT));
             },
             |counter, hardware| {
@@ -836,7 +828,7 @@ fn charge_pump<S: AnalogSpace>(
     devices: Devices<S>,
 ) -> Run<crate::analog::i2c::RfpllChargePumpOutcome, S> {
     on(devices, |timer, hardware, record| {
-        rfpll_charge_pump::<RomShortDelay, _>(timer, hardware, record, PUMP_SITE)
+        rfpll_charge_pump::<_>(timer, hardware, record, PUMP_SITE)
     })
 }
 
@@ -914,9 +906,8 @@ fn the_charge_pump_runs_the_rom_s_order() {
         },
         |counter, hardware| {
             let mut record = PhyRecord::CLEAN;
-            let outcome =
-                rfpll_charge_pump::<RomShortDelay, _>(counter, hardware, &mut record, PUMP_SITE)
-                    .expect("the hosts idle");
+            let outcome = rfpll_charge_pump::<_>(counter, hardware, &mut record, PUMP_SITE)
+                .expect("the hosts idle");
             assert!(outcome.lock_observed);
         },
         |counter, hardware| {
@@ -1038,11 +1029,9 @@ enum Opening {
 fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStability, S> {
     let site = WaitSite::ColdOpenI2c;
     on(devices, |timer, hardware, record| match opening {
-        Opening::Whole => run(open_i2c_xpd::<RomShortDelay, _>(
-            timer, hardware, record, site,
-        ))
-        .expect("the ticking timer takes every delay"),
-        Opening::Power => open_i2c_power::<RomShortDelay, _>(timer, hardware, record, site),
+        Opening::Whole => run(open_i2c_xpd::<_>(timer, hardware, record, site))
+            .expect("the ticking timer takes every delay"),
+        Opening::Power => open_i2c_power::<_>(timer, hardware, record, site),
     })
 }
 

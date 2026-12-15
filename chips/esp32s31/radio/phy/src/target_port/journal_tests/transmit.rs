@@ -19,7 +19,6 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
 use crate::{
-    RomShortDelay,
     analog::pbus::{PbusPath, Selector},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -451,7 +450,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             far(Conversion::Never, IDLE),
             |counter, registers, record| {
-                crate::tx::sar::convert::<RomShortDelay, _, _>(
+                crate::tx::sar::convert::<_, _>(
                     counter,
                     registers,
                     crate::tx::sar::ReadyPoll::Tone,
@@ -473,7 +472,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             far(Conversion::Never, IDLE),
             |counter, registers, record| {
-                crate::tx::sar::convert::<RomShortDelay, _, _>(
+                crate::tx::sar::convert::<_, _>(
                     counter,
                     registers,
                     crate::tx::sar::ReadyPoll::Reference,
@@ -509,7 +508,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             far(last_read(), slow_pbus()),
             |counter, registers, record| {
-                crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
+                crate::tx::calibration::exit_tx_calibration::<_>(
                     counter,
                     registers,
                     record,
@@ -531,7 +530,7 @@ pub(super) mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
-            crate::tx::calibration::power_attenuation::<RomShortDelay, _>(
+            crate::tx::calibration::power_attenuation::<_>(
                 counter,
                 registers,
                 request,
@@ -551,7 +550,7 @@ pub(super) mod bounds {
             attenuation: 40,
         };
         let (result, micros) = spun(devices(last_read(), IDLE), |counter, registers, record| {
-            crate::tx::calibration::tx_cap_search::<RomShortDelay, _>(
+            crate::tx::calibration::tx_cap_search::<_>(
                 counter,
                 registers,
                 request,
@@ -574,7 +573,7 @@ pub(super) mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(far(last_read(), IDLE), |counter, registers, record| {
-            crate::tx::power::power_control_point::<RomShortDelay, _>(
+            crate::tx::power::power_control_point::<_>(
                 counter,
                 registers,
                 request,
@@ -603,7 +602,7 @@ pub(super) mod bounds {
                 far(last_read(), slow_pbus()),
                 |counter, registers, record| {
                     let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
-                    crate::tx::power::tx_power::<RomShortDelay, _>(
+                    crate::tx::power::tx_power::<_>(
                         counter,
                         registers,
                         &parameters,
@@ -626,7 +625,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             devices(Conversion::After(3), slow_pbus()),
             |counter, registers, record| {
-                crate::tx::power_detector::pwdet::<RomShortDelay, _>(
+                crate::tx::power_detector::pwdet::<_>(
                     counter,
                     registers,
                     ENVIRONMENT,
@@ -650,7 +649,7 @@ pub(super) mod bounds {
                 devices(Conversion::After(3), slow_pbus()),
                 |counter, registers, record| {
                     let mut place = crate::tx::dc_offset::TxDc::UNMEASURED;
-                    crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
+                    crate::tx::dc_offset::tx_dc::<_>(
                         counter,
                         registers,
                         mode,
@@ -676,7 +675,7 @@ pub(super) mod bounds {
         let (result, micros) = spun(
             devices(last_read(), slow_pbus()),
             |counter, registers, record| {
-                crate::tx::dc_power_detector::tx_dc_pwdet_search::<RomShortDelay, _, _>(
+                crate::tx::dc_power_detector::tx_dc_pwdet_search::<_, _>(
                     counter,
                     registers,
                     request,
@@ -699,7 +698,7 @@ pub(super) mod bounds {
                 |counter, registers, record| {
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows([[0x100; 4]; 3]);
-                    crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+                    crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
                         counter,
                         registers,
                         &mut place,
@@ -728,7 +727,7 @@ pub(super) mod bounds {
         use oer_chips_esp32s31_hal::types::{PhyClockPair, TxIqMismatchPolarity};
         let slow = || far(last_read(), slow_pbus());
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            tx_iq_linear_power::<RomShortDelay, _>(
+            tx_iq_linear_power::<_>(
                 counter,
                 registers,
                 REFERENCE_CODES,
@@ -746,13 +745,7 @@ pub(super) mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            tx_iq_mis_power::<RomShortDelay, _>(
-                counter,
-                registers,
-                mismatch,
-                record,
-                WaitSite::TxIq,
-            )
+            tx_iq_mis_power::<_>(counter, registers, mismatch, record, WaitSite::TxIq)
         });
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_MIS_POWER_BOUND.as_micros(), "{micros}");
@@ -762,7 +755,7 @@ pub(super) mod bounds {
             reference_codes: REFERENCE_CODES,
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
-            tx_iq_cover::<RomShortDelay, _>(counter, registers, cover, record, WaitSite::TxIq)
+            tx_iq_cover::<_>(counter, registers, cover, record, WaitSite::TxIq)
         });
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_COVER_BOUND.as_micros(), "{micros}");
@@ -782,7 +775,7 @@ pub(super) mod bounds {
             PhyTxIqCalibrationVariant::Loopback,
         ] {
             let (result, micros) = spun(slow(), |counter, registers, record| {
-                tx_iq_calibration::<RomShortDelay, _, _>(
+                tx_iq_calibration::<_, _>(
                     counter,
                     registers,
                     PhyTxIqCalibrationRequest {
@@ -810,8 +803,7 @@ pub(super) mod bounds {
         };
         let (result, micros) = spun(slow(), |counter, registers, record| {
             let mut place = crate::tx::iq::PhyTxIqInitOutcome::UNMEASURED;
-            tx_iq_init::<RomShortDelay, _, _>(counter, registers, &parameters, &mut place, record)
-                .map(|_| ())
+            tx_iq_init::<_, _>(counter, registers, &parameters, &mut place, record).map(|_| ())
         });
         assert!(result.is_ok());
         assert!(micros <= TX_IQ_INIT_BOUND.as_micros(), "{micros}");

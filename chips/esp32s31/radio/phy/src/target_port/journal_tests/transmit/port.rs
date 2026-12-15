@@ -133,7 +133,7 @@ fn vendor_power(
             DCO[3],
         )?;
         let mut place = crate::tx::power::PhyTxPowerOutcome::UNMEASURED;
-        crate::tx::power::tx_power::<RomShortDelay, _>(
+        crate::tx::power::tx_power::<_>(
             timer,
             registers,
             &TX_POWER,
@@ -155,7 +155,7 @@ fn vendor_power(
             registration: REGISTRATION,
         },
     );
-    let exited = crate::tx::calibration::exit_tx_calibration::<RomShortDelay, _>(
+    let exited = crate::tx::calibration::exit_tx_calibration::<_>(
         timer,
         registers,
         record,
@@ -211,7 +211,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
             || devices(ready, pbus),
             |log| {
                 ours = Some(on(log, |timer, registers, record| {
-                    super::super::super::bluetooth::bluetooth_tx_power::<RomShortDelay, _, _>(
+                    super::super::super::bluetooth::bluetooth_tx_power::<_, _>(
                         timer,
                         registers,
                         record,
@@ -267,7 +267,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
     models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
-        super::super::super::bluetooth::bluetooth_tx_power::<RomShortDelay, _, _>(
+        super::super::super::bluetooth::bluetooth_tx_power::<_, _>(
             timer,
             registers,
             record,
@@ -304,13 +304,12 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
     models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
     let mut log = JournalLog::new(models);
     let (answer, record) = on(&mut log, |timer, registers, record| {
-        let mut level = BluetoothTxPowerLevel::<RomShortDelay, _, _> {
+        let mut level = BluetoothTxPowerLevel::<_, _> {
             timer,
             registers,
             record,
             environment: ENVIRONMENT,
             registration: REGISTRATION,
-            short: core::marker::PhantomData,
         };
         level.take_down()
     });
@@ -350,7 +349,7 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
             || devices(Conversion::After(0), IDLE),
             |log| {
                 let _ = on(log, |timer, registers, _| {
-                    super::super::super::bluetooth::publish_gain::<RomShortDelay, _, _>(
+                    super::super::super::bluetooth::publish_gain::<_, _>(
                         timer, registers, &image, depth,
                     );
                 });
@@ -358,15 +357,11 @@ fn the_gain_s_publication_is_bracketed_as_its_nesting_asks() {
             |log| {
                 let _ = on(log, |timer, registers, _| {
                     if let Some(force) = before {
-                        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
-                            timer, registers, force,
-                        );
+                        crate::analog::pbus::force_txrx::<_>(timer, registers, force);
                     }
                     crate::hardware::publish_bluetooth_tx_gain_memory(registers, &image);
                     if let Some(force) = after {
-                        crate::analog::pbus::force_txrx::<RomShortDelay, _>(
-                            timer, registers, force,
-                        );
+                        crate::analog::pbus::force_txrx::<_>(timer, registers, force);
                     }
                 });
             },
@@ -393,7 +388,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                 wrapped = Some(on(log, |timer, registers, record| {
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
-                    super::super::super::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+                    super::super::super::calibration::tx_dc_pwdet::<_, _>(
                         timer,
                         registers,
                         &mut place,
@@ -409,7 +404,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
                     power_detector::prepare_txdc_calibration(registers);
                     let mut place =
                         crate::tx::dc_offset::TxDc::with_power_detector_rows(TX_DC_PWDET.dco);
-                    let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<RomShortDelay, _, _>(
+                    let _result = crate::tx::dc_power_detector::tx_dc_pwdet::<_, _>(
                         timer,
                         registers,
                         &mut place,

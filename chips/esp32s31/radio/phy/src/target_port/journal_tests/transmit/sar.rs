@@ -16,15 +16,7 @@ fn converted(
     same(
         || devices(ready, IDLE),
         |counter, hardware, record| {
-            convert::<RomShortDelay, _, _>(
-                counter,
-                hardware,
-                poll,
-                arm,
-                &mut Unwatched,
-                record,
-                site,
-            )
+            convert::<_, _>(counter, hardware, poll, arm, &mut Unwatched, record, site)
         },
         |counter, hardware| {
             let _sample = vendor_conversion(counter, hardware, poll, arm == ToneArm::Cleared);
@@ -80,7 +72,7 @@ fn a_watcher_is_told_the_poll_from_the_trigger_s_settle() {
     let mut seen = Seen(std::vec::Vec::new());
     let mut log = JournalLog::marked(devices(Conversion::After(0), IDLE));
     let (result, _) = marked(&mut log, |counter, hardware, record| {
-        convert::<RomShortDelay, _, _>(
+        convert::<_, _>(
             counter,
             hardware,
             ReadyPoll::Tone,
@@ -141,7 +133,7 @@ fn the_tone_s_average_is_its_conversions_sum_over_their_count_rounded_down() {
         same(
             || sampled(ready, SAMPLES, IDLE),
             |counter, hardware, record| {
-                tone_sar::<RomShortDelay, _>(
+                tone_sar::<_>(
                     counter,
                     hardware,
                     core::num::NonZeroU8::new(count).expect("a count"),

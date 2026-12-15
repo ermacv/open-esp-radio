@@ -54,7 +54,7 @@ fn one_by_one<A: Answers>(
     results: &mut TxResults,
     record: &mut PhyRecord,
 ) -> Result<(), Failure> {
-    crate::tx::dc_offset::tx_dc::<RomShortDelay, _>(
+    crate::tx::dc_offset::tx_dc::<_>(
         timer,
         hardware,
         crate::tx::dc_offset::PhyTxDcMode::Wifi,
@@ -66,7 +66,7 @@ fn one_by_one<A: Answers>(
     let environment = PhyTxCalibrationParameters {
         dco: results.dc.first_row(),
     };
-    let reference_codes = crate::tx::power_detector::pwdet::<RomShortDelay, _>(
+    let reference_codes = crate::tx::power_detector::pwdet::<_>(
         timer,
         hardware,
         environment,
@@ -74,7 +74,7 @@ fn one_by_one<A: Answers>(
         WaitSite::TxPowerDetector,
     )
     .map_err(Failure::Pwdet)?;
-    let capacitance = crate::tx::calibration::tx_cap::<RomShortDelay, _>(
+    let capacitance = crate::tx::calibration::tx_cap::<_>(
         timer,
         hardware,
         &PhyTxCapParameters {
@@ -96,7 +96,7 @@ fn one_by_one<A: Answers>(
         pass: PhyBbTemperaturePass::First,
         fault,
     })?;
-    crate::tx::power::tx_power::<RomShortDelay, _>(
+    crate::tx::power::tx_power::<_>(
         timer,
         hardware,
         &crate::tx::power::PhyTxPowerParameters {
@@ -111,7 +111,7 @@ fn one_by_one<A: Answers>(
         WaitSite::TxPower,
     )
     .map_err(Failure::TxPower)?;
-    crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
+    crate::target_port::calibration::tx_dc_pwdet::<_, _>(
         timer,
         hardware,
         &mut results.dc,
@@ -120,16 +120,11 @@ fn one_by_one<A: Answers>(
         record,
     )
     .map_err(Failure::TxDcPwdet)?;
-    let dcode = crate::analog::dcode::dcode::<RomShortDelay, _>(
-        timer,
-        hardware,
-        record,
-        WaitSite::BasebandDcode,
-    )
-    .map_err(Failure::Dcode)?;
+    let dcode = crate::analog::dcode::dcode::<_>(timer, hardware, record, WaitSite::BasebandDcode)
+        .map_err(Failure::Dcode)?;
     results.dcode = dcode;
     let [_, _, low, high, ..] = dcode.codes;
-    crate::tx::iq::tx_iq_init::<RomShortDelay, _, _>(
+    crate::tx::iq::tx_iq_init::<_, _>(
         timer,
         hardware,
         &crate::tx::iq::PhyTxIqInitParameters {
@@ -159,7 +154,7 @@ fn chain_over<M: Answers>(make: impl Fn() -> M) -> (Result<TxChainDone, Failure>
         |log| {
             chained = Some(on(log, |timer, hardware, record| {
                 let mut results = TxResults::UNMEASURED;
-                let answer = crate::target_port::calibration::tx_chain::<RomShortDelay, _>(
+                let answer = crate::target_port::calibration::tx_chain::<_>(
                     timer,
                     hardware,
                     &mut results,

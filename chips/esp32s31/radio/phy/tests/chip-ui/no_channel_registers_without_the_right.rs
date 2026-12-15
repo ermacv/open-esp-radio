@@ -2,11 +2,11 @@
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_hal::radio::ieee80211::client::WifiClocked;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
+    NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
 
 pub async fn beside<'a, T>(
-    place: &mut PhyPlace<'a, T, RomShortDelay>,
+    place: &mut PhyPlace<'a, T>,
     sensor: &PoweredTemperature<'_>,
     clocked: &mut WifiClocked,
 ) where

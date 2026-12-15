@@ -249,7 +249,6 @@ fn force_dco<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
 /// keeping its command and `site`; [`crate::fault::PhyFault::SarReady`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
 pub(crate) fn tx_dc_pwdet_search<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
@@ -262,7 +261,7 @@ pub(crate) fn tx_dc_pwdet_search<
 ) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
     use crate::wait::{Edge, Span};
     counter.span(Span::TxDcPowerDetector, Edge::Began);
-    let searched = search_within::<D, K, W>(counter, registers, request, watch, record, site);
+    let searched = search_within::<K, W>(counter, registers, request, watch, record, site);
     counter.span(Span::TxDcPowerDetector, Edge::Ended);
     searched
 }
@@ -272,7 +271,6 @@ pub(crate) fn tx_dc_pwdet_search<
 // as before the span, keeps the image's text unchanged (tasks/657).
 #[inline(always)]
 fn search_within<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
@@ -286,10 +284,10 @@ fn search_within<
     let arm = crate::tx::calibration::TONE_ARM;
     let mut measure = |registers: &mut _, record: &mut _, word| {
         force_dco(counter, registers, word, record, site)?;
-        D::settle(counter, SEARCH_SETTLE);
+        crate::wait::short_settle(counter, SEARCH_SETTLE);
         let mut sum = 0_u32;
         for _ in 0..2 {
-            let value = crate::tx::sar::convert::<D, K, W>(
+            let value = crate::tx::sar::convert::<K, W>(
                 counter,
                 registers,
                 crate::tx::sar::ReadyPoll::Tone,
@@ -334,19 +332,17 @@ fn search_within<
 /// debug mode its set-up, which cannot fail; the cleanup's nine force
 /// tests, the tone's stop, the work mode with its pulse and the TX clock
 /// off its take-down, every write of it run.
-struct PwdetPath<'a, D, K: ?Sized, R> {
+struct PwdetPath<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-    delay: core::marker::PhantomData<D>,
 }
 
 impl<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> crate::scope::Level for PwdetPath<'_, D, K, R>
+> crate::scope::Level for PwdetPath<'_, K, R>
 {
     type Fault = crate::fault::PhyFault;
 
@@ -372,7 +368,7 @@ impl<
             }
         }
         crate::hardware::configure_phy_calibration_tone_wide(self.registers, false, 0x80, 0x78);
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         oer_chips_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
             self.registers,
             PhyClockPair::Disabled,
@@ -381,7 +377,7 @@ impl<
     }
 }
 
-impl<D, K: ?Sized, R> PwdetPath<'_, D, K, R> {
+impl<K: ?Sized, R> PwdetPath<'_, K, R> {
     fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
         (self.registers, self.record)
     }
@@ -405,7 +401,6 @@ impl<D, K: ?Sized, R> PwdetPath<'_, D, K, R> {
 /// [`crate::fault::PhyFault::SarReady`]: a search's conversion never saw
 /// ready. The body's fault is the answer over the cleanup's.
 pub(crate) fn tx_dc_pwdet<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
@@ -419,12 +414,11 @@ pub(crate) fn tx_dc_pwdet<
 ) -> Result<u16, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
     crate::scope::within(
-        PwdetPath::<D, K, _> {
+        PwdetPath::<K, _> {
             counter,
             registers,
             record,
             site,
-            delay: core::marker::PhantomData,
         },
         |path| {
             let (registers, record) = path.parts();
@@ -432,7 +426,7 @@ pub(crate) fn tx_dc_pwdet<
                 force(counter, registers, command, record, site)?;
             }
             crate::hardware::configure_phy_calibration_tone_wide(registers, true, 0x200, 0x78);
-            D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
+            crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
             for command in (0..11).map(tx_on) {
                 force(counter, registers, command, record, site)?;
             }
@@ -468,7 +462,7 @@ pub(crate) fn tx_dc_pwdet<
                 ] {
                     force(counter, registers, command, record, site)?;
                 }
-                let outcome = tx_dc_pwdet_search::<D, K, W>(
+                let outcome = tx_dc_pwdet_search::<K, W>(
                     counter,
                     registers,
                     PhyTxDcPwdetSearchRequest {

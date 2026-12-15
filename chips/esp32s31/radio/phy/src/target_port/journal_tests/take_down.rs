@@ -10,8 +10,6 @@ use oer_chips_esp32s31_hal::radio::phy::{
 };
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
-use crate::RomShortDelay;
-
 /// The core's destructor's take-down, from RF open: the module's clock
 /// held before it, as the registration holds it; after it the modem's
 /// register bus clock, which the module's last release closes last, reads
@@ -28,8 +26,7 @@ fn the_take_down_leaves_the_module_s_clock_released() {
     let (held, record) = with_phy_module(&log, memories, |module| {
         let _on = module.open_clock();
         let held = modem_bus_clock(&log);
-        let record =
-            crate::target_port::owner::take_down_hardware::<RomShortDelay, _>(&timer, module);
+        let record = crate::target_port::owner::take_down_hardware::<_>(&timer, module);
         (held, record)
     })
     .expect("each memory holds its block's window");

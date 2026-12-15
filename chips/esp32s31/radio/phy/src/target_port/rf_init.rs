@@ -29,7 +29,7 @@ use crate::{
     fault::PhyFault,
     record::WaitSite,
     state::PhyState,
-    wait::{Kind, PhyShortDelay, delay},
+    wait::{Kind, delay},
 };
 
 /// The interval after the analog supply's opening.
@@ -43,13 +43,12 @@ const POST_I2C_MICROS: u64 = 10;
 /// three crystal duties; a fault leaves it as the registration made it.
 /// The radio's failure is the inner answer, with its site in the record;
 /// the port's (a refused wait, a HAL invariant) the outer.
-pub(super) async fn rf_init<D, T, R>(
+pub(super) async fn rf_init<T, R>(
     timer: &T,
     registers: &mut R,
     state: &mut PhyState,
 ) -> Result<Result<(), PhyFault>, PhyTargetPortError>
 where
-    D: PhyShortDelay,
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
@@ -66,12 +65,10 @@ where
     }
     // Both ends of the SDM's poll go on, as the vendor's does; the record
     // keeps a poll that did not see the value.
-    if let Err(fault) =
-        open_i2c_xpd::<D, _>(timer, registers, record, WaitSite::ColdOpenI2c).await?
-    {
+    if let Err(fault) = open_i2c_xpd::<_>(timer, registers, record, WaitSite::ColdOpenI2c).await? {
         return Ok(Err(fault));
     }
-    delay::<D, _>(
+    delay::<_>(
         timer,
         Kind::Settle,
         POST_I2C_MICROS,
@@ -79,7 +76,7 @@ where
         WaitSite::ColdOpenI2c,
     )
     .await?;
-    if let Err(fault) = pbus_clear::<D, _>(timer, registers, record, WaitSite::ColdPbusClear) {
+    if let Err(fault) = pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear) {
         return Ok(Err(fault));
     }
     hal_i2c::configure_clock_selection(registers);
@@ -111,12 +108,11 @@ where
     ) {
         return Ok(Err(fault));
     }
-    let rc = match rc_calibration::<D, _>(timer, registers, record, WaitSite::ColdRcCalibration)
-        .await?
-    {
-        Ok(rc) => rc,
-        Err(fault) => return Ok(Err(fault)),
-    };
+    let rc =
+        match rc_calibration::<_>(timer, registers, record, WaitSite::ColdRcCalibration).await? {
+            Ok(rc) => rc,
+            Err(fault) => return Ok(Err(fault)),
+        };
     if let Err(fault) = filter_dcap(timer, registers, rc.filter_dcap(), record, I2C) {
         return Ok(Err(fault));
     }
@@ -127,11 +123,11 @@ where
     if let Err(fault) = i2c_init1(timer, registers, parameter, record, I2C) {
         return Ok(Err(fault));
     }
-    let parameter =
-        match rfpll_charge_pump::<D, _>(timer, registers, record, WaitSite::ColdChargePump) {
-            Ok(pump) => parameter.with_parameter_18e(pump.parameter_18e),
-            Err(fault) => return Ok(Err(fault)),
-        };
+    let parameter = match rfpll_charge_pump::<_>(timer, registers, record, WaitSite::ColdChargePump)
+    {
+        Ok(pump) => parameter.with_parameter_18e(pump.parameter_18e),
+        Err(fault) => return Ok(Err(fault)),
+    };
     configure_i2c_master_command_memory(registers, parameter);
     match read_sar2_initial_code(timer, registers, record, I2C) {
         // SOURCE: pinned libphy `phy_rf_init` +0xf0: a zero code asks for
@@ -152,7 +148,7 @@ where
     }
     crate::hardware::configure_phy_front_end_update(registers);
     let xtal_duty =
-        match crystal_duty::<D, _>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty) {
+        match crystal_duty::<_>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty) {
             Ok(xtal_duty) => xtal_duty,
             Err(fault) => return Ok(Err(fault)),
         };
@@ -160,7 +156,7 @@ where
         middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
         outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
     };
-    if let Err(fault) = channel_frequency_init::<D, _>(timer, registers, request, record) {
+    if let Err(fault) = channel_frequency_init::<_>(timer, registers, request, record) {
         return Ok(Err(fault));
     }
     *state.cold_results_mut() = ColdResults::new(

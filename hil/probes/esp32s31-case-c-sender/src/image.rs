@@ -34,7 +34,6 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_esp32s31_radio_phy::{PhyShortDelay, RomShortDelay};
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_portable_clock::{Clock, Timer};
@@ -823,7 +822,7 @@ async fn worker(
     // `phy_tsens_read_init`, and lent powered to the PHY's operations for
     // the run; its drop, after RF's guard, switches it off.
     let powered = sensor.power_on_for_registration(|| {
-        <RomShortDelay as PhyShortDelay>::settle(&timer, SAR_I2C_RESET_SETTLE);
+        oer_chips_esp32s31_radio_phy::wait::short_settle(&timer, SAR_I2C_RESET_SETTLE);
     });
     let mut unobserved = crate::radio::Unobserved;
     // Coexistence stays held for the run.

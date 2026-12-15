@@ -326,20 +326,18 @@ pub(crate) const TX_DC_BOUND: oer_portable_time::Duration = {
 /// PBUS in its debug mode with the entry's force tests, and in
 /// Bluetooth's graph its path's preparation, a level run by
 /// [`crate::scope::within`]: the work mode with its pulse its take-down.
-struct Entered<'a, D, K: ?Sized, R> {
+struct Entered<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     mode: PhyTxDcMode,
     site: crate::record::WaitSite,
-    delay: core::marker::PhantomData<D>,
 }
 
 impl<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-> crate::scope::Level for Entered<'_, D, K, R>
+> crate::scope::Level for Entered<'_, K, R>
 {
     type Fault = crate::fault::PhyFault;
 
@@ -378,12 +376,12 @@ impl<
     }
 
     fn take_down(&mut self) -> Option<crate::fault::PhyFault> {
-        crate::analog::pbus::work_mode::<D, K>(self.counter, self.registers);
+        crate::analog::pbus::work_mode::<K>(self.counter, self.registers);
         None
     }
 }
 
-impl<D, K: ?Sized, R> Entered<'_, D, K, R> {
+impl<K: ?Sized, R> Entered<'_, K, R> {
     fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
         (self.registers, self.record)
     }
@@ -435,18 +433,16 @@ impl<K: ?Sized, R> Exiting<'_, K, R> {
 /// A gain's tone, a level run by [`crate::scope::within`]: the tone at
 /// 600 and 120 its set-up; the tone's stop and its 5 µs its take-down,
 /// which cannot fail.
-struct Tone<'a, D, K: ?Sized, R> {
+struct Tone<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
-    delay: core::marker::PhantomData<D>,
 }
 
 impl<
-    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
-> crate::scope::Level for Tone<'_, D, K, R>
+> crate::scope::Level for Tone<'_, K, R>
 {
     type Fault = crate::fault::PhyFault;
 
@@ -465,13 +461,13 @@ impl<
         // paths, 5 µs, then the stop control, the TX gain compensation and
         // the DAC scale.
         crate::hardware::disarm_phy_power_control_tone(self.registers, TONE_SELECTOR, TONE_STEP);
-        D::settle(self.counter, TONE_STOP_SETTLE);
+        crate::wait::short_settle(self.counter, TONE_STOP_SETTLE);
         crate::hardware::release_phy_power_control_tone(self.registers);
         None
     }
 }
 
-impl<D, K: ?Sized, R> Tone<'_, D, K, R> {
+impl<K: ?Sized, R> Tone<'_, K, R> {
     fn parts(&mut self) -> (&mut R, &mut crate::record::PhyRecord) {
         (self.registers, self.record)
     }
@@ -527,11 +523,7 @@ fn await_ready<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + 
 /// [`crate::fault::PhyFault::Pbus`]: a force test ran out, the record
 /// keeping its command and `site`; [`crate::fault::PhyFault::TxDcReady`]:
 /// the comparators never reported ready, the record keeping `site`.
-pub fn tx_dc<
-    'a,
-    D: crate::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub fn tx_dc<'a, K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
     mode: PhyTxDcMode,
@@ -540,19 +532,13 @@ pub fn tx_dc<
     site: crate::record::WaitSite,
 ) -> Result<TxDcWritten<'a>, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
-    const {
-        if (D::MAX_MICROS as u64) < TONE_STOP_MICROS {
-            panic!("the backend completes the tone's stop settle");
-        }
-    }
     crate::scope::within(
-        Entered::<D, K, _> {
+        Entered::<K, _> {
             counter,
             registers,
             record,
             mode,
             site,
-            delay: core::marker::PhantomData,
         },
         |entered| {
             let (registers, record) = entered.parts();
@@ -589,11 +575,10 @@ pub fn tx_dc<
                             PhyClockPair::Enabled,
                         );
                         *this.slot(&mut place.dco) = crate::scope::within(
-                            Tone::<D, K, _> {
+                            Tone::<K, _> {
                                 counter,
                                 registers,
                                 record,
-                                delay: core::marker::PhantomData,
                             },
                             |tone| {
                                 let (registers, record) = tone.parts();
@@ -611,7 +596,7 @@ pub fn tx_dc<
                                     ] {
                                         force(counter, registers, command, record, site)?;
                                     }
-                                    D::settle(counter, COMPARATOR_SETTLE);
+                                    crate::wait::short_settle(counter, COMPARATOR_SETTLE);
                                     crate::hardware::trigger_phy_tx_dc_measurement(registers);
                                     await_ready(counter, registers, record, site)?;
                                     search.apply_comparators(
@@ -646,6 +631,11 @@ pub fn tx_dc<
     )?;
     Ok(TxDcWritten { place })
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < TONE_STOP_MICROS {
+    panic!("the spun limit holds the tone's stop settle");
+};
 
 #[cfg(test)]
 mod tests;

@@ -23,7 +23,6 @@ use super::{
     PbusPoint, Selector, force, force_txrx, pbus_clear,
 };
 use crate::{
-    RomShortDelay,
     fault::PhyFault,
     journal_runs::{Mark, Marking, poll, settle},
     record::{PhyRecord, Transaction, WaitSite},
@@ -99,7 +98,7 @@ fn clear(script: PbusScript, baseband: WifiBaseband) -> Run {
     let mut log = JournalLog::new(devices(script, baseband));
     let mut record = PhyRecord::CLEAN;
     let (cleared, micros) = timed(&mut log, |counter, hardware| {
-        pbus_clear::<RomShortDelay, _>(counter, hardware, &mut record, WaitSite::WakePbusClear)
+        pbus_clear::<_>(counter, hardware, &mut record, WaitSite::WakePbusClear)
     });
     Run {
         cleared,
@@ -236,12 +235,7 @@ fn the_clear_runs_the_rom_s_debug_mode_twelve_force_tests_and_work_mode() {
                 |log| {
                     marked(log, |counter, _, hardware| {
                         let mut record = PhyRecord::CLEAN;
-                        pbus_clear::<RomShortDelay, _>(
-                            counter,
-                            hardware,
-                            &mut record,
-                            WaitSite::WakePbusClear,
-                        )
+                        pbus_clear::<_>(counter, hardware, &mut record, WaitSite::WakePbusClear)
                     })
                     .expect("the clear ends done");
                 },
@@ -349,7 +343,7 @@ fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
             || devices(script, WifiBaseband::Enabled),
             |log| {
                 marked(log, |counter, _, hardware| {
-                    force_txrx::<RomShortDelay, _>(counter, hardware, force);
+                    force_txrx::<_>(counter, hardware, force);
                 });
             },
             |log| {
@@ -364,7 +358,7 @@ fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
         assert_eq!(difference, None, "{force:?}");
         let mut log = JournalLog::new(devices(script, WifiBaseband::Enabled));
         let ((), micros) = timed(&mut log, |counter, hardware| {
-            force_txrx::<RomShortDelay, _>(counter, hardware, force);
+            force_txrx::<_>(counter, hardware, force);
         });
         assert!(u64::from(micros) <= FORCE_TXRX_BOUND.as_micros() + 2 * SAMPLE_PAST);
     }

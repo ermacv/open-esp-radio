@@ -160,7 +160,6 @@ pub use calibration::bluetooth::PhyBluetoothTxPowerFailure;
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 pub use port_error::PhyTargetPortError;
-pub use port_error::RomShortDelay;
 pub use scope::{Level, within};
 pub use state::{
     Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
@@ -187,7 +186,6 @@ pub use target_port::{
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
-pub use wait::PhyShortDelay;
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

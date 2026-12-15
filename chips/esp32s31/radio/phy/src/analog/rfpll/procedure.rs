@@ -25,7 +25,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
-        PhyShortDelay, Polled, SETTLE_ONE_MICRO,
+        Polled, SETTLE_ONE_MICRO,
         poll::{poll_ended, poll_started},
     },
 };
@@ -291,21 +291,13 @@ impl<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess> Bus
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn set_frequency<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: RfpllFrequencyRequest,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<RfpllFrequencyOutcome, PhyFault> {
-    const {
-        if D::MAX_MICROS < LOCK_SETTLE_MICROS as u32 {
-            panic!("the backend completes the lock poll's twenty-microsecond settle");
-        }
-    }
     let mut bus = Bus {
         counter,
         registers,
@@ -330,7 +322,7 @@ pub(crate) fn set_frequency<
     let started = poll_started(bus.counter);
     let mut reads = 0_u32;
     for _ in 0..LOCK_ATTEMPTS {
-        D::settle(bus.counter, LOCK_SETTLE);
+        crate::wait::short_settle(bus.counter, LOCK_SETTLE);
         reads = reads.saturating_add(1);
         if bus.read_field(LOCK_STATUS)? != 0 {
             lock_observed = true;
@@ -347,8 +339,8 @@ pub(crate) fn set_frequency<
     if !lock_observed {
         bus.record.exhausted(site, Transaction::RfpllLock);
     }
-    let searched = cap_search::<D, _, _>(&mut bus)?;
-    D::settle(bus.counter, CAP_SETTLE);
+    let searched = cap_search::<_, _>(&mut bus)?;
+    crate::wait::short_settle(bus.counter, CAP_SETTLE);
     Ok(RfpllFrequencyOutcome {
         lock_observed,
         initial_cap: searched.initial_cap,
@@ -380,18 +372,14 @@ impl CapSearch {
 /// search enabled, down then up, and the selected code written. The
 /// registration's form settles after its last write; the tracking's does
 /// not (`phy_rfpll_cap_init_cal_track` returns after it).
-fn cap_search<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
->(
+fn cap_search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
 ) -> Result<CapSearch, PhyFault> {
     let initial = calibrated_cap(bus)?;
     bus.write_field(SEARCH_ENABLE)?;
     let mut accepted = Accepted::default();
     for direction in [Direction::Down, Direction::Up] {
-        search::<D, _, _>(bus, initial, direction, &mut accepted)?;
+        search::<_, _>(bus, initial, direction, &mut accepted)?;
     }
     let selected = accepted
         .sum
@@ -453,13 +441,13 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?S
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn track_cap<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTally + ?Sized>(
+pub(crate) fn track_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<CapSearch, PhyFault> {
-    cap_search::<D, _, _>(&mut Bus {
+    cap_search::<_, _>(&mut Bus {
         counter,
         registers,
         record,
@@ -471,11 +459,7 @@ pub(crate) fn track_cap<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTa
 /// candidate written ([`RfpllCapacitorCode::programmed`]), its settle, its
 /// status read, until 30 samples or two boundaries. An accepted candidate
 /// enters the sum as the vendor's sixteen-bit request, wrapped.
-fn search<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
->(
+fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
     initial: u16,
     direction: Direction,
@@ -489,7 +473,7 @@ fn search<
         };
         let code = RfpllCapacitorCode::programmed(candidate);
         bus.write_cap(code)?;
-        D::settle(bus.counter, CAP_SETTLE);
+        crate::wait::short_settle(bus.counter, CAP_SETTLE);
         let status = bus.read_field(SEARCH_STATUS)?;
         if status == CAP_STATUS_ACCEPTED {
             accepted.sum = accepted.sum.wrapping_add(candidate);
@@ -518,32 +502,24 @@ fn search<
 /// [`PhyFault::FrequencyReady`]: the frequency was not ready within its
 /// [`FREQUENCY_READY_SAMPLES`]; the record keeps `site`, and the NRX is not
 /// set.
-pub(crate) fn set_table_frequency<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::wait::WaitTally + ?Sized,
->(
+pub(crate) fn set_table_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     frequency: TableFrequency,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    const {
-        if D::MAX_MICROS < SWITCH_SETTLE_MICROS as u32 {
-            panic!("the backend completes the switch's ten-microsecond settle");
-        }
-    }
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     frequency::start_channel_switch(registers, frequency.index());
-    D::settle(counter, SETTLE_ONE_MICRO);
+    crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     frequency::clear_channel_switch(registers);
-    D::settle(counter, SWITCH_SETTLE);
+    crate::wait::short_settle(counter, SWITCH_SETTLE);
     let mut ready = false;
     let started = poll_started(counter);
     let mut reads = 0_u32;
     for sample in 0..FREQUENCY_READY_SAMPLES {
         if sample != 0 {
-            D::settle(counter, SETTLE_ONE_MICRO);
+            crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
         }
         reads = reads.saturating_add(1);
         if frequency::sample_frequency_ready(registers) {
@@ -559,3 +535,13 @@ pub(crate) fn set_table_frequency<
     frequency::configure_nrx_frequency(registers, u32::from(frequency.mhz()));
     Ok(())
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if crate::wait::SPUN_SETTLE_MICROS < LOCK_SETTLE_MICROS as u32 {
+    panic!("the spun limit holds the lock poll's twenty-microsecond settle");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if crate::wait::SPUN_SETTLE_MICROS < SWITCH_SETTLE_MICROS as u32 {
+    panic!("the spun limit holds the switch's ten-microsecond settle");
+};

@@ -34,7 +34,7 @@ use crate::{
         power_detector::sar_signal_reference,
         sar::{ReadyPoll, ToneArm},
     },
-    wait::{PhyShortDelay, WaitTally},
+    wait::WaitTally,
 };
 
 /// The two conversions a linear power's pass averages.
@@ -159,7 +159,7 @@ pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time::Duration =
 ///
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
-pub(crate) fn tx_iq_linear_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     reference_codes: [i16; 2],
@@ -169,7 +169,7 @@ pub(crate) fn tx_iq_linear_power<D: PhyShortDelay, K: SettleCounter + WaitTally 
 ) -> Result<i16, PhyFault> {
     let mut power = 0_i16;
     for _ in 0..LINEAR_POWER_PASSES {
-        let sample = crate::tx::sar::tone_sar::<D, K>(
+        let sample = crate::tx::sar::tone_sar::<K>(
             counter,
             registers,
             TWO_SAMPLES,
@@ -199,18 +199,13 @@ pub(crate) fn tx_iq_linear_power<D: PhyShortDelay, K: SettleCounter + WaitTally 
 ///
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
-pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn tx_iq_mis_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyTxIqMisPowerRequest,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyTxIqMisPowerOutcome, PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < POLARITY_SETTLE_MICROS {
-            panic!("the backend completes the polarity's two-microsecond settle");
-        }
-    }
     let arm = crate::tx::calibration::TONE_ARM;
     // The head of `phy_txiq_get_mis_pwr`: both writes of the first
     // polarity, then its sample.
@@ -219,8 +214,8 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
         request.attenuation,
         request.selector,
     );
-    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
-    let first = tx_iq_linear_power::<D, K>(
+    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    let first = tx_iq_linear_power::<K>(
         counter,
         registers,
         request.reference_codes,
@@ -230,8 +225,8 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
     )?;
     // Then bits 27:24 alone for the second, and its sample.
     registers.configure_txiq_mismatch_power_second(request.polarity);
-    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
-    let second = tx_iq_linear_power::<D, K>(
+    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    let second = tx_iq_linear_power::<K>(
         counter,
         registers,
         request.reference_codes,
@@ -285,7 +280,7 @@ fn phase_delta([first, second]: [i16; 2]) -> i8 {
 ///
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the record
 /// keeps `site`.
-pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyTxIqCoverRequest,
@@ -315,7 +310,7 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
             PhyTxIqCoefficientKind::Phase,
             phase,
         );
-        let inverted = tx_iq_mis_power::<D, K>(
+        let inverted = tx_iq_mis_power::<K>(
             counter,
             registers,
             mismatch(
@@ -326,7 +321,7 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
             site,
         )?;
         let gain_correction = gain_delta(inverted.power);
-        let normal = tx_iq_mis_power::<D, K>(
+        let normal = tx_iq_mis_power::<K>(
             counter,
             registers,
             mismatch(TxIqMismatchPolarity::Normal, request.attenuation),
@@ -491,15 +486,14 @@ impl<R: SharedPhyAccess> Level for ToneWordLevel<'_, R> {
 /// `phy_loopback_mode_en(0)`; every write runs and the first fault
 /// answers. A set-up that fails in its middle is taken down whole, so
 /// every way out ends in the work mode with the loopback off.
-struct LoopbackForm<'a, D, K: ?Sized, R> {
+struct LoopbackForm<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut PhyRecord,
     word: ToneWord,
-    delay: core::marker::PhantomData<D>,
 }
 
-impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
+impl<'a, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, K, R> {
     fn read(counter: &'a K, registers: &'a mut R, record: &'a mut PhyRecord) -> Self {
         let word = ToneWord::read(registers);
         Self {
@@ -507,7 +501,6 @@ impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
             registers,
             record,
             word,
-            delay: core::marker::PhantomData,
         }
     }
 
@@ -516,9 +509,7 @@ impl<'a, D, K: ?Sized, R: SharedPhyAccess> LoopbackForm<'a, D, K, R> {
     }
 }
 
-impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level
-    for LoopbackForm<'_, D, K, R>
-{
+impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for LoopbackForm<'_, K, R> {
     type Fault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), PhyFault> {
@@ -545,7 +536,7 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
     }
 
     fn take_down(&mut self) -> Option<PhyFault> {
-        let exit = crate::tx::calibration::exit_tx_calibration::<D, K>(
+        let exit = crate::tx::calibration::exit_tx_calibration::<K>(
             self.counter,
             self.registers,
             self.record,
@@ -565,13 +556,13 @@ impl<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContex
 
 /// What a calibration measured in its environment: the attenuation's
 /// search, then the cover at the attenuation found.
-fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+fn measure<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     request: PhyTxIqCalibrationRequest,
     record: &mut PhyRecord,
 ) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
-    let attenuation = crate::tx::calibration::power_attenuation::<D, K>(
+    let attenuation = crate::tx::calibration::power_attenuation::<K>(
         counter,
         registers,
         PhyPowerAttenuationRequest {
@@ -584,7 +575,7 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
         WaitSite::TxIq,
     )?
     .attenuation;
-    let cover = tx_iq_cover::<D, K>(
+    let cover = tx_iq_cover::<K>(
         counter,
         registers,
         PhyTxIqCoverRequest {
@@ -610,7 +601,7 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 /// The environment of the request's form around [`measure`]: in the
 /// Initial form the tone word's level and, inside it, the TX
 /// calibration's; in the Loopback form its one level.
-fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
+fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     request: PhyTxIqCalibrationRequest,
@@ -621,7 +612,7 @@ fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sh
             within(ToneWordLevel::read(registers, record), |tone| {
                 let (registers, record) = tone.parts();
                 within(
-                    crate::tx::calibration::TxCalibration::<D, K, _>::new(
+                    crate::tx::calibration::TxCalibration::<K, _>::new(
                         counter,
                         registers,
                         record,
@@ -647,16 +638,16 @@ fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sh
                             record,
                             WaitSite::TxIq,
                         )?;
-                        measure::<D, K>(counter, registers, request, record)
+                        measure::<K>(counter, registers, request, record)
                     },
                 )
             })
         }
         PhyTxIqCalibrationVariant::Loopback => within(
-            LoopbackForm::<D, K, _>::read(counter, registers, record),
+            LoopbackForm::<K, _>::read(counter, registers, record),
             |environment| {
                 let (registers, record) = environment.parts();
-                measure::<D, K>(counter, registers, request, record)
+                measure::<K>(counter, registers, request, record)
             },
         ),
     }
@@ -679,11 +670,7 @@ fn in_environment<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sh
 ///   record keeps [`WaitSite::TxIq`].
 ///
 /// Every level set up is taken down first.
-pub(crate) fn tx_iq_calibration<
-    D: PhyShortDelay,
-    K: SettleCounter + WaitTally + ?Sized,
-    R: SharedPhyContext,
->(
+pub(crate) fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     counter: &K,
     registers: &mut R,
     request: PhyTxIqCalibrationRequest,
@@ -691,7 +678,7 @@ pub(crate) fn tx_iq_calibration<
 ) -> Result<PhyTxIqCalibrationOutcome, PhyFault> {
     within(Correction { registers, record }, |correction| {
         let (registers, record) = correction.parts();
-        in_environment::<D, K, R>(counter, registers, request, record)
+        in_environment::<K, R>(counter, registers, request, record)
     })
 }
 
@@ -780,7 +767,6 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 /// temperature (the record keeps [`WaitSite::TxIqTemperature`]).
 pub(crate) fn tx_iq_init<
     'a,
-    D: PhyShortDelay,
     K: SettleCounter + WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyContext,
 >(
@@ -797,7 +783,7 @@ pub(crate) fn tx_iq_init<
         0x78,
         0,
     ) as u8;
-    crate::analog::rfpll::set_table_frequency::<D, K>(
+    crate::analog::rfpll::set_table_frequency::<K>(
         counter,
         registers,
         FREQUENCY,
@@ -827,7 +813,7 @@ pub(crate) fn tx_iq_init<
         selector: SELECTOR,
         reference_codes: parameters.reference_codes,
     };
-    let initial = tx_iq_calibration::<D, K, R>(
+    let initial = tx_iq_calibration::<K, R>(
         counter,
         registers,
         phase(PhyTxIqCalibrationVariant::Initial, attenuation),
@@ -839,7 +825,7 @@ pub(crate) fn tx_iq_init<
         record,
         WaitSite::TxIqTemperature,
     )?;
-    let loopback = tx_iq_calibration::<D, K, R>(
+    let loopback = tx_iq_calibration::<K, R>(
         counter,
         registers,
         phase(
@@ -855,6 +841,11 @@ pub(crate) fn tx_iq_init<
     };
     Ok(super::TxIqWritten::written(place))
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < POLARITY_SETTLE_MICROS {
+    panic!("the spun limit holds the polarity's two-microsecond settle");
+};
 
 #[cfg(test)]
 mod tests {

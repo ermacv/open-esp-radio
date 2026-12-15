@@ -24,7 +24,7 @@ use oer_chips_esp32s31_hal::{
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use crate::{
-    PhyConfig, PhyState, RomShortDelay,
+    PhyConfig, PhyState,
     analog::{
         crystal_duty::{FIRST_PASS, crystal_duty},
         frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init},
@@ -138,7 +138,7 @@ fn procedure<A: Answers>(
     log: &mut JournalLog<A>,
 ) -> (Result<Result<(), PhyFault>, PhyTargetPortError>, PhyState) {
     over(log, async |timer, hardware, state| {
-        crate::target_port::rf_init::rf_init::<RomShortDelay, _, _>(timer, hardware, state).await
+        crate::target_port::rf_init::rf_init::<_, _>(timer, hardware, state).await
     })
 }
 
@@ -156,13 +156,13 @@ async fn vendor_until_clear<A: Answers>(
     hal_analog_i2c::enable_frontend_baseband_power(hardware);
     hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
-    open_i2c_xpd::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdOpenI2c)
+    open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c)
         .await
         .expect("the timer waits")?;
-    delay::<RomShortDelay, _>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c)
+    delay::<_>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c)
         .await
         .expect("the timer waits");
-    pbus_clear::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdPbusClear)
+    pbus_clear::<_>(timer, hardware, record, WaitSite::ColdPbusClear)
 }
 
 /// The vendor's `phy_rf_init` from the clear on, its calls written out in
@@ -200,16 +200,14 @@ async fn vendor_from_clear<A: Answers>(
         record,
         I2C,
     )?;
-    let rc =
-        rc_calibration::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdRcCalibration)
-            .await
-            .expect("the timer waits")?;
+    let rc = rc_calibration::<_>(timer, hardware, record, WaitSite::ColdRcCalibration)
+        .await
+        .expect("the timer waits")?;
     filter_dcap(timer, hardware, rc.filter_dcap(), record, I2C)?;
     let parameter =
         PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, hardware, record, I2C)?);
     i2c_init1(timer, hardware, parameter, record, I2C)?;
-    let pump =
-        rfpll_charge_pump::<RomShortDelay, _>(timer, hardware, record, WaitSite::ColdChargePump)?;
+    let pump = rfpll_charge_pump::<_>(timer, hardware, record, WaitSite::ColdChargePump)?;
     let parameter = parameter.with_parameter_18e(pump.parameter_18e);
     configure_i2c_master_command_memory(hardware, parameter);
     if read_sar2_initial_code(timer, hardware, record, I2C)? == 0 {
@@ -222,14 +220,8 @@ async fn vendor_from_clear<A: Answers>(
         )?;
     }
     crate::hardware::configure_phy_front_end_update(hardware);
-    let duty = crystal_duty::<RomShortDelay, _>(
-        timer,
-        hardware,
-        FIRST_PASS,
-        record,
-        WaitSite::CrystalDuty,
-    )?;
-    channel_frequency_init::<RomShortDelay, _>(
+    let duty = crystal_duty::<_>(timer, hardware, FIRST_PASS, record, WaitSite::CrystalDuty)?;
+    channel_frequency_init::<_>(
         timer,
         hardware,
         PhyChannelFrequencyInitRequest {

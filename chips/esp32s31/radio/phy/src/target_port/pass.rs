@@ -17,7 +17,6 @@ use super::{PhyGrantProtectPort, PhyObserver, TargetPhyParamTrackingError};
 use crate::{
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
-    wait::PhyShortDelay,
 };
 use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
@@ -101,7 +100,7 @@ where
 ///
 /// The first child's failure, its site in the record; the children after
 /// it do not run.
-pub fn pass<D, T, R, G, O>(
+pub fn pass<T, R, G, O>(
     timer: &T,
     registers: &mut R,
     grant: &mut G,
@@ -111,7 +110,6 @@ pub fn pass<D, T, R, G, O>(
     decided: Decided,
 ) -> Result<PhyParamTrackingOutcome, TargetPhyParamTrackingError>
 where
-    D: PhyShortDelay,
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyAccess
@@ -120,17 +118,11 @@ where
     O: PhyObserver,
 {
     let decision = decided.decision();
-    let rfpll_corrected = super::tracking::rfpll::<D, _, _, _>(
-        timer,
-        registers,
-        grant,
-        state,
-        channel,
-        decision.rfpll,
-    )?;
+    let rfpll_corrected =
+        super::tracking::rfpll::<_, _, _>(timer, registers, grant, state, channel, decision.rfpll)?;
     let wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
         .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;
-    let wifi = super::tracking::tx_power::<D, _, _, _>(
+    let wifi = super::tracking::tx_power::<_, _, _>(
         timer,
         registers,
         grant,
@@ -138,7 +130,7 @@ where
         channel,
         decision.tx_power,
     );
-    let calibration = super::tracking::calibration::<D, _, _, _, _>(
+    let calibration = super::tracking::calibration::<_, _, _, _>(
         timer,
         registers,
         grant,

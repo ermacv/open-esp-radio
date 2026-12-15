@@ -58,7 +58,7 @@ mod power_control_point {
             let (result, record) = same(
                 || sampled(Conversion::After(0), samples, IDLE),
                 |counter, hardware, record| {
-                    crate::tx::power::power_control_point::<RomShortDelay, _>(
+                    crate::tx::power::power_control_point::<_>(
                         counter,
                         hardware,
                         request(base, serial),
@@ -170,7 +170,7 @@ mod power_control_point {
         let (result, record) = same(
             || devices(Conversion::Never, IDLE),
             |counter, hardware, record| {
-                crate::tx::power::power_control_point::<RomShortDelay, _>(
+                crate::tx::power::power_control_point::<_>(
                     counter,
                     hardware,
                     request(20, 4),
@@ -254,7 +254,7 @@ mod tx_power {
                 .into_iter()
                 .zip(attenuations)
             {
-                if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+                if crate::analog::rfpll::set_table_frequency::<_>(
                     counter,
                     hardware,
                     crate::analog::rfpll::TableFrequency::new(code).expect("a channel"),
@@ -280,7 +280,7 @@ mod tx_power {
                         }
                         // `phy_tx_pwctrl_init_cal_new`: the channel and its
                         // capacitance again, after `phy_pwdet_ref_code`.
-                        if crate::analog::rfpll::set_table_frequency::<RomShortDelay, _>(
+                        if crate::analog::rfpll::set_table_frequency::<_>(
                             counter,
                             hardware,
                             crate::analog::rfpll::TableFrequency::new(code).expect("a channel"),
@@ -326,7 +326,7 @@ mod tx_power {
             make,
             |counter, hardware, record| {
                 let mut place = PhyTxPowerOutcome::UNMEASURED;
-                crate::tx::power::tx_power::<RomShortDelay, _>(
+                crate::tx::power::tx_power::<_>(
                     counter,
                     hardware,
                     &parameters(),

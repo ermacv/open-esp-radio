@@ -50,9 +50,7 @@ use oer_chips_esp32s31_hal::{
 };
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
-use oer_chips_esp32s31_radio_phy::{
-    PhyObserver, PhyShortDelay, PhyTemperatureOutcome, RomShortDelay,
-};
+use oer_chips_esp32s31_radio_phy::{PhyObserver, PhyTemperatureOutcome};
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_portable_clock::{Clock, Timer};
@@ -1705,9 +1703,8 @@ async fn power_turn<'a, 'q, 't>(
     dac: &FirstDac,
 ) -> Result<PowerTurned<'a, 'q, 't>, Failure> {
     let began = timer.now();
-    let mut closed =
-        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, &sensor, platform)
-            .map_err(|_| (POWER_TURN, 0))?;
+    let mut closed = oer_chips_esp32s31_radio_phy::close::<_, _>(open, &sensor, platform)
+        .map_err(|_| (POWER_TURN, 0))?;
     // The override's release after `phy_close_rf`: the sensor's owner's.
     let off = sensor.switch_off();
     let close_micros = crate::radio::micros_between(began, timer.now());
@@ -1731,10 +1728,8 @@ async fn power_turn<'a, 'q, 't>(
     let began = timer.now();
     // The override's acquire at `phy_wakeup_init`, before the wake.
     let sensor = off.power_on(|| settle_sar_reset(timer));
-    let open = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
-        closed
-    ))
-    .map_err(|_| (POWER_TURN, 8))?;
+    let open =
+        apart!(oer_chips_esp32s31_radio_phy::wake::<_>(closed)).map_err(|_| (POWER_TURN, 8))?;
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let (mut open, pass) = track_if_due(open, &sensor, timer, dac)?;
     let reset = open
@@ -1830,17 +1825,14 @@ async fn close_and_wake<'a, 'q, 't>(
     record: &mut PowerRecord,
 ) -> Result<(RfOpen<'a, 'q, 't>, PoweredTemperature<'a>, u32, u32), Failure> {
     let began = timer.now();
-    let closed =
-        oer_chips_esp32s31_radio_phy::close::<_, RomShortDelay, _>(open, &sensor, platform);
+    let closed = oer_chips_esp32s31_radio_phy::close::<_, _>(open, &sensor, platform);
     let close_micros = crate::radio::micros_between(began, timer.now());
     let closed = closed.map_err(|_| (CLOSE, 0))?;
     // The override's release after `phy_close_rf`, then its acquire at
     // `phy_wakeup_init`, before the wake: the sensor's owner's.
     let sensor = sensor.switch_off().power_on(|| settle_sar_reset(timer));
     let began = timer.now();
-    let woken = apart!(oer_chips_esp32s31_radio_phy::wake::<_, RomShortDelay>(
-        closed
-    ));
+    let woken = apart!(oer_chips_esp32s31_radio_phy::wake::<_>(closed));
     let wake_micros = crate::radio::micros_between(began, timer.now());
     let mut open = woken.map_err(|_| (WAKE, 0))?;
     // The woken words go to the record where they are read (tasks/676).
@@ -1851,7 +1843,7 @@ async fn close_and_wake<'a, 'q, 't>(
 /// The SAR's reset held for its named settle before its power: the
 /// sensor's power-on's wait, spun on the timer's counter.
 fn settle_sar_reset(timer: &RadioTimer<'_>) {
-    <RomShortDelay as PhyShortDelay>::settle(timer, SAR_I2C_RESET_SETTLE);
+    oer_chips_esp32s31_radio_phy::wait::short_settle(timer, SAR_I2C_RESET_SETTLE);
 }
 
 /// The owners a turn passes through: the radio, the running MAC with its
@@ -2858,7 +2850,7 @@ async fn take_down(
             Taken::Registration { polls }
         }
         service::TakeDownKind::FromClosed => {
-            let closed = close::<_, RomShortDelay, _>(open, &sensor, platform);
+            let closed = close::<_, _>(open, &sensor, platform);
             // The override's release after `phy_close_rf`: the sensor's
             // owner's.
             drop(sensor);

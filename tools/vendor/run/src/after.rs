@@ -9,7 +9,7 @@ use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyConfig, PhyForceTxRxDepth, PhyGrantProtectPort, PhyState,
-    PhyTxDcMode, RomShortDelay, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
+    PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
     execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
@@ -468,7 +468,7 @@ impl Family {
             Self::Close => Some(close(counter, hardware, state)),
             Self::Wake => Some(
                 to_end(
-                    execute_rf_wake_with_hal::<RomShortDelay>(counter, hardware, state, tuned),
+                    execute_rf_wake_with_hal(counter, hardware, state, tuned),
                     POLLS,
                 )
                 .ok_or_else(|| format!("our wake did not end within {POLLS} polls"))
@@ -481,7 +481,7 @@ impl Family {
             // The vendor's force count after the registration: no caller
             // holds a force level.
             Self::Channel(width) => Some(
-                channel::<RomShortDelay, _, _, _>(
+                channel::<_, _, _>(
                     counter,
                     hardware,
                     &mut NoopPhyObserver,
@@ -497,7 +497,7 @@ impl Family {
                 let mut place = TxDc::UNMEASURED;
                 let mut record = PhyRecord::CLEAN;
                 Some(
-                    tx_dc::<RomShortDelay, _>(
+                    tx_dc::<_>(
                         counter,
                         hardware,
                         PhyTxDcMode::Wifi,
@@ -516,26 +516,19 @@ impl Family {
                     at(inputs_now(state).rfpll, VENDOR_RFPLL)
                 };
                 Some(
-                    rfpll::<RomShortDelay, _, _, _>(
-                        counter, hardware, &mut grant, state, tuned, branch,
-                    )
-                    .map(|corrected| {
-                        format!("corrected {corrected}, grant edges {:?}", grant.edges)
-                    })
-                    .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
+                    rfpll::<_, _, _>(counter, hardware, &mut grant, state, tuned, branch)
+                        .map(|corrected| {
+                            format!("corrected {corrected}, grant edges {:?}", grant.edges)
+                        })
+                        .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
                 )
             }
             Self::Dcode => {
                 let mut record = PhyRecord::CLEAN;
                 Some(
-                    dcode::<RomShortDelay, _>(
-                        counter,
-                        hardware,
-                        &mut record,
-                        WaitSite::BasebandDcode,
-                    )
-                    .map(|outcome| format!("{outcome:?}"))
-                    .map_err(|fault| format!("{fault:?}, record {record:?}")),
+                    dcode::<_>(counter, hardware, &mut record, WaitSite::BasebandDcode)
+                        .map(|outcome| format!("{outcome:?}"))
+                        .map_err(|fault| format!("{fault:?}, record {record:?}")),
                 )
             }
             Self::TrackWifiI2c => Some(
@@ -544,7 +537,7 @@ impl Family {
                     .map_err(|fault| format!("{fault:?}")),
             ),
             Self::TrackTxPower => {
-                let tracked = tx_power::<RomShortDelay, _, _, _>(
+                let tracked = tx_power::<_, _, _>(
                     counter,
                     hardware,
                     &mut grant,
@@ -561,7 +554,7 @@ impl Family {
                 let inputs = inputs_now(state);
                 let decision = vendor_decision(&inputs, self == Self::TrackCalibrationForced);
                 Some(
-                    calibration::<RomShortDelay, _, _, _, _>(
+                    calibration::<_, _, _, _>(
                         counter,
                         hardware,
                         &mut grant,
@@ -591,7 +584,7 @@ impl Family {
                             .tracking_inputs(&measured, oer_portable_time::Instant::from_micros(0));
                         let decided =
                             measured.decide(vendor_decision(&inputs, self == Self::PassForced));
-                        pass::<RomShortDelay, _, _, _, _>(
+                        pass::<_, _, _, _>(
                             counter,
                             hardware,
                             &mut grant,
@@ -619,7 +612,7 @@ fn close(
         .map_err(|fault| format!("the temperature: {fault:?}"))
         .and_then(|()| {
             let mut record = PhyRecord::CLEAN;
-            execute_rf_close_with_hal::<RomShortDelay, _>(counter, hardware, &mut record)
+            execute_rf_close_with_hal::<_>(counter, hardware, &mut record)
                 .map(|()| "()".to_owned())
                 .map_err(|error| format!("{error:?}, record {record:?}"))
         })

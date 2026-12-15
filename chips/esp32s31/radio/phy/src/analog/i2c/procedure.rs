@@ -28,7 +28,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
-        Kind, PhyShortDelay, PhyWaitRefused, Polled, WaitTally, delay,
+        Kind, PhyWaitRefused, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
 };
@@ -82,7 +82,7 @@ pub enum SdmStability {
 /// The outer error: the timer refused the delay, and nothing after the
 /// pre-delay registers ran. The inner: [`PhyFault::AnalogBus`], a sample's
 /// wait ran out; the record keeps its byte and `site`.
-pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
+pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -92,8 +92,8 @@ pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
-    delay::<D, T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS, record, site).await?;
-    Ok(open_i2c_power::<D, T>(timer, registers, record, site))
+    delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS, record, site).await?;
+    Ok(open_i2c_power::<T>(timer, registers, record, site))
 }
 
 /// `phy_open_i2c_xpd_new(false)`, whole: the power and its pulse, then the
@@ -106,17 +106,12 @@ pub async fn open_i2c_xpd<D: PhyShortDelay, T: Timer + SettleCounter + WaitTally
 ///
 /// [`PhyFault::AnalogBus`]: a sample's wait ran out; the record keeps its
 /// byte and `site`.
-pub fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub fn open_i2c_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<SdmStability, PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < SDM_HOLD_MICROS {
-            panic!("the backend completes the SDM poll's hold");
-        }
-    }
     // The vendor reads the power word before it writes the tie set, after
     // the RF circuits' power; ours writes the trigger without reading: a
     // stated difference of the pair `cargo vendor-run pair open-i2c-xpd`.
@@ -130,7 +125,7 @@ pub fn open_i2c_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
             stability = SdmStability::Stable;
             break;
         }
-        D::settle(counter, SDM_HOLD);
+        crate::wait::short_settle(counter, SDM_HOLD);
     }
     poll_ended(
         counter,
@@ -500,10 +495,7 @@ impl RcCalibration {
 /// The outer error: the timer refused the delay, after the start's writes.
 /// The inner: [`PhyFault::AnalogBus`], a wait ran out; the record keeps its
 /// byte and `site`.
-pub(crate) async fn rc_calibration<
-    D: PhyShortDelay,
-    T: Timer + SettleCounter + WaitTally + ?Sized,
->(
+pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -514,7 +506,7 @@ pub(crate) async fn rc_calibration<
             return Ok(Err(fault));
         }
     }
-    delay::<D, T>(timer, Kind::Settle, RC_DELAY_MICROS, record, site).await?;
+    delay::<T>(timer, Kind::Settle, RC_DELAY_MICROS, record, site).await?;
     Ok(rc_result(timer, registers, record, site).map(RcCalibration::from_result))
 }
 
@@ -608,17 +600,12 @@ const fn adjusted_charge_pump(result: u8) -> FieldValue {
 ///
 /// [`PhyFault::AnalogBus`]: a wait ran out; the record keeps its byte and
 /// `site`.
-pub(crate) fn rfpll_charge_pump<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<RfpllChargePumpOutcome, PhyFault> {
-    const {
-        if (D::MAX_MICROS as u64) < CHARGE_PUMP_SETTLE_MICROS {
-            panic!("the backend completes the charge pump's twenty-microsecond settle");
-        }
-    }
     for value in CHARGE_PUMP_START {
         write_field(counter, registers, value, record, site)?;
     }
@@ -626,7 +613,7 @@ pub(crate) fn rfpll_charge_pump<D: PhyShortDelay, K: SettleCounter + WaitTally +
     let mut reads = 0_u32;
     let mut lock_observed = false;
     for _ in 0..CHARGE_PUMP_LOCK_ATTEMPTS {
-        D::settle(counter, CHARGE_PUMP_SETTLE);
+        crate::wait::short_settle(counter, CHARGE_PUMP_SETTLE);
         reads = reads.saturating_add(1);
         if read_field(counter, registers, CHARGE_PUMP_LOCK, record, site)? != 0 {
             lock_observed = true;
@@ -658,3 +645,13 @@ pub(crate) fn rfpll_charge_pump<D: PhyShortDelay, K: SettleCounter + WaitTally +
         lock_observed,
     })
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < SDM_HOLD_MICROS {
+    panic!("the spun limit holds the SDM poll's hold");
+};
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < CHARGE_PUMP_SETTLE_MICROS {
+    panic!("the spun limit holds the charge pump's twenty-microsecond settle");
+};

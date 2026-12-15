@@ -1,7 +1,7 @@
 //! One SAR/PWDET conversion, in the task of its caller, lent the registers.
 use crate::fault::PhyFault;
 use crate::record::{PhyRecord, Transaction, WaitSite};
-use crate::wait::{PhyShortDelay, Polled, WaitTally};
+use crate::wait::{Polled, WaitTally};
 use oer_portable_settle::SettleCounter;
 use oer_portable_time::Duration;
 
@@ -99,7 +99,7 @@ impl Watch for Unwatched {
 ///
 /// [`PhyFault::SarReady`]: the poll never saw ready; no result is read and
 /// the record keeps `site`.
-pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W: Watch>(
+pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     poll: ReadyPoll,
@@ -109,15 +109,10 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
     site: WaitSite,
 ) -> Result<u16, PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::power_detector;
-    const {
-        if (D::MAX_MICROS as u64) < TRIGGER_SETTLE_MICROS {
-            panic!("the backend completes a conversion's settles");
-        }
-    }
     crate::hardware::arm_phy_power_detector_tone(registers);
-    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
     power_detector::trigger_sar(registers);
-    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
+    crate::wait::short_settle(counter, crate::wait::SETTLE_TWO_MICROS);
     // The poll begins here: the settle before it is its hold, not its
     // bound, and a counting tally is told so (`poll_started`).
     let started = if K::COUNTS {
@@ -138,7 +133,7 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
                     break;
                 }
                 if sample < READY_SAMPLES {
-                    D::settle(counter, READY_HOLD);
+                    crate::wait::short_settle(counter, READY_HOLD);
                 }
             }
             (Polled::ToneSarReady, reads, ready)
@@ -181,7 +176,7 @@ pub(crate) fn convert<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, W
 ///
 /// [`PhyFault::SarReady`]: a conversion's poll never saw ready; the
 /// conversions after it do not run and the record keeps `site`.
-pub(crate) fn tone_sar<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     samples: core::num::NonZeroU8,
@@ -192,10 +187,14 @@ pub(crate) fn tone_sar<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<u16, PhyFault> {
     let mut sum = 0_u32;
     for _ in 0..samples.get() {
-        let value =
-            convert::<D, K, _>(counter, registers, poll, arm, &mut Unwatched, record, site)?;
+        let value = convert::<K, _>(counter, registers, poll, arm, &mut Unwatched, record, site)?;
         sum = sum.wrapping_add(u32::from(value));
     }
     // The average of `samples` values of 16 bits fits 16 bits.
     Ok((sum / core::num::NonZeroU32::from(samples)) as u16)
 }
+
+// A settle the procedures spin lies within the spun limit.
+const _: () = if (crate::wait::SPUN_SETTLE_MICROS as u64) < TRIGGER_SETTLE_MICROS {
+    panic!("the spun limit holds a conversion's settles");
+};
