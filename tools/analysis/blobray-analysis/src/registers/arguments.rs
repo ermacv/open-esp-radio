@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) struct ReturnedDependency {
-    pub(super) register: u8,
+    pub(super) register: Reg,
     pub(super) dependency: ReadDependency,
 }
 
@@ -12,7 +12,7 @@ pub(super) struct ReturnedDependency {
 pub trait CallAt<'s> {
     fn summary(&self, site: u64) -> Option<&'s CallSummary>;
     /// Explicit query sources, independent of callee summary production.
-    fn result_sources(&self) -> &[(u64, u8)] {
+    fn result_sources(&self) -> &[(u64, Reg)] {
         &[]
     }
     fn current(&self) -> Option<&'s CallSummary> {
@@ -86,8 +86,8 @@ fn entry_word(registers: oer_portable_bounded::Set<ArgumentRegister>) -> u32 {
 /// Origin of a contract audit, kept separate from the summary's ABI wiring.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ArgumentSource {
-    Entry(u8),
-    MissingResult { site: u64, register: u8 },
+    Entry(Reg),
+    MissingResult { site: u64, register: Reg },
 }
 type ObserveArgument<'v> = dyn FnMut(ArgumentSource, &ReadUse, &mut Work) -> Result<()> + 'v;
 
@@ -242,9 +242,14 @@ impl ArgumentProgram {
                 // in application before capture.
                 value.may |= source.limits.iter().fold(0, |a, b| a | b);
                 value.exact &= !value.may;
+                // An entry source's ABI word: its place among the argument
+                // registers.
                 if let ArgumentSource::Entry(register) = origin {
-                    *consumed
-                        .get_mut(usize::from(register - 10))
+                    *CallAbi::RiscvInteger
+                        .arguments()
+                        .iter()
+                        .position(|argument| *argument == register)
+                        .and_then(|word| consumed.get_mut(word))
                         .ok_or_else(read_invariant)? = value;
                 }
             }

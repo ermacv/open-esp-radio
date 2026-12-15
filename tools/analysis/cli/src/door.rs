@@ -1842,10 +1842,13 @@ fn register_accesses_document(
         for diagnostic in &summary.rom_signature_diagnostics {
             writeln!(
                 out,
-                "ROM/header {}: signature {}, a{} -> {:?}, {:?}",
+                "ROM/header {}: signature {}, {} -> {:?}, {:?}",
                 String::from_utf8_lossy(diagnostic.function.name.as_deref().unwrap_or(b"?")),
                 diagnostic.signature,
-                diagnostic.register.saturating_sub(10),
+                crate::argument_word(diagnostic.register).map_or_else(
+                    || format!("x{}", diagnostic.register),
+                    |word| format!("a{word}")
+                ),
                 diagnostic.usage.sink,
                 diagnostic.usage.precision
             )

@@ -105,9 +105,9 @@ pub fn stored_human(runs: &[StoredBits]) -> String {
             let source = match &run.source {
                 StoredBitsSource::Constant { value } => format!("{value:#x}"),
                 StoredBitsSource::EntryRegister { register, low }
-                    if (10..18).contains(register) =>
+                    if let Some(word) = crate::argument_word(*register) =>
                 {
-                    format!("arg{}{}", register - 10, range(*low, run.width))
+                    format!("arg{word}{}", range(*low, run.width))
                 }
                 StoredBitsSource::EntryRegister { register, low } => {
                     format!("entry x{register}{}", range(*low, run.width))

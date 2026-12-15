@@ -24,8 +24,8 @@ pub(super) trait Domain: Sized {
         Ok(())
     }
     fn new() -> Self;
-    fn entry_source(register: u8, summary: bool) -> bool {
-        summary && (10..18).contains(&register)
+    fn entry_source(register: Reg, summary: bool) -> bool {
+        summary && CallAbi::RiscvInteger.arguments().contains(&register)
     }
     fn fact_known(value: &AbstractValue) -> ReadKnown {
         ReadAtom::from_fact(value)
@@ -95,7 +95,7 @@ pub(super) trait Domain: Sized {
         covered: &mut u32,
         c: &mut Work,
     ) -> Result<Self::Flow>;
-    fn call_constants(_cell: &mut ReadCell<Self::Flow>, _summary: &CallSummary, _register: u8) {}
+    fn call_constants(_cell: &mut ReadCell<Self::Flow>, _summary: &CallSummary, _register: Reg) {}
     fn sink(
         _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
@@ -137,7 +137,7 @@ pub(super) trait Domain: Sized {
         _flow: Self::Flow,
         _consumed: ArgumentConsumption,
         _site: u64,
-        _register: u8,
+        _register: Reg,
         _c: &mut Work,
     ) -> Result<()> {
         Ok(())
@@ -154,7 +154,7 @@ pub(super) trait Domain: Sized {
     fn return_value(
         _e: &mut FlowEngine<'_, '_, Self>,
         _flow: Self::Flow,
-        _register: u8,
+        _register: Reg,
         _c: &mut Work,
     ) -> Result<()> {
         Ok(())
@@ -274,7 +274,7 @@ impl Domain for Reads {
         flow: usize,
         consumed: ArgumentConsumption,
         site: u64,
-        register: u8,
+        register: Reg,
         c: &mut Work,
     ) -> Result<()> {
         e.read_consume_argument(flow, consumed, site, register, c)
@@ -307,7 +307,7 @@ impl Domain for Reads {
     fn return_value(
         e: &mut FlowEngine<'_, '_, Self>,
         flow: usize,
-        register: u8,
+        register: Reg,
         c: &mut Work,
     ) -> Result<()> {
         e.read_return_value(flow, register, c)
@@ -724,12 +724,12 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         flow: usize,
         consumed: ArgumentConsumption,
         site: u64,
-        register: u8,
+        register: Reg,
         c: &mut Work,
     ) -> Result<()> {
         let sink = ReadSink::CallArgument {
             site,
-            register,
+            register: register.number(),
             callee: None,
             shift: None,
         };
@@ -777,9 +777,16 @@ impl<'f, 'a> FlowEngine<'f, 'a, Reads> {
         Ok(())
     }
 
-    fn read_return_value(&mut self, flow: usize, register: u8, c: &mut Work) -> Result<()> {
+    fn read_return_value(&mut self, flow: usize, register: Reg, c: &mut Work) -> Result<()> {
         if !self.summary_mode {
-            return self.read_sink(flow, u32::MAX, ReadSink::Return { register }, c);
+            return self.read_sink(
+                flow,
+                u32::MAX,
+                ReadSink::Return {
+                    register: register.number(),
+                },
+                c,
+            );
         }
         let len = self.domain.flows.values(flow)?.len();
         for index in 0..len {

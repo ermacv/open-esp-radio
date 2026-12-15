@@ -394,7 +394,7 @@ fn invariant() -> Error {
 pub(crate) struct CallSites<'f, 'a, S> {
     facts: &'f Facts<'a, S>,
     relocations: Vec<(u64, &'a ReferenceTarget, i64)>,
-    indirect: Vec<(u64, u8, i32)>,
+    indirect: Vec<(u64, Reg, i32)>,
     direct: Vec<(u64, u64)>,
     ready: bool,
 }
@@ -460,7 +460,7 @@ impl<'f, 'a, S> CallSites<'f, 'a, S> {
                     ..
                 } = record
                 {
-                    self.indirect.push((*offset, base.number(), *displacement));
+                    self.indirect.push((*offset, *base, *displacement));
                 }
                 if let FunctionRecord::Reference {
                     raw,
@@ -519,7 +519,7 @@ impl<'f, 'a, S> CallSites<'f, 'a, S> {
         let Some(state) = self.facts.call_inputs(at, c)? else {
             return Ok(None);
         };
-        match state.registers.get(usize::from(*base)) {
+        match state.registers.get(base.get()) {
             Some(
                 AbstractValue::Constant { value: address }
                 | AbstractValue::ImageAddress { address },

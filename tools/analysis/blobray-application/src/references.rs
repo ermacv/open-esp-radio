@@ -4,7 +4,8 @@ use crate::{captured, data, in_process::Executable};
 use oer_tools_analysis_blobray_domain::{DataRequest, DataSelector, LibraryFunction, SymbolRecord};
 use oer_tools_analysis_elf::{SymbolKind, classify as elf};
 use oer_tools_analysis_riscv_model::{
-    AbstractValue, FunctionRecord, MemoryKind, ReferenceKind, Result, ValueAlternative, Work,
+    AbstractValue, Error, ErrorCode, FunctionRecord, MemoryKind, ReferenceKind, Reg, Result,
+    ValueAlternative, Work,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -450,7 +451,8 @@ impl StoredScan {
             else {
                 continue;
             };
-            if *register == 0 {
+            let register = record_register(*register)?;
+            if register == Reg::ZERO {
                 continue;
             }
             let address = match value {
@@ -460,7 +462,7 @@ impl StoredScan {
             };
             let selected = targets.at(u64::from(address), c)?;
             if !selected.is_empty() {
-                candidates.push((*offset, *register, address, selected));
+                candidates.push((*offset, register, address, selected));
             }
         }
         if candidates.is_empty() {
@@ -476,7 +478,7 @@ impl StoredScan {
                 self.references.push(Stored::Materialized {
                     function: function.clone(),
                     offset,
-                    register,
+                    register: register.number(),
                     destination: target.clone(),
                 });
             }
@@ -491,15 +493,21 @@ struct Flow {
     /// Every block, `(start, end)`, by start.
     blocks: Vec<(u64, u64)>,
     /// The offsets of the values each register takes, ascending.
-    writes: BTreeMap<u8, Vec<u64>>,
+    writes: BTreeMap<Reg, Vec<u64>>,
     /// Every instruction that does not fall through, by offset, with the
     /// base of an indirect transfer through `base + 0`.
-    flows: Vec<(u64, Option<u8>)>,
+    flows: Vec<(u64, Option<Reg>)>,
     /// The offsets of the stores of each constant or image address,
     /// ascending.
     stores: BTreeMap<u32, Vec<u64>>,
     /// Every transfer to an image address: `(offset, address)`.
     transfers: BTreeSet<(u64, u32)>,
+}
+
+/// The register a value record names by its number, one step inside.
+fn record_register(number: u8) -> Result<Reg> {
+    Reg::of_number(number)
+        .map_err(|_| Error::new(ErrorCode::Integrity, "a value record names no register"))
 }
 
 impl Flow {
@@ -517,7 +525,11 @@ impl Flow {
                 FunctionRecord::Block { start, end, .. } => flow.blocks.push((*start, *end)),
                 FunctionRecord::Value {
                     offset, register, ..
-                } => flow.writes.entry(*register).or_default().push(*offset),
+                } => flow
+                    .writes
+                    .entry(record_register(*register)?)
+                    .or_default()
+                    .push(*offset),
                 FunctionRecord::Instruction {
                     offset, decoded, ..
                 } => match decoded.flow {
@@ -526,7 +538,7 @@ impl Flow {
                         base,
                         offset: 0,
                         ..
-                    } => flow.flows.push((*offset, Some(base.number()))),
+                    } => flow.flows.push((*offset, Some(base))),
                     _ => flow.flows.push((*offset, None)),
                 },
                 FunctionRecord::MemoryAccess {
@@ -607,7 +619,7 @@ impl Flow {
     fn feeds_transfer(
         &self,
         offset: u64,
-        register: u8,
+        register: Reg,
         address: u32,
         end: u64,
         c: &mut Work,

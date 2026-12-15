@@ -1,8 +1,8 @@
 //! The registers an encoding names: an integer register and a float
 //! register, each one of 32, made only from the encoding.
 use core::fmt;
-use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::{U8, U32};
+use oer_portable_bounded::{Index, IndexError};
 
 /// The register a compressed form's three-bit field at bit `AT` names:
 /// the eighth to the fifteenth, of either file.
@@ -42,6 +42,15 @@ macro_rules! register {
             /// `AT` names.
             pub(crate) fn prime<const AT: u32>(word: u32) -> Self {
                 Self(prime::<AT>(word))
+            }
+
+            /// The register a record or a file names by `number`.
+            ///
+            /// # Errors
+            ///
+            /// The number is 32 or more: no register has it.
+            pub fn of_number(number: u8) -> Result<Self, IndexError> {
+                Index::new(usize::from(number)).map(Self)
             }
 
             /// The number, as the index into a table of 32 registers.
@@ -114,4 +123,25 @@ const ABI: [&str; 32] = [
 /// The ABI name of integer register `register` (`x0`..`x31`).
 pub fn register_name(register: Reg) -> &'static str {
     ABI[register.get()]
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+
+    #[test]
+    fn a_number_names_a_register_below_32_and_no_other() {
+        assert_eq!(Reg::of_number(0), Ok(Reg::ZERO));
+        assert_eq!(Reg::of_number(10), Ok(Reg::A0));
+        assert_eq!(Reg::of_number(31).map(Reg::number), Ok(31));
+        assert_eq!(
+            Reg::of_number(32),
+            Err(IndexError {
+                index: 32,
+                count: 32
+            })
+        );
+        assert_eq!(FReg::of_number(31).map(FReg::number), Ok(31));
+        assert!(FReg::of_number(32).is_err());
+    }
 }

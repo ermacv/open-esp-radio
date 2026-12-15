@@ -248,7 +248,7 @@ mod feeds {
         let c = &mut Work::new(u64::MAX);
         let flow = Flow::of(records, c)?;
         let end = flow.block_ends([offset].into_iter(), c)?[0];
-        flow.feeds_transfer(offset, register, address, end, c)
+        flow.feeds_transfer(offset, Reg::every()[usize::from(register)], address, end, c)
     }
 
     const A: u32 = 0x4000;
@@ -425,4 +425,63 @@ mod feeds {
             }
         }
     }
+}
+
+#[test]
+fn a_value_in_any_register_but_zero_names_its_target() {
+    use super::{Stored, Target};
+    use oer_tools_analysis_blobray_domain::LibraryFunction;
+    use oer_tools_analysis_riscv_model::{
+        AbstractValue, ArtifactId, FunctionRecord, ObjectId, ObjectLocation, SymbolId,
+        SymbolTableKind,
+    };
+    let function = LibraryFunction {
+        input: 0,
+        symbol: SymbolId {
+            object: ObjectId {
+                artifact: ArtifactId::of_bytes(b"library"),
+                location: ObjectLocation::Standalone,
+            },
+            table: SymbolTableKind::Static,
+            table_section: 1,
+            index: 1,
+        },
+        name: Some(b"caller".to_vec()),
+    };
+    let c = &mut Work::new(u64::MAX);
+    let targets = Targets::new(
+        [Target {
+            address: 0x4000,
+            input: 0,
+            name: b"callee".to_vec(),
+        }],
+        c,
+    )
+    .unwrap();
+    let value = |offset, register| FunctionRecord::Value {
+        offset,
+        register,
+        value: AbstractValue::ImageAddress { address: 0x4000 },
+        relocation: None,
+    };
+    let mut scan = StoredScan::default();
+    scan.materialized(&function, &[value(0, 0), value(4, 1)], &targets, c)
+        .unwrap();
+    let registers: Vec<_> = scan
+        .references
+        .iter()
+        .map(|stored| match stored {
+            Stored::Materialized {
+                offset, register, ..
+            } => (*offset, *register),
+            Stored::StoredWord { .. } => (u64::MAX, u8::MAX),
+        })
+        .collect();
+    assert_eq!(registers, [(4, 1)]);
+    // A record naming no register is refused.
+    let mut scan = StoredScan::default();
+    assert!(
+        scan.materialized(&function, &[value(0, 32)], &targets, c)
+            .is_err()
+    );
 }
