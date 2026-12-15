@@ -479,7 +479,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiCalibrationChannel,
-        [u32::from(wifi.calibration_channel)],
+        [u32::from(wifi.calibration_channel.number())],
     );
     words(
         readings,

@@ -187,7 +187,7 @@ pub use {
         rfpll::TableFrequency,
         temperature::{PhyTemperatureOutcome, TemperatureRange, selected_from},
     },
-    channel::{ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL, channel_number},
+    channel::{ChannelNumber, ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL},
     rx::{
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
         saturation::RxSaturation,

@@ -147,15 +147,42 @@ const CRYSTAL_MHZ: u64 = {
     (XTAL_HZ / 1_000_000) as u64
 };
 
-/// Stateless body of rev0 ROM `phy_rfpll_set_freq`, less its unread fifth byte.
+/// A frequency the synthesizer's direct form is set to, in MHz: a code
+/// of rev0 ROM `phy_rfpll_set_freq`, of the 2.4-GHz band or above 4 000.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SynthesizerFrequency {
+    mhz: u16,
+}
+
+impl SynthesizerFrequency {
+    /// The frequency of `mhz`: every code is the ROM's to divide.
+    pub const fn from_mhz(mhz: u16) -> Self {
+        Self { mhz }
+    }
+
+    /// The frequency in MHz.
+    pub const fn mhz(self) -> u16 {
+        self.mhz
+    }
+
+    /// The frequency `delta` MHz below.
+    pub const fn below(self, delta: u16) -> Self {
+        Self {
+            mhz: self.mhz.wrapping_sub(delta),
+        }
+    }
+}
+
+/// Stateless body of rev0 ROM `phy_rfpll_set_freq`, less its unread fifth
+/// byte and its offset: every caller of ours passes the offset 0, whose
+/// term `0 << 18 / 1 000` adds nothing.
 ///
 /// The ROM divides by the crystal's frequency in megahertz, chosen by its
 /// selector byte among 26, 32, 48 and 40 MHz; the S31 has one crystal, so
 /// the divisor is that crystal's.
-pub const fn calculate_rfpll_sdm(frequency_code: u16, offset: u8) -> RfpllSdmImage {
-    let scaled_offset = ((offset as u32).wrapping_shl(18) as i32 / 1_000) as u32;
-    let scaled_frequency = (frequency_code as u32).wrapping_shl(18);
-    let scaled = scaled_offset.wrapping_add(scaled_frequency);
+pub const fn calculate_rfpll_sdm(frequency: SynthesizerFrequency) -> RfpllSdmImage {
+    let frequency_code = frequency.mhz();
+    let scaled = (frequency_code as u32).wrapping_shl(18);
     // The ROM's 64-bit shift and divisions: a 32-bit value shifted by five
     // at most cannot wrap, and every divisor is a nonzero constant.
     let shifted = if frequency_code > 4_000 {
@@ -178,8 +205,7 @@ pub const fn calculate_rfpll_sdm(frequency_code: u16, offset: u8) -> RfpllSdmIma
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllFrequencyRequest {
-    pub frequency_code: u16,
-    pub offset: u8,
+    pub frequency: SynthesizerFrequency,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

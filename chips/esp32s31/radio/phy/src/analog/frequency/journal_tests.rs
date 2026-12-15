@@ -39,8 +39,8 @@ use super::{
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cRequest,
     PhyFrequencyTableOutcome, PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord,
     TableEntry, cap_memory, channel_frequency_init, frequency_i2c, frequency_i2c_descriptor,
-    frequency_table, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_channel_index,
-    phy_frequency_memory_record, read_word, record_address,
+    frequency_table, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record,
+    read_word, record_address,
 };
 use crate::{
     analog::{
@@ -264,14 +264,12 @@ fn the_capacitor_correction_writes_each_entry_corrected_within_nine_bits_and_res
         assert_eq!(outcome.correction, correction);
         assert_eq!(
             outcome.restored_frequency_index,
-            phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(6))
+            crate::analog::rfpll::table_frequency!(6).index()
         );
         // The channel index restored after the last entry's write.
         assert_eq!(
             frequency.channel_index(),
-            Some(phy_frequency_channel_index(
-                crate::analog::rfpll::table_frequency!(6)
-            ))
+            Some(crate::analog::rfpll::table_frequency!(6).index().to_u8())
         );
         assert_eq!(log.answers().analog.commands(), 0);
     }
@@ -296,13 +294,11 @@ fn an_entry_whose_corrected_code_leaves_nine_bits_is_not_written_and_is_counted(
         // The channel index is restored either way.
         assert_eq!(
             outcome.restored_frequency_index,
-            phy_frequency_channel_index(crate::analog::rfpll::table_frequency!(6))
+            crate::analog::rfpll::table_frequency!(6).index()
         );
         assert_eq!(
             frequency.channel_index(),
-            Some(phy_frequency_channel_index(
-                crate::analog::rfpll::table_frequency!(6)
-            ))
+            Some(crate::analog::rfpll::table_frequency!(6).index().to_u8())
         );
     }
 }
@@ -990,8 +986,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             counter,
             hardware,
             RfpllFrequencyRequest {
-                frequency_code: code,
-                offset: 0,
+                frequency: crate::analog::rfpll::SynthesizerFrequency::from_mhz(code),
             },
             record,
             WaitSite::ChannelFrequencyInit,

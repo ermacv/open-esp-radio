@@ -71,7 +71,7 @@ const fn restore_pbus_transaction(index: u8) -> ForceTest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutyPassOutcome {
-    pub frequency_code: u16,
+    pub frequency: crate::analog::rfpll::SynthesizerFrequency,
     pub best_candidate: u8,
     pub best_filtered_power: i64,
 }
@@ -94,10 +94,13 @@ const PATH_OFF: crate::analog::i2c::FieldValue = routed!(
     crate::analog::i2c::analog_i2c::ulp_bod::xtal_duty_calibration_path_enable::XTAL_DUTY_CALIBRATION_PATH_ENABLE,
     0
 );
-/// The low and the high pass's frequency codes.
+/// The low and the high pass's frequencies.
 ///
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal_init`, its two calls.
-const PASS_FREQUENCIES: [u16; 2] = [0x988, 0x9b0];
+const PASS_FREQUENCIES: [crate::analog::rfpll::SynthesizerFrequency; 2] = [
+    crate::analog::rfpll::SynthesizerFrequency::from_mhz(0x988),
+    crate::analog::rfpll::SynthesizerFrequency::from_mhz(0x9b0),
+];
 /// A candidate's settle after its write.
 ///
 /// SOURCE: libphy `phy_rx_cal.o::phy_xtal_duty_cal`, `ets_delay_us(20)`.
@@ -189,14 +192,14 @@ pub(crate) fn crystal_duty<
     })
 }
 
-/// One pass of libphy `phy_xtal_duty_cal` at `frequency_code`: the path
+/// One pass of libphy `phy_xtal_duty_cal` at `frequency`: the path
 /// off, the initial duty, the direct frequency five codes below, the
 /// set-up ([`Prepared`]), the search, the restored duty and the set-up's
 /// take-down.
 fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
-    frequency_code: u16,
+    frequency: crate::analog::rfpll::SynthesizerFrequency,
     initial_duty: u8,
     parameter: XtalDutyCalibrationParameters,
     record: &mut crate::record::PhyRecord,
@@ -211,8 +214,7 @@ fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>
         counter,
         registers,
         RfpllFrequencyRequest {
-            frequency_code: frequency_code.wrapping_sub(5),
-            offset: 0,
+            frequency: frequency.below(5),
         },
         record,
         crate::record::WaitSite::CrystalDutyFrequency,
@@ -246,7 +248,7 @@ fn pass<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>
         Ok(search)
     })?;
     Ok(XtalDutyPassOutcome {
-        frequency_code,
+        frequency,
         best_candidate: search.best_candidate,
         best_filtered_power: search.best_filtered_power,
     })

@@ -1370,10 +1370,10 @@ mod crystal_duty {
                 let outcome = result.expect("the calibration ends");
                 assert_eq!(record, PhyRecord::CLEAN);
                 assert_eq!(outcome.initial_duty, initial);
-                assert_eq!(outcome.low_frequency.frequency_code, 0x988);
+                assert_eq!(outcome.low_frequency.frequency.mhz(), 0x988);
                 assert_eq!(outcome.low_frequency.best_candidate, first + 5);
                 assert_eq!(outcome.low_frequency.best_filtered_power, 1);
-                assert_eq!(outcome.high_frequency.frequency_code, 0x9b0);
+                assert_eq!(outcome.high_frequency.frequency.mhz(), 0x9b0);
                 assert_eq!(outcome.high_frequency.best_candidate, first);
                 assert_eq!(outcome.high_frequency.best_filtered_power, 49);
             }

@@ -135,7 +135,7 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
         ("channel 14", 84, 2_484),
     ] {
         counter.label(label);
-        start_channel_switch(hardware, index);
+        start_channel_switch(hardware, oer_portable_bounded::Index::from_byte(index));
         settle(counter, 1);
         clear_channel_switch(hardware);
         settle(counter, 10);
