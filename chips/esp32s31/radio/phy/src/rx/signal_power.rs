@@ -62,8 +62,8 @@ pub(crate) const SIGNAL_POWER_BOUND: oer_portable_time::Duration =
 /// [`PhyFault::EstimatorReady`]: the poll never saw ready; the estimator
 /// is disabled and the record keeps `site`.
 pub(crate) fn signal_power<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,

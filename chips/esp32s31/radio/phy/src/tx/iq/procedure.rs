@@ -26,7 +26,6 @@ use super::{
 };
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
-    executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
@@ -35,6 +34,7 @@ use crate::{
         power_detector::sar_signal_reference,
         sar::{ReadyPoll, ToneArm},
     },
+    wait::{PhyShortDelay, WaitTally},
 };
 
 /// The two conversions a linear power's pass averages.
@@ -118,7 +118,7 @@ pub(crate) const TX_IQ_COVER_BOUND: oer_portable_time::Duration =
 #[cfg(test)]
 pub(crate) const TX_IQ_LOOPBACK_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
-        crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+        crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS,
     );
 
 /// The longest [`tx_iq_calibration`] spins, its Loopback form's ends
@@ -146,8 +146,7 @@ pub(crate) const TX_IQ_CALIBRATION_BOUND: oer_portable_time::Duration = {
 pub(crate) const TX_IQ_INIT_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-            + 6 * crate::analog::i2c::COMMAND_WAITS
-                * crate::executor::wait::poll::OBSERVATION_MICROS
+            + 6 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
             + 2 * TX_IQ_CALIBRATION_BOUND.as_micros()
             + crate::analog::temperature::TEMPERATURE_BOUND.as_micros(),
     );
@@ -220,7 +219,7 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
         request.attenuation,
         request.selector,
     );
-    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
     let first = tx_iq_linear_power::<D, K>(
         counter,
         registers,
@@ -231,7 +230,7 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
     )?;
     // Then bits 27:24 alone for the second, and its sample.
     registers.configure_txiq_mismatch_power_second(request.polarity);
-    D::settle(counter, crate::executor::wait::SETTLE_TWO_MICROS);
+    D::settle(counter, crate::wait::SETTLE_TWO_MICROS);
     let second = tx_iq_linear_power::<D, K>(
         counter,
         registers,
@@ -241,7 +240,6 @@ pub(crate) fn tx_iq_mis_power<D: PhyShortDelay, K: SettleCounter + WaitTally + ?
         site,
     )?;
     Ok(PhyTxIqMisPowerOutcome {
-        identity: request.identity,
         power: [first, second],
     })
 }
@@ -294,8 +292,7 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<PhyTxIqCoverOutcome, PhyFault> {
-    let mismatch = |identity, polarity, attenuation| PhyTxIqMisPowerRequest {
-        identity,
+    let mismatch = |polarity, attenuation| PhyTxIqMisPowerRequest {
         polarity,
         attenuation,
         selector: request.selector,
@@ -318,15 +315,10 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
             PhyTxIqCoefficientKind::Phase,
             phase,
         );
-        let identity = request
-            .identity
-            .wrapping_mul(16)
-            .wrapping_add(iteration.wrapping_mul(2));
         let inverted = tx_iq_mis_power::<D, K>(
             counter,
             registers,
             mismatch(
-                identity,
                 TxIqMismatchPolarity::Inverted,
                 request.attenuation.saturating_sub(12),
             ),
@@ -337,11 +329,7 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
         let normal = tx_iq_mis_power::<D, K>(
             counter,
             registers,
-            mismatch(
-                identity.wrapping_add(1),
-                TxIqMismatchPolarity::Normal,
-                request.attenuation,
-            ),
+            mismatch(TxIqMismatchPolarity::Normal, request.attenuation),
             record,
             site,
         )?;
@@ -369,7 +357,6 @@ pub(crate) fn tx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
         phase,
     );
     Ok(PhyTxIqCoverOutcome {
-        identity: request.identity,
         gain,
         phase,
         iterations: TXIQ_COVER_ITERATIONS,
@@ -601,7 +588,6 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
         counter,
         registers,
         PhyTxIqCoverRequest {
-            identity: request.identity,
             attenuation,
             selector: request.selector,
             reference_codes: request.reference_codes,
@@ -612,7 +598,6 @@ fn measure<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized>(
     let gain = txiq_coefficient(i16::from(cover.gain), PhyTxIqCoefficientKind::Gain);
     let phase = txiq_coefficient(i16::from(cover.phase), PhyTxIqCoefficientKind::Phase);
     Ok(PhyTxIqCalibrationOutcome {
-        identity: request.identity,
         // SOURCE: libphy `phy_rfcal_txiq`, the gain's six bits over the
         // phase's seven.
         coefficient: ((u16::from(gain as u8) & 0x3f) << 7) | (u16::from(phase as u8) & 0x7f),
@@ -835,8 +820,7 @@ pub(crate) fn tx_iq_init<
         codes: external_dcode,
         ..
     } = read_dcodes(counter, registers, record, site)?;
-    let phase = |identity, variant, attenuation| PhyTxIqCalibrationRequest {
-        identity,
+    let phase = |variant, attenuation| PhyTxIqCalibrationRequest {
         variant,
         environment: parameters.environment,
         attenuation,
@@ -846,7 +830,7 @@ pub(crate) fn tx_iq_init<
     let initial = tx_iq_calibration::<D, K, R>(
         counter,
         registers,
-        phase(0, PhyTxIqCalibrationVariant::Initial, attenuation),
+        phase(PhyTxIqCalibrationVariant::Initial, attenuation),
         record,
     )?;
     let temperature = crate::analog::temperature::temperature(
@@ -859,7 +843,6 @@ pub(crate) fn tx_iq_init<
         counter,
         registers,
         phase(
-            1,
             PhyTxIqCalibrationVariant::Loopback,
             attenuation.saturating_sub(LOOPBACK_ATTENUATION_STEP),
         ),

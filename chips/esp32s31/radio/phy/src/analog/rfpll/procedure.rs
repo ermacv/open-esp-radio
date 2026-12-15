@@ -22,12 +22,12 @@ use crate::{
     analog::i2c::{
         Byte, FieldValue, RoutedField, analog_i2c, read_byte, read_field, write_byte, write_field,
     },
-    executor::wait::{
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    wait::{
         PhyShortDelay, Polled, SETTLE_ONE_MICRO,
         poll::{poll_ended, poll_started},
     },
-    fault::PhyFault,
-    record::{PhyRecord, Transaction, WaitSite},
 };
 
 /// A frequency of the built 2.4-GHz table, 2 400 to 2 484 MHz: the only
@@ -132,7 +132,7 @@ const SET_FREQUENCY_WAITS: u64 = {
 pub(crate) const SET_FREQUENCY_BOUND: Duration = Duration::from_micros(
     LOCK_ATTEMPTS as u64 * LOCK_SETTLE_MICROS
         + (2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 + 1) * CAP_SETTLE_MICROS
-        + SET_FREQUENCY_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+        + SET_FREQUENCY_WAITS * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The bus's waits of the tracking's search at most, each an observation
@@ -153,7 +153,7 @@ const TRACK_CAP_WAITS: u64 = {
 #[cfg(test)]
 pub(crate) const TRACK_CAP_BOUND: Duration = Duration::from_micros(
     2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 * CAP_SETTLE_MICROS
-        + TRACK_CAP_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS,
+        + TRACK_CAP_WAITS * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a table run waits: the switch's two settles and a settle
@@ -244,9 +244,7 @@ struct Bus<'a, K: ?Sized, R> {
     site: WaitSite,
 }
 
-impl<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized, R: SharedPhyAccess>
-    Bus<'_, K, R>
-{
+impl<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess> Bus<'_, K, R> {
     fn write_field(&mut self, value: FieldValue) -> Result<(), PhyFault> {
         write_field(self.counter, self.registers, value, self.record, self.site)
     }
@@ -295,7 +293,7 @@ impl<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized, R: SharedPhyA
 /// keeps its byte and `site`.
 pub(crate) fn set_frequency<
     D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -384,7 +382,7 @@ impl CapSearch {
 /// not (`phy_rfpll_cap_init_cal_track` returns after it).
 fn cap_search<
     D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 >(
     bus: &mut Bus<'_, K, R>,
@@ -409,10 +407,7 @@ fn cap_search<
 
 /// `phy_read_pll_cap`: the calibrated capacitor, its low byte and its
 /// ninth bit, two bus reads.
-fn calibrated_cap<
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
-    R: SharedPhyAccess,
->(
+fn calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
 ) -> Result<u16, PhyFault> {
     let low = bus.read_byte(CALIBRATED_LOW)?;
@@ -431,7 +426,7 @@ fn calibrated_cap<
 ///
 /// [`PhyFault::AnalogBus`]: a read's wait ran out; the record keeps its
 /// byte and `site`.
-pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -458,10 +453,7 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::executor::wait::Wait
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out; the record
 /// keeps its byte and `site`.
-pub(crate) fn track_cap<
-    D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+pub(crate) fn track_cap<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -481,7 +473,7 @@ pub(crate) fn track_cap<
 /// enters the sum as the vendor's sixteen-bit request, wrapped.
 fn search<
     D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 >(
     bus: &mut Bus<'_, K, R>,
@@ -528,7 +520,7 @@ fn search<
 /// set.
 pub(crate) fn set_table_frequency<
     D: PhyShortDelay,
-    K: SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,

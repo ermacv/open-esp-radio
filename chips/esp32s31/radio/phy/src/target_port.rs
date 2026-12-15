@@ -1,16 +1,12 @@
-//! Complete ESP32-S31 target port for the recovered PHY transitions.
+//! The ESP32-S31 target port of the PHY's procedures.
 //!
-//! This module owns the target-side composition of the individual PHY state
-//! machines. Runtime RX/TX calibration executes synchronously after physical
-//! admission; asynchronous time remains available to longer registration,
-//! tracking and lifecycle edges. Applications inject timing capabilities and
-//! an optional observer; they must not reconstruct the recovered hardware
-//! contract.
+//! This module composes the PHY's procedures over the target's registers.
+//! RX/TX calibration runs as plain functions; a procedure is `async` only
+//! where it waits on the timer (the registration, the wake, the channel's
+//! switch). Applications inject the timer and an optional observer.
 
-use crate::executor::wait::{Kind, PhyShortDelay, delay};
+use crate::wait::{Kind, PhyShortDelay, delay};
 use oer_portable_clock::Timer;
-
-use core::marker::PhantomData;
 
 mod baseband;
 pub(crate) mod bluetooth;
@@ -21,7 +17,7 @@ mod registration;
 mod rf_init;
 pub(crate) mod tracking;
 
-use crate::{channel::ChannelRequest, state::PhyState, target_executor::PhyTargetPortError};
+use crate::{channel::ChannelRequest, port_error::PhyTargetPortError, state::PhyState};
 
 mod owner;
 pub use owner::{
@@ -84,7 +80,7 @@ const MAC_CHANNEL_IDLE_SETTLE_US: u64 = 5;
 
 /// Optional, synchronous target observations which cannot affect PHY state.
 ///
-/// Production integrations normally use [`NoopPhyTargetObserver`]. Diagnostic
+/// Production integrations normally use [`NoopPhyObserver`]. Diagnostic
 /// code can implement this trait to compare a completed Rust result with ROM or to
 /// capture diagnostic MMIO without placing either dependency in this crate.
 /// The observer, shared by the callbacks of one operation. A callback takes
@@ -105,7 +101,7 @@ impl<'o, O> ObserverSlot<'o, O> {
     }
 }
 
-pub trait PhyTargetObserver {
+pub trait PhyObserver {
     /// One completed or expired readiness wait, measured after the 2-us settle.
     fn tx_sar_wait(&mut self, _elapsed_micros: u64, _observations: u16, _ready: bool) {}
     /// Emitted only after the sensor child commits its observed temperature.
@@ -115,9 +111,9 @@ pub trait PhyTargetObserver {
 /// Observer used by production integrations which need no diagnostic side
 /// channel.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct NoopPhyTargetObserver;
+pub struct NoopPhyObserver;
 
-impl PhyTargetObserver for NoopPhyTargetObserver {}
+impl PhyObserver for NoopPhyObserver {}
 
 /// How a tracking pass failed: its child's error, the record keeping its
 /// site.
@@ -185,7 +181,7 @@ impl<P> MacChannelSwitch
 /// A wait refused, the MAC not idle within its polls, or `select`'s error.
 pub(crate) async fn with_mac_stopped<
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     C: MacChannelSwitch,
     E: From<PhyTargetPortError>,
 >(
@@ -211,7 +207,7 @@ pub(crate) async fn with_mac_stopped<
             .await
             .map_err(waited)?;
     }
-    Err(E::from(PhyTargetPortError::HardwareEdgeTimedOut))
+    Err(E::from(PhyTargetPortError::WaitRanOut))
 }
 
 /// Why a channel's selection or switch did not complete.
@@ -231,89 +227,43 @@ impl From<PhyTargetPortError> for ChannelError {
     }
 }
 
-/// The leaf completer of the target ports, waiting on their timer.
-struct TargetCompleter<'t, D, T> {
-    timer: &'t T,
-    short: PhantomData<D>,
-}
-
-impl<'t, D, T> TargetCompleter<'t, D, T> {
-    const fn new(timer: &'t T) -> Self {
-        Self {
-            timer,
-            short: PhantomData,
-        }
-    }
-}
-
-impl<
-    D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
-> TargetCompleter<'_, D, T>
-{
-    async fn select_channel_hal<P, O: PhyTargetObserver>(
-        &self,
-        state: &mut PhyState,
-        request: ChannelRequest,
-        channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
-        observer: &mut O,
-    ) -> Result<(), ChannelError> {
-        channel::channel::<D, _, _, _>(
-            self.timer,
-            channel,
-            observer,
-            state,
-            crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
-            request,
-        )
-        .map_err(ChannelError::Channel)
-    }
-
-    async fn switch_channel_hal_with_mac_restart<P, O: PhyTargetObserver>(
-        &self,
-        state: &mut PhyState,
-        request: ChannelRequest,
-        channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
-        observer: &mut O,
-    ) -> Result<(), ChannelError> {
-        with_mac_stopped::<D, _, _, _>(self.timer, channel, async |channel| {
-            self.select_channel_hal(state, request, channel, observer)
-                .await
-        })
-        .await
-    }
-}
-
 /// Select a PHY channel with the same finite target contract used by cold
 /// registration, through a temporary borrow of the complete HAL owner.
 ///
 /// The raw state is not a registration proof, so this entry stays inside the
 /// crate; callers select channels through the concurrent domain.
-pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyTargetObserver>(
-    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
+pub(crate) async fn select_phy_channel_with_hal<D: PhyShortDelay, P, O: PhyObserver>(
+    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally),
     state: &mut PhyState,
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), ChannelError> {
-    TargetCompleter::<D, _>::new(timer)
-        .select_channel_hal(state, request, channel, observer)
-        .await
+    channel::channel::<D, _, _, _>(
+        timer,
+        channel,
+        observer,
+        state,
+        crate::analog::pbus::PhyForceTxRxDepth::OUTERMOST,
+        request,
+    )
+    .map_err(ChannelError::Channel)
 }
 
 /// Stop, retune and restart through a temporary borrow of the HAL owner.
 pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<
     D: PhyShortDelay,
     P,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 >(
-    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally),
+    timer: &(impl Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally),
     state: &mut PhyState,
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
 ) -> Result<(), ChannelError> {
-    TargetCompleter::<D, _>::new(timer)
-        .switch_channel_hal_with_mac_restart(state, request, channel, observer)
-        .await
+    with_mac_stopped::<D, _, _, _>(timer, channel, async |channel| {
+        select_phy_channel_with_hal::<D, _, _>(timer, state, request, channel, observer).await
+    })
+    .await
 }

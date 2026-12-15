@@ -25,15 +25,15 @@ use oer_chips_esp32s31_hal::{
     types::{PhyBbpllCalibration, PhyFrequencyControl},
 };
 
-use super::{PhyTargetObserver, PhyTargetPortError, TargetCompleter, Timer};
+use super::{PhyObserver, PhyTargetPortError, Timer};
 use crate::{
     analog::pbus::{ForceTxRx, force_txrx},
     channel::ChannelRequest,
-    executor::wait::{Kind, PhyShortDelay, delay},
     fault::PhyFault,
     record::WaitSite,
     scope::{Level, within_waiting},
     state::PhyState,
+    wait::{Kind, PhyShortDelay, delay},
 };
 
 /// The samples of a busy I2C master after its reset pulse, each 1 µs
@@ -90,7 +90,7 @@ struct ForceHeld<'r, 't, D, T, R> {
 impl<D, T, R> Level for ForceHeld<'_, '_, D, T, R>
 where
     D: PhyShortDelay,
-    T: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
     type Fault = core::convert::Infallible;
@@ -156,7 +156,7 @@ pub(super) async fn before_calibration<D, T, R>(
 ) -> Result<Result<(), Host>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
 {
     frequency::reset_module(registers);
@@ -210,7 +210,7 @@ where
 ///   between the vendor's families are listed for step 13 in
 ///   oer-notes/research/671-yields-2026-12-13.md.
 pub(super) async fn registration<D, T, R, O>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
@@ -218,11 +218,10 @@ pub(super) async fn registration<D, T, R, O>(
 ) -> Result<Result<(), PhyRegisterFailure>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
-    let timer = completer.timer;
     let held = ForceHeld::<D, T, R> {
         timer,
         registers,
@@ -245,12 +244,13 @@ where
                     },
                     async |clock: &mut CalibrationClock<'_, R>| {
                         if let Err(fault) =
-                            super::rf_init::rf_init(completer, clock.registers, state).await?
+                            super::rf_init::rf_init::<D, _, _>(timer, clock.registers, state)
+                                .await?
                         {
                             return Ok(Err(PhyRegisterFailure::Rf(fault)));
                         }
-                        if let Err(failure) = super::baseband::baseband(
-                            completer,
+                        if let Err(failure) = super::baseband::baseband::<D, _, _, _>(
+                            timer,
                             clock.registers,
                             observer,
                             state,
@@ -288,7 +288,7 @@ where
         if oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
             oer_chips_esp32s31_hal::radio::phy::registers::analog_master(held.registers),
             FINAL_BYTE,
-            crate::executor::wait::poll::observed(timer, crate::executor::wait::Polled::BusCommand),
+            crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
         )
         .is_err()
         {

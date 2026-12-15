@@ -15,7 +15,7 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 use crate::{
     PhyConfig, PhyState, RomShortDelay,
     calibration::baseband::PhyBbInitFailure as Failure,
-    target_port::{NoopPhyTargetObserver, PhyTargetPortError, TargetCompleter},
+    target_port::{NoopPhyObserver, PhyTargetPortError},
 };
 
 use crate::target_port::baseband::{Stop, channel, receive, transmit};
@@ -79,10 +79,15 @@ fn program_on<A: Answers>(
     let log = &*log;
     let timer = super::Stepping(log.time());
     with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, A>| {
-        super::run(crate::target_port::baseband::baseband(
-            &TargetCompleter::<RomShortDelay, _>::new(&timer),
+        super::run(crate::target_port::baseband::baseband::<
+            RomShortDelay,
+            _,
+            _,
+            _,
+        >(
+            &timer,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             crate::channel::REGISTRATION_CHANNEL,
         ))
@@ -105,18 +110,17 @@ async fn vendor_order<A: Answers>(
         system::owner::SharedPhyAccess,
         types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
     };
-    let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
     hardware.enable_phy_calibration_clock();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
-    transmit(&completer, hardware, state).await?;
+    transmit::<RomShortDelay, _, _>(timer, hardware, state).await?;
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
-    receive(&completer, hardware, state)?;
+    receive::<RomShortDelay, _, _>(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
-    channel(
-        &completer,
+    channel::<RomShortDelay, _, _, _>(
+        timer,
         hardware,
-        &mut NoopPhyTargetObserver,
+        &mut NoopPhyObserver,
         state,
         crate::channel::REGISTRATION_CHANNEL,
     )?;
@@ -326,10 +330,15 @@ fn the_core_s_take_down_follows_the_program_s() {
     let timer = super::Stepping(log.time());
     let mut state = PhyState::new(PhyConfig::production());
     let answer = with_sensed_hardware(&log, memories, |hardware: &mut Hardware<'_, '_, _>| {
-        let answer = super::run(crate::target_port::baseband::baseband(
-            &TargetCompleter::<RomShortDelay, _>::new(&timer),
+        let answer = super::run(crate::target_port::baseband::baseband::<
+            RomShortDelay,
+            _,
+            _,
+            _,
+        >(
+            &timer,
             hardware,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             &mut state,
             crate::channel::REGISTRATION_CHANNEL,
         ));
@@ -464,8 +473,7 @@ fn the_rx_saturation_is_reset_off_before_its_check_and_on_after_the_gain_table()
     assert_eq!((off.marker, off.word), (on.marker, on.word));
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
-        let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
-        receive(&completer, hardware, state)
+        receive::<RomShortDelay, _, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
     let writes: std::vec::Vec<_> = log
@@ -514,8 +522,7 @@ fn the_saturation_control_s_bit_26_is_set_before_the_check() {
     assert_eq!(bit.word, off.word);
     let mut log = JournalLog::new(models());
     let answer = over(&mut log, async |timer, hardware, state| {
-        let completer = TargetCompleter::<RomShortDelay, _>::new(timer);
-        receive(&completer, hardware, state)
+        receive::<RomShortDelay, _, _>(timer, hardware, state)
     });
     assert!(answer.is_ok());
     let mut before = 0;

@@ -13,7 +13,7 @@ use oer_chips_esp32s31_hal::{
     types::PhyBbpllCalibration,
 };
 
-use super::{PhyTargetPortError, TargetCompleter, Timer};
+use super::{PhyTargetPortError, Timer};
 use crate::{
     analog::{
         crystal_duty::{FIRST_PASS, crystal_duty},
@@ -26,10 +26,10 @@ use crate::{
         pbus::pbus_clear,
     },
     calibration::cold::ColdResults,
-    executor::wait::{Kind, PhyShortDelay, delay},
     fault::PhyFault,
     record::WaitSite,
     state::PhyState,
+    wait::{Kind, PhyShortDelay, delay},
 };
 
 /// The interval after the analog supply's opening.
@@ -44,16 +44,15 @@ const POST_I2C_MICROS: u64 = 10;
 /// The radio's failure is the inner answer, with its site in the record;
 /// the port's (a refused wait, a HAL invariant) the outer.
 pub(super) async fn rf_init<D, T, R>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     state: &mut PhyState,
 ) -> Result<Result<(), PhyFault>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
 {
-    let timer = completer.timer;
     let record = state.record_mut();
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
 

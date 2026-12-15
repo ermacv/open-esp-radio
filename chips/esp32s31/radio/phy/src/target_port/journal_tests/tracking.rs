@@ -20,10 +20,10 @@ use crate::{
     PhyConfig, PhyState, RomShortDelay,
     analog::pbus::{ForceTxRx, PhyForceTxRxDepth},
     channel::ChannelRequest,
+    port_error::PhyTargetPortError,
     record::WaitSite,
-    target_executor::PhyTargetPortError,
     target_port::{
-        NoopPhyTargetObserver, PhyGrantProtectPort,
+        NoopPhyObserver, PhyGrantProtectPort,
         tracking::{Stop, calibration},
     },
     tracking::calibration::PhyCalibrationTrackingFailure as Failure,
@@ -273,7 +273,7 @@ fn program<A: Answers>(
             timer,
             hardware,
             grant,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             TUNED,
             decided.calibration(),
@@ -304,7 +304,7 @@ fn common_inner<A: Answers>(
     crate::target_port::channel::channel::<RomShortDelay, _, _, _>(
         timer,
         hardware,
-        &mut NoopPhyTargetObserver,
+        &mut NoopPhyObserver,
         state,
         PhyForceTxRxDepth::OUTERMOST.nested(),
         request,
@@ -351,7 +351,7 @@ fn transmit_inner<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
 ) -> Result<(), Failure> {
-    let mut observer = NoopPhyTargetObserver;
+    let mut observer = NoopPhyObserver;
     let slot = crate::target_port::ObserverSlot::new(&mut observer);
     let (dc, record) = state.tx_dc_and_record();
     let _measurements = crate::target_port::calibration::tx_dc_pwdet::<RomShortDelay, _, _>(
@@ -438,10 +438,7 @@ fn vendor_order<A: Answers>(
     }
     grant.set_grant_protect(true).expect("the grant is free");
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-    <RomShortDelay as crate::executor::wait::PhyShortDelay>::settle(
-        timer,
-        crate::executor::wait::SETTLE_TWO_MICROS,
-    );
+    <RomShortDelay as crate::wait::PhyShortDelay>::settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
     crate::analog::pbus::force_txrx::<RomShortDelay, _>(timer, hardware, ForceTxRx::Hold);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
@@ -593,7 +590,7 @@ fn a_branch_that_ended_is_not_repeated_at_the_same_delta() {
             &timer,
             hardware,
             &mut grant,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             &mut state,
             TUNED,
             decided.calibration(),
@@ -925,14 +922,14 @@ fn pass<A: Answers>(
 > {
     over(log, prepare, async |timer, hardware, grant, state| {
         let measured =
-            crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyTargetObserver)
+            crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyObserver)
                 .map_err(crate::target_port::TargetPhyParamTrackingError::Step)?;
         let decided = decided(state, measured, how);
         crate::target_port::pass::pass::<RomShortDelay, _, _, _, _>(
             timer,
             hardware,
             grant,
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             state,
             TUNED,
             decided,
@@ -1015,7 +1012,7 @@ async fn vendor_pass(
         timer,
         hardware,
         grant,
-        &mut NoopPhyTargetObserver,
+        &mut NoopPhyObserver,
         state,
         TUNED,
         decided.calibration(),
@@ -1580,7 +1577,7 @@ fn vendor_rfpll<A: Answers>(
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     grant.set_grant_protect(true).expect("the grant is free");
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
-    RomShortDelay::settle(timer, crate::executor::wait::SETTLE_TWO_MICROS);
+    RomShortDelay::settle(timer, crate::wait::SETTLE_TWO_MICROS);
     frequency::observe_software_frequency_boundary(hardware);
     let search = crate::analog::rfpll::track_cap::<RomShortDelay, _>(
         timer,
@@ -1737,7 +1734,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
         panic!("both ran")
     };
     assert_eq!(vendor.answer, Err(crate::fault::PhyFault::AnalogBus));
-    assert_eq!(ours.answer, Err(PhyTargetPortError::HardwareEdgeTimedOut));
+    assert_eq!(ours.answer, Err(PhyTargetPortError::WaitRanOut));
     assert_eq!(ours.edges, vendor.edges);
     let [(true, _), (false, _)] = ours.edges[..] else {
         panic!("the grant asked and released: {:?}", ours.edges)
@@ -1870,7 +1867,7 @@ fn stretch<A: Answers>(
             &counter,
             hardware,
             &mut Free(false),
-            &mut NoopPhyTargetObserver,
+            &mut NoopPhyObserver,
             &mut state,
             TUNED,
             decided,

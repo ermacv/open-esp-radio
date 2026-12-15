@@ -37,16 +37,16 @@ use oer_chips_esp32s31_hal::{
     types::{BasebandMode, PhyForcedDigitalGain, PhyTxPowerTracking},
 };
 
-use super::{PhyTargetObserver, PhyTargetPortError, TargetCompleter, Timer};
+use super::{PhyObserver, PhyTargetPortError, Timer};
 use crate::{
     calibration::baseband::{
         PhyBbInitFailure as Failure, PhyBbTemperaturePass, REGISTER_INIT, RX_TABLE_INIT,
     },
     channel::ChannelRequest,
-    executor::wait::PhyShortDelay,
     record::WaitSite,
     scope::{Level, within_waiting},
     state::PhyState,
+    wait::PhyShortDelay,
 };
 
 /// What ends the program before its end: the radio's failure, its site in
@@ -122,7 +122,7 @@ impl<R: PhyInitializationAccess> Level for ForcedGain<'_, R> {
 /// tunes to is `request`. The radio's failure is the inner
 /// answer, with its site in the record; the port's the outer.
 pub(super) async fn baseband<D, T, R, O>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
@@ -130,9 +130,9 @@ pub(super) async fn baseband<D, T, R, O>(
 ) -> Result<Result<(), Failure>, PhyTargetPortError>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     registers.enable_phy_calibration_clock();
     let calibrated = within_waiting(
@@ -145,11 +145,11 @@ where
                     registers: &mut *mode.registers,
                 },
                 async |gain: &mut ForcedGain<'_, R>| {
-                    transmit(completer, gain.registers, state).await
+                    transmit::<D, _, _>(timer, gain.registers, state).await
                 },
             )
             .await?;
-            receive(completer, mode.registers, state)?;
+            receive::<D, _, _>(timer, mode.registers, state)?;
             // REDUNDANT: the AGC's second enable (`phy_bb_init`'s, after the RX
             // table's init enabled it): its first write clears the disable bit
             // (`AGC_ANTENNA_CONTROL` bit 29), which is clear already: no disabler
@@ -161,7 +161,7 @@ where
             // RX gain, the register init and the AGC's updates rewrote the AGC's
             // registers; only the stand can show it, so the enable stays whole.
             crate::hardware::enable_phy_agc(mode.registers);
-            channel(completer, mode.registers, observer, state, request)
+            channel::<D, _, _, _>(timer, mode.registers, observer, state, request)
         },
     )
     .await;
@@ -181,21 +181,20 @@ where
 /// Under the forced gain: the TX chain, TX CFR, the Bluetooth step and PBUS
 /// memory.
 pub(super) async fn transmit<D, T, R>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     state: &mut PhyState,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let (results, record) = state.tx_results_and_record();
-    let done =
-        match super::calibration::tx_chain::<D, _>(completer.timer, registers, results, record) {
-            Ok(done) => done,
-            Err(failure) => return Err(Stop::Failure(failure)),
-        };
+    let done = match super::calibration::tx_chain::<D, _>(timer, registers, results, record) {
+        Ok(done) => done,
+        Err(failure) => return Err(Stop::Failure(failure)),
+    };
     state.apply_tx_chain_temperature();
     crate::calibration::baseband::tx_cfr(registers);
     // REDUNDANT: the Bluetooth TX gain step at a Wi-Fi registration: a
@@ -211,8 +210,8 @@ where
     // itself changes. Not known: the gain memory, which has no read port,
     // and how far two runs of one build differ (each build ran once). So
     // it stays.
-    super::bluetooth::bluetooth_tx_gain_init(
-        completer,
+    super::bluetooth::bluetooth_tx_gain_init::<D, _, _>(
+        timer,
         registers,
         state,
         done,
@@ -230,17 +229,17 @@ where
 /// RX IQ, the RX table, the saturation check around RX gain, the register
 /// init and the AGC's updates.
 pub(super) fn receive<D, T, R>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     state: &mut PhyState,
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
 {
     let temperature = crate::analog::temperature::temperature(
-        completer.timer,
+        timer,
         registers,
         state.record_mut(),
         WaitSite::BasebandTemperatureSecond,
@@ -253,13 +252,9 @@ where
     })?;
     state.apply_temperature_outcome(temperature);
     let parameters = state.rx_iq_parameters();
-    let coefficient = crate::rx::iq::rx_iq_init::<D, _, _>(
-        completer.timer,
-        registers,
-        &parameters,
-        state.record_mut(),
-    )
-    .map_err(|fault| Stop::Failure(Failure::RxIq(fault)))?;
+    let coefficient =
+        crate::rx::iq::rx_iq_init::<D, _, _>(timer, registers, &parameters, state.record_mut())
+            .map_err(|fault| Stop::Failure(Failure::RxIq(fault)))?;
     state.apply_rx_iq_outcome(coefficient);
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
     // SOURCE: libphy `phy_bb_init` +0xf6..+0x104: bit 26 of the saturation
@@ -270,7 +265,7 @@ where
     // the disabling one, before the saturation check.
     oer_chips_esp32s31_hal::radio::phy::agc::disable_rf_rx_saturation(registers);
     let saturation = crate::rx::saturation::rx_saturation::<D, _>(
-        completer.timer,
+        timer,
         registers,
         state.record_mut(),
         WaitSite::RxSaturation,
@@ -279,7 +274,7 @@ where
     state.apply_rx_saturation(saturation);
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<D, _, _>(completer.timer, registers, parameters, tables, record)
+    crate::rx::gain::rx_gain::<D, _, _>(timer, registers, parameters, tables, record)
         .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
     state.commit_rx_gain_tables();
     // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
@@ -305,7 +300,7 @@ where
 /// The channel, whole, inside the registration's force-TX/RX pair; what
 /// it reads and tunes is the state's.
 pub(super) fn channel<D, T, R, O>(
-    completer: &TargetCompleter<'_, D, T>,
+    timer: &T,
     registers: &mut R,
     observer: &mut O,
     state: &mut PhyState,
@@ -313,12 +308,12 @@ pub(super) fn channel<D, T, R, O>(
 ) -> Result<(), Stop>
 where
     D: PhyShortDelay,
-    T: Timer + oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally,
+    T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     super::channel::channel::<D, _, _, _>(
-        completer.timer,
+        timer,
         registers,
         observer,
         state,

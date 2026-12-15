@@ -350,7 +350,7 @@ pub(crate) fn trigger_phy_tx_dc_measurement(registers: &mut impl SharedPhyAccess
     registers.trigger_tx_dc_measurement();
 }
 
-/// Read one TX-DC readiness sample. Repetition remains an executor decision.
+/// Read one TX-DC readiness sample. Repetition is the caller's poll.
 pub(crate) fn read_phy_tx_dc_ready_status(registers: &mut impl SharedPhyAccess) -> bool {
     registers.tx_dc_measurement_is_ready()
 }

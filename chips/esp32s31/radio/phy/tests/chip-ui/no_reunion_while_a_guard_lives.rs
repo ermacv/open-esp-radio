@@ -3,7 +3,7 @@ use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::radio::domain::RadioDomain;
 use oer_chips_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyPlace, RomShortDelay, executor::wait::WaitTally,
+    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
 };
 use oer_portable_memory::Occupied;
 
@@ -27,7 +27,7 @@ pub async fn reunite<T>(
         timer,
     );
     let Ok(registered) =
-        oer_chips_esp32s31_radio_phy::register(place, &sensor, NoopPhyTargetObserver).await
+        oer_chips_esp32s31_radio_phy::register(place, &sensor, NoopPhyObserver).await
     else {
         return;
     };

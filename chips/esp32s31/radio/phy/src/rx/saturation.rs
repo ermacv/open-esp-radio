@@ -85,7 +85,7 @@ pub(crate) const RX_SATURATION_BOUND: oer_portable_time::Duration =
 /// neither can fail.
 struct DebugMode<
     'a,
-    D: crate::executor::wait::PhyShortDelay,
+    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > {
@@ -95,7 +95,7 @@ struct DebugMode<
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
+    D: crate::wait::PhyShortDelay,
     K: oer_portable_settle::SettleCounter + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for DebugMode<'_, D, K, R>
@@ -133,8 +133,8 @@ impl<
 /// [`crate::fault::PhyFault::Pbus`]: a force test ran out; the record
 /// keeps its command and `site`.
 pub(crate) fn rx_saturation<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,

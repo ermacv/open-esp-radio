@@ -1,7 +1,7 @@
 # ESP32-S31 PHY architecture
 
-This crate owns S31 RF algorithms, calibration state and finite hardware
-transitions. It consumes typed HAL operations; it does not link the vendor PHY
+This crate owns S31 RF algorithms, calibration state and the PHY's
+procedures over the hardware. It consumes typed HAL operations; it does not link the vendor PHY
 library. Protocol runtimes own their MAC, descriptors, interrupt routes and
 connection state. In the built tree a probe holds the shared radio domain
 and calls the PHY's lifecycle, retune and tracking itself.
@@ -59,7 +59,7 @@ replay.
 | [Calibration](src/calibration/registration.rs), [analog](src/analog.rs), [RX](src/rx.rs), [TX](src/tx.rs) | Finite measurements, searches, ordered hardware actions and their results | No network sockets or protocol scheduling policy |
 | [PHY state](src/state.rs) | Configuration, calibration results and temperature references | Values do not grant register access |
 | [The one owner](src/owner.rs) and its [target operations](src/target_port/owner.rs) | The state's place, the registered handle, the proofs of RF open and closed, and when a tracking pass is due | The registered state has its own type; RF open and closed are proofs the operations take and give |
-| [Tracking graphs](src/tracking.rs) and [executor](src/executor.rs) | Execute selected children and validate their completions | No independent RF arbitration |
+| [Tracking](src/tracking.rs) and [waits](src/wait.rs) | The tracking pass's measure, decide and execute; the PHY's waits on the caller's timer | No independent RF arbitration |
 | [Target port](src/target_port.rs), [family PHY](../../../family/radio/phy/README.md) and [HAL PHY](../../hal/src/radio/phy.rs) | Driver sequences over owned HAL register atoms | Hardware access is borrowed from the admitted owner |
 | [Hardware coex control](../../../family/radio/coex/README.md) | Recovered timer requests, PTI, clock conversion and withdrawal accounting | Programmed timer identity is not an RF grant |
 
@@ -68,7 +68,7 @@ flowchart TD
     W[Its owner: the PHY's place and the radio domain] --> L[Radio domain]
     T[The owner's tracking timer] --> L
     P[tracking_due over the PHY state] --> T
-    L --> E[PHY finite executor]
+    L --> E[PHY procedures]
     E --> H[HAL / semantic PAC]
     H --> RF[Shared RF / PLL / analog buses / baseband]
     E --> G[Grant-protect request]
@@ -316,9 +316,9 @@ included, and the scope answers the set-up's fault, else the body's, else
 the take-down's, else the body's answer. No procedure holds a level's
 guard.
 Other required 1–20 us hardware settles are `oer_portable_settle` holds on
-the settle counter the caller gives beside its timer (`executor::wait::PhyTimer`):
+the settle counter the caller gives beside its timer (`wait::PhyTimer`):
 on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
-A timer made with `PhyTimer::counted` tells its tally (`executor::wait::WaitTally`)
+A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle, a
 completion or bus-busy wait),
 with the microseconds asked and taken; `PhyTimer::new`'s tally counts nothing
@@ -378,8 +378,8 @@ mode, the loopback, the tone and the correction modes is held by a test of
 each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
 restoration. Longer registration, tracking and lifecycle operations wait on
-the caller's `oer_portable_clock::Timer` through `executor::wait::delay` and its
-`executor::wait::Kind`.
+the caller's `oer_portable_clock::Timer` through `wait::delay` and its
+`wait::Kind`.
 
 Direct PBus, analog-I2C and TX-DC/PWDET status observations use a named
 20 µs observation settle on the settle counter, including a final observation
@@ -495,9 +495,9 @@ Finite execution limits are separate from those timing mechanisms:
 
 | Mechanism | Established bound | Limitation |
 | --- | --- | --- |
-| [Direct bus polling](src/executor/wait/poll.rs) and [target executor](src/target_executor.rs) | Finite observations per PBus/I2C operation; typed failure on exhaustion | Requires each MMIO access to return; nested operations have separate observation budgets |
+| [Direct bus polling](src/wait/poll.rs) and [the port's error](src/port_error.rs) | Finite observations per PBus/I2C operation; typed failure on exhaustion | Requires each MMIO access to return; nested operations have separate observation budgets |
 | [DC/IQ estimator](src/calibration/estimator.rs) | Finite readiness samples, then measurement/start cleanup on missing-ready | Cleanup and settle calls must themselves return |
-| [Calibration executor](src/target_port/calibration.rs) | Root operation accounting and finite gain-state loops | Operation counts do not bound IRQ interference or a stalled bus access |
+| [Calibration procedures](src/target_port/calibration.rs) | Finite gain-state loops | Loop counts do not bound IRQ interference or a stalled bus access |
 | [RFPLL search](src/analog/rfpll/procedure.rs) | Both search directions terminate after finite samples, including unrecognized status values | Each sample invokes synchronous bus and settle operations |
 
 The BLE radio owner arms the independent SoC deadline service around
@@ -509,7 +509,7 @@ finite loop count cannot establish that stronger guarantee either. Failed or
 expired work cannot manufacture runnable ownership.
 
 Timing qualification must cover the complete action-to-hardware path, including
-executor-added waits, readiness retries, failure cleanup and the selected
+the procedures' waits, readiness retries, failure cleanup and the selected
 runtime adapter. Every wait of at most 100 us requires hot-path classification,
 with waits of at most 20 us reviewed first. Record the required minimum,
 first-read placement, retry predicate and bound, implementation mechanism, and
@@ -522,7 +522,7 @@ baseline first.
 
 CPU waiting time, RF exclusion and unavailable packet service are different
 quantities. Async hardware waits can release the CPU while the radio remains
-unavailable. The current executor uses bounded hardware observations where
+unavailable. The procedures use bounded hardware observations where
 there is no owned completion interrupt. Moving those observations to a timer
 does not make a long calibration harmless to traffic.
 
@@ -537,10 +537,9 @@ complete coefficient set, and failure retains the recovered cleanup and
 outer-control restoration sequence.
 
 The fixed bank encodings are generated at compile time and shared as read-only
-data. Measured DC coefficients remain in the individual transition, and entry
-encoding borrows them. Terminal products are inspected separately from hardware
-admission. Compile-time budgets cover both retained transitions and the compact
-external bindings that cross executor call boundaries.
+data. Measured DC coefficients remain in the procedure that measured them,
+and entry encoding borrows them. Compile-time budgets cover the largest values
+the procedures keep.
 
 RX diagnostics record only the root interval, its single-poll execution, three
 disjoint direct phases and clock-free path counts. They do not install callbacks

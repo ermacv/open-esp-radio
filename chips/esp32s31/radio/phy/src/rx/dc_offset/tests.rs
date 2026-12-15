@@ -28,7 +28,6 @@ fn minimum_outcome(
 ) -> PhyDcIqEstimateOutcome {
     PhyDcIqEstimateOutcome {
         request: PhyDcIqEstimateRequest {
-            iteration: attempt,
             control: MINIMUM_REQUEST.control,
             mode: MINIMUM_REQUEST.mode,
         },

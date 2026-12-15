@@ -57,7 +57,7 @@
 //!
 //! Timing types identify raw ticks, microseconds, or absolute deadlines at
 //! their owning API. The chip Wi-Fi and Bluetooth drivers are the
-//! real target consumers; host tests exercise the pure transitions without
+//! real target consumers; host tests exercise the procedures without
 //! claiming RF readiness.
 
 #[cfg(test)]
@@ -119,9 +119,9 @@ macro_rules! routed_field {
     };
 }
 
-pub mod executor;
-mod target_executor;
+mod port_error;
 mod target_port;
+pub mod wait;
 
 mod analog;
 mod calibration;
@@ -156,17 +156,16 @@ pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::PhyForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
 pub use calibration::bluetooth::PhyBluetoothTxPowerFailure;
-pub use executor::wait::PhyShortDelay;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+pub use port_error::PhyTargetPortError;
+pub use port_error::RomShortDelay;
 pub use scope::{Level, within};
 pub use state::{
     Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
     PhyWifiCalibration,
 };
-pub use target_executor::PhyTargetPortError;
-pub use target_executor::RomShortDelay;
 pub use target_port::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
 pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
@@ -178,7 +177,7 @@ pub use target_port::{
     switch_channel, track, wake,
 };
 pub use target_port::{
-    NoopPhyTargetObserver, PhyGrantProtectPort, PhyRegisterFailed, PhyTargetObserver,
+    NoopPhyObserver, PhyGrantProtectPort, PhyObserver, PhyRegisterFailed,
     TargetPhyParamTrackingError,
 };
 pub use target_port::{
@@ -188,6 +187,7 @@ pub use target_port::{
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::power::{PhyChannelPowerCap, PhyTxTargetPowerPair, PhyTxTargetPowerProfile};
+pub use wait::PhyShortDelay;
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

@@ -30,7 +30,6 @@ mod power_control_point {
 
     fn request(base: i16, serial: i16) -> PhyPowerControlPointRequest {
         PhyPowerControlPointRequest {
-            identity: 1,
             target: TARGET,
             tone_selector: 0x80,
             base_attenuation: base,
@@ -82,7 +81,6 @@ mod power_control_point {
         iterations: u8,
     ) -> Result<PhyPowerControlPointOutcome, PhyFault> {
         Ok(PhyPowerControlPointOutcome {
-            identity: 1,
             correction: i8::try_from((i16::from(attenuation) - base).max(-24))
                 .expect("a correction"),
             attenuation,

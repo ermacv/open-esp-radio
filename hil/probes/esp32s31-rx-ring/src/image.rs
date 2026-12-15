@@ -51,7 +51,7 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_radio_phy::{
-    PhyShortDelay, PhyTargetObserver, PhyTemperatureOutcome, RomShortDelay,
+    PhyObserver, PhyShortDelay, PhyTemperatureOutcome, RomShortDelay,
 };
 use oer_chips_family_platform_executor::{Executor, LevelLine, LevelNotify};
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
@@ -1768,7 +1768,7 @@ impl ConversionTally<'_> {
     }
 }
 
-impl PhyTargetObserver for &mut ConversionTally<'_> {
+impl PhyObserver for &mut ConversionTally<'_> {
     fn temperature_completed(&mut self, outcome: PhyTemperatureOutcome) {
         let mut dac = self.1;
         dac.temperature_completed(outcome);

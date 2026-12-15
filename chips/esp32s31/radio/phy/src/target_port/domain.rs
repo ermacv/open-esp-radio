@@ -4,7 +4,7 @@
 //! owner's `register` lends it the state in its place.
 
 use super::{
-    PhyInitializationAccess, PhyShortDelay, PhyState, PhyTargetObserver, TargetCompleter,
+    PhyInitializationAccess, PhyObserver, PhyShortDelay, PhyState,
     registration::{PhyRegisterFailed, registration},
 };
 
@@ -13,9 +13,7 @@ use super::{
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register_state<R, D, O>(
     timer: &(
-         impl oer_portable_clock::Timer
-         + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
+         impl oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally
      ),
     registers: &mut R,
     state: &mut PhyState,
@@ -24,12 +22,12 @@ pub async fn register_state<R, D, O>(
 where
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     // The HAL begins the registration's epoch before its first hardware edge.
     registers.begin_registration();
-    match registration(
-        &TargetCompleter::<D, _>::new(timer),
+    match registration::<D, _, _, _>(
+        timer,
         registers,
         &mut observer,
         state,

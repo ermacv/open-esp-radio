@@ -591,10 +591,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
                 rx_iq_cover::<RomShortDelay, _>(
                     counter,
                     hardware,
-                    PhyRxIqCoverRequest {
-                        identity: 4,
-                        exponent,
-                    },
+                    PhyRxIqCoverRequest { exponent },
                     record,
                     WaitSite::RxIqGain,
                 )
@@ -604,16 +601,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
             },
         )
     };
-    let outcome = |gain, phase| {
-        (
-            Ok(PhyRxIqCoverOutcome {
-                identity: 4,
-                gain,
-                phase,
-            }),
-            PhyRecord::CLEAN,
-        )
-    };
+    let outcome = |gain, phase| (Ok(PhyRxIqCoverOutcome { gain, phase }), PhyRecord::CLEAN);
     // The field holds the low fifteen bits: `1 << 15` writes zero. The
     // corrections are ratios of the words: every exponent's shift gives
     // the same.
@@ -653,7 +641,6 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
 #[test]
 fn the_rf_calibration_runs_the_cover_inside_the_tone() {
     let request = PhyRxIqRfCalibrationRequest {
-        identity: 2,
         selector: 0x80,
         attenuation: 0x30,
         exponent: 14,
@@ -1255,10 +1242,7 @@ mod bounds {
             rx_iq_cover::<RomShortDelay, _>(
                 counter,
                 registers,
-                PhyRxIqCoverRequest {
-                    identity: 0,
-                    exponent: 14,
-                },
+                PhyRxIqCoverRequest { exponent: 14 },
                 record,
                 WaitSite::RxIqGain,
             )
@@ -1270,7 +1254,6 @@ mod bounds {
                 counter,
                 registers,
                 PhyRxIqRfCalibrationRequest {
-                    identity: 0,
                     selector: 0x80,
                     attenuation: 0x30,
                     exponent: 14,

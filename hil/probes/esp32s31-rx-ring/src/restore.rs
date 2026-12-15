@@ -112,7 +112,7 @@ impl BringUpObserver for Book {
             open,
             sensor,
             timer,
-            oer_chips_esp32s31_radio_phy::NoopPhyTargetObserver,
+            oer_chips_esp32s31_radio_phy::NoopPhyObserver,
             crate::radio::Policy::CalibrationForced,
         )?;
         self.keep(

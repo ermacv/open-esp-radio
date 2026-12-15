@@ -44,8 +44,8 @@ use core::marker::PhantomData;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_hal::types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl};
 
-use crate::executor::wait::PhyShortDelay;
 use crate::scope::Level;
+use crate::wait::PhyShortDelay;
 
 /// The baseband in the calibration mode (`phy_set_mode(calibration)`):
 /// idle at its take-down. The wake's outermost level.
@@ -103,7 +103,7 @@ impl<'r, 'k, D, K: ?Sized, R> ForcedTxRx<'r, 'k, D, K, R> {
 impl<D, K, R> Level for ForcedTxRx<'_, '_, D, K, R>
 where
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyAccess,
 {
     type Fault = Infallible;
@@ -238,7 +238,7 @@ pub(crate) fn restore_channel_frequency<D: PhyShortDelay, R: SharedPhyAccess>(
         calibrating.registers,
         index,
     );
-    D::settle(counter, crate::executor::wait::SETTLE_ONE_MICRO);
+    D::settle(counter, crate::wait::SETTLE_ONE_MICRO);
     oer_chips_esp32s31_hal::radio::phy::frequency::clear_channel_switch(calibrating.registers);
 }
 
@@ -266,9 +266,9 @@ pub(crate) mod bus {
 
     use super::BbpllCalibrating;
     use crate::analog::i2c::PhyRfInitParameterSnapshot;
-    use crate::executor::wait::{PhyShortDelay, WaitTally};
     use crate::fault::PhyFault;
     use crate::record::{PhyRecord, WaitSite};
+    use crate::wait::{PhyShortDelay, WaitTally};
 
     /// `phy_i2c_init1`'s bias registers.
     pub(crate) fn bias_registers<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyAccess>(

@@ -41,11 +41,9 @@ use oer_chips_esp32s31_hal::{
 use oer_portable_settle::SettleCounter;
 
 use crate::{
-    executor::wait::{
-        PhyShortDelay, Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed,
-    },
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
+    wait::{PhyShortDelay, Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
 };
 
 /// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
@@ -78,7 +76,7 @@ const CLEAR: [ForceTest; 12] = {
 /// The longest one force test waits: its one observation settle.
 #[cfg(test)]
 pub(crate) const FORCE_TEST_BOUND: oer_portable_time::Duration =
-    oer_portable_time::Duration::from_micros(crate::executor::wait::poll::OBSERVATION_MICROS);
+    oer_portable_time::Duration::from_micros(crate::wait::poll::OBSERVATION_MICROS);
 
 /// The longest [`work_mode`] waits: its two settles.
 #[cfg(test)]
@@ -90,7 +88,7 @@ pub(crate) const WORK_MODE_BOUND: oer_portable_time::Duration =
 #[cfg(test)]
 pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
-        12 * crate::executor::wait::poll::OBSERVATION_MICROS + WORK_MODE_BOUND.as_micros(),
+        12 * crate::wait::poll::OBSERVATION_MICROS + WORK_MODE_BOUND.as_micros(),
     );
 
 /// The longest a force or a release of TX/RX waits: its two settles.

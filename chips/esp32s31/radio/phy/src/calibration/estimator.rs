@@ -21,12 +21,12 @@ use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_portable_time::Duration;
 
 use crate::{
-    executor::wait::{
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    wait::{
         PhyShortDelay, Polled, WaitTally,
         poll::{poll_ended, poll_started},
     },
-    fault::PhyFault,
-    record::{PhyRecord, Transaction, WaitSite},
 };
 
 const LINEAR_TO_DB_FRACTION: [u8; 16] =
@@ -45,8 +45,6 @@ pub enum PhyDcIqEstimateMode {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyDcIqEstimateRequest {
-    /// Parent-owned identity. ROM does not receive this field.
-    pub iteration: u8,
     pub control: u16,
     pub mode: PhyDcIqEstimateMode,
 }

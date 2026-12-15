@@ -23,11 +23,11 @@ use super::{
     loopback_gain_transaction, root_rx_on, root_tx_off, rxiq_mismatch, tone_pbus_transaction,
 };
 use crate::{
-    executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     scope::{Level, within},
     tx::iq::{PhyTxIqCoefficientKind, tx_iq_loopback},
+    wait::{PhyShortDelay, WaitTally},
 };
 
 /// The cover's passes. SOURCE: libphy `phy_rxiq_cover_mg_mp`.
@@ -101,8 +101,7 @@ pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time::Duration =
             * (9 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
                 + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
                 + RX_IQ_ESTIMATE_BOUND.as_micros())
-            + 2 * crate::analog::i2c::COMMAND_WAITS
-                * crate::executor::wait::poll::OBSERVATION_MICROS
+            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
             + RX_IQ_DATA_BOUND.as_micros(),
     );
 
@@ -113,7 +112,7 @@ pub(crate) const RX_IQ_GAIN_BOUND: oer_portable_time::Duration =
 pub(crate) const RX_IQ_INIT_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
-            + crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS
+            + crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
             + (RX_ON_FORCES as u64 + TX_OFF_FORCES as u64)
                 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
             + 2 * crate::tx::iq::TX_IQ_LOOPBACK_BOUND.as_micros()
@@ -252,11 +251,7 @@ pub(crate) fn rx_iq_cover<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Size
         phase = phase.wrapping_sub(phase_correction);
     }
     let (gain, phase) = write_coefficients(registers, gain, phase);
-    Ok(PhyRxIqCoverOutcome {
-        identity: request.identity,
-        gain,
-        phase,
-    })
+    Ok(PhyRxIqCoverOutcome { gain, phase })
 }
 
 /// The gain search's tone, a level run by [`within`]: libphy
@@ -364,7 +359,6 @@ pub(crate) fn rx_iq_rf_calibration<D: PhyShortDelay, K: SettleCounter + WaitTall
                 counter,
                 registers,
                 PhyRxIqCoverRequest {
-                    identity: request.identity,
                     exponent: request.exponent,
                 },
                 record,
@@ -429,7 +423,6 @@ pub(crate) fn rx_iq_data<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized
             counter,
             registers,
             PhyRxIqRfCalibrationRequest {
-                identity: attempt,
                 selector: request.selector,
                 attenuation: request.attenuation,
                 exponent: RF_EXPONENT,

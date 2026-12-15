@@ -1,7 +1,7 @@
 #![no_std]
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyPlace, RomShortDelay, executor::wait::WaitTally,
+    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
 };
 
 pub async fn after_close<'a, T>(place: &mut PhyPlace<'a, T, RomShortDelay>, sensor: &PoweredTemperature<'_>)
@@ -13,7 +13,7 @@ where
 {
     let mut platform = ();
     let Ok(registered) =
-        oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyTargetObserver).await
+        oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyObserver).await
     else {
         return;
     };

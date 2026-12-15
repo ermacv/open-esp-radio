@@ -1,7 +1,7 @@
 #![no_std]
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyTargetObserver, PhyPlace, RomShortDelay, executor::wait::WaitTally,
+    NoopPhyObserver, PhyPlace, RomShortDelay, wait::WaitTally,
 };
 
 /// The guard holds the place's borrow: while it lives the place gives no
@@ -15,7 +15,7 @@ where
         + WaitTally,
 {
     let Ok(registered) =
-        oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyTargetObserver).await
+        oer_chips_esp32s31_radio_phy::register(&mut *place, sensor, NoopPhyObserver).await
     else {
         return;
     };
@@ -24,7 +24,7 @@ where
     let _again = oer_chips_esp32s31_radio_phy::register(
         &mut *place, // ui-error: E0499
         sensor,
-        NoopPhyTargetObserver,
+        NoopPhyObserver,
     );
     let _ = open.state();
 }

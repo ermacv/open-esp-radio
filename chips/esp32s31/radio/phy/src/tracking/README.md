@@ -183,7 +183,7 @@ whole, under the exclusive PHY owner, over the state's tables in their place,
 as cold registration does. Its waits are bounded settles and polls; it does
 not yield. Journal tests hold the procedure's order and every way out.
 
-A PHY delay (`executor::wait::delay`) distinguishes minimum hardware settles
+A PHY delay (`wait::delay`) distinguishes minimum hardware settles
 from bus-admission and readiness retry backoff. Named nonzero settles up to
 20 µs use the synchronous short-delay backend, which counts `mcycle` at the
 adopted CPU frequency with interrupts enabled. Longer settles and all retry

@@ -16,9 +16,9 @@ use oer_portable_settle::SettleCounter;
 
 use super::{PhyTemperatureOutcome, temperature_from_code};
 use crate::{
-    executor::wait::{Polled, WaitTally, poll::observed},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
+    wait::{Polled, WaitTally, poll::observed},
 };
 
 /// The DAC's reset value: a cold start reaches the first temperature pass
@@ -166,7 +166,7 @@ pub const fn selected_from(found: TemperatureRange, code: u8) -> TemperatureRang
 pub(crate) const TEMPERATURE_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         (crate::analog::i2c::COMMAND_WAITS + 2 * crate::analog::i2c::FIELD_WRITE_WAITS)
-            * crate::executor::wait::poll::OBSERVATION_MICROS,
+            * crate::wait::poll::OBSERVATION_MICROS,
     );
 
 /// Rev0 ROM `phy_tsens_temp_read`, whole. The vendor writes the range's

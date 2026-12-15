@@ -1,12 +1,12 @@
 //! Complete calibration children on the admitted physical PHY partition.
 //!
-//! These executors borrow the existing maintenance capability. They neither
-//! acquire radio access nor publish parent calibration state. A returned child
-//! completion must still be accepted by its parent transition.
+//! These procedures borrow the registers they are lent. They neither
+//! acquire radio access nor publish parent calibration state: a child's
+//! result is its parent's to use.
 
-use super::PhyTargetObserver;
-use crate::executor::wait::PhyShortDelay;
+use super::PhyObserver;
 use crate::scope::{Level, within};
+use crate::wait::PhyShortDelay;
 
 /// The TX DC through the power detector's two fields, a level: its set-up
 /// writes 0xf0 and 0x78 (`POWER_DETECTOR_TABLE_1` 7:0 and
@@ -58,7 +58,7 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext> Level for TxDcP
 ///
 pub(crate) fn tx_dc_pwdet<
     D: PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(
     counter: &K,
@@ -82,10 +82,10 @@ pub(crate) fn tx_dc_pwdet<
 }
 
 /// The observer's conversions: each one the search's polls end, told as
-/// [`PhyTargetObserver::tx_sar_wait`].
+/// [`PhyObserver::tx_sar_wait`].
 pub(crate) struct Conversions<'s, 'o, O>(pub(crate) &'s super::ObserverSlot<'o, O>);
 
-impl<O: PhyTargetObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
+impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
     const WATCHES: bool = true;
     fn conversion(&mut self, readiness: crate::tx::sar::Readiness) {
         self.0.with(|observer| {
@@ -124,7 +124,7 @@ pub(crate) fn tx_chain<D: PhyShortDelay, K>(
     record: &mut crate::record::PhyRecord,
 ) -> Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>
 where
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 {
     use crate::calibration::baseband::{PhyBbInitFailure as Failure, PhyBbTemperaturePass};
     use crate::record::WaitSite;

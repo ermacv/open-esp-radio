@@ -4,7 +4,7 @@
 //! `0x2f82_8f44`, size `0x228`. The crystal-duty caller uses the fixed
 //! argument tuple `(0x0fa0, configuration, 10, 0, 0)`. This module owns the
 //! complete reachable twelve-iteration control loop. Its `phy_dc_iq_est`
-//! child is another Rust-owned transition, so the ROM hardware-ready spin and
+//! child is another Rust procedure, so the ROM hardware-ready spin and
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
@@ -256,8 +256,8 @@ impl<R: oer_chips_esp32s31_hal::system::owner::SharedPhyAccess> crate::scope::Le
 /// an estimate ([`crate::fault::PhyFault::EstimatorReady`]); the record
 /// keeps `site`.
 pub(crate) fn rx_dco<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -276,8 +276,8 @@ pub(crate) fn rx_dco<
 }
 
 fn rx_dco_rounds<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -336,7 +336,6 @@ fn rx_dco_rounds<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                iteration,
                 control: RX_DCO_CONTROL,
                 mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
             },
@@ -398,8 +397,8 @@ pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time::Duration =
 /// [`crate::fault::PhyFault::EstimatorReady`]: an estimate's poll never saw
 /// ready; the record keeps `site`.
 pub(crate) fn rx_dc_minimum<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
@@ -413,7 +412,6 @@ pub(crate) fn rx_dc_minimum<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                iteration: policy.attempts,
                 control: request.control,
                 mode: request.mode,
             },

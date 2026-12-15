@@ -291,7 +291,7 @@ pub(crate) fn status_byte_reads(commands: &[Command]) -> usize {
 /// an observation settle.
 pub(crate) const LOCK_SETTLE_LONGEST: u64 = 20;
 pub(crate) const CAP_SETTLE_LONGEST: u64 = 5;
-pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::executor::wait::poll::OBSERVATION_MICROS;
+pub(crate) const COMMAND_LONGEST: u64 = 2 * crate::wait::poll::OBSERVATION_MICROS;
 
 /// The sum of the waits of `runs` direct runs and their commands in
 /// `accesses`, each wait at its longest, read from the journal: a lock
@@ -736,7 +736,7 @@ fn the_ready_poll_settles_a_microsecond_between_each_two_samples_and_none_before
 /// A delay that completes settles up to `MAX` microseconds, as the ROM's.
 struct Completes<const MAX: u32>;
 
-impl<const MAX: u32> crate::executor::wait::PhyShortDelay for Completes<MAX> {
+impl<const MAX: u32> crate::wait::PhyShortDelay for Completes<MAX> {
     const MAX_MICROS: u32 = MAX;
     fn settle<K: oer_portable_settle::SettleCounter + ?Sized>(
         counter: &K,

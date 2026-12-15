@@ -281,7 +281,6 @@ fn toned<A: Answers>(hardware: &mut Marked<'_, '_, A>) {
 
 fn calibration(variant: PhyTxIqCalibrationVariant) -> PhyTxIqCalibrationRequest {
     PhyTxIqCalibrationRequest {
-        identity: 1,
         variant,
         environment: ENVIRONMENT,
         attenuation: 0x40,
@@ -383,7 +382,6 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
                     counter,
                     hardware,
                     PhyTxIqMisPowerRequest {
-                        identity: 5,
                         polarity,
                         attenuation: 0x2c,
                         selector: 0x81,
@@ -400,8 +398,8 @@ fn the_mismatch_power_measures_each_polarity_image_after_two_microseconds() {
             },
         );
         assert_eq!(
-            result.map(|outcome| (outcome.identity, outcome.power)),
-            Ok((5, [256, 288])),
+            result.map(|outcome| outcome.power),
+            Ok([256, 288]),
             "{polarity:?}"
         );
         assert_eq!(record, PhyRecord::CLEAN);
@@ -424,7 +422,6 @@ fn covered(
                 counter,
                 hardware,
                 PhyTxIqCoverRequest {
-                    identity: 1,
                     attenuation: 0x30,
                     selector: 0x80,
                     reference_codes: REFERENCE_CODES,
@@ -520,7 +517,6 @@ fn each_form_nests_its_levels_in_the_vendor_s_order() {
         assert_eq!(
             result,
             Ok(PhyTxIqCalibrationOutcome {
-                identity: 1,
                 coefficient: 0x10c4,
                 gain: -31,
                 phase: -60,

@@ -65,7 +65,7 @@ pub fn configure_i2c_master_command_memory(
 /// A wait ran out: the record keeps the byte of the host it waited for and
 /// `site`; the normal host map is restored.
 pub(crate) fn configure_i2c_initialization_stage_two<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -76,7 +76,7 @@ pub(crate) fn configure_i2c_initialization_stage_two<
     oer_chips_esp32s31_hal::peripherals::analog_bus::write_parallel_pairs(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         (0..).map_while(|index| parameter.initialization_stage_two_pair(index)),
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
@@ -132,7 +132,7 @@ pub(crate) const FIELD_WRITE_WAITS: u64 = 2 * COMMAND_WAITS;
 ///
 /// A wait ran out: the record keeps the byte it stopped at and `site`.
 pub(crate) fn write_field<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -143,7 +143,7 @@ pub(crate) fn write_field<
     oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         value,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
@@ -171,9 +171,7 @@ pub(crate) fn bus_fault(
 /// # Errors
 ///
 /// A wait ran out: the record keeps the byte and `site`.
-pub(crate) fn read_byte<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
->(
+pub(crate) fn read_byte<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     byte: Byte,
@@ -183,7 +181,7 @@ pub(crate) fn read_byte<
     oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         byte,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
@@ -196,7 +194,7 @@ pub(crate) fn read_byte<
 ///
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn write_byte<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -209,7 +207,7 @@ pub(crate) fn write_byte<
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         byte,
         value,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))
 }
@@ -222,7 +220,7 @@ pub(crate) fn write_byte<
 ///
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_field<
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
@@ -233,7 +231,7 @@ pub(crate) fn read_field<
     oer_chips_esp32s31_hal::peripherals::analog_bus::read_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(registers),
         field,
-        crate::executor::wait::poll::observed(counter, crate::executor::wait::Polled::BusCommand),
+        crate::wait::poll::observed(counter, crate::wait::Polled::BusCommand),
     )
     .map_err(|fault| bus_fault(record, site, fault.address))
 }

@@ -23,7 +23,7 @@ use crate::tracking::{
 };
 
 use super::{
-    PhyShortDelay, PhyState, PhyTargetObserver, PhyTargetPortError, TargetPhyParamTrackingError,
+    PhyObserver, PhyShortDelay, PhyState, PhyTargetPortError, TargetPhyParamTrackingError,
     radio_lifecycle, select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart,
 };
 use super::{domain::register_state, registration::PhyRegisterFailed};
@@ -40,9 +40,7 @@ use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
 /// ends the PHY is down: the borrow is the proof.
 pub struct PhyPlace<'a, T, D>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     module: PhyModule<'a>,
@@ -53,9 +51,7 @@ where
 
 impl<'a, T, D> PhyPlace<'a, T, D>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     /// Make the PHY's place in `slot`, in its owner's frame: the PHY's
@@ -99,9 +95,7 @@ where
 
 impl<T, D> Parts for PhyPlace<'_, T, D>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     type ClockOn = PhyClockOn;
@@ -129,7 +123,7 @@ macro_rules! domain_through_the_guard {
         where
             T: oer_portable_clock::Clock
                 + oer_portable_settle::SettleCounter
-                + crate::executor::wait::WaitTally,
+                + crate::wait::WaitTally,
             D: PhyShortDelay,
         {
             /// The radio's domain, reached through the guard while the PHY is
@@ -146,9 +140,7 @@ domain_through_the_guard!(RfClosed);
 
 impl<'a, T, D> RfOpen<'_, 'a, T, D>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     /// The PHY's registers, lent by the module against the open state's
@@ -165,9 +157,7 @@ where
 #[must_use = "letting the guard go takes the PHY down"]
 pub struct Registered<'p, 'a, T, D>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     /// RF is open.
@@ -231,11 +221,9 @@ pub async fn register<'p, 'a, T, D, O>(
     observer: O,
 ) -> Result<Registered<'p, 'a, T, D>, RegistrationFailure>
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     // The core first: from here every way out takes the PHY down, the
     // module's clocks' release last.
@@ -285,9 +273,7 @@ pub async fn close<'p, 'a, T, D, P>(
     _platform: &mut P,
 ) -> Result<RfClosed<'p, 'a, T, D>, CloseFailure>
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     open.close_with(|parts, on| {
@@ -342,9 +328,7 @@ pub async fn wake<'p, 'a, T, D>(
     closed: RfClosed<'p, 'a, T, D>,
 ) -> Result<RfOpen<'p, 'a, T, D>, WakeFailure>
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
 {
     closed
@@ -389,11 +373,9 @@ pub async fn select_channel<'p, 'a, T, D, P, O>(
     observer: &mut O,
 ) -> Result<RfOpen<'p, 'a, T, D>, ChannelFailure>
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     open.tune(
         request,
@@ -424,11 +406,9 @@ pub async fn switch_channel<'p, 'a, T, D, P, O>(
     observer: &mut O,
 ) -> Result<RfOpen<'p, 'a, T, D>, ChannelFailure>
 where
-    T: oer_portable_clock::Timer
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     open.tune(
         request,
@@ -465,11 +445,9 @@ pub fn measure_temperature<T, D, O>(
     observer: &mut O,
 ) -> Result<Measured, PhyTargetPortError>
 where
-    T: oer_portable_settle::SettleCounter
-        + oer_portable_clock::Clock
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let (parts, on) = open.parts_and_clock();
     let timer = parts.timer;
@@ -498,11 +476,9 @@ pub fn track<'p, 'a, T, D, O>(
     decided: Decided,
 ) -> Result<(RfOpen<'p, 'a, T, D>, PhyParamTrackingOutcome), TrackingFailure>
 where
-    T: oer_portable_settle::SettleCounter
-        + oer_portable_clock::Clock
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
     D: PhyShortDelay,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let channel = open.1;
     let (parts, on) = open.parts_and_clock();
@@ -563,7 +539,7 @@ pub(crate) fn take_down_hardware<
     timer: &(
          impl oer_portable_clock::Clock
          + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
+         + crate::wait::WaitTally
          + ?Sized
      ),
     module: &mut PhyModule<'_, P>,
@@ -584,7 +560,7 @@ pub(in crate::target_port) fn take_down_phy_registers<
     timer: &(
          impl oer_portable_clock::Clock
          + oer_portable_settle::SettleCounter
-         + crate::executor::wait::WaitTally
+         + crate::wait::WaitTally
          + ?Sized
      ),
     registers: &mut R,

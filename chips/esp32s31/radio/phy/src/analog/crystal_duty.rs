@@ -116,12 +116,12 @@ pub(crate) const CANDIDATE_MEASUREMENTS: u64 = 3 * INITIAL_SAMPLE_COUNT as u64;
 #[cfg(test)]
 const PASS_BOUND: oer_portable_time::Duration = oer_portable_time::Duration::from_micros(
     (crate::analog::i2c::FIELD_WRITE_WAITS + 2 * crate::analog::i2c::COMMAND_WAITS)
-        * crate::executor::wait::poll::OBSERVATION_MICROS
+        * crate::wait::poll::OBSERVATION_MICROS
         + crate::analog::rfpll::SET_FREQUENCY_BOUND.as_micros()
         + 13 * crate::analog::pbus::FORCE_TEST_BOUND.as_micros()
         + crate::rx::dc_offset::RX_DCO_BOUND.as_micros()
         + CANDIDATE_COUNT as u64
-            * (crate::analog::i2c::COMMAND_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS
+            * (crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS
                 + CANDIDATE_SETTLE_MICROS
                 + CANDIDATE_MEASUREMENTS * crate::rx::signal_power::SIGNAL_POWER_BOUND.as_micros())
         + 1
@@ -134,7 +134,7 @@ const PASS_BOUND: oer_portable_time::Duration = oer_portable_time::Duration::fro
 pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time::Duration =
     oer_portable_time::Duration::from_micros(
         (crate::analog::i2c::COMMAND_WAITS + crate::analog::i2c::FIELD_WRITE_WAITS)
-            * crate::executor::wait::poll::OBSERVATION_MICROS
+            * crate::wait::poll::OBSERVATION_MICROS
             + 2 * PASS_BOUND.as_micros(),
     );
 
@@ -150,8 +150,8 @@ pub(crate) const CRYSTAL_DUTY_BOUND: oer_portable_time::Duration =
 /// The first fault of a bus command, a force test, the direct frequency,
 /// the RX DCO's estimate or a measurement; the pass's take-down has run.
 pub(crate) fn crystal_duty<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -195,8 +195,8 @@ pub(crate) fn crystal_duty<
 /// set-up ([`Prepared`]), the search, the restored duty and the set-up's
 /// take-down.
 fn pass<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -208,7 +208,7 @@ fn pass<
 ) -> Result<XtalDutyPassOutcome, PhyFault> {
     // The vendor's pass reads the RX DC offset's control word here to write
     // it back at its end; ours writes the known value.
-    counter.departed(crate::executor::wait::Departure::RxDcoControlSavedByCrystalDuty);
+    counter.departed(crate::wait::Departure::RxDcoControlSavedByCrystalDuty);
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
     crate::analog::i2c::write_byte(counter, registers, DUTY, initial_duty, record, site)?;
     crate::analog::rfpll::set_frequency::<D, K>(
@@ -272,8 +272,8 @@ const fn first_candidate(initial: u8) -> u8 {
 /// The candidate search: each candidate written, its settle, then its
 /// filtered power; the lowest power wins, the first of equals.
 fn search<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -308,8 +308,8 @@ fn search<
 /// and each sample outside two thirds to three halves of their mean
 /// measured again, twice at most, the last measurement kept.
 fn candidate_power<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
@@ -361,8 +361,8 @@ fn candidate_power<
 /// force tests and the work mode, of known values all.
 pub(crate) struct Prepared<
     'a,
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > {
     counter: &'a K,
@@ -374,8 +374,8 @@ pub(crate) struct Prepared<
 
 impl<
     'a,
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > Prepared<'a, D, K, R>
 {
@@ -401,8 +401,8 @@ impl<
 }
 
 impl<
-    D: crate::executor::wait::PhyShortDelay,
-    K: oer_portable_settle::SettleCounter + crate::executor::wait::WaitTally + ?Sized,
+    D: crate::wait::PhyShortDelay,
+    K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SharedPhyContext,
 > crate::scope::Level for Prepared<'_, D, K, R>
 {

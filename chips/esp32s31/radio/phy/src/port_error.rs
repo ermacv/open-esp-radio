@@ -1,11 +1,12 @@
-//! ESP32-S31 target executors for finite PHY hardware edges.
+//! The PHY's port error and the production short delay.
 //!
-//! The recovered PHY transitions describe what must happen, while this module
-//! owns the common polling contract for the target. Time is the caller's
-//! [`oer_portable_clock::Timer`], so neither Embassy nor an RTOS becomes a dependency of
-//! the PHY crate; short settles are a [`PhyShortDelay`].
+//! [`PhyTargetPortError`] is what a procedure's fault or a refused wait
+//! becomes at the target port; [`RomShortDelay`] is the production settle.
+//! Time is the caller's [`oer_portable_clock::Timer`], so neither Embassy nor
+//! an RTOS becomes a dependency of the PHY crate; short settles are a
+//! [`PhyShortDelay`].
 
-use crate::executor::wait::PhyShortDelay;
+use crate::wait::PhyShortDelay;
 
 /// Production PHY delay provider: a named settle on the adopted rate's
 /// counter.
@@ -34,10 +35,10 @@ impl PhyShortDelay for crate::RomShortDelay {
     }
 }
 
-impl From<crate::executor::wait::PhyWaitRefused> for PhyTargetPortError {
-    fn from(refused: crate::executor::wait::PhyWaitRefused) -> Self {
+impl From<crate::wait::PhyWaitRefused> for PhyTargetPortError {
+    fn from(refused: crate::wait::PhyWaitRefused) -> Self {
         match refused {
-            crate::executor::wait::PhyWaitRefused::Deadline => Self::DeadlineOverflow,
+            crate::wait::PhyWaitRefused::Deadline => Self::DeadlineOverflow,
         }
     }
 }
@@ -53,7 +54,7 @@ impl From<crate::fault::PhyFault> for PhyTargetPortError {
             | crate::fault::PhyFault::FrequencyReady
             | crate::fault::PhyFault::EstimatorReady
             | crate::fault::PhyFault::SarReady
-            | crate::fault::PhyFault::TxDcReady => Self::HardwareEdgeTimedOut,
+            | crate::fault::PhyFault::TxDcReady => Self::WaitRanOut,
             crate::fault::PhyFault::TemperatureDac => Self::HardwareInvariant,
         }
     }
@@ -69,8 +70,7 @@ impl From<core::convert::Infallible> for PhyTargetPortError {
 /// Failure while completing a finite target PHY hardware operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyTargetPortError {
-    HardwareEdgeTimedOut,
-    HardwareCapabilityUnavailable,
+    WaitRanOut,
     HardwareInvariant,
     DeadlineOverflow,
 }
@@ -78,18 +78,9 @@ pub enum PhyTargetPortError {
 impl oer_portable_diagnostics::DiagnosticPath for PhyTargetPortError {
     fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
         path.name(match self {
-            Self::HardwareEdgeTimedOut => "HardwareEdgeTimedOut",
-            Self::HardwareCapabilityUnavailable => "HardwareCapabilityUnavailable",
+            Self::WaitRanOut => "WaitRanOut",
             Self::HardwareInvariant => "HardwareInvariant",
             Self::DeadlineOverflow => "DeadlineOverflow",
         });
     }
 }
-
-// An I2C binding whose completion names its own timeout ends an exhausted
-// wait with that completion; the others end it with the executor error.
-
-// RX gain I2C command loop, using the immediate status observations in rev0
-// phy_chip_i2c_readReg_org / phy_chip_i2c_writeReg. No settle is specified
-// between command publication and status reads. Publication and terminal
-// recognition share one named settle.

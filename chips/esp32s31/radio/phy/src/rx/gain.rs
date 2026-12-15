@@ -15,7 +15,6 @@ use crate::{
         PhyGeneratedRxGainTable, PhyRxGainBank, PhyRxGainEntry, PhyRxGainMemoryParameters,
         phy_generated_rx_gain_memory_entry,
     },
-    executor::wait::{PhyShortDelay, WaitTally},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     rx::{
@@ -29,6 +28,7 @@ use crate::{
         },
     },
     scope::{Level, within},
+    wait::{PhyShortDelay, WaitTally},
 };
 use oer_chips_esp32s31_hal::{
     system::owner::SharedPhyContext,
@@ -131,8 +131,7 @@ const DCO_UNSET: u16 = 0x100;
 pub(crate) const RX_GAIN_BOUND: oer_portable_time::Duration = {
     use crate::analog::pbus::FORCE_TEST_BOUND;
     let force = FORCE_TEST_BOUND.as_micros();
-    let field =
-        crate::analog::i2c::FIELD_WRITE_WAITS * crate::executor::wait::poll::OBSERVATION_MICROS;
+    let field = crate::analog::i2c::FIELD_WRITE_WAITS * crate::wait::poll::OBSERVATION_MICROS;
     let minimum = crate::rx::dc_offset::RX_DC_MINIMUM_BOUND.as_micros();
     // A baseband search's round: two DCO forces, two levels, two settles and
     // two minimums; a radio search's: two forces, a settle and a minimum.
@@ -207,7 +206,7 @@ fn rx_gain_whole<D: PhyShortDelay, K: SettleCounter + WaitTally + ?Sized, R: Sha
 ) -> Result<(), PhyFault> {
     // The vendor reads the control word here to write it back; ours
     // leaves it as every calibration leaves it.
-    counter.departed(crate::executor::wait::Departure::RxDcoControlSavedByRxGainTable);
+    counter.departed(crate::wait::Departure::RxDcoControlSavedByRxGainTable);
     let dc = within(ControlCleared::new(&mut *registers), |root| {
         calibrate::<D, K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
@@ -425,7 +424,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         let counter = self.counter;
         // The vendor reads the control word here to write it back; ours
         // leaves it as every calibration leaves it.
-        counter.departed(crate::executor::wait::Departure::RxDcoControlSavedByDcoStep);
+        counter.departed(crate::wait::Departure::RxDcoControlSavedByDcoStep);
         within(ControlCleared::new(registers), |cleared| {
             let registers = cleared.registers();
             let value = oer_chips_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);

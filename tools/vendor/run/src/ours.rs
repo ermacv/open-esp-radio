@@ -4,9 +4,7 @@
 
 use core::cell::{Cell, RefCell};
 
-use oer_chips_esp32s31_radio_phy::executor::wait::{
-    Departure, Edge, Kinds, Polled, Span, WaitTally, Waited,
-};
+use oer_chips_esp32s31_radio_phy::wait::{Departure, Edge, Kinds, Polled, Span, WaitTally, Waited};
 use oer_portable_settle::{SettleCounter, SettleLimit};
 use oer_tools_test_journal::{Answers, JournalLog};
 
@@ -70,7 +68,7 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
     fn waited(&self, kind: Waited, asked_micros: u64, _taken_micros: u64) {
         match kind {
             Waited::SettleSpun => {}
-            Waited::SettleTimed | Waited::Completion | Waited::BusBusy => {
+            Waited::SettleTimed | Waited::Completion => {
                 // The tally's word: the asked microseconds.
                 self.log.mark(Mark::Timer(Asked::from_micros(asked_micros)));
             }

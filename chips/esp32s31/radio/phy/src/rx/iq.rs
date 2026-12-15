@@ -105,20 +105,17 @@ const fn bounded_rxiq_coefficient(value: i8, kind: PhyRxIqCoefficientKind) -> i8
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqCoverRequest {
-    pub identity: u8,
     pub exponent: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqCoverOutcome {
-    pub identity: u8,
     pub gain: i8,
     pub phase: i8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationRequest {
-    pub identity: u8,
     pub selector: u16,
     pub attenuation: u8,
     pub exponent: u8,

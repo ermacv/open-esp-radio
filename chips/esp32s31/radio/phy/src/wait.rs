@@ -13,12 +13,12 @@ use oer_portable_time::Duration;
 
 pub(crate) mod poll;
 
+#[cfg(test)]
+pub(crate) mod test_clock;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
-    /// Executor backoff before retrying hardware-bus admission.
-    /// This classification does not establish a vendor-required interval.
-    BusBusy,
-    /// Executor backoff before the next completion/readiness observation.
+    /// A wait before the next completion or readiness observation.
     /// A completion predicate alone does not require a delay before sampling.
     Completion,
     /// Minimum settling interval after a hardware state change.
@@ -48,8 +48,6 @@ pub enum Waited {
     SettleTimed,
     /// A [`Kind::Completion`] wait on the timer.
     Completion,
-    /// A [`Kind::BusBusy`] wait on the timer.
-    BusBusy,
 }
 
 /// A read of readiness the PHY makes with no wait before it, by what it
@@ -417,7 +415,6 @@ pub fn delay<S: PhyShortDelay, T: Timer + SettleCounter + WaitTally + ?Sized>(
                 match kind {
                     Kind::Settle => Waited::SettleTimed,
                     Kind::Completion => Waited::Completion,
-                    Kind::BusBusy => Waited::BusBusy,
                 }
             }
             (None, _) => return Err(PhyWaitRefused::Deadline),

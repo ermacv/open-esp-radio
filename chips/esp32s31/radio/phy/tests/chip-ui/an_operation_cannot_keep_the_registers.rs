@@ -1,6 +1,6 @@
 #![no_std]
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature;
-use oer_chips_esp32s31_radio_phy::{NoopPhyTargetObserver, RfOpen, RomShortDelay, executor::wait::WaitTally, tracking::Decided};
+use oer_chips_esp32s31_radio_phy::{NoopPhyObserver, RfOpen, RomShortDelay, wait::WaitTally, tracking::Decided};
 
 pub fn hold<T>(mut open: RfOpen<'_, '_, T, RomShortDelay>, sensor: &PoweredTemperature<'_>, decided: Decided)
 where
@@ -10,7 +10,7 @@ where
         + WaitTally,
 {
     let _ = open.radio();
-    let pass = oer_chips_esp32s31_radio_phy::track(open, sensor, NoopPhyTargetObserver, decided);
+    let pass = oer_chips_esp32s31_radio_phy::track(open, sensor, NoopPhyObserver, decided);
     #[cfg(ui_reject)]
     let _ = open.radio(); // ui-error: E0382
     drop(pass);

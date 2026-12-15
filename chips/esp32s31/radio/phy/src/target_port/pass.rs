@@ -13,11 +13,11 @@
 //! failure path of its own. A child's failure ends the pass with its error
 //! after that child's own take-downs; the children after it do not run.
 
-use super::{PhyGrantProtectPort, PhyTargetObserver, TargetPhyParamTrackingError};
+use super::{PhyGrantProtectPort, PhyObserver, TargetPhyParamTrackingError};
 use crate::{
-    executor::wait::PhyShortDelay,
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
+    wait::PhyShortDelay,
 };
 use oer_chips_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
@@ -68,11 +68,9 @@ pub fn measure<T, R, O>(
     observer: &mut O,
 ) -> Result<crate::tracking::decision::Measured, super::PhyTargetPortError>
 where
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let started = oer_portable_clock::Clock::now(timer).as_micros();
     let temperature = crate::analog::temperature::temperature(
@@ -114,14 +112,12 @@ pub fn pass<D, T, R, G, O>(
 ) -> Result<PhyParamTrackingOutcome, TargetPhyParamTrackingError>
 where
     D: PhyShortDelay,
-    T: oer_portable_clock::Clock
-        + oer_portable_settle::SettleCounter
-        + crate::executor::wait::WaitTally,
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
         + SharedPhyAccess
         + PhyInitializationAccess,
     G: PhyGrantProtectPort,
-    O: PhyTargetObserver,
+    O: PhyObserver,
 {
     let decision = decided.decision();
     let rfpll_corrected = super::tracking::rfpll::<D, _, _, _>(

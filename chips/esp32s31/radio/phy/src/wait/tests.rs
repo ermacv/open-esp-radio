@@ -6,7 +6,7 @@ mod delays {
     };
     use std::vec::Vec;
 
-    use crate::executor::test_clock::VirtualClock;
+    use crate::wait::test_clock::VirtualClock;
     use oer_portable_clock::Clock;
     use oer_portable_time::{Duration, Instant};
 
@@ -47,11 +47,7 @@ mod delays {
 
     #[test]
     fn backoff_and_long_settles_wait_on_the_timer_from_the_call() {
-        for (kind, micros) in [
-            (Kind::Settle, 21),
-            (Kind::Completion, 1),
-            (Kind::BusBusy, 1),
-        ] {
+        for (kind, micros) in [(Kind::Settle, 21), (Kind::Completion, 1)] {
             let clock: VirtualClock = VirtualClock::starting_at(Instant::from_micros(100));
             SETTLED.with(|settled| settled.set(0));
             let mut wait = pin!(delay::<Short, _>(&clock, kind, micros));
@@ -104,11 +100,7 @@ mod delays {
             poll(pin!(delay::<Short, _>(&timer, Kind::Settle, 20))),
             Poll::Ready(Ok(()))
         );
-        for (kind, micros, late) in [
-            (Kind::Settle, 21, 4),
-            (Kind::Completion, 1, 2),
-            (Kind::BusBusy, 2, 0),
-        ] {
+        for (kind, micros, late) in [(Kind::Settle, 21, 4), (Kind::Completion, 1, 2)] {
             let mut wait = pin!(delay::<Short, _>(&timer, kind, micros));
             assert_eq!(poll(wait.as_mut()), Poll::Pending);
             clock.advance(Duration::from_micros(micros + late)).unwrap();
@@ -120,7 +112,6 @@ mod delays {
                 (Waited::SettleSpun, 20, 0),
                 (Waited::SettleTimed, 21, 25),
                 (Waited::Completion, 1, 3),
-                (Waited::BusBusy, 2, 2),
             ]
         );
     }

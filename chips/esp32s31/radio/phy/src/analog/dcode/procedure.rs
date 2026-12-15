@@ -15,9 +15,9 @@ use crate::{
         i2c::{FieldValue, RoutedField, analog_i2c, read_field, write_field},
         rfpll::{TableFrequency, set_table_frequency, table_frequency},
     },
-    executor::wait::PhyShortDelay,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
+    wait::PhyShortDelay,
 };
 
 /// The channels `phy_dcode_cal_init` visits, from its four-byte table.
@@ -52,7 +52,7 @@ const DCODE_HIGH: RoutedField =
 pub(crate) const RESET_CKGEN_BOUND: Duration = Duration::from_micros(
     CKGEN.len() as u64
         * crate::analog::i2c::FIELD_WRITE_WAITS
-        * crate::executor::wait::poll::OBSERVATION_MICROS,
+        * crate::wait::poll::OBSERVATION_MICROS,
 );
 
 /// The longest a D-code calibration waits: a table frequency, the reset and
@@ -62,8 +62,7 @@ pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
     CHANNELS.len() as u64
         * (crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros()
             + RESET_CKGEN_BOUND.as_micros()
-            + 2 * crate::analog::i2c::COMMAND_WAITS
-                * crate::executor::wait::poll::OBSERVATION_MICROS),
+            + 2 * crate::analog::i2c::COMMAND_WAITS * crate::wait::poll::OBSERVATION_MICROS),
 );
 
 /// `phy_reset_ckgen`, whole: the two D-code sources selected off and the
@@ -74,7 +73,7 @@ pub(crate) const DCODE_BOUND: Duration = Duration::from_micros(
 ///
 /// [`PhyFault::AnalogBus`]: a wait of a write ran out; the record keeps its
 /// byte and `site`.
-pub(crate) fn reset_ckgen<K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+pub(crate) fn reset_ckgen<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
@@ -93,7 +92,7 @@ pub(crate) fn reset_ckgen<K: SettleCounter + crate::executor::wait::WaitTally + 
 /// [`PhyFault::FrequencyReady`]: a channel's frequency was not ready;
 /// [`PhyFault::AnalogBus`]: a wait of a bus call ran out. The record
 /// keeps `site`.
-pub fn dcode<D: PhyShortDelay, K: SettleCounter + crate::executor::wait::WaitTally + ?Sized>(
+pub fn dcode<D: PhyShortDelay, K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
