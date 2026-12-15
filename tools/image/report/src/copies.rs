@@ -38,15 +38,6 @@ pub struct Code {
     pub size: u32,
 }
 
-impl Code {
-    /// Whether `address` lies in the code.
-    pub fn contains(&self, address: u32) -> bool {
-        address
-            .checked_sub(self.address)
-            .is_some_and(|offset| offset < self.size)
-    }
-}
-
 /// A function by its name and address.
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -62,14 +62,14 @@ impl Locations {
                     Place::Register(_) | Place::Pointer(_, _) => {
                         // A register piece of an aggregate is not a pointer to
                         // that aggregate. Only the complete pointer is a base.
-                        if location.offset != 0
+                        if location.offset != Offset::new(0)
                             || location.bytes.is_some_and(|bytes| bytes != Offset::WORD)
                             || record.tag != gimli::DW_TAG_pointer_type
                         {
                             continue;
                         }
                         let shift = match location.place {
-                            Place::Pointer(_, shift) => shift,
+                            Place::Pointer(_, shift) => i64::from(shift.get()),
                             _ => 0,
                         };
                         if let (Some(target), Ok(offset)) = (
@@ -80,7 +80,9 @@ impl Locations {
                         }
                     }
                     Place::Memory(_, shift) => {
-                        let Ok(at) = u64::try_from(i64::from(displacement) - shift) else {
+                        let Ok(at) =
+                            u64::try_from(i64::from(displacement) - i64::from(shift.get()))
+                        else {
                             continue;
                         };
                         let Some(bytes) = location
@@ -91,7 +93,12 @@ impl Locations {
                             continue;
                         };
                         if at.checked_add(4).is_some_and(|end| end <= bytes) {
-                            types.fields_at(ty, location.offset + at, 0, &mut fields);
+                            types.fields_at(
+                                ty,
+                                u64::from(location.offset.get()) + at,
+                                0,
+                                &mut fields,
+                            );
                         }
                     }
                     Place::Unknown => {}

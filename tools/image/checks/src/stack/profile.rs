@@ -25,8 +25,8 @@ pub fn profiles(image: &Image, roots: &[(String, &Bound)]) -> Result<Profiles> {
         profiles.push(match profile {
             Profile::Differs { bound, found } => RootProfile::Differs {
                 label: label.clone(),
-                bound,
-                found,
+                bound: u64::from(bound.get()),
+                found: u64::from(found.get()),
             },
             Profile::Read {
                 bound: depth,
@@ -37,9 +37,9 @@ pub fn profiles(image: &Image, roots: &[(String, &Bound)]) -> Result<Profiles> {
                 shares,
             } => RootProfile::Read {
                 label: label.clone(),
-                bound: depth,
+                bound: u64::from(depth.get()),
                 proven: bound.bytes.is_some(),
-                installed,
+                installed: u64::from(installed.get()),
                 worst: chain(image, &worst),
                 costs: costs
                     .into_iter()
@@ -47,7 +47,7 @@ pub fn profiles(image: &Image, roots: &[(String, &Bound)]) -> Result<Profiles> {
                         function: image.function_at(address),
                         address: address.get(),
                         frame: frame(image, address.get()),
-                        cost,
+                        cost: u64::from(cost.get()),
                     })
                     .collect(),
                 next: next
@@ -90,15 +90,15 @@ fn frame(image: &Image, address: u32) -> u64 {
 
 fn chain(image: &Image, chain: &Chain) -> ChainRecord {
     ChainRecord {
-        depth: chain.depth,
+        depth: u64::from(chain.depth.get()),
         steps: chain
             .steps
             .iter()
             .map(|step| StepRecord {
                 function: image.function_at(step.function),
                 address: step.function.get(),
-                frame: step.frame,
-                entry: step.entry,
+                frame: u64::from(step.frame.get()),
+                entry: u64::from(step.entry.get()),
                 recursion: step.recursion,
             })
             .collect(),

@@ -2630,28 +2630,28 @@ fn table_image(entries: &[TableBinding], relocate_handlers: bool) -> Vec<u8> {
 
 /// `oer_chips_family_platform_interrupt_table::Binding`, as the chips' contracts give it.
 const TABLE: TableLayout = TableLayout {
-    entry: 12,
+    entry: Offset::new(12),
     source: Field {
-        offset: 0,
+        offset: Offset::new(0),
         size: Offset::new(2),
     },
     line: Field {
-        offset: 2,
+        offset: Offset::new(2),
         size: Offset::new(1),
     },
     level: Field {
-        offset: 3,
+        offset: Offset::new(3),
         size: Offset::new(1),
     },
     class: Field {
-        offset: 4,
+        offset: Offset::new(4),
         size: Offset::new(1),
     },
     core: Field {
-        offset: 5,
+        offset: Offset::new(5),
         size: Offset::new(1),
     },
-    handler: 8,
+    handler: Offset::new(8),
 };
 
 #[test]
@@ -2736,20 +2736,20 @@ fn task_image(tasks: &[(u8, u8, u8, Option<u32>)]) -> Vec<u8> {
 
 /// `oer_chips_family_platform_interrupt_table::TaskBinding`, as the chips' contracts give it.
 const TASKS: TaskLayout = TaskLayout {
-    entry: 8,
+    entry: Offset::new(8),
     line: Field {
-        offset: 0,
+        offset: Offset::new(0),
         size: Offset::new(1),
     },
     level: Field {
-        offset: 1,
+        offset: Offset::new(1),
         size: Offset::new(1),
     },
     core: Field {
-        offset: 2,
+        offset: Offset::new(2),
         size: Offset::new(1),
     },
-    handler: 4,
+    handler: Offset::new(4),
 };
 
 #[test]

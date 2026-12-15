@@ -96,7 +96,7 @@ pub(crate) fn select(
     symbols: &[LinkedSymbol],
     data: &[InputSection],
 ) -> Result<Selection> {
-    let mut defined: BTreeMap<&str, Vec<(usize, u64, Offset)>> = BTreeMap::new();
+    let mut defined: BTreeMap<&str, Vec<(usize, Offset, Offset)>> = BTreeMap::new();
     for (position, section) in data.iter().enumerate() {
         for symbol in &section.symbols {
             defined.entry(symbol.name.as_str()).or_default().push((
@@ -121,10 +121,7 @@ pub(crate) fn select(
                     continue;
                 };
                 let (start, length) = match section.pieces {
-                    Pieces::Whole => match symbol
-                        .address
-                        .checked_sub_offset(Offset::of_field("symbol offset", offset)?)
-                    {
+                    Pieces::Whole => match symbol.address.checked_sub_offset(offset) {
                         Some(start) => (start, section.size),
                         None => continue,
                     },

@@ -547,9 +547,9 @@ pub fn function_pointer_resolutions(
             }
             let Some(load) = transfer.load else { continue };
             let address = load.address.or_else(|| {
-                let base = facts.unresolved_registers.get(&transfer.site)?[load.base as usize]?;
+                let base = facts.unresolved_registers.get(&transfer.site)?[load.base.get()]?;
                 // The base register's word and the load's offset: its address.
-                Some(Address::new(base.wrapping_add(load.offset as u32)))
+                Address::new(base).checked_offset_by(load.offset)
             });
             let Some(field) = address.and_then(|address| types.field(address)) else {
                 continue;

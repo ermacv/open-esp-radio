@@ -20,7 +20,7 @@ fn section(
             .iter()
             .map(|&(name, offset, size)| InputSymbol {
                 name: name.into(),
-                offset,
+                offset: Offset::of_field("fixture offset", offset).unwrap(),
                 size: Offset::of_field("fixture size", size).unwrap(),
             })
             .collect(),

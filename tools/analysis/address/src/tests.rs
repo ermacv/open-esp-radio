@@ -116,3 +116,37 @@ fn a_displacement_is_signed_bytes_and_orders_by_them() {
     assert!(Displacement::new(-8) < Displacement::new(0));
     assert!(Displacement::new(0) < Displacement::new(212));
 }
+
+#[test]
+fn an_address_displaced_either_way_stays_within_the_space() {
+    let at = Address::<Image>::new(0x100);
+    assert_eq!(
+        at.checked_offset_by(Displacement::new(8)),
+        Some(Address::new(0x108))
+    );
+    assert_eq!(
+        at.checked_offset_by(Displacement::new(-8)),
+        Some(Address::new(0xf8))
+    );
+    assert_eq!(at.checked_offset_by(Displacement::new(-0x101)), None);
+    assert_eq!(
+        Address::<Image>::new(u32::MAX).checked_offset_by(Displacement::new(1)),
+        None
+    );
+    assert_eq!(
+        Address::<Image>::new(u32::MAX).checked_offset_by(Displacement::new(-1)),
+        Some(Address::new(u32::MAX - 1))
+    );
+}
+
+#[test]
+fn an_extent_less_a_larger_one_is_nothing_left() {
+    assert_eq!(
+        Offset::new(8).saturating_sub(Offset::new(3)),
+        Offset::new(5)
+    );
+    assert_eq!(
+        Offset::new(3).saturating_sub(Offset::new(8)),
+        Offset::new(0)
+    );
+}

@@ -20,7 +20,7 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
             .iter()
             .map(|name| InputSymbol {
                 name: (*name).into(),
-                offset: 0,
+                offset: Offset::new(0),
                 size: Offset::new(0),
             })
             .collect(),

@@ -3,7 +3,7 @@ use super::*;
 use crate::tests::at;
 use object::write::Object;
 use object::{Architecture, BinaryFormat, Endianness, SectionKind};
-use oer_tools_analysis_address::Offset;
+use oer_tools_analysis_address::{Displacement, Offset};
 use oer_tools_analysis_riscv_model::Callee;
 
 /// Tiny DWARF4 fixtures. Attribute values are already encoded in their
@@ -175,8 +175,8 @@ fn common_pass_collects_register_parameters_stack_locals_and_pointer_values() {
     );
     for (register, owner, place) in [
         (10, parameter, Place::Register(10)),
-        (2, local, Place::Memory(2, 36)),
-        (3, pointer, Place::Pointer(3, 8)),
+        (2, local, Place::Memory(2, Displacement::new(36))),
+        (3, pointer, Place::Pointer(3, Displacement::new(8))),
     ] {
         let location = locals.registers[&register][0];
         assert_eq!(
@@ -185,7 +185,7 @@ fn common_pass_collects_register_parameters_stack_locals_and_pointer_values() {
         );
         assert_eq!(
             (location.offset, location.bytes, location.place),
-            (0, None, place)
+            (Offset::new(0), None, place)
         );
         assert_eq!(locals.variable_type(owner), Some(ty));
     }
@@ -239,16 +239,16 @@ fn independent_missing_and_unsupported_pieces_keep_object_byte_offsets() {
             locals.registers[&10][0].offset,
             locals.registers[&10][0].bytes
         ),
-        (0, Some(Offset::WORD))
+        (Offset::new(0), Some(Offset::WORD))
     );
     assert_eq!(
         (
             locals.registers[&2][0].offset,
             locals.registers[&2][0].bytes
         ),
-        (12, Some(Offset::WORD))
+        (Offset::new(12), Some(Offset::WORD))
     );
-    assert_eq!(locals.registers[&12][0].offset, 0);
+    assert_eq!(locals.registers[&12][0].offset, Offset::new(0));
     assert!(!locals.registers.contains_key(&11));
     assert!(!locals.registers.contains_key(&13));
     assert!(!locals.registers.contains_key(&14));
@@ -727,7 +727,7 @@ fn located(start: u32, end: u32, bytes: Option<u32>, place: Place) -> Location {
         start: at(start),
         end: at(end),
         owner: 0,
-        offset: 0,
+        offset: Offset::new(0),
         bytes: bytes.map(Offset::new),
         place,
     }
@@ -738,8 +738,8 @@ fn a_point_keeps_every_place_whose_half_open_range_contains_it() {
     let queries = LocationQueries::asking(&[at(19), at(10), at(10)]);
     for place in [
         Place::Register(10),
-        Place::Memory(2, 8),
-        Place::Pointer(3, 4),
+        Place::Memory(2, Displacement::new(8)),
+        Place::Pointer(3, Displacement::new(4)),
     ] {
         for bytes in [None, Some(1), Some(4), Some(1664)] {
             assert!(queries.keeps(&located(10, 20, bytes, place)));

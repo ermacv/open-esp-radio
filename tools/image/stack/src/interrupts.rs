@@ -12,7 +12,7 @@ use oer_tools_analysis_riscv_program::facts::ImageFacts;
 /// Where one field lies in a table entry, in bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Field {
-    pub offset: u32,
+    pub offset: Offset,
     pub size: Offset,
 }
 
@@ -21,14 +21,14 @@ pub struct Field {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableLayout {
     /// Bytes per entry.
-    pub entry: u32,
+    pub entry: Offset,
     pub source: Field,
     pub line: Field,
     pub level: Field,
     pub class: Field,
     pub core: Field,
     /// Offset of the handler's address word.
-    pub handler: u32,
+    pub handler: Offset,
 }
 
 /// The layout of a chip's level task: the platform's contract, which its
@@ -36,12 +36,12 @@ pub struct TableLayout {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TaskLayout {
     /// Bytes per task.
-    pub entry: u32,
+    pub entry: Offset,
     pub line: Field,
     pub level: Field,
     pub core: Field,
     /// Offset of the handler's address word.
-    pub handler: u32,
+    pub handler: Offset,
 }
 
 /// What an entry's handler may do, as the image declares it: the first
@@ -199,8 +199,8 @@ pub fn level_task_table(
 fn slice(
     image: &ImageFacts<'_>,
     symbol: &str,
-    entry_bytes: u32,
-    handler_offset: u32,
+    entry_bytes: Offset,
+    handler_offset: Offset,
     control: &mut Work,
     make: impl Fn(
         Address<Image>,
@@ -209,12 +209,10 @@ fn slice(
     ) -> Result<TableEntry>,
 ) -> Result<Vec<TableEntry>> {
     let invalid = |message: String| Error::new(ErrorCode::Integrity, message);
-    // The address `bytes` of the layout after `address`: the layout's
-    // lengths are the platform contract's numbers.
-    let after = |address: Address<Image>, bytes: u32| {
-        Offset::of_field("table layout", u64::from(bytes))
-            .ok()
-            .and_then(|offset| address.checked_add(offset))
+    // The address `bytes` of the layout after `address`.
+    let after = |address: Address<Image>, bytes: Offset| {
+        address
+            .checked_add(bytes)
             .ok_or_else(|| invalid(format!("`{symbol}` runs past RV32's addresses")))
     };
     let slice = image
@@ -230,7 +228,7 @@ fn slice(
             .ok_or_else(|| invalid(format!("{address:#010x} is not read-only data")))
     };
     let first = word(at)?;
-    let length = word(after(at, 4)?)?;
+    let length = word(after(at, Offset::WORD)?)?;
     // An empty slice's pointer is the element type's dangling constant,
     // which no relocation names; it is never read.
     if length == 0 {
@@ -263,8 +261,8 @@ fn slice(
     for index in 0..length {
         // Each entry reads its handler and at most five fields.
         control.checkpoint(6)?;
-        let bytes = index
-            .checked_mul(entry_bytes)
+        let bytes = entry_bytes
+            .checked_mul(index)
             .ok_or_else(|| invalid(format!("`{symbol}` runs past RV32's addresses")))?;
         let entry = after(first, bytes)?;
         let address = after(entry, handler_offset)?;

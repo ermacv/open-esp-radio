@@ -2,7 +2,7 @@
 //! whole extent, independent of which code its control-flow graph reaches.
 use crate::image::{Function, Walk, code_end, function_bytes};
 use oer_portable_riscv::{clic, machine::float};
-use oer_tools_analysis_address::{Address, Image, Offset};
+use oer_tools_analysis_address::{Address, Displacement, Image, Offset};
 use oer_tools_analysis_riscv_decode::{
     Access, AccessKind, Comparison, Computation, Csr, Direction, Extensions, Flow, Input,
     Instruction, IntegerOp, Link, LoadWidth, Memory, Reg, Register, ShiftAddScale, StackAccess,
@@ -95,10 +95,10 @@ pub struct Load {
     pub site: Address<Image>,
     /// The register the load's address is based on, unchanged from the load
     /// to the transfer.
-    pub base: u8,
+    pub base: Reg,
     /// The load's offset from its base register: a vtable slot for a call
     /// through a trait object.
-    pub offset: i32,
+    pub offset: Displacement,
     /// The address loaded from, when the base register holds a constant.
     pub address: Option<Address<Image>>,
 }
@@ -759,12 +759,12 @@ pub(crate) fn transfers(
         let next = fact(&instruction, pc, &facts, image);
         let load = word_load(&instruction).map(|access| Load {
             site: pc,
-            base: access.base.number(),
-            offset: access.displacement,
+            base: access.base,
+            offset: Displacement::new(access.displacement),
             address: match facts[access.base.get()] {
-                Some(Fact::Constant(value)) => Some(Address::new(
-                    value.wrapping_add(access.displacement.cast_unsigned()),
-                )),
+                Some(Fact::Constant(value)) => {
+                    Address::new(value).checked_offset_by(Displacement::new(access.displacement))
+                }
                 _ => None,
             },
         });
@@ -774,9 +774,7 @@ pub(crate) fn transfers(
             // A load based on this register no longer names its address,
             // unless the address was known when it loaded.
             for entry in &mut loads {
-                if entry
-                    .is_some_and(|load| load.base == register.number() && load.address.is_none())
-                {
+                if entry.is_some_and(|load| load.base == register && load.address.is_none()) {
                     *entry = None;
                 }
             }
