@@ -152,11 +152,11 @@ const fn setup_transaction(index: u8, initial_i: i16, initial_q: i16) -> ForceTe
     match index {
         0 => ForceTest::new(
             PbusPoint::new(Selector::DcoA, PbusPath::First),
-            initial_i as u16,
+            initial_i.cast_unsigned(),
         ),
         1 => ForceTest::new(
             PbusPoint::new(Selector::DcoB, PbusPath::First),
-            initial_q as u16,
+            initial_q.cast_unsigned(),
         ),
         2 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
         _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
@@ -180,12 +180,14 @@ const fn initial_i(configuration: [u32; 2]) -> i16 {
 }
 
 const fn initial_q(configuration: [u32; 2]) -> i16 {
-    (configuration[0] >> 16) as u16 as i16
+    oer_portable_bounded::bits::U16::<16>::field_u32::<16>(configuration[0])
+        .get()
+        .cast_signed()
 }
 
 const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 2] {
     [
-        (i as u16 as u32) | ((q as u16 as u32) << 16),
+        (i.cast_unsigned() as u32) | ((q.cast_unsigned() as u32) << 16),
         configuration[1],
     ]
 }
@@ -311,7 +313,7 @@ fn rx_dco_rounds<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
             registers,
             ForceTest::new(
                 PbusPoint::new(Selector::DcoA, PbusPath::First),
-                current_i as u16,
+                current_i.cast_unsigned(),
             ),
             record,
             site,
@@ -321,7 +323,7 @@ fn rx_dco_rounds<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally 
             registers,
             ForceTest::new(
                 PbusPoint::new(Selector::DcoB, PbusPath::First),
-                current_q as u16,
+                current_q.cast_unsigned(),
             ),
             record,
             site,

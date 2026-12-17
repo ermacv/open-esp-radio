@@ -29,25 +29,25 @@ pub(crate) type GainPosition = oer_portable_bounded::Index<18>;
 
 /// Walk `table` from `index` to the entry bracketing `target`.
 pub(crate) fn select_gain_position(
-    table: &[u16; 18],
+    table: &[i16; 18],
     mut index: GainPosition,
     target: i16,
 ) -> GainPosition {
     let mut iteration = 0;
     while iteration != table.len() {
-        if target < index.read(table) as i16 {
+        if target < index.read(table) {
             let Some(next) = index.next() else {
                 break;
             };
             index = next;
-            if target >= next.read(table) as i16 {
+            if target >= next.read(table) {
                 break;
             }
         } else {
             let Some(previous) = index.previous() else {
                 break;
             };
-            if target < previous.read(table) as i16 {
+            if target < previous.read(table) {
                 break;
             }
             index = previous;

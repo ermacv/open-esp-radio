@@ -1,8 +1,3 @@
-#![expect(
-    clippy::cast_possible_wrap,
-    reason = "the PHY's procedures as programs"
-)]
-#![expect(clippy::cast_sign_loss, reason = "the PHY's procedures as programs")]
 #![no_std]
 #![forbid(unsafe_code)]
 // A forgotten owner never releases what it holds, such as a modem clock lease,

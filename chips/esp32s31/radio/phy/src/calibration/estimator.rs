@@ -273,12 +273,12 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     };
     // The ROM's byte store of 28 less the count of leading zeros.
     let exponent = i32::from(crate::calibration::math::low_i8(
-        28_i32.wrapping_sub((scaled as u32).leading_zeros() as i32),
+        28_i32.wrapping_sub_unsigned(scaled.leading_zeros()),
     ));
     let (exponent, fraction) = if exponent > 0 {
         (
             exponent,
-            scaled.wrapping_shr(exponent.wrapping_sub(1) as u32),
+            scaled.wrapping_shr(exponent.wrapping_sub(1).cast_unsigned()),
         )
     } else {
         (0, scaled)
@@ -286,7 +286,7 @@ pub fn phy_linear_to_db(value: i32, scale: u8) -> i32 {
     let result = crate::calibration::math::low_u16(exponent)
         .wrapping_mul(48)
         .wrapping_add(u16::from(fraction_of(fraction)));
-    i32::from(result as i16)
+    i32::from(result.cast_signed())
 }
 
 /// The table's entry for the low four bits of `value`: every nibble names

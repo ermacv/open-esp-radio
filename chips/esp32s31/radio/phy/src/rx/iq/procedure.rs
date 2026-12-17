@@ -374,7 +374,7 @@ const fn data_outcome(
     let gain = bounded_rxiq_coefficient(gain, PhyRxIqCoefficientKind::Gain);
     let phase = bounded_rxiq_coefficient(phase, PhyRxIqCoefficientKind::Phase);
     PhyRxIqDataOutcome {
-        coefficient: ((gain as u8 as u16) << 8) | phase as u8 as u16,
+        coefficient: ((gain.cast_unsigned() as u16) << 8) | phase.cast_unsigned() as u16,
         gain,
         phase,
         attempts,

@@ -596,9 +596,7 @@ fn measure<K: SettleCounter + WaitTally + ?Sized>(
     let gain = txiq_coefficient(i16::from(cover.gain), PhyTxIqCoefficientKind::Gain);
     let phase = txiq_coefficient(i16::from(cover.phase), PhyTxIqCoefficientKind::Phase);
     Ok(PhyTxIqCalibrationOutcome {
-        // SOURCE: libphy `phy_rfcal_txiq`, the gain's six bits over the
-        // phase's seven.
-        coefficient: ((u16::from(gain as u8) & 0x3f) << 7) | (u16::from(phase as u8) & 0x7f),
+        coefficient: super::txiq_word(gain, phase),
         gain,
         phase,
         attenuation,

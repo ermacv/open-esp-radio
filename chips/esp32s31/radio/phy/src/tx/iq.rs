@@ -41,6 +41,13 @@ const fn txiq_coefficient(value: i16, kind: PhyTxIqCoefficientKind) -> i8 {
     }
 }
 
+/// The TX-IQ word: the gain's six bits over the phase's seven, each the
+/// low bits of its signed byte.
+/// SOURCE: libphy `phy_rfcal_txiq`.
+pub(crate) const fn txiq_word(gain: i8, phase: i8) -> u16 {
+    ((gain.cast_unsigned() as u16 & 0x3f) << 7) | (phase.cast_unsigned() as u16 & 0x7f)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxIqMisPowerRequest {
     pub polarity: TxIqMismatchPolarity,
@@ -160,7 +167,23 @@ impl<'a> TxIqWritten<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PhyTxIqCoefficientKind, txiq_coefficient};
+    use super::{PhyTxIqCoefficientKind, txiq_coefficient, txiq_word};
+
+    /// Every coefficient pair the cover keeps reads back from its word as
+    /// ROM `phy_get_iq_value` decodes it: neither field spills into the
+    /// other.
+    #[test]
+    fn the_word_holds_each_coefficient_in_its_own_field() {
+        for gain in -31..=31 {
+            for phase in -63..=63 {
+                assert_eq!(
+                    crate::rx::iq::decode_txiq_coefficient(txiq_word(gain, phase)),
+                    [gain, phase],
+                    "{gain} {phase}"
+                );
+            }
+        }
+    }
 
     /// The TX-IQ coefficients are held to ±31 (the gain) and ±63 (the
     /// phase), each bound kept and the next value past it brought back.

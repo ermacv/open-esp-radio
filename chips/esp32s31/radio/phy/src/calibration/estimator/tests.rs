@@ -12,6 +12,9 @@ fn linear_to_db_matches_rom_table_boundaries() {
     assert_eq!(phy_linear_to_db(2, 0), 48);
     assert_eq!(phy_linear_to_db(3, 0), 76);
     assert_eq!(phy_linear_to_db(1, 3), 4);
+    // A negative value counts the leading zeros of its unsigned word:
+    // none, so the exponent 28 and the fraction of the low nibble 15.
+    assert_eq!(phy_linear_to_db(-1, 3), 28 * 48 + 46);
 }
 
 #[test]

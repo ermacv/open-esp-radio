@@ -23,16 +23,16 @@ pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 /// Reproduce `phy_get_sar_sig_ref` using explicit Rust-owned reference codes.
 pub const fn sar_signal_reference(sample: u16, reference_codes: [i16; 2]) -> [i16; 2] {
     let sample = sample.wrapping_add(25);
-    let reference_0 = reference_codes[0] as u16;
-    let reference_1 = reference_codes[1] as u16;
+    let reference_0 = reference_codes[0].cast_unsigned();
+    let reference_1 = reference_codes[1].cast_unsigned();
     [
         if sample >= reference_0 {
-            sample.wrapping_sub(reference_0) as i16
+            sample.wrapping_sub(reference_0).cast_signed()
         } else {
             0
         },
         if reference_1 >= reference_0 {
-            reference_1.wrapping_sub(reference_0) as i16
+            reference_1.wrapping_sub(reference_0).cast_signed()
         } else {
             0
         },
@@ -118,7 +118,8 @@ pub(crate) fn pwdet<K: oer_portable_settle::SettleCounter + crate::wait::WaitTal
                             crate::tx::calibration::TONE_ARM,
                             record,
                             site,
-                        )? as i16;
+                        )?
+                        .cast_signed();
                     }
                     write_reference(registers, last);
                     Ok(reference_codes)

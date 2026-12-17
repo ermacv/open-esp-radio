@@ -76,7 +76,7 @@ impl RfpllCapacitorCode {
     /// either: the initial codes of our boards lie mid-range, where no
     /// search reaches above `0x1ff`.
     pub const fn programmed(requested: u16) -> Self {
-        if (requested as i16) < 0 {
+        if requested.cast_signed() < 0 {
             Self(0)
         } else {
             Self(requested & Self::MAX)

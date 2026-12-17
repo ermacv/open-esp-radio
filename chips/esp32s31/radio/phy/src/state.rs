@@ -73,7 +73,7 @@ impl PhyConfig {
 /// `field-accesses --offset 291 --width 1`); 0 in the pinned `phy_init.o`'s
 /// `.data.phy_param`. `phy_param[7]`, cited here before, is the flag that
 /// skips `phy_wifi_set_tx_gain_new`'s publication, not the base.
-const INITIAL_WIFI_TX_GAIN_BASE: u8 = 0;
+const INITIAL_WIFI_TX_GAIN_BASE: i8 = 0;
 
 /// The tracking reference temperatures of one registration, in °C.
 ///
@@ -185,7 +185,8 @@ struct CommonPhyState {
 struct WifiPhyState {
     // Current archive's independent additive gain input. Its initial value is
     // zero; no full-calibration producer or physical unit is established yet.
-    tracking_gain_base: u8,
+    // The signed byte the vendor reads at `phy_param+0x123`.
+    tracking_gain_base: i8,
     tx_i2c_tracking_band: PhyWifiI2cTrackingBand,
     /// The registration's saturation check: written by it, `Clear` from
     /// the profile step on; read by RX gain and the tracking's RX gain.
@@ -554,7 +555,7 @@ impl PhyState {
             reference_temperature: self.common.references.power(),
             previous_tracking_temperature: self.common.references.power_tracking(),
             previous_tracking_gain_base: self.common.tracking_gain_base,
-            wifi_gain_base: self.wifi.tracking_gain_base as i8,
+            wifi_gain_base: self.wifi.tracking_gain_base,
         }
     }
 
@@ -567,7 +568,7 @@ impl PhyState {
             .references
             .commit_power_tracking(self.common.temperature);
         self.common.tracking_gain_base = gain_base;
-        self.wifi.tracking_gain_base = gain_base as u8;
+        self.wifi.tracking_gain_base = gain_base;
     }
 
     pub fn apply_dcode_outcome(&mut self, outcome: PhyDcodeOutcome) {
@@ -618,7 +619,7 @@ impl PhyState {
     /// The Wi-Fi gain base the channel's TX gain is computed at, as the
     /// signed byte the vendor reads.
     pub(crate) const fn wifi_tx_gain_base(&self) -> i8 {
-        self.wifi.tracking_gain_base as i8
+        self.wifi.tracking_gain_base
     }
 
     /// The cap the tuned `channel` puts on every rate's target: channel
@@ -653,8 +654,7 @@ impl PhyState {
         frequency: crate::analog::rfpll::TableFrequency,
         tx_dc_pwdet: PhyTxDcPwdetOutcome,
     ) -> PhyWifiTxGainImage {
-        let mut image =
-            self.wifi_tracking_gain_image(frequency, self.wifi.tracking_gain_base as i8);
+        let mut image = self.wifi_tracking_gain_image(frequency, self.wifi.tracking_gain_base);
         image.seed = crate::channel::packed_seed(&tx_dc_pwdet.dco);
         image
     }
