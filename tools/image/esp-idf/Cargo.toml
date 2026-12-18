@@ -9,6 +9,7 @@ publish = false
 description = "ESP-IDF projects built against a chip's pinned ESP-IDF in the host-wide cache"
 
 [dependencies]
+oer-tools-chip-facts = { path = "../../chip/facts" }
 hex = { workspace = true }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
