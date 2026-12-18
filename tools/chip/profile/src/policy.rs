@@ -597,11 +597,7 @@ impl StackPolicy {
             if hart == 0 && stacks.stack.template().is_some() {
                 return Err("core 0 runs every image; it is no launch template".into());
             }
-            if let Some(task) = stacks
-                .stack
-                .used()
-                .or_else(|| stacks.stack.template())
-            {
+            if let Some(task) = stacks.stack.used().or_else(|| stacks.stack.template()) {
                 task.validate(&format!("core.{hart}.stack"))?;
                 if self.analysis_stack_bytes.is_none() {
                     return Err(
@@ -778,12 +774,7 @@ impl StackPolicy {
     ///
     /// The image places the guard and the policy names none for the hart.
     pub fn stack_guard_bytes(&self, hart: u32) -> Result<u32> {
-        guard_bytes(
-            self.stack_guard,
-            &self.stack_guard_bytes,
-            hart,
-            "task",
-        )
+        guard_bytes(self.stack_guard, &self.stack_guard_bytes, hart, "task")
     }
 
     /// The margin above a runtime stack's proven bound, in percent.
@@ -1478,7 +1469,9 @@ mod tests {
         for harts in [1, 3, 7] {
             let mut source = CORE_0.to_string();
             for hart in 1..harts {
-                source.push_str(&format!("[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
+                source.push_str(&format!(
+                    "[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"
+                ));
             }
             let policy = parse(&source).unwrap();
             policy.check_cores(harts, 0).unwrap();
@@ -1572,7 +1565,9 @@ mod geometry_tests {
             source.push_str("}\n");
             for hart in 0..harts {
                 if hart == 0 || hart == last {
-                    source.push_str(&format!("[core.{hart}.stack]\nroot='entry_{hart}'\n[core.{hart}.interrupt_stack]\n"));
+                    source.push_str(&format!(
+                        "[core.{hart}.stack]\nroot='entry_{hart}'\n[core.{hart}.interrupt_stack]\n"
+                    ));
                 } else {
                     source.push_str(&format!("[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }

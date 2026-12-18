@@ -2473,7 +2473,7 @@
     }
    },
    {
-    "part": "task-stacks",
+    "part": "main-stacks",
     "elf": "runtime",
     "stacks": {
      "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",
@@ -3760,7 +3760,7 @@
     }
    },
    {
-    "part": "task-stacks",
+    "part": "main-stacks",
     "elf": "bootstrap",
     "stacks": {
      "analysis_resources": "{\"profile\":\"image-checks\",\"limits\":{\"work_units\":1000000000,\"local\":[{\"scope\":\"read-flow\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},{\"scope\":\"argument-summary\",\"minimum\":100000,\"per_instruction\":512,\"constant\":0,\"multiplier\":1,\"zero_for_empty\":false},",

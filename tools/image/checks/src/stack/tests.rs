@@ -1632,8 +1632,7 @@ root = "ROOT"
                 .concat(),
             );
             cores::audit_runtime(&image, &policy, &chip()).unwrap();
-            let audit =
-                StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+            let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
             assert_eq!(audit.stacks.len(), 2);
             // The link sizes a partial bound only from the image's
             // declaration; the gate reports it.

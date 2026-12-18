@@ -32,8 +32,8 @@ use std::{
 
 pub mod hot;
 pub mod isr_stacks;
-pub mod strict;
 pub mod stack;
+pub mod strict;
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};

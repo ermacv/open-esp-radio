@@ -354,8 +354,7 @@ mod hart_tests {
         let mut code = program(true);
         code[0].words[2] = call(TEXT + 8, TEXT + 36);
         let image = image(&code, &named(&stack(0, 0, 1024)));
-        let mut audit =
-            StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+        let mut audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
         // The fixture has no chip contract; its boot hart is hart 0.
         audit.boot_hart = Some(0);
 
@@ -469,8 +468,7 @@ mod hart_tests {
         for (reviews, proven) in [("", false), (review, true)] {
             let (fs, policy) = policy_with(&source, reviews);
             let image = image(&code, &named(&stack(0, 0, 1024)));
-            let mut audit =
-                StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+            let mut audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
             audit.boot_hart = Some(0);
             // The walk itself is complete either way.
             assert!(audit.stacks[0].linked.1.bytes.is_some());
@@ -522,8 +520,7 @@ mod hart_tests {
                 &program(true),
                 &named(&[stack(0, 0, 1024), stack(last, 1024, 1024)].concat()),
             );
-            let audit =
-                StackAudit::of(&fs, &first, &policy, &policy.runtime_stacks()).unwrap();
+            let audit = StackAudit::of(&fs, &first, &policy, &policy.runtime_stacks()).unwrap();
             let planned = select(&audit, &policy, &[]).unwrap();
             assert_eq!(
                 planned
@@ -546,8 +543,7 @@ mod hart_tests {
             let mut partial = policy.clone();
             partial.stack_mut(last).unwrap().root = "indirect".into();
             let partial =
-                StackAudit::of(&fs, &final_image, &partial, &partial.runtime_stacks())
-                    .unwrap();
+                StackAudit::of(&fs, &final_image, &partial, &partial.runtime_stacks()).unwrap();
             assert!(verify(&partial, &planned).is_err());
             audit.stacks.pop();
             assert!(verify(&audit, &planned).is_err());

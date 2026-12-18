@@ -397,10 +397,9 @@ impl Shared {
                 &input.policy.runtime_stacks(),
             )?;
             for allocation in &linked.stacks {
-                audit.size_sources.insert(
-                    allocation.hart,
-                    linker::stack::SizeSource::of(allocation),
-                );
+                audit
+                    .size_sources
+                    .insert(allocation.hart, linker::stack::SizeSource::of(allocation));
             }
             Ok(audit)
         });
