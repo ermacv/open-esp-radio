@@ -136,8 +136,13 @@ pub const AES_DMA_MIDDLE_BYTES: usize = 128;
 
 /// The placed storage of one transfer: the OUT (input) and IN (output)
 /// descriptors and three buffer pairs, so a transfer copies about its own
-/// length; 16-byte aligned.
-#[repr(C, align(16))]
+/// length. Its alignment is its descriptors' (the layout's 8); a buffer
+/// takes none of its own. SOURCE: ESP_IDF_4D80C1B2_S31_AES_DMA: with
+/// internal memory outside the L1 cache, the vendor's transfer links the
+/// caller's input and output at the addresses it is given and its
+/// one-block bounce buffers are byte arrays; the 16 of
+/// `SOC_MEMSPI_ENCRYPTION_ALIGNMENT` binds external memory only.
+#[repr(C)]
 #[derive(bytemuck::Zeroable)]
 pub struct AesDmaStorage {
     input_descriptor: AxiDmaDescriptor,
@@ -147,9 +152,10 @@ pub struct AesDmaStorage {
     large: [DmaBytes<AES_DMA_BYTES>; 2],
 }
 
+/// The storage takes no alignment beyond its descriptors'.
 const _: () = {
-    if !AES_DMA_MIDDLE_BYTES.is_multiple_of(16) || !AES_DMA_BYTES.is_multiple_of(16) {
-        panic!("the buffers keep their successors 16-byte aligned");
+    if core::mem::align_of::<AesDmaStorage>() != AxiDmaDescriptor::ALIGN {
+        panic!("the AES-DMA storage's alignment is its descriptors' (the generated layout's)");
     }
 };
 
