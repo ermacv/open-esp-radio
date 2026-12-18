@@ -13,9 +13,9 @@ use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use super::{
     AggregatePpdu, Brand, Complete, Ended, FrameSet, HEADROOM, HeaderLen, Layout, LongChain,
-    LongIn, QUEUES, Queue, Sealed, TransmitPort, TxFacts,
+    LongIn, Queue, Sealed, TransmitPort, TxFacts,
 };
-use crate::{GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan, SingleOutcome};
+use crate::{ByCategory, GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan, SingleOutcome};
 
 /// How a queue's chain of one goes: its one frame as one MPDU, of a kind
 /// that names the response it solicits. A chain of one is never an
@@ -273,61 +273,53 @@ impl<'p, 'id, T: Copy> OneOnAir<'p, 'id, T> {
     }
 }
 
-/// The four queues' places, a category each, reached by its category
-/// through a total match.
+/// The four queues' places, a category each, reached by its category.
 #[derive(Debug)]
 pub struct QueuePlaces<'id, T = ()> {
-    /// In `WmmAccessCategory::select`'s order.
-    places: [QueuePlace<'id, T>; 4],
+    places: ByCategory<QueuePlace<'id, T>>,
 }
 
 impl<'id, T: Copy> QueuePlaces<'id, T> {
     /// The places of the radio's four queues, each free. The four rights
     /// are the radio's four, one a category: the installation has no other.
-    pub const fn new(queues: [Queue<'id>; 4]) -> Self {
-        let [_, _, _, _] = queues;
+    pub fn new(queues: ByCategory<Queue<'id>>) -> Self {
         Self {
-            places: [
-                QueuePlace::free(WmmAccessCategory::BestEffort),
-                QueuePlace::free(WmmAccessCategory::Background),
-                QueuePlace::free(WmmAccessCategory::Video),
-                QueuePlace::free(WmmAccessCategory::Voice),
-            ],
+            places: queues.map(|category, _queue| QueuePlace::free(category)),
         }
     }
 
     /// The place of the queue of `category`.
     pub const fn at(&self, category: WmmAccessCategory) -> &QueuePlace<'id, T> {
-        category.select(&self.places)
+        self.places.at(category)
     }
 
     /// The same, lent.
     pub const fn at_mut(&mut self, category: WmmAccessCategory) -> &mut QueuePlace<'id, T> {
-        category.select_mut(&mut self.places)
+        self.places.at_mut(category)
     }
 
-    /// Each place.
+    /// Each place, from the highest priority down.
     pub fn each(&self) -> impl Iterator<Item = &QueuePlace<'id, T>> {
-        self.places.iter()
+        self.places.each().map(|(_, place)| place)
     }
 
-    /// The four queues back, in [`QUEUES`]' order, when every place is
-    /// free: the data's stop. The places, while one is not: the owner stays
-    /// where it was.
+    /// The same, each lent.
+    pub fn each_mut(&mut self) -> impl Iterator<Item = &mut QueuePlace<'id, T>> {
+        self.places.each_mut().map(|(_, place)| place)
+    }
+
+    /// The four queues back when every place is free: the data's stop.
+    /// The places, while one is not: the owner stays where it was.
     ///
     /// # Errors
     ///
     /// A place's chain of one is on the air, or its queue carried.
-    pub fn into_queues(self) -> Result<[Queue<'id>; 4], Self> {
+    pub fn into_queues(self) -> Result<ByCategory<Queue<'id>>, Self> {
         if self
-            .places
-            .iter()
+            .each()
             .all(|place| matches!(place.state, QueueState::Free))
         {
-            Ok(QUEUES.map(|category| Queue {
-                category,
-                brand: PhantomData,
-            }))
+            Ok(self.places.map(|_, place| place.queue()))
         } else {
             Err(self)
         }

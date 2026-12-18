@@ -63,9 +63,9 @@ use oer_protocols_ieee80211_contracts_port::{
     GateClosed, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities, InCommand,
     InstalledPairwise, InterfaceLayout, InterfaceRights, InterfaceRole, LongChain, MpduLength,
     OneFrame, OnePpdu, PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, PortRate,
-    PortSink, QUEUES, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioRights, ReceiveOff,
-    Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole,
-    TbttEvent, TxFacts, TxOutcome, UnitHandle,
+    PortSink, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioRights, ReceiveOff, Received,
+    RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole, TbttEvent,
+    TxFacts, TxOutcome, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::{DataStop, Rest};
@@ -456,7 +456,7 @@ pub struct StationRunning<'id, K, const SLOTS: usize> {
 }
 
 /// What an access point's data holds while it runs: a lane a transmit
-/// queue, in `WmmAccessCategory::select`'s order, and the long chains,
+/// queue, by its category, and the long chains,
 /// which its data does not use until its aggregation.
 pub struct ApRunning<'id, K, const PEERS: usize, const SLOTS: usize> {
     /// The queues' places, a lane each: free, or its chain of one on the
@@ -3554,7 +3554,7 @@ where
         let (
             RadioRights {
                 chains,
-                queues: [voice, video, best_effort, background],
+                queues,
                 command,
             },
             InterfaceRights {
@@ -3564,11 +3564,9 @@ where
                 receive: rule,
             },
         ) = rights;
-        // QUEUES' order is voice, video, best effort, background; the lanes
-        // are in the categories' selection order.
         self.data = Data::Flowing(Running {
             form: ApRunning {
-                lanes: QueuePlaces::new([voice, video, best_effort, background]),
+                lanes: QueuePlaces::new(queues),
                 chains,
             },
             // The access point's clients' keys are its controller's: the
@@ -3726,8 +3724,8 @@ where
         };
         // Each lane's single, its end pulled: its memory home at its
         // settlement and its queue free again.
-        for category in QUEUES {
-            let QueueNow::One(one) = running.form.lanes.at_mut(category).state() else {
+        for lane in running.form.lanes.each_mut() {
+            let QueueNow::One(one) = lane.state() else {
                 continue;
             };
             let Some(outcome) = one

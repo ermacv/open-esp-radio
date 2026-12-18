@@ -1359,7 +1359,11 @@ fn give_back(model: Installed<'_>) {
     let Ok((_chains, queues)) = plane.into_rights() else {
         panic!("both chains are idle");
     };
-    assert_eq!(queues.len(), 4, "the four queues come back");
+    assert_eq!(
+        queues.map(|_, queue| queue.category()),
+        ByCategory::from_fn(|category| category),
+        "the four queues come back, each of its category"
+    );
 }
 
 /// A plane asked for its places while a chain holds frames gives itself

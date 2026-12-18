@@ -52,10 +52,10 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, First, FrameSet,
-    GateOpen, HEADROOM, HeaderLen, Ieee80211Capabilities, Layout, LongChain, LongIn, LongIs,
-    LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue, QueueNow,
-    QueuePlaces, RetryPlan, RxMetadata, Second, SingleEnd, SingleOutcome, SingleResponse,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, ByCategory, First,
+    FrameSet, GateOpen, HEADROOM, HeaderLen, Ieee80211Capabilities, Layout, LongChain, LongIn,
+    LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue,
+    QueueNow, QueuePlaces, RetryPlan, RxMetadata, Second, SingleEnd, SingleOutcome, SingleResponse,
     TransmitPort, TxEstimate, TxFacts, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -714,7 +714,7 @@ impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
     /// chains, each beside its book, and the four queues; it holds no link.
     pub fn new(
         chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
-        queues: [Queue<'id>; 4],
+        queues: ByCategory<Queue<'id>>,
     ) -> Self {
         let (first, second) = chains;
         Self {
@@ -836,7 +836,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         clippy::result_large_err,
         reason = "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt"
     )]
-    pub fn into_rights(self) -> Result<(LongPair<'id, SLOTS>, [Queue<'id>; 4]), Self> {
+    pub fn into_rights(self) -> Result<(LongPair<'id, SLOTS>, ByCategory<Queue<'id>>), Self> {
         let Self {
             linkage,
             epoch,

@@ -35,9 +35,9 @@ use std::vec::Vec;
 use core::num::NonZeroU8;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AmpduRate, ArenaOutcome, CloseGate, CommandPlace, CommandPoll, ControlCommands,
-    FrameSet, GateClosed, GateOpen, GroupCommand, GroupEnd, HEADROOM, HeaderLen, InCommand,
-    InterfaceLayout, InterfaceRights, InterfaceRole, Layout, LayoutRights, LinkCommands,
+    AccessPoint, AmpduRate, ArenaOutcome, ByCategory, CloseGate, CommandPlace, CommandPoll,
+    ControlCommands, FrameSet, GateClosed, GateOpen, GroupCommand, GroupEnd, HEADROOM, HeaderLen,
+    InCommand, InterfaceLayout, InterfaceRights, InterfaceRole, Layout, LayoutRights, LinkCommands,
     MpduLength, PairwiseCommand, PairwiseEnd, PhyRate, PortBase, PortRate, PortSink, PortWake,
     Queue, RadioLayout, RadioPort, RadioRights, ReceiveCommand, ReceiveEnd, Round, StartPoll,
     Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitPort,
@@ -45,7 +45,7 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongNow, LongPlace, LongPpdu, LongSettled,
-    NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection, QUEUES, QueueIs, QueueNow, QueuePlace,
+    NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection, QueueIs, QueueNow, QueuePlace,
     QueuePlaces, RetryPlan, RetryStage, Second, SizedFrame,
 };
 use oer_protocols_ieee80211_wire::frame::MacHeader;
@@ -1337,17 +1337,17 @@ where
 }
 
 /// The queues back from their places, every place free.
-fn back<'id>(queues: QueuePlaces<'id>) -> [Queue<'id>; 4] {
+fn back<'id>(queues: QueuePlaces<'id>) -> ByCategory<Queue<'id>> {
     let Ok(queues) = queues.into_queues() else {
         panic!("every queue's place is free");
     };
     queues
 }
 
-/// The four kinds of a chain of one, in [`QUEUES`]' order: an acknowledged
+/// The four kinds of a chain of one, a category each: an acknowledged
 /// frame on voice, a frame without acknowledgement on video, a group frame
 /// on best effort, a BlockAckReq on background.
-fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
+fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> ByCategory<OnePpdu<'id, P::Caps>> {
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the port sends 6 Mb/s");
@@ -1362,20 +1362,20 @@ fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
         .expect("a group header");
     let length = |octets: usize| MpduLength::new(octets).expect("an MPDU's length");
     let legacy = rate.legacy().expect("6 Mb/s is non-HT");
-    [
-        OnePpdu::Acked(alone(port)),
-        OnePpdu::NoAck {
+    ByCategory {
+        voice: OnePpdu::Acked(alone(port)),
+        video: OnePpdu::NoAck {
             frame: SizedFrame::new(individual, length(QOS_DATA.len() + 4)).expect("a sized frame"),
             rate: rate
                 .no_ack()
                 .expect("6 Mb/s carries a frame without an ACK"),
         },
-        OnePpdu::Group {
+        best_effort: OnePpdu::Group {
             frame: SizedFrame::new(group, length(BROADCAST_PROBE.len() + 4))
                 .expect("a sized frame"),
             rate,
         },
-        OnePpdu::BlockAckRequest {
+        background: OnePpdu::BlockAckRequest {
             receiver: IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap(),
             transmitter: Eui48::new([2, 0, 0, 0, 0, 1]),
             tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
@@ -1386,18 +1386,18 @@ fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
                 protection: Protection::None,
             }),
         },
-    ]
+    }
 }
 
-/// The headers of the four kinds' frames, in [`four_kinds`]' order.
-const FOUR_FRONTS: [&[u8]; 4] = [
-    &PROBE_REQUEST,
-    &QOS_DATA,
-    &BROADCAST_PROBE,
-    &BLOCK_ACK_REQUEST,
-];
+/// The headers of the four kinds' frames, each of its kind's category.
+const FOUR_FRONTS: ByCategory<&[u8]> = ByCategory {
+    voice: &PROBE_REQUEST,
+    video: &QOS_DATA,
+    best_effort: &BROADCAST_PROBE,
+    background: &BLOCK_ACK_REQUEST,
+};
 
-/// The response each kind's end names, in [`four_kinds`]' order.
+/// The response a kind's end names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Answer {
     /// An ACK.
@@ -1433,25 +1433,26 @@ fn four_ends<'id, H, L: Layout>(
     harness: &mut H,
     queues: &mut QueuePlaces<'id>,
     open: &GateOpen<'id>,
-) -> ([Option<Answer>; 4], usize)
+) -> (ByCategory<Option<Answer>>, usize)
 where
     H: Harness<'id, L>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let kinds = four_kinds(harness.port());
-    for ((category, how), bytes) in QUEUES.into_iter().zip(kinds).zip(FOUR_FRONTS) {
-        let _ = send(harness, queues, category, bytes, how, open);
+    for (category, how) in kinds.each() {
+        let bytes = *FOUR_FRONTS.at(category);
+        let _ = send(harness, queues, category, bytes, *how, open);
     }
-    let mut answers = Vec::new();
+    let mut answers = ByCategory::default();
     let mut went_home = 0;
-    for category in QUEUES {
+    for category in ByCategory::<Answer>::ORDER {
         let QueueNow::One(one) = queues.at_mut(category).state() else {
             panic!("each kind is on the air");
         };
         let ended = one
             .ended(harness.port(), TxFacts::DUE, NOW)
             .expect("the chain of one ended");
-        answers.push(answer(&ended.outcome));
+        *answers.at_mut(category) = answer(&ended.outcome);
         let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
         assert_eq!(
             queues.at(category).now(),
@@ -1459,7 +1460,7 @@ where
             "a settled chain of one's queue is free"
         );
     }
-    (home(answers, "four answers"), went_home)
+    (answers, went_home)
 }
 
 /// **Each kind ends with its own response**: the four kinds of a chain of
@@ -1489,12 +1490,12 @@ pub fn each_kind_ends_with_its_own_response<
     let (answers, went_home) = four_ends(harness, &mut queues, &open);
     assert_eq!(
         answers,
-        [
-            Some(Answer::Ack),
-            Some(Answer::Unsolicited),
-            Some(Answer::Unsolicited),
-            Some(Answer::BlockAck)
-        ],
+        ByCategory {
+            voice: Some(Answer::Ack),
+            video: Some(Answer::Unsolicited),
+            best_effort: Some(Answer::Unsolicited),
+            background: Some(Answer::BlockAck)
+        },
         "each kind ends with the response it solicits"
     );
     assert_eq!(went_home, 4, "every frame's memory came home");
@@ -1502,12 +1503,12 @@ pub fn each_kind_ends_with_its_own_response<
     let (answers, went_home) = four_ends(harness, &mut queues, &open);
     assert_eq!(
         answers,
-        [
-            Some(Answer::Timeout),
-            Some(Answer::Unsolicited),
-            Some(Answer::Unsolicited),
-            Some(Answer::Timeout)
-        ],
+        ByCategory {
+            voice: Some(Answer::Timeout),
+            video: Some(Answer::Unsolicited),
+            best_effort: Some(Answer::Unsolicited),
+            background: Some(Answer::Timeout)
+        },
         "with nothing answering, a frame that solicited nothing is still delivered"
     );
     assert_eq!(went_home, 4, "every frame's memory came home");
@@ -1548,7 +1549,7 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the rights are home");
     let mut queues = QueuePlaces::<'id>::new(radio.queues);
-    let [_, no_ack, ..] = four_kinds(harness.port());
+    let no_ack = four_kinds(harness.port()).video;
     let mut went_home = 0;
     // At its end.
     let _ = send(harness, &mut queues, Ac::Video, &QOS_DATA, no_ack, &open);
@@ -1885,8 +1886,8 @@ where
         "every frame's memory came home"
     );
     assert_eq!(
-        [Ac::Voice, Ac::Video, Ac::BestEffort, Ac::Background].map(|ac| harness.chains_on(ac)),
-        [0; 4],
+        ByCategory::from_fn(|ac| harness.chains_on(ac)),
+        ByCategory::default(),
         "no queue carries a chain after the settlements"
     );
     RadioRights {

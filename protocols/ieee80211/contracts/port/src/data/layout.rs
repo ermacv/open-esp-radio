@@ -10,9 +10,8 @@ use core::marker::PhantomData;
 use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
-use super::{
-    AgreementSlot, CommandPlace, GroupSlot, LongChain, PairwiseSlot, QUEUES, Queue, ReceiveOff,
-};
+use super::{AgreementSlot, CommandPlace, GroupSlot, LongChain, PairwiseSlot, Queue, ReceiveOff};
+use crate::ByCategory;
 use crate::life::{MintSeal, sealed};
 use crate::{InterfaceRole, VifRole};
 
@@ -25,8 +24,8 @@ use crate::{InterfaceRole, VifRole};
 pub struct RadioRights<'id, S: LongChains, const SLOTS: usize> {
     /// The long chains of `SLOTS` descriptors, one a marker of the set.
     pub chains: S::Rights<'id, SLOTS>,
-    /// The queues, in the order of [`QUEUES`], each with its chain of one.
-    pub queues: [Queue<'id>; 4],
+    /// The queues, one a category, each with its chain of one.
+    pub queues: ByCategory<Queue<'id>>,
     /// The command's place.
     pub command: CommandPlace<'id>,
 }
@@ -189,7 +188,7 @@ impl LongIn<(First, Second)> for Second {
 /// up and no answer that it is absent.
 pub struct Buffers<T, S: LongChains> {
     long: S::Store<T>,
-    ones: [T; 4],
+    ones: ByCategory<T>,
 }
 
 impl<T, S: LongChains> Buffers<T, S> {
@@ -197,7 +196,7 @@ impl<T, S: LongChains> Buffers<T, S> {
     pub fn new(mut fill: impl FnMut() -> T) -> Self {
         Self {
             long: S::store(&mut fill),
-            ones: [(); 4].map(|()| fill()),
+            ones: ByCategory::from_fn(|_| fill()),
         }
     }
 
@@ -208,12 +207,12 @@ impl<T, S: LongChains> Buffers<T, S> {
 
     /// Every chain's `T`: the long ones, then the chains of one.
     pub fn each(&self) -> impl Iterator<Item = &T> {
-        S::each(&self.long).chain(self.ones.iter())
+        S::each(&self.long).chain(self.ones.each().map(|(_, one)| one))
     }
 
     /// The same, to change.
     pub fn each_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        S::each_mut(&mut self.long).chain(self.ones.iter_mut())
+        S::each_mut(&mut self.long).chain(self.ones.each_mut().map(|(_, one)| one))
     }
 
     /// The long chains' `T`, to change.
@@ -223,7 +222,7 @@ impl<T, S: LongChains> Buffers<T, S> {
 
     /// The chains of one's `T`, to change.
     pub fn ones_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.ones.iter_mut()
+        self.ones.each_mut().map(|(_, one)| one)
     }
 
     /// The `T` of the long chain of the marker `M`.
@@ -238,12 +237,12 @@ impl<T, S: LongChains> Buffers<T, S> {
 
     /// The `T` of the chain of one of the queue of `category`.
     pub(crate) const fn one_mut(&mut self, category: WmmAccessCategory) -> &mut T {
-        category.select_mut(&mut self.ones)
+        self.ones.at_mut(category)
     }
 
     /// The same, to read.
     pub(crate) const fn one_ref(&self, category: WmmAccessCategory) -> &T {
-        category.select(&self.ones)
+        self.ones.at(category)
     }
 }
 
@@ -402,7 +401,7 @@ fn radio<'id, S: LongChains, const SLOTS: usize>(seal: MintSeal) -> RadioRights<
     let MintSeal(()) = seal;
     RadioRights {
         chains: S::mint(MintSeal(())),
-        queues: QUEUES.map(|category| Queue {
+        queues: ByCategory::from_fn(|category| Queue {
             category,
             brand: PhantomData,
         }),

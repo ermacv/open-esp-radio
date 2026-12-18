@@ -99,17 +99,17 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         self.port.chains_on(category)
     }
     fn hold_air(&mut self) {
-        for category in oer_protocols_ieee80211_contracts_port::QUEUES {
+        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
         }
     }
     fn release_air(&mut self) {
-        for category in oer_protocols_ieee80211_contracts_port::QUEUES {
+        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Ack);
         }
     }
     fn answer_nothing(&mut self) {
-        for category in oer_protocols_ieee80211_contracts_port::QUEUES {
+        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
             self.port.set_air(category, Air::NoAck);
         }
     }

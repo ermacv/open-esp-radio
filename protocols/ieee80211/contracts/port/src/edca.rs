@@ -5,6 +5,8 @@
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
+use crate::ByCategory;
+
 /// An AC's advertised contention and locally configured MSDU lifetime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EdcaAcParameters {
@@ -19,7 +21,7 @@ pub struct EdcaAcParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EdcaParameterSet {
     wmm: WmmParameterSet,
-    msdu_lifetimes: [oer_portable_time::Duration; 4],
+    msdu_lifetimes: ByCategory<oer_portable_time::Duration>,
 }
 
 impl EdcaParameterSet {
@@ -32,11 +34,11 @@ impl EdcaParameterSet {
     // SOURCE: IEEE 802.11-2020 9.4.2.28, Table 9-155 (OFDM/ERP/HT/HE).
     pub const STANDARD_DEFAULT: Self = Self::from_wmm(WmmParameterSet::STANDARD_DEFAULT);
 
-    /// Lifetimes in ACI order: BE, BK, VI, VO. SupportedEdca validates
-    /// the whole table before it can be installed.
+    /// A lifetime a category. SupportedEdca validates the whole table
+    /// before it can be installed.
     pub const fn new(
         wmm: WmmParameterSet,
-        msdu_lifetimes: [oer_portable_time::Duration; 4],
+        msdu_lifetimes: ByCategory<oer_portable_time::Duration>,
     ) -> Self {
         Self {
             wmm,
@@ -50,23 +52,36 @@ impl EdcaParameterSet {
     /// from its software admission.
     pub const fn from_time_units(
         wmm: WmmParameterSet,
-        lifetimes: [oer_protocols_ieee80211_wire::tsf::TimeUnits; 4],
+        lifetimes: ByCategory<oer_protocols_ieee80211_wire::tsf::TimeUnits>,
     ) -> Self {
-        let [be, bk, vi, vo] = lifetimes;
+        let ByCategory {
+            best_effort,
+            background,
+            video,
+            voice,
+        } = lifetimes;
         Self::new(
             wmm,
-            [
-                be.span::<oer_portable_time::Monotonic>(),
-                bk.span::<oer_portable_time::Monotonic>(),
-                vi.span::<oer_portable_time::Monotonic>(),
-                vo.span::<oer_portable_time::Monotonic>(),
-            ],
+            ByCategory {
+                best_effort: best_effort.span::<oer_portable_time::Monotonic>(),
+                background: background.span::<oer_portable_time::Monotonic>(),
+                video: video.span::<oer_portable_time::Monotonic>(),
+                voice: voice.span::<oer_portable_time::Monotonic>(),
+            },
         )
     }
 
     /// Advertised contention with the standard local lifetime for each AC.
     pub const fn from_wmm(wmm: WmmParameterSet) -> Self {
-        Self::new(wmm, [Self::DEFAULT_MSDU_LIFETIME; 4])
+        Self::new(
+            wmm,
+            ByCategory {
+                best_effort: Self::DEFAULT_MSDU_LIFETIME,
+                background: Self::DEFAULT_MSDU_LIFETIME,
+                video: Self::DEFAULT_MSDU_LIFETIME,
+                voice: Self::DEFAULT_MSDU_LIFETIME,
+            },
+        )
     }
 
     /// Advertised fields, excluding the local lifetime attributes.
@@ -78,7 +93,7 @@ impl EdcaParameterSet {
     pub const fn access_category(self, category: WmmAccessCategory) -> EdcaAcParameters {
         EdcaAcParameters {
             wmm: self.wmm.access_category(category),
-            msdu_lifetime: *category.select(&self.msdu_lifetimes),
+            msdu_lifetime: *self.msdu_lifetimes.at(category),
         }
     }
 }

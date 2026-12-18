@@ -354,15 +354,6 @@ indexed!(
     Agreement
 );
 
-/// The access categories, a queue each, in the order of
-/// [`RadioRights::queues`].
-pub const QUEUES: [WmmAccessCategory; 4] = [
-    WmmAccessCategory::Voice,
-    WmmAccessCategory::Video,
-    WmmAccessCategory::BestEffort,
-    WmmAccessCategory::Background,
-];
-
 mod layout;
 pub use layout::{
     Buffers, First, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, LongChains,
@@ -1321,6 +1312,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::ByCategory;
     extern crate std;
 
     type StationOf = InterfaceLayout<crate::Station, 1, 2, 2>;
@@ -1338,7 +1330,10 @@ mod tests {
             LongChain<'static, First, 16>,
             LongChain<'static, Second, 16>,
         ) = radio.chains;
-        assert_eq!(radio.queues.map(|queue| queue.category()), QUEUES);
+        assert_eq!(
+            radio.queues.map(|_, queue| queue.category()),
+            ByCategory::from_fn(|category| category)
+        );
         assert_eq!(station.pairwise.map(|slot| slot.index()), [0]);
         assert_eq!(access_point.pairwise.map(|slot| slot.index()), [0, 1]);
         assert_eq!(access_point.groups.map(|slot| slot.index()), [0, 1]);
@@ -1355,7 +1350,12 @@ mod tests {
             count
         });
         let (first, second) = radio.chains;
-        let [voice, video, best_effort, background] = radio.queues;
+        let ByCategory {
+            best_effort,
+            background,
+            video,
+            voice,
+        } = radio.queues;
         let reached = [
             *ChainOf::<Both>::buffer(&first, &mut buffers),
             *ChainOf::<Both>::buffer(&second, &mut buffers),
@@ -1427,7 +1427,7 @@ mod tests {
             ..
         } = radio;
         let mut places = QueuePlaces::<'static, u8>::new(queues);
-        for category in QUEUES {
+        for category in WmmAccessCategory::ALL {
             assert_eq!(places.at(category).category(), category);
             assert_eq!(places.at(category).now(), QueueIs::Free);
             assert_eq!(places.at(category).one(), None);
@@ -1440,7 +1440,10 @@ mod tests {
         let Ok(queues) = places.into_queues() else {
             panic!("free places give their queues back");
         };
-        assert_eq!(queues.map(|queue| queue.category()), QUEUES);
+        assert_eq!(
+            queues.map(|_, queue| queue.category()),
+            ByCategory::from_fn(|category| category)
+        );
         let mut place = LongPlace::new(first);
         assert_eq!(place.now(), LongIs::Idle);
         assert!(matches!(place.state(), LongNow::Idle(_)));

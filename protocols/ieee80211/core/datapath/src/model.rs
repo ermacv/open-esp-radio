@@ -6,8 +6,8 @@ use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, First, GateClosed, GateOpen, LongChain, PortPools, Queue, RadioPort,
-    RegulatedChannel, Second, StartPoll, SupportedChannel, TransmitPort,
+    ByCategory, Channel, ChannelWidth, First, GateClosed, GateOpen, LongChain, PortPools, Queue,
+    RadioPort, RegulatedChannel, Second, StartPoll, SupportedChannel, TransmitPort,
 };
 use oer_protocols_ieee80211_testing_model::{
     MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,
@@ -23,7 +23,7 @@ pub(crate) struct Installed<'id> {
         LongChain<'id, Second, MODEL_CHAIN_SLOTS>,
     ),
     /// The four queues.
-    pub queues: [Queue<'id>; 4],
+    pub queues: ByCategory<Queue<'id>>,
     pub gate: GateOpen<'id>,
 }
 

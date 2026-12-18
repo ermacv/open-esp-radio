@@ -160,6 +160,8 @@ pub use monitor::{
 };
 
 pub mod backend;
+mod by_category;
+pub use by_category::ByCategory;
 pub mod data;
 pub mod life;
 pub mod receive;
@@ -173,9 +175,9 @@ pub use data::{
     LayoutRights, LinkCommands, LongChain, LongChains, LongIn, LongIs, LongMarker, LongNow,
     LongOnAir, LongPlace, LongPpdu, LongSettled, MIC_ROOM, Member, OneFrame, OneOnAir, OnePpdu,
     OpenLong, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, Port, PortSink, PortWake,
-    QUEUES, Queue, QueueIs, QueueNow, QueuePlace, QueuePlaces, RadioLayout, RadioRights,
-    ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceiveOff, Receiving, Second, Signal, TransmitPort,
-    TxFacts, TxSlot, TxSlotOf, TxSlotRefused, ValueCommand, ValueEnd, ValueKind, tx_slot,
+    Queue, QueueIs, QueueNow, QueuePlace, QueuePlaces, RadioLayout, RadioRights, ReceiveCommand,
+    ReceiveEnd, ReceiveHeld, ReceiveOff, Receiving, Second, Signal, TransmitPort, TxFacts, TxSlot,
+    TxSlotOf, TxSlotRefused, ValueCommand, ValueEnd, ValueKind, tx_slot,
 };
 pub use life::{
     Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetunePoll, Retuning,

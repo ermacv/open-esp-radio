@@ -73,8 +73,8 @@ use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AgreementCommand, AgreementEnd, AgreementHeld,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
-    ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, ControlCommands, Ended,
-    EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
+    ByCategory, ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, ControlCommands,
+    Ended, EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
     GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen, Ieee80211Capabilities,
     Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout, InterfaceRole, Layout,
     LayoutRights, Lendable, LinkCommands, LongChain, LongIn, LongPpdu, LowerMacCapabilities,
@@ -706,7 +706,7 @@ pub struct ModelPort<
     arenas: Buffers<ArenaBuffer, L::Longs>,
     fault: Option<Fault>,
     /// The air of each queue.
-    airs: [Air; 4],
+    airs: ByCategory<Air>,
     ring: VecDeque<(Vec<u8>, RxMeta)>,
     places: Vec<Option<Unit>>,
     /// The most units one service of the ring stages.
@@ -794,7 +794,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             anomaly: None,
             arenas: Buffers::new(ArenaBuffer::default),
             fault: None,
-            airs: [Air::Ack; 4],
+            airs: ByCategory::from_fn(|_| Air::Ack),
             ring: VecDeque::new(),
             places: (0..PLACES).map(|_| None).collect(),
             frontier: PLACES,
@@ -865,7 +865,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
         air: Air,
     ) {
-        *category.select_mut(&mut self.airs) = air;
+        *self.airs.at_mut(category) = air;
     }
 
     /// Make the next start or retune fail with `failure`.
@@ -1103,7 +1103,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     }
 
     fn air_of(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> Air {
-        *category.select(&self.airs)
+        *self.airs.at(category)
     }
 
     fn free_places(&self) -> usize {
@@ -1635,7 +1635,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortWake<'id>
         let on_air = self.arenas.each().any(|arena| {
             let answers = arena
                 .queue
-                .is_some_and(|queue| *queue.select(&self.airs) != Air::Hold);
+                .is_some_and(|queue| *self.airs.at(queue) != Air::Hold);
             (arena.air.is_some() && answers) || arena.ended.is_some() || arena.ended_one.is_some()
         });
         let staging = self.anomaly != Some(Anomaly::WalkerLast);
