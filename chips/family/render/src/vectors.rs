@@ -199,6 +199,9 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
          /// The alignment of the exception entry `mtvec` names in CLIC mode\n\
          /// (`[interrupts] mtvec-alignment-bytes`).\n\
          pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};\n\n\
+         /// The alignment of a table `mtvt` names\n\
+         /// (`[interrupts] vector-table-alignment-bytes`).\n\
+         pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table_alignment};\n\n\
          /// The harts the image runs, one bit a hart: only these have their\n\
          /// line entries, their table and, for a secondary, its entry.\n\
          pub const USED_HARTS: u32 = {used:#x};\n",
@@ -219,6 +222,7 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
             .ok_or("vector hart count is zero")?,
         slots = vectors.slots,
         mtvec = vectors.mtvec_alignment,
+        table_alignment = vectors.table_alignment,
         used = vectors.used,
     );
     Ok(rust)

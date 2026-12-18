@@ -46,8 +46,14 @@ word; the host reads its interrupt bit and its exception code.
 | `zifencei-fence.i` | `fence.i` |
 | `control-take` | `FROM_CPU1` raised, `MIE` set for two instructions: the interrupt ends the case |
 | `zcmp-push-masked` | the line raised, `MIE` = 0, `cm.push {ra, s0}, -16`, `mstatus` read, `cm.pop` |
+| `mtvt-low-bits` | at `MIE` = 0, `mtvt` read (the probe's table), written with bits 0 to 11 set, read back, written back and read again |
 
-The last two answer the vendor's flag on sibling chips: "executing
+`mtvt-low-bits` answers which of `mtvt`'s low bits the hart keeps: CLIC v0.9
+(`clic.adoc:815-825`) has bits 0 to 5 WARL-zero; the rest is the chip's.
+With `MIE` clear no interrupt is vectored while the ones stand, and an
+exception enters through `mtvec`.
+
+`control-take` and `zcmp-push-masked` answer the vendor's flag on sibling chips: "executing
 cm.push may re-enable interrupts even when global interrupts are disabled"
 (ESP-IDF `Kconfig`, `COMPILER_ENABLE_RISCV_ZCMP`). The raised line is
 lowered before `MIE` returns, so its table entry's handler is never
