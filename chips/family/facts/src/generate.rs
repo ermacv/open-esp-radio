@@ -210,9 +210,12 @@ pub fn layout(
          \x20   harts: {harts},\n\
          \x20   boot_hart: {boot_hart},\n\
          \x20   flash_tuning_reference_bytes: {tuning:#x},\n\
-         \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
          \x20   rom_script: {script:?},\n\
          }};\n\n\
+         /// The page of the flash timing sweep, on which the bootstrap's tuning\n\
+         /// span starts (`[staged] flash-tuning-page-bytes`): the bootstrap's link\n\
+         /// and its check of the sweep's own constant read it.\n\
+         pub const FLASH_TUNING_PAGE_BYTES: u32 = {tuning_page:#x};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
          const _: () = if LAYOUT.boot_hart as usize != oer_chips_family_platform_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
         id = facts.id,
@@ -1069,13 +1072,13 @@ mod tests {
             "analysis_stack_bytes: 0x4000,",
             "stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
-            "flash_tuning_page_bytes: 0x1000,",
             "mmu_page_bytes: 0x10000,",
             "rom_script: \"rom/esp32s31-eco0.x\",",
         ] {
             assert!(layout.contains(field), "{field}\n{layout}");
         }
         assert!(layout.contains("const _: () = if let Some(fault) = LAYOUT.fault() {"));
+        assert!(layout.contains("pub const FLASH_TUNING_PAGE_BYTES: u32 = 0x1000;"));
         // The same facts give the same text.
         assert_eq!(layout, super::layout(&facts, tasks, 0x8000).expect("again"));
         assert!(

@@ -301,12 +301,14 @@ pub fn shuffle_arguments(seed: Option<u32>) -> std::vec::Vec<std::string::String
 
 /// Links binary `bin` as the Flash-resident bootstrap of `layout`.
 /// The chip binding passes the const-checked runtime PSRAM and bootstrap
-/// Flash text subregions of `layout`.
+/// Flash text subregions of `layout`, and the flash timing sweep's page its
+/// layout generates beside `LAYOUT`.
 pub fn configure_bootstrap(
     bin: &str,
     layout: &Layout,
     runtime_psram: Region,
     flash_text: Region,
+    flash_tuning_page_bytes: u32,
     chip_linker_dir: &Path,
 ) -> Result<(), std::string::String> {
     let mut out = Link::default();
@@ -337,7 +339,7 @@ pub fn configure_bootstrap(
         "FLASH_TUNING_REFERENCE_BYTES",
         layout.flash_tuning_reference_bytes,
     );
-    out.defsym("FLASH_TUNING_PAGE_BYTES", layout.flash_tuning_page_bytes);
+    out.defsym("FLASH_TUNING_PAGE_BYTES", flash_tuning_page_bytes);
     out.print(bin);
     Ok(())
 }

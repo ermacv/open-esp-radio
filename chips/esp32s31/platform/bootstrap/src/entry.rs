@@ -16,7 +16,9 @@ staged::app_descriptor!(
 
 // The sweep's page is the family's fact the linker script aligns the
 // tuning span to; the sweep keeps its own constant, held equal here.
-const _: () = if LAYOUT.flash_tuning_page_bytes != flash::TUNING_PAGE_BYTES {
+const _: () = if oer_chips_esp32s31_platform_layout::FLASH_TUNING_PAGE_BYTES
+    != flash::TUNING_PAGE_BYTES
+{
     panic!("the flash tuning sweep's page differs from the layout's");
 };
 const FLASH_TUNING_REFERENCE_WORDS: usize =
