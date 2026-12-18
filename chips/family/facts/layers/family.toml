@@ -359,6 +359,37 @@ image = "bootstrap"
 inputs = [".note", ".note.*"]
 reason = "the toolchain's notes, which no reader takes"
 
+# What an image's own link adds to the runtime (its `link.x` and `image.x`):
+# after `after`, inside its span, in its region, for its consumer. The
+# strict sections hold what the first link's analysis finds the strict code
+# of the hardware handlers and of the terminal path reaches, by input section
+# (tools/image/checks/src/linker/strict.rs); the hot levels, one section a
+# level the image takes (`[package.metadata.open-radio] hot`).
+[[link.inserts]]
+after = ".isr.text"
+name = ".strict.text"
+carries = "strict-code"
+
+[[link.inserts]]
+after = ".critical.rodata"
+name = ".strict.rodata"
+carries = "strict-constants"
+
+[[link.inserts]]
+after = ".critical.data"
+name = ".strict.data"
+carries = "strict-data"
+
+[[link.inserts]]
+after = ".critical.bss"
+name = ".strict.bss"
+carries = "strict-zeroed"
+
+[[link.inserts]]
+after = ".hot.text"
+name = ".hot.{level}.text"
+carries = "hot-levels"
+
 # The architecture's metadata, which takes no memory, in every image.
 [[link.metadata]]
 name = ".riscv.attributes"
@@ -818,7 +849,7 @@ symbol = [
 ]
 # Code reachable from an interrupt runs from SRAM or the mask ROM.
 interrupt-handlers = ["sram", "rom"]
-section = [{ prefix = ".critical", region = "sram" }]
+section = [{ prefix = ".critical", region = "sram" }, { prefix = ".strict", region = "sram" }]
 stack-swap = [
     { name = "_start_trap" },
     { name = "_runtime_isr_h{hart}_l{n}", per-line = true, per-hart = true },

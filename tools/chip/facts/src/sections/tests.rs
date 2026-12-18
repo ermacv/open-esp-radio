@@ -163,3 +163,20 @@ fn the_runtime_places_each_standard_section_in_the_region_the_chip_names() {
         );
     }
 }
+
+#[test]
+fn an_insert_lies_inside_a_span_its_boot_copies_or_zeroes() {
+    // After the span's last member, outside any span, or after no section.
+    assert!(refused("after = \".isr.text\"", "after = \".isr.end\""));
+    assert!(refused("after = \".isr.text\"", "after = \".text\""));
+    assert!(refused("after = \".isr.text\"", "after = \".missing\""));
+    // The level's placeholder belongs to the hot levels alone.
+    assert!(refused(
+        "name = \".strict.text\"",
+        "name = \".strict.{level}\""
+    ));
+    assert!(refused(
+        "name = \".hot.{level}.text\"",
+        "name = \".hot.text.levels\""
+    ));
+}

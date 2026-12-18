@@ -242,6 +242,9 @@ fn section(out: &mut Writer, output: &Output, inserted: bool, cursor: &mut Curso
             Statement::Inputs(inputs) => {
                 out.line(2, &alloc::format!("*({});", inputs.join(" ")));
             }
+            Statement::Selected { file, section } => {
+                out.line(2, &alloc::format!("\"{file}\"(\"{section}\");"));
+            }
             Statement::Symbol(symbol) => {
                 out.note(2, &symbol.source, &mut last);
                 out.line(

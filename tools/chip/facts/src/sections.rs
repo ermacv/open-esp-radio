@@ -303,7 +303,41 @@ pub struct Link {
     #[serde(default)]
     pub metadata: Vec<Metadata>,
     pub outputs: Vec<Output>,
+    /// The runtime's output sections an image's own link adds.
+    #[serde(default)]
+    pub inserts: Vec<Insert>,
 }
+
+/// What an output section an image's link adds carries.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Carries {
+    /// The code the first link's analysis finds strict, by input section.
+    StrictCode,
+    /// The read-only data that code reaches.
+    StrictConstants,
+    /// The initialized data it reaches.
+    StrictData,
+    /// The zero-filled data it reaches.
+    StrictZeroed,
+    /// The hot levels the image takes (`oer-portable-hot`): one section a
+    /// level, `{level}` in its name.
+    HotLevels,
+}
+
+/// An output section of the runtime an image's link adds after `after`,
+/// inside `after`'s span: its region, its consumer and its range are
+/// `after`'s.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Insert {
+    pub after: String,
+    pub name: String,
+    pub carries: Carries,
+}
+
+/// The placeholder of a hot section's level in its name.
+pub const LEVEL: &str = "{level}";
 
 impl Link {
     /// The output sections of `image`, in its script's order.
@@ -391,6 +425,7 @@ impl Layout {
                 return Err(format!("{name}: names `{span}`, no span of its image").into());
             }
         }
+        self.check_inserts()?;
         let mut symbols = BTreeSet::new();
         for section in &self.sections {
             let name = format!("{:?} span `{}`", section.image, section.id);
@@ -406,6 +441,44 @@ impl Layout {
                 if !symbols.insert((section.image, symbol)) {
                     return Err(format!("{name}: `{symbol}` is named twice").into());
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse an insert whose anchor is no runtime section of a copied or
+    /// zeroed span, or is the last of it: what is added lies between the
+    /// span's sections.
+    fn check_inserts(&self) -> Result<()> {
+        let runtime: Vec<&Output> = self.link.outputs_of(SectionImage::Runtime).collect();
+        for insert in &self.link.inserts {
+            let name = format!("insert `{}`", insert.name);
+            let at = runtime
+                .iter()
+                .position(|output| output.name == insert.after)
+                .ok_or_else(|| format!("{name}: no runtime section `{}`", insert.after))?;
+            let anchor = runtime.get(at).ok_or("an anchor's place")?;
+            let span = anchor
+                .span
+                .as_ref()
+                .and_then(|id| {
+                    self.sections
+                        .iter()
+                        .find(|span| span.image == SectionImage::Runtime && span.id == *id)
+                })
+                .ok_or_else(|| format!("{name}: `{}` lies in no span", insert.after))?;
+            if !matches!(span.at_boot, AtBoot::Copied | AtBoot::Zeroed) {
+                return Err(format!("{name}: `{}` is neither copied nor zeroed", span.id).into());
+            }
+            let closed = runtime
+                .get(at.saturating_add(1))
+                .is_some_and(|next| next.span == anchor.span);
+            if !closed {
+                return Err(format!("{name}: `{}` ends its span", insert.after).into());
+            }
+            let levels = insert.name.contains(LEVEL);
+            if levels != (insert.carries == Carries::HotLevels) {
+                return Err(format!("{name}: `{LEVEL}` names the hot levels alone").into());
             }
         }
         Ok(())

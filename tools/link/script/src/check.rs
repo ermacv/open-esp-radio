@@ -153,7 +153,7 @@ fn source(source: &Source) -> Result<()> {
 /// and load allowed by its order.
 pub(crate) fn local(script: &Script) -> Result<()> {
     let mut names: Vec<(&str, &Source)> = Vec::new();
-    let mut patterns: Vec<(&str, &str)> = Vec::new();
+    let mut patterns: Vec<(String, &str)> = Vec::new();
     // The latest output of the script's own order: its region and whether
     // it opens or continues a copied range.
     let mut previous: Option<(&str, Option<Range>)> = None;
@@ -175,10 +175,18 @@ pub(crate) fn local(script: &Script) -> Result<()> {
                             output_sources(output)?;
                             define(&mut names, &output.name, &output.source)?;
                             for statement in &output.body {
-                                if let Statement::Inputs(inputs) = statement {
-                                    for pattern in inputs {
-                                        place(&mut patterns, pattern, &output.name)?;
+                                match statement {
+                                    Statement::Inputs(inputs) => {
+                                        for pattern in inputs {
+                                            place(&mut patterns, pattern, &output.name)?;
+                                        }
                                     }
+                                    Statement::Selected { file, section } => place(
+                                        &mut patterns,
+                                        &alloc::format!("\"{file}\"(\"{section}\")"),
+                                        &output.name,
+                                    )?,
+                                    _ => {}
                                 }
                             }
                             match &block.insert {
@@ -225,19 +233,15 @@ fn define<'a>(names: &mut Vec<(&'a str, &'a Source)>, name: &'a str, by: &'a Sou
     Ok(())
 }
 
-fn place<'a>(
-    patterns: &mut Vec<(&'a str, &'a str)>,
-    pattern: &'a str,
-    section: &'a str,
-) -> Result<()> {
-    if let Some((_, first)) = patterns.iter().find(|(known, _)| *known == pattern) {
+fn place<'a>(patterns: &mut Vec<(String, &'a str)>, pattern: &str, section: &'a str) -> Result<()> {
+    if let Some((_, first)) = patterns.iter().find(|(known, _)| known == pattern) {
         return refused(Refusal::Placed {
             pattern: pattern.into(),
             first: (*first).into(),
             second: section.into(),
         });
     }
-    patterns.push((pattern, section));
+    patterns.push((pattern.into(), section));
     Ok(())
 }
 
@@ -254,7 +258,7 @@ fn output_sources(output: &Output) -> Result<()> {
     source(&output.requirement.source)?;
     for statement in &output.body {
         match statement {
-            Statement::Inputs(_) => {}
+            Statement::Inputs(_) | Statement::Selected { .. } => {}
             Statement::Symbol(symbol) => source(&symbol.source)?,
             Statement::Align(_, row)
             | Statement::Dot(_, row)
@@ -470,7 +474,7 @@ pub fn check(scripts: &[&Script]) -> Result<()> {
         }
         for statement in &output.body {
             match statement {
-                Statement::Inputs(_) => {}
+                Statement::Inputs(_) | Statement::Selected { .. } => {}
                 Statement::Symbol(symbol) => link.expr(&symbol.value, &symbol.source)?,
                 Statement::Align(expr, by)
                 | Statement::Dot(expr, by)

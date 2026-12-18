@@ -178,6 +178,9 @@ impl Contents {
 pub enum Statement {
     /// Input sections by name patterns, of every file.
     Inputs(Vec<String>),
+    /// One input section of one file, by its exact names: what an
+    /// analysis of a link selects.
+    Selected { file: String, section: String },
     /// A symbol's definition.
     Symbol(Symbol),
     /// `. = ALIGN(alignment)`, for the reader its source names.

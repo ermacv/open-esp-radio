@@ -516,3 +516,35 @@ fn a_zeroed_range_continues_on_the_location_counter_and_takes_inserted_members()
         Some(Refusal::Order { .. })
     ));
 }
+
+#[test]
+fn a_section_selected_from_one_file_is_written_quoted_and_placed_once() {
+    let selected = || Statement::Selected {
+        file: "strict.o".into(),
+        section: ".text.handler".into(),
+    };
+    let mut part = inserted(
+        Insert::After("fast.text".into()),
+        Contents::Continues(Range::Copied),
+    );
+    if let Some(Item::Sections(block)) = part.items.get_mut(0)
+        && let Some(Entry::Output(level)) = block.entries.get_mut(0)
+    {
+        level.body.push(selected());
+    }
+    check(&[&entry(), &part]).unwrap();
+    let text = render(&part).unwrap();
+    assert!(
+        text.contains("    \"strict.o\"(\".text.handler\");\n"),
+        "{text}"
+    );
+    if let Some(Item::Sections(block)) = part.items.get_mut(0)
+        && let Some(Entry::Output(level)) = block.entries.get_mut(0)
+    {
+        level.body.push(selected());
+    }
+    assert!(matches!(
+        refusal(render(&part)),
+        Some(Refusal::Placed { .. })
+    ));
+}
