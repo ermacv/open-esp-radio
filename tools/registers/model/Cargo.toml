@@ -21,8 +21,9 @@ syn = { workspace = true, features = ["full"] }
 
 [features]
 # The synthetic chip of the renderer's tests (`synthetic`): its readers are
-# this crate's tests and the build script of
-# `oer-tools-registers-model-rendered`.
+# this crate's tests, the build script of
+# `oer-tools-registers-model-rendered` and the tests of
+# `oer-tools-registers-generate`.
 test-support = ["oer-tools-os-durable/test-support"]
 
 [dev-dependencies]

@@ -129,13 +129,20 @@ pub fn render(
         "2024",
         rustfmt_limit,
     )?;
+    let facts = oer_tools_chip_facts::tracked::facts(chip)
+        .map_err(|error| error.to_string())?
+        .0;
+    if facts.hart_entry.is_some() {
+        let windows =
+            oer_tools_chip_facts::PmaWindow::of(&facts).map_err(|error| error.to_string())?;
+        instances_in_windows(&loaded.model, &windows)?;
+    }
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
     let sections = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
     let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&sections);
     let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&sections)
         .map_err(|error| error.to_string())?;
-    let stack_coverage = oer_tools_chip_facts::tracked::facts(chip)
-        .and_then(|(facts, _)| oer_tools_chip_facts::Vectors::of(&facts))
+    let stack_coverage = oer_tools_chip_facts::Vectors::of(&facts)
         .and_then(|vectors| oer_tools_chip_render::stacks::coverage(&vectors))
         .map_err(|error| error.to_string())?;
     Ok(Rendered {
@@ -145,6 +152,33 @@ pub fn render(
         bootstrap_entry,
         stack_coverage,
     })
+}
+
+/// Refuse an instance of `model` whose words do not all lie in one window of
+/// `windows` (a secondary hart's `[hart-entry] pma`) that reads and writes:
+/// the hart's entry gives every address outside its windows no access, so
+/// such a block would fault on that hart.
+pub fn instances_in_windows(
+    model: &oer_tools_registers_model::chip_model::ChipModel,
+    windows: &[oer_tools_chip_facts::PmaWindow],
+) -> Result<()> {
+    for instance in model.instances() {
+        let start = instance.base;
+        let end = start.saturating_add(instance.extent.size);
+        let inside = windows.iter().any(|window| {
+            let (read, write, _) = window.access.bits();
+            read && write && u64::from(window.start) <= start && end <= u64::from(window.end)
+        });
+        if !inside {
+            return Err(format!(
+                "instance {} at {start:#010x}..{end:#010x} lies in no `[hart-entry] pma` window \
+                 that reads and writes",
+                instance.name
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// Render every output of `chip` ([`render`]) and write them in `fs`, or
@@ -176,4 +210,55 @@ pub fn generate(
         ],
         check,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oer_tools_chip_facts::{PmaAccess, PmaWindow};
+    use oer_tools_registers_model::synthetic;
+
+    fn window(name: &str, start: u32, end: u32, access: PmaAccess) -> PmaWindow {
+        PmaWindow {
+            name: name.into(),
+            start,
+            end,
+            access,
+        }
+    }
+
+    /// The synthetic chip's four instances lie at 0x6000_0000..0x6000_5000.
+    fn model() -> oer_tools_registers_model::chip_model::ChipModel {
+        synthetic::load(&synthetic::edited::<&str, &str, &str>(&[]).expect("the fixture"))
+            .expect("the fixture loads")
+            .0
+    }
+
+    #[test]
+    fn every_instance_in_a_read_write_window_passes() {
+        let windows = [
+            window("low", 0x1000_0000, 0x2000_0000, PmaAccess::Rwx),
+            window("blocks", 0x6000_0000, 0x6001_0000, PmaAccess::Rw),
+        ];
+        instances_in_windows(&model(), &windows).expect("every instance is inside");
+    }
+
+    #[test]
+    fn an_instance_outside_every_window_is_refused_by_name() {
+        // The window ends inside COUNTER (0x6000_4000..0x6000_5000).
+        let windows = [window("blocks", 0x6000_0000, 0x6000_4800, PmaAccess::Rw)];
+        let error = instances_in_windows(&model(), &windows)
+            .expect_err("COUNTER crosses the window's end")
+            .to_string();
+        assert!(error.contains("instance COUNTER"), "{error}");
+    }
+
+    #[test]
+    fn a_window_without_write_access_holds_no_instance() {
+        let windows = [window("blocks", 0x6000_0000, 0x6001_0000, PmaAccess::Rx)];
+        let error = instances_in_windows(&model(), &windows)
+            .expect_err("a read-only window refuses")
+            .to_string();
+        assert!(error.contains("instance RADIO0"), "{error}");
+    }
 }
