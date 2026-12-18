@@ -2929,6 +2929,7 @@ dependencies = [
 name = "oer-tools-image-report"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-family-facts",
  "oer-tools-image-bundle",
  "oer-tools-os-durable",
  "serde",

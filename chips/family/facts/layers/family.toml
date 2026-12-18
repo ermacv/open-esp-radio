@@ -318,10 +318,12 @@ range = [
     { span = ["isr"], region = "sram" },
     { span = ["critical_data", "critical_bss"], region = "sram" },
     { span = ["dma_data", "dma_bss"], region = "sram" },
-    # Sized at link time from the stack's proven bound or the image's declared
-    # size (chips/<id>/facts/stack.toml's rule).
-    { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "task-stacks", per-hart = true },
-    { range = ["__runtime_cpu{hart}_irq_stack_bottom", "__runtime_cpu{hart}_irq_stack_top"], region = "sram", per-hart = true },
+    # A hart's stack (`stack = "task"` or `"interrupt"`): its bounds are the
+    # stack's names (chips/family/facts/src/stacks.rs). Sized at link time
+    # from the stack's proven bound or the image's declared size
+    # (chips/<id>/facts/stack.toml's rule).
+    { stack = "task", region = "task-stacks", per-hart = true },
+    { stack = "interrupt", region = "sram", per-hart = true },
 ]
 symbol = [
     { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },

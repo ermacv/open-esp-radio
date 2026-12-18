@@ -44,6 +44,7 @@ mod layers;
 mod model;
 mod rom;
 pub mod sections;
+pub mod stacks;
 pub mod tracked;
 
 pub use irq_stack::{IrqStackAllocation, irq_stack_with_margin};
@@ -617,6 +618,23 @@ fn expand_rules(table: &mut Table) -> Result<()> {
                 expanded.push(rule);
                 continue;
             };
+            // A hart's stack: its bounds are the stack's names
+            // ([`stacks::symbol`]), with the hart a per-hart rule numbers.
+            if kind == "range"
+                && let Some(stack) = fields.remove("stack")
+            {
+                let stack: stacks::Stack = stack.try_into().map_err(|_| {
+                    "a `[placement] range` rule's `stack` is `task` or `interrupt`"
+                })?;
+                let bound = |symbol| Value::String(stacks::symbol("{hart}", symbol));
+                fields.insert(
+                    "range".to_string(),
+                    Value::Array(alloc::vec![
+                        bound(stacks::Symbol::Bottom(stack)),
+                        bound(stacks::Symbol::Top(stack)),
+                    ]),
+                );
+            }
             if kind == "range" && fields.get("region").and_then(Value::as_str) == Some(TASK_STACKS)
             {
                 let region = task_stacks.clone().ok_or(

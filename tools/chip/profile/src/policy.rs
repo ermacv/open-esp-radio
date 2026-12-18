@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use oer_chips_family_facts::RegionName;
+use oer_chips_family_facts::stacks::{self, Stack};
 use serde::Deserialize;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -167,54 +168,34 @@ pub struct StackRoot<'a> {
     pub name: String,
     /// The function that runs on the stack from its top.
     pub root: &'a str,
-    pub storage: Storage<'a>,
+    /// The linker's symbols of its bounds.
+    pub bounds: StackBounds,
     /// Bytes the deepest call chain must leave unused: the bootstrap's
     /// reserve; none for a runtime task stack, which its bound sizes.
     pub minimum_free_bytes: u32,
 }
 
 impl<'a> StackRoot<'a> {
-    pub fn bootstrap(stack: &'a BootstrapStack) -> Self {
-        Self {
+    /// # Errors
+    ///
+    /// The family's `[[sections]]` do not read or name no bootstrap stack.
+    pub fn bootstrap(stack: &'a BootstrapStack) -> Result<Self> {
+        Ok(Self {
             hart: None,
             name: "bootstrap stack".into(),
             root: &stack.root,
-            storage: stack.storage(),
+            bounds: StackBounds::bootstrap()?,
             minimum_free_bytes: stack.minimum_free_bytes,
-        }
+        })
     }
 }
 
 /// One core's task stack and interrupt stack.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "CoreStacksFile")]
+#[serde(deny_unknown_fields)]
 pub struct CoreStacks {
     pub task_stack: Slot<TaskStack>,
     pub interrupt_stack: Slot<InterruptStack>,
-}
-
-/// A core's stacks as the policy file writes them. A [`Slot`] reads its
-/// variants untagged and so cannot say why a stack did not read: the task
-/// stack's storage is parsed here, above the slot, where its refusal is kept.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CoreStacksFile {
-    task_stack: Slot<TaskStackFile>,
-    interrupt_stack: Slot<InterruptStack>,
-}
-
-impl TryFrom<CoreStacksFile> for CoreStacks {
-    type Error = &'static str;
-
-    fn try_from(file: CoreStacksFile) -> std::result::Result<Self, Self::Error> {
-        Ok(Self {
-            task_stack: match file.task_stack {
-                Slot::Unused(unused) => Slot::Unused(unused),
-                Slot::Used(stack) => Slot::Used(stack.try_into()?),
-            },
-            interrupt_stack: file.interrupt_stack,
-        })
-    }
 }
 
 /// A stack the image uses, proven from its root, or `unused = true`: no byte
@@ -307,146 +288,80 @@ impl Launched for InterruptStack {
 }
 
 /// A runtime task stack and the function that runs on it. Its size is
-/// its proven bound with the margin, or what its image declares.
+/// its proven bound with the margin, or what its image declares; its bounds
+/// are its hart's ([`StackBounds::runtime`]).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "TaskStackFile")]
+#[serde(deny_unknown_fields)]
 pub struct TaskStack {
     /// The symbol of the function that runs on the stack from its top: the
     /// root of the call chains the gate bounds.
     pub root: String,
-    /// Where the stack's capacity comes from: one of the two forms the
-    /// policy file can write, read by [`TaskStack::storage`].
-    storage: StackStorage,
     /// A secondary core's launch template: it runs only in an image that
     /// declares it.
+    #[serde(default)]
     pub launch: Option<Launch>,
 }
 
-/// A task stack as the policy file writes it: its storage is
-/// `storage_symbol`, or `bottom_symbol` and `top_symbol` together.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TaskStackFile {
-    root: String,
-    /// The symbol whose size is the stack's capacity.
-    #[serde(default)]
-    storage_symbol: Option<String>,
-    /// For a stack the linker script places as a range rather than an
-    /// object: the symbols of its lowest address and of its top.
-    #[serde(default)]
-    bottom_symbol: Option<String>,
-    #[serde(default)]
-    top_symbol: Option<String>,
-    #[serde(default)]
-    launch: Option<Launch>,
-}
-
-impl TryFrom<TaskStackFile> for TaskStack {
-    type Error = &'static str;
-
-    fn try_from(file: TaskStackFile) -> std::result::Result<Self, Self::Error> {
-        Ok(Self {
-            root: file.root,
-            storage: StackStorage::of(file.storage_symbol, file.bottom_symbol, file.top_symbol)?,
-            launch: file.launch,
-        })
-    }
-}
-
 /// The bootstrap image's stack: the function that runs on it, the headroom
-/// its deepest call chain keeps, and the entry it hands over to.
+/// its deepest call chain keeps, and the entry it hands over to. Its bounds
+/// are the family's `stack` span ([`StackBounds::bootstrap`]).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(try_from = "BootstrapStackFile")]
+#[serde(deny_unknown_fields)]
 pub struct BootstrapStack {
     /// The symbol of the function that runs on the stack from its top.
     pub root: String,
-    storage: StackStorage,
     /// Bytes the deepest call chain must leave unused.
     pub minimum_free_bytes: u32,
     /// The symbol, in the stage-two ELF, of the entry the bootstrap jumps
     /// to. A transfer to it ends the stack's path, once the checks verify
     /// in the ELFs that the jump goes there and that the entry installs its
     /// own stack pointer before any stack access.
+    #[serde(default)]
     pub handoff: Option<String>,
 }
 
-/// The bootstrap stack as the policy file writes it.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BootstrapStackFile {
-    root: String,
-    #[serde(default)]
-    storage_symbol: Option<String>,
-    #[serde(default)]
-    bottom_symbol: Option<String>,
-    #[serde(default)]
-    top_symbol: Option<String>,
-    minimum_free_bytes: u32,
-    #[serde(default)]
-    handoff: Option<String>,
-}
-
-impl TryFrom<BootstrapStackFile> for BootstrapStack {
-    type Error = &'static str;
-
-    fn try_from(file: BootstrapStackFile) -> std::result::Result<Self, Self::Error> {
-        Ok(Self {
-            root: file.root,
-            storage: StackStorage::of(file.storage_symbol, file.bottom_symbol, file.top_symbol)?,
-            minimum_free_bytes: file.minimum_free_bytes,
-            handoff: file.handoff,
-        })
-    }
-}
-
-/// Where a stack's capacity comes from, as its stack holds it.
+/// The linker's symbols of a stack's lowest address and of its top.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum StackStorage {
-    /// A sized symbol: the stack object.
-    Symbol(String),
-    /// The linker script's bottom and top symbols.
-    Range { bottom: String, top: String },
+pub struct StackBounds {
+    pub bottom: String,
+    pub top: String,
 }
 
-impl StackStorage {
-    /// The storage a policy file writes: `storage_symbol`, or `bottom_symbol`
-    /// and `top_symbol` together.
-    fn of(
-        symbol: Option<String>,
-        bottom: Option<String>,
-        top: Option<String>,
-    ) -> std::result::Result<Self, &'static str> {
-        match (symbol, bottom, top) {
-            (Some(symbol), None, None) => Ok(Self::Symbol(symbol)),
-            (None, Some(bottom), Some(top)) => Ok(Self::Range { bottom, top }),
-            _ => Err(
-                "a stack needs either `storage_symbol` or both `bottom_symbol` and `top_symbol`",
-            ),
+impl StackBounds {
+    /// Hart `hart`'s runtime `stack`, by the names of the family's facts
+    /// ([`oer_chips_family_facts::stacks`]).
+    pub fn runtime(hart: u32, stack: Stack) -> Self {
+        Self {
+            bottom: stacks::symbol(hart, stacks::Symbol::Bottom(stack)),
+            top: stacks::symbol(hart, stacks::Symbol::Top(stack)),
         }
     }
 
-    fn view(&self) -> Storage<'_> {
-        match self {
-            Self::Symbol(symbol) => Storage::Symbol(symbol),
-            Self::Range { bottom, top } => Storage::Range { bottom, top },
-        }
-    }
-
-    fn named(&self) -> bool {
-        match self {
-            Self::Symbol(symbol) => !symbol.is_empty(),
-            Self::Range { bottom, top } => !bottom.is_empty() && !top.is_empty(),
-        }
+    /// The bootstrap's stack: the bounds of the family's `stack` span of
+    /// the bootstrap ([`oer_chips_family_facts::sections`]).
+    ///
+    /// # Errors
+    ///
+    /// The family's `[[sections]]` do not read or bound no bootstrap
+    /// `stack`.
+    pub fn bootstrap() -> Result<Self> {
+        let [bottom, top] = oer_chips_family_facts::sections::family()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|section| {
+                section.image == oer_chips_family_facts::sections::SectionImage::Bootstrap
+                    && section.id == "stack"
+            })
+            .and_then(|section| section.bounds)
+            .ok_or("the family's `[[sections]]` bound no bootstrap `stack`")?;
+        Ok(Self { bottom, top })
     }
 }
 
-/// Where a stack's capacity comes from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Storage<'a> {
-    /// A sized symbol: the stack object.
-    Symbol(&'a str),
-    /// The linker script's bottom and top symbols.
-    Range { bottom: &'a str, top: &'a str },
+impl core::fmt::Display for StackBounds {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "`{}`..`{}`", self.bottom, self.top)
+    }
 }
 
 /// A stack proven from `bound`, with `margin_percent` above it:
@@ -465,17 +380,7 @@ pub fn with_margin(bound: u64, margin_percent: u32) -> Result<u64> {
 }
 
 impl TaskStack {
-    pub fn storage(&self) -> Storage<'_> {
-        self.storage.view()
-    }
-
     fn validate(&self, name: &str) -> Result<()> {
-        if !self.storage.named() {
-            return Err(format!(
-                "`{name}` needs either `storage_symbol` or both `bottom_symbol` and `top_symbol`"
-            )
-            .into());
-        }
         if self.root.is_empty() {
             return Err(format!("`{name}` names no root function").into());
         }
@@ -484,18 +389,8 @@ impl TaskStack {
 }
 
 impl BootstrapStack {
-    pub fn storage(&self) -> Storage<'_> {
-        self.storage.view()
-    }
-
     fn validate(&self) -> Result<()> {
         let name = "bootstrap_stack";
-        if !self.storage.named() {
-            return Err(format!(
-                "`{name}` needs either `storage_symbol` or both `bottom_symbol` and `top_symbol`"
-            )
-            .into());
-        }
         if self.root.is_empty() {
             return Err(format!("`{name}` names no root function").into());
         }
@@ -833,7 +728,7 @@ impl StackPolicy {
                     hart: Some(hart),
                     name: format!("CPU{hart} task stack"),
                     root: &stack.root,
-                    storage: stack.storage(),
+                    bounds: StackBounds::runtime(hart, Stack::Task),
                     minimum_free_bytes: 0,
                 })
             })
@@ -930,12 +825,12 @@ impl StackPolicy {
             variables.push((USED_HARTS_ENV.to_owned(), self.used_harts().to_string()));
         }
         for (&hart, stacks) in &self.core {
-            for (kind, allocation) in [
+            for (stack, allocation) in [
                 // A used task stack takes the policy's analysis placeholder
                 // in the first link and its sized allocation from the image
                 // linker in the second; an unused one has no byte.
                 (
-                    "TASK",
+                    Stack::Task,
                     match stacks.task_stack.used() {
                         Some(_) => self.analysis_task_stack_bytes,
                         None => Some(0),
@@ -945,15 +840,12 @@ impl StackPolicy {
                 // placeholder in the first link and its sized allocation
                 // from the image linker in the second.
                 (
-                    "IRQ",
+                    Stack::Interrupt,
                     stacks.interrupt_stack.used().map_or(Some(0), |_| None),
                 ),
             ] {
                 if let Some(bytes) = allocation {
-                    variables.push((
-                        format!("OPEN_RADIO_{kind}_STACK_HART{hart}_BYTES"),
-                        bytes.to_string(),
-                    ));
+                    variables.push((stacks::size_environment(hart, stack), bytes.to_string()));
                 }
             }
         }
@@ -1020,21 +912,25 @@ impl StackPolicy {
         // lies in SRAM, a task stack's in the region `[memory] task-stacks`
         // names, with no size fixed; the region limits it.
         for (&hart, stacks) in &self.core {
-            for (kind, region, used) in [
+            for (stack, kind, region, used) in [
                 (
+                    Stack::Interrupt,
                     "irq",
                     RegionName::Sram,
                     stacks.interrupt_stack.used().is_some(),
                 ),
-                ("task", task_region, stacks.task_stack.used().is_some()),
+                (
+                    Stack::Task,
+                    "task",
+                    task_region,
+                    stacks.task_stack.used().is_some(),
+                ),
             ] {
                 if !used {
                     continue;
                 }
-                let names = [
-                    format!("__runtime_cpu{hart}_{kind}_stack_bottom"),
-                    format!("__runtime_cpu{hart}_{kind}_stack_top"),
-                ];
+                let StackBounds { bottom, top } = StackBounds::runtime(hart, stack);
+                let names = [bottom, top];
                 let rule = placement
                     .range
                     .iter()
@@ -1322,10 +1218,6 @@ mod tests {
     fn a_handoff_and_a_reserve_belong_to_the_bootstrap_stack_alone() {
         let bootstrap = |handoff: Option<&str>, free: u32| BootstrapStack {
             root: "bootstrap_main".into(),
-            storage: StackStorage::Range {
-                bottom: "_stack_end".into(),
-                top: "_stack_start".into(),
-            },
             minimum_free_bytes: free,
             handoff: handoff.map(str::to_owned),
         };
@@ -1343,8 +1235,8 @@ mod tests {
             "launch_bytes = 16",
         ] {
             let text = CORE_0.replace(
-                "storage_symbol = 's'\n",
-                &format!("storage_symbol = 's'\n{field}\n"),
+                "root = 'runtime_main'\n",
+                &format!("root = 'runtime_main'\n{field}\n"),
             );
             assert!(toml::from_str::<StackPolicy>(&text).is_err(), "{field}");
         }
@@ -1391,7 +1283,6 @@ mod tests {
                     CoreStacks {
                         task_stack: Slot::Used(TaskStack {
                             root: "runtime_main".into(),
-                            storage: StackStorage::Symbol("task_stack".into()),
                             launch: None,
                         }),
                         interrupt_stack: Slot::Used(InterruptStack { launch: None }),
@@ -1535,46 +1426,51 @@ mod tests {
     }
     const CORE_0: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
         analysis_task_stack_bytes = 0x4000\n\
-        [core.0.task_stack]\nroot = 'runtime_main'\nstorage_symbol = 's'\n\
+        [core.0.task_stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n";
     #[test]
-    fn a_stack_names_exactly_one_storage_form() {
-        const REFUSAL: &str =
-            "a stack needs either `storage_symbol` or both `bottom_symbol` and `top_symbol`";
+    fn a_stack_s_bounds_are_the_facts_names_never_the_policy_s() {
+        // The policy writes no bound: every form it once could is refused.
         for storage in [
-            "",
+            "storage_symbol = 's'\n",
             "bottom_symbol = 'b'\n",
-            "storage_symbol = 's'\ntop_symbol = 't'\n",
-            "storage_symbol = 's'\nbottom_symbol = 'b'\ntop_symbol = 't'\n",
+            "bottom_symbol = 'b'\ntop_symbol = 't'\n",
         ] {
-            let stack = format!("root = 'main'\n{storage}");
             let task = format!(
                 "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
                  analysis_task_stack_bytes = 0x4000\n\
-                 [core.0.task_stack]\n{stack}[core.0.interrupt_stack]\n"
+                 [core.0.task_stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
             );
-            let bootstrap =
-                format!("{CORE_0}[bootstrap_stack]\n{stack}minimum_free_bytes = 4096\n");
-            for source in [task, bootstrap] {
-                let error = parse(&source).unwrap_err().to_string();
-                assert!(error.contains(REFUSAL), "{source}: {error}");
-            }
+            let bootstrap = format!(
+                "{CORE_0}[bootstrap_stack]\nroot = 'main'\n{storage}minimum_free_bytes = 4096\n"
+            );
+            // A task stack reads in an untagged slot, which names no field.
+            assert!(parse(&task).is_err(), "{task}");
+            let error = parse(&bootstrap).unwrap_err().to_string();
+            assert!(error.contains("unknown field"), "{bootstrap}: {error}");
         }
-        let range = format!(
-            "{CORE_0}[bootstrap_stack]\nroot = 'main'\nbottom_symbol = 'b'\n\
-             top_symbol = 't'\nminimum_free_bytes = 4096\n"
-        );
-        let policy = parse(&range).unwrap();
+        // A runtime task stack's bounds are its hart's, by the facts' names;
+        // the bootstrap's are the family's `stack` span.
+        let policy = parse(&format!(
+            "{CORE_0}[bootstrap_stack]\nroot = 'main'\nminimum_free_bytes = 4096\n"
+        ))
+        .unwrap();
+        let [task] = <[StackRoot<'_>; 1]>::try_from(policy.runtime_task_stacks()).unwrap();
+        assert_eq!(task.hart, Some(0));
+        assert_eq!(task.bounds, StackBounds::runtime(0, Stack::Task));
+        assert_ne!(task.bounds, StackBounds::runtime(0, Stack::Interrupt));
+        let bootstrap = StackRoot::bootstrap(policy.bootstrap_stack.as_ref().unwrap()).unwrap();
+        let span = oer_chips_family_facts::sections::family()
+            .unwrap()
+            .into_iter()
+            .find(|section| {
+                section.image == oer_chips_family_facts::sections::SectionImage::Bootstrap
+                    && section.id == "stack"
+            })
+            .unwrap();
         assert_eq!(
-            policy.task_stack(0).unwrap().storage(),
-            Storage::Symbol("s")
-        );
-        assert_eq!(
-            policy.bootstrap_stack.as_ref().unwrap().storage(),
-            Storage::Range {
-                bottom: "b",
-                top: "t"
-            }
+            Some([bootstrap.bounds.bottom, bootstrap.bounds.top]),
+            span.bounds
         );
     }
     #[test]
@@ -1608,10 +1504,7 @@ mod tests {
             core_1("unused = false", "unused = true"),
             core_1("unused = true", "unused = false"),
             // a core that runs a task takes interrupts
-            core_1(
-                "root = 'core1_main'\nstorage_symbol = 's1'",
-                "unused = true",
-            ),
+            core_1("root = 'core1_main'", "unused = true"),
             // only core 0 sizes the interrupt stacks
             core_1("unused = true", "allocation_bytes = 4096"),
         ] {
@@ -1621,11 +1514,11 @@ mod tests {
         let gap = CORE_0.replace("core.0", "core.1");
         assert!(parse(&gap).is_err());
         let unused_zero = CORE_0.replace(
-            "[core.0.task_stack]\nroot = 'runtime_main'\nstorage_symbol = 's'\n",
+            "[core.0.task_stack]\nroot = 'runtime_main'\n",
             "[core.0.task_stack]\nunused = true\n",
         );
         assert!(parse(&unused_zero).is_err());
-        let used = core_1("root = 'core1_main'\nstorage_symbol = 's1'", "");
+        let used = core_1("root = 'core1_main'", "");
         let policy = parse(&used).unwrap();
         assert!(policy.unused_task_cores().is_empty());
     }
@@ -1679,7 +1572,7 @@ mod geometry_tests {
             source.push_str("}\n");
             for hart in 0..harts {
                 if hart == 0 || hart == last {
-                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='entry_{hart}'\nstorage_symbol='task_{hart}'\n[core.{hart}.interrupt_stack]\n"));
+                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='entry_{hart}'\n[core.{hart}.interrupt_stack]\n"));
                 } else {
                     source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
@@ -1755,10 +1648,9 @@ mod launch_tests {
     const TEMPLATE: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
         analysis_task_stack_bytes = 8192\n\
         irq_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
-        [core.0.task_stack]\nroot = 'runtime_main'\nstorage_symbol = 's'\n\
+        [core.0.task_stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n\
         [core.1.task_stack]\nlaunch = 'declared'\nroot = 'runtime_secondary_main_h1'\n\
-        storage_symbol = 's1'\n\
         [core.1.interrupt_stack]\nlaunch = 'declared'\n";
 
     fn parse(source: &str) -> Result<StackPolicy> {
@@ -1812,8 +1704,7 @@ mod launch_tests {
     fn a_declared_hart_without_a_template_or_policy_is_refused() {
         let unused = TEMPLATE
             .replace(
-                "launch = 'declared'\nroot = 'runtime_secondary_main_h1'\n\
-                 storage_symbol = 's1'\n",
+                "launch = 'declared'\nroot = 'runtime_secondary_main_h1'\n",
                 "unused = true\n",
             )
             .replace(
@@ -1830,8 +1721,8 @@ mod launch_tests {
     fn a_template_needs_both_stacks() {
         for refused in [
             TEMPLATE.replace("[core.1.interrupt_stack]\nlaunch = 'declared'\n", "[core.1.interrupt_stack]\n"),
-            TEMPLATE.replace("storage_symbol = 's1'\n", "storage_symbol = 's1'\nlaunch_bytes = 8192\n"),
-            TEMPLATE.replace("storage_symbol = 's'\n[core.0.interrupt_stack]\n", "storage_symbol = 's'\nlaunch = 'declared'\n[core.0.interrupt_stack]\nlaunch = 'declared'\n"),
+            TEMPLATE.replace("root = 'runtime_secondary_main_h1'\n", "root = 'runtime_secondary_main_h1'\nlaunch_bytes = 8192\n"),
+            TEMPLATE.replace("root = 'runtime_main'\n[core.0.interrupt_stack]\n", "root = 'runtime_main'\nlaunch = 'declared'\n[core.0.interrupt_stack]\nlaunch = 'declared'\n"),
             TEMPLATE.replace("launch = 'declared'\nroot", "launch = 'eager'\nroot"),
         ] {
             assert!(parse(&refused).is_err(), "{refused}");

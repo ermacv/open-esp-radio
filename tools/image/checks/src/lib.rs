@@ -746,10 +746,12 @@ impl Gates {
         // size.
         let linked = linker::strict::Placement::read(input.fs, input.output)?;
         for allocation in &linked.task_stacks {
-            let names = [
-                format!("__runtime_cpu{}_task_stack_bottom", allocation.hart),
-                format!("__runtime_cpu{}_task_stack_top", allocation.hart),
-            ];
+            let oer_tools_chip_profile::policy::StackBounds { bottom, top } =
+                oer_tools_chip_profile::policy::StackBounds::runtime(
+                    allocation.hart,
+                    oer_chips_family_facts::stacks::Stack::Task,
+                );
+            let names = [bottom, top];
             image_profile
                 .facts
                 .placement
@@ -1130,31 +1132,26 @@ impl Gates {
                         let stage_two = input.stage_two_elf.ok_or(
                             "the bootstrap policy names a handoff, but no stage-two ELF is given",
                         )?;
-                        let boot = input
+                        let boot_hart = input
+                            .profile
+                            .facts
+                            .interrupts
+                            .as_ref()
+                            .ok_or("handoff needs hart geometry")?
+                            .boot_hart;
+                        input
                             .policy
-                            .task_stack(
-                                input
-                                    .profile
-                                    .facts
-                                    .interrupts
-                                    .as_ref()
-                                    .ok_or("handoff needs hart geometry")?
-                                    .boot_hart,
-                            )
+                            .task_stack(boot_hart)
                             .ok_or("boot task stack is missing")?;
-                        let top = match boot.storage() {
-                            oer_tools_chip_profile::policy::Storage::Range { top, .. } => top,
-                            oer_tools_chip_profile::policy::Storage::Symbol(_) => {
-                                return Err(
-                                    "the boot hart task stack names no top symbol for the handoff"
-                                        .into(),
-                                );
-                            }
-                        };
+                        let top = oer_tools_chip_profile::policy::StackBounds::runtime(
+                            boot_hart,
+                            oer_chips_family_facts::stacks::Stack::Task,
+                        )
+                        .top;
                         let stage_two = input.fs.read(stage_two).map_err(|error| {
                             format!("cannot read {}: {error}", stage_two.display())
                         })?;
-                        Some(image.end_path_at_stage_two(symbol, &stage_two, top)?)
+                        Some(image.end_path_at_stage_two(symbol, &stage_two, &top)?)
                     }
                     None => None,
                 };
@@ -1162,7 +1159,7 @@ impl Gates {
                     input.fs,
                     &image,
                     input.policy,
-                    &[oer_tools_chip_profile::policy::StackRoot::bootstrap(stack)],
+                    &[oer_tools_chip_profile::policy::StackRoot::bootstrap(stack)?],
                 )?;
                 outcome
                     .coverage_reviews

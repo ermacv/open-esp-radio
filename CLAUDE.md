@@ -443,8 +443,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   same command renders, from the family's `[[sections]]`
   (`chips/family/facts/layers/family.toml`), the boot chain's
   `chips/family/platform/layout/src/generated/zeroed-regions.rs` and
-  `chips/family/platform/bootstrap/src/generated/entry.s`: never edited,
-  kept equal to the table by a test of `oer-chips-family-facts`.
+  `chips/family/platform/bootstrap/src/generated/entry.s`, and from the
+  chip's facts, that table and `stack-coverage-reviews.toml` the stack
+  analysis's `chips/family/platform/layout/stack-coverage.toml`: never
+  edited, kept equal to their sources by tests of `oer-chips-family-facts`.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables

@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.join("oer-staged-runtime-stacks.x"),
         vectors.stack_linker(),
     )?;
+    std::fs::write(out.join("stack-sizes.rs"), vectors.stack_sizes())?;
     let rom = facts.rom.as_ref().ok_or("S31 has ROM facts")?;
     let script = out.join(&rom.linker_script);
     std::fs::create_dir_all(script.parent().ok_or("ROM script has a parent directory")?)?;

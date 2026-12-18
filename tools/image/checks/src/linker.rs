@@ -23,6 +23,7 @@
 //! image that declares it proven, from their bounds. Other links ignore the
 //! specification.
 
+use oer_chips_family_facts::stacks::{self, Stack, Symbol};
 use std::{
     ffi::{OsStr, OsString},
     fmt,
@@ -383,9 +384,13 @@ fn link(
         oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
     if let Some(interrupts) = &profile.facts.interrupts {
         for hart in &interrupts.harts {
-            for kind in ["irq", "task"] {
+            for stack in Stack::ALL {
                 arguments.push(
-                    format!("--defsym=__runtime_cpu{hart}_{kind}_stack_guard_bytes=0").into(),
+                    format!(
+                        "--defsym={}=0",
+                        stacks::symbol(hart, Symbol::GuardBytes(stack))
+                    )
+                    .into(),
                 );
             }
         }
@@ -426,32 +431,29 @@ fn link(
         for allocation in &placement.irq_stacks {
             set_defsym(
                 arguments,
-                &format!("__runtime_cpu{}_irq_stack_guard_bytes", allocation.hart),
+                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Interrupt)),
                 allocation.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &format!("IRQ_STACK_HART{}_BYTES", allocation.hart),
+                &stacks::size_variable(allocation.hart, Stack::Interrupt),
                 allocation.bytes,
             );
             set_defsym(
                 arguments,
-                &format!(
-                    "__runtime_cpu{}_irq_stack_sized_from_bound",
-                    allocation.hart
-                ),
+                &stacks::symbol(allocation.hart, Symbol::InterruptSizedFromBound),
                 u32::from(allocation.from_bound),
             );
         }
         for task_stack in &placement.task_stacks {
             set_defsym(
                 arguments,
-                &format!("__runtime_cpu{}_task_stack_guard_bytes", task_stack.hart),
+                &stacks::symbol(task_stack.hart, Symbol::GuardBytes(Stack::Task)),
                 task_stack.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &format!("TASK_STACK_HART{}_BYTES", task_stack.hart),
+                &stacks::size_variable(task_stack.hart, Stack::Task),
                 task_stack.bytes,
             );
         }

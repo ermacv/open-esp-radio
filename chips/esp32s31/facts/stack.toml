@@ -42,6 +42,10 @@ analysis_irq_stack_bytes = 0x8000
 # for the interrupt stacks: a placeholder, no limit.
 analysis_task_stack_bytes = 0x4000
 
+# A stack's bounds are not written here: a hart's runtime stacks are named
+# by the family's facts (chips/family/facts/src/stacks.rs), the bootstrap's
+# by its `stack` span (chips/family/facts/layers/family.toml `[[sections]]`).
+#
 # Each stack is bounded from the function that runs on it from its top: the
 # worst-case call chain of that root, from the image's machine code and the
 # pinned ROM. A root that reaches indirect sites no fact resolves, or a
@@ -55,8 +59,6 @@ analysis_task_stack_bytes = 0x4000
 # and tail-calls `runtime_main`, which runs the boot hart's executor.
 [core.0.task_stack]
 root = "runtime_main"
-bottom_symbol = "__runtime_cpu0_task_stack_bottom"
-top_symbol = "__runtime_cpu0_task_stack_top"
 
 # The dedicated SRAM interrupt stacks are sized from their bound and
 # `stack_margin_percent` above.
@@ -78,18 +80,14 @@ top_symbol = "__runtime_cpu0_task_stack_top"
 [core.1.task_stack]
 launch = "declared"
 root = "runtime_secondary_main_h1"
-bottom_symbol = "__runtime_cpu1_task_stack_bottom"
-top_symbol = "__runtime_cpu1_task_stack_top"
 
 [core.1.interrupt_stack]
 launch = "declared"
 
-# The bootstrap reset entry installs `_stack_end`..`_stack_start` and enters
+# The bootstrap reset entry installs its `stack` span and enters
 # `bootstrap_main` after clearing BSS. The stack analysis starts at that Rust root.
 [bootstrap_stack]
 root = "bootstrap_main"
-bottom_symbol = "_stack_end"
-top_symbol = "_stack_start"
 minimum_free_bytes = 4096
 # The bootstrap jumps to stage two's entry and never uses its stack again;
 # the checks verify both facts in the ELFs.

@@ -13,6 +13,8 @@
 //! - an interrupt-table entry routes to a core with an interrupt stack only
 //!   (checked where the table is read, [`crate::interrupts`]).
 
+use oer_chips_family_facts::stacks::Stack;
+use oer_tools_chip_profile::policy::StackBounds;
 use oer_tools_chip_profile::{Profile, policy::StackPolicy};
 use oer_tools_image_report::harts::{Core, CoreStack, Cores};
 
@@ -112,14 +114,11 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
         .into());
     }
     for core in policy.core.keys() {
-        for (kind, unused) in [
-            ("task", unused_tasks.contains(core)),
-            ("irq", unused_interrupts.contains(core)),
+        for (stack, kind, unused) in [
+            (Stack::Task, "task", unused_tasks.contains(core)),
+            (Stack::Interrupt, "irq", unused_interrupts.contains(core)),
         ] {
-            let (bottom, top) = (
-                format!("__runtime_cpu{core}_{kind}_stack_bottom"),
-                format!("__runtime_cpu{core}_{kind}_stack_top"),
-            );
+            let StackBounds { bottom, top } = StackBounds::runtime(*core, stack);
             let linked = linked_bytes(image, &bottom, &top)?;
             if unused && linked.is_some_and(|bytes| bytes != 0) {
                 return Err(format!(
@@ -130,15 +129,12 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
                 .into());
             }
         }
-        let describe = |unused: bool, kind: &str| -> Result<CoreStack> {
+        let describe = |unused: bool, stack: Stack| -> Result<CoreStack> {
             Ok(if unused {
                 CoreStack::Unused
             } else {
-                match linked_bytes(
-                    image,
-                    &format!("__runtime_cpu{core}_{kind}_stack_bottom"),
-                    &format!("__runtime_cpu{core}_{kind}_stack_top"),
-                )? {
+                let StackBounds { bottom, top } = StackBounds::runtime(*core, stack);
+                match linked_bytes(image, &bottom, &top)? {
                     Some(bytes) => CoreStack::Used { bytes },
                     None => CoreStack::NotLinked,
                 }
@@ -146,8 +142,8 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
         };
         report.cores.push(Core {
             core: *core,
-            task: describe(unused_tasks.contains(core), "task")?,
-            interrupt: describe(unused_interrupts.contains(core), "irq")?,
+            task: describe(unused_tasks.contains(core), Stack::Task)?,
+            interrupt: describe(unused_interrupts.contains(core), Stack::Interrupt)?,
         });
     }
     report.starters = starters;
