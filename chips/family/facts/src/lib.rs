@@ -623,9 +623,9 @@ fn expand_rules(table: &mut Table) -> Result<()> {
             if kind == "range"
                 && let Some(stack) = fields.remove("stack")
             {
-                let stack: stacks::Stack = stack.try_into().map_err(|_| {
-                    "a `[placement] range` rule's `stack` is `task` or `interrupt`"
-                })?;
+                let stack: stacks::Stack = stack
+                    .try_into()
+                    .map_err(|_| "a `[placement] range` rule's `stack` is `task` or `interrupt`")?;
                 let bound = |symbol| Value::String(stacks::symbol("{hart}", symbol));
                 fields.insert(
                     "range".to_string(),

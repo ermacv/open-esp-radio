@@ -142,9 +142,13 @@ pub fn configure_runtime(
     chip_linker_dir: &Path,
     stacks: &[StackSizes],
 ) -> Result<(), std::boxed::Box<dyn std::error::Error>> {
-    runtime(layout, runtime_psram, chip_linker_dir, stacks, &|variable| {
-        std::env::var(variable).ok()
-    })?
+    runtime(
+        layout,
+        runtime_psram,
+        chip_linker_dir,
+        stacks,
+        &|variable| std::env::var(variable).ok(),
+    )?
     .print(bin);
     Ok(())
 }

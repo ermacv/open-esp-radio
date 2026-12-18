@@ -335,11 +335,25 @@ pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
     fixture(executable(code, data), &[], &[], None).unwrap()
 }
 
+/// The symbols a fixture image links for hart `hart`'s task stack of
+/// `bytes` bytes from `address`: its bounds by the facts' names.
+pub(crate) fn task_stack(hart: u32, address: u32, bytes: u32) -> [(String, u32, u32); 2] {
+    let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Task);
+    [(bottom, address, 0), (top, address + bytes, 0)]
+}
+
+/// `symbols` as the fixture builders take them.
+pub(crate) fn named(symbols: &[(String, u32, u32)]) -> Vec<(&str, u32, u32)> {
+    symbols
+        .iter()
+        .map(|(name, address, bytes)| (name.as_str(), *address, *bytes))
+        .collect()
+}
+
 /// An image of `code` whose hart-0 task stack holds `bytes` bytes from
-/// address zero, its bounds by the facts' names.
+/// address zero.
 fn task_stack_image(code: &[Code], bytes: u32) -> Image {
-    let StackBounds { bottom, top } = StackBounds::runtime(0, Stack::Task);
-    image(code, &[(&bottom, 0, 0), (&top, bytes, 0)])
+    image(code, &named(&task_stack(0, 0, bytes)))
 }
 
 /// An image of `code` whose bootstrap stack holds `bytes` bytes from
@@ -539,6 +553,9 @@ mod frame_limits {
         );
     }
 }
+
+/// The hart-0 task stack's root as [`BASE`] writes it.
+const TASK_ROOT: &str = "root = \"runtime_main\"\n\n[core.0.interrupt_stack]";
 
 const BASE: &str = r#"
 schema = 6
@@ -791,7 +808,10 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         Some(directory.join("coverage.toml").as_path())
     );
     assert_eq!(base.task_stack(0).unwrap().root, "runtime_main");
-    assert_eq!(base.bootstrap_stack.as_ref().unwrap().minimum_free_bytes, 64);
+    assert_eq!(
+        base.bootstrap_stack.as_ref().unwrap().minimum_free_bytes,
+        64
+    );
     assert_eq!(
         base.runtime_environment(),
         [
@@ -979,7 +999,7 @@ fn a_frameless_root_fits_storage_that_is_exactly_its_reserve() {
 #[test]
 fn a_root_the_image_lacks_fails() {
     let (fs, policy) = policy_with(
-        &BASE.replace("\"runtime_main\"\nstorage", "\"absent\"\nstorage"),
+        &BASE.replace(TASK_ROOT, &TASK_ROOT.replace("runtime_main", "absent")),
         ASM_REVIEW,
     );
     let image = task_stack_image(&program(false), 1024);
@@ -1005,7 +1025,7 @@ fn image_without_storage() -> Image {
 
 #[test]
 fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
-    let policy_source = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
+    let policy_source = BASE.replace(TASK_ROOT, &TASK_ROOT.replace("runtime_main", "indirect"));
     let (fs, policy) = policy_with(&policy_source, ASM_REVIEW);
     let image = task_stack_image(&program(false), 1024);
     let audit = audit(&fs, &policy, &image, reserved_task).unwrap();
@@ -1036,7 +1056,7 @@ fn a_partial_boot_hart_bound_warns_with_its_unresolved_sites_reported() {
 fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
     // Which harts may run on a partial bound is the link's question: it
     // sizes such a stack only from the image's declaration.
-    let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
+    let partial = BASE.replace(TASK_ROOT, &TASK_ROOT.replace("runtime_main", "indirect"));
     let (fs, policy) = policy_with(&partial, ASM_REVIEW);
     for harts in [3, 7] {
         let boot = harts - 1;
@@ -1074,7 +1094,7 @@ fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
 
 #[test]
 fn a_partial_task_bound_is_reported_and_a_full_one_passes_silently() {
-    let partial = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
+    let partial = BASE.replace(TASK_ROOT, &TASK_ROOT.replace("runtime_main", "indirect"));
     let (fs, partial_policy) = policy_with(&partial, ASM_REVIEW);
     let image = image_with_stack(1024);
     let audit = audit_of(&fs, &partial_policy, &image);
@@ -1095,7 +1115,7 @@ fn a_partial_task_bound_is_reported_and_a_full_one_passes_silently() {
 /// The `indirect` root of [`program`] with its stack-slot call resolved to
 /// `leaf` by `fact`.
 fn resolved_through(fact: Fact) -> (Memory, StackPolicy, Image) {
-    let source = BASE.replace("\"runtime_main\"\nstorage", "\"indirect\"\nstorage");
+    let source = BASE.replace(TASK_ROOT, &TASK_ROOT.replace("runtime_main", "indirect"));
     let (directory, policy) = policy_with(&source, ASM_REVIEW);
     let mut image = image_with_stack(1024);
     let site = TEXT + 4 * (6 + 3 + 3);
@@ -1605,10 +1625,11 @@ root = "ROOT"
                     "oer_chips_esp32s31_hal::system::cores::Cores::start_hart1",
                 ))),
                 &[
-                    ("boot_stack", 0, 1024),
-                    ("secondary_stack", 0x400, 1024),
-                    BOTH,
-                ],
+                    named(&task_stack(0, 0, 1024)),
+                    named(&task_stack(1, 0x400, 1024)),
+                    vec![BOTH],
+                ]
+                .concat(),
             );
             cores::audit_runtime(&image, &policy, &chip()).unwrap();
             let audit =
@@ -1676,7 +1697,7 @@ fn a_root_that_reaches_forbidden_rom_fails() {
                     ],
                     frame: Some(16),
                 }],
-                &[("boot_stack", 0, 1024)],
+                &named(&task_stack(0, 0, 1024)),
             ),
             &[&rom],
             &[],
@@ -1712,16 +1733,15 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
             "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\nanalysis_task_stack_bytes=1024\n",
         );
         for hart in 0..harts {
-            source.push_str(&format!("[core.{hart}.task_stack]\nroot='runtime_main'\nstorage_symbol='task_{hart}'\n[core.{hart}.interrupt_stack]\n"));
+            source.push_str(&format!(
+                "[core.{hart}.task_stack]\nroot='runtime_main'\n[core.{hart}.interrupt_stack]\n"
+            ));
         }
         let (fs, policy) = policy_with(&source, ASM_REVIEW);
-        let names: Vec<_> = (0..harts).map(|hart| format!("task_{hart}")).collect();
-        let storage: Vec<_> = names
-            .iter()
-            .enumerate()
-            .map(|(hart, name)| (name.as_str(), hart as u32 * 1024, 1024))
+        let storage: Vec<_> = (0..harts)
+            .flat_map(|hart| task_stack(hart, hart * 1024, 1024))
             .collect();
-        let image = image(&program(false), &storage);
+        let image = image(&program(false), &named(&storage));
         let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
         audit.check().unwrap();
         assert_eq!(audit.stacks.len(), harts as usize);
@@ -1738,9 +1758,12 @@ fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
         missing.task_stack_mut(harts - 1).unwrap().root = "missing_entry".into();
         assert!(StackAudit::of(&fs, &image, &missing, &missing.runtime_task_stacks()).is_err());
         if harts > 1 {
+            // The last stack moved onto the first.
             let mut overlapping = storage.clone();
-            overlapping.last_mut().unwrap().1 = 0;
-            let image = self::image(&program(false), &overlapping);
+            let n = overlapping.len();
+            overlapping[n - 2].1 = 0;
+            overlapping[n - 1].1 = 1024;
+            let image = self::image(&program(false), &named(&overlapping));
             let error = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks())
                 .unwrap_err()
                 .to_string();
