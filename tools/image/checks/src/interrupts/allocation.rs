@@ -1,10 +1,10 @@
 //! Actual linked allocations, read from the ELF.
 
 use super::{InterruptStacks, Result};
-use oer_tools_chip_facts::stacks::{self, Stack, Symbol};
-use oer_tools_chip_facts::{InterruptContract, Memory};
 use oer_portable_address_space::Offset;
 use oer_tools_analysis_elf::{Executable, StorageBounds};
+use oer_tools_chip_facts::stacks::{self, Stack, Symbol};
+use oer_tools_chip_facts::{InterruptContract, Memory};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]

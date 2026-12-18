@@ -142,7 +142,10 @@ impl Chip {
             dir.join("oer-staged-runtime-stacks.x"),
             stacks::linker(&vectors),
         )?;
-        let window = root().join(format!("chips/{}/platform/layout/linker/dma-window.x", self.facts.id));
+        let window = root().join(format!(
+            "chips/{}/platform/layout/linker/dma-window.x",
+            self.facts.id
+        ));
         if !window.is_file() {
             return Err(format!(
                 "the chip's generated {} is missing; run `cargo registers generate`",

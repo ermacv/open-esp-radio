@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use oer_tools_chip_facts::{Source, tracked};
 use oer_tools_analysis_riscv_model::Result;
+use oer_tools_chip_facts::{Source, tracked};
 use oer_tools_os_durable::{FileSystem, Kind};
 
 /// The layer files below a repository root in `fs`, as they are now.

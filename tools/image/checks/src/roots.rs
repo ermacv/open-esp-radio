@@ -19,8 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use oer_tools_chip_facts::roots::{Presence, Root, RootKind};
 use oer_tools_analysis_elf::Executable;
+use oer_tools_chip_facts::roots::{Presence, Root, RootKind};
 
 use crate::Result;
 use oer_portable_address_space::{Address, Image, Offset};

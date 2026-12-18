@@ -410,51 +410,44 @@ pub(crate) fn held_partition_table(
 /// paths below its root: every tracked chip file, the peer chip's flash
 /// map, the partition tables and the catalog's manifests.
 fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    oer_tools_chip_facts::tracked::FILES
-        .iter()
-        .copied()
-        .chain([
-            (
-                "chips/esp32c5/facts/flash.toml",
-                include_str!("../../../../chips/esp32c5/facts/flash.toml"),
+    oer_tools_chip_facts::tracked::FILES.iter().copied().chain([
+        (
+            "chips/esp32c5/facts/flash.toml",
+            include_str!("../../../../chips/esp32c5/facts/flash.toml"),
+        ),
+        (
+            "chips/esp32c5/facts/partitions/applications.csv",
+            include_str!("../../../../chips/esp32c5/facts/partitions/applications.csv"),
+        ),
+        (
+            "chips/esp32s31/facts/partitions/applications.csv",
+            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
+        ),
+        (
+            "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",
+            include_str!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
+        ),
+        (
+            "tools/vendor/references/esp32c5/ble-scan-request-counter/firmware.toml",
+            include_str!(
+                "../../../vendor/references/esp32c5/ble-scan-request-counter/firmware.toml"
             ),
-            (
-                "chips/esp32c5/facts/partitions/applications.csv",
-                include_str!("../../../../chips/esp32c5/facts/partitions/applications.csv"),
+        ),
+        (
+            "tools/vendor/references/esp32s31/ble-scan-reference/firmware.toml",
+            include_str!("../../../vendor/references/esp32s31/ble-scan-reference/firmware.toml"),
+        ),
+        (
+            "tools/vendor/references/esp32s31/ieee802154-reference/firmware.toml",
+            include_str!("../../../vendor/references/esp32s31/ieee802154-reference/firmware.toml"),
+        ),
+        (
+            "tools/vendor/references/esp32s31/phy-tracking-reference/firmware.toml",
+            include_str!(
+                "../../../vendor/references/esp32s31/phy-tracking-reference/firmware.toml"
             ),
-            (
-                "chips/esp32s31/facts/partitions/applications.csv",
-                include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-            ),
-            (
-                "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",
-                include_str!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),
-            ),
-            (
-                "tools/vendor/references/esp32c5/ble-scan-request-counter/firmware.toml",
-                include_str!(
-                    "../../../vendor/references/esp32c5/ble-scan-request-counter/firmware.toml"
-                ),
-            ),
-            (
-                "tools/vendor/references/esp32s31/ble-scan-reference/firmware.toml",
-                include_str!(
-                    "../../../vendor/references/esp32s31/ble-scan-reference/firmware.toml"
-                ),
-            ),
-            (
-                "tools/vendor/references/esp32s31/ieee802154-reference/firmware.toml",
-                include_str!(
-                    "../../../vendor/references/esp32s31/ieee802154-reference/firmware.toml"
-                ),
-            ),
-            (
-                "tools/vendor/references/esp32s31/phy-tracking-reference/firmware.toml",
-                include_str!(
-                    "../../../vendor/references/esp32s31/phy-tracking-reference/firmware.toml"
-                ),
-            ),
-        ])
+        ),
+    ])
 }
 
 /// The repository of [`repository_files`] at [`ROOT`].

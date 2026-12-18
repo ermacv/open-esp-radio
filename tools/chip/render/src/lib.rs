@@ -241,9 +241,9 @@ impl StagedLayout {
             image_segment_header_bytes: staged.image_segment_header_bytes,
             retained,
             retained_reserved_tail: chain.retained_reserved_tail,
-            boot_stage_word: facts.boot_stage_word().ok_or_else(|| {
-                missing("room for the boot's stage word below the retained tail")
-            })?,
+            boot_stage_word: facts
+                .boot_stage_word()
+                .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
             analysis_stack_bytes,
             stacks,
             analysis_isr_stack_bytes,
@@ -525,15 +525,22 @@ mod tests {
             let vectors = Vectors::of(&facts).expect("vectors");
             let rust = vectors::rust(&vectors).expect("Rust");
             assert!(
-                rust.contains(&format!("pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table};")),
+                rust.contains(&format!(
+                    "pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table};"
+                )),
                 "{rust}"
             );
             assert!(
-                rust.contains(&format!("pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};")),
+                rust.contains(&format!(
+                    "pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};"
+                )),
                 "{rust}"
             );
             let tables = vectors::vector_tables(&vectors).expect("vector tables");
-            assert!(tables.contains(&format!("#[repr(C, align({table}))]")), "{tables}");
+            assert!(
+                tables.contains(&format!("#[repr(C, align({table}))]")),
+                "{tables}"
+            );
             let staged = StagedLayout::of(&facts, 0x8000, 0x8000).expect("staged layout");
             assert_eq!(staged.alignments.vector_table_bytes, table);
             assert!(
@@ -890,8 +897,8 @@ mod tests {
             .expect("the chip has a secondary hart");
         let tasks = 16;
         let build = tempfile::tempdir().expect("a private compiler fixture");
-        let layout_sources =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../chips/family/platform/layout/src");
+        let layout_sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../chips/family/platform/layout/src");
         let prefix = format!(
             "mod oer_chips_family_platform_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, LinkAlignments, Region}};\n}}\n",
             boot = layout_sources.join("boot.rs"),

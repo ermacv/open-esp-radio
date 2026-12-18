@@ -205,8 +205,9 @@ mod tests {
         const REGENERATE: &str = "run `cargo registers generate --chip esp32s31`";
         let sections = family().unwrap();
         assert!(
-            include_str!("../../../../chips/family/platform/layout/src/generated/zeroed-regions.rs")
-                == zeroed_regions(&sections),
+            include_str!(
+                "../../../../chips/family/platform/layout/src/generated/zeroed-regions.rs"
+            ) == zeroed_regions(&sections),
             "the layout's generated/zeroed-regions.rs is not the table's: {REGENERATE}"
         );
         assert!(

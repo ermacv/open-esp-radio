@@ -3,7 +3,10 @@
 The sources generated from the chip facts (`oer-tools-chip-facts`). The
 model answers what they are generated from; this crate writes their text.
 It depends on the model, never the reverse: the readers of the model alone
-(the image tools, the lab, the pins, Blobray) do not build the renders.
+(the image checks, the lab, the pins, Blobray) do not build the renders.
+Its readers are the build scripts of the chip crates and probes, the image
+pipeline (`oer-tools-image-build`, for the links) and `cargo registers
+generate`.
 
 This crate turns the facts into the sources a person writing them could get
 wrong, each a pure function of the facts. Build scripts call it for what

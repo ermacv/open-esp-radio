@@ -61,10 +61,7 @@ impl Contract {
     pub fn isr_stack_with_margin(&self, bound: Offset) -> oer_tools_chip_facts::Result<u64> {
         // The reported bound leaves the analysis here: the chip's sizing
         // counts the margin in its own width.
-        oer_tools_chip_facts::isr_stack_with_margin(
-            u64::from(bound.get()),
-            self.isr_margin_percent,
-        )
+        oer_tools_chip_facts::isr_stack_with_margin(u64::from(bound.get()), self.isr_margin_percent)
     }
 }
 

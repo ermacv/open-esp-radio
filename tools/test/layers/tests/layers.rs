@@ -678,7 +678,8 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         Vec::<String>::new()
     );
     // A riscv-* crate of the tools: not by its name any more, but by its
-    // role, as every host tool.
+    // role: a sans-IO package, the facts' model among the tools, takes no
+    // host tool.
     let decode = "tools/analysis/riscv-decode";
     assert!(!forbidden_dependency("oer-tools-analysis-riscv-decode"));
     let member = |path: &str, dependencies: &[&str]| Member {
@@ -694,8 +695,9 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         member(isa, &[]),
         member(decode, &[isa]),
     ];
+    let sans_io_paths = BTreeSet::from([facts.to_owned(), isa.to_owned()]);
     assert_eq!(
-        forbidden_edges(&members, product_reaches_a_tool),
+        forbidden_edges(&members, sans_io_reaches_a_tool(&sans_io_paths)),
         BTreeSet::from([(facts.to_owned(), decode.to_owned())])
     );
     // The other parts still refuse.
@@ -706,6 +708,25 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     ] {
         assert!(forbidden_dependency(name), "{name}");
     }
+}
+
+/// A sans-IO package takes no host tool (role `Tool`) through a normal
+/// dependency. A product package that is not sans-IO is held by
+/// [`product_reaches_a_tool`]; this rule holds the sans-IO packages of
+/// `tools/` (the facts' model) too.
+fn sans_io_reaches_a_tool(sans_io: &BTreeSet<String>) -> impl Fn(&Member, &Member) -> bool + '_ {
+    move |from, to| sans_io.contains(&from.path) && role(&to.path) == Some(Role::Tool)
+}
+
+#[test]
+fn no_sans_io_package_reaches_a_host_tool() {
+    let sans_io_paths = packages(&root())
+        .into_iter()
+        .filter(|(_, manifest)| sans_io(manifest))
+        .map(|(path, _)| path)
+        .collect::<BTreeSet<_>>();
+    let found = forbidden_edges(&workspace_members(), sans_io_reaches_a_tool(&sans_io_paths));
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -3616,7 +3637,11 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member("portable/memory", &[], &[]),
         member("hil/probes/rx-ring", &[], &["tools/link/script"]),
         // A recipe on a product crate directly, and on the entry.
-        member("chips/esp32s31/hal", &[], &["chips/esp32s31/platform/layout"]),
+        member(
+            "chips/esp32s31/hal",
+            &[],
+            &["chips/esp32s31/platform/layout"],
+        ),
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory"], &[]),
         // A tool's own recipe is a recipe too.
@@ -3748,10 +3773,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         assert_eq!(
             of(
                 "tools/analysis/cli",
-                manifest(
-                    table,
-                    &["oer-tools-pins-artifacts", "oer-tools-chip-facts"]
-                )
+                manifest(table, &["oer-tools-pins-artifacts", "oer-tools-chip-facts"])
             )
             .len(),
             2,

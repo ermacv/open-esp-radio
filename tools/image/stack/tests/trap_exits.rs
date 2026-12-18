@@ -21,11 +21,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use toolchain::{Build, OnFailure};
 
-use oer_tools_chip_facts::Vectors;
-use oer_tools_chip_render::{sections, stacks, vectors};
 use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_chip_facts::Vectors;
+use oer_tools_chip_render::{sections, stacks, vectors};
 use oer_tools_image_stack::{TrapEntry, exception_copies};
 
 /// The image address of a test's word.

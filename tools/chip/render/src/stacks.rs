@@ -238,7 +238,8 @@ pub fn symbols(vectors: &Vectors) -> String {
 
 /// Exact coverage inventory plus the reviewed, handwritten ABI obligations.
 pub fn coverage(vectors: &Vectors) -> Result<String> {
-    let template = include_str!("../../../../chips/family/platform/layout/stack-coverage-reviews.toml");
+    let template =
+        include_str!("../../../../chips/family/platform/layout/stack-coverage-reviews.toml");
     if !template.contains("symbols = [") {
         return Err("missing assembly coverage symbols".into());
     }

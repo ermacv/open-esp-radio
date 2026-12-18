@@ -1416,20 +1416,16 @@ fn reviews_match_without_crate_disambiguators_only() {
 fn the_repository_policies_load() {
     let fs = Memory::new();
     let root = Path::new("/repository");
-    for (path, text) in oer_tools_chip_facts::tracked::FILES
-        .iter()
-        .copied()
-        .chain([
-            (
-                "chips/esp32s31/facts/stack.toml",
-                include_str!("../../../../../chips/esp32s31/facts/stack.toml"),
-            ),
-            (
-                "chips/family/platform/layout/stack-coverage.toml",
-                include_str!("../../../../../chips/family/platform/layout/stack-coverage.toml"),
-            ),
-        ])
-    {
+    for (path, text) in oer_tools_chip_facts::tracked::FILES.iter().copied().chain([
+        (
+            "chips/esp32s31/facts/stack.toml",
+            include_str!("../../../../../chips/esp32s31/facts/stack.toml"),
+        ),
+        (
+            "chips/family/platform/layout/stack-coverage.toml",
+            include_str!("../../../../../chips/family/platform/layout/stack-coverage.toml"),
+        ),
+    ]) {
         fs.put(&root.join(path), text.as_bytes()).unwrap();
     }
     let chips = oer_tools_chip_profile::Profile::all(&fs, root).unwrap();
