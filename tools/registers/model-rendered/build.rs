@@ -457,26 +457,12 @@ fn read_observed(sibling: &str) -> Vec<Edit> {
 
 /// The counter's `STEP` an array of one field a hart, on `harts` harts.
 fn symbolic_harts(harts: u32) -> Vec<Edit> {
-    let mut edits = owned(&[
-        (
-            "chip.toml",
-            "chip = \"testchip\"",
-            "chip = \"testchip\"\nhart-facts = \"platform.toml\"",
-        ),
-        (
-            "types/counter.toml",
-            "name = \"STEP\"",
-            "name = \"STEP%s\"\ndim = { count = \"harts\", stride = 4 }",
-        ),
-    ]);
-    edits.push((
-        "platform.toml",
-        String::new(),
-        format!(
-            "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
-            (0..harts).collect::<Vec<_>>()
-        ),
-    ));
+    let mut edits = owned(&[(
+        "types/counter.toml",
+        "name = \"STEP\"",
+        "name = \"STEP%s\"\ndim = { count = \"harts\", stride = 4 }",
+    )]);
+    edits.push(("platform.toml", String::new(), synthetic::platform(harts)));
     edits
 }
 

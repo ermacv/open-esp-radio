@@ -1309,13 +1309,19 @@ other. The whole content of a register whose meaning is established is its
 source's spelling. `naming` applies only
 to registers and fields.
 
-### Hart-sized families
+### Hart-sized families and the facts' symbols
 
-A root may name `hart-facts = "../platform/chip.toml"`. The file's
-`[interrupts] harts` is a nonempty contiguous list from zero; `boot-hart`
-is required and names primary initialization. In an inline `dim`,
-`count = "harts"` or `count = "secondary-harts"` resolves from that list before
-model validation.
+The model takes a chip's facts through `oer-tools-chip-facts`, resolved
+through their layers (`Chip::load`; a chip without facts has none): from
+`[interrupts]`, the harts (a nonempty contiguous list from zero), the boot
+hart, the CLIC's `lines` and its `control-bits`. A file names them by
+symbol, never by number, and the symbols resolve before model validation:
+
+- in an inline `dim`, `count = "harts"`, `"secondary-harts"` or `"lines"`;
+- in a register's `reset`, `fields = { NUM_INT = "lines", CTLBITS =
+  "control-bits" }`: each named field's value is the fact, placed at the
+  field's bits into `value`, whose bits there are zero (the fact is stated
+  once); a fact wider than its field is refused.
 The generated PAC exposes the facts renderer's `HARTS`, `Hart` and
 `SecondaryHart`; fixed IDs are checked inside inline const, raw conversion
 returns an error and enum-based array selection has no dynamic bounds check.
@@ -1332,7 +1338,7 @@ count and byte stride before overlap and ownership validation.
 An instance may be `hart-local = { sources = [...] }`: each hart reaches
 its own copy of the instance's words at the same address (the S31 CLIC).
 The sources are checked like the instance's others and may not be empty;
-the root must name `hart-facts`, and an instance with `dim` is refused.
+the chip must have facts, and an instance with `dim` is refused.
 Overlap validation is unchanged: one instance, one address range. The
 PAC claims each of its parts and divisions once per hart
 ([Owners](#owners-names-and-policy-items)).

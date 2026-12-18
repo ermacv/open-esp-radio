@@ -16,7 +16,7 @@ use oer_tools_registers_contracts::{FactAccuracy, NameOrigin};
 use oer_tools_registers_model::{
     RegisterEvidenceSet,
     analog::AnalogAddress,
-    chip_model::{ChipModel, Error, ErrorKind, Field, FieldClass, Location},
+    chip_model::{ChipModel, Error, ErrorKind, Field, FieldClass, Geometry, Location},
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
@@ -386,6 +386,8 @@ const OC_DIV_INDEX: u8 = 0x02;
 struct Fixture {
     fs: Memory,
     dir: PathBuf,
+    /// The chip's facts the model takes, none for a chip without them.
+    facts: Option<Geometry>,
 }
 
 impl Fixture {
@@ -393,6 +395,7 @@ impl Fixture {
         let fixture = Self {
             fs: Memory::new(),
             dir: Path::new("/registers").to_owned(),
+            facts: None,
         };
         for (path, text) in [
             ("evidence.toml", EVIDENCE),
@@ -452,11 +455,17 @@ sources = ["SRC_HEADER"]
             &self.fs,
             &self.dir.join("root.toml"),
             &self.evidence()?,
+            self.facts,
         )?)
     }
 
     fn rejection(&self) -> TestResult<Error> {
-        match ChipModel::load(&self.fs, &self.dir.join("root.toml"), &self.evidence()?) {
+        match ChipModel::load(
+            &self.fs,
+            &self.dir.join("root.toml"),
+            &self.evidence()?,
+            self.facts,
+        ) {
             Ok(_) => Err("the fixture loaded".into()),
             Err(error) => Ok(error),
         }
@@ -1808,22 +1817,14 @@ fn included_types_share_the_materialization_budget() -> TestResult {
 /// The fixture with the BLE instance hart-local (`hart_local`, inserted
 /// after its name), the root naming hart facts when `harts` is set.
 fn hart_local(hart_local: &str, harts: bool) -> TestResult<Fixture> {
-    let fixture = Fixture::new()?;
+    let mut fixture = Fixture::new()?;
     fixture.edit(
         "root.toml",
         "name = \"BLE\"\ntype = \"BLE\"",
         &format!("name = \"BLE\"\n{hart_local}\ntype = \"BLE\""),
     )?;
     if harts {
-        fixture.write(
-            "platform.toml",
-            "[interrupts]\nharts = [0, 1]\nboot-hart = 0\n",
-        )?;
-        fixture.edit(
-            "root.toml",
-            "chip = \"testchip\"",
-            "chip = \"testchip\"\nhart-facts = \"platform.toml\"",
-        )?;
+        fixture.facts = Some(Geometry::new(2, 0, 48, 3)?);
     }
     Ok(fixture)
 }

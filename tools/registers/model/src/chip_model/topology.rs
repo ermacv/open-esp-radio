@@ -1,57 +1,54 @@
-//! Resolve hart-sized families from the chip's platform list before validation.
+//! Resolve the symbols that name the chip's facts (its harts, the CLIC's
+//! lines and control bits) before validation.
 use super::{Error, ErrorKind, RootFile, TypeFile};
-use serde::Deserialize;
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug)]
+/// What the register model takes from the chip's facts
+/// (`oer-tools-chip-facts`, `[interrupts]`), by name: a `dim` count of
+/// `harts`, `secondary-harts` or `lines`, a `first` of
+/// `first-secondary-hart`, and a reset's field of `lines` or
+/// `control-bits` (`reset = { value, mask, fields = { NUM_INT = "lines" } }`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Geometry {
+    /// The number of harts, labelled 0 to `harts - 1`.
     pub harts: u32,
+    /// The hart that boots.
     pub boot_hart: u32,
+    /// The CLIC's interrupt lines, core-local ones included.
+    pub lines: u32,
+    /// The implemented high bits of a line's control byte.
+    pub control_bits: u32,
 }
 
-pub(super) fn count(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    base: &Path,
-    file: Option<&str>,
-) -> Result<Option<Geometry>, Error> {
-    let Some(file) = file else { return Ok(None) };
-    let path = base.join(file);
-    #[derive(Deserialize)]
-    struct Platform {
-        interrupts: Interrupts,
+impl Geometry {
+    /// The geometry of `harts` harts booting on `boot_hart`, whose CLIC has
+    /// `lines` lines and `control_bits` control bits: at least one hart and
+    /// at most a byte's worth, the boot hart among them.
+    pub fn new(harts: u32, boot_hart: u32, lines: u32, control_bits: u32) -> Result<Self, String> {
+        if harts == 0 || harts > u32::from(u8::MAX) {
+            return Err(format!("{harts} harts: at least one, fitting a byte"));
+        }
+        if boot_hart >= harts {
+            return Err(format!("boot hart {boot_hart} lies outside {harts} harts"));
+        }
+        Ok(Self {
+            harts,
+            boot_hart,
+            lines,
+            control_bits,
+        })
     }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "kebab-case")]
-    struct Interrupts {
-        harts: Vec<u32>,
-        boot_hart: u32,
+
+    /// The value a symbol names.
+    fn symbol(self, symbol: &str) -> Result<u32, String> {
+        match symbol {
+            "harts" => Ok(self.harts),
+            "secondary-harts" => Ok(self.harts - 1),
+            "lines" => Ok(self.lines),
+            "control-bits" => Ok(self.control_bits),
+            _ => Err(format!("unknown symbol `{symbol}`")),
+        }
     }
-    let text =
-        crate::read_text(fs, &path).map_err(|e| Error::new(&path, "harts", ErrorKind::Read(e)))?;
-    let platform: Platform = toml_edit::de::from_str(&text)
-        .map_err(|e| Error::new(&path, "harts", ErrorKind::Parse(e.to_string())))?;
-    let n = u32::try_from(platform.interrupts.harts.len())
-        .map_err(|e| Error::new(&path, "harts", ErrorKind::Parse(e.to_string())))?;
-    if n == 0 || n > u32::from(u8::MAX) || !platform.interrupts.harts.iter().copied().eq(0..n) {
-        return Err(Error::new(
-            &path,
-            "harts",
-            ErrorKind::Dim(
-                "harts must be the nonempty contiguous list 0..N, fitting a byte".into(),
-            ),
-        ));
-    }
-    if platform.interrupts.boot_hart >= n {
-        return Err(Error::new(
-            &path,
-            "boot-hart",
-            ErrorKind::Dim("boot hart lies outside the geometry".into()),
-        ));
-    }
-    Ok(Some(Geometry {
-        harts: n,
-        boot_hart: platform.interrupts.boot_hart,
-    }))
 }
 
 pub(super) fn resolve(
@@ -62,26 +59,27 @@ pub(super) fn resolve(
     let mut doc = text
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| Error::new(path, "", ErrorKind::Parse(e.to_string())))?;
-    fn value(v: &mut toml_edit::Value, geometry: Option<Geometry>) -> Result<(), &'static str> {
+    fn value(v: &mut toml_edit::Value, geometry: Option<Geometry>) -> Result<(), String> {
+        let facts = |geometry: Option<Geometry>| {
+            geometry.ok_or_else(|| "a symbol of the chip's facts needs the chip's facts".to_owned())
+        };
         match v {
             toml_edit::Value::InlineTable(t) => {
                 for (key, v) in t.iter_mut() {
                     if key == "count"
                         && let Some(symbol) = v.as_str()
                     {
-                        let n = geometry.ok_or("a symbolic count needs hart-facts")?.harts;
-                        let count = match symbol {
-                            "harts" => n,
-                            "secondary-harts" => n - 1,
-                            _ => return Err("unknown count symbol"),
-                        };
-                        *v = toml_edit::Value::from(i64::from(count));
+                        let geometry = facts(geometry)?;
+                        if symbol == "control-bits" {
+                            return Err("a count of `control-bits` counts nothing".into());
+                        }
+                        *v = toml_edit::Value::from(i64::from(geometry.symbol(symbol)?));
                     } else if key == "first"
                         && let Some(symbol) = v.as_str()
                     {
-                        let geometry = geometry.ok_or("a symbolic first label needs hart-facts")?;
+                        let geometry = facts(geometry)?;
                         if symbol != "first-secondary-hart" {
-                            return Err("unknown first label symbol");
+                            return Err("unknown first label symbol".into());
                         }
                         let mut secondaries =
                             (0..geometry.harts).filter(|h| *h != geometry.boot_hart);
@@ -89,7 +87,9 @@ pub(super) fn resolve(
                             .next()
                             .ok_or("the geometry has no secondary hart")?;
                         if !secondaries.eq(first + 1..first + geometry.harts - 1) {
-                            return Err("a secondary register family needs contiguous hart labels");
+                            return Err(
+                                "a secondary register family needs contiguous hart labels".into()
+                            );
                         }
                         *v = toml_edit::Value::from(i64::from(first));
                     } else {
@@ -106,27 +106,91 @@ pub(super) fn resolve(
         }
         Ok(())
     }
-    fn item(i: &mut toml_edit::Item, geometry: Option<Geometry>) -> Result<(), &'static str> {
+    /// A register table's `reset.fields`: each named field's value, from
+    /// the symbol it names, placed at the field's bits into `reset.value`,
+    /// whose bits there must be zero.
+    fn reset_fields(t: &mut toml_edit::Table, geometry: Option<Geometry>) -> Result<(), String> {
+        let Some(reset) = t.get("reset").and_then(toml_edit::Item::as_inline_table) else {
+            return Ok(());
+        };
+        let Some(fields) = reset
+            .get("fields")
+            .and_then(toml_edit::Value::as_inline_table)
+        else {
+            return Ok(());
+        };
+        let geometry = geometry
+            .ok_or_else(|| "a reset's field named by a fact needs the chip's facts".to_owned())?;
+        let mut word = reset
+            .get("value")
+            .and_then(toml_edit::Value::as_integer)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or("a reset with fields needs its value")?;
+        for (name, symbol) in fields.iter() {
+            let symbol = symbol
+                .as_str()
+                .ok_or_else(|| format!("reset field {name} names no fact"))?;
+            if !matches!(symbol, "lines" | "control-bits") {
+                return Err(format!("reset field {name}: `{symbol}` is no reset fact"));
+            }
+            let bits = t
+                .get("fields")
+                .and_then(toml_edit::Item::as_array_of_tables)
+                .and_then(|fields| {
+                    fields.iter().find(|field| {
+                        field.get("name").and_then(toml_edit::Item::as_str) == Some(name)
+                    })
+                })
+                .and_then(|field| field.get("bits").and_then(toml_edit::Item::as_str))
+                .ok_or_else(|| format!("reset field {name} is no field of the register"))?;
+            let (low, width) =
+                super::block_type::parse_bits(bits).map_err(|error| error.to_string())?;
+            let low = u32::from(low.to_u8());
+            let mask = 1_u32
+                .checked_shl(super::block_type::bits(width))
+                .map_or(u32::MAX, |bit| bit - 1);
+            let fact = geometry.symbol(symbol)?;
+            if fact & !mask != 0 {
+                return Err(format!(
+                    "reset field {name}: {symbol} = {fact} exceeds its {bits}"
+                ));
+            }
+            if word & (mask << low) != 0 {
+                return Err(format!(
+                    "reset field {name}: the value states its bits too; a fact states them once"
+                ));
+            }
+            word |= fact << low;
+        }
+        let reset = t
+            .get_mut("reset")
+            .and_then(toml_edit::Item::as_inline_table_mut)
+            .ok_or("the reset is an inline table")?;
+        reset.remove("fields");
+        reset.insert("value", toml_edit::Value::from(i64::from(word)));
+        Ok(())
+    }
+    fn table(t: &mut toml_edit::Table, geometry: Option<Geometry>) -> Result<(), String> {
+        reset_fields(t, geometry)?;
+        for (_, i) in t.iter_mut() {
+            item(i, geometry)?;
+        }
+        Ok(())
+    }
+    fn item(i: &mut toml_edit::Item, geometry: Option<Geometry>) -> Result<(), String> {
         match i {
             toml_edit::Item::Value(v) => value(v, geometry)?,
-            toml_edit::Item::Table(t) => {
-                for (_, i) in t.iter_mut() {
-                    item(i, geometry)?;
-                }
-            }
+            toml_edit::Item::Table(t) => table(t, geometry)?,
             toml_edit::Item::ArrayOfTables(a) => {
                 for t in a.iter_mut() {
-                    for (_, i) in t.iter_mut() {
-                        item(i, geometry)?;
-                    }
+                    table(t, geometry)?;
                 }
             }
             _ => (),
         }
         Ok(())
     }
-    item(doc.as_item_mut(), geometry)
-        .map_err(|e| Error::new(path, "", ErrorKind::Dim(e.into())))?;
+    item(doc.as_item_mut(), geometry).map_err(|e| Error::new(path, "", ErrorKind::Dim(e)))?;
     Ok(doc.to_string())
 }
 
@@ -264,20 +328,8 @@ pub(super) fn fields(file: &mut TypeFile, path: &Path) -> Result<(), Error> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn boot_hart_is_required_and_uses_the_platform_key() {
-        let fs = oer_tools_os_durable::Memory::new();
-        let directory = Path::new("/registers");
-        let path = directory.join("platform.toml");
-        fs.put(&path, b"[interrupts]\nharts = [0, 1, 2]\n").unwrap();
-        let error = count(&fs, directory, Some("platform.toml")).unwrap_err();
-        assert!(error.to_string().contains("boot-hart"), "{error}");
-        fs.put(&path, b"[interrupts]\nharts = [0, 1, 2]\nboot-hart = 2\n")
-            .unwrap();
-        let geometry = count(&fs, directory, Some("platform.toml"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(geometry.boot_hart, 2);
+    fn geometry(harts: u32, boot_hart: u32) -> Geometry {
+        Geometry::new(harts, boot_hart, 48, 3).unwrap()
     }
 
     #[test]
@@ -285,10 +337,7 @@ mod tests {
         for (boot_hart, first) in [(0, 1), (2, 0)] {
             let text = resolve(
                 "dim = { count = 'secondary-harts', first = 'first-secondary-hart', stride = 4 }",
-                Some(Geometry {
-                    harts: 3,
-                    boot_hart,
-                }),
+                Some(geometry(3, boot_hart)),
                 Path::new("synthetic.toml"),
             )
             .unwrap();
@@ -296,21 +345,95 @@ mod tests {
             assert_eq!(value["dim"]["first"].as_integer(), Some(first));
             assert_eq!(value["dim"]["count"].as_integer(), Some(2));
         }
-        for geometry in [
-            Geometry {
-                harts: 1,
-                boot_hart: 0,
-            },
-            Geometry {
-                harts: 3,
-                boot_hart: 1,
-            },
-        ] {
+        for geometry in [geometry(1, 0), geometry(3, 1)] {
             assert!(resolve(
                 "dim = { count = 'secondary-harts', first = 'first-secondary-hart', stride = 4 }",
                 Some(geometry),
                 Path::new("synthetic.toml"),
             ).is_err(), "an empty or noncontiguous secondary label range is refused");
         }
+    }
+
+    #[test]
+    fn a_count_of_lines_is_the_facts_lines() {
+        let text = resolve(
+            "dim = { count = 'lines', stride = 4 }",
+            Some(geometry(2, 0)),
+            Path::new("synthetic.toml"),
+        )
+        .unwrap();
+        let value: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(value["dim"]["count"].as_integer(), Some(48));
+    }
+
+    /// A register with the CLIC's `INT_INFO` fields and `reset`.
+    fn info(reset: &str) -> String {
+        format!(
+            "[[registers]]\nname = 'INT_INFO'\nreset = {reset}\n\n\
+             [[registers.fields]]\nname = 'NUM_INT'\nbits = '12:0'\n\n\
+             [[registers.fields]]\nname = 'VERSION'\nbits = '20:13'\n\n\
+             [[registers.fields]]\nname = 'CTLBITS'\nbits = '24:21'\n"
+        )
+    }
+
+    /// The reset's resolved value, or the refusal's text.
+    fn resolved_reset(reset: &str) -> Result<i64, String> {
+        let text = resolve(
+            &info(reset),
+            Some(geometry(2, 0)),
+            Path::new("synthetic.toml"),
+        )
+        .map_err(|error| error.to_string())?;
+        let value: toml_edit::DocumentMut = text.parse().map_err(|error| format!("{error}"))?;
+        let reset = value["registers"][0]["reset"]
+            .as_inline_table()
+            .ok_or("an inline reset")?;
+        if reset.get("fields").is_some() {
+            return Err("the fields stay".into());
+        }
+        reset
+            .get("value")
+            .and_then(toml_edit::Value::as_integer)
+            .ok_or_else(|| "no value".into())
+    }
+
+    #[test]
+    fn a_reset_s_fields_take_the_facts_at_their_bits() {
+        let reset = resolved_reset(
+            "{ value = 0, mask = 0x01ffffff, fields = { NUM_INT = 'lines', CTLBITS = 'control-bits' } }",
+        )
+        .unwrap();
+        // 48 at bits 12:0, 3 at bits 24:21: the word the S31's header states.
+        assert_eq!(reset, 0x0060_0030);
+    }
+
+    #[test]
+    fn a_reset_field_is_refused_when_stated_twice_unknown_or_too_wide() {
+        for (reset, reason) in [
+            (
+                "{ value = 0x30, fields = { NUM_INT = 'lines' } }",
+                "states its bits too",
+            ),
+            (
+                "{ value = 0, fields = { NONE = 'lines' } }",
+                "no field of the register",
+            ),
+            (
+                "{ value = 0, fields = { NUM_INT = 'harts' } }",
+                "no reset fact",
+            ),
+            ("{ value = 0, fields = { CTLBITS = 'lines' } }", "exceeds"),
+        ] {
+            let error = resolved_reset(reset).unwrap_err();
+            assert!(error.contains(reason), "{reset}: {error}");
+        }
+        let error = resolve(
+            &info("{ value = 0, fields = { NUM_INT = 'lines' } }"),
+            None,
+            Path::new("synthetic.toml"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("needs the chip's facts"), "{error}");
     }
 }

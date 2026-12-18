@@ -7,7 +7,11 @@ use std::path::{Path, PathBuf};
 
 use oer_tools_os_durable::Memory;
 
-use crate::{RegisterEvidenceSet, chip_model::ChipModel, chip_policy::ChipPolicy};
+use crate::{
+    RegisterEvidenceSet,
+    chip_model::{ChipModel, Geometry},
+    chip_policy::ChipPolicy,
+};
 
 /// Where the synthetic chip's file system holds it.
 pub const DIR: &str = "/fixture";
@@ -61,6 +65,56 @@ pub enum Error {
     Policy(#[from] crate::chip_policy::Error),
     #[error(transparent)]
     Render(#[from] crate::chip_render::Error),
+    /// The fixture's facts file states no geometry.
+    #[error("{path}: {reason}", path = path.display())]
+    Facts { path: PathBuf, reason: String },
+}
+
+/// The facts a fixture states in its file `path` in `fs`, as the chip's
+/// facts give them to the model: `[interrupts]` `harts` (the list 0 to
+/// n - 1), `boot-hart`, `lines` and `control-bits`. None without the file.
+pub fn facts_at(
+    fs: &dyn oer_tools_os_durable::FileSystem,
+    path: &Path,
+) -> Result<Option<Geometry>, Error> {
+    let fail = |reason: String| Error::Facts {
+        path: path.to_owned(),
+        reason,
+    };
+    if fs
+        .kind(path)
+        .map_err(|error| fail(error.to_string()))?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    #[derive(serde::Deserialize)]
+    struct File {
+        interrupts: Interrupts,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+    struct Interrupts {
+        harts: Vec<u32>,
+        boot_hart: u32,
+        lines: u32,
+        control_bits: u32,
+    }
+    let text = crate::read_text(fs, path).map_err(|error| fail(error.to_string()))?;
+    let file: File = toml_edit::de::from_str(&text).map_err(|error| fail(error.to_string()))?;
+    let interrupts = file.interrupts;
+    let harts = u32::try_from(interrupts.harts.len()).map_err(|error| fail(error.to_string()))?;
+    if !interrupts.harts.iter().copied().eq(0..harts) {
+        return Err(fail("the harts are the list 0 to n - 1".into()));
+    }
+    Geometry::new(
+        harts,
+        interrupts.boot_hart,
+        interrupts.lines,
+        interrupts.control_bits,
+    )
+    .map(Some)
+    .map_err(fail)
 }
 
 /// The synthetic chip's file `relative` in its file system.
@@ -108,7 +162,8 @@ where
 /// The synthetic chip in `fs`, loaded: its model and its policy.
 pub fn load(fs: &Memory) -> Result<(ChipModel, ChipPolicy), Error> {
     let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])?;
-    let model = ChipModel::load(fs, &at("chip.toml"), &evidence)?;
+    let facts = facts_at(fs, &at("platform.toml"))?;
+    let model = ChipModel::load(fs, &at("chip.toml"), &evidence, facts)?;
     let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)?;
     Ok((model, policy))
 }
@@ -124,24 +179,19 @@ where
     Ok(crate::chip_render::render(&model, &policy)?)
 }
 
+/// The facts file (`platform.toml`, [`facts_at`]) of `harts` harts booting
+/// on hart 0, with a CLIC of 48 lines and 3 control bits.
+pub fn platform(harts: u32) -> String {
+    format!(
+        "[interrupts]\nboot-hart = 0\nharts = {:?}\nlines = 48\ncontrol-bits = 3\n",
+        (0..harts).collect::<Vec<_>>()
+    )
+}
+
 /// The edits that give the synthetic chip `harts` harts (its
 /// `platform.toml`) and make the instances `local` hart-local.
 pub fn hart_local(harts: u32, local: &[&str]) -> Vec<(&'static str, String, String)> {
-    let mut edits = vec![
-        (
-            "chip.toml",
-            "chip = \"testchip\"".to_owned(),
-            "chip = \"testchip\"\nhart-facts = \"platform.toml\"".to_owned(),
-        ),
-        (
-            "platform.toml",
-            String::new(),
-            format!(
-                "[interrupts]\nboot-hart = 0\nharts = {:?}\n",
-                (0..harts).collect::<Vec<_>>()
-            ),
-        ),
-    ];
+    let mut edits = vec![("platform.toml", String::new(), platform(harts))];
     edits.extend(local.iter().map(|instance| {
         (
             "chip.toml",

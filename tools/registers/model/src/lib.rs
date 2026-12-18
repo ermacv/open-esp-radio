@@ -108,6 +108,9 @@ pub enum ChipError {
     Model(#[from] chip_model::Error),
     #[error(transparent)]
     Policy(#[from] chip_policy::Error),
+    /// The chip's facts do not load or give no geometry.
+    #[error("the chip's facts: {0}")]
+    Facts(String),
 }
 
 impl Chip {
@@ -137,7 +140,9 @@ impl Chip {
         }
         catalogs.sort();
         let evidence = RegisterEvidenceSet::load_all(fs, &catalogs)?;
-        let model = chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence)?;
+        let facts = facts(fs, root, chip)?;
+        let model =
+            chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence, facts)?;
         Ok(Self {
             directory,
             evidence,
@@ -157,6 +162,42 @@ impl Chip {
             &self.evidence,
         )?)
     }
+}
+
+/// The geometry the model takes from the facts of `chip` below `root` in
+/// `fs` (`oer-tools-chip-facts`, resolved through its layers); none for a
+/// chip without facts or without `[interrupts]`.
+fn facts(
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+) -> std::result::Result<Option<chip_model::Geometry>, ChipError> {
+    let supported = oer_tools_chip_profile::supported(fs, root)
+        .map_err(|error| ChipError::Facts(error.to_string()))?;
+    if !supported.iter().any(|id| id == chip) {
+        return Ok(None);
+    }
+    let facts = oer_tools_chip_profile::Profile::load(fs, root, chip)
+        .map_err(|error| ChipError::Facts(error.to_string()))?
+        .facts;
+    geometry(&facts).map_err(ChipError::Facts)
+}
+
+/// The geometry of `facts`' `[interrupts]`, none without it.
+pub fn geometry(
+    facts: &oer_tools_chip_facts::Facts,
+) -> std::result::Result<Option<chip_model::Geometry>, String> {
+    let Some(interrupts) = &facts.interrupts else {
+        return Ok(None);
+    };
+    let harts = u32::try_from(interrupts.harts.len()).map_err(|error| error.to_string())?;
+    chip_model::Geometry::new(
+        harts,
+        interrupts.boot_hart,
+        interrupts.lines,
+        u32::from(interrupts.control_bits),
+    )
+    .map(Some)
 }
 
 /// The UTF-8 text of the file at `path` in `fs`: text that is not UTF-8
