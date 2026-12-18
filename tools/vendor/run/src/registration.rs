@@ -16,7 +16,7 @@ use oer_chips_esp32s31_hal::{
     system::owner::PhyInitializationAccess,
 };
 use oer_chips_esp32s31_radio_phy::{
-    NoopPhyObserver, PhyConfig, PhyRegisterFailed, PhyState, register_state,
+    NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
 use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
@@ -359,7 +359,7 @@ pub async fn ours<
     counter: &Counting<'_, A>,
     hardware: &mut R,
     state: &mut PhyState,
-) -> Result<oer_chips_esp32s31_radio_phy::ChannelRequest, PhyRegisterFailed> {
+) -> Result<oer_chips_esp32s31_radio_phy::ChannelRequest, PhyFault> {
     register_state::<_, _>(counter, hardware, state, NoopPhyObserver).await
 }
 

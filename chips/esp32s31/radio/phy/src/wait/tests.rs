@@ -61,7 +61,7 @@ mod delays {
             let mut wait = pin!(delay(&clock, Kind::Completion, 2, &mut record, SITE));
             assert_eq!(
                 poll(wait.as_mut()),
-                Poll::Ready(Err(super::super::PhyWaitRefused::Deadline))
+                Poll::Ready(Err(crate::fault::PhyFault))
             );
         }
         assert_eq!(
@@ -135,7 +135,7 @@ mod delays {
         let timer = super::super::PhyTimer::counted(&clock, &clock, &kept);
         assert_eq!(
             poll(pin!(delay(&timer, Kind::Completion, 2, &mut record, SITE))),
-            Poll::Ready(Err(super::super::PhyWaitRefused::Deadline))
+            Poll::Ready(Err(crate::fault::PhyFault))
         );
         assert!(kept.0.borrow().is_empty());
     }

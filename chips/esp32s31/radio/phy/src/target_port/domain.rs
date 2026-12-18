@@ -3,10 +3,7 @@
 //! Registration needs only the shared-PHY registers and the timer. The
 //! owner's `register` lends it the state in its place.
 
-use super::{
-    PhyInitializationAccess, PhyObserver, PhyState,
-    registration::{PhyRegisterFailed, registration},
-};
+use super::{PhyInitializationAccess, PhyObserver, PhyState, registration::registration};
 
 /// Run the registration over `state`, which its owner's place holds, on
 /// the registration's channel, the vendor's 11, which it answers once tuned.
@@ -18,25 +15,21 @@ pub async fn register_state<R, O>(
     registers: &mut R,
     state: &mut PhyState,
     mut observer: O,
-) -> Result<crate::channel::ChannelRequest, PhyRegisterFailed>
+) -> Result<crate::channel::ChannelRequest, crate::fault::PhyFault>
 where
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
     O: PhyObserver,
 {
     // The HAL begins the registration's epoch before its first hardware edge.
     registers.begin_registration();
-    match registration::<_, _, _>(
+    registration::<_, _, _>(
         timer,
         registers,
         &mut observer,
         state,
         crate::channel::REGISTRATION_CHANNEL,
     )
-    .await
-    {
-        // The registration's channel step tuned this channel.
-        Ok(Ok(())) => Ok(crate::channel::REGISTRATION_CHANNEL),
-        Ok(Err(failure)) => Err(PhyRegisterFailed::Radio(failure)),
-        Err(error) => Err(PhyRegisterFailed::Port(error)),
-    }
+    .await?;
+    // The registration's channel step tuned this channel.
+    Ok(crate::channel::REGISTRATION_CHANNEL)
 }

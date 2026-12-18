@@ -413,13 +413,6 @@ pub(crate) fn settle<T: Timer + SettleCounter + WaitTally + ?Sized>(timer: &T, l
     }
 }
 
-/// Why a wait could not run its full length.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyWaitRefused {
-    /// The deadline is past the timer's range.
-    Deadline,
-}
-
 /// Wait at least `micros` for `kind`.
 ///
 /// A short settle completes at its first poll, spun on
@@ -428,15 +421,16 @@ pub enum PhyWaitRefused {
 ///
 /// # Errors
 ///
-/// The wait did not run its length; the caller must not act as if it had.
-/// `record` keeps the refusal at `site` before it is returned.
+/// [`crate::fault::PhyFault`]: the wait did not run its length (its
+/// deadline is past the timer's range); the caller must not act as if it
+/// had. `record` keeps the refusal at `site` before it is returned.
 pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &'a T,
     kind: Kind,
     micros: u64,
     record: &'a mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> impl Future<Output = Result<(), PhyWaitRefused>> + 'a {
+) -> impl Future<Output = Result<(), crate::fault::PhyFault>> + 'a {
     let settle = synchronous_settle(kind, micros);
     // A spun settle reads the clock only for a tally that counts.
     let start = (T::COUNTS || settle.is_none()).then(|| timer.now());
@@ -459,7 +453,7 @@ pub fn delay<'a, T: Timer + SettleCounter + WaitTally + ?Sized>(
             }
             (None, _) => {
                 record.exhausted(site, crate::record::Transaction::DeadlineRefused);
-                return Err(PhyWaitRefused::Deadline);
+                return Err(crate::fault::PhyFault);
             }
         };
         if let (true, Some(start)) = (T::COUNTS, start) {

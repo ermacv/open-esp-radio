@@ -13,7 +13,7 @@
 //! failure path of its own. A child's failure ends the pass with its error
 //! after that child's own take-downs; the children after it do not run.
 
-use super::{PhyGrantProtectPort, PhyObserver, TargetPhyParamTrackingError};
+use super::{PhyGrantProtectPort, PhyObserver};
 use crate::{
     state::PhyState,
     tracking::{decision::Decided, parameters::PhyParamTrackingOutcome},
@@ -65,7 +65,7 @@ pub fn measure<T, R, O>(
     registers: &mut R,
     state: &mut PhyState,
     observer: &mut O,
-) -> Result<crate::tracking::decision::Measured, super::PhyTargetPortError>
+) -> Result<crate::tracking::decision::Measured, super::PhyFault>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
@@ -108,7 +108,7 @@ pub fn pass<T, R, G, O>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     decided: Decided,
-) -> Result<PhyParamTrackingOutcome, TargetPhyParamTrackingError>
+) -> Result<PhyParamTrackingOutcome, crate::fault::PhyFault>
 where
     T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
@@ -120,8 +120,7 @@ where
     let decision = decided.decision();
     let rfpll_corrected =
         super::tracking::rfpll::<_, _, _>(timer, registers, grant, state, channel, decision.rfpll)?;
-    let wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)
-        .map_err(|fault| TargetPhyParamTrackingError::Step(fault.into()))?;
+    let wifi_i2c_changed = crate::tracking::i2c::track(timer, registers, state)?;
     let wifi = super::tracking::tx_power::<_, _, _>(
         timer,
         registers,
@@ -138,8 +137,7 @@ where
         state,
         channel,
         decided.calibration(),
-    )
-    .map_err(TargetPhyParamTrackingError::Calibration)?;
+    )?;
     let updated = |changed: bool| {
         if changed {
             crate::tracking::parameters::Updated::Updated

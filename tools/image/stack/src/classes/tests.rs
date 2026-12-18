@@ -89,8 +89,20 @@ fn view() -> (View, BTreeMap<Address<Image>, Offset>) {
     )
 }
 
+/// The image's waker vtable's functions: `wake` and `drop_waker`.
+fn vtable() -> BTreeSet<Address<Image>> {
+    BTreeSet::from([WAKE, DROP].map(at))
+}
+
 fn of(view: &(View, BTreeMap<Address<Image>, Offset>), fact: &taken::Fact) -> Resolutions {
-    resolutions(&view.0, &view.1, fact)
+    resolutions(&view.0, &view.1, fact, &vtable())
+}
+
+/// [`of`] with every function of the view admitted: what the closure gives
+/// a site, the rule's refusal aside.
+fn closure_of(view: &(View, BTreeMap<Address<Image>, Offset>), fact: &taken::Fact) -> Resolutions {
+    let every = view.0.functions.keys().copied().collect();
+    resolutions(&view.0, &view.1, fact, &every)
 }
 
 fn reasons(resolutions: &Resolutions) -> Vec<Reason> {
@@ -117,10 +129,55 @@ fn a_retyping_gives_a_class_the_members_of_the_class_retyped_into_it() {
         from: pointer("fn(u32)"),
         to: waker(),
     });
+    // `other` joins the waker's class: the site now reaches a function
+    // outside the vtable, which the rule refuses.
     let resolutions = of(&view(), &fact);
+    assert!(resolutions.get(at(SITE)).is_none());
+    let refused = resolutions.refused_site(at(SITE)).expect("refused");
+    assert_eq!(refused.reason, Reason::ClassBeyondWaker);
+    assert!(refused.detail.contains("other"), "{}", refused.detail);
+}
+
+#[test]
+fn a_wake_through_the_vtable_is_admitted() {
+    // The site's classes reach `wake` and `drop_waker`, the vtable's.
+    let resolutions = of(&view(), &fact());
+    assert!(
+        resolutions
+            .get(at(SITE))
+            .is_some_and(|resolution| resolution.resolves())
+    );
+    assert!(resolutions.refused_site(at(SITE)).is_none());
+}
+
+#[test]
+fn a_call_through_a_function_pointer_is_refused_with_its_site_function_and_class() {
+    // `inner` calls through a `fn(u32)` too, whose member is `other`.
+    let mut fact = fact();
+    fact.calls.push(Call {
+        instance: "inner".into(),
+        class: pointer("fn(u32)"),
+    });
+    let resolutions = of(&view(), &fact);
+    assert!(resolutions.get(at(SITE)).is_none());
+    let refused = resolutions.refused_site(at(SITE)).expect("refused");
+    assert_eq!(refused.reason, Reason::ClassBeyondWaker);
+    for named in ["poll+0x10", "fn(u32)", "other"] {
+        assert!(
+            refused.detail.contains(named),
+            "{named}: {}",
+            refused.detail
+        );
+    }
+    // The waker's class, which gives only the vtable's functions, is not
+    // named as the one beyond it.
+    assert!(!refused.detail.contains("*const ()"), "{}", refused.detail);
+    // An image without a waker vtable admits no site the classes resolve.
+    let view = view();
+    let without = super::resolutions(&view.0, &view.1, &self::fact(), &BTreeSet::new());
     assert_eq!(
-        resolutions.get(at(SITE)).expect("resolved").targets,
-        BTreeSet::from([WAKE, DROP, OTHER].map(at))
+        without.refused_site(at(SITE)).map(|refused| refused.reason),
+        Some(Reason::ClassBeyondWaker)
     );
 }
 
@@ -427,7 +484,7 @@ fn the_closure_crosses_a_first_archive_function_both_ways() {
         instance: "back".into(),
         class: pointer("fn(u32)"),
     });
-    let resolutions = of(&view(), &fact);
+    let resolutions = closure_of(&view(), &fact);
     assert_eq!(
         resolutions.get(at(SITE)).expect("resolved").targets,
         BTreeSet::from([OTHER].map(at))
@@ -452,7 +509,7 @@ fn the_closure_crosses_an_indirect_call_into_its_classes_members() {
         },
     ]);
     fact.instances.push(instance("wake"));
-    let resolutions = of(&view(), &fact);
+    let resolutions = closure_of(&view(), &fact);
     assert_eq!(
         resolutions.get(at(SITE)).expect("resolved").targets,
         BTreeSet::from([WAKE, DROP, OTHER].map(at))

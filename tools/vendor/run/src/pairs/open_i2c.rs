@@ -93,17 +93,16 @@ fn run_ours<'c>(
                 open_i2c_xpd::<_>(counter, hardware, &mut record, WaitSite::ColdOpenI2c),
                 crate::registration::POLLS,
             ),
-            OpenI2c::PowerOnly => Some(Ok(open_i2c_power::<_>(
+            OpenI2c::PowerOnly => Some(open_i2c_power::<_>(
                 counter,
                 hardware,
                 &mut record,
                 WaitSite::WakeOpenI2c,
-            ))),
+            )),
         };
         match ended {
-            Some(Ok(Ok(_))) => Ok(()),
-            Some(Ok(Err(fault))) => Err(format!("{fault:?}")),
-            Some(Err(refused)) => Err(format!("{refused:?}")),
+            Some(Ok(_)) => Ok(()),
+            Some(Err(fault)) => Err(format!("{fault:?}")),
             None => Err("did not end".to_owned()),
         }
     })

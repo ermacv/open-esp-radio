@@ -105,7 +105,6 @@ macro_rules! routed_field {
     };
 }
 
-mod port_error;
 mod target_port;
 pub mod wait;
 
@@ -143,29 +142,24 @@ pub use analog::pbus::pbus_clear;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
-pub use port_error::PhyTargetPortError;
 pub use scope::{Level, within};
 pub use state::{
     Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
     PhyWifiCalibration,
 };
-pub use target_port::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
+pub use target_port::bluetooth::BluetoothTxPowerLevel;
 pub use target_port::calibration::TxDcPwdetFields;
 pub use target_port::channel::channel;
 pub use target_port::pass::{measure, pass};
 pub use target_port::tracking::{calibration, rfpll, tx_power};
-pub use target_port::{
-    ChannelFailure, CloseFailure, PhyPlace, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, measure_temperature, register, select_channel,
-    switch_channel, track, wake,
-};
-pub use target_port::{
-    NoopPhyObserver, PhyGrantProtectPort, PhyObserver, PhyRegisterFailed,
-    TargetPhyParamTrackingError,
-};
+pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};
 pub use target_port::{
     PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, execute_rf_close_with_hal, execute_rf_wake_with_hal,
     observe_temperature_with_hal, register_state,
+};
+pub use target_port::{
+    PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
+    switch_channel, track, wake,
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};

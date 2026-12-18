@@ -22,11 +22,11 @@ use crate::tracking::{
     parameters::PhyParamTrackingOutcome,
 };
 
+use super::domain::register_state;
 use super::{
-    PhyObserver, PhyState, PhyTargetPortError, TargetPhyParamTrackingError, radio_lifecycle,
-    select_phy_channel_with_hal, switch_phy_channel_with_hal_and_mac_restart,
+    PhyFault, PhyObserver, PhyState, radio_lifecycle, select_phy_channel_with_hal,
+    switch_phy_channel_with_hal_and_mac_restart,
 };
-use super::{domain::register_state, registration::PhyRegisterFailed};
 use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
 use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
@@ -153,44 +153,6 @@ where
     pub open: RfOpen<'p, 'a, T>,
 }
 
-/// A registration that did not complete: its cause. The PHY is down; the
-/// place is free again.
-#[derive(Debug)]
-pub struct RegistrationFailure {
-    /// The registration's failure.
-    pub failure: PhyRegisterFailed,
-}
-
-/// A close that did not complete, the temperature observation before its
-/// first edge among it: its cause. The PHY is down.
-#[derive(Debug)]
-pub struct CloseFailure {
-    /// Why.
-    pub error: PhyTargetPortError,
-}
-
-/// A wake that did not complete: its cause. The PHY is down.
-#[derive(Debug)]
-pub struct WakeFailure {
-    /// Why.
-    pub error: PhyTargetPortError,
-}
-
-/// A tracking pass that did not complete: its cause. The PHY is down.
-#[derive(Debug)]
-pub struct TrackingFailure {
-    /// Why.
-    pub error: TargetPhyParamTrackingError,
-}
-
-/// A channel selection or switch that did not complete: its cause. The PHY
-/// is down: no guard is left on a channel the hardware does not hold.
-#[derive(Debug)]
-pub struct ChannelFailure {
-    /// Why.
-    pub error: super::ChannelError,
-}
-
 /// Register the PHY: the calibrating first `esp_phy_enable`.
 ///
 /// It borrows the PHY's place for the life of RF's guards: the borrow is
@@ -208,7 +170,7 @@ pub async fn register<'p, 'a, T, O>(
     place: &'p mut PhyPlace<'a, T>,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     observer: O,
-) -> Result<Registered<'p, 'a, T>, RegistrationFailure>
+) -> Result<Registered<'p, 'a, T>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     O: PhyObserver,
@@ -242,12 +204,9 @@ where
         // shows the open without it.
         oer_chips_esp32s31_hal::radio::phy::frequency::enable_wifi(&mut parts.module.hardware(&on));
     }
-    match result {
-        Ok(channel) => Ok(Registered {
-            open: crate::owner::RfOpen(core, channel, on),
-        }),
-        Err(failure) => Err(RegistrationFailure { failure }),
-    }
+    result.map(|channel| Registered {
+        open: crate::owner::RfOpen(core, channel, on),
+    })
 }
 
 /// Close RF: the last `esp_phy_disable`. The temperature preflight (over
@@ -259,7 +218,7 @@ pub fn close<'p, 'a, T, P>(
     open: RfOpen<'p, 'a, T>,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     _platform: &mut P,
-) -> Result<RfClosed<'p, 'a, T>, CloseFailure>
+) -> Result<RfClosed<'p, 'a, T>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
 {
@@ -281,27 +240,17 @@ where
                 &mut registers,
                 &mut parts.state,
             );
-            match observed {
-                Ok(()) => {
-                    // The override's release of the sensor after
-                    // `phy_close_rf` is the sensor's owner's, after this
-                    // close.
-                    radio_lifecycle::execute_rf_close_with_hal::<_>(
-                        timer,
-                        &mut registers,
-                        parts.state.record_mut(),
-                    )
-                }
-                Err(fault) => Err(PhyTargetPortError::from(fault)),
-            }
+            // The override's release of the sensor after `phy_close_rf`
+            // is the sensor's owner's, after this close.
+            observed.and_then(|()| {
+                radio_lifecycle::execute_rf_close_with_hal::<_>(
+                    timer,
+                    &mut registers,
+                    parts.state.record_mut(),
+                )
+            })
         };
-        match closed {
-            Ok(()) => {
-                parts.module.close_clock(on);
-                Ok(())
-            }
-            Err(error) => Err(CloseFailure { error }),
-        }
+        closed.map(|()| parts.module.close_clock(on))
     })
 }
 
@@ -311,7 +260,7 @@ where
 /// `PHY_CALIBRATION` is released, whatever the wake's outcome. A failure
 /// takes the PHY down. The owner asks [`crate::owner::tracking_due`] after
 /// it.
-pub async fn wake<'p, 'a, T>(closed: RfClosed<'p, 'a, T>) -> Result<RfOpen<'p, 'a, T>, WakeFailure>
+pub async fn wake<'p, 'a, T>(closed: RfClosed<'p, 'a, T>) -> Result<RfOpen<'p, 'a, T>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
 {
@@ -340,7 +289,7 @@ where
                     &mut parts.module.hardware(&on),
                 );
             }
-            woken.map(|()| on).map_err(|error| WakeFailure { error })
+            woken.map(|()| on)
         })
         .await
 }
@@ -355,7 +304,7 @@ pub fn select_channel<'p, 'a, T, P, O>(
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
-) -> Result<RfOpen<'p, 'a, T>, ChannelFailure>
+) -> Result<RfOpen<'p, 'a, T>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     O: PhyObserver,
@@ -369,7 +318,6 @@ where
             &mut channel,
             observer,
         )
-        .map_err(|error| ChannelFailure { error })
     })
 }
 
@@ -382,7 +330,7 @@ pub async fn switch_channel<'p, 'a, T, P, O>(
     platform: &mut P,
     request: ChannelRequest,
     observer: &mut O,
-) -> Result<RfOpen<'p, 'a, T>, ChannelFailure>
+) -> Result<RfOpen<'p, 'a, T>, PhyFault>
 where
     T: oer_portable_clock::Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     O: PhyObserver,
@@ -397,7 +345,6 @@ where
             observer,
         )
         .await
-        .map_err(|error| ChannelFailure { error })
     })
     .await
 }
@@ -417,7 +364,7 @@ pub fn measure_temperature<T, O>(
     open: &mut RfOpen<'_, '_, T>,
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     observer: &mut O,
-) -> Result<Measured, PhyTargetPortError>
+) -> Result<Measured, PhyFault>
 where
     T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
     O: PhyObserver,
@@ -447,7 +394,7 @@ pub fn track<'p, 'a, T, O>(
     sensor: &oer_chips_esp32s31_hal::peripherals::temperature_sensor::PoweredTemperature<'_>,
     mut observer: O,
     decided: Decided,
-) -> Result<(RfOpen<'p, 'a, T>, PhyParamTrackingOutcome), TrackingFailure>
+) -> Result<(RfOpen<'p, 'a, T>, PhyParamTrackingOutcome), PhyFault>
 where
     T: oer_portable_settle::SettleCounter + oer_portable_clock::Clock + crate::wait::WaitTally,
     O: PhyObserver,
@@ -455,7 +402,7 @@ where
     let channel = open.1;
     let (parts, on) = open.parts_and_clock();
     let timer = parts.timer;
-    let result: Result<_, TargetPhyParamTrackingError> = {
+    let result: Result<_, PhyFault> = {
         let mut loan = parts.module.loan(on);
         let (registers, mut grant) = loan.hardware_and_grant();
         let mut registers = oer_chips_esp32s31_hal::system::owner::SensedHardware::new(
@@ -473,15 +420,11 @@ where
             decided,
         )
     };
-    match result {
-        Ok(outcome) => {
-            parts
-                .state
-                .mark_tracked(oer_portable_clock::Clock::now(timer));
-            Ok((open, outcome))
-        }
-        Err(error) => Err(TrackingFailure { error }),
-    }
+    let outcome = result?;
+    parts
+        .state
+        .mark_tracked(oer_portable_clock::Clock::now(timer));
+    Ok((open, outcome))
 }
 
 /// The take-down's hardware, the core's destructor, in the reverse of the

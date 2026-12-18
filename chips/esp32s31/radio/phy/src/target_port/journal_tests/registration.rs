@@ -25,7 +25,7 @@ use crate::{
     PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, force_txrx},
     fault::PhyFault,
-    target_port::{NoopPhyObserver, registration::PhyRegisterFailed},
+    target_port::NoopPhyObserver,
 };
 
 type Hardware<'a, 'b, A> =
@@ -103,13 +103,7 @@ type Place = (Region, usize, Direction);
 
 /// The registration over `log`'s models, from a new state: its answer and
 /// the places of its accesses.
-fn registered(
-    devices: Devices,
-) -> (
-    Result<(), PhyRegisterFailed>,
-    Vec<Place>,
-    crate::record::PhyRecord,
-) {
+fn registered(devices: Devices) -> (Result<(), PhyFault>, Vec<Place>, crate::record::PhyRecord) {
     let (answer, accesses, record) = registered_accesses(devices);
     let places = accesses
         .iter()
@@ -129,7 +123,7 @@ fn registered(
 fn registered_accesses(
     devices: Devices,
 ) -> (
-    Result<(), PhyRegisterFailed>,
+    Result<(), PhyFault>,
     Vec<oer_tools_test_journal::Access>,
     crate::record::PhyRecord,
 ) {
@@ -238,7 +232,7 @@ fn the_registration_ends_done_and_its_tail_is_the_vendor_s() {
 #[test]
 fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
     let (answer, places, record) = registered(models(HostIdle::Never));
-    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((
@@ -259,7 +253,7 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     let mut devices = models(HostIdle::AtFirstRead);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
     let (answer, places, record) = registered(devices);
-    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last_cause(),
         Some((
@@ -302,7 +296,7 @@ fn a_busy_second_master_ends_the_prelude_naming_it() {
         HostIdle::AtFirstRead,
         HostIdle::Never,
     ])));
-    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((
@@ -408,7 +402,7 @@ fn a_final_read_that_never_ends_is_recorded_at_its_site() {
         }
     }
     let (answer, _, record) = stuck(done - 1);
-    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((

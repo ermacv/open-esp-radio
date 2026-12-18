@@ -453,8 +453,10 @@ The PHY's diagnostic record ([`record`](src/record.rs)) keeps the last wait
 of its hardware that ran out (a PBUS force test or an analog-bus
 transaction, with its site) and a saturating count since the registration
 began; a guard reads it as `state().record()`. A fault is one value
-([`fault::PhyFault`](src/fault.rs)): its cause, transaction and site are
-the record's.
+([`fault::PhyFault`](src/fault.rs)), a wait the timer refused among them,
+and every procedure and every operation of the owner (the registration,
+the close, the wake, the tracking, a channel) answers it as it is: its
+cause, transaction and site are the record's.
 
 The PBUS procedures ([`analog::pbus`](src/analog/pbus.rs)) are whole: a force
 test (one command, then its observations in one 20 µs wait begun after the

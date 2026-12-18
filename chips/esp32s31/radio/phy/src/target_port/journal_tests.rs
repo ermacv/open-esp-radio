@@ -82,8 +82,8 @@ fn run<F: Future>(future: F) -> F::Output {
 /// What today's close and wake ended in.
 #[derive(Debug, Eq, PartialEq)]
 struct Outcomes {
-    closed: Result<(), super::PhyTargetPortError>,
-    woken: Result<(), super::PhyTargetPortError>,
+    closed: Result<(), super::PhyFault>,
+    woken: Result<(), super::PhyFault>,
 }
 
 /// Run today's close (the temperature observation, `phy_close_rf`, the
@@ -96,7 +96,6 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A, Mark>) -> Outcomes {
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, memories, |hardware| {
         let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
-            .map_err(super::PhyTargetPortError::from)
             .and_then(|()| {
                 radio_lifecycle::execute_rf_close_with_hal::<_>(
                     &timer,
@@ -350,13 +349,7 @@ fn the_close_s_order_is_the_vendor_s() {
 /// The wake's reset of the analog master over hosts idle as `idle` says:
 /// its result, the commands (the control-word writes, here the reset's
 /// pulses) the master saw and the record.
-fn master_reset(
-    idle: HostIdle,
-) -> (
-    Result<(), super::PhyTargetPortError>,
-    usize,
-    crate::record::PhyRecord,
-) {
+fn master_reset(idle: HostIdle) -> (Result<(), super::PhyFault>, usize, crate::record::PhyRecord) {
     let mut log = JournalLog::marked(PhyDevices::with_analog(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
@@ -394,7 +387,7 @@ fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
 #[test]
 fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
     let (reset, pulses, record) = master_reset(HostIdle::Never);
-    assert_eq!((reset, pulses), (Err(super::PhyTargetPortError), 1));
+    assert_eq!((reset, pulses), (Err(super::PhyFault), 1));
     assert_eq!(record.count(), 1);
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
@@ -478,7 +471,7 @@ fn the_wake_restores_the_state_s_channel() {
 }
 
 /// Today's wake alone over `devices`, its result.
-fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
+fn woken(devices: Devices) -> Result<(), super::PhyFault> {
     let mut log = JournalLog::marked(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
@@ -493,13 +486,13 @@ fn woken(devices: Devices) -> Result<(), super::PhyTargetPortError> {
 
 /// The wake's wait for the frequency reads it again after its cadence
 /// while its 20 µs last: ready at the second read, the wake ends done;
-/// never ready, with the port's error.
+/// never ready, with its fault.
 #[test]
 fn the_wake_s_frequency_wait_reads_again_within_its_deadline() {
     assert_eq!(woken(frequency_ready(FrequencyReadiness::After(1))), Ok(()));
     assert_eq!(
         woken(frequency_ready(FrequencyReadiness::Never)),
-        Err(super::PhyTargetPortError)
+        Err(super::PhyFault)
     );
 }
 
@@ -577,7 +570,7 @@ fn the_wake_s_second_i2c_stage_reads_no_timer() {
         })
         .expect("each memory holds its block's window")
     };
-    assert_eq!(woken, Err(super::PhyTargetPortError));
+    assert_eq!(woken, Err(super::PhyFault));
     let written: std::vec::Vec<(Address, u8)> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -748,7 +741,7 @@ fn the_wake_holds_two_microseconds_after_the_frequency_leaves_the_hardware() {
 /// A close whose bus never goes idle still makes every write of its own
 /// off the bus, as the vendor's close has no exit; the record keeps the
 /// bus write that ran out at the close's site, and the close answers its
-/// port's error.
+/// fault.
 #[test]
 fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
     let off_the_bus = |log: &JournalLog<Devices, Mark>| -> std::vec::Vec<Place> {
@@ -781,7 +774,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         FrequencyReadiness::After(0),
     );
     let (failed, record, written_stuck) = close(stuck);
-    assert_eq!(failed, Err(super::PhyTargetPortError));
+    assert_eq!(failed, Err(super::PhyFault));
     assert_eq!(
         record.last().map(|last| last.site),
         Some(crate::record::WaitSite::CloseI2c)
@@ -789,7 +782,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
     assert_eq!(written_stuck, written, "every write off the bus is made");
 }
 
-/// A frequency never ready ends the wake with the port's error, after the
+/// A frequency never ready ends the wake with its fault, after the
 /// three take-downs.
 #[test]
 fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
@@ -803,7 +796,7 @@ fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
             crate::channel::REGISTRATION_CHANNEL,
         ))
     });
-    assert_eq!(woken, Err(super::PhyTargetPortError));
+    assert_eq!(woken, Err(super::PhyFault));
     assert!(places(&log).ends_with(&wake_take_downs()));
     assert_eq!(
         state.record().last(),
@@ -868,7 +861,7 @@ fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
             crate::channel::REGISTRATION_CHANNEL,
         ))
     });
-    assert_eq!(woken, Err(super::PhyTargetPortError));
+    assert_eq!(woken, Err(super::PhyFault));
     assert!(places(&log).ends_with(&wake_take_downs()));
     assert_eq!(
         state.record().last(),
@@ -881,7 +874,7 @@ fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
 }
 
 /// The wake with the bus's hosts busy from each of its commands: every
-/// run ends with the port's error and its record keeps where, in the
+/// run ends with its fault and its record keeps where, in the
 /// wake's order, after the wake's three take-downs; the second I2C stage's
 /// and the TX capacitance's runs keep the byte they stopped at. Past its
 /// last command the wake ends and the record is clean.
@@ -925,7 +918,7 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             woke = true;
             break;
         }
-        assert_eq!(woken, Err(super::PhyTargetPortError), "{from}");
+        assert_eq!(woken, Err(super::PhyFault), "{from}");
         assert!(
             places(&log).ends_with(&take_downs),
             "{from}: the three take-downs end the failed wake"

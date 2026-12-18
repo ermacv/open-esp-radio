@@ -17,17 +17,16 @@ mod registration;
 mod rf_init;
 pub(crate) mod tracking;
 
-use crate::{channel::ChannelRequest, port_error::PhyTargetPortError, state::PhyState};
+use crate::{channel::ChannelRequest, fault::PhyFault, state::PhyState};
 
 mod owner;
 pub use owner::{
-    ChannelFailure, CloseFailure, PhyPlace, Registered, RegistrationFailure, RfClosed, RfOpen,
-    TrackingFailure, WakeFailure, close, measure_temperature, register, select_channel,
+    PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
     switch_channel, track, wake,
 };
 mod domain;
 pub use domain::register_state;
-pub use registration::{PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailed};
+pub use registration::PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT;
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
@@ -120,22 +119,6 @@ pub struct NoopPhyObserver;
 
 impl PhyObserver for NoopPhyObserver {}
 
-/// How a tracking pass failed: its child's error, the record keeping its
-/// site.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TargetPhyParamTrackingError {
-    /// A child's hardware step, or the grant's request.
-    Step(PhyTargetPortError),
-    /// The calibration tracking.
-    Calibration(crate::fault::PhyFault),
-}
-
-impl From<PhyTargetPortError> for TargetPhyParamTrackingError {
-    fn from(error: PhyTargetPortError) -> Self {
-        Self::Step(error)
-    }
-}
-
 /// The MAC's side of a channel switch: its stop, its state and its restart.
 pub(crate) trait MacChannelSwitch {
     /// Ask the MAC to stop for the switch.
@@ -172,15 +155,13 @@ impl<P> MacChannelSwitch
 pub(crate) async fn with_mac_stopped<
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     C: MacChannelSwitch,
-    E: From<PhyTargetPortError>,
 >(
     timer: &T,
     channel: &mut C,
     state: &mut PhyState,
-    select: impl AsyncFnOnce(&mut C, &mut PhyState) -> Result<(), E>,
-) -> Result<(), E> {
+    select: impl AsyncFnOnce(&mut C, &mut PhyState) -> Result<(), PhyFault>,
+) -> Result<(), PhyFault> {
     const IDLE: crate::record::WaitSite = crate::record::WaitSite::ChannelMacIdle;
-    let waited = |refused| E::from(PhyTargetPortError::from(refused));
     channel.request_mac_stop();
     delay::<_>(
         timer,
@@ -189,8 +170,7 @@ pub(crate) async fn with_mac_stopped<
         state.record_mut(),
         IDLE,
     )
-    .await
-    .map_err(waited)?;
+    .await?;
     for _ in 0..MAC_IDLE_POLLS {
         if channel.mac_active_state() == 0 {
             delay::<_>(
@@ -200,37 +180,17 @@ pub(crate) async fn with_mac_stopped<
                 state.record_mut(),
                 IDLE,
             )
-            .await
-            .map_err(waited)?;
+            .await?;
             select(channel, state).await?;
             channel.restart_mac();
             return Ok(());
         }
-        delay::<_>(timer, Kind::Completion, 1, state.record_mut(), IDLE)
-            .await
-            .map_err(waited)?;
+        delay::<_>(timer, Kind::Completion, 1, state.record_mut(), IDLE).await?;
     }
     state
         .record_mut()
         .exhausted(IDLE, crate::record::Transaction::MacIdle);
-    Err(E::from(PhyTargetPortError))
-}
-
-/// Why a channel's selection or switch did not complete.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChannelError {
-    /// The channel's procedure (`phy_chip_set_chan`): its fault, the record
-    /// keeping its site.
-    Channel(crate::fault::PhyFault),
-    /// The MAC's stop around a switch: a wait refused, or the MAC not idle
-    /// within its polls.
-    Mac(PhyTargetPortError),
-}
-
-impl From<PhyTargetPortError> for ChannelError {
-    fn from(error: PhyTargetPortError) -> Self {
-        Self::Mac(error)
-    }
+    Err(PhyFault)
 }
 
 /// Select a PHY channel with the same finite target contract used by cold
@@ -244,7 +204,7 @@ pub(crate) fn select_phy_channel_with_hal<P, O: PhyObserver>(
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
-) -> Result<(), ChannelError> {
+) -> Result<(), PhyFault> {
     channel::channel::<_, _, _>(
         timer,
         channel,
@@ -253,7 +213,6 @@ pub(crate) fn select_phy_channel_with_hal<P, O: PhyObserver>(
         crate::analog::pbus::ForceTxRxDepth::Outermost,
         request,
     )
-    .map_err(ChannelError::Channel)
 }
 
 /// Stop, retune and restart through a temporary borrow of the HAL owner.
@@ -263,8 +222,8 @@ pub(crate) async fn switch_phy_channel_with_hal_and_mac_restart<P, O: PhyObserve
     request: ChannelRequest,
     channel: &mut oer_chips_esp32s31_hal::radio::ieee80211::channel::RadioChannelHal<'_, P>,
     observer: &mut O,
-) -> Result<(), ChannelError> {
-    with_mac_stopped::<_, _, _>(timer, channel, state, async |channel, state| {
+) -> Result<(), PhyFault> {
+    with_mac_stopped::<_, _>(timer, channel, state, async |channel, state| {
         select_phy_channel_with_hal::<_, _>(timer, state, request, channel, observer)
     })
     .await

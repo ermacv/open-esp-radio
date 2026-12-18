@@ -322,6 +322,38 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
     assert!(pbus.open());
 }
 
+/// A script busy after one command alone, longer than a wait: the command
+/// before it ends done; it runs out and leaves its transaction bit set, so
+/// the next is written over it, publishes nothing and finds the status
+/// idle once the busy time has passed; the one after that ends done again.
+#[test]
+fn a_command_busy_alone_runs_out_and_the_next_finds_it_idle_once_it_passed() {
+    let tests: [ForceTest; 4] = core::array::from_fn(|value| {
+        ForceTest::new(
+            PbusPoint::new(Selector::Rfrx, PbusPath::First),
+            u16::try_from(value).unwrap(),
+        )
+    });
+    let busy = Duration::from_micros(LAST_READ.as_micros() + 5);
+    let mut log = JournalLog::new(devices(
+        PbusScript::BusyAfter { command: 1, busy },
+        WifiBaseband::Enabled,
+    ));
+    on_journal(&mut log, |hardware, counter| {
+        let ended = tests.map(|test| force_test(hardware, test, settle(counter)).is_ok());
+        assert_eq!(ended, [true, false, true, true]);
+    });
+    let pbus = &log.answers().fe.pbus;
+    assert_eq!(
+        pbus.published(),
+        [
+            Published::at(tests[0].point, 0),
+            Published::at(tests[1].point, 1),
+            Published::at(tests[3].point, 3)
+        ]
+    );
+}
+
 #[test]
 fn a_force_txrx_phase_replaces_its_four_bits() {
     // SOURCE: ROM_REV0_PHY_CLOCK_FORCE (`phy_force_txrx_off` at
