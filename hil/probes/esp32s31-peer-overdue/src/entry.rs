@@ -4,7 +4,7 @@ use oer_portable_embassy_time::EmbassyClock;
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_hal::system::cores::Cores;
-use oer_chips_esp32s31_hal::peripherals::reset_cause::ResetCause;
+use oer_chips_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag;
 use oer_chips_esp32s31_hal::peripherals::watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters,
@@ -233,7 +233,7 @@ fn main(handoff: oer_chips_family_platform_runtime::Handoff<Port>) -> ! {
     let verdict = match (injected, cause) {
         (None, _) => None,
         // A flash or a power cycle since the injection: a stale state.
-        (Some(_), ResetCause::ChipPowerOn | ResetCause::Other(_)) => {
+        (Some(_), ResetCause::Named(HpcoreResetCause::ChipPowerOn) | ResetCause::Other(_)) => {
             text(b"OER-PROBE peer-overdue stale-state discarded\r\n");
             None
         }
@@ -348,10 +348,10 @@ fn verify(previous: Option<PreviousFault>, state: Injected, cause: ResetCause) -
     put_hex(&mut line, 48, state.deadline as u32);
     put_hex(&mut line, 64, state.rounds);
     put_hex(&mut line, 80, state.served);
-    put_hex(&mut line, 95, u32::from(cause.code()));
+    put_hex(&mut line, 95, cause.code().get());
     text(&line);
     previous == Some(expected)
-        && cause == ResetCause::CoreSoftware
+        && cause == ResetCause::Named(HpcoreResetCause::CoreSw)
         && state.rounds >= 1
         && state.served >= 1
 }

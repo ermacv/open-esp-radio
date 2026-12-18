@@ -1,7 +1,19 @@
 //! Why each HP core last left reset, from the LP always-on reset-cause
 //! words.
+//!
+//! Each HP core has its own read-only cause word in `LP_AON_CLKRST`; its
+//! six-bit cause field keeps the code until the next reset. The codes are the
+//! field's dictionary in the register model ([`HpcoreResetCause`]).
+//!
+//! SOURCE: rev0 ROM `esp32s31_rev0_rom.elf` (pin `esp32s31/rom`),
+//! `rom[]::rtc_get_reset_reason` at 0x2f805938, read with `cargo blobray
+//! function-records` and `register-accesses`: the function takes the core
+//! number, loads `HPCORE0_RESET_CAUSE` for core 0 and `HPCORE1_RESET_CAUSE`
+//! for any other value, and returns the cause field (`srli 1`, `andi 63`); no
+//! other bit reaches the result.
 
-pub use oer_chips_esp32s31_knowledge::reset_cause::ResetCause;
+pub use oer_chips_esp32s31_pac::lp_aonclkrst::hpcore_reset_cause::HpcoreResetCause;
+use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -12,6 +24,33 @@ use crate::system::platform::{HARTS, Hart};
 
 #[cfg(test)]
 mod tests;
+
+/// A reset-cause code, as the cause field holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetCause {
+    /// A code the field's dictionary names.
+    Named(HpcoreResetCause),
+    /// A code the dictionary does not name, as read.
+    Other(U32<6>),
+}
+
+impl ResetCause {
+    /// The cause the field's `code` names.
+    pub const fn of_code(code: U32<6>) -> Self {
+        match HpcoreResetCause::from_bits(code) {
+            Some(named) => Self::Named(named),
+            None => Self::Other(code),
+        }
+    }
+
+    /// The field's code of this cause.
+    pub const fn code(self) -> U32<6> {
+        match self {
+            Self::Named(named) => named.bits(),
+            Self::Other(code) => code,
+        }
+    }
+}
 
 /// The reset-cause words of both HP cores.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -38,11 +77,12 @@ impl ResetCauses {
     pub fn read<P: Placement>(registers: ResetCauseRegisters<P>) -> Self {
         Self {
             causes: Hart::ALL.map(|hart| {
-                let cause = registers
-                    .0
-                    .read_hpcore_reset_cause(hart.index())
-                    .hpcore_reset_cause();
-                ResetCause::from_code(cause.to_u8())
+                ResetCause::of_code(
+                    registers
+                        .0
+                        .read_hpcore_reset_cause(hart.index())
+                        .hpcore_reset_cause(),
+                )
             }),
         }
     }

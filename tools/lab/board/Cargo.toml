@@ -26,6 +26,7 @@ oer-tools-registers-model = { path = "../../registers/model" }
 [dev-dependencies]
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
+oer-tools-registers-model = { path = "../../registers/model", features = ["test-support"] }
 
 [lints]
 workspace = true

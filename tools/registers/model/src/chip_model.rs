@@ -58,6 +58,8 @@ pub struct ExpandedField {
     pub low: Index<32>,
     pub width: Length<32>,
     pub class: FieldClass,
+    /// The field's named values, its dictionary's when it has one.
+    pub values: Vec<Value>,
     pub review: ReviewAnnotation,
 }
 
@@ -251,6 +253,15 @@ impl ChipModel {
         self.registers
             .iter()
             .find(|register| register.identity == identity)
+    }
+
+    /// The value named `name` of the field `INSTANCE.REGISTER.FIELD`.
+    pub fn field_value(&self, identity: &str, name: &str) -> Option<u32> {
+        self.field(identity)?
+            .values
+            .iter()
+            .find(|value| value.name == name)
+            .map(|value| value.value)
     }
 
     /// The field `INSTANCE.REGISTER.FIELD`.
@@ -858,6 +869,7 @@ fn expand(
                     low,
                     width,
                     class: field.class,
+                    values: field.values.clone(),
                 });
             }
             fields.sort_by_key(|field| field.low);

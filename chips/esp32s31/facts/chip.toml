@@ -293,10 +293,10 @@ context = "hart1_app"
 hart = 1
 
 # Why the core last reset, which the host reads through JTAG after a power
-# cycle: the board lost power only if it reads a power-on reset. The field is
-# the chip root's (chips/esp32s31/registers/chip.toml), with its evidence;
-# cause 1 is the power-on reset of ESP-IDF 4d80c1b2's
-# `components/soc/esp32s31/register/soc/lp_clkrst_reg.h`.
+# cycle: the board lost power only if it reads a power-on reset. The field
+# and its values are the chip root's (chips/esp32s31/registers/chip.toml),
+# with their evidence; `power-on` names the power-on reset's value, and
+# `cargo registers generate` refuses a field or a name the root lacks.
 [reset-cause]
 field = "LP_AON_CLKRST.LP_AONCLKRST_HPCORE0_RESET_CAUSE.LP_AONCLKRST_HPCORE_RESET_CAUSE"
-power-on = 1
+power-on = "CHIP_POWER_ON"

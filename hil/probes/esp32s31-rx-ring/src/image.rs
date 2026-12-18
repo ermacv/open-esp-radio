@@ -506,7 +506,7 @@ fn main(
             let platform = parts.radio.observe_platform_clocks(&observed.1);
             let agc_disable = pair::agc_disable(&parts.radio, &observed.1);
             pair::cold(
-                u32::from(reset_cause.code()),
+                reset_cause.code().get(),
                 observed,
                 parts.radio.observe_sensor_power_word(),
                 agc_disable,
@@ -544,7 +544,7 @@ fn main(
             parts,
             ring,
             work,
-            reset: u32::from(reset_cause.code()),
+            reset: reset_cause.code().get(),
             alarm,
         },
         &on_hart,

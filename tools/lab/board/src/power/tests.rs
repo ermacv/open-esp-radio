@@ -107,3 +107,21 @@ fn a_wait_ends_with_the_error_of_its_condition() {
     assert_eq!(asked.get(), 1);
     assert_eq!(wait_until(Duration::ZERO, || Ok::<_, ()>(false)), Ok(false));
 }
+
+#[test]
+fn the_power_on_code_is_the_field_s_value_of_the_profile_s_name() {
+    use oer_tools_registers_model::synthetic;
+    let fs = synthetic::edited::<&str, &str, &str>(&[]).expect("the synthetic chip");
+    let model = synthetic::load(&fs).expect("the synthetic chip loads").0;
+    let profile = |power_on: &str| oer_tools_chip_facts::ResetCause {
+        field: "RADIO0.RAD_CONFIG.MODE".into(),
+        power_on: power_on.into(),
+    };
+    let field = ResetCauseField::of(&model, &profile("TURBO")).expect("TURBO is a value");
+    assert_eq!(
+        (field.bit_offset, field.bit_width, field.power_on),
+        (8, 2, 2)
+    );
+    let refusal = ResetCauseField::of(&model, &profile("WARP")).expect_err("WARP is none");
+    assert!(refusal.contains("has no value WARP"), "{refusal}");
+}

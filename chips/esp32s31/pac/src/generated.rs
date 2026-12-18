@@ -151435,6 +151435,121 @@ pub mod lp_aonclkrst {
         /// Positioned bits of `LP_AONCLKRST_HPCORE_RESET_CAUSE`.
         pub const HPCORE_RESET_CAUSE_MASK: u32 = 0x7e;
 
+        /// The declared values of the `LP_AONCLKRST_HPCORE_RESET_CAUSE` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum HpcoreResetCause {
+            ChipPowerOn = 0x1,
+            CoreSw = 0x3,
+            CorePmuPwrDown = 0x5,
+            CpuPmuPwrDown = 0x6,
+            CoreMwdt0 = 0x7,
+            CoreMwdt1 = 0x8,
+            CoreRwdt = 0x9,
+            CpuMwdt = 0xb,
+            CpuSw = 0xc,
+            CpuRwdt = 0xd,
+            SysBrownOut = 0xf,
+            SysRwdt = 0x10,
+            SysSuperWdt = 0x12,
+            CorePwrGlitch = 0x13,
+            CoreEfuseCrc = 0x14,
+            CoreUsbJtag = 0x16,
+            CoreUsbUart = 0x17,
+            CpuJtag = 0x18,
+            CpuLockup = 0x1a,
+        }
+
+        impl HpcoreResetCause {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<6> {
+                match self {
+                    HpcoreResetCause::ChipPowerOn => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    HpcoreResetCause::CoreSw => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    HpcoreResetCause::CorePmuPwrDown => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                    HpcoreResetCause::CpuPmuPwrDown => {
+                        oer_portable_bounded::bits::U32::constant::<0x6>()
+                    }
+                    HpcoreResetCause::CoreMwdt0 => {
+                        oer_portable_bounded::bits::U32::constant::<0x7>()
+                    }
+                    HpcoreResetCause::CoreMwdt1 => {
+                        oer_portable_bounded::bits::U32::constant::<0x8>()
+                    }
+                    HpcoreResetCause::CoreRwdt => {
+                        oer_portable_bounded::bits::U32::constant::<0x9>()
+                    }
+                    HpcoreResetCause::CpuMwdt => oer_portable_bounded::bits::U32::constant::<0xb>(),
+                    HpcoreResetCause::CpuSw => oer_portable_bounded::bits::U32::constant::<0xc>(),
+                    HpcoreResetCause::CpuRwdt => oer_portable_bounded::bits::U32::constant::<0xd>(),
+                    HpcoreResetCause::SysBrownOut => {
+                        oer_portable_bounded::bits::U32::constant::<0xf>()
+                    }
+                    HpcoreResetCause::SysRwdt => {
+                        oer_portable_bounded::bits::U32::constant::<0x10>()
+                    }
+                    HpcoreResetCause::SysSuperWdt => {
+                        oer_portable_bounded::bits::U32::constant::<0x12>()
+                    }
+                    HpcoreResetCause::CorePwrGlitch => {
+                        oer_portable_bounded::bits::U32::constant::<0x13>()
+                    }
+                    HpcoreResetCause::CoreEfuseCrc => {
+                        oer_portable_bounded::bits::U32::constant::<0x14>()
+                    }
+                    HpcoreResetCause::CoreUsbJtag => {
+                        oer_portable_bounded::bits::U32::constant::<0x16>()
+                    }
+                    HpcoreResetCause::CoreUsbUart => {
+                        oer_portable_bounded::bits::U32::constant::<0x17>()
+                    }
+                    HpcoreResetCause::CpuJtag => {
+                        oer_portable_bounded::bits::U32::constant::<0x18>()
+                    }
+                    HpcoreResetCause::CpuLockup => {
+                        oer_portable_bounded::bits::U32::constant::<0x1a>()
+                    }
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<1>(0)
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<6>) -> Option<Self> {
+                match bits.get() {
+                    0x1 => Some(Self::ChipPowerOn),
+                    0x3 => Some(Self::CoreSw),
+                    0x5 => Some(Self::CorePmuPwrDown),
+                    0x6 => Some(Self::CpuPmuPwrDown),
+                    0x7 => Some(Self::CoreMwdt0),
+                    0x8 => Some(Self::CoreMwdt1),
+                    0x9 => Some(Self::CoreRwdt),
+                    0xb => Some(Self::CpuMwdt),
+                    0xc => Some(Self::CpuSw),
+                    0xd => Some(Self::CpuRwdt),
+                    0xf => Some(Self::SysBrownOut),
+                    0x10 => Some(Self::SysRwdt),
+                    0x12 => Some(Self::SysSuperWdt),
+                    0x13 => Some(Self::CorePwrGlitch),
+                    0x14 => Some(Self::CoreEfuseCrc),
+                    0x16 => Some(Self::CoreUsbJtag),
+                    0x17 => Some(Self::CoreUsbUart),
+                    0x18 => Some(Self::CpuJtag),
+                    0x1a => Some(Self::CpuLockup),
+                    _ => None,
+                }
+            }
+        }
+
         /// Width of `CLR` in bits.
         pub const CLR_WIDTH: u32 = 1;
         /// Greatest unsigned image of `CLR`.
@@ -151464,6 +151579,14 @@ pub mod lp_aonclkrst {
             #[inline]
             pub const fn hpcore_reset_cause(self) -> oer_portable_bounded::bits::U32<6> {
                 oer_portable_bounded::bits::U32::<6>::field::<1>(self.0)
+            }
+
+            /// The `LP_AONCLKRST_HPCORE_RESET_CAUSE` field as its declared value, if it is one.
+            #[inline]
+            pub const fn hpcore_reset_cause_variant(self) -> Option<HpcoreResetCause> {
+                HpcoreResetCause::from_bits(oer_portable_bounded::bits::U32::<6>::field::<1>(
+                    self.0,
+                ))
             }
         }
 

@@ -132,11 +132,7 @@ pub fn render(
     let facts = oer_tools_chip_facts::tracked::facts(chip)
         .map_err(|error| error.to_string())?
         .0;
-    if facts.hart_entry.is_some() {
-        let windows =
-            oer_tools_chip_facts::PmaWindow::of(&facts).map_err(|error| error.to_string())?;
-        instances_in_windows(&loaded.model, &windows)?;
-    }
+    agrees_with_facts(&loaded.model, &facts)?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
     let sections = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
     let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&sections);
@@ -152,6 +148,49 @@ pub fn render(
         bootstrap_entry,
         stack_coverage,
     })
+}
+
+/// Refuse a register model that disagrees with its chip's facts: a block
+/// outside a secondary hart's windows ([`instances_in_windows`]), a reset
+/// cause the model does not name ([`reset_cause_named`]). A chip whose facts
+/// have no `[hart-entry]` or no `[reset-cause]` skips that check.
+pub fn agrees_with_facts(
+    model: &oer_tools_registers_model::chip_model::ChipModel,
+    facts: &oer_tools_chip_facts::Facts,
+) -> Result<()> {
+    if facts.hart_entry.is_some() {
+        let windows =
+            oer_tools_chip_facts::PmaWindow::of(facts).map_err(|error| error.to_string())?;
+        instances_in_windows(model, &windows)?;
+    }
+    if let Some(reset_cause) = &facts.reset_cause {
+        reset_cause_named(model, reset_cause)?;
+    }
+    Ok(())
+}
+
+/// Refuse the facts' `[reset-cause]` unless the model has its field and the
+/// field a value of its `power-on` name.
+pub fn reset_cause_named(
+    model: &oer_tools_registers_model::chip_model::ChipModel,
+    reset_cause: &oer_tools_chip_facts::ResetCause,
+) -> Result<()> {
+    model.field(&reset_cause.field).ok_or_else(|| {
+        format!(
+            "`[reset-cause] field` {} is no field of the register model",
+            reset_cause.field
+        )
+    })?;
+    model
+        .field_value(&reset_cause.field, &reset_cause.power_on)
+        .map(|_| ())
+        .ok_or_else(|| {
+            format!(
+                "`[reset-cause] power-on` {} is no value of {}",
+                reset_cause.power_on, reset_cause.field
+            )
+            .into()
+        })
 }
 
 /// Refuse an instance of `model` whose words do not all lie in one window of
@@ -251,6 +290,70 @@ mod tests {
             .expect_err("COUNTER crosses the window's end")
             .to_string();
         assert!(error.contains("instance COUNTER"), "{error}");
+    }
+
+    fn reset_cause(field: &str, power_on: &str) -> oer_tools_chip_facts::ResetCause {
+        oer_tools_chip_facts::ResetCause {
+            field: field.into(),
+            power_on: power_on.into(),
+        }
+    }
+
+    #[test]
+    fn the_reset_cause_names_a_field_and_one_of_its_values() {
+        let model = model();
+        reset_cause_named(&model, &reset_cause("RADIO0.RAD_CONFIG.MODE", "FAST"))
+            .expect("FAST is a value of MODE");
+        let error = reset_cause_named(&model, &reset_cause("RADIO0.RAD_CONFIG.MODE", "WARP"))
+            .expect_err("WARP is no value")
+            .to_string();
+        assert!(error.contains("power-on` WARP"), "{error}");
+        let error = reset_cause_named(&model, &reset_cause("RADIO0.RAD_CONFIG.NONE", "FAST"))
+            .expect_err("no such field")
+            .to_string();
+        assert!(
+            error.contains("RADIO0.RAD_CONFIG.NONE is no field"),
+            "{error}"
+        );
+    }
+
+    /// The S31's facts, whose windows and reset cause the synthetic model
+    /// does not meet.
+    fn s31() -> oer_tools_chip_facts::Facts {
+        oer_tools_chip_facts::tracked::facts("esp32s31")
+            .expect("the S31's facts load")
+            .0
+    }
+
+    #[test]
+    fn the_generator_refuses_a_block_outside_the_facts_windows() {
+        let mut facts = s31();
+        facts.reset_cause = None;
+        let error = agrees_with_facts(&model(), &facts)
+            .expect_err("the synthetic blocks lie at 0x6000_0000, in no S31 window")
+            .to_string();
+        assert!(
+            error.contains("lies in no `[hart-entry] pma` window"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn the_generator_refuses_a_reset_cause_the_model_does_not_name() {
+        let mut facts = s31();
+        facts.hart_entry = None;
+        let error = agrees_with_facts(&model(), &facts)
+            .expect_err("the synthetic model has no reset-cause field")
+            .to_string();
+        assert!(error.contains("`[reset-cause] field`"), "{error}");
+    }
+
+    #[test]
+    fn a_chip_without_either_fact_skips_both_checks() {
+        let mut facts = s31();
+        facts.hart_entry = None;
+        facts.reset_cause = None;
+        agrees_with_facts(&model(), &facts).expect("nothing to check");
     }
 
     #[test]

@@ -3,7 +3,10 @@
 
 use core::convert::Infallible;
 
-use oer_chips_esp32s31_platform_runtime::{exception::Observed, reset_causes::ResetCause};
+use oer_chips_esp32s31_platform_runtime::{
+    exception::Observed,
+    reset_causes::{HpcoreResetCause, ResetCause},
+};
 use oer_chips_family_platform_runtime::{panic::PanicRecord, trap::PreviousException};
 use oer_protocols_hil_agent::base::Intake;
 use oer_protocols_hil_agent::console::{self, Ended, Writer};
@@ -102,7 +105,7 @@ impl oer_protocols_hil_agent::base::Platform for Platform {
         let cause = self.0.reset_cause;
         BootEvidence {
             reset_reason: reset_reason(cause),
-            raw_reset_reason: cause.code(),
+            raw_reset_reason: cause.code().to_u8(),
             post_mortem: self
                 .0
                 .previous_exception
@@ -168,19 +171,22 @@ fn post_mortem(trap: &PreviousException, observed: Option<&Observed>) -> PostMor
 }
 
 fn reset_reason(cause: ResetCause) -> ResetReason {
+    let ResetCause::Named(cause) = cause else {
+        return ResetReason::Other;
+    };
     match cause {
-        ResetCause::CoreSoftware => ResetReason::Software,
-        ResetCause::CoreMainWatchdog1 => ResetReason::MainWatchdog1,
-        ResetCause::ChipPowerOn => ResetReason::PowerOn,
-        ResetCause::SystemBrownOut => ResetReason::Brownout,
-        ResetCause::CoreMainWatchdog0 => ResetReason::MainWatchdog0,
-        ResetCause::CoreRtcWatchdog
-        | ResetCause::CpuRtcWatchdog
-        | ResetCause::SystemRtcWatchdog => ResetReason::RtcWatchdog,
-        ResetCause::SystemSuperWatchdog => ResetReason::SuperWatchdog,
-        ResetCause::CoreUsbJtag | ResetCause::CoreUsbUart => ResetReason::UsbSerialJtag,
-        ResetCause::CpuJtag => ResetReason::Jtag,
-        ResetCause::CpuLockup => ResetReason::CpuLockup,
+        HpcoreResetCause::CoreSw => ResetReason::Software,
+        HpcoreResetCause::CoreMwdt1 => ResetReason::MainWatchdog1,
+        HpcoreResetCause::ChipPowerOn => ResetReason::PowerOn,
+        HpcoreResetCause::SysBrownOut => ResetReason::Brownout,
+        HpcoreResetCause::CoreMwdt0 => ResetReason::MainWatchdog0,
+        HpcoreResetCause::CoreRwdt | HpcoreResetCause::CpuRwdt | HpcoreResetCause::SysRwdt => {
+            ResetReason::RtcWatchdog
+        }
+        HpcoreResetCause::SysSuperWdt => ResetReason::SuperWatchdog,
+        HpcoreResetCause::CoreUsbJtag | HpcoreResetCause::CoreUsbUart => ResetReason::UsbSerialJtag,
+        HpcoreResetCause::CpuJtag => ResetReason::Jtag,
+        HpcoreResetCause::CpuLockup => ResetReason::CpuLockup,
         _ => ResetReason::Other,
     }
 }
