@@ -64,6 +64,9 @@ pub struct Outputs {
     /// The family bootstrap entry's stack and clear, from the family's
     /// `[[sections]]`.
     pub bootstrap_entry: PathBuf,
+    /// The stack analysis's coverage reviews, from the chip's facts, the
+    /// family's `[[sections]]` and the hand-written reviews.
+    pub stack_coverage: PathBuf,
 }
 
 impl Outputs {
@@ -75,6 +78,7 @@ impl Outputs {
             linker: chip.join("platform/layout/linker/dma-window.x"),
             zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
             bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
+            stack_coverage: family.join("layout/stack-coverage.toml"),
         }
     }
 }
@@ -99,6 +103,8 @@ pub struct Rendered {
     pub zeroed_regions: String,
     /// The family bootstrap entry's stack and clear.
     pub bootstrap_entry: String,
+    /// The stack analysis's coverage reviews.
+    pub stack_coverage: String,
 }
 
 /// Render every output of `chip` from its model below the checkout `root`
@@ -128,11 +134,16 @@ pub fn render(
     let zeroed_regions = oer_chips_family_facts::generate::zeroed_regions(&sections);
     let bootstrap_entry = oer_chips_family_facts::generate::bootstrap_entry(&sections)
         .map_err(|error| error.to_string())?;
+    let stack_coverage = oer_chips_family_facts::generate::tracked(chip)
+        .and_then(|(facts, _)| oer_chips_family_facts::generate::Vectors::of(&facts))
+        .and_then(|vectors| vectors.stack_coverage())
+        .map_err(|error| error.to_string())?;
     Ok(Rendered {
         pac,
         linker,
         zeroed_regions,
         bootstrap_entry,
+        stack_coverage,
     })
 }
 
@@ -153,6 +164,7 @@ pub fn generate(
     let linker_path = host::destination(fs, &outputs.linker)?;
     let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
     let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
+    let coverage_path = host::destination(fs, &outputs.stack_coverage)?;
     host::publish(
         fs,
         &[
@@ -160,6 +172,7 @@ pub fn generate(
             (&linker_path, rendered.linker),
             (&zeroed_path, rendered.zeroed_regions),
             (&entry_path, rendered.bootstrap_entry),
+            (&coverage_path, rendered.stack_coverage),
         ],
         check,
     )

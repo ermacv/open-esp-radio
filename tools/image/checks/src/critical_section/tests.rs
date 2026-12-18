@@ -115,11 +115,9 @@ analysis_task_stack_bytes = 1024
 coverage_policy = "coverage.toml"
 [core.{BOOT}.task_stack]
 root = "boot"
-storage_symbol = "boot_stack"
 [core.{BOOT}.interrupt_stack]
 [core.{OTHER}.task_stack]
 root = "secondary"
-storage_symbol = "secondary_stack"
 [core.{OTHER}.interrupt_stack]
 "#
     ))

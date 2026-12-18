@@ -51,7 +51,7 @@ use oer_tools_image_stack::{
 use oer_tools_os_process::Parent;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
-use oer_tools_chip_profile::policy::{StackPolicy, Storage};
+use oer_tools_chip_profile::policy::{StackBounds, StackPolicy};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -150,7 +150,7 @@ pub fn audit_bootstrap_stack(
         policy,
         &[oer_tools_chip_profile::policy::StackRoot::bootstrap(
             bootstrap,
-        )],
+        )?],
     )?;
     let profiled = write_reports(
         fs,
@@ -689,15 +689,11 @@ impl Image {
     /// none of its symbols.
     pub fn storage(
         &self,
-        storage: Storage<'_>,
+        bounds: &StackBounds,
     ) -> Result<Option<oer_tools_analysis_elf::StorageBounds>> {
         let file = oer_tools_analysis_elf::Executable::read(&self.elf)?;
-        let bounds = match storage {
-            Storage::Symbol(name) => oer_tools_analysis_elf::StorageBounds::symbol(&file, name)?,
-            Storage::Range { bottom, top } => {
-                oer_tools_analysis_elf::StorageBounds::range(&file, bottom, top)?
-            }
-        };
+        let bounds =
+            oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
         Ok(bounds
             .map(oer_tools_analysis_elf::StorageBounds::nonempty)
             .transpose()?)
@@ -805,11 +801,8 @@ impl StackAudit {
                     return Err(format!("duplicate task root for hart {hart}").into());
                 }
                 let name = &root.name;
-                let storage = match root.storage {
-                    Storage::Symbol(symbol) => format!("`{symbol}`"),
-                    Storage::Range { bottom, top } => format!("`{bottom}`..`{top}`"),
-                };
-                let Some(storage_bounds) = image.storage(root.storage)? else {
+                let storage = root.bounds.to_string();
+                let Some(storage_bounds) = image.storage(&root.bounds)? else {
                     return Err(format!("the image links no {name} ({storage})").into());
                 };
                 for &(start, end, previous) in &ranges {

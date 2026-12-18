@@ -21,6 +21,7 @@ cargo registers generate --chip esp32s31 --check
 | `chips/<chip>/platform/layout/linker/dma-window.x` | The DMA window and the low address bits its pointers keep (`chip_render::dma_window`), which the images' link checks DMA storage against |
 | `chips/family/platform/layout/src/generated/zeroed-regions.rs` | The runtime's zeroed and refused regions, from the family's `[[sections]]` (`oer_chips_family_facts::generate::zeroed_regions`): every chip's run writes the same |
 | `chips/family/platform/bootstrap/src/generated/entry.s` | The bootstrap entry's stack top and clear, from the same table (`oer_chips_family_facts::generate::bootstrap_entry`) |
+| `chips/family/platform/layout/stack-coverage.toml` | The stack analysis's coverage reviews (`Vectors::stack_coverage`): the chip's vector entries and secondary entries from its facts, the bootstrap's text labels from the family's `[[sections]]`, the rest from `stack-coverage-reviews.toml`. The file the S31's stack policy names (`coverage_policy`), the one chip with a register model |
 
 Every output is rendered (`render`) before any is written. Then each is
 written in place, in order, by a plain write: the file there is cut and
@@ -35,7 +36,8 @@ an output is missing or differs. The layer test `committed_register_outputs`
 (`tools/test/layers`) renders the S31's outputs and compares them with the
 committed files, so the host tests fail when a committed output differs from
 what the model renders; a test of `oer-chips-family-facts` does the same for
-the two family outputs, which it renders from the table it holds. Every reader and writer takes the file system its
+the two family outputs and for the coverage file, which it renders from the
+facts it holds. Every reader and writer takes the file system its
 caller passes: `Host` in production, `Memory` in a test. Host tools read the register model itself
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.

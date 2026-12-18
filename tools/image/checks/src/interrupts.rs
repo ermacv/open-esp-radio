@@ -740,11 +740,12 @@ pub fn interrupt_stacks(
         let file = oer_tools_analysis_elf::Executable::read(&elf)?;
         let mut harts = Vec::new();
         for &hart in &contract.harts {
-            let range = oer_tools_analysis_elf::StorageBounds::range(
-                &file,
-                &format!("__runtime_cpu{hart}_irq_stack_bottom"),
-                &format!("__runtime_cpu{hart}_irq_stack_top"),
-            )?;
+            let bounds = oer_tools_chip_profile::policy::StackBounds::runtime(
+                hart,
+                oer_chips_family_facts::stacks::Stack::Interrupt,
+            );
+            let range =
+                oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
             if range.is_none_or(|range| range.capacity != 0) {
                 harts.push(hart);
             }

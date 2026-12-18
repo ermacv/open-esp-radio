@@ -57,10 +57,7 @@ pub fn compiler_flags(
                 elf.as_str(),
                 values
                     .iter()
-                    .filter(|(key, _)| {
-                        !key.starts_with("OPEN_RADIO_TASK_STACK_HART")
-                            && !key.starts_with("OPEN_RADIO_IRQ_STACK_HART")
-                    })
+                    .filter(|(key, _)| !oer_chips_family_facts::stacks::is_size_environment(key))
                     .map(|(key, value)| (key.as_str(), value.as_str()))
                     .collect(),
             )

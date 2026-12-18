@@ -12,6 +12,7 @@ use alloc::{
     vec::Vec,
 };
 
+use crate::stacks::{Stack, Symbol, symbol};
 use crate::{Facts, Region, Result, Rom};
 
 /// Add formatted text to a `String`, which cannot refuse it.
@@ -381,15 +382,15 @@ impl Vectors {
     /// [`Vectors::secondary_assembly`]'s.
     pub fn assembly(&self) -> String {
         let mut text = String::from("    // Generated from the chip facts' interrupt contract.\n");
-        for (kind, suffix) in [
-            ("TASK_BOTTOM", "task_stack_bottom"),
-            ("TASK_TOP", "task_stack_top"),
-            ("IRQ_TOP", "irq_stack_top"),
+        for (kind, stack) in [
+            ("TASK_BOTTOM", Symbol::Bottom(Stack::Task)),
+            ("TASK_TOP", Symbol::Top(Stack::Task)),
+            ("IRQ_TOP", Symbol::Top(Stack::Interrupt)),
         ] {
             add_line!(
                 text,
-                "    .macro RUNTIME_BOOT_{kind} reg\n    la \\reg, __runtime_cpu{}_{suffix}\n    .endm",
-                self.boot_hart
+                "    .macro RUNTIME_BOOT_{kind} reg\n    la \\reg, {}\n    .endm",
+                symbol(self.boot_hart, stack)
             );
         }
         text.push_str("    .macro RUNTIME_IRQ_ENTRIES\n");
@@ -422,6 +423,12 @@ impl Vectors {
     /// per secondary hart, expanded after that macro's definition.
     pub fn secondary_assembly(&self, pma: &Pma) -> String {
         let mut text = pma.assembly();
+        // `SECONDARY_ENTRY`'s stack: the top of its hart's task stack.
+        add_line!(
+            text,
+            "    .macro RUNTIME_TASK_STACK_TOP reg, hart\n    la \\reg, {}\n    .endm",
+            symbol("\\hart\\()", Symbol::Top(Stack::Task))
+        );
         for hart in self.secondaries() {
             add_line!(
                 text,
@@ -1034,9 +1041,11 @@ mod tests {
             );
         }
         let vectors = Vectors::of(&tracked("esp32s31")).unwrap();
-        assert_eq!(
-            vectors.stack_coverage().unwrap(),
-            include_str!("../../platform/layout/stack-coverage.toml")
+        assert!(
+            vectors.stack_coverage().unwrap()
+                == include_str!("../../platform/layout/stack-coverage.toml"),
+            "chips/family/platform/layout/stack-coverage.toml is not the facts': run \
+             `cargo registers generate --chip esp32s31`"
         );
     }
 
