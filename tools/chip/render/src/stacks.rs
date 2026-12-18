@@ -267,16 +267,20 @@ pub fn coverage(vectors: &Vectors) -> Result<String> {
     if !template.contains("\"@bootstrap-text\"") {
         return Err("missing bootstrap text label coverage symbols".into());
     }
-    let text = oer_tools_chip_facts::sections::family()?
-        .into_iter()
+    let layout = oer_tools_chip_facts::sections::family()?;
+    let text = layout
+        .sections
+        .iter()
         .find(|section| {
             section.image == oer_tools_chip_facts::sections::SectionImage::Bootstrap
                 && section.id == "text"
         })
         .ok_or("the family's `[[sections]]` have no bootstrap `text` span")?;
-    let text_labels = text
-        .marks
-        .iter()
+    let text_labels = layout
+        .link
+        .outputs_in(text)
+        .flat_map(oer_tools_chip_facts::sections::Output::marks)
+        .map(|mark| &mark.mark)
         .chain(text.bounds.iter().map(|[start, _]| start))
         .map(|symbol| format!("{symbol:?}"))
         .collect::<Vec<_>>()

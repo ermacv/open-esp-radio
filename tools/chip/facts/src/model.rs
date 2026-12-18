@@ -825,7 +825,7 @@ impl InterruptContract {
 pub struct StagedBoot {
     /// The input sections the runtime's linker script places in regions the
     /// boot zeroes or refuses: `name` or `name.*`. Derived from
-    /// `[[sections]]` ([`crate::sections::zeroed_inputs`]); no layer states it.
+    /// `[[sections]]` ([`crate::sections::Layout::zeroed_inputs`]); no layer states it.
     #[serde(skip_deserializing)]
     pub zeroed_inputs: Vec<String>,
     /// The PSRAM page the bootstrap probes before it copies stage two; stage

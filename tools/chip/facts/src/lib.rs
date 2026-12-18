@@ -241,6 +241,7 @@ struct Stated {
     hart_entry: Option<HartEntry>,
     staged: Option<StagedBoot>,
     sections: Option<Vec<sections::Section>>,
+    link: Option<sections::Link>,
     boot_chain: Option<BootChain>,
     reset_cause: Option<ResetCause>,
     observed_functions: Vec<String>,
@@ -484,10 +485,19 @@ impl Facts {
                     )
                     .into());
                 }
-                (Some(staged), Some(sections)) => Some(StagedBoot {
-                    zeroed_inputs: sections::zeroed_inputs(sections),
-                    ..staged
-                }),
+                (Some(staged), Some(sections)) => {
+                    let layout = sections::Layout {
+                        sections: sections.clone(),
+                        link: stated
+                            .link
+                            .ok_or("`[staged]` needs the family's `[link]`")?,
+                    };
+                    layout.check()?;
+                    Some(StagedBoot {
+                        zeroed_inputs: layout.zeroed_inputs(),
+                        ..staged
+                    })
+                }
                 (Some(_), None) => {
                     return Err("`[staged]` needs the family's `[[sections]]`".into());
                 }

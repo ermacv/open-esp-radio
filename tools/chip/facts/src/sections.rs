@@ -1,16 +1,17 @@
 //! The layout's sections: the one place their names are written.
 //!
-//! The family layer's `[[sections]]` names, for each image, the spans of
-//! output sections its linker script places, the symbols of their bounds
-//! and of their load images, what the boot does with each (copies it from
-//! its load image, zeroes it, refuses every input of it, or keeps it) and
-//! the input sections a zeroed or refused span takes. Everything else that
-//! names them is made from this table: the runtime's declarations of the
-//! bounds and its entry's copies and clears, the bootstrap's clear and
-//! stack, the layout crate's zeroed table, the facts' `[staged]
-//! zeroed-inputs` and the bounds of the placement rules (`span`). The
-//! linker scripts are written by hand; a test keeps the names they define
-//! equal to this table.
+//! The family layer's `[[sections]]` names, for each image, the spans its
+//! linker script places, the symbols of their bounds and of their load
+//! images and what the boot does with each (copies it from its load image,
+//! zeroes it, refuses every input of it, or keeps it). Its `[link]` holds
+//! each image's output sections in its script's order (their region, their
+//! consumer's requirement of memory, their owners' alignments, their input
+//! sections), the requirements, the inputs a link drops and each entry's
+//! directives. Everything else that names them is made from these tables:
+//! both images' linker scripts, the runtime's declarations of the bounds
+//! and its entry's copies and clears, the bootstrap's clear and stack, the
+//! layout crate's zeroed table, the facts' `[staged] zeroed-inputs` and the
+//! bounds of the placement rules (`span`).
 
 use alloc::{
     collections::BTreeSet,
@@ -33,30 +34,29 @@ pub const ENTRY_LOOP_STEP_BYTES: u32 = 4;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SectionImage {
-    /// The flash-resident first stage (`linker/bootstrap/`).
+    /// The flash-resident first stage.
     Bootstrap,
-    /// The stage-two image in PSRAM (`linker/runtime/`).
+    /// The stage-two image in PSRAM.
     Runtime,
 }
 
-/// What the image's boot does with a span. A zeroed or refused span names
-/// the input sections it takes: `name` or `name.*`, as the script writes
-/// them.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// What the image's boot does with a span.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AtBoot {
     /// The entry copies it from its load image, word by word.
     Copied,
     /// The entry zeroes it, word by word.
-    Zeroed(Vec<String>),
+    Zeroed,
     /// The script refuses every input of it and asserts it empty: no entry
     /// initializes it.
-    Refused(Vec<String>),
+    Refused,
     /// The entry does not touch it.
     Kept,
 }
 
-/// One span of output sections of one image.
+/// One span of output sections of one image: its output sections are the
+/// [`Output`]s that name it, in their order.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Section {
@@ -64,39 +64,359 @@ pub struct Section {
     /// The span's name in the generated code, a Rust identifier, unique in
     /// its image.
     pub id: String,
-    /// The output sections it spans, in the script's order.
-    pub outputs: Vec<String>,
     /// The symbols of its `[start, end)`; none for a span the script bounds
     /// by no symbol of its own.
     pub bounds: Option<[String; 2]>,
     /// The symbols of its load image's `[start, end)`, for a span the entry
-    /// copies or the script places at another load address.
+    /// copies.
     pub load: Option<[String; 2]>,
     pub at_boot: AtBoot,
-    /// Other symbols the script defines in or at the span (an alias of a
-    /// bound, a word of a header, the psABI's global pointer).
-    pub marks: Vec<String>,
 }
 
-impl AtBoot {
-    /// The input sections of a zeroed or refused span; none for the others.
-    pub fn inputs(&self) -> &[String] {
+/// A region of memory as an image's script sees it: a `[memory]` region,
+/// or the one `[memory] stacks` names.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkRegion {
+    Sram,
+    Retained,
+    Psram,
+    FlashXip,
+    Stacks,
+}
+
+/// An owner's alignment of an address, by the fact that states it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Alignment {
+    /// `[interrupts] vector-table-alignment-bytes`: the base of `mtvt`.
+    VectorTable,
+    /// `[staged] image-segment-alignment-bytes`: a loaded segment's start.
+    ImageSegment,
+    /// `[staged] entry-loop-step-bytes`: the entries' loops' step.
+    EntryLoopStep,
+    /// `[staged] flash-tuning-page-bytes`: the flash timing sweep's page.
+    FlashTuningPage,
+}
+
+/// Where an output section lies, when it does not follow the latest one in
+/// its region.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputPlace {
+    #[default]
+    Follows,
+    /// Its region's origin.
+    Origin,
+    /// The chip's boot stage word ([`crate::Facts::boot_stage_word`]).
+    BootStageWord,
+    /// The next page of the image segment, after the segment's header
+    /// (`[staged] mmu-page-bytes`, `image-segment-header-bytes`).
+    SegmentPage,
+}
+
+/// Whether a loader loads a kept span's section.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Bytes {
+    #[default]
+    Loaded,
+    /// Reserved memory: nothing loads it.
+    Reserved,
+}
+
+/// What the render writes in a section, beside its inputs.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Body {
+    /// The stage-two header (`[staged.stage-two]`).
+    StageTwoHeader,
+    /// The payload's end: a full MMU page and one real byte.
+    PayloadEnd,
+    /// Each hart's interrupt stack.
+    InterruptStacks,
+    /// Each hart's task stack.
+    TaskStacks,
+    /// Up to the region's end.
+    RegionEnd,
+}
+
+/// A size a span has at least, by the fact that states it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Least {
+    /// `[staged] flash-tuning-reference-bytes`.
+    FlashTuningReference,
+}
+
+/// A symbol among a section's inputs, `offset` bytes after where it lies.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Mark {
+    pub mark: String,
+    #[serde(default)]
+    pub offset: u32,
+}
+
+/// A line of a section's inputs: input section patterns, or a symbol among
+/// them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Input {
+    Sections(Vec<String>),
+    Mark(Mark),
+}
+
+/// An output section of one image, in its script's order.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Output {
+    pub image: SectionImage,
+    pub name: String,
+    /// The span it belongs to.
+    pub span: Option<String>,
+    pub region: LinkRegion,
+    /// The [`Requirement`] of its consumer.
+    pub requires: String,
+    #[serde(default)]
+    pub align: Vec<Alignment>,
+    /// The location counter's alignment before its start bound.
+    pub start_align: Option<Alignment>,
+    #[serde(default)]
+    pub place: OutputPlace,
+    #[serde(default)]
+    pub bytes: Bytes,
+    pub body: Option<Body>,
+    pub least: Option<Least>,
+    #[serde(default)]
+    pub inputs: Vec<Input>,
+}
+
+impl Output {
+    /// Its input section patterns, in order.
+    pub fn patterns(&self) -> impl Iterator<Item = &String> {
+        self.inputs.iter().flat_map(|input| match input {
+            Input::Sections(patterns) => patterns.as_slice(),
+            Input::Mark(_) => &[],
+        })
+    }
+
+    /// The symbols it defines among its inputs.
+    pub fn marks(&self) -> impl Iterator<Item = &Mark> {
+        self.inputs.iter().filter_map(|input| match input {
+            Input::Mark(mark) => Some(mark),
+            Input::Sections(_) => None,
+        })
+    }
+}
+
+/// What a region allows, or what a requirement needs.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkAccess {
+    R,
+    Rw,
+    Rx,
+    Rwx,
+}
+
+/// A property a region's attributes give it (`[memory.attributes]`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Property {
+    /// `kind = "dma"`.
+    Dma,
+    /// `kind = "retained"`.
+    Retained,
+    /// `kind = "mapped"`.
+    Mapped,
+    /// `cached = true`.
+    Cached,
+}
+
+impl Property {
+    pub fn as_str(self) -> &'static str {
         match self {
-            Self::Zeroed(inputs) | Self::Refused(inputs) => inputs,
-            Self::Copied | Self::Kept => &[],
+            Self::Dma => "dma",
+            Self::Retained => "retained",
+            Self::Mapped => "mapped",
+            Self::Cached => "cached",
         }
     }
 }
 
-impl Section {
-    /// Every symbol of the span: its bounds, its load bounds and its marks.
-    pub fn symbols(&self) -> impl Iterator<Item = &str> {
-        self.bounds
+/// What a section's consumer requires of the memory it lies in.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Requirement {
+    pub name: String,
+    pub access: LinkAccess,
+    #[serde(default)]
+    pub present: Vec<Property>,
+    #[serde(default)]
+    pub absent: Vec<Property>,
+    pub consumer: String,
+}
+
+/// Input sections an image's link drops.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Dropped {
+    pub image: SectionImage,
+    pub inputs: Vec<String>,
+    pub reason: String,
+}
+
+/// A section of metadata every image keeps and no memory takes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Metadata {
+    pub name: String,
+    pub reason: String,
+}
+
+/// An entry script's directives.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct EntryScript {
+    pub arch: String,
+    pub entry: String,
+    #[serde(default)]
+    pub externs: Vec<String>,
+    #[serde(default)]
+    pub includes: Vec<String>,
+}
+
+/// The family's `[link]`: the images' output sections in their scripts'
+/// order and what they are checked against.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Link {
+    pub runtime: EntryScript,
+    pub bootstrap: EntryScript,
+    pub requirements: Vec<Requirement>,
+    #[serde(default)]
+    pub dropped: Vec<Dropped>,
+    #[serde(default)]
+    pub metadata: Vec<Metadata>,
+    pub outputs: Vec<Output>,
+}
+
+impl Link {
+    /// The output sections of `image`, in its script's order.
+    pub fn outputs_of(&self, image: SectionImage) -> impl Iterator<Item = &Output> {
+        self.outputs
             .iter()
-            .chain(&self.load)
+            .filter(move |output| output.image == image)
+    }
+
+    /// The output sections of `section`, in their order.
+    pub fn outputs_in<'a>(&'a self, section: &'a Section) -> impl Iterator<Item = &'a Output> {
+        self.outputs_of(section.image)
+            .filter(|output| output.span.as_deref() == Some(section.id.as_str()))
+    }
+
+    pub fn requirement(&self, name: &str) -> Option<&Requirement> {
+        self.requirements
+            .iter()
+            .find(|requirement| requirement.name == name)
+    }
+
+    pub fn entry(&self, image: SectionImage) -> &EntryScript {
+        match image {
+            SectionImage::Runtime => &self.runtime,
+            SectionImage::Bootstrap => &self.bootstrap,
+        }
+    }
+}
+
+/// The family's spans and the link's rows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Layout {
+    pub sections: Vec<Section>,
+    pub link: Link,
+}
+
+impl Layout {
+    /// Every symbol `section` defines: its bounds, its load bounds and the
+    /// marks among its outputs' inputs.
+    pub fn symbols<'a>(&'a self, section: &'a Section) -> impl Iterator<Item = &'a str> {
+        section
+            .bounds
+            .iter()
+            .chain(&section.load)
             .flatten()
-            .chain(&self.marks)
             .map(String::as_str)
+            .chain(
+                self.link
+                    .outputs_in(section)
+                    .flat_map(Output::marks)
+                    .map(|mark| mark.mark.as_str()),
+            )
+    }
+
+    /// The input sections of a zeroed or refused span, in their outputs'
+    /// order; none for the others.
+    pub fn inputs<'a>(&'a self, section: &'a Section) -> impl Iterator<Item = &'a String> {
+        let taken = matches!(section.at_boot, AtBoot::Zeroed | AtBoot::Refused);
+        self.link
+            .outputs_in(section)
+            .filter(move |_| taken)
+            .flat_map(Output::patterns)
+    }
+
+    /// Check both tables.
+    pub fn check(&self) -> Result<()> {
+        check(&self.sections)?;
+        let mut names = BTreeSet::new();
+        for output in &self.link.outputs {
+            let name = format!("{:?} output `{}`", output.image, output.name);
+            if !names.insert((output.image, output.name.as_str())) {
+                return Err(format!("{name}: a second output of that name").into());
+            }
+            if self.link.requirement(&output.requires).is_none() {
+                return Err(
+                    format!("{name}: requires `{}`, no requirement", output.requires).into(),
+                );
+            }
+            if let Some(span) = &output.span
+                && !self
+                    .sections
+                    .iter()
+                    .any(|section| section.image == output.image && section.id == *span)
+            {
+                return Err(format!("{name}: names `{span}`, no span of its image").into());
+            }
+        }
+        let mut symbols = BTreeSet::new();
+        for section in &self.sections {
+            let name = format!("{:?} span `{}`", section.image, section.id);
+            if self.link.outputs_in(section).next().is_none() {
+                return Err(format!("{name}: no output section names it").into());
+            }
+            if matches!(section.at_boot, AtBoot::Zeroed | AtBoot::Refused)
+                && self.inputs(section).next().is_none()
+            {
+                return Err(format!("{name}: a zeroed or refused span takes inputs").into());
+            }
+            for symbol in self.symbols(section) {
+                if !symbols.insert((section.image, symbol)) {
+                    return Err(format!("{name}: `{symbol}` is named twice").into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The input sections the runtime's script places in a span its boot
+    /// zeroes or refuses, in the spans' order: the image linker refuses
+    /// initialized bytes in them.
+    pub fn zeroed_inputs(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .filter(|section| section.image == SectionImage::Runtime)
+            .flat_map(|section| self.inputs(section).cloned())
+            .collect()
     }
 }
 
@@ -108,12 +428,11 @@ fn rust_identifier(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
 
-/// Check the table: unique ids that are Rust identifiers, each symbol once
-/// in its image, the bounds and inputs each kind needs, and no copy in the
-/// bootstrap (its loader places what it loads).
+/// Check the spans: unique ids that are Rust identifiers, the bounds each
+/// kind needs, and no copy in the bootstrap (its loader places what it
+/// loads).
 pub fn check(sections: &[Section]) -> Result<()> {
     let mut ids = BTreeSet::new();
-    let mut symbols = BTreeSet::new();
     for section in sections {
         let name = format!("{:?} span `{}`", section.image, section.id);
         if !rust_identifier(&section.id) {
@@ -122,22 +441,9 @@ pub fn check(sections: &[Section]) -> Result<()> {
         if !ids.insert((section.image, section.id.as_str())) {
             return Err(format!("{name}: a second span of that id").into());
         }
-        if section.outputs.is_empty() {
-            return Err(format!("{name}: spans no output section").into());
-        }
-        for symbol in section.symbols() {
-            if !symbols.insert((section.image, symbol)) {
-                return Err(format!("{name}: `{symbol}` is named twice").into());
-            }
-        }
-        let (bounded, loaded) = match &section.at_boot {
+        let (bounded, loaded) = match section.at_boot {
             AtBoot::Copied => (true, true),
-            AtBoot::Zeroed(inputs) | AtBoot::Refused(inputs) => {
-                if inputs.is_empty() {
-                    return Err(format!("{name}: a zeroed or refused span names its inputs").into());
-                }
-                (true, false)
-            }
+            AtBoot::Zeroed | AtBoot::Refused => (true, false),
             AtBoot::Kept => (false, false),
         };
         if bounded && section.bounds.is_none() {
@@ -153,31 +459,28 @@ pub fn check(sections: &[Section]) -> Result<()> {
     Ok(())
 }
 
-/// The input sections the runtime's script places in a span its boot zeroes
-/// or refuses, in the table's order: the image linker refuses initialized
-/// bytes in them.
-pub fn zeroed_inputs(sections: &[Section]) -> Vec<String> {
-    sections
-        .iter()
-        .filter(|section| section.image == SectionImage::Runtime)
-        .flat_map(|section| section.at_boot.inputs().iter().cloned())
-        .collect()
-}
-
-/// The family layer's spans, which every chip shares: what a build that
-/// names no chip (the layout crate's) generates from.
-pub fn family() -> Result<Vec<Section>> {
+/// The family layer's spans and link rows, which every chip shares: what a
+/// build that names no chip (the layout crate's) generates from.
+pub fn family() -> Result<Layout> {
     const FAMILY: &str = "chips/family/facts/layers/family.toml";
     let text = crate::tracked::text(FAMILY).ok_or("the family layer is tracked")?;
     let mut table: Table = toml::from_str(text).map_err(|error| format!("{FAMILY}: {error}"))?;
     let sections = table
         .remove("sections")
         .ok_or_else(|| format!("{FAMILY} names no `[[sections]]`"))?;
-    let sections: Vec<Section> = sections
-        .try_into()
-        .map_err(|error| format!("{FAMILY}: `[[sections]]`: {error}"))?;
-    check(&sections)?;
-    Ok(sections)
+    let link = table
+        .remove("link")
+        .ok_or_else(|| format!("{FAMILY} names no `[link]`"))?;
+    let layout = Layout {
+        sections: sections
+            .try_into()
+            .map_err(|error| format!("{FAMILY}: `[[sections]]`: {error}"))?,
+        link: link
+            .try_into()
+            .map_err(|error| format!("{FAMILY}: `[link]`: {error}"))?,
+    };
+    layout.check()?;
+    Ok(layout)
 }
 
 /// Replace every `span` of the runtime's `[placement]` with the symbols it

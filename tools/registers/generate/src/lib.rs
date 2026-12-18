@@ -134,9 +134,9 @@ pub fn render(
         .0;
     agrees_with_facts(&loaded.model, &facts)?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
-    let sections = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
-    let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&sections);
-    let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&sections)
+    let layout = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
+    let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&layout);
+    let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&layout)
         .map_err(|error| error.to_string())?;
     let stack_coverage = oer_tools_chip_facts::Vectors::of(&facts)
         .and_then(|vectors| oer_tools_chip_render::stacks::coverage(&vectors))
