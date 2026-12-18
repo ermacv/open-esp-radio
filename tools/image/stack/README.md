@@ -114,6 +114,14 @@ lists them under "compiler facts' refusals".
 - **The fact answers for itself.** A site whose classes have no member in
   the image is refused (`NoClassMember`), naming the site, its function
   and its classes, whatever another fact gives it.
+- **Only the waker vtable.** "Static call graph" admits an indirect call
+  through the executor's one waker vtable, the generated interrupt table
+  and a compiler jump table, and none through a function pointer or a
+  trait object. A site whose classes reach a function that is no function
+  of the image's one waker vtable (the census, `wakers.rs`) is refused
+  (`ClassBeyondWaker`), naming the site, its function, the classes that
+  reach beyond the vtable and the functions they reach, whatever another
+  fact gives it; an image without a vtable admits no site of the classes.
 - **The prebuilt part.** The closure continues into the functions it has
   no body for, read in the toolchain's archives, and back into ours along
   their transfers. A function whose closure reaches an archive function

@@ -381,6 +381,14 @@ pub enum Reason {
     /// member in the image (`tasks/628`): the compiler's classes found no
     /// target for it, whatever another fact gives it.
     NoClassMember,
+    /// An indirect site the compiler's classes resolve to a function that
+    /// is no function of the image's one waker vtable: a call through a
+    /// function pointer or a trait object. "Static call graph" admits an
+    /// indirect call only through the waker vtable, the generated interrupt
+    /// table and a compiler jump table, and a site the machine code itself
+    /// resolves; the classes answer for themselves, so another fact does
+    /// not lift the refusal.
+    ClassBeyondWaker,
     /// An indirect site, an unread offset or a return through `t0` that is
     /// no return by rule 3, in a function of the toolchain's archive that a
     /// function's closure reaches or that the image holds (`tasks/628`,
@@ -421,6 +429,11 @@ impl Reason {
             Reason::NoClassMember => {
                 "a class of the function's indirect calls with a member in the image, or the \
                  machine site resolved by its own code"
+            }
+            Reason::ClassBeyondWaker => {
+                "a call through the waker vtable, the generated interrupt table or a jump \
+                 table, or a target the machine code proves: no function pointer chosen at \
+                 run time and no trait object (CLAUDE.md, Static call graph)"
             }
             Reason::PrebuiltSite => {
                 "an archive function without indirect sites or unread offsets, whose return \
@@ -498,6 +511,10 @@ impl fmt::Display for Reason {
             Reason::SummaryOmits => "resolved target its function's summary leaves out",
             Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
             Reason::NoClassMember => "indirect site whose classes have no member in the image",
+            Reason::ClassBeyondWaker => {
+                "indirect call through a function pointer or a trait object, outside the waker \
+                 vtable"
+            }
             Reason::PrebuiltSite => "archive function the compiler's facts cannot class",
             Reason::Unexplained => "code address the census cannot place",
             Reason::Forged => "forging form in the compiler's facts",

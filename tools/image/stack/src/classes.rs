@@ -323,11 +323,14 @@ fn describe(classes: &BTreeSet<&Class>) -> String {
 }
 
 /// The resolutions of `fact` over the image `view` (`sizes`: each
-/// function's size by entry).
+/// function's size by entry). `waker` holds the functions of the image's one
+/// waker vtable ([`crate::wakers`]): the only targets the rule ("Static call
+/// graph") admits for a site the classes resolve.
 pub fn resolutions(
     view: &View,
     sizes: &BTreeMap<Address<Image>, Offset>,
     fact: &taken::Fact,
+    waker: &BTreeSet<Address<Image>>,
 ) -> Resolutions {
     let mut resolutions = Resolutions::new();
     // Refusals of the image: missing facts, forging forms.
@@ -398,10 +401,24 @@ pub fn resolutions(
             // and the ROM keep today's facts.
             continue;
         };
-        let members: BTreeSet<Address<Image>> = classes
+        let members_of = |class: &Class| -> BTreeSet<Address<Image>> {
+            index
+                .members
+                .get(class)
+                .into_iter()
+                .flatten()
+                .filter_map(|symbol| by_name.get(symbol).copied())
+                .collect()
+        };
+        let members: BTreeSet<Address<Image>> =
+            classes.iter().flat_map(|class| members_of(class)).collect();
+        // The classes that give the site a function outside the waker
+        // vtable: a function pointer or a trait object, which the rule
+        // admits at no site.
+        let beyond: BTreeSet<&Class> = classes
             .iter()
-            .flat_map(|class| index.members.get(class).into_iter().flatten())
-            .filter_map(|symbol| by_name.get(symbol).copied())
+            .copied()
+            .filter(|class| !members_of(class).is_subset(waker))
             .collect();
         if members.is_empty() {
             resolutions.refuse_site(
@@ -412,6 +429,22 @@ pub fn resolutions(
                     label(view.functions.get(&entry), entry),
                     site.checked_sub(entry).map_or(0, |offset| offset.get()),
                     describe(classes)
+                ),
+            );
+        } else if !beyond.is_empty() {
+            let functions = members
+                .difference(waker)
+                .map(|&function| label(view.functions.get(&function), function))
+                .collect::<Vec<_>>()
+                .join(", ");
+            resolutions.refuse_site(
+                site,
+                Reason::ClassBeyondWaker,
+                format!(
+                    "{}+{:#x}: classes {} reach {functions}, no function of the waker vtable",
+                    label(view.functions.get(&entry), entry),
+                    site.checked_sub(entry).map_or(0, |offset| offset.get()),
+                    describe(&beyond)
                 ),
             );
         } else {
