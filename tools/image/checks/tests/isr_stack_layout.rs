@@ -209,6 +209,8 @@ fn link_guarded(
         ("STAGE_TWO_HEADER_BYTES", 48),
         ("HART_COUNT", harts),
         ("MMU_PAGE_BYTES", 0x10000),
+        ("ENTRY_LOOP_STEP_BYTES", 4),
+        ("VECTOR_TABLE_ALIGNMENT_BYTES", 256),
     ] {
         command.arg(format!("--defsym={name}={value}"));
     }

@@ -5,7 +5,15 @@
    image and the linker cannot see it (the ROM or a loader, the hardware,
    another image, a host tool reading the ELF), on that reader's own
    section, with the reader named at its line. None is needed today: the
-   boot stage word is referenced by its writers in both images. */
+   boot stage word is referenced by its writers in both images.
+
+   An alignment is written only where a reader of the address needs it, by
+   the name of its owner's fact (the layout passes each by `--defsym`):
+   VECTOR_TABLE_ALIGNMENT_BYTES where the vector table (`mtvt`) begins, and
+   ENTRY_LOOP_STEP_BYTES at each bound and load image the entry's loops copy
+   or zero (their step). A section placed at an explicit address takes
+   `ALIGNOF` of its inputs too, which the linker gives any other section by
+   itself. */
 SECTIONS
 {
   /* Retained memory holds the explicit records alone. The inputs that
@@ -29,7 +37,6 @@ SECTIONS
 
   .retained.records (NOLOAD) :
   {
-    . = ALIGN(4);
     __runtime_retained_records_start = ABSOLUTE(.);
     *(.retained.records .retained.records.*);
     __runtime_retained_records_end = ABSOLUTE(.);
@@ -42,7 +49,7 @@ SECTIONS
     *(.retained.boot_stage);
   } > RETAINED
 
-  .runtime.header ORIGIN(PSRAM) : ALIGN(4)
+  .runtime.header ORIGIN(PSRAM) :
   {
     __runtime_image_start = ABSOLUTE(.);
     LONG(STAGE_TWO_MAGIC);         /* "STG2" little-endian marker */
@@ -63,10 +70,10 @@ SECTIONS
     LONG(0);                       /* host packer writes payload CRC-32 */
   } > PSRAM
 
-  /* MTVT's first table requires 256-byte alignment; leave at most 255
-     bytes between the stacks and code, outside either allocation. */
-  .isr.text ALIGN(ADDR(.isr.stack) + SIZEOF(.isr.stack), 256) :
-    AT(ALIGN(LOADADDR(.runtime.header) + SIZEOF(.runtime.header), 64))
+  /* The vector table (`mtvt`) begins here, on its base's alignment; the
+     gap between the stacks and the code lies outside either allocation. */
+  .isr.text ALIGN(ADDR(.isr.stack) + SIZEOF(.isr.stack), MAX(VECTOR_TABLE_ALIGNMENT_BYTES, ALIGNOF(.isr.text))) :
+    AT(ALIGN(LOADADDR(.runtime.header) + SIZEOF(.runtime.header), ENTRY_LOOP_STEP_BYTES))
   {
     __runtime_isr_text_start = ABSOLUTE(.);
     *(.trap .trap.*);
@@ -76,7 +83,7 @@ SECTIONS
     /* The image linker adds strict code selected by interrupt, exception
        and panic analysis through this generated fragment. */
     INCLUDE strict-text.x
-    . = ALIGN(4);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_isr_text_end = ABSOLUTE(.);
   } > SRAM
   __runtime_isr_text_load_start = LOADADDR(.isr.text);
@@ -88,15 +95,15 @@ SECTIONS
      `.hot.<N>.text` a level the image takes, here in SRAM, each following
      this one's load offset. The levels it does not take fall into `.text`
      by the rule there. This script names no module and no level. */
-  .hot.text ALIGN(ADDR(.isr.text) + SIZEOF(.isr.text), 64) :
-    AT(ALIGN(LOADADDR(.isr.text) + SIZEOF(.isr.text), 64))
+  .hot.text ALIGN(ADDR(.isr.text) + SIZEOF(.isr.text), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.hot.text))) :
+    AT(ALIGN(LOADADDR(.isr.text) + SIZEOF(.isr.text), ENTRY_LOOP_STEP_BYTES))
   {
     __runtime_hot_text_start = ABSOLUTE(.);
   } > SRAM
   INCLUDE hot-text.x
   .hot.end :
   {
-    . = ALIGN(4);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_hot_text_end = ABSOLUTE(.);
   } > SRAM
   __runtime_hot_text_load_start = LOADADDR(.hot.text);
@@ -109,8 +116,8 @@ SECTIONS
      constant, a jump table, needs that). It opens the critical range the
      runtime copies before interrupts are enabled; `.critical.data` follows
      it at the same offset in both its address and its load address. */
-  .critical.rodata ALIGN(__runtime_hot_text_end, 64) :
-    AT(ALIGN(__runtime_hot_text_load_end, 64))
+  .critical.rodata ALIGN(__runtime_hot_text_end, MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.critical.rodata))) :
+    AT(ALIGN(__runtime_hot_text_load_end, ENTRY_LOOP_STEP_BYTES))
   {
     __runtime_critical_data_start = ABSOLUTE(.);
     INCLUDE strict-rodata.x
@@ -118,9 +125,10 @@ SECTIONS
 
   /* Explicit ISR/flash-safe constants and initialized interrupt-owned state.
      Runtime copies this range before interrupts are enabled. */
-  .critical.data ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata), 64) :
+  .critical.data ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.critical.data))) :
     AT(LOADADDR(.critical.rodata)
-       + (ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata), 64)
+       + (ALIGN(ADDR(.critical.rodata) + SIZEOF(.critical.rodata),
+                MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.critical.data)))
           - ADDR(.critical.rodata)))
   {
     *(.isr.rodata .isr.rodata.*);
@@ -132,48 +140,50 @@ SECTIONS
        path reaches, by whole input sections: the image linker writes
        strict-data.x from its analysis of the first link. */
     INCLUDE strict-data.x
-    . = ALIGN(4);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_critical_data_end = ABSOLUTE(.);
   } > SRAM
   __runtime_critical_data_load_start = LOADADDR(.critical.rodata);
   __runtime_critical_data_load_end = LOADADDR(.critical.data) + SIZEOF(.critical.data);
 
-  .critical.bss ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data), 64) (NOLOAD) :
-    AT(ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data), 64))
+  .critical.bss ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.critical.bss))) (NOLOAD) :
+    AT(ALIGN(ADDR(.critical.data) + SIZEOF(.critical.data),
+             MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.critical.bss))))
   {
     __runtime_critical_bss_start = ABSOLUTE(.);
     *(.critical.bss .critical.bss.*);
     *(.flash.critical.bss .flash.critical.bss.*);
     /* Their zero-filled sections (strict-bss.x). */
     INCLUDE strict-bss.x
-    . = ALIGN(64);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_critical_bss_end = ABSOLUTE(.);
   } > SRAM
 
-  .dma.data ALIGN(ADDR(.critical.bss) + SIZEOF(.critical.bss), 64) :
-    AT(ALIGN(__runtime_critical_data_load_end, 64))
+  .dma.data ALIGN(ADDR(.critical.bss) + SIZEOF(.critical.bss), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.dma.data))) :
+    AT(ALIGN(__runtime_critical_data_load_end, ENTRY_LOOP_STEP_BYTES))
   {
     __runtime_dma_data_start = ABSOLUTE(.);
     *(.dma.data .dma.data.*);
-    . = ALIGN(4);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_dma_data_end = ABSOLUTE(.);
   } > SRAM
   __runtime_dma_data_load_start = LOADADDR(.dma.data);
   __runtime_dma_data_load_end = LOADADDR(.dma.data) + SIZEOF(.dma.data);
 
-  .dma.bss ALIGN(ADDR(.dma.data) + SIZEOF(.dma.data), 64) (NOLOAD) :
-    AT(ALIGN(ADDR(.dma.data) + SIZEOF(.dma.data), 64))
+  .dma.bss ALIGN(ADDR(.dma.data) + SIZEOF(.dma.data), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.dma.bss))) (NOLOAD) :
+    AT(ALIGN(ADDR(.dma.data) + SIZEOF(.dma.data),
+             MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.dma.bss))))
   {
     __runtime_dma_bss_start = ABSOLUTE(.);
     *(.dma.bss .dma.bss.*);
-    . = ALIGN(64);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_dma_bss_end = ABSOLUTE(.);
   } > SRAM
 
   /* Put ordinary code directly after the SRAM exception load image. VMA and
      LMA are identical for both Flash-XIP and relocated-PSRAM code, keeping
      objcopy's flat payload contiguous. */
-  .text ALIGN(__runtime_dma_data_load_end, 256) : ALIGN(64)
+  .text ALIGN(__runtime_dma_data_load_end, ALIGNOF(.text)) :
   {
     __runtime_text_start = ABSOLUTE(.);
     *(.text._start);
@@ -186,22 +196,23 @@ SECTIONS
     __runtime_text_end = ABSOLUTE(.);
   } > PSRAM
 
-  .rodata : ALIGN(16)
+  .rodata :
   {
     *(.rodata .rodata.*);
     *(.srodata .srodata.*);
     *(.espressif.metadata .espressif.metadata.*);
   } > PSRAM
 
-  .data ALIGN(ADDR(.rodata) + SIZEOF(.rodata), 16) :
-    AT(ALIGN(LOADADDR(.rodata) + SIZEOF(.rodata), 16))
+  .data ALIGN(ADDR(.rodata) + SIZEOF(.rodata), MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.data))) :
+    AT(ALIGN(LOADADDR(.rodata) + SIZEOF(.rodata),
+             MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.data))))
   {
     __runtime_data_start = ABSOLUTE(.);
     __global_pointer$ = . + 0x800;
     *(.sdata .sdata.*);
     *(.rwdata .rwdata.*);
     *(.data .data.*);
-    . = ALIGN(16);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_data_end = ABSOLUTE(.);
   } > PSRAM
   __runtime_data_load_start = LOADADDR(.data);
@@ -212,7 +223,7 @@ SECTIONS
      execution to an address whose final cache/MMU page is only partially
      represented by the relocated payload. Larger radio images keep their
      natural size instead of being rounded up on every build. */
-  .runtime.payload_end ALIGN(__runtime_data_load_end, 16) : ALIGN(16)
+  .runtime.payload_end __runtime_data_load_end :
   {
     . = MAX(., ORIGIN(PSRAM) + MMU_PAGE_BYTES - 1);
     /* Keep one real byte after the final alignment. llvm-objcopy emits flat
@@ -224,13 +235,13 @@ SECTIONS
 
   /* `__runtime_bss_after` is the generated stack placement's: the
      stacks' end where they lie in PSRAM, else the payload's end. */
-  .bss ALIGN(__runtime_bss_after, 64) (NOLOAD) :
+  .bss ALIGN(__runtime_bss_after, MAX(ENTRY_LOOP_STEP_BYTES, ALIGNOF(.bss))) (NOLOAD) :
   {
     __runtime_bss_start = ABSOLUTE(.);
     *(.sbss .sbss.*);
     *(.bss .bss.*);
     *(COMMON);
-    . = ALIGN(16);
+    . = ALIGN(ENTRY_LOOP_STEP_BYTES);
     __runtime_bss_end = ABSOLUTE(.);
   } > PSRAM
 
@@ -306,27 +317,33 @@ ASSERT(__runtime_dma_bss_end <= ORIGIN(SRAM) + LENGTH(SRAM),
    is the proof the HAL's placement constructor relies on. A chip whose model
    names no DMA window holds no DMA storage. */
 INCLUDE dma-window.x
-ASSERT((__runtime_isr_text_load_start & 3) == 0 &&
-       ((__runtime_isr_text_end - __runtime_isr_text_start) & 3) == 0,
+ASSERT((__runtime_isr_text_load_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_isr_text_end - __runtime_isr_text_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime interrupt copy must be word aligned");
 ASSERT(LOADADDR(.hot.end) - ADDR(.hot.end) ==
        LOADADDR(.hot.text) - ADDR(.hot.text),
        "runtime hot code must load as one copy");
-ASSERT((__runtime_hot_text_load_start & 3) == 0 &&
-       ((__runtime_hot_text_end - __runtime_hot_text_start) & 3) == 0,
+ASSERT((__runtime_hot_text_load_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_hot_text_end - __runtime_hot_text_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime hot-text copy must be word aligned");
-ASSERT((__runtime_dma_bss_start & 3) == 0 &&
-       ((__runtime_dma_bss_end - __runtime_dma_bss_start) & 3) == 0,
+ASSERT((__runtime_dma_bss_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_dma_bss_end - __runtime_dma_bss_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime DMA BSS must be word aligned");
-ASSERT((__runtime_critical_bss_start & 3) == 0 &&
-       ((__runtime_critical_bss_end - __runtime_critical_bss_start) & 3) == 0,
+ASSERT((__runtime_critical_bss_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_critical_bss_end - __runtime_critical_bss_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime critical BSS must be word aligned");
-ASSERT((__runtime_critical_data_load_start & 3) == 0 &&
-       ((__runtime_critical_data_end - __runtime_critical_data_start) & 3) == 0,
+ASSERT((__runtime_critical_data_load_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_critical_data_end - __runtime_critical_data_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime initialized interrupt state copy must be word aligned");
-ASSERT((__runtime_dma_data_load_start & 3) == 0 &&
-       ((__runtime_dma_data_end - __runtime_dma_data_start) & 3) == 0,
+ASSERT((__runtime_dma_data_load_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_dma_data_end - __runtime_dma_data_start) % ENTRY_LOOP_STEP_BYTES) == 0,
        "runtime initialized DMA state copy must be word aligned");
+ASSERT((__runtime_data_load_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_data_end - __runtime_data_start) % ENTRY_LOOP_STEP_BYTES) == 0,
+       "runtime initialized data copy must be word aligned");
+ASSERT((__runtime_bss_start % ENTRY_LOOP_STEP_BYTES) == 0 &&
+       ((__runtime_bss_end - __runtime_bss_start) % ENTRY_LOOP_STEP_BYTES) == 0,
+       "runtime BSS must be word aligned");
 ASSERT(SIZEOF(.runtime.header) == STAGE_TWO_HEADER_BYTES,
        "stage-two header does not match the platform layout");
 ASSERT(_runtime_start >= __runtime_text_start && _runtime_start < __runtime_text_end,

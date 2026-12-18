@@ -63,6 +63,18 @@ task-handler = 4
 # common entry and exit.
 vector-table-symbol = "_runtime_mtvt"
 vector-table-hart-slots = 64
+# The vector table's base (`mtvt`) and the exception entry `mtvec` names in
+# CLIC mode lie on a 64-byte or greater power-of-two boundary; the hart's own
+# alignment of `mtvt` is found by writing ones to its low bits and reading
+# them back.
+#
+# SOURCE: RISC-V CLIC v0.9 (riscv-fast-interrupt, tag v0.9, faa80cf6)
+# `src/clic.adoc:815-825` ("New xtvec CSR Mode for CLIC": base with six low
+# zero bits) and `:896-900` ("New xtvt CSRs").
+# The S31's own `mtvt` alignment is in no record yet (`tasks/698`'s stand
+# read); the table lies on its size, 64 words, until that read names it.
+vector-table-alignment-bytes = 256
+mtvec-alignment-bytes = 64
 exception-entry-symbol = "_start_trap"
 # SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clic_reg.h`
 # (`INT_INFO.NUM_INT` default 48, `CLIC_EXT_INTR_NUM_OFFSET` 16).
@@ -194,6 +206,14 @@ bounds = ["__runtime_retained_records_start", "__runtime_retained_records_end"]
 at-boot = "kept"
 marks = []
 
+# The boot's stage word, at the chip's fixed address: both images write it.
+[[sections]]
+image = "runtime"
+id = "boot_stage"
+outputs = [".retained.boot_stage"]
+at-boot = "kept"
+marks = []
+
 [[sections]]
 image = "runtime"
 id = "image"
@@ -257,6 +277,30 @@ id = "flash_tuning_reference"
 outputs = [".flash_tuning.reference"]
 bounds = ["__bootstrap_flash_tuning_reference_start", "__bootstrap_flash_tuning_reference_end"]
 at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "bootstrap"
+id = "boot_stage"
+outputs = [".retained.boot_stage"]
+at-boot = "kept"
+marks = []
+
+# What the bootstrap refuses: PSRAM, which stage two owns; ESP-IDF's
+# `.dram2_uninit` and RTC inputs; `.noinit`, retained memory's alone.
+[[sections]]
+image = "bootstrap"
+id = "unsupported"
+outputs = [".unsupported"]
+bounds = ["__bootstrap_unsupported_start", "__bootstrap_unsupported_end"]
+at-boot = { refused = [
+    ".psram.text", ".psram.text.*", ".psram.rodata", ".psram.rodata.*",
+    ".psram.data", ".psram.data.*", ".psram.bss", ".psram.bss.*", ".psram.noinit", ".psram.noinit.*",
+    ".dram2_uninit", ".dram2_uninit.*",
+    ".rtc_fast.bss", ".rtc_fast.bss.*", ".rtc_fast.data", ".rtc_fast.data.*",
+    ".rtc_fast.text", ".rtc_fast.text.*", ".rtc_fast.literal", ".rtc_fast.literal.*",
+    ".noinit", ".noinit.*",
+] }
 marks = []
 
 
@@ -337,6 +381,23 @@ image-segment-header-bytes = 0x20
 #
 # SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
 flash-tuning-page-bytes = 0x1000
+# The step of the entries' copy and zero loops: our code's fact. Each loop
+# moves one word (`lw`/`sw`, `chips/family/facts/src/generate/sections.rs`)
+# and ends on an exact equality, so a span it copies or zeroes, and its load
+# image, start and end on a word.
+entry-loop-step-bytes = 4
+# The start of an image segment the second-stage loader loads.
+#
+# SOURCE: espflash 4.7.0 `src/image_format/idf.rs:482-490` ("The bootloader
+# needs segments to be 4-byte aligned"; it pads each segment's length to 4
+# and merges adjacent segments, `:876-879`).
+image-segment-alignment-bytes = 4
+# The stack pointer's alignment at every call: a stack's top lies on it.
+#
+# SOURCE: RISC-V ELF psABI (riscv-non-isa/riscv-elf-psabi-doc 504c9f29)
+# `riscv-cc.adoc:319-320` ("the stack pointer shall be aligned to a 128-bit
+# boundary upon procedure entry").
+stack-alignment-bytes = 16
 
 # The bootstrap's entries (chips/family/platform/bootstrap `entry.rs`): the
 # ELF entry point the second-stage bootloader enters, and the exception entry

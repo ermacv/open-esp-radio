@@ -35,7 +35,9 @@ mod roots;
 mod sections;
 mod stacks;
 
-pub use sections::{bootstrap_entry, runtime_entry, runtime_symbols, zeroed_regions};
+pub use sections::{
+    ENTRY_LOOP_STEP_BYTES, bootstrap_entry, runtime_entry, runtime_symbols, zeroed_regions,
+};
 
 pub use roots::{Presence, Root, RootKind, Stage, layout_bounds, roots};
 
@@ -212,10 +214,16 @@ pub fn layout(
          \x20   flash_tuning_reference_bytes: {tuning:#x},\n\
          \x20   rom_script: {script:?},\n\
          }};\n\n\
-         /// The page of the flash timing sweep, on which the bootstrap's tuning\n\
-         /// span starts (`[staged] flash-tuning-page-bytes`): the bootstrap's link\n\
-         /// and its check of the sweep's own constant read it.\n\
-         pub const FLASH_TUNING_PAGE_BYTES: u32 = {tuning_page:#x};\n\n\
+         /// What the shared linker scripts align to (`[staged]` and\n\
+         /// `[interrupts]`, each with its `SOURCE:`): the links and the\n\
+         /// bootstrap's check of the flash sweep's own constant read it.\n\
+         pub const LINK: oer_chips_family_platform_layout::LinkAlignments = oer_chips_family_platform_layout::LinkAlignments {{\n\
+         \x20   entry_loop_step_bytes: {step},\n\
+         \x20   image_segment_bytes: {segment},\n\
+         \x20   stack_bytes: {stack},\n\
+         \x20   vector_table_bytes: {table},\n\
+         \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
+         }};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
          const _: () = if LAYOUT.boot_hart as usize != oer_chips_family_platform_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
         id = facts.id,
@@ -242,6 +250,10 @@ pub fn layout(
         irq = analysis_isr_stack_bytes,
         tuning = staged.flash_tuning_reference_bytes,
         tuning_page = staged.flash_tuning_page_bytes,
+        step = staged.entry_loop_step_bytes,
+        segment = staged.image_segment_alignment_bytes,
+        stack = staged.stack_alignment_bytes,
+        table = interrupts.vector_table_alignment_bytes,
         script = rom.linker_script,
     );
     Ok(text)
@@ -264,8 +276,17 @@ pub struct Vectors {
     /// The harts, `0..harts`: each has its table, one after another.
     pub harts: u32,
     pub boot_hart: u32,
-    /// The words of one hart's table, which is aligned to its size.
+    /// The words of one hart's table.
     pub slots: u32,
+    /// The tables' base alignment (`[interrupts] vector-table-alignment-bytes`):
+    /// every hart's table lies on it.
+    pub table_alignment: u32,
+    /// The alignment of the exception entry `mtvec` names in CLIC mode
+    /// (`[interrupts] mtvec-alignment-bytes`).
+    pub mtvec_alignment: u32,
+    /// The stack pointer's alignment at a call (`[staged]
+    /// stack-alignment-bytes`): every stack's size is a multiple of it.
+    pub stack_alignment: u32,
     /// The region the generated linker script places the task stacks in.
     pub stacks: crate::RuntimeRegion,
     /// The harts the image runs, one bit a hart: what is generated for a
@@ -301,6 +322,20 @@ impl Vectors {
             .as_ref()
             .ok_or_else(|| format!("{}: the task stacks need `[memory] stacks`", facts.id))?
             .stacks;
+        // Hart h's table lies `h` tables after the first: on the alignment
+        // only where a table's bytes are a multiple of it.
+        let table_alignment = interrupts.vector_table_alignment_bytes;
+        if !interrupts
+            .vector_table_hart_slots
+            .checked_mul(4)
+            .is_some_and(|bytes| bytes.is_multiple_of(table_alignment))
+        {
+            return Err(format!(
+                "{}: a hart's vector table is not a multiple of its alignment",
+                facts.id
+            )
+            .into());
+        }
         Ok(Self {
             lines: interrupts.lines,
             first_source_line: interrupts.first_source_line,
@@ -311,6 +346,13 @@ impl Vectors {
             harts,
             boot_hart: interrupts.boot_hart,
             slots: interrupts.vector_table_hart_slots,
+            table_alignment,
+            mtvec_alignment: interrupts.mtvec_alignment_bytes,
+            stack_alignment: facts
+                .staged
+                .as_ref()
+                .ok_or_else(|| format!("{}: the stacks need `[staged]`", facts.id))?
+                .stack_alignment_bytes,
             stacks,
             used: 1_u32
                 .checked_shl(harts)
@@ -496,10 +538,7 @@ impl Vectors {
     /// One placement attribute covers the entire table, independent of hart
     /// cardinality; trap assembly exports its address through a sym operand.
     pub fn vector_tables(&self) -> Result<String> {
-        let alignment = self
-            .slots
-            .checked_mul(4)
-            .ok_or("vector table byte alignment overflows u32")?;
+        let alignment = self.table_alignment;
         let mut text = format!(
             "// Generated from the chip interrupt geometry.\n\
              #[repr(C)]\n\
@@ -584,9 +623,12 @@ impl Vectors {
              \x20   harts: {harts},\n\
              \x20   tie_break: oer_chips_family_platform_interrupt_table::TieBreak::{tie_break},\n\
              }};\n\n\
-             /// The words of one hart's vector table in `_runtime_mtvt`, the table's\n\
-             /// alignment in words; lines 0 to {last} have their word.\n\
+             /// The words of one hart's vector table in `_runtime_mtvt`; lines 0 to\n\
+             /// {last} have their word.\n\
              pub const VECTOR_TABLE_WORDS: usize = {slots};\n\n\
+             /// The alignment of the exception entry `mtvec` names in CLIC mode\n\
+             /// (`[interrupts] mtvec-alignment-bytes`).\n\
+             pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};\n\n\
              /// The harts the image runs, one bit a hart: only these have their\n\
              /// line entries, their table and, for a secondary, its entry.\n\
              pub const USED_HARTS: u32 = {used:#x};\n",
@@ -606,6 +648,7 @@ impl Vectors {
                 .checked_sub(1)
                 .ok_or("vector hart count is zero")?,
             slots = self.slots,
+            mtvec = self.mtvec_alignment,
             used = self.used,
         );
         Ok(rust)
@@ -1078,7 +1121,15 @@ mod tests {
             assert!(layout.contains(field), "{field}\n{layout}");
         }
         assert!(layout.contains("const _: () = if let Some(fault) = LAYOUT.fault() {"));
-        assert!(layout.contains("pub const FLASH_TUNING_PAGE_BYTES: u32 = 0x1000;"));
+        for field in [
+            "entry_loop_step_bytes: 4,",
+            "image_segment_bytes: 4,",
+            "stack_bytes: 16,",
+            "vector_table_bytes: 256,",
+            "flash_tuning_page_bytes: 0x1000,",
+        ] {
+            assert!(layout.contains(field), "{field}\n{layout}");
+        }
         // The same facts give the same text.
         assert_eq!(layout, super::layout(&facts, tasks, 0x8000).expect("again"));
         assert!(
@@ -1146,7 +1197,7 @@ mod tests {
         let layout_sources =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../platform/layout/src");
         let prefix = format!(
-            "mod oer_chips_family_platform_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, Region}};\n}}\n",
+            "mod oer_chips_family_platform_layout {{\n#[path = {boot:?}] pub mod boot;\n#[path = {memory:?}] mod memory;\npub use memory::{{Layout, LinkAlignments, Region}};\n}}\n",
             boot = layout_sources.join("boot.rs"),
             memory = layout_sources.join("memory.rs"),
         );
@@ -1205,15 +1256,16 @@ mod tests {
         assert!(Vectors::of(&facts).is_err());
     }
     #[test]
-    fn vector_alignment_overflow_is_a_typed_error_before_rendering() {
-        let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
-        vectors.slots = 1 << 30;
+    fn a_vector_table_alignment_that_no_hart_s_table_keeps_is_refused() {
+        let mut facts = tracked("esp32s31");
+        let interrupts = facts.interrupts.as_mut().unwrap();
+        assert_eq!(interrupts.vector_table_alignment_bytes, 256);
+        interrupts.vector_table_alignment_bytes = 512;
         assert!(
-            vectors
-                .vector_tables()
+            Vectors::of(&facts)
                 .unwrap_err()
                 .to_string()
-                .contains("overflows u32")
+                .contains("not a multiple of its alignment")
         );
     }
 

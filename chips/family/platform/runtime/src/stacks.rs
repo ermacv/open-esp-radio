@@ -185,8 +185,9 @@ pub fn install_interrupt_stack<const H: u8>(
         guard_interrupt_stack(bottom, guard)?;
     }
     let (mtvec, mtvt) = vectors_of(hart);
-    // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to 64
-    // bytes, and `mtvt` this hart's 256-byte-aligned table in SRAM; `top` is
+    // SAFETY: `mtvec` names `_start_trap`, which the assembly aligns to
+    // `MTVEC_ALIGNMENT_BYTES`, and `mtvt` this hart's table in SRAM, aligned
+    // to `[interrupts] vector-table-alignment-bytes`; `top` is
     // this hart's interrupt stack top, which every entry expects in
     // `mscratch`. Interrupts stay disabled, so no trap sees the registers
     // change.
@@ -339,6 +340,7 @@ core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/vectors.s")),
     include_str!("vectors.s"),
     mtvt = sym MTVT,
+    mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
     #[cfg(oer_trace)]
     interrupted_ra = sym INTERRUPTED_RA,
     #[cfg(oer_trace)]

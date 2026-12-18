@@ -9,7 +9,7 @@
 
 extern crate std;
 
-use crate::{Layout, Region, stage_two};
+use crate::{Layout, LinkAlignments, Region, stage_two};
 use std::{path::Path, println};
 
 /// The shared linker scripts, in this crate.
@@ -138,12 +138,14 @@ pub struct StackSizes {
 pub fn configure_runtime(
     bin: &str,
     layout: &Layout,
+    alignments: &LinkAlignments,
     runtime_psram: Region,
     chip_linker_dir: &Path,
     stacks: &[StackSizes],
 ) -> Result<(), std::boxed::Box<dyn std::error::Error>> {
     runtime(
         layout,
+        alignments,
         runtime_psram,
         chip_linker_dir,
         stacks,
@@ -161,6 +163,7 @@ pub fn configure_runtime(
 /// names each hart's stack sizes, in hart order.
 pub fn runtime(
     layout: &Layout,
+    alignments: &LinkAlignments,
     runtime_psram: Region,
     chip_linker_dir: &Path,
     stacks: &[StackSizes],
@@ -181,6 +184,7 @@ pub fn runtime(
             names.task_environment,
             default_task,
             layout.stacks.length(),
+            alignments.stack_bytes,
         )?;
         let irq = stack_allocation(
             &mut out,
@@ -188,6 +192,7 @@ pub fn runtime(
             names.interrupt_environment,
             isr_default(task, layout.analysis_isr_stack_bytes),
             layout.sram.length(),
+            alignments.stack_bytes,
         )?;
         out.defsym(names.task, task);
         out.defsym(names.interrupt, irq);
@@ -221,6 +226,11 @@ pub fn runtime(
         ("STAGE_TWO_HEADER_BYTES", stage_two::HEADER_BYTES as u32),
         ("HART_COUNT", layout.harts),
         ("RETAINED_RESERVED_TAIL", layout.retained_reserved_tail),
+        ("ENTRY_LOOP_STEP_BYTES", alignments.entry_loop_step_bytes),
+        (
+            "VECTOR_TABLE_ALIGNMENT_BYTES",
+            alignments.vector_table_bytes,
+        ),
     ] {
         out.defsym(name, value);
     }
@@ -244,21 +254,23 @@ fn stack_allocation(
     key: &str,
     default: u32,
     memory: u32,
+    alignment: u32,
 ) -> Result<u32, std::boxed::Box<dyn std::error::Error>> {
     let value = variable(key);
     out.variables.push(key.into());
     match value {
-        Some(value) => Ok(
-            image_stack_bytes(&value, memory).map_err(|error| std::format!("{key}: {error}"))?
-        ),
+        Some(value) => Ok(image_stack_bytes(&value, memory, alignment)
+            .map_err(|error| std::format!("{key}: {error}"))?),
         None => Ok(default),
     }
 }
 
-fn image_stack_bytes(value: &str, memory: u32) -> Result<u32, &'static str> {
+fn image_stack_bytes(value: &str, memory: u32, alignment: u32) -> Result<u32, &'static str> {
     let bytes: u32 = value.parse().map_err(|_| "stack allocation is not a u32")?;
-    if !bytes.is_multiple_of(16) || bytes >= memory {
-        return Err("stack allocation must be aligned to 16 bytes and fit its memory");
+    if !bytes.is_multiple_of(alignment) || bytes >= memory {
+        return Err(
+            "stack allocation must be a multiple of the stack's alignment and fit its memory",
+        );
     }
     Ok(bytes)
 }
@@ -301,14 +313,14 @@ pub fn shuffle_arguments(seed: Option<u32>) -> std::vec::Vec<std::string::String
 
 /// Links binary `bin` as the Flash-resident bootstrap of `layout`.
 /// The chip binding passes the const-checked runtime PSRAM and bootstrap
-/// Flash text subregions of `layout`, and the flash timing sweep's page its
-/// layout generates beside `LAYOUT`.
+/// Flash text subregions of `layout`, and the alignments its layout
+/// generates beside `LAYOUT`.
 pub fn configure_bootstrap(
     bin: &str,
     layout: &Layout,
     runtime_psram: Region,
     flash_text: Region,
-    flash_tuning_page_bytes: u32,
+    alignments: &LinkAlignments,
     chip_linker_dir: &Path,
 ) -> Result<(), std::string::String> {
     let mut out = Link::default();
@@ -339,7 +351,20 @@ pub fn configure_bootstrap(
         "FLASH_TUNING_REFERENCE_BYTES",
         layout.flash_tuning_reference_bytes,
     );
-    out.defsym("FLASH_TUNING_PAGE_BYTES", flash_tuning_page_bytes);
+    for (name, value) in [
+        (
+            "FLASH_TUNING_PAGE_BYTES",
+            alignments.flash_tuning_page_bytes,
+        ),
+        ("ENTRY_LOOP_STEP_BYTES", alignments.entry_loop_step_bytes),
+        (
+            "IMAGE_SEGMENT_ALIGNMENT_BYTES",
+            alignments.image_segment_bytes,
+        ),
+        ("STACK_ALIGNMENT_BYTES", alignments.stack_bytes),
+    ] {
+        out.defsym(name, value);
+    }
     out.print(bin);
     Ok(())
 }
@@ -351,12 +376,12 @@ mod tests {
     fn stack_allocations_preserve_explicit_zero_and_reject_bad_geometry() {
         for bytes in [0, 16, 1048576] {
             assert_eq!(
-                image_stack_bytes(&std::format!("{bytes}"), 1 << 24),
+                image_stack_bytes(&std::format!("{bytes}"), 1 << 24, 16),
                 Ok(bytes)
             );
         }
         for value in ["", "-1", "17", "16777216", "4294967296"] {
-            assert!(image_stack_bytes(value, 1 << 24).is_err(), "{value}");
+            assert!(image_stack_bytes(value, 1 << 24, 16).is_err(), "{value}");
         }
     }
 

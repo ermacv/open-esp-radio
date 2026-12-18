@@ -88,7 +88,7 @@ _runtime_enable_fpu:
 // path jumps here with interrupts enabled, its own trap vector and stack. The
 // entry touches no stack and no data but the SRAM handshake until it installs
 // its own: it masks interrupts with its first instruction, installs its
-// 64-byte aligned fault stub (keeping the inherited vector mode), reports
+// fault stub, aligned as `mtvec` in CLIC mode needs (keeping the inherited vector mode), reports
 // ENTERED and waits for the boot hart's ACK, which follows the boot word's
 // retirement. It then refuses any PMP entry, disables every PMA entry and
 // programs the chip's chain with a read-back of each write, synchronizes its
@@ -102,7 +102,7 @@ core::arch::global_asm!(
     r#"
     .macro SECONDARY_ENTRY hart, entry, fault
     .pushsection .rwtext.secondary_h\hart, "ax", @progbits
-    .balign 64
+    .balign {mtvec_alignment}
     .global \fault
     .type \fault, @function
 \fault:
@@ -174,6 +174,7 @@ _runtime_secondary_report_h\hart:
 "#,
     include_str!(concat!(env!("OUT_DIR"), "/secondary.s")),
     handshake = sym crate::secondary::HANDSHAKE,
+    mtvec_alignment = const crate::vectors::MTVEC_ALIGNMENT_BYTES,
     mie = const oer_portable_riscv::machine::status::MIE,
     mtvec_mode = const oer_portable_riscv::machine::MTVEC_MODE,
     entered = const core::mem::offset_of!(crate::secondary::Handshake, entered),

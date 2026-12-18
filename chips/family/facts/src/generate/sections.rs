@@ -67,13 +67,18 @@ pub fn runtime_symbols(sections: &[Section]) -> String {
     text
 }
 
+/// The step of the entries' loops: one word, `lw`/`sw`. The facts'
+/// `[staged] entry-loop-step-bytes` states it for the linker scripts, and
+/// the facts are refused where the two differ.
+pub const ENTRY_LOOP_STEP_BYTES: u32 = 4;
+
 /// A word loop that copies `[load, load + (end - start))` to
 /// `[start, end)`, at local labels `label` and `label + 1`.
 fn copy(text: &mut String, [load, _]: &[String; 2], [start, end]: &[String; 2], label: u32) {
     let done = label.saturating_add(1);
     add_line!(
         text,
-        "    la a0, {load}\n    la a1, {start}\n    la a2, {end}\n{label}:\n    beq a1, a2, {done}f\n    lw a3, 0(a0)\n    sw a3, 0(a1)\n    addi a0, a0, 4\n    addi a1, a1, 4\n    j {label}b\n{done}:"
+        "    la a0, {load}\n    la a1, {start}\n    la a2, {end}\n{label}:\n    beq a1, a2, {done}f\n    lw a3, 0(a0)\n    sw a3, 0(a1)\n    addi a0, a0, {ENTRY_LOOP_STEP_BYTES}\n    addi a1, a1, {ENTRY_LOOP_STEP_BYTES}\n    j {label}b\n{done}:"
     );
 }
 
@@ -83,7 +88,7 @@ fn zero(text: &mut String, [start, end]: &[String; 2], label: u32) {
     let done = label.saturating_add(1);
     add_line!(
         text,
-        "    la a0, {start}\n    la a1, {end}\n{label}:\n    beq a0, a1, {done}f\n    sw zero, 0(a0)\n    addi a0, a0, 4\n    j {label}b\n{done}:"
+        "    la a0, {start}\n    la a1, {end}\n{label}:\n    beq a0, a1, {done}f\n    sw zero, 0(a0)\n    addi a0, a0, {ENTRY_LOOP_STEP_BYTES}\n    j {label}b\n{done}:"
     );
 }
 

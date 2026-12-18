@@ -435,6 +435,18 @@ fn loader_fixture(
             staged.flash_tuning_page_bytes
         ))
         .arg(format!(
+            "--defsym=ENTRY_LOOP_STEP_BYTES={}",
+            staged.entry_loop_step_bytes
+        ))
+        .arg(format!(
+            "--defsym=IMAGE_SEGMENT_ALIGNMENT_BYTES={}",
+            staged.image_segment_alignment_bytes
+        ))
+        .arg(format!(
+            "--defsym=STACK_ALIGNMENT_BYTES={}",
+            staged.stack_alignment_bytes
+        ))
+        .arg(format!(
             "--defsym=RETAINED_ORIGIN={}",
             memory.retained.unwrap().origin()
         ))

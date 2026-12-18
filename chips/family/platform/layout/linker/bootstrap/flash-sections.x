@@ -1,16 +1,15 @@
 /* Flash-mapped metadata, constants and relocation payloads owned by bootstrap. */
 SECTIONS {
-  .flash.appdesc : ALIGN(4)
+  .flash.appdesc : ALIGN(IMAGE_SEGMENT_ALIGNMENT_BYTES)
   {
       *(.flash.appdesc);
       *(.flash.appdesc.*);
   } > FLASH_XIP
 
-  .payload.rodata : ALIGN(4)
+  .payload.rodata : ALIGN(IMAGE_SEGMENT_ALIGNMENT_BYTES)
   {
     /* The stage-two image is carried as ordinary Flash rodata and copied to
-       PSRAM after external-memory initialization. */
-    . = ALIGN(64);
+       PSRAM after external-memory initialization, byte by byte. */
     __bootstrap_payload_start = ABSOLUTE(.);
     *(.psram.runtime.payload);
     __bootstrap_payload_end = ABSOLUTE(.);

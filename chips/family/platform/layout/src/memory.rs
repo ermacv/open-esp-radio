@@ -87,6 +87,26 @@ impl Region {
     }
 }
 
+/// What the shared linker scripts align to, each value its owner's fact
+/// (`[staged]` and `[interrupts]` of the family's facts, with their
+/// `SOURCE:`). Only the links read it: no image holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkAlignments {
+    /// The entries' copy and zero loops' step: a span they copy or zero,
+    /// and its load image, start and end on it.
+    pub entry_loop_step_bytes: u32,
+    /// The start of a segment the second-stage loader loads.
+    pub image_segment_bytes: u32,
+    /// The stack pointer's alignment at a call: a stack's top lies on it,
+    /// and an image's stack size is a multiple of it.
+    pub stack_bytes: u32,
+    /// The vector table's base (`mtvt`).
+    pub vector_table_bytes: u32,
+    /// The page of the flash timing sweep, on which the bootstrap's tuning
+    /// span starts.
+    pub flash_tuning_page_bytes: u32,
+}
+
 /// One chip's staged-boot address map and stack sizes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Layout {

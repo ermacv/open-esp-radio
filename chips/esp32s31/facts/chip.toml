@@ -134,11 +134,22 @@ sections = { text = "psram", rodata = "psram", data = "psram", bss = "psram" }
 # (`SOC_IROM_LOW..SOC_IROM_HIGH` flash, `SOC_EXTRAM_LOW..SOC_EXTRAM_HIGH`
 # PSRAM), `:156-159` (`SOC_RTC_IRAM`/`SOC_RTC_DRAM`), `:167-170` (`SOC_DIRAM_*`),
 # `:177-178` (`SOC_DMA_LOW 0x2F000000`, `SOC_DMA_HIGH 0x2F080000`).
+#
+# `cached`: whether the L1 cache holds the memory. The S31 reaches its
+# internal memory, SRAM and LP RAM, directly: ESP-IDF gives the cache its
+# internal memory only on a chip with `SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE`.
+#
+# SOURCE: ESP-IDF 4d59230d `components/soc/esp32s31/include/soc/soc_caps.h`
+# (no `SOC_CACHE_INTERNAL_MEM_VIA_L1CACHE`; the ESP32-P4's
+# `components/soc/esp32p4/include/soc/soc_caps.h` sets it) and
+# `components/esp_common/include/esp_attr.h` (`DRAM_DMA_ALIGNED_ATTR` the L1
+# line only where it is set). Flash and PSRAM: `soc.h:138-144` above, the
+# cached windows.
 [memory.attributes]
-sram = { access = "rwx", kind = "dma" }
-retained = { access = "rwx", kind = "retained" }
-flash-xip = { access = "rx", kind = "cached" }
-psram = { access = "rwx", kind = "cached" }
+sram = { access = "rwx", kind = "dma", cached = false }
+retained = { access = "rwx", kind = "retained", cached = false }
+flash-xip = { access = "rx", kind = "mapped", cached = true }
+psram = { access = "rwx", kind = "mapped", cached = true }
 
 # What the pinned second-stage bootloader keeps for itself.
 [boot-chain]

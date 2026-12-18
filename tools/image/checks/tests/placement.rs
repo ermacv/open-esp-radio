@@ -148,6 +148,9 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
         "--defsym=IMAGE_SEGMENT_HEADER_BYTES=32",
         "--defsym=FLASH_TUNING_REFERENCE_BYTES=32",
         "--defsym=FLASH_TUNING_PAGE_BYTES=4096",
+        "--defsym=ENTRY_LOOP_STEP_BYTES=4",
+        "--defsym=IMAGE_SEGMENT_ALIGNMENT_BYTES=4",
+        "--defsym=STACK_ALIGNMENT_BYTES=16",
         "--defsym=RETAINED_ORIGIN=0x21000000",
         "--defsym=BOOT_STAGE_WORD=0x210000fc",
     ])
