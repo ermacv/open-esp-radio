@@ -3,7 +3,6 @@
 //!
 //! - [`ieee802154`]: the IEEE 802.15.4 receive sensitivity and RSSI
 //!   compensation.
-//! - [`reset_cause`]: why an HP core last left reset.
 //! - [`tx_power`]: the BTBB provider's transmit-power levels.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -23,8 +22,6 @@
 pub mod modem_clock;
 
 pub mod ieee802154;
-
-pub mod reset_cause;
 
 pub mod tx_power;
 

@@ -405,7 +405,9 @@ fn invalid_hart_reset_never_takes_over_a_borrowed_owner() {
 
 mod launch {
     use super::*;
-    use crate::peripherals::reset_cause::{ResetCauseRegisters, ResetCauses};
+    use crate::peripherals::reset_cause::{
+        HpcoreResetCause, ResetCause, ResetCauseRegisters, ResetCauses,
+    };
     use crate::system::cores::launch::{LaunchPermit, retire_with, start_with};
     use crate::system::cores::{SecondaryEntry, SecondaryHart, StartError};
 
@@ -625,7 +627,10 @@ mod launch {
 
     #[test]
     fn an_armed_wake_stub_after_a_power_down_reset_is_refused() {
-        for cause in [5, 6] {
+        for (cause, named) in [
+            (5, HpcoreResetCause::CorePmuPwrDown),
+            (6, HpcoreResetCause::CpuPmuPwrDown),
+        ] {
             let mut memory = held();
             let mut permit = Permit::new(&[7]);
             permit.lp_sys.fill(0x2f00_2000);
@@ -634,7 +639,7 @@ mod launch {
                 &mut permit,
                 causes(cause),
                 StartError::WakeStubArmed {
-                    cause: cause as u8,
+                    cause: ResetCause::Named(named),
                     store8: 0x2f00_2000,
                 },
             );

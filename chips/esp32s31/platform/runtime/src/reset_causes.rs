@@ -1,5 +1,5 @@
 //! Boot-time raw reset-cause reporting alongside retained diagnostics.
-pub use oer_chips_esp32s31_hal::peripherals::reset_cause::ResetCause;
+pub use oer_chips_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
 use oer_chips_esp32s31_hal::{
     peripherals::reset_cause::{ResetCauseRegisters, ResetCauses},
     system::platform::Hart,
@@ -21,7 +21,7 @@ fn report<E>(causes: ResetCauses, mut emit: impl FnMut(&[u8]) -> Result<(), E>) 
     for hart in Hart::ALL {
         oer_chips_family_platform_runtime::diagnostics::reset_cause(
             hart.get() as u32,
-            u32::from(causes.of(hart).code()),
+            causes.of(hart).code().get(),
             &mut emit,
         )?;
     }

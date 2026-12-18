@@ -29,7 +29,7 @@ use oer_portable_mmio::{Fixed, Placement};
 
 use super::{CoresError, Hart, SecondaryHart, operate};
 use crate::{
-    peripherals::reset_cause::{ResetCause, ResetCauses},
+    peripherals::reset_cause::{HpcoreResetCause, ResetCause, ResetCauses},
     system::platform::{
         Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
         core_control::CoreControlRegisters,
@@ -133,7 +133,7 @@ pub enum StartError {
     FetchBusShut { ibus1: bool, dbus0: bool },
     /// After a PMU power-down reset of HP core 0 the ROM would send the hart
     /// to the light-sleep wake stub instead of its boot word.
-    WakeStubArmed { cause: u8, store8: u32 },
+    WakeStubArmed { cause: ResetCause, store8: u32 },
     /// The hart still reported stalled after its run request.
     Unconfirmed,
     /// The boot word read back nonzero after its clear.
@@ -158,7 +158,7 @@ impl StartError {
                 0,
             ],
             Self::FetchBusShut { ibus1, dbus0 } => [4, ibus1 as u32, dbus0 as u32],
-            Self::WakeStubArmed { cause, store8 } => [5, cause as u32, store8],
+            Self::WakeStubArmed { cause, store8 } => [5, cause.code().get(), store8],
             Self::Unconfirmed => [6, 0, 0],
             Self::BootWordKept { readback } => [7, readback, 0],
         }
@@ -172,7 +172,10 @@ impl StartError {
 /// SOURCE: ESP_IDF_4D80C1B2_S31_ROM_RTC_SLEEP_WAKE_STUB and
 /// ROM_REV0_SECONDARY_WAKE_STUB in `chips/esp32s31/registers/evidence/lp-system.toml`.
 const fn wake_stub_cause(cause: ResetCause) -> bool {
-    matches!(cause, ResetCause::CorePowerDown | ResetCause::CpuPowerDown)
+    matches!(
+        cause,
+        ResetCause::Named(HpcoreResetCause::CorePmuPwrDown | HpcoreResetCause::CpuPmuPwrDown)
+    )
 }
 
 /// The secondary hart an entry names.
@@ -227,10 +230,7 @@ pub(super) fn start_with<
     let cause = causes.of(Hart::H0);
     let store8 = wake_stub.read_lp_store8().lp_scratch8();
     if wake_stub_cause(cause) && store8 & 1 == 0 && store8 & !3 != 0 {
-        return Err(StartError::WakeStubArmed {
-            cause: cause.code(),
-            store8,
-        });
+        return Err(StartError::WakeStubArmed { cause, store8 });
     }
     // (4) No source reaches the hart before an owner routes it.
     let mut disconnected = 0_u16;
