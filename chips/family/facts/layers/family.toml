@@ -267,6 +267,9 @@ entry = "_runtime_start"
 # default stop, the exception handler and the vector table (`mtvt`).
 externs = ["oer_unhandled_interrupt", "oer_exception_handler", "_runtime_mtvt"]
 includes = ["oer-staged-runtime-vectors.x", "module.x", "image.x", "link.x"]
+# The bootstrap copies stage two into PSRAM whole; the runtime's entry copies
+# each copied span from there.
+load = "psram"
 
 [link.bootstrap]
 arch = "riscv"

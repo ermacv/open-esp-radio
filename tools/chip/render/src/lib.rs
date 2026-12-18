@@ -51,6 +51,7 @@ macro_rules! add_line {
 
 pub mod link;
 pub mod pma;
+pub mod script;
 pub mod sections;
 pub mod stacks;
 pub mod vectors;

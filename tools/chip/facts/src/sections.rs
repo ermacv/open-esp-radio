@@ -285,6 +285,9 @@ pub struct EntryScript {
     pub externs: Vec<String>,
     #[serde(default)]
     pub includes: Vec<String>,
+    /// The region a copied span's load image lies in: where the image is
+    /// loaded. None for an image whose loader places every section.
+    pub load: Option<LinkRegion>,
 }
 
 /// The family's `[link]`: the images' output sections in their scripts'
