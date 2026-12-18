@@ -17,16 +17,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [id] => *id,
         _ => return Err(format!("a HAL selects exactly one chip, not {chips:?}").into()),
     };
-    let (facts, files) = oer_chips_family_facts::generate::tracked(id)?;
-    let vectors = oer_chips_family_facts::generate::Vectors::of(&facts)?;
+    let (facts, files) = oer_chips_family_facts::tracked::facts(id)?;
+    let vectors = oer_chips_family_facts::Vectors::of(&facts)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
     for file in files {
         println!("cargo::rerun-if-changed={}", root.join(file).display());
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("cargo sets OUT_DIR")?);
-    let mut geometry =
-        oer_chips_family_facts::generate::hart_geometry(vectors.harts, vectors.boot_hart)?;
-    geometry.push_str(&oer_chips_family_facts::generate::debug_triggers(&facts)?);
+    let mut geometry = oer_chips_family_render::hart_geometry(vectors.harts, vectors.boot_hart)?;
+    geometry.push_str(&oer_chips_family_render::debug_triggers(&facts)?);
     std::fs::write(out.join("geometry.rs"), geometry)?;
     println!("cargo::rustc-cfg=chip_geometry");
     println!("cargo::metadata=chip={id}");

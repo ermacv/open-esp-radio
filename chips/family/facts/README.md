@@ -90,53 +90,23 @@ triggers per hart (`debug-triggers`, generated as the platform port's
 `DEBUG_TRIGGERS`), which the runtime's guard triggers are checked against at
 compile time.
 
-## Generated
+## Queries and renders
+
+The model answers what the sources are generated from: `Vectors` (a chip's
+CPU lines, vector tables and harts, narrowed by `Vectors::used_by` to the
+harts an image runs), the roots and bounds an image declares (`roots`,
+`layout_bounds`, `entry_symbols`), the secondary harts' PMA chain (`Pma`:
+every entry disabled, then the ascending top-of-range chain, each write
+read back), the stack policy's analysis placeholders
+(`stacks::analysis_stack_bytes`, `stacks::analysis_isr_stack_bytes`), the
+entries' loop step (`sections::ENTRY_LOOP_STEP_BYTES`) and the tracked facts
+of a chip with the files they resolve from (`tracked::facts`). The text
+generated from them is `oer-chips-family-render`'s
+([its README](../render/README.md)).
 
 `lp-fast-source` is a typed chip/profile startup policy, rather than a
 register code or a property of the board. Its supported value is `xtal`;
 `rc-fast` is refused because no RC_FAST power/readiness policy is supported.
-`generate::lp_fast_source` requires this key and renders a typed constant for
-`oer-chips-esp32s31-platform-bootstrap`, using the HAL port's named source type. Encodings remain solely in the register model.
-
-`generate` turns the facts into the sources a person writing them could get
-wrong, each a pure function of the facts; build scripts call it, and nothing
-it writes is in git:
-
-- `tracked_layout`: a chip's `LAYOUT` (`oer-chips-family-platform-layout`), from
-  its facts and its stack policy's analysis placeholders
-  `analysis_stack_bytes` and `analysis_isr_stack_bytes`
-  (`chips/<id>/facts/stack.toml`), which its layout crate's build writes
-  and every `--defsym` of the linker scripts comes from;
-- `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
-  entry-address declarations, every used hart's assembly line entries
-  (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
-  every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
-  `[hart-entry] pma` program `Pma` renders over the family's `[pma]` CSRs:
-  every entry disabled, then the ascending top-of-range chain, each write read
-  back) and its minted `SecondaryEntry` (the root it tail-calls is the
-  image's, `secondary_entry!`), the used-hart word `__runtime_used_harts` of the
-  stack fragment, every line's default handler (the linker
-  fragment `oer-staged-runtime-vectors.x`) and the interrupt table's
-  `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
-  the entries, the tables and the secondaries to the harts an image runs
-  (`USED_HARTS`). The same geometry generates
-  `oer-staged-runtime-stacks.x`, runtime marker tables and exact vector coverage
-  (`platform/layout/stack-coverage.toml`, written by `cargo registers
-  generate`); handwritten ABI reviews live in
-  `platform/layout/stack-coverage-reviews.toml`. Every name of a hart's
-  runtime stacks and of their sizes is `stacks`'s: the generator, the
-  runtime's entry, the chip profile and the image checks take it from there.
-- `rom_script`: the ROM linker assignments from `[[rom.functions]]`, each
-  with a `name`, `address` and pinned `SOURCE:` citation in `source`. The
-  S31 layout build writes `[rom] linker-script` under its `OUT_DIR` and
-  stages the register-model-generated DMA window beside it for the shared
-  linker binding. A host test scans our S31, shared chip and firmware
-  foreign function declarations and requires exactly the same export set;
-  the provenance test restricts S31 exports to the pinned nonradio script.
-  Radio ROM and vendor libc/compiler-intrinsic script provenance and
-  forbidden ROM addresses are refused before generation. The pinned
-  compiler_builtins enables its `mem` routines for bare-metal `-none`
-  targets, including S31's `riscv32imafc-unknown-none-elf`.
 
 `tracked` holds the tracked layer files and each chip's stack policy as the
 build compiled them in, for host tests, the generating build scripts and
@@ -153,6 +123,6 @@ revision; the shared D/I S31 loader does not require executable flash code.
 For an interrupt-bearing chip, `properties.cores` is derived from
 `[interrupts] harts`; a supplied count must agree. The hart list is contiguous
 from zero and its guards cover it exactly once. `boot-hart` selects primary
-initialization. `generate::hart_geometry` renders the PAC's checked identities
+initialization. The render `hart_geometry` gives the PAC's checked identities
 and const-admitted indices, and the same identities of the platform port; vector generation derives its cardinality from the
 same list. Unknown architectural IDs remain errors carrying their full raw word.

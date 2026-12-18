@@ -1121,6 +1121,7 @@ enum Role {
 /// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
 const ROLES: &[(&str, Role)] = &[
     ("chips/family/facts", Role::Facts),
+    ("chips/family/render", Role::Facts),
     ("chips/family/drivers/efuse", Role::Facts),
     ("chips/esp32s31/knowledge", Role::Facts),
     ("chips/esp32s31/pac", Role::Pac),

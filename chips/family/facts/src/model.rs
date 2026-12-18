@@ -736,7 +736,9 @@ impl InterruptContract {
         1..self.lines
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    /// Refuses a contract the generated vectors cannot stand on: its
+    /// lines, levels, harts, guards and alignments.
+    pub fn validate(&self) -> Result<()> {
         if self.lines < 2
             || self.lines > self.vector_table_hart_slots
             || !self.vector_table_hart_slots.is_power_of_two()

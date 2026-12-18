@@ -61,7 +61,7 @@ chips/esp32s31/drivers/aes/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/
-chips/family/{app, boot, facts}/
+chips/family/{app, boot, facts, render}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
 chips/family/registers/analog-i2c/
@@ -112,6 +112,13 @@ the station it was written for is at the tag `legacy-wifi-2026-11-20`.
 ## Data and supporting files
 
 - `chips/family/facts/layers/` holds family and ISA fact layers.
+- `chips/family/render/` holds the sources generated from the facts: the
+  layouts, linker scripts, vector tables, entries, stacks and the boot
+  chain's copies and clears. It is a crate of its own for the dependency's
+  direction: it depends on the model (`chips/family/facts`), never the
+  reverse, so the readers of the model alone (the image tools, the lab,
+  the pins, Blobray) build no render. Its readers are the build scripts of
+  `chips/` and `cargo registers generate`.
 - `chips/esp32s31/facts/` holds chip, module and board facts, partitions,
   ROM functions and stack budgets. `registers/` holds block types, layouts,
   the chip root, evidence and ownership policy, and `vendor/` holds artifact

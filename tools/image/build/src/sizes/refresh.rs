@@ -237,9 +237,9 @@ fn one(
                 &input.join(file),
                 oer_tools_image_checks::stack::Link {
                     stage: if bootstrap {
-                        oer_chips_family_facts::generate::Stage::Bootstrap
+                        oer_chips_family_facts::Stage::Bootstrap
                     } else {
-                        oer_chips_family_facts::generate::Stage::Runtime
+                        oer_chips_family_facts::Stage::Runtime
                     },
                     taken: links.fact(stage, None)?,
                     installed: if bootstrap {

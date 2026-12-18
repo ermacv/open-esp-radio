@@ -449,7 +449,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `chips/family/platform/bootstrap/src/generated/entry.s`, and from the
   chip's facts, that table and `stack-coverage-reviews.toml` the stack
   analysis's `chips/family/platform/layout/stack-coverage.toml`: never
-  edited, kept equal to their sources by tests of `oer-chips-family-facts`.
+  edited, kept equal to their sources by tests of `oer-chips-family-render`.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables

@@ -1,10 +1,11 @@
-//! The entries the hardware or the start-up enters, declared by the
-//! generator that names them, each with the place that installs it, and the
+//! The entries the hardware or the start-up enters, declared beside the
+//! geometry that names them, each with the place that installs it, and the
 //! section bounds the layout declares. The image checks verify each against
 //! the image and hand the set to the stack analysis.
 
-use super::{Result, String, Vec, Vectors, format};
-use crate::Facts;
+use alloc::{format, string::String, vec::Vec};
+
+use crate::{Facts, Result, Vectors};
 
 /// Who enters a root, and so where the image must install it.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -170,6 +171,17 @@ pub fn layout_bounds(facts: &Facts) -> Result<Vec<String>> {
     bounds.sort();
     bounds.dedup();
     Ok(bounds)
+}
+
+/// The names of a line family, for tests and tools: every entry of every
+/// hart, hart by hart, as [`Vectors::roots`] declares them.
+pub fn entry_symbols(vectors: &Vectors) -> Vec<String> {
+    vectors
+        .roots()
+        .into_iter()
+        .filter(|root| matches!(root.kind, RootKind::VectorEntry { .. }))
+        .map(|root| root.symbol)
+        .collect()
 }
 
 #[cfg(test)]

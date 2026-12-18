@@ -101,11 +101,14 @@ fn link_guarded(
         OnFailure::Remove,
     );
     let directory = build.case("link");
-    let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").unwrap();
-    let mut vectors = oer_chips_family_facts::generate::Vectors::of(&facts).unwrap();
+    let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").unwrap();
+    let mut vectors = oer_chips_family_facts::Vectors::of(&facts).unwrap();
     vectors.harts = harts;
     vectors.boot_hart = 0;
-    let stacks = held("stacks", vectors.stack_linker().as_bytes());
+    let stacks = held(
+        "stacks",
+        oer_chips_family_render::stacks::linker(&vectors).as_bytes(),
+    );
     let strict = held("strict-text", b"");
     let strict_rodata = held("strict-rodata", b"");
     let strict_data = held("strict-data", b"");

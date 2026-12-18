@@ -9,7 +9,7 @@ publish = false
 description = "The register model of a chip: block types, the chip root, layouts, the ownership policy and the thin PAC renderer"
 
 [dependencies]
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-chips-family-render = { path = "../../../chips/family/render" }
 oer-tools-registers-contracts = { path = "../contracts" }
 oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../portable/bounded" }

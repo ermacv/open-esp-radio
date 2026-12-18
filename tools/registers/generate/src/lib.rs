@@ -131,12 +131,12 @@ pub fn render(
     )?;
     let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
     let sections = oer_chips_family_facts::sections::family().map_err(|error| error.to_string())?;
-    let zeroed_regions = oer_chips_family_facts::generate::zeroed_regions(&sections);
-    let bootstrap_entry = oer_chips_family_facts::generate::bootstrap_entry(&sections)
+    let zeroed_regions = oer_chips_family_render::sections::zeroed_regions(&sections);
+    let bootstrap_entry = oer_chips_family_render::sections::bootstrap_entry(&sections)
         .map_err(|error| error.to_string())?;
-    let stack_coverage = oer_chips_family_facts::generate::tracked(chip)
-        .and_then(|(facts, _)| oer_chips_family_facts::generate::Vectors::of(&facts))
-        .and_then(|vectors| vectors.stack_coverage())
+    let stack_coverage = oer_chips_family_facts::tracked::facts(chip)
+        .and_then(|(facts, _)| oer_chips_family_facts::Vectors::of(&facts))
+        .and_then(|vectors| oer_chips_family_render::stacks::coverage(&vectors))
         .map_err(|error| error.to_string())?;
     Ok(Rendered {
         pac,

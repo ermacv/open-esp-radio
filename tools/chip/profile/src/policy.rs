@@ -1163,7 +1163,7 @@ mod tests {
         };
         assert_eq!((table(&chip), table(&image)), (512, 256));
         // The stack analysis's roots: nothing of hart 1.
-        use oer_chips_family_facts::generate::{RootKind, Stage, roots};
+        use oer_chips_family_facts::{RootKind, Stage, roots};
         let hart = |kind: RootKind| match kind {
             RootKind::VectorEntry { hart, .. }
             | RootKind::Handler { hart, .. }

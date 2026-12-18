@@ -23,6 +23,7 @@ oer-chips-family-platform-layout.workspace = true
 
 [build-dependencies]
 oer-chips-family-facts = { path = "../../facts" }
+oer-chips-family-render = { path = "../../render" }
 
 [lints]
 workspace = true

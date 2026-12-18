@@ -24,6 +24,11 @@ use toml::{Table, Value};
 
 use crate::{Error, Result};
 
+/// The step of the entries' loops: one word, `lw`/`sw`. The facts'
+/// `[staged] entry-loop-step-bytes` states it for the linker scripts, and
+/// the facts are refused where the two differ.
+pub const ENTRY_LOOP_STEP_BYTES: u32 = 4;
+
 /// The image whose linker script places a span.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]

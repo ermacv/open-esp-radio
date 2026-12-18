@@ -40,6 +40,7 @@ embassy-time = { workspace = true }
 
 [build-dependencies]
 oer-chips-family-facts = { path = "../../family/facts" }
+oer-chips-family-render = { path = "../../family/render" }
 
 [lints]
 workspace = true

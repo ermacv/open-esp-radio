@@ -54,6 +54,7 @@ oer-chips-family-platform-port = { path = "../../family/platform/port", features
 
 [build-dependencies]
 oer-chips-family-facts = { path = "../../family/facts" }
+oer-chips-family-render = { path = "../../family/render" }
 
 [dev-dependencies]
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }

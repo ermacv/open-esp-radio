@@ -1,7 +1,6 @@
 use std::{collections::BTreeSet, string::String, vec::Vec};
 
 use super::*;
-use crate::generate;
 
 const RUNTIME: &[&str] = &[include_str!(
     "../../../platform/layout/linker/runtime/sections.x"
@@ -254,52 +253,6 @@ fn the_chip_s_placement_ranges_are_the_spans_bounds() {
     );
 }
 
-#[test]
-fn the_entries_copy_and_clear_the_spans_in_the_table_s_order() {
-    let sections = family().unwrap();
-    let runtime = generate::runtime_entry(&sections);
-    let order: Vec<&str> = runtime
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("la a1, "))
-        .collect();
-    assert_eq!(
-        order,
-        [
-            "__runtime_data_start",
-            "__runtime_bss_end",
-            "__runtime_isr_text_start",
-            "__runtime_critical_data_start",
-            "__runtime_critical_bss_end",
-            "__runtime_dma_data_start",
-            "__runtime_dma_bss_end",
-            "__runtime_hot_text_start",
-        ]
-    );
-    let bootstrap = generate::bootstrap_entry(&sections).unwrap();
-    assert!(bootstrap.contains("la \\reg, __bootstrap_stack_top"));
-    assert!(bootstrap.contains("la a0, __bootstrap_bss_start\n    la a1, __bootstrap_bss_end"));
-    // Every loop has labels of its own.
-    let labels: Vec<&str> = runtime.lines().filter(|line| line.ends_with(':')).collect();
-    let distinct: BTreeSet<&&str> = labels.iter().collect();
-    assert_eq!(labels.len(), distinct.len());
-}
-
-#[test]
-fn the_committed_boot_chain_files_are_the_table_s() {
-    const REGENERATE: &str = "run `cargo registers generate --chip esp32s31`";
-    let sections = family().unwrap();
-    assert!(
-        include_str!("../../../platform/layout/src/generated/zeroed-regions.rs")
-            == generate::zeroed_regions(&sections),
-        "the layout's generated/zeroed-regions.rs is not the table's: {REGENERATE}"
-    );
-    assert!(
-        include_str!("../../../platform/bootstrap/src/generated/entry.s")
-            == generate::bootstrap_entry(&sections).unwrap(),
-        "the bootstrap's generated/entry.s is not the table's: {REGENERATE}"
-    );
-}
-
 /// The region the runtime's script places output section `name` in: the
 /// word after the `>` that closes its description.
 fn placed_in(name: &str) -> Option<String> {
@@ -316,7 +269,7 @@ fn placed_in(name: &str) -> Option<String> {
 
 #[test]
 fn the_runtime_places_each_standard_section_in_the_region_the_chip_names() {
-    let (facts, _) = generate::tracked("esp32s31").unwrap();
+    let (facts, _) = crate::tracked::facts("esp32s31").unwrap();
     let memory = facts.memory.expect("memory");
     for (name, region) in memory.sections.each() {
         assert_eq!(

@@ -26,6 +26,7 @@ toml = { workspace = true }
 
 [dev-dependencies]
 oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-chips-family-render = { path = "../../../chips/family/render" }
 oer-tools-os-process = { path = "../../os/process", features = ["test-support"] }
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 # The memfds the trap exits' toolchain test hands rustc.

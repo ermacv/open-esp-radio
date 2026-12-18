@@ -119,14 +119,14 @@ mod tests {
 
     #[test]
     fn the_linker_inputs_are_generated_from_the_tracked_facts() {
-        let (facts, _) = oer_chips_family_facts::generate::tracked("esp32s31").expect("chip facts");
+        let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").expect("chip facts");
         let rom = facts.rom.as_ref().expect("ROM facts");
         let out = std::path::Path::new(env!("OUT_DIR"));
         let script = std::fs::read_to_string(out.join(super::LAYOUT.rom_script))
             .expect("generated ROM script");
         assert_eq!(
             script,
-            oer_chips_family_facts::generate::rom_script(rom).expect("ROM generation")
+            oer_chips_family_render::rom_script(rom).expect("ROM generation")
         );
         assert_eq!(
             std::fs::read(out.join("dma-window.x")).expect("staged DMA fragment"),

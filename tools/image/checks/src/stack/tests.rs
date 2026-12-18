@@ -1078,7 +1078,7 @@ fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
         let mut contract = Contract::of(
             &crate::stack::contract::tracked_profile("esp32s31"),
             crate::stack::contract::tracked_margin("esp32s31"),
-            oer_chips_family_facts::generate::Stage::Runtime,
+            oer_chips_family_facts::Stage::Runtime,
         )
         .unwrap()
         .unwrap();
@@ -1793,7 +1793,7 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
     image.roots = crate::roots::Checks {
         roots: Vec::from([crate::roots::Checked {
             symbol: "_start_trap".into(),
-            kind: oer_chips_family_facts::generate::RootKind::ExceptionEntry,
+            kind: oer_chips_family_facts::RootKind::ExceptionEntry,
             address: Address::new(0x2f00_0040),
         }]),
         bounds: Vec::from([(

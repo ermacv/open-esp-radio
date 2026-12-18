@@ -39,6 +39,7 @@ toml = { workspace = true }
 test-support = []
 
 [dev-dependencies]
+oer-chips-family-render = { path = "../../../chips/family/render" }
 oer-tools-image-checks = { path = ".", features = ["test-support"] }
 oer-portable-hot = { path = "../../../portable/hot" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
