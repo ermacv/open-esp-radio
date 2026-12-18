@@ -2,7 +2,7 @@
 //!
 //! The gate is closed whenever the data is stopped: an installation's mint
 //! gives it closed ([`GatePool`]), the port opens it on a running radio
-//! ([`DataPort::open_gate`](crate::DataPort::open_gate)) and the close-gate
+//! ([`TransmitPort::open_gate`](crate::TransmitPort::open_gate)) and the close-gate
 //! command's end gives it closed again.
 
 use oer_protocols_radio_port::{PoolPath, Root, Slot};

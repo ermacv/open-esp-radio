@@ -7,7 +7,7 @@ use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, PortRate, Protection, RetryPlan, RetryStage, RxMeta,
+    AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,

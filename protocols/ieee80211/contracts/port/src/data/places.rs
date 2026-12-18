@@ -12,8 +12,8 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use super::{
-    AggregatePpdu, Brand, Complete, DataPort, Ended, FrameSet, HEADROOM, HeaderLen, Layout,
-    LongChain, LongIn, QUEUES, Queue, Sealed, TxFacts,
+    AggregatePpdu, Brand, Complete, Ended, FrameSet, HEADROOM, HeaderLen, Layout, LongChain,
+    LongIn, QUEUES, Queue, Sealed, TransmitPort, TxFacts,
 };
 use crate::{GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan, SingleOutcome};
 
@@ -208,7 +208,7 @@ impl<'p, 'id, T: Copy> FreeQueue<'p, 'id, T> {
     /// Send `frame` in the queue's chain of one, published as `how`;
     /// `data` is what the holder keeps of it until its end. A free chain of
     /// one takes its one frame: nothing is refused.
-    pub fn send<I: InterfaceRole, P: DataPort<'id>, H>(
+    pub fn send<I: InterfaceRole, P: TransmitPort<'id>, H>(
         self,
         port: &mut P,
         frame: OneFrame<'_, P::Link<I>, P::Memory, H>,
@@ -250,7 +250,7 @@ impl<'p, 'id, T: Copy> OneOnAir<'p, 'id, T> {
     }
 
     /// The frame's end, read in place, once it ended: pulled.
-    pub fn ended<'a, P: DataPort<'id>>(
+    pub fn ended<'a, P: TransmitPort<'id>>(
         &self,
         port: &'a mut P,
         facts: TxFacts,
@@ -261,7 +261,7 @@ impl<'p, 'id, T: Copy> OneOnAir<'p, 'id, T> {
 
     /// Settle the ended frame: its body goes home and the queue is free
     /// again. What the holder kept of it comes back.
-    pub fn settle<P: DataPort<'id>>(
+    pub fn settle<P: TransmitPort<'id>>(
         self,
         port: &mut P,
         home: &mut impl FnMut(P::Memory),
@@ -477,7 +477,7 @@ impl<'id, M, const SLOTS: usize> LongPlace<'id, M, SLOTS> {
 
 impl<'p, 'id, M, const SLOTS: usize> IdleLong<'p, 'id, M, SLOTS> {
     /// Open the chain for `link` of the interface `I` and `tid`.
-    pub fn open<I: InterfaceRole, P: DataPort<'id>>(
+    pub fn open<I: InterfaceRole, P: TransmitPort<'id>>(
         self,
         port: &mut P,
         link: &P::Link<I>,
@@ -514,7 +514,7 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
     /// # Errors
     ///
     /// The chain's descriptors are full.
-    pub fn place<'a, P: DataPort<'id>>(
+    pub fn place<'a, P: TransmitPort<'id>>(
         &'a mut self,
         port: &'a mut P,
         length: MpduLength<P::Caps>,
@@ -527,7 +527,7 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
     }
 
     /// Withdraw its frames: each body goes home, and the chain is idle.
-    pub fn withdraw<P: DataPort<'id>>(
+    pub fn withdraw<P: TransmitPort<'id>>(
         self,
         port: &mut P,
         home: &mut impl FnMut(P::Memory),
@@ -545,7 +545,7 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
     /// the rate admits, one frame at least. The others stay in their places
     /// with no attempt spent. The queue's place is carried until the
     /// settlement.
-    pub fn publish<T: Copy, P: DataPort<'id>>(
+    pub fn publish<T: Copy, P: TransmitPort<'id>>(
         self,
         queue: FreeQueue<'_, 'id, T>,
         port: &mut P,
@@ -575,7 +575,7 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
     }
 }
 
-impl<'id, P: DataPort<'id>, M: LongIn<<P::Layout as Layout>::Longs>, const SLOTS: usize>
+impl<'id, P: TransmitPort<'id>, M: LongIn<<P::Layout as Layout>::Longs>, const SLOTS: usize>
     FramePlace<'_, '_, 'id, P, M, SLOTS>
 {
     /// Write the frame: the body by its handle, in place, the header once
@@ -608,7 +608,7 @@ impl<'p, 'id, M, const SLOTS: usize> LongOnAir<'p, 'id, M, SLOTS> {
     }
 
     /// The chain's end, read in place, once it ended: pulled.
-    pub fn ended<'a, P: DataPort<'id>>(
+    pub fn ended<'a, P: TransmitPort<'id>>(
         &self,
         port: &'a mut P,
         facts: TxFacts,
@@ -623,7 +623,7 @@ impl<'p, 'id, M, const SLOTS: usize> LongOnAir<'p, 'id, M, SLOTS> {
     /// Settle the ended chain: the frames of `keep` stay in their places
     /// for a retry, every other body goes home, and its queue's place is
     /// free again.
-    pub fn settle<T: Copy, P: DataPort<'id>>(
+    pub fn settle<T: Copy, P: TransmitPort<'id>>(
         self,
         port: &mut P,
         keep: FrameSet,

@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `P: TransmitPort<'_>` is not satisfied
+  --> tests/ui/place_needs_transmit.rs:14:23
+   |
+14 |     let _ = one.ended(port, TxFacts::DUE, now); // ui-error: E0277
+   |                 ----- ^^^^ the trait `TransmitPort<'_>` is not implemented for `P`
+   |                 |
+   |                 required by a bound introduced by this call
+   |
+note: required by a bound in `OneOnAir::<'p, 'id, T>::ended`
+  --> src/data/places.rs
+   |
+   |     pub fn ended<'a, P: TransmitPort<'id>>(
+   |                         ^^^^^^^^^^^^^^^^^ required by this bound in `OneOnAir::<'p, 'id, T>::ended`
+help: consider further restricting type parameter `P` with trait `TransmitPort`
+   |
+ 7 | pub fn end<'p, 'id, P: ReceivePort<'id> + oer_protocols_ieee80211_contracts_port::TransmitPort<'_>>(
+   |                                         ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++

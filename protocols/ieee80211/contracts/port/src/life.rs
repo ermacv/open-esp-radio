@@ -25,7 +25,7 @@ use core::marker::PhantomData;
 
 use oer_protocols_radio_port::{PoolBuilder, PoolPath, PoolSet, Root};
 
-use crate::{GateClosed, GateIssuer, GateLent, GatePool};
+use crate::{AmpduRate, GateClosed, GateIssuer, GateLent, GatePool, PortRate};
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
@@ -273,15 +273,20 @@ impl<D: crate::Layout> PoolSet for PortPools<D> {
     }
 }
 
-/// The radio's life, as a port gives it (section 3).
-pub trait RadioPort<'id> {
+/// What every part of a port names: its capabilities and the layout of
+/// the installations it serves. Types alone.
+pub trait PortBase<'id> {
     /// The port's capabilities.
     type Caps: crate::Ieee80211Capabilities;
-    /// The channel a start or a retune is given.
-    type Channel: Copy;
     /// The layout of the installations the port serves: a port serves the
     /// layouts it is implemented for, and another does not build.
     type Layout: crate::Layout;
+}
+
+/// The radio's life, as a port gives it (section 3).
+pub trait RadioPort<'id>: PortBase<'id> {
+    /// The channel a start or a retune is given.
+    type Channel: Copy;
     /// What a release gives back: the hardware the installation held.
     type Released<'a>
     where
@@ -350,4 +355,31 @@ pub trait RadioPort<'id> {
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;
+
+    /// The channel the port runs on.
+    fn channel(&self) -> crate::Channel;
+
+    /// What the port aggregates.
+    fn ampdu_capabilities(&self) -> crate::AmpduCapabilities;
+
+    /// The rate, when the port's capabilities send it on its channel: a
+    /// check of the caller's value. Only this mints a [`PortRate`], which
+    /// holds for the installation.
+    fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'id, Self::Caps>> {
+        if <Self::Caps as crate::Ieee80211Capabilities>::CAPS.supports_rate(rate, self.channel()) {
+            Some(PortRate::checked(rate))
+        } else {
+            None
+        }
+    }
+
+    /// The rate, when the port aggregates at it.
+    fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
+        let capabilities = self.ampdu_capabilities();
+        (capabilities
+            .formats
+            .contains(crate::PhyFormat::of_rate(rate.get()))
+            && capabilities.max_length.at(rate.get()).is_ok())
+        .then(|| AmpduRate::checked(rate))
+    }
 }
