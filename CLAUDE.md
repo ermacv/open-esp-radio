@@ -191,8 +191,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **A level is a guard.** A level of hardware that is set up and
   taken down is a guard: a value that borrows its parent level
   and the part it uses, made before the level's first write, whose
-  destructor is the level's stop. So a level is up exactly while
-  its guard exists, every way out of a scope (an error, its end, a
+  destructor is the level's stop. So a level is up no longer than
+  its guard lives, every way out of a scope (an error, its end, a
   future let go) takes the levels down in the reverse of their
   set-up, and no path of failure is written. A destructor's stop
   has no wait: its writes and their bounded settles. An end that
@@ -203,7 +203,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   own failure. Such a level is run by its scope and held by no
   procedure. What a destructor's writes observed
   goes to the diagnostic record. A guard is never forgotten
-  (`mem::forget`). A state that alternates without nesting is a
+  (`mem::forget`, or any other way of leaking it): a forgotten guard
+  leaves its level up until the level around it is taken down, and
+  the lints hold the spelling, not the property. A state that
+  alternates without nesting is a
   state inside its level, not a guard. A level its owner must
   remember to take down, and a record of how far a set-up came,
   are debt to remove, never a precedent to repeat.
