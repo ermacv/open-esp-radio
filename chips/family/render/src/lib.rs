@@ -504,7 +504,7 @@ mod tests {
         assert_eq!(chip.used, 0b11);
         let one = chip.clone().used_by(0b01).unwrap();
         let entries = |vectors: &Vectors| -> Vec<String> {
-            vectors::assembly(&vectors)
+            vectors::assembly(vectors)
                 .lines()
                 .filter(|line| line.contains("ISR_ENTRY "))
                 .map(str::to_owned)

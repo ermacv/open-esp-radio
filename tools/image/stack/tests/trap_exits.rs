@@ -77,12 +77,12 @@ fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
 /// [`runtime`] as a `cfg(oer_trace)` build assembles it when `trace`: each
 /// entry also records the interrupted `ra` in the hart's word.
 fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
-    let generated = held("generated.s", vectors::assembly(&chip).as_bytes());
+    let generated = held("generated.s", vectors::assembly(chip).as_bytes());
     let markers = held(
         "vector-markers.rs",
-        vectors::vector_markers(&chip).as_bytes(),
+        vectors::vector_markers(chip).as_bytes(),
     );
-    let symbols = held("stack-symbols.rs", stacks::symbols(&chip).as_bytes());
+    let symbols = held("stack-symbols.rs", stacks::symbols(chip).as_bytes());
     let sections = held(
         "section-symbols.rs",
         sections::runtime_symbols(&oer_chips_family_facts::sections::family().unwrap()).as_bytes(),
@@ -179,7 +179,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
             "include!(concat!(env!(\"OUT_DIR\"), \"/section-symbols.rs\"))",
             &format!("include!({:?})", sections.1),
         );
-    let tables = vectors::vector_tables(&chip).expect("vector tables");
+    let tables = vectors::vector_tables(chip).expect("vector tables");
     let harts = chip.harts;
     let slots = chip.slots;
     let mtvec_alignment = chip.mtvec_alignment;

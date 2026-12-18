@@ -2,8 +2,8 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use oer_chips_family_facts::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
 use oer_chips_family_facts::roots::entry_symbols;
+use oer_chips_family_facts::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
 use oer_chips_family_facts::{Result, RuntimeRegion, Vectors};
 
 /// The first lines of the committed coverage file: the door that writes it

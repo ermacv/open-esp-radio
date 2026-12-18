@@ -5,8 +5,8 @@
 use oer_portable_address_space::Offset;
 use oer_tools_chip_profile::Profile;
 
-use oer_chips_family_facts::{InterruptContract, Memory};
 use oer_chips_family_facts::roots::{Root, Stage};
+use oer_chips_family_facts::{InterruptContract, Memory};
 
 /// The chip's address map and interrupt contract, and the stack policy's
 /// margin above an interrupt stack's proven bound.
