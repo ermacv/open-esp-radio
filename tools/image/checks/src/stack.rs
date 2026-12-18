@@ -586,7 +586,10 @@ impl Image {
             }
         }
         resolutions.extend(oer_tools_image_stack::classes::resolutions(
-            &view, &sizes, taken,
+            &view,
+            &sizes,
+            taken,
+            &waker_vtable.into_iter().flatten().collect(),
         ));
         // A compiler's jump tables, placed by their structure; a table that
         // fails it refuses every bound.
