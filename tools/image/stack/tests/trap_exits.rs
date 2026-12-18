@@ -178,6 +178,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let tables = chip.vector_tables().expect("vector tables");
     let harts = chip.harts;
     let slots = chip.slots;
+    let mtvec_alignment = chip.mtvec_alignment;
     let source = format!(
         r#"
 #![no_std]
@@ -201,6 +202,11 @@ mod trap {{
 }}
 mod layout {{
     {layout}
+}}
+// The runtime's generated `vectors` module, of which its assembly reads
+// the one constant below.
+mod vectors {{
+    pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec_alignment};
 }}
 mod stacks {{
     use crate::{{clic, machine::status, tcontrol, trigger}};
