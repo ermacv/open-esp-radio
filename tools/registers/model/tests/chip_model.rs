@@ -16,7 +16,9 @@ use oer_tools_registers_contracts::{FactAccuracy, NameOrigin};
 use oer_tools_registers_model::{
     RegisterEvidenceSet,
     analog::AnalogAddress,
-    chip_model::{ChipModel, Error, ErrorKind, Field, FieldClass, Geometry, Location},
+    chip_model::{
+        ChipModel, Error, ErrorKind, Facts, FactsMemory, Field, FieldClass, Geometry, Location,
+    },
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn StdError>>;
@@ -365,9 +367,7 @@ sources = ["SRC_HEADER"]
 
 [[ram-regions]]
 name = "dma-window"
-base = 0x40800000
-size = 0x10000
-sources = ["SRC_HEADER"]
+memory = "internal-sram"
 
 [[layout-placements]]
 layout = "RX_DESCRIPTOR"
@@ -382,12 +382,27 @@ const REGCLK_STRIDE: u64 = 4;
 const BBPLL_CODE: u8 = 0x66;
 const OC_DIV_INDEX: u8 = 0x02;
 
+/// The facts every fixture chip takes: an internal SRAM of the `dma`
+/// kind, which its DMA window names.
+fn facts() -> Facts {
+    Facts {
+        geometry: None,
+        memory: vec![FactsMemory {
+            place: oer_tools_chip_facts::MemoryPlace::InternalSram,
+            base: 0x4080_0000,
+            size: 0x1_0000,
+            kind: oer_tools_chip_facts::RegionKind::Dma,
+        }],
+    }
+}
+
 /// One fixture chip in its own file system.
 struct Fixture {
     fs: Memory,
     dir: PathBuf,
-    /// The chip's facts the model takes, none for a chip without them.
-    facts: Option<Geometry>,
+    /// The chip's facts the model takes: the memory map's internal SRAM
+    /// the root's DMA window names ([`facts`]), and a case's geometry.
+    facts: Facts,
 }
 
 impl Fixture {
@@ -395,7 +410,7 @@ impl Fixture {
         let fixture = Self {
             fs: Memory::new(),
             dir: Path::new("/registers").to_owned(),
-            facts: None,
+            facts: facts(),
         };
         for (path, text) in [
             ("evidence.toml", EVIDENCE),
@@ -455,7 +470,7 @@ sources = ["SRC_HEADER"]
             &self.fs,
             &self.dir.join("root.toml"),
             &self.evidence()?,
-            self.facts,
+            &self.facts,
         )?)
     }
 
@@ -464,7 +479,7 @@ sources = ["SRC_HEADER"]
             &self.fs,
             &self.dir.join("root.toml"),
             &self.evidence()?,
-            self.facts,
+            &self.facts,
         ) {
             Ok(_) => Err("the fixture loaded".into()),
             Err(error) => Ok(error),
@@ -1032,8 +1047,8 @@ rejects!(
 rejects!(
     ram_region_overlaps_instance,
     "root.toml",
-    "base = 0x40800000",
-    "base = 0x6000a000",
+    "[[layout-placements]]",
+    "[[ram-regions]]\nname = \"work-ram\"\nview = \"cpu\"\nbase = 0x6000a000\nsize = 0x100\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]",
     ErrorKind::AddressOverlap(_)
 );
 
@@ -1130,8 +1145,8 @@ rejects!(
 rejects!(
     ram_region_empty,
     "root.toml",
-    "size = 0x10000",
-    "size = 0",
+    "[[layout-placements]]",
+    "[[ram-regions]]\nname = \"work-ram\"\nview = \"cpu\"\nbase = 0x40900000\nsize = 0\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]",
     ErrorKind::RamRegion(_)
 );
 
@@ -1210,7 +1225,7 @@ rejects!(
     duplicate_ram_region,
     "root.toml",
     "[[layout-placements]]",
-    "[[ram-regions]]\nname = \"dma-window\"\nbase = 0x40900000\nsize = 0x100\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]",
+    "[[ram-regions]]\nname = \"dma-window\"\nmemory = \"internal-sram\"\n\n[[layout-placements]]",
     ErrorKind::Duplicate(_)
 );
 
@@ -1360,7 +1375,7 @@ fn root_checks_same_geometry_after_placement() -> TestResult {
         fixture.write(
             "root.toml",
             &format!(
-                "{}\n[[ram-regions]]\nname = \"other-ram\"\nbase = 0x40900000\nsize = 0x10000\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]\nlayout = \"TX_DESCRIPTOR\"\nregions = [\"{region}\"]\n",
+                "{}\n[[ram-regions]]\nname = \"other-ram\"\nview = \"cpu\"\nbase = 0x40900000\nsize = 0x10000\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]\nlayout = \"TX_DESCRIPTOR\"\nregions = [\"{region}\"]\n",
                 fixture.read("root.toml")?
             ),
         )?;
@@ -1824,7 +1839,7 @@ fn hart_local(hart_local: &str, harts: bool) -> TestResult<Fixture> {
         &format!("name = \"BLE\"\n{hart_local}\ntype = \"BLE\""),
     )?;
     if harts {
-        fixture.facts = Some(Geometry::new(2, 0, 48, 3)?);
+        fixture.facts.geometry = Some(Geometry::new(2, 0, 48, 3)?);
     }
     Ok(fixture)
 }

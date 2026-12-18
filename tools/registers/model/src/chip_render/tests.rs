@@ -122,8 +122,13 @@ fn a_policy_record_that_renders_nothing_is_refused() {
     )]);
     let evidence = RegisterEvidenceSet::load_all(&plain_zero, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    let model = ChipModel::load(&plain_zero, &at("chip.toml"), &evidence, None)
-        .expect("the fixture root loads");
+    let model = ChipModel::load(
+        &plain_zero,
+        &at("chip.toml"),
+        &evidence,
+        &synthetic::facts_at(&plain_zero, &at("platform.toml")).expect("the fixture facts"),
+    )
+    .expect("the fixture root loads");
     let error = ChipPolicy::load(&plain_zero, &at("policy.toml"), &model, &evidence)
         .expect_err("a zero write of a plain word renders nothing");
     assert!(error.to_string().contains("clear_command"), "{error}");
@@ -178,8 +183,13 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
             ]);
             let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
                 .expect("evidence");
-            let model =
-                ChipModel::load(&directory, &at("chip.toml"), &evidence, None).expect("model");
+            let model = ChipModel::load(
+                &directory,
+                &at("chip.toml"),
+                &evidence,
+                &synthetic::facts_at(&directory, &at("platform.toml")).expect("facts"),
+            )
+            .expect("model");
             assert!(
                 ChipPolicy::load(&directory, &at("policy.toml"), &model, &evidence).is_err(),
                 "{publication} beside {sibling} was admitted"
@@ -480,7 +490,7 @@ fn instance_families_follow_one_and_three_harts() {
         ]);
         let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")]).unwrap();
         let facts = synthetic::facts_at(&directory, &at("platform.toml")).unwrap();
-        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence, facts).unwrap();
+        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence, &facts).unwrap();
         assert_eq!(
             model
                 .instances()
@@ -644,7 +654,8 @@ fn model_rejection(edits: &[(&str, &str, &str)]) -> String {
     let directory = edited(edits);
     let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    match ChipModel::load(&directory, &at("chip.toml"), &evidence, None) {
+    let facts = synthetic::facts_at(&directory, &at("platform.toml")).expect("the fixture facts");
+    match ChipModel::load(&directory, &at("chip.toml"), &evidence, &facts) {
         Ok(_) => panic!("the edited fixture loads"),
         Err(error) => error.to_string(),
     }

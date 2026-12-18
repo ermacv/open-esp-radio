@@ -142,7 +142,7 @@ impl Chip {
         let evidence = RegisterEvidenceSet::load_all(fs, &catalogs)?;
         let facts = facts(fs, root, chip)?;
         let model =
-            chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence, facts)?;
+            chip_model::ChipModel::load(fs, &directory.join("chip.toml"), &evidence, &facts)?;
         Ok(Self {
             directory,
             evidence,
@@ -164,40 +164,62 @@ impl Chip {
     }
 }
 
-/// The geometry the model takes from the facts of `chip` below `root` in
-/// `fs` (`oer-tools-chip-facts`, resolved through its layers); none for a
-/// chip without facts or without `[interrupts]`.
+/// What the model takes from the facts of `chip` below `root` in `fs`
+/// (`oer-tools-chip-facts`, resolved through its layers); the default for
+/// a chip without facts.
 fn facts(
     fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
-) -> std::result::Result<Option<chip_model::Geometry>, ChipError> {
+) -> std::result::Result<chip_model::Facts, ChipError> {
     let supported = oer_tools_chip_profile::supported(fs, root)
         .map_err(|error| ChipError::Facts(error.to_string()))?;
     if !supported.iter().any(|id| id == chip) {
-        return Ok(None);
+        return Ok(chip_model::Facts::default());
     }
     let facts = oer_tools_chip_profile::Profile::load(fs, root, chip)
         .map_err(|error| ChipError::Facts(error.to_string()))?
         .facts;
-    geometry(&facts).map_err(ChipError::Facts)
+    model_facts(&facts).map_err(ChipError::Facts)
 }
 
-/// The geometry of `facts`' `[interrupts]`, none without it.
-pub fn geometry(
+/// What the model takes from `facts`: the geometry of its `[interrupts]`,
+/// none without it, and every place of its memory map with attributes.
+pub fn model_facts(
     facts: &oer_tools_chip_facts::Facts,
-) -> std::result::Result<Option<chip_model::Geometry>, String> {
-    let Some(interrupts) = &facts.interrupts else {
-        return Ok(None);
+) -> std::result::Result<chip_model::Facts, String> {
+    let geometry = match &facts.interrupts {
+        None => None,
+        Some(interrupts) => {
+            let harts = u32::try_from(interrupts.harts.len()).map_err(|error| error.to_string())?;
+            Some(chip_model::Geometry::new(
+                harts,
+                interrupts.boot_hart,
+                interrupts.lines,
+                u32::from(interrupts.control_bits),
+            )?)
+        }
     };
-    let harts = u32::try_from(interrupts.harts.len()).map_err(|error| error.to_string())?;
-    chip_model::Geometry::new(
-        harts,
-        interrupts.boot_hart,
-        interrupts.lines,
-        u32::from(interrupts.control_bits),
-    )
-    .map(Some)
+    let memory = facts.memory.as_ref().map_or_else(Vec::new, |memory| {
+        let places = core::iter::once(oer_tools_chip_facts::MemoryPlace::InternalSram).chain(
+            memory
+                .regions()
+                .into_iter()
+                .map(|mapped| oer_tools_chip_facts::MemoryPlace::Mapped(mapped.name)),
+        );
+        places
+            .filter_map(|place| {
+                let (region, attributes) = memory.place(place)?;
+                Some(chip_model::FactsMemory {
+                    place,
+                    base: u64::from(region.origin()),
+                    size: u64::from(region.length()),
+                    kind: attributes.kind,
+                })
+            })
+            .collect()
+    });
+    Ok(chip_model::Facts { geometry, memory })
 }
 
 /// The UTF-8 text of the file at `path` in `fs`: text that is not UTF-8

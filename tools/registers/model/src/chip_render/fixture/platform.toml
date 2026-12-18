@@ -1,0 +1,8 @@
+# The synthetic chip's facts as the model takes them (`synthetic::facts_at`):
+# the place of the memory map its DMA window names. A case that gives the
+# chip harts writes `[interrupts]` before it (`synthetic::platform`).
+[[memory]]
+place = "internal-sram"
+base = 0x40800000
+size = 0x10000
+kind = "dma"

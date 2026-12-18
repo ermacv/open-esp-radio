@@ -18,7 +18,7 @@ use oer_tools_os_durable::{FileSystem as _, Memory};
 
 use oer_tools_registers_model::{
     RegisterEvidenceSet,
-    chip_model::ChipModel,
+    chip_model::{ChipModel, Facts, FactsMemory},
     chip_policy::{ChipPolicy, Claim, Error, ErrorKind, Holder, PartId},
 };
 
@@ -429,9 +429,7 @@ sources = ["SRC_HEADER"]
 
 [[ram-regions]]
 name = "dma-window"
-base = 0x40800000
-size = 0x10000
-sources = ["SRC_HEADER"]
+memory = "internal-sram"
 
 [[layout-placements]]
 layout = "RX_DESCRIPTOR"
@@ -660,7 +658,16 @@ impl Fixture {
     /// The fixture's evidence and model, loaded.
     fn model(&self) -> TestResult<(RegisterEvidenceSet, ChipModel)> {
         let evidence = RegisterEvidenceSet::load_all(&self.fs, &[self.dir.join("evidence.toml")])?;
-        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, None)?;
+        let facts = Facts {
+            geometry: None,
+            memory: vec![FactsMemory {
+                place: oer_tools_chip_facts::MemoryPlace::InternalSram,
+                base: 0x4080_0000,
+                size: 0x1_0000,
+                kind: oer_tools_chip_facts::RegionKind::Dma,
+            }],
+        };
+        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, &facts)?;
         Ok((evidence, model))
     }
 

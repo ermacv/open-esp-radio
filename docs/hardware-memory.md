@@ -210,7 +210,8 @@ reviews for nonexistent entities, duplicate reviews and an explicit review
 identical to its applicable default are errors.
 
 The root's `[[ram-regions]]` hold the RAM regions the layouts name
-(`dma-window`), so the DMA window has one source.
+(`dma-window`); the `dma-window` row names the memory facts' DMA place and
+takes its bounds from them, so the DMA window has one source.
 
 The generator emits, in the chip's PAC (`generated.rs`):
 

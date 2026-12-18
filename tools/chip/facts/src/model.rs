@@ -138,19 +138,37 @@ pub enum PmaRange {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PmaRegion {
     pub name: String,
-    pub region: PmaPlace,
+    pub region: MemoryPlace,
 }
 
-/// The region a PMA range takes its bounds and attributes from.
+/// A place of the memory map another fact names (a PMA range, the
+/// register model's RAM region): its bounds and attributes are the
+/// memory map's ([`Memory::place`]).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum PmaPlace {
+pub enum MemoryPlace {
     /// The chip's whole internal SRAM, the ROM's and the boot chain's
     /// reserves included, with the `sram` region's attributes.
     InternalSram,
     /// A region of the memory map.
     #[serde(untagged)]
     Mapped(RegionName),
+}
+
+impl MemoryPlace {
+    /// The name as the facts write it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InternalSram => "internal-sram",
+            Self::Mapped(region) => region.as_str(),
+        }
+    }
+}
+
+impl core::fmt::Display for MemoryPlace {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        out.write_str(self.as_str())
+    }
 }
 
 /// A PMA range of explicit bounds, access and cacheability.
@@ -501,6 +519,21 @@ impl Memory {
             .into_iter()
             .find(|mapped| mapped.name == name)
             .map(|mapped| mapped.region)
+    }
+
+    /// The bounds and attributes of `place`; `None` for a region the chip
+    /// does not map or one without attributes.
+    pub fn place(&self, place: MemoryPlace) -> Option<(Region, Attributes)> {
+        match place {
+            MemoryPlace::InternalSram => {
+                Some((self.internal_sram, *self.attributes.get(&RegionName::Sram)?))
+            }
+            MemoryPlace::Mapped(name) => self
+                .regions()
+                .into_iter()
+                .find(|mapped| mapped.name == name)
+                .map(|mapped| (mapped.region, mapped.attributes)),
+        }
     }
 
     /// Every region the chip maps with its attributes, the narrower first:
