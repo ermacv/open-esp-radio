@@ -431,6 +431,10 @@ fn loader_fixture(
             staged.flash_tuning_reference_bytes
         ))
         .arg(format!(
+            "--defsym=FLASH_TUNING_PAGE_BYTES={}",
+            staged.flash_tuning_page_bytes
+        ))
+        .arg(format!(
             "--defsym=RETAINED_ORIGIN={}",
             memory.retained.unwrap().origin()
         ))

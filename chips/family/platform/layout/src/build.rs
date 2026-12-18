@@ -337,6 +337,7 @@ pub fn configure_bootstrap(
         "FLASH_TUNING_REFERENCE_BYTES",
         layout.flash_tuning_reference_bytes,
     );
+    out.defsym("FLASH_TUNING_PAGE_BYTES", layout.flash_tuning_page_bytes);
     out.print(bin);
     Ok(())
 }

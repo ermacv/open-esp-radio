@@ -330,6 +330,13 @@ mmu-page-bytes = 0x1_0000
 # `components/esp_system/ld/esp32s31/memory.ld.in:37-45`
 # (irom origin 0x40000020; 0x20 accounts for image and segment headers).
 image-segment-header-bytes = 0x20
+# The page of the bootstrap's flash timing sweep (`Flash::tune_120mhz`,
+# `chips/family/boot/src/flash.rs`): it compares whole pages of the cold
+# reference span, each starting on a page both at its flash address and at
+# its mapped address.
+#
+# SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
+flash-tuning-page-bytes = 0x1000
 
 # The bootstrap's entries (chips/family/platform/bootstrap `entry.rs`): the
 # ELF entry point the second-stage bootloader enters, and the exception entry

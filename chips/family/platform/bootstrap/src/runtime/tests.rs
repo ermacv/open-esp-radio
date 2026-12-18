@@ -20,6 +20,7 @@ const LAYOUT: Layout = Layout {
     harts: 1,
     boot_hart: 0,
     flash_tuning_reference_bytes: 0,
+    flash_tuning_page_bytes: 4096,
     rom_script: "",
 };
 

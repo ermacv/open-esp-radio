@@ -28,7 +28,7 @@ SECTIONS {
     /* Flash::tune_120mhz consumes cold XIP pages. Runtime copying happens
        first, so keep a disjoint page-aligned reference span for the sweep.
        A chip whose bootstrap does not tune Flash keeps it empty. */
-    . = ALIGN(4096);
+    . = ALIGN(FLASH_TUNING_PAGE_BYTES);
     __bootstrap_flash_tuning_reference_start = ABSOLUTE(.);
     *(.flash_tuning.reference);
     __bootstrap_flash_tuning_reference_end = ABSOLUTE(.);
@@ -36,7 +36,7 @@ SECTIONS {
   } > FLASH_XIP
 }
 
-ASSERT((__bootstrap_flash_tuning_reference_start & 0xfff) == 0 &&
+ASSERT((__bootstrap_flash_tuning_reference_start % FLASH_TUNING_PAGE_BYTES) == 0 &&
        (__bootstrap_flash_tuning_reference_end - __bootstrap_flash_tuning_reference_start) >=
            FLASH_TUNING_REFERENCE_BYTES,
        "Flash tuning reference must span the layout's aligned reference bytes");

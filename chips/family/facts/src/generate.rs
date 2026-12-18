@@ -210,6 +210,7 @@ pub fn layout(
          \x20   harts: {harts},\n\
          \x20   boot_hart: {boot_hart},\n\
          \x20   flash_tuning_reference_bytes: {tuning:#x},\n\
+         \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
          \x20   rom_script: {script:?},\n\
          }};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
@@ -237,6 +238,7 @@ pub fn layout(
         boot_hart = interrupts.boot_hart,
         irq = analysis_isr_stack_bytes,
         tuning = staged.flash_tuning_reference_bytes,
+        tuning_page = staged.flash_tuning_page_bytes,
         script = rom.linker_script,
     );
     Ok(text)
@@ -1067,6 +1069,7 @@ mod tests {
             "analysis_stack_bytes: 0x4000,",
             "stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
+            "flash_tuning_page_bytes: 0x1000,",
             "mmu_page_bytes: 0x10000,",
             "rom_script: \"rom/esp32s31-eco0.x\",",
         ] {

@@ -148,6 +148,9 @@ pub struct Layout {
     /// The Flash span the bootstrap keeps cold for its Flash timing tuning;
     /// zero on a chip whose bootstrap does not tune Flash.
     pub flash_tuning_reference_bytes: u32,
+    /// The page of the flash timing sweep, on which the tuning span starts
+    /// (`[staged] flash-tuning-page-bytes`).
+    pub flash_tuning_page_bytes: u32,
     /// The ROM symbol script of the chip's `linker` directory the images link
     /// with, such as `rom/esp32s31-eco0.x` (`[rom] linker-script`).
     pub rom_script: &'static str,
