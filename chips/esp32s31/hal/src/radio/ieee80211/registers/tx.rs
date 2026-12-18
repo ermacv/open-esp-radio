@@ -150,14 +150,10 @@ pub enum MacTxPrepareRefused {
 /// A refusal of a chain that no later attempt changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacTxPrepareFault {
-    /// The program was bound to another chain; nothing was written.
-    ForeignProgram,
     /// The queue names another chain, at this address: it was prepared for
     /// that one since, or the hardware reads back something else. Nothing
     /// was started.
     ChainNotNamed { named: u32 },
-    /// This hardware backend programs no such PPDU; nothing was written.
-    Unsupported,
 }
 
 /// Whether a program's descriptor address names the authority's chain.
@@ -461,7 +457,6 @@ impl QueueFields {
 /// geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacLegacyTxProgram {
-    descriptor_head: DmaRef<WifiTxDmaDescriptor>,
     parameters: MacLegacyTxParameters,
     fields: QueueFields,
     signal: U32<{ oer_chips_esp32s31_pac::wifi_mac::plcp1::LEGACY_SIGNAL_WIDTH }>,
@@ -473,16 +468,13 @@ impl MacLegacyTxProgram {
         self.parameters.rate
     }
 
-    /// Control frame retained with this descriptor-bound program.
+    /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
     }
 
-    /// Bind one semantic legacy publication to its prepared DMA authority.
-    pub fn new(
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        parameters: MacLegacyTxParameters,
-    ) -> Option<Self> {
+    /// The legacy program of `parameters`; `None` when a number is wider than its field.
+    pub fn new(parameters: MacLegacyTxParameters) -> Option<Self> {
         let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
@@ -497,7 +489,6 @@ impl MacLegacyTxProgram {
         };
 
         Some(Self {
-            descriptor_head: dma.descriptor_head(),
             parameters,
             fields,
             signal,
@@ -686,7 +677,6 @@ pub struct MacHtTxParameters {
 /// authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHtTxProgram {
-    descriptor_head: DmaRef<WifiTxDmaDescriptor>,
     parameters: MacHtTxParameters,
     fields: QueueFields,
     length: U32<{ oer_chips_esp32s31_pac::wifi_mac::data_length::HT40_LENGTH_WIDTH }>,
@@ -695,7 +685,7 @@ pub struct MacHtTxProgram {
 }
 
 impl MacHtTxProgram {
-    /// Control frame retained with this descriptor-bound program.
+    /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
     }
@@ -710,11 +700,8 @@ impl MacHtTxProgram {
         self.parameters.aifsn
     }
 
-    /// Bind one semantic HT publication to its prepared DMA authority.
-    pub fn new(
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        parameters: MacHtTxParameters,
-    ) -> Option<Self> {
+    /// The HT program of `parameters`; `None` when a number is wider than its field or the counts disagree with the format.
+    pub fn new(parameters: MacHtTxParameters) -> Option<Self> {
         let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
@@ -741,7 +728,6 @@ impl MacHtTxProgram {
             return None;
         };
         Some(Self {
-            descriptor_head: dma.descriptor_head(),
             parameters,
             fields,
             length,
@@ -839,7 +825,6 @@ pub struct MacHeTxParameters {
 /// HAL-owned transaction for one bounded HE SU PPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxProgram {
-    descriptor_head: DmaRef<WifiTxDmaDescriptor>,
     parameters: MacHeTxParameters,
     fields: QueueFields,
     descriptor_count:
@@ -851,15 +836,12 @@ pub struct MacHeTxProgram {
 }
 
 impl MacHeTxProgram {
-    /// Control frame retained with this descriptor-bound program.
+    /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
     }
 
-    pub fn new(
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        parameters: MacHeTxParameters,
-    ) -> Option<Self> {
+    pub fn new(parameters: MacHeTxParameters) -> Option<Self> {
         let fields = QueueFields::new(
             parameters.timeout,
             parameters.scheduler_priority,
@@ -886,7 +868,6 @@ impl MacHeTxProgram {
             return None;
         };
         Some(Self {
-            descriptor_head: dma.descriptor_head(),
             parameters,
             fields,
             descriptor_count,
@@ -1289,12 +1270,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         queue: MacTxQueueIndex,
         program: MacLegacyTxProgram,
     ) -> Result<(), MacTxPrepareRefused> {
-        if dma.descriptor_head() != program.descriptor_head {
-            return Err(MacTxPrepareRefused::Fault(
-                MacTxPrepareFault::ForeignProgram,
-            ));
-        }
-        self.prepare_legacy_mac_tx(queue, program)?;
+        self.begin_mac_tx(queue)?;
+        self.write_legacy_mac_tx(queue, dma.descriptor_head(), program);
         queue::configure_protection(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
@@ -1310,12 +1287,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         queue: MacTxQueueIndex,
         program: MacHtTxProgram,
     ) -> Result<(), MacTxPrepareRefused> {
-        if dma.descriptor_head() != program.descriptor_head {
-            return Err(MacTxPrepareRefused::Fault(
-                MacTxPrepareFault::ForeignProgram,
-            ));
-        }
-        self.prepare_ht_mac_tx(queue, program)?;
+        self.begin_mac_tx(queue)?;
+        self.write_ht_mac_tx(queue, dma.descriptor_head(), program);
         queue::configure_protection(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
@@ -1331,12 +1304,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         queue: MacTxQueueIndex,
         program: MacHeTxProgram,
     ) -> Result<(), MacTxPrepareRefused> {
-        if dma.descriptor_head() != program.descriptor_head {
-            return Err(MacTxPrepareRefused::Fault(
-                MacTxPrepareFault::ForeignProgram,
-            ));
-        }
-        self.prepare_he_mac_tx(queue, program)?;
+        self.begin_mac_tx(queue)?;
+        self.write_he_mac_tx(queue, dma.descriptor_head(), program);
         queue::configure_protection(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
@@ -1390,37 +1359,49 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: complete hal_mac_tx_config_timeout. This precedes every
     /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
-    fn begin_mac_tx(
-        &mut self,
-        queue: MacTxQueueIndex,
-        timeout: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::TIMEOUT_WIDTH }>,
-    ) -> Result<(), MacTxPrepareRefused> {
-        let bank = queue::bank(queue);
-        let control_bank = &mut self.mac.wifi_mac_tx_queue_control;
-        let control_state = control_bank.read_control_n(bank);
+    fn begin_mac_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxPrepareRefused> {
+        let control_state = self
+            .mac
+            .wifi_mac_tx_queue_control
+            .read_control_n(queue::bank(queue));
         if control_state.enable() || control_state.valid() {
             return Err(MacTxPrepareRefused::QueueActive);
         }
-        control_bank.modify_config(bank, |w| {
-            w.set_timeout(timeout);
-        });
         Ok(())
+    }
+
+    /// `hal_mac_tx_config_timeout`: the queue's timeout, before any vector
+    /// write.
+    ///
+    /// SOURCE: complete hal_mac_tx_config_timeout. This precedes every
+    /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
+    fn write_mac_tx_timeout(
+        &mut self,
+        queue: MacTxQueueIndex,
+        timeout: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::TIMEOUT_WIDTH }>,
+    ) {
+        self.mac
+            .wifi_mac_tx_queue_control
+            .modify_config(queue::bank(queue), |w| {
+                w.set_timeout(timeout);
+            });
     }
 
     /// Program one ordinary queue up to, but excluding, its ENABLE|VALID edge.
     ///
     /// Keeping the final edge separate lets the MAC publish its software
     /// ownership state before hardware can complete the queue.
-    fn prepare_legacy_mac_tx(
+    fn write_legacy_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacLegacyTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
+    ) {
         let parameters = program.parameters;
 
-        self.begin_mac_tx(queue, program.fields.timeout)?;
+        self.write_mac_tx_timeout(queue, program.fields.timeout);
 
-        self.program_legacy_mac_tx_ppdu(queue, program);
+        self.program_legacy_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
@@ -1429,7 +1410,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             program.fields.contention_window,
             parameters.interface,
         );
-        Ok(())
     }
 
     /// The prepared CONTROL%s image of `mac_tx_set_plcp0`, stored from zero:
@@ -1583,14 +1563,11 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub(crate) fn program_legacy_mac_tx_ppdu(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacLegacyTxProgram,
     ) {
         let parameters = program.parameters;
-        self.publish_prepared_control(
-            queue,
-            program.descriptor_head,
-            parameters.response.plcp_format(),
-        );
+        self.publish_prepared_control(queue, head, parameters.response.plcp_format());
         self.publish_plcp1(
             queue,
             Plcp1 {
@@ -1627,18 +1604,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// This is deliberately separate from the legacy routine: an HT PPDU has
     /// two additional vector words and three descriptor-count RMW edges which
     /// must not be silently omitted by a shared "mostly legacy" formatter.
-    pub(crate) fn prepare_ht_mac_tx(
+    pub(crate) fn write_ht_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacHtTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
+    ) {
         let parameters = program.parameters;
 
         // SOURCE: complete hal_mac_tx_config_timeout, followed by the
         // libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu non-HE HT branch.
-        self.begin_mac_tx(queue, program.fields.timeout)?;
+        self.write_mac_tx_timeout(queue, program.fields.timeout);
 
-        self.program_ht_mac_tx_ppdu(queue, program);
+        self.program_ht_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
@@ -1647,7 +1625,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             program.fields.contention_window,
             parameters.interface,
         );
-        Ok(())
     }
 
     /// Publish the complete non-HE HT responsibility of vendor
@@ -1660,6 +1637,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub(crate) fn program_ht_mac_tx_ppdu(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacHtTxProgram,
     ) {
         let parameters = program.parameters;
@@ -1667,7 +1645,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         let bank = queue::bank(queue);
         self.publish_prepared_control(
             queue,
-            program.descriptor_head,
+            head,
             match parameters.format {
                 MacHtTxFormat::SingleMpdu => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HtSingleMpdu
@@ -1764,15 +1742,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// This is separate from HT because HE publishes two different vector
     /// words and deliberately does not write the non-HE DATA_LENGTH word.
-    fn prepare_he_mac_tx(
+    fn write_he_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacHeTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
+    ) {
         let parameters = program.parameters;
 
-        self.begin_mac_tx(queue, program.fields.timeout)?;
-        self.program_he_mac_tx_ppdu(queue, program);
+        self.write_mac_tx_timeout(queue, program.fields.timeout);
+        self.program_he_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
@@ -1781,7 +1760,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             program.fields.contention_window,
             parameters.interface,
         );
-        Ok(())
     }
 
     /// Publish the complete HE SU responsibility of vendor
@@ -1793,13 +1771,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     pub(crate) fn program_he_mac_tx_ppdu(
         &mut self,
         queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
         program: MacHeTxProgram,
     ) {
         let parameters = program.parameters;
         let bank = queue::bank(queue);
         self.publish_prepared_control(
             queue,
-            program.descriptor_head,
+            head,
             match parameters.format {
                 MacHeTxFormat::Smpdu => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HeSmpdu
@@ -2079,6 +2058,67 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         }
     }
 
+    /// Program `queue` for the chain at `head` and start it: the timeout,
+    /// the PPDU's vector words, EDCA and protection, then ENABLE|VALID, each
+    /// side fenced. Nothing is read: the caller's right is the proof the
+    /// queue holds no chain ([`TxIdle`](crate::radio::ieee80211::tx_queue::TxIdle)).
+    ///
+    /// SOURCE: the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
+    /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
+    /// protection writes), then the publication prefix of
+    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`, as
+    /// [`Self::prepare_bound_legacy_mac_tx`] and
+    /// [`Self::start_bound_mac_tx`] do without their checks.
+    pub(crate) fn start_chain_mac_tx(
+        &mut self,
+        queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
+        program: MacTxProgram,
+    ) {
+        let protection = match program {
+            MacTxProgram::Legacy(program) => {
+                self.write_legacy_mac_tx(queue, head, program);
+                program.control().protection
+            }
+            MacTxProgram::Ht(program) => {
+                self.write_ht_mac_tx(queue, head, program);
+                program.control().protection
+            }
+            MacTxProgram::He(program) => {
+                self.write_he_mac_tx(queue, head, program);
+                program.control().protection
+            }
+        };
+        queue::configure_protection(&mut self.mac.wifi_mac_tx_queue_control, queue, protection);
+        oer_portable_riscv::fence();
+        queue::publish_queue(&mut self.mac.wifi_mac_tx_queue_control, queue);
+        oer_portable_riscv::fence();
+    }
+
+    /// Detach `queue` after its completion was taken: disable it, then read
+    /// that ENABLE and VALID are clear.
+    ///
+    /// # Errors
+    ///
+    /// [`MacTxDetachStuck`]: a bit still set after the disable, which the
+    /// hardware must not do; the queue keeps its chain.
+    ///
+    /// SOURCE: `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
+    /// completion; the read of the two bits is this HAL's observation of the
+    /// disable, as [`Self::with_detached_mac_tx`] has it.
+    pub(crate) fn detach_completed_mac_tx(
+        &mut self,
+        queue: MacTxQueueIndex,
+    ) -> Result<(), MacTxDetachStuck> {
+        let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
+        queue::disable_queue(queue_control, queue);
+        oer_portable_riscv::fence();
+        if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
+            return Err(MacTxDetachStuck);
+        }
+        Ok(())
+    }
+
     /// Execute one detach transaction and consume its proof before allowing
     /// this register owner to be borrowed for another queue operation.
     pub fn with_detached_mac_tx<'registers, R>(
@@ -2120,6 +2160,19 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         )))
     }
 }
+
+/// The program of one chain's PPDU, by its format.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacTxProgram {
+    Legacy(MacLegacyTxProgram),
+    Ht(MacHtTxProgram),
+    He(MacHeTxProgram),
+}
+
+/// A queue whose ENABLE or VALID still read set after its disable: what the
+/// hardware must not do. The queue keeps its chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacTxDetachStuck;
 
 /// The fields of one PLCP1%s publication.
 #[derive(Clone, Copy)]

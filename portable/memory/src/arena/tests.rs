@@ -157,6 +157,18 @@ fn a_brand_without_shared_bytes_gives_its_whole_buffer() {
     assert_eq!(address.get(), 0x4000_2000 + 2 * 16);
     let back = arena.reclaim(release(lent, 0, 16));
     assert_eq!(arena.bytes(&back).len(), 16);
+
+    // Lending from a span gives the span's first byte.
+    let second = handles.remove(1);
+    let span = Span::<Tx>::new(5, 7).expect("inside the buffer");
+    let (lent, address) = arena.lend_span(second, span);
+    assert_eq!(address.get(), 0x4000_2000 + 16 + 5);
+    assert_eq!(arena.reclaim(release(lent, 0, 16)).index, 1);
+    // An empty span at the buffer's end gives the buffer's first byte, never
+    // the byte past the place.
+    let end = Span::<Tx>::new(16, 0).expect("the buffer's end");
+    let (_lent, address) = arena.lend_span(back, end);
+    assert_eq!(address.get(), 0x4000_2000 + 2 * 16);
 }
 
 macro_rules! geometry {

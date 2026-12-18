@@ -101,7 +101,8 @@ fn the_core_opens_with_one_write_and_the_receive_starts_with_two() {
         clock: &clock,
         writes: Vec::new(),
     };
-    let super::MacCoreOpen { .. } = open_core(&mut port);
+    let (super::MacCoreOpen { .. }, queues) = open_core(&mut port);
+    let crate::radio::ieee80211::tx_queue::TxQueues { .. } = queues;
     assert_eq!(port.kinds(), [Write::OpenCore]);
     port.writes.clear();
     start_receive(&mut port);

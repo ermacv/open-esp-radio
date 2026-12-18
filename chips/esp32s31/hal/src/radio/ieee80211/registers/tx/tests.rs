@@ -41,39 +41,35 @@ fn dma() -> ModelDma {
     ModelDma(model_reference(HEAD))
 }
 
-fn legacy_program(dma: &ModelDma) -> MacLegacyTxProgram {
-    MacLegacyTxProgram::new(
-        dma,
-        MacLegacyTxParameters {
-            control: MacTxControlFrame {
-                protection: MacTxProtection::None,
-                rate: MacLegacyRate::Ofdm6M,
-                power_primary: 0x21,
-                power_alternate: 0x22,
-            },
-            rate: MacLegacyRate::Ofdm24M,
-            signal: 0x123,
-            data_power: 0x33,
-            timeout: 0x456,
-            scheduler_priority: 0x5,
-            packet_priority: 0x6,
-            priority_count: 0x789,
-            aifsn: 0x2,
-            contention_window: 0x0f,
-            interface: MacInterface::Station,
-            response: MacLegacyTxResponse::Ack,
-            hardware_key_selector: 0x11,
+fn legacy_program() -> MacLegacyTxProgram {
+    MacLegacyTxProgram::new(MacLegacyTxParameters {
+        control: MacTxControlFrame {
+            protection: MacTxProtection::None,
+            rate: MacLegacyRate::Ofdm6M,
+            power_primary: 0x21,
+            power_alternate: 0x22,
         },
-    )
+        rate: MacLegacyRate::Ofdm24M,
+        signal: 0x123,
+        data_power: 0x33,
+        timeout: 0x456,
+        scheduler_priority: 0x5,
+        packet_priority: 0x6,
+        priority_count: 0x789,
+        aifsn: 0x2,
+        contention_window: 0x0f,
+        interface: MacInterface::Station,
+        response: MacLegacyTxResponse::Ack,
+        hardware_key_selector: 0x11,
+    })
     .expect("the parameters lie in their fields")
 }
 
 #[test]
 fn a_legacy_program_refuses_values_beyond_its_fields() {
-    let dma = dma();
-    let mut parameters = legacy_program(&dma).parameters;
+    let mut parameters = legacy_program().parameters;
     parameters.timeout = 0x1000;
-    assert!(MacLegacyTxProgram::new(&dma, parameters).is_none());
+    assert!(MacLegacyTxProgram::new(parameters).is_none());
 }
 
 #[test]
@@ -85,11 +81,7 @@ fn a_legacy_preparation_publishes_six_words_of_the_reversed_bank() {
         memory
             .owners()
             .registers
-            .prepare_bound_legacy_mac_tx(
-                &dma,
-                MacTxQueueIndex::constant::<0>(),
-                legacy_program(&dma),
-            )
+            .prepare_bound_legacy_mac_tx(&dma, MacTxQueueIndex::constant::<0>(), legacy_program(),)
             .is_ok()
     );
 
@@ -155,9 +147,11 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
     // An idle queue control; the vectors hold every bit set.
     memory.wifi_mac_tx_queue_control.fill(0);
     let mut owners = memory.owners();
-    owners
-        .registers
-        .program_legacy_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), legacy_program(&dma));
+    owners.registers.program_legacy_mac_tx_ppdu(
+        MacTxQueueIndex::constant::<0>(),
+        dma.0,
+        legacy_program(),
+    );
     let bank = queue::bank(MacTxQueueIndex::constant::<0>());
     let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
     let plcp1 = vectors.read_plcp1(bank);
@@ -192,7 +186,7 @@ fn a_busy_queue_is_not_prepared() {
         memory.owners().registers.prepare_bound_legacy_mac_tx(
             &dma,
             MacTxQueueIndex::constant::<1>(),
-            legacy_program(&dma),
+            legacy_program(),
         ),
         Err(MacTxPrepareRefused::QueueActive)
     );
@@ -203,10 +197,11 @@ fn a_busy_queue_is_not_prepared() {
 fn starting_a_bound_chain_sets_only_enable_and_valid() {
     let dma = dma();
     let mut memory = HostWords::filled(0);
-    memory
-        .owners()
-        .registers
-        .program_legacy_mac_tx_ppdu(MacTxQueueIndex::constant::<2>(), legacy_program(&dma));
+    memory.owners().registers.program_legacy_mac_tx_ppdu(
+        MacTxQueueIndex::constant::<2>(),
+        dma.0,
+        legacy_program(),
+    );
     let before = memory.clone();
     assert_eq!(
         memory
@@ -416,32 +411,13 @@ fn pti_programs_the_reversed_bank_in_five_lane_edges() {
 }
 
 #[test]
-fn a_foreign_dma_chain_is_refused_before_writes() {
-    let dma = dma();
-    let foreign = ModelDma(model_reference(HEAD + 4));
-    let before = HostWords::filled(0);
-    let mut memory = before.clone();
-    assert_eq!(
-        memory.owners().registers.prepare_bound_legacy_mac_tx(
-            &foreign,
-            MacTxQueueIndex::constant::<0>(),
-            legacy_program(&dma),
-        ),
-        Err(MacTxPrepareRefused::Fault(
-            MacTxPrepareFault::ForeignProgram
-        ))
-    );
-    assert!(before.changes(&memory).is_empty());
-}
-
-#[test]
 fn a_chain_is_not_started_on_a_queue_prepared_for_another_since() {
     let first = dma();
     let second = ModelDma(model_reference(HEAD + 4));
     let mut memory = HostWords::filled(0);
     let queue = MacTxQueueIndex::constant::<0>();
-    let first_program = legacy_program(&first);
-    let second_program = legacy_program(&second);
+    let first_program = legacy_program();
+    let second_program = legacy_program();
     assert_eq!(
         memory
             .owners()
@@ -692,9 +668,9 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
         (MacInterface::Context3, 3),
     ] {
         let mut memory = HostWords::filled(0);
-        let mut parameters = legacy_program(&dma).parameters;
+        let mut parameters = legacy_program().parameters;
         parameters.interface = interface;
-        let program = MacLegacyTxProgram::new(&dma, parameters).expect("the parameters fit");
+        let program = MacLegacyTxProgram::new(parameters).expect("the parameters fit");
         memory
             .owners()
             .registers
@@ -726,44 +702,41 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
         (GuardInterval::Normal, HtChannelWidth::Mhz20),
     ] {
         let dma = dma();
-        let program = MacHtTxProgram::new(
-            &dma,
-            MacHtTxParameters {
-                control: MacTxControlFrame {
-                    protection: MacTxProtection::None,
-                    rate: MacLegacyRate::Ofdm6M,
-                    power_primary: 0x21,
-                    power_alternate: 0x22,
-                },
-                rate: MacHtRate {
-                    mcs: MacHtMcs::Mcs7,
-                    guard_interval,
-                    channel_width,
-                },
-                format: MacHtTxFormat::SingleMpdu,
-                length: 1500,
-                descriptor_count: 1,
-                data_power_primary: 0x31,
-                data_power_alternate: 0x32,
-                protection_spacing: MacHtProtectionSpacing::Density0To4,
-                timeout: 0x456,
-                scheduler_priority: 0x5,
-                packet_priority: 0x6,
-                priority_count: 0x789,
-                aifsn: 0x2,
-                contention_window: 0x0f,
-                interface: MacInterface::Station,
-                hardware_key_selector: 0x11,
-                txop: crate::types::MacTxop::None,
+        let program = MacHtTxProgram::new(MacHtTxParameters {
+            control: MacTxControlFrame {
+                protection: MacTxProtection::None,
+                rate: MacLegacyRate::Ofdm6M,
+                power_primary: 0x21,
+                power_alternate: 0x22,
             },
-        )
+            rate: MacHtRate {
+                mcs: MacHtMcs::Mcs7,
+                guard_interval,
+                channel_width,
+            },
+            format: MacHtTxFormat::SingleMpdu,
+            length: 1500,
+            descriptor_count: 1,
+            data_power_primary: 0x31,
+            data_power_alternate: 0x32,
+            protection_spacing: MacHtProtectionSpacing::Density0To4,
+            timeout: 0x456,
+            scheduler_priority: 0x5,
+            packet_priority: 0x6,
+            priority_count: 0x789,
+            aifsn: 0x2,
+            contention_window: 0x0f,
+            interface: MacInterface::Station,
+            hardware_key_selector: 0x11,
+            txop: crate::types::MacTxop::None,
+        })
         .expect("the parameters lie in their fields");
         // Every word reads ones before: each field is written, not kept.
         let mut memory = HostWords::filled(u32::MAX);
         let mut owners = memory.owners();
         owners
             .registers
-            .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), program);
+            .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma.0, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
         let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
         let signal = vectors.read_ht_signal(bank);
@@ -808,47 +781,44 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
         ),
     ] {
         let dma = dma();
-        let program = MacHeTxProgram::new(
-            &dma,
-            MacHeTxParameters {
-                control: MacTxControlFrame {
-                    protection: MacTxProtection::None,
-                    rate: MacLegacyRate::Ofdm6M,
-                    power_primary: 0x21,
-                    power_alternate: 0x22,
-                },
-                rate: MacHeRate {
-                    mcs,
-                    guard_interval_and_ltf: gi_ltf,
-                    fec_coding,
-                    dcm,
-                },
-                format,
-                apep_length: 1000,
-                descriptor_count: count,
-                bss_color,
-                spatial_reuse,
-                software_he_control: None,
-                data_power_primary: 0x31,
-                data_power_alternate: 0x32,
-                protection_spacing: 0,
-                timeout: 0x456,
-                scheduler_priority: 0x5,
-                packet_priority: 0x6,
-                priority_count: 0x789,
-                aifsn: 0x2,
-                contention_window: 0x0f,
-                interface: MacInterface::Station,
-                hardware_key_selector: 0x11,
+        let program = MacHeTxProgram::new(MacHeTxParameters {
+            control: MacTxControlFrame {
+                protection: MacTxProtection::None,
+                rate: MacLegacyRate::Ofdm6M,
+                power_primary: 0x21,
+                power_alternate: 0x22,
             },
-        )
+            rate: MacHeRate {
+                mcs,
+                guard_interval_and_ltf: gi_ltf,
+                fec_coding,
+                dcm,
+            },
+            format,
+            apep_length: 1000,
+            descriptor_count: count,
+            bss_color,
+            spatial_reuse,
+            software_he_control: None,
+            data_power_primary: 0x31,
+            data_power_alternate: 0x32,
+            protection_spacing: 0,
+            timeout: 0x456,
+            scheduler_priority: 0x5,
+            packet_priority: 0x6,
+            priority_count: 0x789,
+            aifsn: 0x2,
+            contention_window: 0x0f,
+            interface: MacInterface::Station,
+            hardware_key_selector: 0x11,
+        })
         .expect("the parameters lie in their fields");
         // Every word reads ones before: each field is written, not kept.
         let mut memory = HostWords::filled(u32::MAX);
         let mut owners = memory.owners();
         owners
             .registers
-            .program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), program);
+            .program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma.0, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
         let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
         let a1 = vectors.read_he_su_signal_a1(bank);

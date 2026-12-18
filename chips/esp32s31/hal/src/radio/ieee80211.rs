@@ -17,5 +17,7 @@ pub mod station_wake;
 
 pub mod tx_frame;
 
+pub mod tx_queue;
+
 /// Role-neutral hardware cold-start before DMA and interrupt publication.
 pub mod init;
