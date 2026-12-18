@@ -30,7 +30,7 @@ static RUNTIME_PAYLOAD: [u8; include_bytes!(env!("PSRAM_RUNTIME_BIN")).len()] =
 
 // The link section is sound: a disjoint, cold flash span, never executed
 // or read after tuning.
-#[unsafe(link_section = ".flash.tuning.reference")]
+#[unsafe(link_section = ".flash_tuning.reference")]
 static FLASH_TUNING_REFERENCE: [u32; FLASH_TUNING_REFERENCE_WORDS] = const {
     let mut words = [0_u32; FLASH_TUNING_REFERENCE_WORDS];
     let mut state = 0x31a5_c33c_u32;

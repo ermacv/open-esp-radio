@@ -35,7 +35,7 @@ macro_rules! placed_static {
     };
 }
 
-/// A record in reset-retained RTC fast memory (`.rtc_fast.persistent`),
+/// A record in reset-retained RTC fast memory (`.retained.records`),
 /// behind an [`oer_portable_memory::retained::RetainedCell`] whose claim is in
 /// the SRAM critical BSS, which the runtime entry zeroes: a fatal path reaches
 /// both without a cache. The record's type is `bytemuck::AnyBitPattern`.
@@ -50,7 +50,7 @@ macro_rules! retained_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty;) => {
         $crate::__memory::__retained_static! {
             $(#[$attribute])* $vis static $name: $ty,
-            in ".rtc_fast.persistent", held in ".critical.bss.retained";
+            in ".retained.records", held in ".critical.bss.retained";
         }
     };
 }

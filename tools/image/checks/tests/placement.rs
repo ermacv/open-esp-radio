@@ -103,7 +103,7 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     for (section, name, size) in [
         (".rodata.dependency_constant", "dependency_constant", 4),
         (".psram.runtime.payload", "payload", 32),
-        (".flash.tuning.reference", "reference", 32),
+        (".flash_tuning.reference", "reference", 32),
     ] {
         let section = dependency.add_section(
             Vec::new(),
@@ -123,12 +123,12 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     let dependency = held("dependency", &dependency.write().unwrap());
 
     let memory = format!(
-        "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n RODATA (r) : ORIGIN = 0x40000000, LENGTH = 64K\n ROTEXT (rx) : ORIGIN = 0x40010000, LENGTH = 64K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\n",
+        "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (rx) : ORIGIN = 0x40000000, LENGTH = 128K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\n",
         SRAM.origin(),
         SRAM.length(),
     );
     let extra_script = extra.map_or_else(String::new, |(name, _)| {
-        format!("SECTIONS {{ {name} : {{ *({name}) }} > RODATA }}")
+        format!("SECTIONS {{ {name} : {{ *({name}) }} > FLASH_XIP }}")
     });
     let (shared, _held) = shared_script();
     let script = held(
@@ -197,15 +197,15 @@ fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
 fn flash_data_requires_an_exact_allowlisted_section_and_never_allows_code_or_writes() {
     for (case, (name, kind, allowed)) in [
         (".unrecognized_constant", SectionKind::ReadOnlyData, false),
-        (".flash.rodata.extra", SectionKind::ReadOnlyData, false),
+        (".payload.rodata.extra", SectionKind::ReadOnlyData, false),
         (".metadata", SectionKind::ReadOnlyData, true),
         (
-            ".flash.tuning.reference.extra",
+            ".flash_tuning.reference.extra",
             SectionKind::ReadOnlyData,
             false,
         ),
-        (".flash.tuning.reference", SectionKind::Text, false),
-        (".flash.tuning.reference", SectionKind::Data, false),
+        (".flash_tuning.reference", SectionKind::Text, false),
+        (".flash_tuning.reference", SectionKind::Data, false),
         (".metadata", SectionKind::Text, false),
         (".metadata", SectionKind::Data, false),
     ]

@@ -94,7 +94,7 @@ only a present guard. Linker assertions and checks enforce the NAPOT alignment
 of each present guard. `Interrupt guards` reports negative spare and unknown frames
 without failing build, run or analysis.
 The first MTVT table requires 256-byte alignment, so `.isr.text` starts on
-that boundary; the gap after `.irq_stacks` is at most 255 bytes and is not
+that boundary; the gap after `.isr.stack` is at most 255 bytes and is not
 included in either section.
 
 Each used hart's task stack follows the same rule in the same two links.
@@ -112,7 +112,7 @@ the unresolved sites and the key, and a declaration beside a proof fails
 naming the proof. The guard (`task_stack_guard_bytes` of the policy, placed
 unless the image declines it with `task-stack-guard = "declined"`) lies
 below the stack's bottom, its start aligned to its size within the task
-stacks' section (`.psram.task_stacks` or `.sram.task_stacks`, by the chip's
+stacks' section (`.stack`, in the region of the chip's
 `[memory] task-stacks`); trigger 0 watches it. After the second link a proven
 bound must equal the first link's and fit the allocation; otherwise the link
 fails with both bounds and attempts nothing further. The image's placement

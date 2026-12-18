@@ -205,7 +205,7 @@ impl<T> Drop for ZeroedOnce<T> {
 /// ```ignore
 /// oer_portable_memory::zeroed_static! {
 ///     /// Placement: packet payloads live in the PSRAM tier.
-///     static POOL: ZeroedStatic<Storage> = zeroed in ".psram.bss.pool";
+///     static POOL: ZeroedStatic<Storage> = zeroed in ".bss.pool";
 /// }
 /// ```
 #[macro_export]

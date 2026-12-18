@@ -53,8 +53,8 @@ pub fn bootstrap(sram: Region, flash: Region, elf: &[u8]) -> Result<BootstrapPla
             && matches!(
                 section.name,
                 ".flash.appdesc"
-                    | ".flash.rodata"
-                    | ".flash.tuning.reference"
+                    | ".payload.rodata"
+                    | ".flash_tuning.reference"
                     | ".eh_frame"
                     | ".eh_frame_hdr"
                     | ".metadata"

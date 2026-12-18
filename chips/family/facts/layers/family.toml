@@ -118,8 +118,8 @@ image = "runtime"
 id = "data_bss"
 outputs = [".bss"]
 bounds = ["__runtime_data_bss_start", "__runtime_data_bss_end"]
-at-boot = { zeroed = [".psram.bss", ".psram.bss.*", ".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON"] }
-marks = ["__runtime_explicit_psram_bss_start", "__runtime_explicit_psram_bss_end"]
+at-boot = { zeroed = [".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON"] }
+marks = []
 
 [[sections]]
 image = "runtime"
@@ -167,7 +167,7 @@ marks = []
 [[sections]]
 image = "runtime"
 id = "hot_text"
-outputs = [".hot.text", ".hot.text.end"]
+outputs = [".hot.text", ".hot.end"]
 bounds = ["__runtime_hot_text_start", "__runtime_hot_text_end"]
 load = ["__runtime_hot_text_load_start", "__runtime_hot_text_load_end"]
 at-boot = "copied"
@@ -175,24 +175,21 @@ marks = []
 
 [[sections]]
 image = "runtime"
-id = "dram2_uninit"
-outputs = [".dram2_uninit.unsupported"]
-bounds = ["_dram2_uninit_bss_start", "_dram2_uninit_bss_end"]
-at-boot = { refused = [".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*"] }
+id = "retained_unsupported"
+outputs = [".retained.unsupported"]
+bounds = ["__runtime_retained_unsupported_start", "__runtime_retained_unsupported_end"]
+at-boot = { refused = [
+    ".rtc_fast.literal", ".rtc_fast.literal.*", ".rtc_fast.text", ".rtc_fast.text.*",
+    ".rtc_fast.data", ".rtc_fast.data.*",
+    ".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*",
+    ".noinit", ".noinit.*", ".uninit", ".uninit.*", ".rtc_fast.bss", ".rtc_fast.bss.*",
+] }
 marks = []
 
 [[sections]]
 image = "runtime"
-id = "rtc_fast_bss"
-outputs = [".rtc_fast.bss"]
-bounds = ["_rtc_fast_bss_start", "_rtc_fast_bss_end"]
-at-boot = { refused = [".rtc_fast.bss", ".rtc_fast.bss.*"] }
-marks = []
-
-[[sections]]
-image = "runtime"
-id = "rtc_fast_persistent"
-outputs = [".rtc_fast.persistent"]
+id = "retained_records"
+outputs = [".retained.records"]
 bounds = ["_rtc_fast_persistent_start", "_rtc_fast_persistent_end"]
 at-boot = "kept"
 marks = []
@@ -213,14 +210,6 @@ bounds = ["__runtime_text_start", "__runtime_text_end"]
 at-boot = "kept"
 marks = []
 
-[[sections]]
-image = "runtime"
-id = "psram_noinit"
-outputs = [".psram.noinit"]
-bounds = ["__runtime_psram_noinit_start", "__runtime_psram_noinit_end"]
-at-boot = "kept"
-marks = []
-
 # The bounds of `.bss` again, under the names the runtime's Rust reads; and
 # riscv-rt's and esp-hal's names no line of ours reads.
 [[sections]]
@@ -234,7 +223,7 @@ marks = ["__sbss", "__ebss", "_bss_start", "_bss_end", "_dram_data_start"]
 [[sections]]
 image = "bootstrap"
 id = "text"
-outputs = [".rwtext"]
+outputs = [".text"]
 bounds = ["_rwtext_start", "_rwtext_end"]
 at-boot = "kept"
 marks = ["_trap_section_origin"]
@@ -275,7 +264,7 @@ marks = []
 [[sections]]
 image = "bootstrap"
 id = "code_bench_flash"
-outputs = [".flash.rodata"]
+outputs = [".payload.rodata"]
 bounds = ["__code_bench_flash_start", "__code_bench_flash_end"]
 at-boot = "kept"
 marks = []
@@ -283,7 +272,7 @@ marks = []
 [[sections]]
 image = "bootstrap"
 id = "payload"
-outputs = [".flash.rodata"]
+outputs = [".payload.rodata"]
 bounds = ["__psram_runtime_payload_flash_start", "__psram_runtime_payload_flash_end"]
 at-boot = "kept"
 marks = []
@@ -291,7 +280,7 @@ marks = []
 [[sections]]
 image = "bootstrap"
 id = "flash_tuning_reference"
-outputs = [".flash.tuning.reference"]
+outputs = [".flash_tuning.reference"]
 bounds = ["__flash_tuning_reference_start", "__flash_tuning_reference_end"]
 at-boot = "kept"
 marks = []

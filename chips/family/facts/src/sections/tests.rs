@@ -162,7 +162,7 @@ fn a_zeroed_or_refused_span_is_noload_and_takes_exactly_its_inputs() {
 fn the_zeroed_inputs_are_the_runtime_s_zeroed_and_refused_spans_in_order() {
     let sections = family().unwrap();
     let inputs = zeroed_inputs(&sections);
-    assert_eq!(inputs.first().map(String::as_str), Some(".psram.bss"));
+    assert_eq!(inputs.first().map(String::as_str), Some(".sbss"));
     assert!(inputs.contains(&String::from(".dram2_uninit.*")));
     // The bootstrap's zeroed inputs are not the runtime's.
     assert_eq!(inputs.iter().filter(|input| *input == ".bss").count(), 1);

@@ -4,9 +4,9 @@ SECTIONS {
   {
       *(.flash.appdesc);
       *(.flash.appdesc.*);
-  } > RODATA
+  } > FLASH_XIP
 
-  .flash.rodata : ALIGN(4)
+  .payload.rodata : ALIGN(4)
   {
     . = ALIGN(4);
 
@@ -25,7 +25,7 @@ SECTIONS {
     *(.psram.runtime.payload);
     __psram_runtime_payload_flash_end = ABSOLUTE(.);
 
-  } > RODATA
+  } > FLASH_XIP
 
   /* SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
      bootloader_support/src/bootloader_utility.c:800-849. The S31 loader
@@ -33,17 +33,17 @@ SECTIONS {
      requiring executable flash. Keep the real tuning source disjoint from
      the stage-two payload; the packer merges adjacent ELF sections.
      The encoded-image audit checks the loader contract in chip facts. */
-  .flash.tuning.reference ALIGN(MMU_PAGE_BYTES) + IMAGE_SEGMENT_HEADER_BYTES :
+  .flash_tuning.reference ALIGN(MMU_PAGE_BYTES) + IMAGE_SEGMENT_HEADER_BYTES :
   {
     /* Flash::tune_120mhz consumes cold XIP pages. Runtime copying happens
        first, so keep a disjoint page-aligned reference span for the sweep.
        A chip whose bootstrap does not tune Flash keeps it empty. */
     . = ALIGN(4096);
     __flash_tuning_reference_start = ABSOLUTE(.);
-    *(.flash.tuning.reference);
+    *(.flash_tuning.reference);
     __flash_tuning_reference_end = ABSOLUTE(.);
 
-  } > RODATA
+  } > FLASH_XIP
 }
 
 ASSERT((__flash_tuning_reference_start & 0xfff) == 0 &&

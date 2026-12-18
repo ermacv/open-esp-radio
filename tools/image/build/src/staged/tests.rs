@@ -513,7 +513,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
         .collect::<String>();
     assert_eq!(
         digest,
-        "d78dcee8cbbc2ecf8c8e0cf0d444b71d4bd4b9e548720d3aab785f9f3b4b9c39"
+        "5869b7ea5225cb7355ec317a3dab03da32f1710ff34c83236e6fddbf04a0b930"
     );
     encode_boot_files(&fs, root, &profile, elf, &mut bundle).unwrap();
     let boot = fs.read(&bundle.bootloader()).unwrap();

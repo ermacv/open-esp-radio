@@ -16,8 +16,8 @@ runs below the SRAM's start (hart 0) or into the top of the hart below.
 Every staged build also audits the final bootstrap ELF before encoding it.
 All executable sections and ordinary constants must lie wholly in the chip's
 internal SRAM. Every allocated flash section must be non-writable,
-non-executable and exactly one of `.flash.appdesc`, `.flash.rodata`,
-`.flash.tuning.reference`, `.eh_frame`, `.eh_frame_hdr` or `.metadata`. An unrecognized name or an
+non-executable and exactly one of `.flash.appdesc`, `.payload.rodata`,
+`.flash_tuning.reference`, `.eh_frame`, `.eh_frame_hdr` or `.metadata`. An unrecognized name or an
 allowlisted name with another suffix fails; ELF flags identify ordinary
 constants without relying on their section names. Explicit flash payload
 and tuning-reference sections remain in flash. This cache-off placement prerequisite also gates diagnostic
@@ -28,7 +28,7 @@ or cross-crate inlining.
 
 The S31 loader's shared D/I address window requires two mapped ESP image
 records, not an executable IROM section. Payload and tuning reference occupy
-separate read-only flash spans; `.flash.tuning.reference` has the same strict
+separate read-only flash spans; `.flash_tuning.reference` has the same strict
 flags as every other allowlisted section. After encoding, the staged builder
 checks the actual mapped record count against `[boot-chain] mapped-segments`
 and records `bootstrap-loader.txt`. ELF section counts cannot establish this

@@ -118,7 +118,7 @@ pub struct Layout {
     /// flash-mapped text in its first MMU page.
     pub image_segment_header_bytes: u32,
     /// Memory that no reset entry initializes, which keeps the panic record
-    /// across a reset (`.rtc_fast.persistent`).
+    /// across a reset (`.retained.records`).
     pub retained: Region,
     /// Bytes at the end of [`Self::retained`] that ESP-IDF's bootloader and
     /// RTC timer keep.
