@@ -33,6 +33,7 @@ tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
     stack, taken}/
 tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
     records, router, service}/
+tools/link/script/
 tools/os/{clock, durable, process, serial}/
 tools/pins/{artifacts, cli}/
 tools/registers/{cli, contracts, generate, model}/
@@ -124,6 +125,11 @@ the station it was written for is at the tag `legacy-wifi-2026-11-20`.
   render. Its readers are the build scripts of `chips/` and `hil/probes/`,
   each in one line, the image pipeline's link and `cargo registers
   generate`.
+- `tools/link/script/` is the linker scripts' engine: a script as typed
+  rows (regions with attributes, output sections with their requirement of
+  memory, symbols, assertions), checked and rendered with each row's fact
+  and file. It names no chip, family or vendor; the renders give it their
+  rows.
 - `chips/esp32s31/facts/` holds chip, module and board facts, partitions,
   ROM functions and stack budgets. `registers/` holds block types, layouts,
   the chip root, evidence and ownership policy, and `vendor/` holds artifact

@@ -3143,6 +3143,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-link-script"
+version = "0.1.0"
+
+[[package]]
 name = "oer-tools-os-clock"
 version = "0.1.0"
 dependencies = [
