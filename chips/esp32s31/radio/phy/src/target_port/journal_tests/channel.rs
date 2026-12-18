@@ -918,23 +918,20 @@ impl crate::target_port::MacChannelSwitch for Mac {
     }
 }
 
-/// A channel's procedure that failed: its TX capacitance's bus write.
-const TX_CAP_FAILED: crate::target_port::ChannelError =
-    crate::target_port::ChannelError::Channel(crate::fault::PhyFault);
+/// A channel's procedure that failed, the record its own (this one
+/// writes nothing to it).
+const TX_CAP_FAILED: crate::fault::PhyFault = crate::fault::PhyFault;
 
 /// A switch over `mac` whose channel answers `channel`, and the record
 /// it leaves.
 fn switch(
     mac: &mut Mac,
-    channel: Result<(), crate::target_port::ChannelError>,
-) -> (
-    Result<(), crate::target_port::ChannelError>,
-    crate::record::PhyRecord,
-) {
+    channel: Result<(), crate::fault::PhyFault>,
+) -> (Result<(), crate::fault::PhyFault>, crate::record::PhyRecord) {
     let counter = oer_portable_time_virtual::VirtualCounter::new(0, 1);
     let timer = super::Stepping(&counter);
     let mut state = PhyState::new(crate::PhyConfig::production());
-    let answer = super::run(crate::target_port::with_mac_stopped::<_, _, _>(
+    let answer = super::run(crate::target_port::with_mac_stopped::<_, _>(
         &timer,
         mac,
         &mut state,
@@ -975,19 +972,17 @@ fn a_failed_channel_or_a_mac_never_idle_restarts_nothing() {
         busy: 0,
         steps: std::vec::Vec::new(),
     };
-    assert_eq!(switch(&mut mac, Err(TX_CAP_FAILED)).0, Err(TX_CAP_FAILED));
+    assert_eq!(
+        switch(&mut mac, Err(TX_CAP_FAILED)),
+        (Err(TX_CAP_FAILED), crate::record::PhyRecord::CLEAN)
+    );
     assert_eq!(mac.steps, [Step::Stop, Step::State, Step::Channel]);
     let mut never = Mac {
         busy: u32::MAX,
         steps: std::vec::Vec::new(),
     };
     let (answer, record) = switch(&mut never, Ok(()));
-    assert_eq!(
-        answer,
-        Err(crate::target_port::ChannelError::Mac(
-            crate::port_error::PhyTargetPortError
-        ))
-    );
+    assert_eq!(answer, Err(crate::fault::PhyFault));
     assert_eq!(
         record.last(),
         Some(crate::record::ExhaustedWait {

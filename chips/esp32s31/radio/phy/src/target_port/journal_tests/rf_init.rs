@@ -38,7 +38,6 @@ use crate::{
     calibration::cold::ColdResults,
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
-    target_port::PhyTargetPortError,
     wait::{Kind, delay},
 };
 
@@ -134,9 +133,7 @@ fn over<A: Answers, T>(
 }
 
 /// The procedure over `log`'s models: its answer and the state after it.
-fn procedure<A: Answers>(
-    log: &mut JournalLog<A>,
-) -> (Result<Result<(), PhyFault>, PhyTargetPortError>, PhyState) {
+fn procedure<A: Answers>(log: &mut JournalLog<A>) -> (Result<(), PhyFault>, PhyState) {
     over(log, async |timer, hardware, state| {
         crate::target_port::rf_init::rf_init::<_, _>(timer, hardware, state).await
     })
@@ -156,12 +153,8 @@ async fn vendor_until_clear<A: Answers>(
     hal_analog_i2c::enable_frontend_baseband_power(hardware);
     hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, hardware, Configuration::BiasRegisters, record, I2C)?;
-    open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c)
-        .await
-        .expect("the timer waits")?;
-    delay::<_>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c)
-        .await
-        .expect("the timer waits");
+    open_i2c_xpd::<_>(timer, hardware, record, WaitSite::ColdOpenI2c).await?;
+    delay::<_>(timer, Kind::Settle, 10, record, WaitSite::ColdOpenI2c).await?;
     pbus_clear::<_>(timer, hardware, record, WaitSite::ColdPbusClear)
 }
 
@@ -200,9 +193,7 @@ async fn vendor_from_clear<A: Answers>(
         record,
         I2C,
     )?;
-    let rc = rc_calibration::<_>(timer, hardware, record, WaitSite::ColdRcCalibration)
-        .await
-        .expect("the timer waits")?;
+    let rc = rc_calibration::<_>(timer, hardware, record, WaitSite::ColdRcCalibration).await?;
     filter_dcap(timer, hardware, rc.filter_dcap(), record, I2C)?;
     let parameter =
         PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, hardware, record, I2C)?);
@@ -266,7 +257,7 @@ fn the_procedure_is_the_vendor_s_order_and_writes_its_results_at_its_end() {
             |log| {
                 let (answer, state) = procedure(log);
                 ours.set(Some(log.time().now()));
-                assert_eq!(answer, Ok(Ok(())), "{sar2:?}");
+                assert_eq!(answer, Ok(()), "{sar2:?}");
                 let expected = vendor_results(sar2);
                 assert_eq!(
                     state.rf_init_parameter_snapshot(),
@@ -308,7 +299,7 @@ fn the_sar2_is_initialized_on_a_zero_code_alone() {
     let length = |sar2| {
         let mut log = JournalLog::new(models(sar2));
         let (answer, _) = procedure(&mut log);
-        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(answer, Ok(()));
         log.accesses().len()
     };
     assert!(length(Sar2::Zero) > length(Sar2::Set));
@@ -330,7 +321,7 @@ fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
         stuck,
         |log| {
             let (answer, state) = procedure(log);
-            assert_eq!(answer, Ok(Err(PhyFault)));
+            assert_eq!(answer, Err(PhyFault));
             assert_eq!(
                 state.record().last_cause(),
                 Some((WaitSite::ColdPbusClear, crate::record::Cause::Pbus))

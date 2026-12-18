@@ -14,8 +14,7 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_chips_esp32s31_radio_phy::{
-    BluetoothTxPowerFault, BluetoothTxPowerLevel, PhyTxCalibrationParameters, fault::PhyFault,
-    record::PhyRecord, within,
+    BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
 };
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
@@ -80,19 +79,6 @@ fn models(_case: Cold) -> Devices {
 /// read it on s31-a (oer-notes `research/681-calibration-slot-levels-2026-12-14.md`).
 const REGISTRATION: u8 = 14;
 
-/// How ours ended: the level's fault or the body's.
-#[derive(Debug)]
-enum Ended {
-    Level(BluetoothTxPowerFault),
-    Body(PhyFault),
-}
-
-impl From<BluetoothTxPowerFault> for Ended {
-    fn from(fault: BluetoothTxPowerFault) -> Self {
-        Self::Level(fault)
-    }
-}
-
 /// Ours: the TX power's level set up and taken down around the body's
 /// paths and DC codes (zero, as the vendor's at index zero of its initial
 /// data); the TX power's search is absent, answered on the vendor's side.
@@ -112,12 +98,9 @@ fn run_ours<'c>(
                 PhyTxCalibrationParameters { dco: [0; 4] },
                 REGISTRATION,
             ),
-            |level| level.force_paths([0; 4]).map_err(Ended::Body),
+            |level| level.force_paths([0; 4]),
         )
-        .map_err(|ended| match ended {
-            Ended::Level(fault) => format!("the level: {fault:?}"),
-            Ended::Body(failure) => format!("the body: {failure:?}"),
-        })
+        .map_err(|fault| format!("{fault:?}, the record's last wait {:?}", record.last()))
     })
     .map_err(|error| format!("{error:?}"))
     .and_then(|ended| ended)

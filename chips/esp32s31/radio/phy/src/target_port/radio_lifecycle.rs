@@ -1,6 +1,6 @@
 //! Target execution for whole-PHY close and retained-wake transactions.
 
-use super::{Kind, PhyInitializationAccess, PhyState, PhyTargetPortError, SharedPhyAccess, delay};
+use super::{Kind, PhyFault, PhyInitializationAccess, PhyState, SharedPhyAccess, delay};
 use crate::scope::within_waiting;
 use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 
@@ -50,7 +50,7 @@ pub fn observe_temperature_with_hal<
 ///
 /// # Errors
 ///
-/// A bus write whose wait ran out: [`PhyTargetPortError`],
+/// A bus write whose wait ran out: [`PhyFault`],
 /// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
 /// close's other writes run all the same: a stop writes known values.
 pub fn execute_rf_close_with_hal<
@@ -59,13 +59,13 @@ pub fn execute_rf_close_with_hal<
     counter: &C,
     registers: &mut impl SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), PhyFault> {
     use crate::analog::i2c::analog_i2c;
     use oer_chips_esp32s31_hal::radio::phy::{agc, analog_i2c as power, clock, frequency, i2c};
     // Every write of the close runs, as the vendor's has no exit: a bus
     // write whose wait ran out is kept in `record` and answered after the
     // close's last write.
-    let mut first: Result<(), PhyTargetPortError> = Ok(());
+    let mut first: Result<(), PhyFault> = Ok(());
     let mut bus = |registers: &mut _, byte, value, record: &mut _| {
         let written = crate::analog::i2c::write_byte(
             counter,
@@ -76,7 +76,7 @@ pub fn execute_rf_close_with_hal<
             crate::record::WaitSite::CloseI2c,
         );
         if written.is_err() && first.is_ok() {
-            first = Err(PhyTargetPortError);
+            first = Err(PhyFault);
         }
     };
     frequency::set_hardware_control(
@@ -126,7 +126,7 @@ pub(crate) fn reset_wake_i2c_master<
     clock: &C,
     registers: &mut impl oer_chips_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::i2c::{
         Host, pulse_master_reset, sample_master_reset_busy,
     };
@@ -145,7 +145,7 @@ pub(crate) fn reset_wake_i2c_master<
                 crate::record::WaitSite::WakeMasterReset,
                 crate::record::Transaction::MasterReset(host),
             );
-            return Err(PhyTargetPortError);
+            return Err(PhyFault);
         }
     }
     Ok(())
@@ -167,7 +167,7 @@ pub(crate) fn reset_wake_i2c_master<
 ///
 /// # Errors
 ///
-/// A wait that ran out: [`PhyTargetPortError`], the
+/// A wait that ran out: [`PhyFault`], the
 /// record keeping its site, after the three take-downs. The SDM not seen
 /// stable goes on (the record keeps it).
 pub async fn execute_rf_wake_with_hal(
@@ -177,7 +177,7 @@ pub async fn execute_rf_wake_with_hal(
     registers: &mut impl PhyInitializationAccess,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), PhyFault> {
     within_waiting(
         CalibrationMode::over(registers),
         async |mode: &mut CalibrationMode<'_, _>| {
@@ -209,10 +209,9 @@ async fn wake_body<R: PhyInitializationAccess>(
     software: &mut SoftwareFrequency<'_, R>,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), PhyFault> {
     use crate::wake::bus;
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, memory, prelude};
-    let timed_out = |_: crate::fault::PhyFault| PhyTargetPortError;
 
     let init_parameters = state.rf_init_parameter_snapshot();
     let crate::channel::ChannelRequest {
@@ -232,21 +231,20 @@ async fn wake_body<R: PhyInitializationAccess>(
         software.registers(),
     );
     let mut calibrating = software.enable_bbpll_calibration();
-    bus::bias_registers(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
+    bus::bias_registers(&mut calibrating, timer, state.record_mut())?;
     prelude::configure_fixed_xtal_40mhz(calibrating.registers());
-    bus::open_i2c_power::<_, _>(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
+    bus::open_i2c_power::<_, _>(&mut calibrating, timer, state.record_mut())?;
     // The wake's input until its own area: a force test that ran out ends
-    // the wake as the port's error, the record keeping which.
+    // the wake as its fault, the record keeping which.
     crate::analog::pbus::pbus_clear::<_>(
         timer,
         calibrating.registers(),
         state.record_mut(),
         crate::record::WaitSite::WakePbusClear,
-    )
-    .map_err(timed_out)?;
+    )?;
     crate::wake::configure_i2c_clock(&mut calibrating);
     baseband::reset_frontend_txrx(calibrating.registers());
-    bus::adc_rate_high(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
+    bus::adc_rate_high(&mut calibrating, timer, state.record_mut())?;
     crate::wake::configure_i2c_master_registers(&mut calibrating);
     crate::wake::configure_frequency_registers(&mut calibrating);
     crate::hardware::configure_phy_front_end_registers(calibrating.registers());
@@ -254,9 +252,8 @@ async fn wake_body<R: PhyInitializationAccess>(
     oer_chips_esp32s31_hal::radio::phy::power_detector::initialize_registers(
         calibrating.registers(),
     );
-    bus::stage_two(&mut calibrating, timer, init_parameters, state.record_mut())
-        .map_err(timed_out)?;
-    bus::retained_frequency(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
+    bus::stage_two(&mut calibrating, timer, init_parameters, state.record_mut())?;
+    bus::retained_frequency(&mut calibrating, timer, state.record_mut())?;
     crate::wake::restore_channel_frequency::<_>(&mut calibrating, timer, tuned.index());
     // `phy_set_pbus_reg`: the six boundary words, each stored whole.
     memory::restore_pbus_memory_group_boundaries(calibrating.registers());
@@ -276,8 +273,7 @@ async fn wake_body<R: PhyInitializationAccess>(
         timer,
         crate::channel::tx_cap_value(tuned, capacitance),
         state.record_mut(),
-    )
-    .map_err(timed_out)?;
+    )?;
     frequency::configure_nrx_frequency(calibrating.registers(), u32::from(tuned.mhz()));
     // `phy_set_txcap_reset`: both nibbles of the channel group.
     bus::tx_capacitance(
@@ -285,8 +281,7 @@ async fn wake_body<R: PhyInitializationAccess>(
         timer,
         crate::channel::retained_tx_cap_value(tuned, capacitance),
         state.record_mut(),
-    )
-    .map_err(timed_out)?;
+    )?;
     frequency::configure_channel_cbw(calibrating.registers(), width);
     agc::enable(calibrating.registers());
     // The synthesizer's readiness: a 20 µs edge deadline, retried at the
@@ -297,17 +292,17 @@ async fn wake_body<R: PhyInitializationAccess>(
         state
             .record_mut()
             .exhausted(READY, Transaction::DeadlineRefused);
-        return Err(PhyTargetPortError);
+        return Err(PhyFault);
     };
     while !crate::wake::frequency_ready(&mut calibrating) {
         if timer.now() >= deadline {
             state
                 .record_mut()
                 .exhausted(READY, Transaction::FrequencyReady);
-            return Err(PhyTargetPortError);
+            return Err(PhyFault);
         }
         delay::<_>(timer, Kind::Completion, 10, state.record_mut(), READY).await?;
     }
-    bus::reset_clock_generator(&mut calibrating, timer, state.record_mut()).map_err(timed_out)?;
+    bus::reset_clock_generator(&mut calibrating, timer, state.record_mut())?;
     Ok(())
 }

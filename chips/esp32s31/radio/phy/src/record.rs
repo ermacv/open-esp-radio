@@ -211,7 +211,7 @@ pub enum Transaction {
     /// stop.
     MacIdle,
     /// The wait's deadline is past the timer's range: the wait did not
-    /// run its length ([`crate::wait::PhyWaitRefused::Deadline`]).
+    /// run its length.
     DeadlineRefused,
 }
 

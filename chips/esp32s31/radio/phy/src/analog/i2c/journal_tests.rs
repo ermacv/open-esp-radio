@@ -626,7 +626,6 @@ impl AnalogSpace for Rc {
 fn rc<S: AnalogSpace>(devices: Devices<S>) -> Run<crate::analog::i2c::RcCalibration, S> {
     on(devices, |timer, hardware, record| {
         run(rc_calibration::<_>(timer, hardware, record, RC_SITE))
-            .expect("the ticking timer takes every delay")
     })
 }
 
@@ -692,8 +691,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
             || devices(HostScript::Idle(HostIdle::AtFirstRead), Rc::new(fill)),
             |counter, hardware| {
                 let mut record = PhyRecord::CLEAN;
-                let result = run(rc_calibration::<_>(counter, hardware, &mut record, RC_SITE))
-                    .expect("the marking timer takes every delay");
+                let result = run(rc_calibration::<_>(counter, hardware, &mut record, RC_SITE));
                 assert_eq!(result.map(|rc| rc.result()), Ok(RC_RESULT));
             },
             |counter, hardware| {
@@ -1043,8 +1041,7 @@ enum Opening {
 fn opening<S: AnalogSpace>(devices: Devices<S>, opening: Opening) -> Run<SdmStability, S> {
     let site = WaitSite::ColdOpenI2c;
     on(devices, |timer, hardware, record| match opening {
-        Opening::Whole => run(open_i2c_xpd::<_>(timer, hardware, record, site))
-            .expect("the ticking timer takes every delay"),
+        Opening::Whole => run(open_i2c_xpd::<_>(timer, hardware, record, site)),
         Opening::Power => open_i2c_power::<_>(timer, hardware, record, site),
     })
 }

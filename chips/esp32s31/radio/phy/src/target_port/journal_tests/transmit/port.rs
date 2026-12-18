@@ -8,7 +8,7 @@ use oer_tools_test_journal::compare_runs;
 
 use super::*;
 use crate::{
-    target_port::PhyTargetPortError,
+    target_port::PhyFault,
     tx::{dc_power_detector::PhyTxDcPwdetParameters, power::PhyTxPowerParameters},
 };
 
@@ -33,13 +33,13 @@ fn control(
     timer: &super::super::Stepping<'_>,
     registers: &mut Hardware<'_, '_, Devices>,
     operation: oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation,
-) -> Result<(), PhyTargetPortError> {
+) -> Result<(), PhyFault> {
     oer_chips_esp32s31_hal::radio::phy::i2c::run_bluetooth_tx_power_control(
         registers,
         operation,
         crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
     )
-    .map_err(|_| PhyTargetPortError)
+    .map_err(|_| PhyFault)
 }
 
 /// `phy_bt_tx_pwctrl_init` as ours runs it, written out: the control's
@@ -53,10 +53,7 @@ fn vendor_power(
     timer: &super::super::Stepping<'_>,
     registers: &mut Hardware<'_, '_, Devices>,
     record: &mut PhyRecord,
-) -> Result<
-    Result<crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome, crate::fault::PhyFault>,
-    PhyTargetPortError,
-> {
+) -> Result<crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome, PhyFault> {
     use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
     use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
     control(timer, registers, Control::ConfigureCalibration)?;
@@ -154,13 +151,9 @@ fn vendor_power(
         record,
         WaitSite::BluetoothTxPowerEnvironment,
     );
-    match body {
-        Err(failure) => Ok(Err(failure)),
-        Ok(outcome) => {
-            restored?;
-            Ok(exited.map(|()| outcome))
-        }
-    }
+    let outcome = body?;
+    restored?;
+    exited.map(|()| outcome)
 }
 
 /// The registration's byte of the four control registers.
@@ -223,11 +216,11 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
         assert_eq!(ours_record, vendor_record, "{ready:?} {pbus:?}");
         answers.push((ours, ours_record.last_cause()));
     }
-    assert!(matches!(answers[0], (Ok(Ok(_)), None)), "{:?}", answers[0]);
+    assert!(matches!(answers[0], (Ok(_), None)), "{:?}", answers[0]);
     assert_eq!(
         answers[1],
         (
-            Ok(Err(PhyFault)),
+            Err(PhyFault),
             Some((WaitSite::BluetoothTxPowerConversion, Cause::SarReady))
         )
     );
@@ -238,7 +231,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
     let failed: std::vec::Vec<_> = answers
         .iter()
         .skip(2)
-        .filter(|(answer, _)| matches!(answer, Ok(Err(PhyFault))))
+        .filter(|(answer, _)| matches!(answer, Err(PhyFault)))
         .collect();
     assert!(!failed.is_empty(), "{answers:?}");
     assert!(
@@ -251,7 +244,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
 
 /// The Bluetooth TX power with the analog bus's hosts busy from their
 /// first command: the control's first operation runs out and the answer
-/// is the port's error; the level's end runs all the same (its guard is
+/// is the fault; the level's end runs all the same (its guard is
 /// made before the set-up's first write) and its restore runs out too. The
 /// record keeps both, the control's site and the byte the last stopped at.
 #[test]
@@ -272,7 +265,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
             DCO,
         )
     });
-    assert_eq!(answer, Err(PhyTargetPortError));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(record.count(), 2, "{record:?}");
     assert!(
         matches!(
@@ -286,36 +279,72 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 /// The TX power's level's take-down when both its parts fail: the
 /// control's write-back (the analog bus's hosts busy from their first
 /// command) and the environment's exit (PBUS busy from its first command).
-/// The control's fault is the answer, the first of the two in the
-/// take-down's order; the environment's fault is in the record all the
-/// same.
+/// The control's fault does not stop the exit: the record counts one wait
+/// more than the exit's alone, the exit's last, and the answer is the
+/// fault.
 #[test]
-fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
-    use super::super::super::bluetooth::{BluetoothTxPowerFault, BluetoothTxPowerLevel};
+fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
+    use super::super::super::bluetooth::BluetoothTxPowerLevel;
     use crate::scope::Level as _;
     use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
-    let mut models = devices(Conversion::After(0), PbusScript::StuckFrom(0));
-    models.analog = AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
-    let mut log = JournalLog::new(models);
-    let (answer, record) = on(&mut log, |timer, registers, record| {
-        let mut level = BluetoothTxPowerLevel::<_, _> {
-            timer,
-            registers,
-            record,
-            environment: ENVIRONMENT,
-            registration: REGISTRATION,
-        };
-        level.take_down()
-    });
-    assert!(
-        matches!(answer, Err(BluetoothTxPowerFault::Port(_))),
-        "{answer:?}"
-    );
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle;
+    let take_down = |control: HostScript| {
+        let mut models = devices(Conversion::After(0), PbusScript::StuckFrom(0));
+        models.analog = AnalogMaster::new(control, AnalogAsWritten::new(0));
+        let mut log = JournalLog::new(models);
+        on(&mut log, |timer, registers, record| {
+            let mut level = BluetoothTxPowerLevel::<_, _> {
+                timer,
+                registers,
+                record,
+                environment: ENVIRONMENT,
+                registration: REGISTRATION,
+            };
+            level.take_down()
+        })
+    };
+    let (exit_alone, exit_record) = take_down(HostScript::Idle(HostIdle::AtFirstRead));
+    let (answer, record) = take_down(HostScript::StuckFrom(0));
+    assert_eq!(exit_alone, Err(PhyFault));
+    assert_eq!(answer, Err(PhyFault));
+    assert_eq!(record.count(), exit_record.count() + 1, "{record:?}");
+    assert_eq!(record.last(), exit_record.last());
     assert_eq!(
         record.last().map(|wait| wait.site),
         Some(WaitSite::BluetoothTxPowerEnvironment)
+    );
+}
+
+/// The TX power's level whose set-up meets PBUS busy at its first command
+/// alone (the environment's entry), longer than the command's wait: the
+/// set-up's fault is the answer and the record's one wait, at the
+/// environment's site; the take-down runs (the control written back, the
+/// environment left over PBUS idle again) and adds no wait.
+#[test]
+fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
+    use crate::record::Cause;
+    let busy = oer_portable_time::Duration::from_micros(30);
+    let mut log = JournalLog::new(devices(
+        Conversion::After(0),
+        PbusScript::BusyAfter { command: 0, busy },
+    ));
+    let (answer, record) = on(&mut log, |timer, registers, record| {
+        super::super::super::bluetooth::bluetooth_tx_power::<_, _>(
+            timer,
+            registers,
+            record,
+            TX_POWER,
+            REGISTRATION,
+            DCO,
+        )
+    });
+    assert_eq!(answer, Err(PhyFault));
+    assert_eq!(record.count(), 1, "{record:?}");
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::BluetoothTxPowerEnvironment, Cause::Pbus))
     );
 }
 

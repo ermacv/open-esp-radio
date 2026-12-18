@@ -28,7 +28,7 @@ use crate::{
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
     wait::{
-        Kind, PhyWaitRefused, Polled, WaitTally, delay,
+        Kind, Polled, WaitTally, delay,
         poll::{poll_ended, poll_started},
     },
 };
@@ -79,21 +79,21 @@ pub enum SdmStability {
 ///
 /// # Errors
 ///
-/// The outer error: the timer refused the delay, and nothing after the
-/// pre-delay registers ran. The inner: [`PhyFault`], a sample's
-/// wait ran out; the record keeps its byte and `site`.
+/// [`PhyFault`]: the timer refused the delay, and nothing after the
+/// pre-delay registers ran, or a sample's wait ran out; the record keeps
+/// its byte and `site`.
 pub async fn open_i2c_xpd<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<Result<SdmStability, PhyFault>, PhyWaitRefused> {
+) -> Result<SdmStability, PhyFault> {
     super::configure_open_i2c_pre_delay(registers);
     // The vendor reads the power word here and writes its tie zero; ours
     // writes nothing, the tie being a write trigger: a stated difference of
     // the pair `cargo vendor-run pair open-i2c-xpd`.
     delay::<T>(timer, Kind::Settle, OPEN_I2C_DELAY_MICROS, record, site).await?;
-    Ok(open_i2c_power::<T>(timer, registers, record, site))
+    open_i2c_power::<T>(timer, registers, record, site)
 }
 
 /// `phy_open_i2c_xpd_new(false)`, whole: the power and its pulse, then the
@@ -496,22 +496,19 @@ impl RcCalibration {
 ///
 /// # Errors
 ///
-/// The outer error: the timer refused the delay, after the start's writes.
-/// The inner: [`PhyFault`], a wait ran out; the record keeps its
-/// byte and `site`.
+/// [`PhyFault`]: the timer refused the delay, after the start's writes,
+/// or a wait ran out; the record keeps its byte and `site`.
 pub(crate) async fn rc_calibration<T: Timer + SettleCounter + WaitTally + ?Sized>(
     timer: &T,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<Result<RcCalibration, PhyFault>, PhyWaitRefused> {
+) -> Result<RcCalibration, PhyFault> {
     for value in RC_START {
-        if let Err(fault) = write_field(timer, registers, value, record, site) {
-            return Ok(Err(fault));
-        }
+        write_field(timer, registers, value, record, site)?;
     }
     delay::<T>(timer, Kind::Settle, RC_DELAY_MICROS, record, site).await?;
-    Ok(rc_result(timer, registers, record, site).map(RcCalibration::from_result))
+    rc_result(timer, registers, record, site).map(RcCalibration::from_result)
 }
 
 /// The RC calibration's tail: its result read, then the end's writes.
