@@ -35,6 +35,7 @@
 #include "esp_mac.h"
 #include "esp_phy_init.h"
 #include "esp_private/phy.h"
+#include "esp_private/regi2c_ctrl.h"
 #include "esp_netif.h"
 #include "esp_private/esp_wifi_he_private.h"
 #include "esp_cpu.h"
@@ -1048,6 +1049,46 @@ static void command_regs(void)
     reply_ok("REGS");
 }
 
+/* TRIAL (tasks/694, not for a PR): the words and analog registers a
+ * registration changes, from the one table file the open probe's `Peek`
+ * reads too (hil/services/radio-pair/src/peek-*.inc). */
+static const uint32_t PEEK_WORDS[] = {
+#include "peek-words.inc"
+};
+static const uint8_t PEEK_ANALOG_FLAT[] = {
+#include "peek-analog.inc"
+};
+#define PEEK_ANALOG_COUNT (sizeof(PEEK_ANALOG_FLAT) / 2)
+
+/* `PEEK`: after `START`, each word read once, then each analog byte read
+ * on the bus through ESP-IDF's locked read (on the S31 it selects the host
+ * by the block; the host id is not read). Words first: an analog read
+ * writes the bus master's control words. Only reads. One line an entry:
+ * `@PEEK w <i> <address> <value>`, `@PEEK a <i> <block> <index> <value>`. */
+static void command_peek(void)
+{
+    if (!s_started) {
+        reply_error("PEEK", "not-started");
+        return;
+    }
+    static uint32_t words[sizeof(PEEK_WORDS) / sizeof(PEEK_WORDS[0])];
+    static uint8_t analog[PEEK_ANALOG_COUNT];
+    for (size_t i = 0; i < sizeof(PEEK_WORDS) / sizeof(PEEK_WORDS[0]); i++) {
+        words[i] = REG_READ(PEEK_WORDS[i]);
+    }
+    for (size_t i = 0; i < PEEK_ANALOG_COUNT; i++) {
+        analog[i] = regi2c_ctrl_read_reg(PEEK_ANALOG_FLAT[2 * i], 0, PEEK_ANALOG_FLAT[2 * i + 1]);
+    }
+    for (size_t i = 0; i < sizeof(PEEK_WORDS) / sizeof(PEEK_WORDS[0]); i++) {
+        printf("@PEEK w %u 0x%08" PRIx32 " 0x%08" PRIx32 "\n", (unsigned)i, PEEK_WORDS[i], words[i]);
+    }
+    for (size_t i = 0; i < PEEK_ANALOG_COUNT; i++) {
+        printf("@PEEK a %u %u %u 0x%02x\n", (unsigned)i, (unsigned)PEEK_ANALOG_FLAT[2 * i],
+               (unsigned)PEEK_ANALOG_FLAT[2 * i + 1], (unsigned)analog[i]);
+    }
+    reply_ok("PEEK");
+}
+
 /* `START <channel> <width>`: start the station without a network, HT only,
  * on `channel`, power save off: the radio running as JOIN starts it, for
  * `REGS` and `TRACK`. `width` is 20 (channel 1-13, no secondary) or 40
@@ -1290,6 +1331,8 @@ static void dispatch(char *line)
         command_cal();
     } else if (strcmp(argv[0], "TRACK") == 0) {
         command_track(argv, argc);
+    } else if (strcmp(argv[0], "PEEK") == 0 && argc == 1) {
+        command_peek();
     } else if (strcmp(argv[0], "DUMP") == 0 && argc == 1) {
         command_dump();
     } else if (strcmp(argv[0], "SYNC") == 0 && argc == 1) {

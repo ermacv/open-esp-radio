@@ -44,7 +44,7 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 14] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
@@ -76,6 +76,14 @@ const CASES: [Case; 13] = [
     Case {
         name: "case-c",
         run: case_c,
+    },
+    // TRIAL (tasks/694, not for a PR): the receiver's registration and its
+    // channel, then the words and analog registers of the one table file
+    // the vendor peer's `PEEK` reads too. Run alone, after a verified power
+    // cycle.
+    Case {
+        name: "t694-words",
+        run: t694_words,
     },
     Case {
         name: "stop",
@@ -354,6 +362,61 @@ fn snapshot(
 }
 
 /// Keep `value` as the measurement `name` of `role`.
+/// TRIAL (tasks/694): every page of a peek table on the receiver.
+fn t694_peek(cx: &mut Cx<'_>, table: service::PeekTable) -> Result<Vec<u32>, Failure> {
+    let mut values = Vec::new();
+    let mut next = 0_u16;
+    loop {
+        match cx
+            .device(RECEIVER)?
+            .call(service::Peek { table, page: next }, STEP)?
+        {
+            service::Peeked::Page {
+                pages,
+                values: these,
+                ..
+            } => {
+                values.extend(these);
+                next = next.saturating_add(1);
+                if next >= pages {
+                    return Ok(values);
+                }
+            }
+            service::Peeked::Refused(refusal) => {
+                return Err(Failure::Fail(format!(
+                    "peek {table:?} page {next}: {refusal:?}"
+                )));
+            }
+        }
+    }
+}
+
+/// TRIAL (tasks/694): the receiver brought up (its registration and its
+/// channel, 13 at 20 MHz); the words read, then the analog registers, as
+/// `(address, value)` and `(block, index, value)`.
+fn t694_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let up = cx.device(RECEIVER)?.call(BringUp, BRING_UP)?;
+    keep(cx, RECEIVER, "t694-up", &up);
+    if !matches!(up, BroughtUp::Up { .. }) {
+        return Err(Failure::Fail(format!("bring-up: {up:?}")));
+    }
+    let words = t694_peek(cx, service::PeekTable::Words)?;
+    let analog = t694_peek(cx, service::PeekTable::Analog)?;
+    let words: Vec<(String, String)> = service::PEEK_WORDS
+        .iter()
+        .zip(&words)
+        .map(|(address, value)| (format!("{address:#010x}"), format!("{value:#010x}")))
+        .collect();
+    let analog: Vec<(u8, u8, u32)> = service::PEEK_ANALOG
+        .iter()
+        .zip(&analog)
+        .map(|(&(block, index), &value)| (block, index, value))
+        .collect();
+    keep(cx, RECEIVER, "t694-words", &words);
+    keep(cx, RECEIVER, "t694-analog", &analog);
+    Ok(())
+}
+
 pub(crate) fn keep(cx: &mut Cx<'_>, role: &str, name: &str, value: &impl serde::Serialize) {
     let value = serde_json::to_value(value)
         .unwrap_or_else(|error| serde_json::Value::String(format!("not serialized: {error}")));

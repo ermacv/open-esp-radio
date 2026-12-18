@@ -8,4 +8,6 @@ pins = "esp32s31"
 # build recipe.
 shared = [
     "../../../../chips/esp32s31/facts/partitions/applications.csv",
+    "../../../../hil/services/radio-pair/src/peek-words.inc",
+    "../../../../hil/services/radio-pair/src/peek-analog.inc",
 ]
