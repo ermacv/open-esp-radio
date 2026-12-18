@@ -21,7 +21,7 @@ use crate::{
     PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, ForceTxRxDepth},
     channel::ChannelRequest,
-    port_error::PhyTargetPortError,
+    fault::PhyFault,
     record::WaitSite,
     target_port::{NoopPhyObserver, PhyGrantProtectPort, tracking::calibration},
     tracking::decision::{Branch, Decided, Measured, TrackingDecision},
@@ -919,16 +919,10 @@ fn pass<A: Answers>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
     how: Decide,
-) -> Ran<
-    Result<
-        crate::tracking::parameters::PhyParamTrackingOutcome,
-        crate::target_port::TargetPhyParamTrackingError,
-    >,
-> {
+) -> Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcome, crate::fault::PhyFault>> {
     over(log, prepare, async |timer, hardware, grant, state| {
         let measured =
-            crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyObserver)
-                .map_err(crate::target_port::TargetPhyParamTrackingError::Step)?;
+            crate::target_port::pass::measure(timer, hardware, state, &mut NoopPhyObserver)?;
         let decided = decided(state, measured, how);
         crate::target_port::pass::pass::<_, _, _, _>(
             timer,
@@ -1038,12 +1032,8 @@ fn vendor_pass(
 }
 
 /// The program's pass, as it ran.
-type OurPass = Ran<
-    Result<
-        crate::tracking::parameters::PhyParamTrackingOutcome,
-        crate::target_port::TargetPhyParamTrackingError,
-    >,
->;
+type OurPass =
+    Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcome, crate::fault::PhyFault>>;
 
 /// The vendor order's pass, as it ran: a failure names its child.
 type VendorPass = Ran<Result<crate::tracking::parameters::PhyParamTrackingOutcome, Child>>;
@@ -1203,11 +1193,9 @@ fn a_failed_child_ends_the_pass_with_its_error() {
             "the vendor order fails at {child:?}"
         );
         assert_eq!(difference, None, "{child:?}: the trace cut where it failed");
-        assert!(
-            matches!(
-                ours.answer,
-                Err(crate::target_port::TargetPhyParamTrackingError::Step(_))
-            ),
+        assert_eq!(
+            ours.answer,
+            Err(crate::fault::PhyFault),
             "{child:?}: {:?}",
             ours.answer
         );
@@ -1274,18 +1262,7 @@ fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
         });
     }));
     let ran = pass(&mut log, warm, Decide::Fixed(ALL));
-    assert!(
-        matches!(
-            ran.answer,
-            Err(
-                crate::target_port::TargetPhyParamTrackingError::Calibration(
-                    crate::fault::PhyFault
-                )
-            )
-        ),
-        "{:?}",
-        ran.answer
-    );
+    assert_eq!(ran.answer, Err(crate::fault::PhyFault));
     assert_eq!(
         ran.state.record().last_cause(),
         Some((WaitSite::RxGain, Cause::EstimatorReady))
@@ -1708,7 +1685,7 @@ fn a_failed_search_ends_in_the_rfpll_s_take_downs() {
         panic!("both ran")
     };
     assert_eq!(vendor.answer, Err(crate::fault::PhyFault));
-    assert_eq!(ours.answer, Err(PhyTargetPortError));
+    assert_eq!(ours.answer, Err(PhyFault));
     assert_eq!(ours.edges, vendor.edges);
     let [(true, _), (false, _)] = ours.edges[..] else {
         panic!("the grant asked and released: {:?}", ours.edges)

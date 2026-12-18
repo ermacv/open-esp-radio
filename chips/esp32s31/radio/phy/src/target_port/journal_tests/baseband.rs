@@ -14,10 +14,10 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
-    target_port::{NoopPhyObserver, PhyTargetPortError},
+    target_port::{NoopPhyObserver, PhyFault},
 };
 
-use crate::target_port::baseband::{Stop, channel, receive, transmit};
+use crate::target_port::baseband::{channel, receive, transmit};
 
 type Hardware<'a, 'b, A> =
     SensedHardware<'a, JournalPlacement<'b, A, oer_tools_test_journal::Unmarked>>;
@@ -64,9 +64,7 @@ fn models() -> PhyDevices<AsWritten> {
 
 /// The program over the chip's blocks of `log`, TSENS acquired, from a new
 /// state: its answer.
-fn program<A: Answers>(
-    log: &mut JournalLog<A>,
-) -> Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError> {
+fn program<A: Answers>(log: &mut JournalLog<A>) -> Result<(), PhyFault> {
     program_recorded(log).0
 }
 
@@ -74,10 +72,7 @@ fn program<A: Answers>(
 /// state: its answer and its record.
 fn program_recorded<A: Answers>(
     log: &mut JournalLog<A>,
-) -> (
-    Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError>,
-    crate::record::PhyRecord,
-) {
+) -> (Result<(), PhyFault>, crate::record::PhyRecord) {
     let mut state = PhyState::new(PhyConfig::production());
     let answer = program_on(log, &mut state);
     (answer, *state.record())
@@ -85,10 +80,7 @@ fn program_recorded<A: Answers>(
 
 /// The program over the chip's blocks of `log`, TSENS acquired, over
 /// `state`: its answer.
-fn program_on<A: Answers>(
-    log: &mut JournalLog<A>,
-    state: &mut PhyState,
-) -> Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError> {
+fn program_on<A: Answers>(log: &mut JournalLog<A>, state: &mut PhyState) -> Result<(), PhyFault> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = super::Stepping(log.time());
@@ -113,7 +105,7 @@ fn vendor_order<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-) -> Result<(), Stop> {
+) -> Result<(), PhyFault> {
     use oer_chips_esp32s31_hal::{
         radio::phy::{baseband, frequency},
         system::owner::SharedPhyAccess,
@@ -159,7 +151,7 @@ fn over<A: Answers, T>(
 fn the_success_trace_is_the_vendor_s() {
     let difference = oer_tools_test_journal::compare_runs(
         models,
-        |log| assert_eq!(program(log), Ok(Ok(()))),
+        |log| assert_eq!(program(log), Ok(())),
         |log| {
             let answer = over(log, async |timer, hardware, state| {
                 vendor_order(timer, hardware, state)
@@ -235,7 +227,6 @@ fn failed(
 ) {
     let mut log = JournalLog::new(make());
     let (answer, record) = program_recorded(&mut log);
-    let answer = answer.expect("the port's waits end");
     let places = log
         .accesses()
         .iter()
@@ -344,7 +335,7 @@ fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
         .find(|switches| {
             let mut log = JournalLog::new(stuck_after(*switches));
             let (answer, record) = program_recorded(&mut log);
-            matches!(answer, Ok(Err(crate::fault::PhyFault))) && in_the_channel(&record)
+            matches!(answer, Err(crate::fault::PhyFault)) && in_the_channel(&record)
         })
         .expect("the channel switches the frequency after the procedures");
     stuck_after(switches)
@@ -394,7 +385,7 @@ fn the_core_s_take_down_follows_the_program_s() {
         answer
     })
     .expect("each memory holds its block's window");
-    assert_eq!(answer, Ok(Err(crate::fault::PhyFault)));
+    assert_eq!(answer, Err(crate::fault::PhyFault));
     assert!(in_the_channel(state.record()), "{:?}", state.record());
     let places: std::vec::Vec<Place> = log
         .accesses()
@@ -438,7 +429,7 @@ fn the_program_writes_its_results_into_the_state() {
     state.commit_rx_gain_tables();
     let before = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     let mut log = JournalLog::new(models());
-    assert_eq!(program_on(&mut log, &mut state), Ok(Ok(())));
+    assert_eq!(program_on(&mut log, &mut state), Ok(()));
     let after = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     // The run's values on these models.
     assert_eq!(

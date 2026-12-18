@@ -41,7 +41,7 @@ use oer_chips_esp32s31_hal::{
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
 use crate::{
     analog::pbus::{ForceTxRx, ForceTxRxDepth},
-    port_error::PhyTargetPortError,
+    fault::PhyFault,
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
@@ -290,7 +290,7 @@ pub fn rfpll<K, R, G>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     branch: crate::tracking::decision::Branch,
-) -> Result<bool, PhyTargetPortError>
+) -> Result<bool, PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -325,7 +325,7 @@ where
                     },
                 );
             }
-            Ok::<(), PhyTargetPortError>(())
+            Ok::<(), PhyFault>(())
         },
     );
     drop(protected);

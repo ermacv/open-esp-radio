@@ -13,7 +13,7 @@ use oer_chips_esp32s31_hal::{
     types::PhyBbpllCalibration,
 };
 
-use super::{PhyTargetPortError, Timer};
+use super::Timer;
 use crate::{
     analog::{
         crystal_duty::{FIRST_PASS, crystal_duty},
@@ -41,13 +41,12 @@ const POST_I2C_MICROS: u64 = 10;
 /// `phy_rf_init`, whole, over `state`'s record and its cold results' place.
 /// The place is written once, at the end, with the parameters and the
 /// three crystal duties; a fault leaves it as the registration made it.
-/// The radio's failure is the inner answer, with its site in the record;
-/// the port's (a refused wait, a HAL invariant) the outer.
+/// A fault keeps its site in the record.
 pub(super) async fn rf_init<T, R>(
     timer: &T,
     registers: &mut R,
     state: &mut PhyState,
-) -> Result<Result<(), PhyFault>, PhyTargetPortError>
+) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: SharedPhyContext,
@@ -58,16 +57,10 @@ where
     registers.open_frontend_baseband_internal_clocks();
     analog_i2c::enable_frontend_baseband_power(registers);
     hal_i2c::configure_bbpll_calibration(registers, PhyBbpllCalibration::Enabled);
-    if let Err(fault) =
-        i2c_configuration(timer, registers, Configuration::BiasRegisters, record, I2C)
-    {
-        return Ok(Err(fault));
-    }
+    i2c_configuration(timer, registers, Configuration::BiasRegisters, record, I2C)?;
     // Both ends of the SDM's poll go on, as the vendor's does; the record
     // keeps a poll that did not see the value.
-    if let Err(fault) = open_i2c_xpd::<_>(timer, registers, record, WaitSite::ColdOpenI2c).await? {
-        return Ok(Err(fault));
-    }
+    open_i2c_xpd::<_>(timer, registers, record, WaitSite::ColdOpenI2c).await?;
     delay::<_>(
         timer,
         Kind::Settle,
@@ -76,22 +69,16 @@ where
         WaitSite::ColdOpenI2c,
     )
     .await?;
-    if let Err(fault) = pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear) {
-        return Ok(Err(fault));
-    }
+    pbus_clear::<_>(timer, registers, record, WaitSite::ColdPbusClear)?;
     hal_i2c::configure_clock_selection(registers);
-    if let Err(fault) = i2c_configuration(
+    i2c_configuration(
         timer,
         registers,
         Configuration::EnableBbpllCalibration,
         record,
         I2C,
-    ) {
-        return Ok(Err(fault));
-    }
-    if let Err(fault) = adc_rate(timer, registers, PhyAdcRate::High, record, I2C) {
-        return Ok(Err(fault));
-    }
+    )?;
+    adc_rate(timer, registers, PhyAdcRate::High, record, I2C)?;
     hal_i2c::configure_master_registers(registers);
     power_detector::initialize_registers(registers);
     crate::hardware::configure_phy_front_end_registers(registers);
@@ -99,66 +86,39 @@ where
     // the temperature sensor stand here; the sensor's owner powered it
     // before the registration (the owner's word, 2026-12-14, tasks/681).
     power_detector::configure_background(registers);
-    if let Err(fault) = i2c_configuration(
+    i2c_configuration(
         timer,
         registers,
         Configuration::RcCalibrationSettings,
         record,
         I2C,
-    ) {
-        return Ok(Err(fault));
-    }
-    let rc =
-        match rc_calibration::<_>(timer, registers, record, WaitSite::ColdRcCalibration).await? {
-            Ok(rc) => rc,
-            Err(fault) => return Ok(Err(fault)),
-        };
-    if let Err(fault) = filter_dcap(timer, registers, rc.filter_dcap(), record, I2C) {
-        return Ok(Err(fault));
-    }
-    let parameter = match read_parameter_18e(timer, registers, record, I2C) {
-        Ok(value) => PhyRfInitParameterSnapshot::new(rc, value),
-        Err(fault) => return Ok(Err(fault)),
-    };
-    if let Err(fault) = i2c_init1(timer, registers, parameter, record, I2C) {
-        return Ok(Err(fault));
-    }
-    let parameter = match rfpll_charge_pump::<_>(timer, registers, record, WaitSite::ColdChargePump)
-    {
-        Ok(pump) => parameter.with_parameter_18e(pump.parameter_18e),
-        Err(fault) => return Ok(Err(fault)),
-    };
+    )?;
+    let rc = rc_calibration::<_>(timer, registers, record, WaitSite::ColdRcCalibration).await?;
+    filter_dcap(timer, registers, rc.filter_dcap(), record, I2C)?;
+    let parameter =
+        PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, registers, record, I2C)?);
+    i2c_init1(timer, registers, parameter, record, I2C)?;
+    let pump = rfpll_charge_pump::<_>(timer, registers, record, WaitSite::ColdChargePump)?;
+    let parameter = parameter.with_parameter_18e(pump.parameter_18e);
     configure_i2c_master_command_memory(registers, parameter);
-    match read_sar2_initial_code(timer, registers, record, I2C) {
-        // SOURCE: pinned libphy `phy_rf_init` +0xf0: a zero code asks for
-        // `phy_i2c_sar2_init_code`.
-        Ok(0) => {
-            if let Err(fault) = i2c_configuration(
-                timer,
-                registers,
-                Configuration::Sar2Initialization,
-                record,
-                I2C,
-            ) {
-                return Ok(Err(fault));
-            }
-        }
-        Ok(_) => {}
-        Err(fault) => return Ok(Err(fault)),
+    // SOURCE: pinned libphy `phy_rf_init` +0xf0: a zero code asks for
+    // `phy_i2c_sar2_init_code`.
+    if read_sar2_initial_code(timer, registers, record, I2C)? == 0 {
+        i2c_configuration(
+            timer,
+            registers,
+            Configuration::Sar2Initialization,
+            record,
+            I2C,
+        )?;
     }
     crate::hardware::configure_phy_front_end_update(registers);
-    let xtal_duty =
-        match crystal_duty::<_>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty) {
-            Ok(xtal_duty) => xtal_duty,
-            Err(fault) => return Ok(Err(fault)),
-        };
+    let xtal_duty = crystal_duty::<_>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty)?;
     let request = PhyChannelFrequencyInitRequest {
         middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
         outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
     };
-    if let Err(fault) = channel_frequency_init::<_>(timer, registers, request, record) {
-        return Ok(Err(fault));
-    }
+    channel_frequency_init::<_>(timer, registers, request, record)?;
     *state.cold_results_mut() = ColdResults::new(
         parameter,
         [
@@ -167,5 +127,5 @@ where
             xtal_duty.high_frequency.best_candidate,
         ],
     );
-    Ok(Ok(()))
+    Ok(())
 }

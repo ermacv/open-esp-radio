@@ -14,6 +14,7 @@ use oer_chips_esp32s31_pac::{
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
 use oer_portable_bounded::bits::U32;
+use oer_portable_time::Duration;
 use oer_tools_test_journal::{Read, RunInstant, Write, offset};
 
 use crate::radio::phy::registers::journal::HostIdle;
@@ -33,6 +34,11 @@ pub enum PbusScript {
     /// Idle for the commands before this one, counted from 0, and busy from
     /// it on.
     StuckFrom(usize),
+    /// The command counted from 0 busy for `busy` from its publication,
+    /// then idle; every other command idle at its first read. A command
+    /// written over it while its transaction bit stays set (its wait ran
+    /// out) is no new command: it finds the status as that one leaves it.
+    BusyAfter { command: usize, busy: Duration },
 }
 
 /// A force test as PBUS saw it published: its command's selector and path
@@ -86,6 +92,8 @@ pub struct Pbus {
     command_word_at: Cell<Option<RunInstant>>,
     /// The force tests published, in their order.
     published: Cell<Vec<Published>>,
+    /// The run's time of the last publication; none before the first.
+    published_at: Cell<Option<RunInstant>>,
     /// Whether the last write of the command word set its transaction bit.
     open: Cell<bool>,
     /// Whether the last read of the status found it busy; none before the
@@ -117,6 +125,7 @@ impl Pbus {
             bb_results,
             command_word_at: Cell::new(None),
             published: Cell::new(Vec::new()),
+            published_at: Cell::new(None),
             open: Cell::new(false),
             busy_at_last_read: Cell::new(None),
         }
@@ -186,6 +195,7 @@ impl Pbus {
         let rises = open && !was_open;
         // The test value's field is narrower than a halfword: it fits.
         if let (true, Ok(value)) = (rises, u16::try_from(value)) {
+            self.published_at.set(Some(write.now));
             let mut published = self.published.take();
             published.push(Published {
                 selector,
@@ -218,6 +228,10 @@ impl Pbus {
         let idle = match self.script {
             PbusScript::Idle(idle) => idle.idle(read.now, self.command_word_at.get()),
             PbusScript::StuckFrom(command) => self.commands() <= command,
+            PbusScript::BusyAfter { command, busy } => {
+                self.commands() != command.saturating_add(1)
+                    || HostIdle::AfterEachCommand(busy).idle(read.now, self.published_at.get())
+            }
         };
         self.busy_at_last_read.set(Some(!idle));
         with_fe_mut(read.written(), status_clock_force::OFFSET, |pbus| {
