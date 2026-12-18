@@ -105,7 +105,7 @@ impl oer_protocols_hil_agent::base::Platform for Platform {
         let cause = self.0.reset_cause;
         BootEvidence {
             reset_reason: reset_reason(cause),
-            raw_reset_reason: cause.code(),
+            raw_reset_reason: cause.code().to_u8(),
             post_mortem: self
                 .0
                 .previous_exception
