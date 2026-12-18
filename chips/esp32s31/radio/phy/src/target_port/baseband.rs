@@ -179,8 +179,19 @@ where
     // research/674-report-2026-12-13.md, part B) registered done, and its
     // 157 words and 63 analog registers after the registration and after
     // a forced pass differed from the build with it only in words a pass
-    // itself changes. Not known: the gain memory, which has no read port,
-    // and how far two runs of one build differ (each build ran once). So
+    // itself changes. A second build without it (tasks/694, s31-a,
+    // 2026-12-18, one cold run against three of the build with it; oer-notes
+    // research/694-session-2026-12-18.md) registered done, and its 109 words
+    // and 63 analog registers at channel 13 lay within the three runs'
+    // spread but for `RFPLL_CAPACITOR_LOW`: 0xe3, the vendor's in its two
+    // runs, against 0xe2 in all three. The step cannot set that byte: it
+    // runs after the frequency table is written (`rf_init`), and the
+    // registration's last switch (channel 11) and the channel 13 switch
+    // write the capacitor from the table; the table's entry for 2472 MHz
+    // turns between 0xe2 and 0xe3 at one code of the two capacitors the
+    // table's calibration measured. Not known: the gain memory, which has
+    // no read port, and whether the build without the step measures those
+    // capacitors one code apart or the one run fell there by itself. So
     // it stays.
     super::bluetooth::bluetooth_tx_gain_init::<_, _>(
         timer,
