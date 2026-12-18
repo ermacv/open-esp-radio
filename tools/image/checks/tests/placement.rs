@@ -123,12 +123,12 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     let dependency = held("dependency", &dependency.write().unwrap());
 
     let memory = format!(
-        "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n RODATA (r) : ORIGIN = 0x40000000, LENGTH = 64K\n ROTEXT (rx) : ORIGIN = 0x40010000, LENGTH = 64K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\n",
+        "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (rx) : ORIGIN = 0x40000000, LENGTH = 128K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\n",
         SRAM.origin(),
         SRAM.length(),
     );
     let extra_script = extra.map_or_else(String::new, |(name, _)| {
-        format!("SECTIONS {{ {name} : {{ *({name}) }} > RODATA }}")
+        format!("SECTIONS {{ {name} : {{ *({name}) }} > FLASH_XIP }}")
     });
     let (shared, _held) = shared_script();
     let script = held(
