@@ -35,6 +35,42 @@ pub struct PmaWrite {
     pub value: u32,
 }
 
+/// A named range of the chain with its bounds and access: what a secondary
+/// hart reaches through its entry, and nothing outside the windows.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PmaWindow {
+    pub name: String,
+    pub start: u32,
+    pub end: u32,
+    pub access: PmaAccess,
+}
+
+impl PmaWindow {
+    /// The windows of `facts`' `[hart-entry] pma`, in its order, each
+    /// region's bounds and access taken from `[memory]`.
+    pub fn of(facts: &Facts) -> Result<Vec<Self>> {
+        let missing = |what: &str| format!("{}: a secondary hart's PMA needs {what}", facts.id);
+        let ranges = &facts
+            .hart_entry
+            .as_ref()
+            .ok_or_else(|| missing("`[hart-entry]`"))?
+            .pma;
+        let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
+        ranges
+            .iter()
+            .map(|range| {
+                let (start, end, access, _) = resolve(range, memory)?;
+                Ok(Self {
+                    name: range.name().into(),
+                    start,
+                    end,
+                    access,
+                })
+            })
+            .collect()
+    }
+}
+
 /// The reported index of an address CSR write is the entry plus this.
 pub const PMA_ADDRESS_INDEX: u32 = 0x100;
 
@@ -181,6 +217,34 @@ mod tests {
     use crate::PmaBounds;
     use crate::tests::tracked;
     use alloc::string::ToString;
+
+    #[test]
+    fn the_windows_take_a_region_s_bounds_and_access_from_the_memory_map() {
+        let facts = tracked("esp32s31");
+        let windows = PmaWindow::of(&facts).expect("S31 windows");
+        let memory = facts.memory.as_ref().expect("the memory map");
+        let sram = windows
+            .iter()
+            .find(|window| window.name == "internal-sram")
+            .expect("the internal SRAM's window");
+        assert_eq!(
+            (sram.start, sram.end, sram.access),
+            (
+                memory.internal_sram.origin(),
+                memory.internal_sram.end(),
+                PmaAccess::Rwx
+            )
+        );
+        let peripherals = windows
+            .iter()
+            .find(|window| window.name == "peripherals")
+            .expect("the peripherals' window");
+        assert_eq!(peripherals.access, PmaAccess::Rw);
+        assert_eq!(
+            windows.len(),
+            facts.hart_entry.as_ref().expect("the hart entry").pma.len()
+        );
+    }
 
     #[test]
     fn the_chain_disables_every_entry_first_then_ascends_with_read_back() {

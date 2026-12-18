@@ -52,7 +52,7 @@ mod vectors;
 pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
-pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWrite};
+pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWindow, PmaWrite};
 pub use vectors::Vectors;
 
 /// Format of every layer file.
