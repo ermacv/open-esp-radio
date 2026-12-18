@@ -204,6 +204,22 @@ ext_restore:
     csrr a0, misa
     END ext_case_misa
 
+    // `mtvt`'s low bits, at `MIE` = 0: no interrupt is vectored while
+    // the ones stand, and an exception enters through `mtvec`.
+    .global ext_case_mtvt_low
+    CASE ext_case_mtvt_low
+    csrr t0, {mtvt}
+    li t2, 0xfff
+    or t1, t0, t2
+    csrw {mtvt}, t1
+    csrr a0, {mtvt}
+    csrw {mtvt}, t0
+    csrr t2, {mtvt}
+    sw t0, 0(t6)
+    sw t1, 4(t6)
+    sw t2, 8(t6)
+    END ext_case_mtvt_low
+
     .global ext_case_zba
     CASE ext_case_zba
     li a1, 3
@@ -405,6 +421,7 @@ const VECTOR_WORDS: usize = oer_chips_family_platform_runtime::stacks::VECTOR_TA
 // `MIE` clear (`ext_mask` before it), which `run` gives it.
 unsafe extern "C" {
     fn ext_case_misa(out: *mut [u32; 4]) -> u64;
+    fn ext_case_mtvt_low(out: *mut [u32; 4]) -> u64;
     fn ext_case_zba(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbb(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbs(out: *mut [u32; 4]) -> u64;
@@ -438,6 +455,11 @@ unsafe fn call(case: Case, out: &mut [u32; 4]) -> u64 {
         // SAFETY: `call`'s contract keeps `MIE` clear; `out` is four words
         // of its own.
         Case::Zba => unsafe { ext_case_zba(out) },
+        // SAFETY: `call`'s contract keeps `MIE` clear, so no interrupt is
+        // vectored through `mtvt` while its low bits are ones; the case
+        // writes the address back before it ends; `out` is four words of
+        // its own.
+        Case::MtvtLowBits => unsafe { ext_case_mtvt_low(out) },
         // SAFETY: `call`'s contract keeps `MIE` clear; `out` is four words
         // of its own.
         Case::Zbb => unsafe { ext_case_zbb(out) },

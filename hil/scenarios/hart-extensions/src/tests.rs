@@ -26,7 +26,7 @@ fn trapped(cause: u32) -> Record {
     }
 }
 
-const ALL: [Instruction; 14] = [
+const ALL: [Instruction; 15] = [
     Instruction::Misa,
     Instruction::Zba,
     Instruction::Zbb,
@@ -41,6 +41,7 @@ const ALL: [Instruction; 14] = [
     Instruction::FenceI,
     Instruction::Control,
     Instruction::PushMasked,
+    Instruction::MtvtLowBits,
 ];
 
 #[test]
@@ -186,4 +187,24 @@ fn every_case_has_its_own_name_and_every_instruction_its_case() {
         }
     }
     assert_eq!(CASES.len(), ALL.len());
+}
+
+#[test]
+fn mtvt_s_low_bits_are_reported_only_with_the_address_written_back() {
+    let table = 0x2f00_0100;
+    let written = table | 0xfff;
+    assert_eq!(
+        verdict(
+            Instruction::MtvtLowBits,
+            &returned(0x2f00_01c0, [table, written, table, 0])
+        ),
+        Verdict::Reported
+    );
+    assert_eq!(
+        verdict(
+            Instruction::MtvtLowBits,
+            &returned(0x2f00_01c0, [table, written, written, 0])
+        ),
+        Verdict::Unexpected
+    );
 }
