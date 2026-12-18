@@ -7,7 +7,7 @@ pub const RUNTIME_ZEROED_REGIONS: &[ZeroedRegion] = &[
         start: "__runtime_data_bss_start",
         end: "__runtime_data_bss_end",
         zeroed_by: "the runtime entry (`entry.rs`)",
-        inputs: &[".psram.bss", ".psram.bss.*", ".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON", ],
+        inputs: &[".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON", ],
     },
     ZeroedRegion {
         output: ".critical.bss",
@@ -24,17 +24,10 @@ pub const RUNTIME_ZEROED_REGIONS: &[ZeroedRegion] = &[
         inputs: &[".dma.bss", ".dma.bss.*", ],
     },
     ZeroedRegion {
-        output: ".dram2_uninit.unsupported",
-        start: "_dram2_uninit_bss_start",
-        end: "_dram2_uninit_bss_end",
+        output: ".retained.unsupported",
+        start: "__runtime_retained_unsupported_start",
+        end: "__runtime_retained_unsupported_end",
         zeroed_by: "unsupported: the linker requires an empty region",
-        inputs: &[".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*", ],
-    },
-    ZeroedRegion {
-        output: ".rtc_fast.bss",
-        start: "_rtc_fast_bss_start",
-        end: "_rtc_fast_bss_end",
-        zeroed_by: "unsupported: the linker requires an empty region",
-        inputs: &[".rtc_fast.bss", ".rtc_fast.bss.*", ],
+        inputs: &[".rtc_fast.literal", ".rtc_fast.literal.*", ".rtc_fast.text", ".rtc_fast.text.*", ".rtc_fast.data", ".rtc_fast.data.*", ".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*", ".noinit", ".noinit.*", ".uninit", ".uninit.*", ".rtc_fast.bss", ".rtc_fast.bss.*", ],
     },
 ];

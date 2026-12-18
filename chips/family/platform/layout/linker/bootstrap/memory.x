@@ -17,16 +17,10 @@ MEMORY
     RETAINED (RW) : ORIGIN = RETAINED_ORIGIN, LENGTH = RETAINED_LENGTH
 
     /* The unified flash-mapped instruction/data window of the bootstrap. */
-    ROTEXT  (RX) : ORIGIN = BOOTSTRAP_FLASH_TEXT_ORIGIN, LENGTH = BOOTSTRAP_FLASH_TEXT_LENGTH
+    FLASH_XIP (RX) : ORIGIN = BOOTSTRAP_FLASH_XIP_ORIGIN, LENGTH = BOOTSTRAP_FLASH_XIP_LENGTH
 
     /* Cached external RAM aperture of the fitted PSRAM. Explicit PSRAM
        sections occupy a prefix; the remainder stays available to the
        application as ordinary external memory. */
     PSRAM   (RWX) : ORIGIN = PSRAM_ORIGIN, LENGTH = PSRAM_LENGTH
 }
-
-REGION_ALIAS("RODATA", ROTEXT);
-REGION_ALIAS("RWTEXT", SRAM);
-REGION_ALIAS("RWDATA", SRAM);
-REGION_ALIAS("RTC_FAST_RWTEXT", SRAM);
-REGION_ALIAS("RTC_FAST_RWDATA", SRAM);

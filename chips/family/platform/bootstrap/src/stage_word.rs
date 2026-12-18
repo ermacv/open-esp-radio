@@ -12,7 +12,7 @@
 use oer_chips_family_platform_layout::boot_stage::BootStage;
 
 oer_portable_memory::__retained_static! {
-    static WORD: u32, in ".rtc_fast.boot_stage", held in ".critical.bss.boot_stage";
+    static WORD: u32, in ".retained.boot_stage", held in ".critical.bss.boot_stage";
 }
 
 /// What the word held when the bootstrap started.

@@ -187,7 +187,7 @@ fn cached_callee(directory: &Path) -> PathBuf {
     for (section, name, size) in [
         (".rodata.dependency_constant", "dependency_constant", 4),
         (".psram.runtime.payload", "payload", 32),
-        (".flash.tuning.reference", "reference", 32),
+        (".flash_tuning.reference", "reference", 32),
     ] {
         let section = dependency.add_section(
             Vec::new(),
@@ -210,7 +210,7 @@ fn cached_callee(directory: &Path) -> PathBuf {
     let script = held(
         "fixture.x",
         format!(
-            "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {origin}, LENGTH = {length}\n RODATA (r) : ORIGIN = 0x40000000, LENGTH = 64K\n ROTEXT (rx) : ORIGIN = 0x40010000, LENGTH = 64K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\nSECTIONS {{ .rwtext : {{ *(.rwtext*) }} > SRAM\n .text : {{ *(.text*) }} > ROTEXT\n .rodata : {{ *(.rodata*) }} > RODATA\n .flash.rodata : {{ *(.psram.runtime.payload) *(.flash.tuning.reference) }} > RODATA }}\n"
+            "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {origin}, LENGTH = {length}\n RODATA (r) : ORIGIN = 0x40000000, LENGTH = 64K\n ROTEXT (rx) : ORIGIN = 0x40010000, LENGTH = 64K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\nSECTIONS {{ .rwtext : {{ *(.rwtext*) }} > SRAM\n .text : {{ *(.text*) }} > ROTEXT\n .rodata : {{ *(.rodata*) }} > RODATA\n .payload.rodata : {{ *(.psram.runtime.payload) *(.flash_tuning.reference) }} > RODATA }}\n"
         )
         .as_bytes(),
     );

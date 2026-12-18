@@ -323,8 +323,8 @@ pub fn configure_bootstrap(
         ],
         "-Tbootstrap/link.x",
     )?;
-    out.defsym("BOOTSTRAP_FLASH_TEXT_ORIGIN", flash_text.origin());
-    out.defsym("BOOTSTRAP_FLASH_TEXT_LENGTH", flash_text.length());
+    out.defsym("BOOTSTRAP_FLASH_XIP_ORIGIN", flash_text.origin());
+    out.defsym("BOOTSTRAP_FLASH_XIP_LENGTH", flash_text.length());
     out.defsym(
         "IMAGE_SEGMENT_HEADER_BYTES",
         layout.image_segment_header_bytes,

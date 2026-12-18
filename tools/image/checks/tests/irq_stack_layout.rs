@@ -247,7 +247,7 @@ fn exact_noload_stacks_precede_isr_code_and_leave_only_state_in_critical_bss() {
             let bytes = link(harts, &vec![allocation; harts as usize], origin).unwrap();
             let elf = object::File::parse(&*bytes).unwrap();
             let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
-            let stacks = elf.section_by_name(".irq_stacks").unwrap();
+            let stacks = elf.section_by_name(".isr.stack").unwrap();
             assert_eq!(stacks.kind(), SectionKind::UninitializedData);
             assert!(stacks.file_range().is_none());
             assert_eq!(stacks.address(), u64::from(origin));
@@ -359,13 +359,13 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
             assert_eq!(top - bottom, u64::from(sizes[hart as usize]));
         }
         let object = object::File::parse(&*bytes).unwrap();
-        let stacks = object.section_by_name(".irq_stacks").unwrap();
+        let stacks = object.section_by_name(".isr.stack").unwrap();
         let code = object.section_by_name(".isr.text").unwrap();
         assert_eq!(code.address() % 256, 0);
         assert!(code.address() - (stacks.address() + stacks.size()) <= 255);
         assert_eq!(object.section_by_name(".critical.bss").unwrap().size(), 64);
         assert_eq!(
-            object.section_by_name(".irq_stacks").unwrap().size(),
+            object.section_by_name(".isr.stack").unwrap().size(),
             sizes.iter().map(|&x| u64::from(x)).sum::<u64>()
         );
     }
@@ -432,7 +432,7 @@ fn nonadjacent_unused_harts_reserve_zero_bytes_with_heterogeneous_guards() {
     let elf = object::File::parse(&*bytes).unwrap();
     let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
     assert_eq!(
-        elf.section_by_name(".irq_stacks").unwrap().size(),
+        elf.section_by_name(".isr.stack").unwrap().size(),
         irq.iter().map(|&n| u64::from(n)).sum::<u64>()
     );
     let mut previous_irq_top = 0;
@@ -490,7 +490,7 @@ fn an_omitted_guard_links_without_dividing_by_zero_or_reserving_guard_storage() 
         0
     );
     assert_eq!(
-        elf.section_by_name(".irq_stacks")
+        elf.section_by_name(".isr.stack")
             .ok_or("missing stacks")?
             .size(),
         32768

@@ -853,15 +853,15 @@ mod tests {
         for (task_stacks, placed, bss_after, region) in [
             (
                 crate::TaskStacks::Psram,
-                ".psram.task_stacks ALIGN(__runtime_psram_noinit_end, 64) (NOLOAD)",
+                ".stack ALIGN(__runtime_payload_end, 64) (NOLOAD)",
                 "__runtime_bss_after = __runtime_task_stacks_end;",
-                "} > PSRAM_RUNTIME\n} INSERT BEFORE .bss;",
+                "} > PSRAM\n} INSERT BEFORE .bss;",
             ),
             (
                 crate::TaskStacks::Sram,
-                ".sram.task_stacks ALIGN(ADDR(.dma.bss) + SIZEOF(.dma.bss), 64) (NOLOAD)",
-                "__runtime_bss_after = __runtime_psram_noinit_end;",
-                "} > INTERNAL_LOW\n} INSERT AFTER .dma.bss;",
+                ".stack ALIGN(ADDR(.dma.bss) + SIZEOF(.dma.bss), 64) (NOLOAD)",
+                "__runtime_bss_after = __runtime_payload_end;",
+                "} > SRAM\n} INSERT AFTER .dma.bss;",
             ),
         ] {
             vectors.task_stacks = task_stacks;
@@ -870,9 +870,9 @@ mod tests {
                 assert!(linker.contains(expected), "{task_stacks:?}: {expected}");
             }
             let memory = if task_stacks == crate::TaskStacks::Sram {
-                "INTERNAL_LOW"
+                "SRAM"
             } else {
-                "PSRAM_RUNTIME"
+                "PSRAM"
             };
             for hart in 0..vectors.harts {
                 // The trap entry's comparison, whatever the regions.
@@ -883,7 +883,7 @@ mod tests {
                     "ASSERT(__runtime_cpu{hart}_task_stack_bottom >= ORIGIN({memory}) && __runtime_cpu{hart}_task_stack_top <= ORIGIN({memory}) + LENGTH({memory}),"
                 )));
             }
-            assert!(!linker.contains("ORIGIN(INTERNAL_LOW) + LENGTH(INTERNAL_LOW) <="));
+            assert!(!linker.contains("ORIGIN(SRAM) + LENGTH(SRAM) <="));
         }
     }
 

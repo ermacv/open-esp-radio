@@ -46,7 +46,7 @@ impl Vectors {
     /// Unused stacks have equal markers and contribute no alignment padding.
     pub fn stack_linker(&self) -> String {
         let mut text = String::from(
-            "/* Generated from the chip hart geometry. */\nSECTIONS {\n.irq_stacks ORIGIN(INTERNAL_LOW) (NOLOAD) : {\n",
+            "/* Generated from the chip hart geometry. */\nSECTIONS {\n.isr.stack ORIGIN(SRAM) (NOLOAD) : {\n",
         );
         for hart in 0..self.harts {
             let Names {
@@ -65,25 +65,23 @@ impl Vectors {
         // The task stacks lie in the region the chip's `[memory] task-stacks`
         // names; the runtime's `.bss` starts after what the generated part
         // put in PSRAM.
-        let (section, after, region, insert, bss_after) = match self.task_stacks {
+        let (after, region, insert, bss_after) = match self.task_stacks {
             TaskStacks::Psram => (
-                ".psram.task_stacks",
-                "__runtime_psram_noinit_end",
-                "PSRAM_RUNTIME",
+                "__runtime_payload_end",
+                "PSRAM",
                 "BEFORE .bss",
                 "__runtime_task_stacks_end",
             ),
             TaskStacks::Sram => (
-                ".sram.task_stacks",
                 "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
-                "INTERNAL_LOW",
+                "SRAM",
                 "AFTER .dma.bss",
-                "__runtime_psram_noinit_end",
+                "__runtime_payload_end",
             ),
         };
         add!(
             text,
-            "}} > INTERNAL_LOW\n}} INSERT BEFORE .isr.text;\nSECTIONS {{\n{section} ALIGN({after}, 64) (NOLOAD) : {{\n"
+            "}} > SRAM\n}} INSERT BEFORE .isr.text;\nSECTIONS {{\n.stack ALIGN({after}, 64) (NOLOAD) : {{\n"
         );
         for hart in 0..self.harts {
             let Names {
@@ -116,7 +114,7 @@ impl Vectors {
                 ..
             } = Names::of(hart);
             for (stack, kind, region) in [
-                (Stack::Interrupt, "irq", "INTERNAL_LOW"),
+                (Stack::Interrupt, "irq", "SRAM"),
                 (Stack::Task, "task", region),
             ] {
                 let bottom = symbol(hart, Symbol::Bottom(stack));

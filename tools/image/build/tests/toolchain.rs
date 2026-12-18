@@ -329,7 +329,7 @@ fn loader_object(profile: &oer_tools_chip_profile::Profile) -> Vec<u8> {
         (".flash.appdesc", descriptor),
         (".psram.runtime.payload", vec![0x31; 64]),
         (
-            ".flash.tuning.reference",
+            ".flash_tuning.reference",
             vec![0x53; staged.flash_tuning_reference_bytes as usize],
         ),
     ] {
@@ -398,13 +398,13 @@ fn loader_fixture(
     let body = if split {
         format!("INCLUDE \"{}\"", shared_path.display())
     } else {
-        "SECTIONS { .rwtext : { *(.text*) } > SRAM
- .flash.appdesc : { *(.flash.appdesc) } > RODATA
- .flash.rodata : { *(.psram.runtime.payload) *(.flash.tuning.reference) } > RODATA }"
+        "SECTIONS { .text : { *(.text*) } > SRAM
+ .flash.appdesc : { *(.flash.appdesc) } > FLASH_XIP
+ .payload.rodata : { *(.psram.runtime.payload) *(.flash_tuning.reference) } > FLASH_XIP }"
             .to_owned()
     };
     let script = format!(
-        "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n RODATA (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n{body}\n",
+        "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n{body}\n",
         memory.sram.origin(),
         memory.sram.length(),
         memory.flash_xip.origin() + staged.image_segment_header_bytes,

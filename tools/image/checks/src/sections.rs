@@ -64,7 +64,7 @@ mod tests {
             (".hot.text", true),
             (".hot.1.text", true),
             (".hot.12.text", true),
-            (".hot.text.end", false),
+            (".hot.end", false),
             (".hot..text", false),
             (".hot.a.text", false),
             (".text", false),

@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn patterns_match_exact_names_and_dotted_suffixes() {
-        assert!(is_zeroed_input(".psram.bss.open_radio_pool"));
+        assert!(is_zeroed_input(".bss.open_radio_pool"));
         assert!(is_zeroed_input(".critical.bss"));
         assert!(is_zeroed_input(".bss.x"));
         assert!(is_zeroed_input("COMMON"));
