@@ -547,7 +547,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
             self.counter,
             self.registers,
             self.record,
-            WaitSite::TxCalibrationEnvironment,
+            WaitSite::TxIqEnvironment,
         );
         self.word.write_back(self.registers);
         let loopback = tx_iq_loopback(
@@ -622,6 +622,7 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
                         registers,
                         record,
                         request.environment,
+                        WaitSite::TxIqEnvironment,
                     ),
                     |environment| {
                         let (registers, record) = environment.parts();
@@ -667,7 +668,7 @@ fn in_environment<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
 ///
 /// - [`PhyFault`]: a force test of the environment ran out; the
 ///   record keeps its command and its site
-///   ([`WaitSite::TxCalibrationEnvironment`], or [`WaitSite::TxIq`] for
+///   ([`WaitSite::TxIqEnvironment`], or [`WaitSite::TxIq`] for
 ///   the loopback's gain).
 /// - [`PhyFault`]: the loopback's field write ran out; the
 ///   record keeps its byte and [`WaitSite::TxIqField`].

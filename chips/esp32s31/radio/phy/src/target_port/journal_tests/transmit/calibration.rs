@@ -32,7 +32,7 @@ fn vendor_tone_at<A: Answers>(hardware: &mut Marked<'_, '_, A>, step: u8) {
 mod environment {
     use super::*;
 
-    const SITE: WaitSite = WaitSite::TxCalibrationEnvironment;
+    const SITE: WaitSite = WaitSite::TxCapEnvironment;
 
     #[test]
     fn the_environment_enters_and_leaves_in_the_vendor_s_order() {
@@ -404,10 +404,7 @@ mod tx_cap {
             assert_eq!(record.count(), 1, "{stuck}");
             assert_eq!(
                 record.last_cause(),
-                Some((
-                    WaitSite::TxCalibrationField,
-                    crate::record::Cause::AnalogBus
-                )),
+                Some((WaitSite::TxCapField, crate::record::Cause::AnalogBus)),
                 "{stuck}"
             );
         }
@@ -572,10 +569,7 @@ mod tx_cap {
         assert_eq!(result, Err(PhyFault));
         assert_eq!(
             record.last_cause(),
-            Some((
-                WaitSite::TxCalibrationEnvironment,
-                crate::record::Cause::Pbus
-            ))
+            Some((WaitSite::TxCapEnvironment, crate::record::Cause::Pbus))
         );
         let (result, record) = capacitance_over(|| devices(Conversion::Never, IDLE));
         assert_eq!(result, Err(PhyFault));

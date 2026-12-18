@@ -384,7 +384,11 @@ mod tx_power {
             assert_eq!(
                 record.last(),
                 Some(ExhaustedWait {
-                    site: WaitSite::TxPowerFrequency,
+                    site: if mode == BLUETOOTH {
+                        WaitSite::BluetoothTxPowerFrequency
+                    } else {
+                        WaitSite::TxPowerFrequency
+                    },
                     transaction: Transaction::FrequencyReady,
                 }),
                 "{mode:?}"
@@ -442,6 +446,32 @@ mod tx_power {
         );
     }
 
+    /// The analog bus that never answers stops the calibration at its first
+    /// field write, recorded at the mode's own site.
+    #[test]
+    fn a_hung_bus_is_the_fault_at_the_mode_s_field_site() {
+        for (mode, site) in [
+            (PhyTxPowerMode::Wifi, WaitSite::TxPowerField),
+            (BLUETOOTH, WaitSite::BluetoothTxPowerField),
+        ] {
+            let (result, record) = run(
+                || {
+                    let mut devices = models(mode, Conversion::After(0), IDLE);
+                    devices.analog =
+                        AnalogMaster::new(HostScript::StuckFrom(0), AnalogAsWritten::new(0));
+                    devices
+                },
+                mode,
+            );
+            assert_eq!(result, Err(PhyFault), "{mode:?}");
+            assert_eq!(
+                record.last_cause(),
+                Some((site, crate::record::Cause::AnalogBus)),
+                "{mode:?}"
+            );
+        }
+    }
+
     /// `phy_bt_tx_gain_init`'s capacitance: channel six's, the low bank's
     /// third entry with its top two bits set, written whole; a host that
     /// never answers is the bus's fault at the field's site.
@@ -471,7 +501,7 @@ mod tx_power {
         assert_eq!(
             record.last_cause(),
             Some((
-                WaitSite::TxCalibrationField,
+                WaitSite::BluetoothTxCapField,
                 crate::record::Cause::AnalogBus
             ))
         );
@@ -490,10 +520,7 @@ mod tx_power {
             (
                 Conversion::After(0),
                 PbusScript::StuckFrom(0),
-                (
-                    WaitSite::TxCalibrationEnvironment,
-                    crate::record::Cause::Pbus,
-                ),
+                (WaitSite::TxPowerEnvironment, crate::record::Cause::Pbus),
             ),
         ] {
             let (result, record) = run(

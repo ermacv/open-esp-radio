@@ -349,7 +349,7 @@ const fn average_measured_power(first: i16, second: i16) -> i16 {
 /// # Errors
 ///
 /// [`PhyFault`]: the write's bus wait ran out; the record keeps
-/// [`crate::record::WaitSite::TxCalibrationField`].
+/// [`crate::record::WaitSite::BluetoothTxCapField`].
 pub(crate) fn bluetooth_tx_cap<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
@@ -364,7 +364,7 @@ pub(crate) fn bluetooth_tx_cap<
         TX_CAP_BYTE,
         crate::channel::tx_cap_value(CHANNEL_SIX, capacitance),
         record,
-        crate::record::WaitSite::TxCalibrationField,
+        crate::record::WaitSite::BluetoothTxCapField,
     )
 }
 
@@ -459,6 +459,22 @@ pub(crate) enum PhyTxPowerMode {
 }
 
 impl PhyTxPowerMode {
+    /// Where the mode's field writes are recorded.
+    const fn field_site(self) -> crate::record::WaitSite {
+        match self {
+            Self::Wifi => crate::record::WaitSite::TxPowerField,
+            Self::Bluetooth => crate::record::WaitSite::BluetoothTxPowerField,
+        }
+    }
+
+    /// Where the mode's table frequencies are recorded.
+    const fn frequency_site(self) -> crate::record::WaitSite {
+        match self {
+            Self::Wifi => crate::record::WaitSite::TxPowerFrequency,
+            Self::Bluetooth => crate::record::WaitSite::BluetoothTxPowerFrequency,
+        }
+    }
+
     const fn base_attenuation(self) -> i16 {
         match self {
             Self::Wifi => 52,
@@ -667,6 +683,7 @@ pub(crate) fn tx_power<
                 registers,
                 record,
                 parameters.environment,
+                crate::record::WaitSite::TxPowerEnvironment,
             ),
             |environment| {
                 let (registers, record) = environment.parts();
@@ -722,7 +739,6 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<Points, PhyFault> {
-    use crate::record::WaitSite;
     let mut points = Points {
         reference_codes: parameters.reference_codes,
         power_curve: [0; 3],
@@ -736,7 +752,7 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
             TX_CAP_BYTE,
             crate::channel::tx_cap_value(CHANNEL_SIX, parameters.capacitance),
             record,
-            WaitSite::TxCalibrationField,
+            mode.field_site(),
         )?;
     }
     let mut channel = Some(PointChannel::FIRST);
@@ -746,7 +762,7 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
             registers,
             this.read(&CHANNEL_FREQUENCIES),
             record,
-            WaitSite::TxPowerFrequency,
+            mode.frequency_site(),
         )?;
         if mode == PhyTxPowerMode::Wifi {
             crate::analog::i2c::write_byte(
@@ -758,7 +774,7 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
                     parameters.capacitance,
                 ),
                 record,
-                WaitSite::TxCalibrationField,
+                mode.field_site(),
             )?;
             if this == PointChannel::FIRST {
                 // REDUNDANT: the reference codes measured again: the power
@@ -785,7 +801,7 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
                     registers,
                     this.read(&CHANNEL_FREQUENCIES),
                     record,
-                    WaitSite::TxPowerFrequency,
+                    mode.frequency_site(),
                 )?;
                 crate::analog::i2c::write_byte(
                     counter,
@@ -796,7 +812,7 @@ fn calibrate<K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?S
                         parameters.capacitance,
                     ),
                     record,
-                    WaitSite::TxCalibrationField,
+                    mode.field_site(),
                 )?;
             }
         }

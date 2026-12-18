@@ -518,7 +518,7 @@ pub(super) mod bounds {
                     registers,
                     ENVIRONMENT,
                     record,
-                    WaitSite::TxCalibrationEnvironment,
+                    WaitSite::TxCapEnvironment,
                 )
             },
         );
@@ -531,7 +531,7 @@ pub(super) mod bounds {
                     counter,
                     registers,
                     record,
-                    WaitSite::TxCalibrationEnvironment,
+                    WaitSite::TxCapEnvironment,
                 )
             },
         );

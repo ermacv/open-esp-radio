@@ -675,10 +675,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             // The exit runs last, every force test of it stuck.
             assert_eq!(
                 record.last_cause(),
-                Some((
-                    WaitSite::TxCalibrationEnvironment,
-                    crate::record::Cause::Pbus
-                )),
+                Some((WaitSite::TxIqEnvironment, crate::record::Cause::Pbus)),
                 "{variant:?} {stuck}"
             );
         }

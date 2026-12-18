@@ -211,19 +211,6 @@ pub const REGISTRATION_CHANNEL: ChannelRequest = ChannelRequest {
     width: oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth::Mhz20,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyChipChannelFailure {
-    /// The temperature read; the record keeps
-    /// [`crate::record::WaitSite::ChannelTemperature`].
-    Temperature(crate::fault::PhyFault),
-    /// The frequency's step; the record keeps
-    /// [`crate::record::WaitSite::ChannelFrequency`].
-    Frequency(crate::fault::PhyFault),
-    /// The TX capacitance's write or read on the analog bus; the record
-    /// keeps [`crate::record::WaitSite::ChannelTxCap`].
-    TxCap(crate::fault::PhyFault),
-}
-
 /// The number of a frequency's channel, as rev0 ROM `phy_mhz2ieee` gives
 /// it: the vendor's arithmetic of the TX gain's curve and of the TX
 /// capacitance's group works on it, and the diagnostic record carries it.

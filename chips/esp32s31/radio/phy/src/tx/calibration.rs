@@ -488,12 +488,13 @@ impl<
 /// The TX calibration's environment, a level run by
 /// [`crate::scope::within`]: [`enter_tx_calibration`] its set-up,
 /// [`exit_tx_calibration`] its take-down, whose force tests are recorded
-/// at [`crate::record::WaitSite::TxCalibrationEnvironment`].
+/// at the site its procedure names.
 pub(crate) struct TxCalibration<'a, K: ?Sized, R> {
     counter: &'a K,
     registers: &'a mut R,
     record: &'a mut crate::record::PhyRecord,
     parameters: PhyTxCalibrationParameters,
+    site: crate::record::WaitSite,
 }
 
 impl<'a, K: ?Sized, R> TxCalibration<'a, K, R> {
@@ -502,12 +503,14 @@ impl<'a, K: ?Sized, R> TxCalibration<'a, K, R> {
         registers: &'a mut R,
         record: &'a mut crate::record::PhyRecord,
         parameters: PhyTxCalibrationParameters,
+        site: crate::record::WaitSite,
     ) -> Self {
         Self {
             counter,
             registers,
             record,
             parameters,
+            site,
         }
     }
 
@@ -531,17 +534,12 @@ impl<
             self.registers,
             self.parameters,
             self.record,
-            crate::record::WaitSite::TxCalibrationEnvironment,
+            self.site,
         )
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        exit_tx_calibration::<K>(
-            self.counter,
-            self.registers,
-            self.record,
-            crate::record::WaitSite::TxCalibrationEnvironment,
-        )
+        exit_tx_calibration::<K>(self.counter, self.registers, self.record, self.site)
     }
 }
 
@@ -696,7 +694,7 @@ pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time::Duration =
 /// # Errors
 ///
 /// [`PhyFault`]: a field write's wait ran out, the record keeps
-/// its byte and [`crate::record::WaitSite::TxCalibrationField`];
+/// its byte and [`crate::record::WaitSite::TxCapField`];
 /// [`PhyFault`]: a conversion never saw ready, the record keeps
 /// `site`. The tone is not stopped: the environment's take-down stops it.
 pub(crate) fn tx_cap_search<
@@ -726,7 +724,7 @@ pub(crate) fn tx_cap_search<
                 registers,
                 value.read(&writes),
                 record,
-                crate::record::WaitSite::TxCalibrationField,
+                crate::record::WaitSite::TxCapField,
             )?;
             let sample = crate::tx::sar::tone_sar::<K>(
                 counter,
@@ -748,7 +746,7 @@ pub(crate) fn tx_cap_search<
             registers,
             best.read(&writes),
             record,
-            crate::record::WaitSite::TxCalibrationField,
+            crate::record::WaitSite::TxCapField,
         )?;
         *this.slot(&mut capacitance) = best.to_u8();
         bank = this.next();
@@ -777,7 +775,13 @@ pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTa
     site: crate::record::WaitSite,
 ) -> Result<PhyTxCapOutcome, PhyFault> {
     crate::scope::within(
-        TxCalibration::<K, _>::new(counter, registers, record, parameters.environment),
+        TxCalibration::<K, _>::new(
+            counter,
+            registers,
+            record,
+            parameters.environment,
+            crate::record::WaitSite::TxCapEnvironment,
+        ),
         |environment| {
             let (registers, record) = environment.parts();
             let mut attenuation = INITIAL_ATTENUATION;
@@ -800,7 +804,7 @@ pub(crate) fn tx_cap<K: oer_portable_settle::SettleCounter + crate::wait::WaitTa
                         registers,
                         largest,
                         record,
-                        crate::record::WaitSite::TxCalibrationField,
+                        crate::record::WaitSite::TxCapField,
                     )?;
                 }
                 if this == TxCapChannel::FIRST {

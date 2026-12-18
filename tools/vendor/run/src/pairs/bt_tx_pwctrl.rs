@@ -14,8 +14,8 @@ use oer_chips_esp32s31_hal::{
     },
 };
 use oer_chips_esp32s31_radio_phy::{
-    BluetoothTxPowerFault, BluetoothTxPowerLevel, PhyBluetoothTxPowerFailure,
-    PhyTxCalibrationParameters, record::PhyRecord, within,
+    BluetoothTxPowerFault, BluetoothTxPowerLevel, PhyTxCalibrationParameters, fault::PhyFault,
+    record::PhyRecord, within,
 };
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
@@ -84,7 +84,7 @@ const REGISTRATION: u8 = 14;
 #[derive(Debug)]
 enum Ended {
     Level(BluetoothTxPowerFault),
-    Body(PhyBluetoothTxPowerFailure),
+    Body(PhyFault),
 }
 
 impl From<BluetoothTxPowerFault> for Ended {

@@ -121,7 +121,6 @@ pub mod tracking;
 mod tx;
 pub mod wake;
 
-mod diagnostic_path;
 mod division;
 pub mod fault;
 pub mod owner;
@@ -141,7 +140,6 @@ pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
-pub use calibration::bluetooth::PhyBluetoothTxPowerFailure;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_chips_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
@@ -166,8 +164,8 @@ pub use target_port::{
     TargetPhyParamTrackingError,
 };
 pub use target_port::{
-    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailure, execute_rf_close_with_hal,
-    execute_rf_wake_with_hal, observe_temperature_with_hal, register_state,
+    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, execute_rf_close_with_hal, execute_rf_wake_with_hal,
+    observe_temperature_with_hal, register_state,
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
@@ -178,11 +176,10 @@ pub use {
         rfpll::TableFrequency,
         temperature::{PhyTemperatureOutcome, TemperatureRange, selected_from},
     },
-    channel::{ChannelNumber, ChannelRequest, PhyChipChannelFailure, REGISTRATION_CHANNEL},
+    channel::{ChannelNumber, ChannelRequest, REGISTRATION_CHANNEL},
     rx::{
         gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
         saturation::RxSaturation,
     },
-    tracking::calibration::PhyCalibrationTrackingFailure,
     tx::dc_power_detector::PhyTxDcPwdetOutcome,
 };

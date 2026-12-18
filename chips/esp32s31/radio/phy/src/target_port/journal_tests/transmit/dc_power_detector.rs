@@ -521,20 +521,26 @@ fn the_take_down_tries_every_force_test_after_the_body_s_fault() {
 /// take-down follows, the fault at the search's site.
 #[test]
 fn a_search_s_fault_takes_the_path_down() {
-    let (result, record, ran_out) = run(
-        || sampled(Conversion::Never, Samples::OfDcos(|_| 100), IDLE),
-        PhyTxDcPwdetMode::Wifi,
-        [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
-    );
-    assert_eq!(result, Err(PhyFault));
-    assert_eq!((record.count(), ran_out), (1, 1));
-    assert_eq!(
-        record.last(),
-        Some(ExhaustedWait {
-            site: WaitSite::TxDcPowerDetectorSearch,
-            transaction: Transaction::SarReady,
-        })
-    );
+    for (mode, site) in [
+        (PhyTxDcPwdetMode::Wifi, WaitSite::TxDcPowerDetectorSearch),
+        (BLUETOOTH, WaitSite::BluetoothTxDcPowerDetectorSearch),
+    ] {
+        let (result, record, ran_out) = run(
+            || sampled(Conversion::Never, Samples::OfDcos(|_| 100), IDLE),
+            mode,
+            [flat_row(INITIAL), flat_row(INITIAL), flat_row(INITIAL)],
+        );
+        assert_eq!(result, Err(PhyFault), "{mode:?}");
+        assert_eq!((record.count(), ran_out), (1, 1), "{mode:?}");
+        assert_eq!(
+            record.last(),
+            Some(ExhaustedWait {
+                site,
+                transaction: Transaction::SarReady,
+            }),
+            "{mode:?}"
+        );
+    }
 }
 
 /// A counter that keeps each span's edge between the journal's accesses:

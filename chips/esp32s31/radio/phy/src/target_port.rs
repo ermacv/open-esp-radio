@@ -27,9 +27,7 @@ pub use owner::{
 };
 mod domain;
 pub use domain::register_state;
-pub use registration::{
-    PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailed, PhyRegisterFailure,
-};
+pub use registration::{PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT, PhyRegisterFailed};
 
 mod radio_lifecycle;
 pub use radio_lifecycle::{
@@ -129,24 +127,12 @@ pub enum TargetPhyParamTrackingError {
     /// A child's hardware step, or the grant's request.
     Step(PhyTargetPortError),
     /// The calibration tracking.
-    Calibration(crate::tracking::calibration::PhyCalibrationTrackingFailure),
+    Calibration(crate::fault::PhyFault),
 }
 
 impl From<PhyTargetPortError> for TargetPhyParamTrackingError {
     fn from(error: PhyTargetPortError) -> Self {
         Self::Step(error)
-    }
-}
-
-impl oer_portable_diagnostics::DiagnosticPath for TargetPhyParamTrackingError {
-    fn push_path(&self, path: &mut oer_portable_diagnostics::DiagPath) {
-        match self {
-            Self::Step(PhyTargetPortError) => path.name("Step"),
-            Self::Calibration(error) => {
-                path.name("Calibration");
-                oer_portable_diagnostics::DiagnosticPath::push_path(error, path);
-            }
-        }
     }
 }
 
@@ -235,7 +221,7 @@ pub(crate) async fn with_mac_stopped<
 pub enum ChannelError {
     /// The channel's procedure (`phy_chip_set_chan`): its fault, the record
     /// keeping its site.
-    Channel(crate::channel::PhyChipChannelFailure),
+    Channel(crate::fault::PhyFault),
     /// The MAC's stop around a switch: a wait refused, or the MAC not idle
     /// within its polls.
     Mac(PhyTargetPortError),
