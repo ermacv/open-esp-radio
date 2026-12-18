@@ -51,7 +51,9 @@ ext_lbu_word:
     .word {lbu_word}
     .popsection
 
-    // CLIC: `mtvt` is aligned to the table's size in the facts. A trap
+    // CLIC: `mtvt` lies on the facts' `vector-table-alignment-bytes` (64 on
+    // the S31); the probe's own table lies on its size (256), a multiple
+    // of it, and so keeps its address and its section's alignment. A trap
     // vector table lies where the runtime's (`.trap.mtvt`) does, in the
     // executable `.isr.text`.
     .pushsection .trap.ext_vectors, "a", @progbits
