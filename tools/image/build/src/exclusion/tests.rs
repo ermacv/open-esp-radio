@@ -120,7 +120,7 @@ fn staged(fs: &Memory, directory: &Path) -> oer_tools_image_bundle::ImageBundle 
 /// An empty bundle of the first tracked chip with a flash map, in
 /// `directory`.
 fn bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
-    let profile = oer_chips_family_facts::tracked::ids()
+    let profile = oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .find(|profile| profile.facts.flash.is_some())

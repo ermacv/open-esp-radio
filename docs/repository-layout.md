@@ -8,7 +8,7 @@ README or its crate documentation covers its API.
 
 | Root | Contents |
 | --- | --- |
-| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
+| `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `chips/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
@@ -27,7 +27,7 @@ tools/analysis/{blobray, blobray-analysis, blobray-application, blobray-artifact
     blobray-domain, cli, elf, function-identity, journal-run,
     riscv-analysis, riscv-decode, riscv-execute, riscv-lift, riscv-model,
     riscv-program}/
-tools/chip/profile/
+tools/chip/{facts, profile, render}/
 tools/hil/{cli, harness, link}/
 tools/image/{build, bundle, checks, cli, compiler-facts, esp-idf, linker,
     stack, taken}/
@@ -61,7 +61,7 @@ chips/esp32s31/drivers/aes/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/
-chips/family/{app, boot, facts}/
+chips/family/{app, boot}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
 chips/family/registers/analog-i2c/
@@ -111,7 +111,19 @@ the station it was written for is at the tag `legacy-wifi-2026-11-20`.
 
 ## Data and supporting files
 
-- `chips/family/facts/layers/` holds family and ISA fact layers.
+- `chips/family/facts/layers/` holds family and ISA fact layers. Their
+  model (types, reading and queries) is the host tool `tools/chip/facts`:
+  the facts are data about the chip, read on the host, and `chips/` holds
+  what runs on the chip.
+- `tools/chip/render/` holds the sources generated from the facts (the
+  layouts, linker scripts, vector tables, entries, stacks and the boot
+  chain's copies and clears) and the links of a chip's staged images. It is
+  a crate of its own for the dependency's direction: it depends on the
+  model (`tools/chip/facts`), never the reverse, so the readers of the
+  model alone (the image tools, the lab, the pins, Blobray) build no
+  render. Its readers are the build scripts of `chips/` and `hil/probes/`,
+  each in one line, the image pipeline's link and `cargo registers
+  generate`.
 - `chips/esp32s31/facts/` holds chip, module and board facts, partitions,
   ROM functions and stack budgets. `registers/` holds block types, layouts,
   the chip root, evidence and ownership policy, and `vendor/` holds artifact

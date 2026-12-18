@@ -1,5 +1,5 @@
-//! The declared roots (`oer_chips_family_facts::generate::roots`) and the
-//! layout's bounds (`generate::layout_bounds`), checked against an image.
+//! The declared roots (`oer_tools_chip_facts::roots::roots`) and the
+//! layout's bounds (`oer_tools_chip_facts::roots::layout_bounds`), checked against an image.
 //!
 //! A root is checked where its kind says the image installs it:
 //! - a stage's entry is the ELF's entry point;
@@ -19,8 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use oer_chips_family_facts::generate::{Presence, Root, RootKind};
 use oer_tools_analysis_elf::Executable;
+use oer_tools_chip_facts::roots::{Presence, Root, RootKind};
 
 use crate::Result;
 use oer_portable_address_space::{Address, Image, Offset};

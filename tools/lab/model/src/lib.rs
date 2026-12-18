@@ -170,8 +170,8 @@ impl Radio {
     }
 
     /// Whether a chip with `properties` has this radio.
-    fn on(self, properties: &oer_chips_family_facts::Properties) -> bool {
-        use oer_chips_family_facts::{BluetoothMode, WifiBand};
+    fn on(self, properties: &oer_tools_chip_facts::Properties) -> bool {
+        use oer_tools_chip_facts::{BluetoothMode, WifiBand};
         match self {
             Self::Wifi2g4 => properties.wifi_bands.contains(&WifiBand::Band2g4),
             Self::Wifi5g => properties.wifi_bands.contains(&WifiBand::Band5g),
@@ -840,7 +840,7 @@ fn ids_of(boards: &[&Board]) -> String {
 }
 
 fn identifier(field: &str, value: &str) -> Result<()> {
-    if oer_chips_family_facts::valid_identifier(value) {
+    if oer_tools_chip_facts::valid_identifier(value) {
         Ok(())
     } else {
         Err(format!(

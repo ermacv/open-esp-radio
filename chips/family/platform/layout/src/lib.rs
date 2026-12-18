@@ -1,7 +1,3 @@
-#![cfg_attr(
-    feature = "build",
-    expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")
-)]
 #![no_std]
 #![deny(unsafe_code, clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(
@@ -33,8 +29,8 @@
 //! keeps the last stage a boot reached; [`memory`] owns the address map
 //! type; [`stage_two`] the image header and payload checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
-//! zeroes. With the `build` feature, [`build`] binds a chip's layout to the
-//! linker scripts.
+//! zeroes. The links read the same layout from the chip's facts
+//! (`oer-tools-chip-render`'s `link`).
 
 pub mod boot;
 pub mod boot_stage;
@@ -42,8 +38,5 @@ pub mod handoff;
 pub mod memory;
 pub mod stage_two;
 pub mod zeroed;
-
-#[cfg(feature = "build")]
-pub mod build;
 
 pub use memory::{Layout, LayoutFault, LinkAlignments, Region};

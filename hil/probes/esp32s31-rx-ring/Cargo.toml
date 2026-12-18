@@ -61,7 +61,7 @@ oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol", default
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 
 [build-dependencies]
-oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
+oer-tools-chip-render = { path = "../../../tools/chip/render" }
 
 [lints]
 workspace = true

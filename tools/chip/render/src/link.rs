@@ -1,20 +1,37 @@
-//! Cargo build-script helpers that bind a chip's [`Layout`] to the shared
-//! linker scripts.
+//! The links of a chip's staged images: what a build script prints for the
+//! binary it links and what the image pipeline hands the image linker.
 //!
-//! The scripts under `chips/family/platform/layout/linker` read every address, size and
-//! header constant through `--defsym` symbols, so the linked images, the
-//! bootstrap and the host auditor share one definition. The chip's own
-//! `linker` directory holds only its ROM symbol script
-//! ([`Layout::rom_script`]).
+//! The scripts under `chips/family/platform/layout/linker` read every
+//! address, size and header constant through `--defsym` symbols, from the
+//! chip's [`StagedLayout`], so the linked images, the bootstrap and the host
+//! auditor share one definition. The chip's own scripts (its ROM symbols,
+//! its stacks' sections, its DMA window) are written into a directory of the
+//! caller's and searched there.
 
 extern crate std;
 
-use crate::{Layout, LinkAlignments, Region, stage_two};
-use std::{path::Path, println};
+use crate::{StagedLayout, stacks};
+use alloc::{format, string::String, vec::Vec};
+use oer_tools_chip_facts::stacks::{Stack, size_environment, size_variable};
+use oer_tools_chip_facts::{Facts, Region, Vectors};
+use std::{
+    boxed::Box,
+    error::Error,
+    path::{Path, PathBuf},
+    println,
+};
 
-/// The shared linker scripts, in this crate.
-fn shared_linker_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("linker")
+/// A link's failure, as a build script reports it.
+pub type LinkResult<T> = core::result::Result<T, Box<dyn Error>>;
+
+/// The repository's root, from this crate's place in it.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// The shared linker scripts.
+fn shared_linker_dir() -> PathBuf {
+    root().join("chips/family/platform/layout/linker")
 }
 
 /// What linking a binary of a layout takes: its linker arguments and search
@@ -24,15 +41,20 @@ fn shared_linker_dir() -> std::path::PathBuf {
 /// ([`Link::linker_arguments`]).
 #[derive(Debug, Default)]
 pub struct Link {
-    arguments: std::vec::Vec<std::string::String>,
-    search: std::vec::Vec<std::path::PathBuf>,
-    files: std::vec::Vec<std::path::PathBuf>,
-    variables: std::vec::Vec<std::string::String>,
+    arguments: Vec<String>,
+    search: Vec<PathBuf>,
+    files: Vec<PathBuf>,
+    variables: Vec<String>,
 }
 
 impl Link {
     fn defsym(&mut self, name: &str, value: u32) {
-        self.arguments.push(std::format!("--defsym={name}={value}"));
+        self.arguments.push(format!("--defsym={name}={value}"));
+    }
+
+    fn region(&mut self, name: &str, region: Region) {
+        self.defsym(&format!("{name}_ORIGIN"), region.origin());
+        self.defsym(&format!("{name}_LENGTH"), region.length());
     }
 
     /// The build script's directives for binary `bin`.
@@ -56,39 +78,98 @@ impl Link {
     }
 
     /// The linker's arguments alone, the search directories as `-L`.
-    pub fn linker_arguments(&self) -> std::vec::Vec<std::string::String> {
+    pub fn linker_arguments(&self) -> Vec<String> {
         self.search
             .iter()
-            .map(|directory| std::format!("-L{}", directory.display()))
+            .map(|directory| format!("-L{}", directory.display()))
             .chain(self.arguments.iter().cloned())
             .collect()
     }
 }
 
+/// The names of one hart's stack sizes: the linker variables the shared
+/// scripts read and the environment variables an image gives them by
+/// (`oer_tools_chip_facts::stacks`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StackSizes {
+    pub task: String,
+    pub interrupt: String,
+    pub task_environment: String,
+    pub interrupt_environment: String,
+}
+
+/// Each hart's stack size names, in hart order.
+pub fn stack_sizes(vectors: &Vectors) -> Vec<StackSizes> {
+    (0..vectors.harts)
+        .map(|hart| StackSizes {
+            task: size_variable(hart, Stack::Main),
+            interrupt: size_variable(hart, Stack::Isr),
+            task_environment: size_environment(hart, Stack::Main),
+            interrupt_environment: size_environment(hart, Stack::Isr),
+        })
+        .collect()
+}
+
+/// A tracked chip as its links read it: its layout, its facts and the files
+/// they come from.
+struct Chip {
+    layout: StagedLayout,
+    facts: Facts,
+    files: Vec<PathBuf>,
+}
+
+impl Chip {
+    fn tracked(id: &str) -> LinkResult<Self> {
+        let (layout, names) = StagedLayout::tracked(id)?;
+        let (facts, _) = oer_tools_chip_facts::tracked::facts(id)?;
+        let root = root();
+        Ok(Self {
+            layout,
+            facts,
+            files: names.iter().map(|name| root.join(name)).collect(),
+        })
+    }
+
+    /// Write the chip's own scripts into `dir`: its ROM symbols, its stacks'
+    /// sections and its register model's DMA window.
+    fn write_scripts(&self, dir: &Path) -> LinkResult<Vec<PathBuf>> {
+        let rom = self.facts.rom.as_ref().ok_or("the chip has no ROM facts")?;
+        let script = dir.join(&rom.linker_script);
+        std::fs::create_dir_all(script.parent().ok_or("the ROM script has a directory")?)?;
+        std::fs::write(&script, crate::rom_script(rom)?)?;
+        let vectors = Vectors::of(&self.facts)?;
+        std::fs::write(
+            dir.join("oer-staged-runtime-stacks.x"),
+            stacks::linker(&vectors),
+        )?;
+        let window = root().join(format!(
+            "chips/{}/platform/layout/linker/dma-window.x",
+            self.facts.id
+        ));
+        if !window.is_file() {
+            return Err(format!(
+                "the chip's generated {} is missing; run `cargo registers generate`",
+                window.display()
+            )
+            .into());
+        }
+        std::fs::copy(&window, dir.join("dma-window.x"))?;
+        Ok(alloc::vec![window])
+    }
+}
+
 fn link(
     out: &mut Link,
-    layout: &Layout,
-    runtime_psram: Region,
+    layout: &StagedLayout,
     chip_linker_dir: &Path,
     scripts: &[&str],
     entry: &str,
-) -> Result<(), std::string::String> {
+) -> LinkResult<()> {
     let shared = shared_linker_dir();
-    let rom = chip_linker_dir.join(layout.rom_script);
-    if !rom.is_file() {
-        return Err(std::format!(
-            "the chip's ROM script {} is missing; pass the chip's `linker` directory",
-            rom.display()
-        ));
-    }
-    out.files.push(rom);
-    for script in std::iter::once(&"dwarf.x").chain(scripts) {
+    for script in core::iter::once(&"dwarf.x").chain(scripts) {
         let path = shared.join(script);
         if !path.is_file() {
-            return Err(std::format!(
-                "shared linker script {} is missing",
-                path.display()
-            ));
+            return Err(format!("shared linker script {} is missing", path.display()).into());
         }
         out.files.push(path);
     }
@@ -97,7 +178,7 @@ fn link(
     // `--emit-relocs` keeps the link's relocations in the ELF: the stack
     // analysis reads jump tables, function addresses and calls from them
     // instead of reconstructing them from machine code.
-    let rom = std::format!("-T{}", layout.rom_script);
+    let rom = format!("-T{}", layout.rom_script);
     for argument in [
         rom.as_str(),
         "-Tdwarf.x",
@@ -113,62 +194,63 @@ fn link(
         ("SRAM", layout.sram),
         ("BOOTSTRAP_SRAM", layout.bootstrap_sram),
         ("PSRAM", layout.psram),
-        ("RUNTIME_PSRAM", runtime_psram),
+        ("RUNTIME_PSRAM", layout.runtime_psram),
         ("RETAINED", layout.retained),
     ] {
-        out.defsym(&std::format!("{name}_ORIGIN"), region.origin());
-        out.defsym(&std::format!("{name}_LENGTH"), region.length());
+        out.region(name, region);
     }
     Ok(())
 }
 
-/// The names of one hart's stack sizes: the linker variables the shared
-/// scripts read and the environment variables an image gives them by. They
-/// are the family's facts' (`oer_chips_family_facts::stacks`), which the
-/// chip's layout build generates: this crate names no stack.
-pub struct StackSizes {
-    pub task: &'static str,
-    pub interrupt: &'static str,
-    pub task_environment: &'static str,
-    pub interrupt_environment: &'static str,
+/// Link binary `bin` as a stage-two runtime of the tracked chip `id` from
+/// its build script: the chip's scripts in the build's `OUT_DIR`, the
+/// image's choices from the build's environment.
+pub fn configure_runtime(id: &str, bin: &str) -> LinkResult<()> {
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("Cargo sets OUT_DIR")?);
+    runtime_link(id, &out, &|variable| std::env::var(variable).ok())?.print(bin);
+    Ok(())
 }
 
-/// Links binary `bin` as a stage-two runtime of `layout` from its build
-/// script ([`runtime`] with the build's environment).
-pub fn configure_runtime(
-    bin: &str,
-    layout: &Layout,
-    alignments: &LinkAlignments,
-    runtime_psram: Region,
-    chip_linker_dir: &Path,
-    stacks: &[StackSizes],
-) -> Result<(), std::boxed::Box<dyn std::error::Error>> {
-    runtime(
-        layout,
-        alignments,
-        runtime_psram,
-        chip_linker_dir,
-        stacks,
-        &|variable| std::env::var(variable).ok(),
-    )?
-    .print(bin);
-    Ok(())
+/// The linker arguments of a stage-two runtime of the tracked chip `id`, for
+/// the image pipeline to hand the image linker: the chip's scripts are
+/// written into `dir`, and `variable` reads the image's stack allocations
+/// and layout seed.
+pub fn runtime_link_arguments(
+    id: &str,
+    dir: &Path,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Vec<String>> {
+    Ok(runtime_link(id, dir, variable)?.linker_arguments())
+}
+
+fn runtime_link(
+    id: &str,
+    dir: &Path,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Link> {
+    let chip = Chip::tracked(id)?;
+    let mut out = runtime(
+        &chip.layout,
+        &stack_sizes(&Vectors::of(&chip.facts)?),
+        dir,
+        variable,
+    )?;
+    out.files.extend(chip.write_scripts(dir)?);
+    out.files.extend(chip.files);
+    Ok(out)
 }
 
 /// What linking a stage-two runtime of `layout` takes: code and data in
 /// PSRAM, task stacks in the region the chip's facts name, interrupt
-/// entries, stacks and DMA state in internal SRAM. The chip binding evaluates `layout.runtime_psram()` in a const
-/// initializer and passes that admitted subregion as `runtime_psram`;
-/// `variable` reads the image's stack allocations and layout seed; `stacks`
-/// names each hart's stack sizes, in hart order.
+/// entries, stacks and DMA state in internal SRAM. `variable` reads the
+/// image's stack allocations and layout seed; `stacks` names each hart's
+/// stack sizes, in hart order.
 pub fn runtime(
-    layout: &Layout,
-    alignments: &LinkAlignments,
-    runtime_psram: Region,
-    chip_linker_dir: &Path,
+    layout: &StagedLayout,
     stacks: &[StackSizes],
-    variable: &dyn Fn(&str) -> Option<std::string::String>,
-) -> Result<Link, std::boxed::Box<dyn std::error::Error>> {
+    chip_linker_dir: &Path,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Link> {
     let mut out = Link::default();
     for (hart, names) in stacks.iter().enumerate() {
         // Without the image's allocation the boot hart takes the analysis
@@ -181,55 +263,46 @@ pub fn runtime(
         let task = stack_allocation(
             &mut out,
             variable,
-            names.task_environment,
+            &names.task_environment,
             default_task,
             layout.stacks.length(),
-            alignments.stack_bytes,
+            layout.alignments.stack_bytes,
         )?;
         let irq = stack_allocation(
             &mut out,
             variable,
-            names.interrupt_environment,
+            &names.interrupt_environment,
             isr_default(task, layout.analysis_isr_stack_bytes),
             layout.sram.length(),
-            alignments.stack_bytes,
+            layout.alignments.stack_bytes,
         )?;
-        out.defsym(names.task, task);
-        out.defsym(names.interrupt, irq);
+        out.defsym(&names.task, task);
+        out.defsym(&names.interrupt, irq);
     }
     link(
         &mut out,
         layout,
-        runtime_psram,
         chip_linker_dir,
         &["runtime/link.x", "runtime/memory.x", "runtime/sections.x"],
         "-Truntime/link.x",
     )?;
-    // The DMA window and address width the runtime's `sections.x` includes,
-    // generated from the chip's register model.
-    let window = chip_linker_dir.join("dma-window.x");
-    if !window.is_file() {
-        return Err(std::format!(
-            "the chip's generated {} is missing; run `cargo registers generate`",
-            window.display()
-        )
-        .into());
-    }
-    out.files.push(window);
     // A section no rule places is an error, not an orphan the linker puts
     // somewhere: a mistyped `.dma.bss.*` name would otherwise leave a DMA
     // static outside the checked range.
     out.arguments.push("--orphan-handling=error".into());
     for (name, value) in [
-        ("STAGE_TWO_MAGIC", stage_two::MAGIC),
-        ("STAGE_TWO_ABI_VERSION", stage_two::ABI_VERSION),
-        ("STAGE_TWO_HEADER_BYTES", stage_two::HEADER_BYTES as u32),
+        ("STAGE_TWO_MAGIC", layout.stage_two_magic),
+        ("STAGE_TWO_ABI_VERSION", layout.stage_two_abi_version),
+        ("STAGE_TWO_HEADER_BYTES", layout.stage_two_header_bytes),
         ("HART_COUNT", layout.harts),
         ("RETAINED_RESERVED_TAIL", layout.retained_reserved_tail),
-        ("ENTRY_LOOP_STEP_BYTES", alignments.entry_loop_step_bytes),
+        (
+            "ENTRY_LOOP_STEP_BYTES",
+            layout.alignments.entry_loop_step_bytes,
+        ),
         (
             "VECTOR_TABLE_ALIGNMENT_BYTES",
-            alignments.vector_table_bytes,
+            layout.alignments.vector_table_bytes,
         ),
     ] {
         out.defsym(name, value);
@@ -250,17 +323,17 @@ fn isr_default(task: u32, placeholder: u32) -> u32 {
 
 fn stack_allocation(
     out: &mut Link,
-    variable: &dyn Fn(&str) -> Option<std::string::String>,
+    variable: &dyn Fn(&str) -> Option<String>,
     key: &str,
     default: u32,
     memory: u32,
     alignment: u32,
-) -> Result<u32, std::boxed::Box<dyn std::error::Error>> {
+) -> LinkResult<u32> {
     let value = variable(key);
     out.variables.push(key.into());
     match value {
         Some(value) => Ok(image_stack_bytes(&value, memory, alignment)
-            .map_err(|error| std::format!("{key}: {error}"))?),
+            .map_err(|error| format!("{key}: {error}"))?),
         None => Ok(default),
     }
 }
@@ -290,12 +363,12 @@ pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";
 
 /// Parse a layout seed; zero is rejected because the linker reads it as
 /// "random", which no build record could reproduce.
-pub fn layout_seed(value: Option<&str>) -> Result<Option<u32>, std::string::String> {
+pub fn layout_seed(value: Option<&str>) -> Result<Option<u32>, String> {
     let Some(value) = value else {
         return Ok(None);
     };
     match value.parse::<u32>() {
-        Ok(0) | Err(_) => Err(std::format!(
+        Ok(0) | Err(_) => Err(format!(
             "{LAYOUT_SEED_ENV}={value:?} must be a nonzero decimal u32"
         )),
         Ok(seed) => Ok(Some(seed)),
@@ -303,31 +376,32 @@ pub fn layout_seed(value: Option<&str>) -> Result<Option<u32>, std::string::Stri
 }
 
 /// Linker arguments that shuffle ordinary code and read-only data by `seed`.
-pub fn shuffle_arguments(seed: Option<u32>) -> std::vec::Vec<std::string::String> {
+pub fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
     seed.into_iter()
         .flat_map(|seed| {
-            [".text.*", ".rodata.*"].map(|glob| std::format!("--shuffle-sections={glob}={seed}"))
+            [".text.*", ".rodata.*"].map(|glob| format!("--shuffle-sections={glob}={seed}"))
         })
         .collect()
 }
 
-/// Links binary `bin` as the Flash-resident bootstrap of `layout`.
-/// The chip binding passes the const-checked runtime PSRAM and bootstrap
-/// Flash text subregions of `layout`, and the alignments its layout
-/// generates beside `LAYOUT`.
-pub fn configure_bootstrap(
-    bin: &str,
-    layout: &Layout,
-    runtime_psram: Region,
-    flash_text: Region,
-    alignments: &LinkAlignments,
-    chip_linker_dir: &Path,
-) -> Result<(), std::string::String> {
+/// Link binary `bin` as the Flash-resident bootstrap of the tracked chip
+/// `id` from its build script, the chip's scripts in the build's `OUT_DIR`.
+pub fn configure_bootstrap(id: &str, bin: &str) -> LinkResult<()> {
+    let dir = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("Cargo sets OUT_DIR")?);
+    let chip = Chip::tracked(id)?;
+    let mut out = bootstrap(&chip.layout, &dir)?;
+    out.files.extend(chip.write_scripts(&dir)?);
+    out.files.extend(chip.files);
+    out.print(bin);
+    Ok(())
+}
+
+/// What linking the Flash-resident bootstrap of `layout` takes.
+pub fn bootstrap(layout: &StagedLayout, chip_linker_dir: &Path) -> LinkResult<Link> {
     let mut out = Link::default();
     link(
         &mut out,
         layout,
-        runtime_psram,
         chip_linker_dir,
         &[
             "bootstrap/link.x",
@@ -337,8 +411,7 @@ pub fn configure_bootstrap(
         ],
         "-Tbootstrap/link.x",
     )?;
-    out.defsym("BOOTSTRAP_FLASH_XIP_ORIGIN", flash_text.origin());
-    out.defsym("BOOTSTRAP_FLASH_XIP_LENGTH", flash_text.length());
+    out.region("BOOTSTRAP_FLASH_XIP", layout.bootstrap_flash_text);
     out.defsym(
         "IMAGE_SEGMENT_HEADER_BYTES",
         layout.image_segment_header_bytes,
@@ -354,29 +427,32 @@ pub fn configure_bootstrap(
     for (name, value) in [
         (
             "FLASH_TUNING_PAGE_BYTES",
-            alignments.flash_tuning_page_bytes,
+            layout.alignments.flash_tuning_page_bytes,
         ),
-        ("ENTRY_LOOP_STEP_BYTES", alignments.entry_loop_step_bytes),
+        (
+            "ENTRY_LOOP_STEP_BYTES",
+            layout.alignments.entry_loop_step_bytes,
+        ),
         (
             "IMAGE_SEGMENT_ALIGNMENT_BYTES",
-            alignments.image_segment_bytes,
+            layout.alignments.image_segment_bytes,
         ),
-        ("STACK_ALIGNMENT_BYTES", alignments.stack_bytes),
+        ("STACK_ALIGNMENT_BYTES", layout.alignments.stack_bytes),
     ] {
         out.defsym(name, value);
     }
-    out.print(bin);
-    Ok(())
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn stack_allocations_preserve_explicit_zero_and_reject_bad_geometry() {
         for bytes in [0, 16, 1048576] {
             assert_eq!(
-                image_stack_bytes(&std::format!("{bytes}"), 1 << 24, 16),
+                image_stack_bytes(&format!("{bytes}"), 1 << 24, 16),
                 Ok(bytes)
             );
         }

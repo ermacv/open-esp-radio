@@ -64,7 +64,7 @@ impl Project {
     /// The chip's ROM as its profile's `[rom]` names it: the pinned ROM
     /// ELF's artifact id and the reviewed summaries of the ROM functions its
     /// images call, relative to the root; `None` for a chip without one.
-    pub fn rom(&self, root: &Path) -> Result<Option<oer_chips_family_facts::Rom>> {
+    pub fn rom(&self, root: &Path) -> Result<Option<oer_tools_chip_facts::Rom>> {
         Ok(oer_tools_chip_profile::Profile::load(&Host, root, &self.0)?
             .facts
             .rom)

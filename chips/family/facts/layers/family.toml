@@ -1,7 +1,7 @@
 # The Espressif family layer of the chip facts: what every chip of the family
 # shares, its staged boot's contracts with the host tools included. Each
 # chip's `chips/<id>/facts/chip.toml` extends this file;
-# chips/family/facts/README.md describes the layers.
+# tools/chip/facts/README.md describes the layers.
 schema = 2
 # The family whose shared code the chips use (`platform = "family"` packages).
 family = "espressif"
@@ -109,7 +109,7 @@ tie-break = "highest-line"
 level-writers = []
 
 # The layout's sections: the one place their names are written
-# (chips/family/facts/src/sections.rs). Each row is a span of output
+# (tools/chip/facts/src/sections.rs). Each row is a span of output
 # sections of one image's linker script, with the symbols of its bounds and
 # of its load image and what the boot does with it: `copied` from its load
 # image by the image's entry, `zeroed` by it, `refused` (the script takes
@@ -331,7 +331,7 @@ range = [
     { span = ["critical_data", "critical_bss"], region = "sram" },
     { span = ["dma_data", "dma_bss"], region = "sram" },
     # A hart's stack (`stack = "main"` or `"isr"`): its bounds are the
-    # stack's names (chips/family/facts/src/stacks.rs). Sized at link time
+    # stack's names (tools/chip/facts/src/stacks.rs). Sized at link time
     # from the stack's proven bound or the image's declared size
     # (chips/<id>/facts/stack.toml's rule).
     { stack = "main", region = "stacks", per-hart = true },
@@ -387,7 +387,7 @@ image-segment-header-bytes = 0x20
 # SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
 flash-tuning-page-bytes = 0x1000
 # The step of the entries' copy and zero loops: our code's fact. Each loop
-# moves one word (`lw`/`sw`, `chips/family/facts/src/generate/sections.rs`)
+# moves one word (`lw`/`sw`, `tools/chip/facts/src/generate/sections.rs`)
 # and ends on an exact equality, so a span it copies or zeroes, and its load
 # image, start and end on a word.
 entry-loop-step-bytes = 4

@@ -5,8 +5,8 @@
 use oer_portable_address_space::Offset;
 use oer_tools_chip_profile::Profile;
 
-use oer_chips_family_facts::generate::{Root, Stage};
-use oer_chips_family_facts::{InterruptContract, Memory};
+use oer_tools_chip_facts::roots::{Root, Stage};
+use oer_tools_chip_facts::{InterruptContract, Memory};
 
 /// The chip's address map and interrupt contract, and the stack policy's
 /// margin above an interrupt stack's proven bound.
@@ -17,7 +17,7 @@ pub struct Contract {
     /// `stack_margin_percent` of the chip's stack policy.
     pub isr_margin_percent: u32,
     /// The image's stage, and the roots and the layout's bounds the facts
-    /// declare for it (`generate::roots`, `generate::layout_bounds`), which
+    /// declare for it (`oer_tools_chip_facts::roots::roots`, `layout_bounds`), which
     /// the image is checked to hold.
     pub stage: Stage,
     pub roots: Vec<Root>,
@@ -36,14 +36,14 @@ impl Contract {
         profile: &Profile,
         isr_margin_percent: u32,
         stage: Stage,
-    ) -> oer_chips_family_facts::Result<Option<Self>> {
+    ) -> oer_tools_chip_facts::Result<Option<Self>> {
         let (Some(memory), Some(interrupts)) = (&profile.facts.memory, &profile.facts.interrupts)
         else {
             return Ok(None);
         };
-        let roots = oer_chips_family_facts::generate::roots(&profile.facts, stage)?;
+        let roots = oer_tools_chip_facts::roots::roots(&profile.facts, stage)?;
         let bounds = match stage {
-            Stage::Runtime => oer_chips_family_facts::generate::layout_bounds(&profile.facts)?,
+            Stage::Runtime => oer_tools_chip_facts::roots::layout_bounds(&profile.facts)?,
             Stage::Bootstrap => Vec::new(),
         };
         Ok(Some(Self {
@@ -58,13 +58,10 @@ impl Contract {
 
     /// What an interrupt stack whose bound is `bound` must hold above its
     /// guard: the bound plus the policy's margin.
-    pub fn isr_stack_with_margin(&self, bound: Offset) -> oer_chips_family_facts::Result<u64> {
+    pub fn isr_stack_with_margin(&self, bound: Offset) -> oer_tools_chip_facts::Result<u64> {
         // The reported bound leaves the analysis here: the chip's sizing
         // counts the margin in its own width.
-        oer_chips_family_facts::isr_stack_with_margin(
-            u64::from(bound.get()),
-            self.isr_margin_percent,
-        )
+        oer_tools_chip_facts::isr_stack_with_margin(u64::from(bound.get()), self.isr_margin_percent)
     }
 }
 
@@ -77,7 +74,7 @@ pub(crate) fn tracked_margin(id: &str) -> u32 {
 
 #[cfg(any(test, feature = "test-support"))]
 fn tracked_policy(id: &str) -> oer_tools_chip_profile::policy::StackPolicy {
-    let text = oer_chips_family_facts::tracked::text(&format!("chips/{id}/facts/stack.toml"))
+    let text = oer_tools_chip_facts::tracked::text(&format!("chips/{id}/facts/stack.toml"))
         .expect("a tracked stack policy");
     toml::from_str(text).expect("a stack policy")
 }

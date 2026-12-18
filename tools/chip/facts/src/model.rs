@@ -199,7 +199,7 @@ pub struct ResetCause {
 ///
 /// Fields cannot be constructed or mutated without checking the exclusive end.
 /// ```compile_fail
-/// use oer_chips_family_facts::Region;
+/// use oer_tools_chip_facts::Region;
 /// let mut region = Region::new(1, 1).unwrap();
 /// region.length = u32::MAX;
 /// ```
@@ -736,7 +736,9 @@ impl InterruptContract {
         1..self.lines
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    /// Refuses a contract the generated vectors cannot stand on: its
+    /// lines, levels, harts, guards and alignments.
+    pub fn validate(&self) -> Result<()> {
         if self.lines < 2
             || self.lines > self.vector_table_hart_slots
             || !self.vector_table_hart_slots.is_power_of_two()

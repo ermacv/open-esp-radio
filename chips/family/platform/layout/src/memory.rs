@@ -1,7 +1,7 @@
 //! The address map of a staged boot.
 //!
 //! Each chip's layout crate (`chips/<chip>/platform/layout`) generates its [`Layout`]
-//! from the chip facts (`oer-chips-family-facts`); sizes describe the module's
+//! from the chip facts (`oer-tools-chip-facts`); sizes describe the module's
 //! fitted memories and the staged-boot contract, not universal chip
 //! capabilities.
 
@@ -171,29 +171,40 @@ pub struct Layout {
     /// The ROM symbol script of the chip's `linker` directory the images link
     /// with, such as `rom/esp32s31-eco0.x` (`[rom] linker-script`).
     pub rom_script: &'static str,
+    /// The bootstrap's Flash-mapped text: [`Self::flash_xip`] after the ESP
+    /// image segment header, computed by the facts' tool
+    /// (`oer-tools-chip-render`'s `StagedLayout`).
+    pub bootstrap_flash_text: Region,
+    /// Stage two's PSRAM: [`Self::psram`] after the bootstrap's probe page,
+    /// computed by the facts' tool.
+    pub runtime_psram: Region,
+}
+
+/// `derived` is `rendered`.
+const fn same(derived: Option<Region>, rendered: Region) -> bool {
+    match derived {
+        Some(region) => region.origin == rendered.origin && region.length == rendered.length,
+        None => false,
+    }
 }
 
 impl Layout {
-    /// The bootstrap's Flash-mapped text, after the ESP image segment header.
-    pub const fn bootstrap_flash_text(&self) -> Option<Region> {
-        self.flash_xip.after(self.image_segment_header_bytes)
-    }
-
-    /// Stage two relocated to PSRAM, following the bootstrap's probe page.
-    pub const fn runtime_psram(&self) -> Option<Region> {
-        self.psram.after(self.bootstrap_psram_bytes)
-    }
-
-    /// The first part of the layout's contract it breaks, or none: every
-    /// derived region stays inside its memory, the loader lies in SRAM, the
+    /// The first part of the layout's contract it breaks, or none: each
+    /// rendered derived region is the one its memory gives, the loader lies in SRAM, the
     /// interrupt stacks lie below every task stack (the trap entries tell the
     /// interrupt stack from a task stack by address) and the pages are pages.
     /// A chip's generated layout refuses to build on a fault, in a `const`
     /// item.
     pub const fn fault(&self) -> Option<LayoutFault> {
-        let fault = if self.bootstrap_flash_text().is_none() {
+        let fault = if !same(
+            self.flash_xip.after(self.image_segment_header_bytes),
+            self.bootstrap_flash_text,
+        ) {
             LayoutFault::BootstrapFlashText
-        } else if self.runtime_psram().is_none() {
+        } else if !same(
+            self.psram.after(self.bootstrap_psram_bytes),
+            self.runtime_psram,
+        ) {
             LayoutFault::RuntimePsram
         } else if !self.mmu_page_bytes.is_power_of_two() {
             LayoutFault::PageSize
@@ -281,9 +292,9 @@ mod tests {
 /// A part of the layout's contract a [`Layout`] breaks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LayoutFault {
-    /// The bootstrap's flash text does not fit its flash.
+    /// The bootstrap's flash text is not its flash after the segment header.
     BootstrapFlashText,
-    /// Stage two does not fit the PSRAM after the bootstrap's probe page.
+    /// Stage two's PSRAM is not the PSRAM after the bootstrap's probe page.
     RuntimePsram,
     /// The MMU page is not a power of two.
     PageSize,
@@ -314,8 +325,10 @@ impl LayoutFault {
     /// What the fault breaks, for the generated layout's refusal.
     pub const fn message(self) -> &'static str {
         match self {
-            Self::BootstrapFlashText => "the bootstrap's flash text does not fit its flash",
-            Self::RuntimePsram => "stage two does not fit the PSRAM",
+            Self::BootstrapFlashText => {
+                "the bootstrap's flash text is not its flash after the segment header"
+            }
+            Self::RuntimePsram => "stage two's PSRAM is not the PSRAM after the bootstrap's page",
             Self::PageSize => "the MMU page is not a power of two",
             Self::BootstrapPsramPages => "the bootstrap's PSRAM is not whole pages",
             Self::SegmentHeader => "an image segment's header does not fit a page",

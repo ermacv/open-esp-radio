@@ -45,7 +45,7 @@ use std::{
 use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
-pub use oer_chips_family_facts::{Boot, FlashMap};
+pub use oer_tools_chip_facts::{Boot, FlashMap};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -209,7 +209,7 @@ pub struct Snapshot {
     /// The chip the bundle is for.
     pub chip: String,
     /// How a written image starts.
-    pub start: oer_chips_family_facts::Start,
+    pub start: oer_tools_chip_facts::Start,
     /// Every segment in write order.
     pub segments: Vec<SnapshotSegment>,
 }

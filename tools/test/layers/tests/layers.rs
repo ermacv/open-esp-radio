@@ -655,7 +655,7 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
 
 #[test]
 fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
-    let facts = "chips/family/facts";
+    let facts = "tools/chip/facts";
     assert!(sans_io(&read_toml(&root().join(facts).join("Cargo.toml"))));
     let graph = |dependency: &str| {
         BTreeMap::from([
@@ -678,7 +678,8 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         Vec::<String>::new()
     );
     // A riscv-* crate of the tools: not by its name any more, but by its
-    // role, as every host tool.
+    // role: a sans-IO package, the facts' model among the tools, takes no
+    // host tool.
     let decode = "tools/analysis/riscv-decode";
     assert!(!forbidden_dependency("oer-tools-analysis-riscv-decode"));
     let member = |path: &str, dependencies: &[&str]| Member {
@@ -694,8 +695,9 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
         member(isa, &[]),
         member(decode, &[isa]),
     ];
+    let sans_io_paths = BTreeSet::from([facts.to_owned(), isa.to_owned()]);
     assert_eq!(
-        forbidden_edges(&members, product_reaches_a_tool),
+        forbidden_edges(&members, sans_io_reaches_a_tool(&sans_io_paths)),
         BTreeSet::from([(facts.to_owned(), decode.to_owned())])
     );
     // The other parts still refuse.
@@ -706,6 +708,25 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     ] {
         assert!(forbidden_dependency(name), "{name}");
     }
+}
+
+/// A sans-IO package takes no host tool (role `Tool`) through a normal
+/// dependency. A product package that is not sans-IO is held by
+/// [`product_reaches_a_tool`]; this rule holds the sans-IO packages of
+/// `tools/` (the facts' model) too.
+fn sans_io_reaches_a_tool(sans_io: &BTreeSet<String>) -> impl Fn(&Member, &Member) -> bool + '_ {
+    move |from, to| sans_io.contains(&from.path) && role(&to.path) == Some(Role::Tool)
+}
+
+#[test]
+fn no_sans_io_package_reaches_a_host_tool() {
+    let sans_io_paths = packages(&root())
+        .into_iter()
+        .filter(|(_, manifest)| sans_io(manifest))
+        .map(|(path, _)| path)
+        .collect::<BTreeSet<_>>();
+    let found = forbidden_edges(&workspace_members(), sans_io_reaches_a_tool(&sans_io_paths));
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
@@ -1120,7 +1141,6 @@ enum Role {
 /// The role of every chip and HIL package. A package under `chips/`,
 /// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
 const ROLES: &[(&str, Role)] = &[
-    ("chips/family/facts", Role::Facts),
     ("chips/family/drivers/efuse", Role::Facts),
     ("chips/esp32s31/knowledge", Role::Facts),
     ("chips/esp32s31/pac", Role::Pac),
@@ -3213,7 +3233,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
         ("chips/family/radio/ieee80211/policy", false),
-        ("chips/family/facts", false),
+        ("chips/family/drivers/efuse", false),
         ("chips/esp32s31/pac", false),
         ("chips/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
@@ -3540,6 +3560,108 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
     );
 }
 
+/// Whether the code of the package at `path` is a product's: it runs on the
+/// chip or is part of an image's sources. `portable/` libraries are outside:
+/// a tool may build on them.
+fn compiled_for_a_product(path: &str) -> bool {
+    ["chips/", "protocols/", "hil/", "examples/"]
+        .iter()
+        .any(|root| path.starts_with(root))
+        || path == "oer"
+        || path.starts_with("oer/")
+}
+
+/// The product packages a build recipe compiles for the host: for every
+/// package, what its `[build-dependencies]` reach through normal
+/// dependencies, as (the recipe's package, the product package reached).
+fn recipes_compiling_a_product(members: &[Member]) -> BTreeSet<Edge> {
+    let by_name = members
+        .iter()
+        .map(|member| (member.name.as_str(), member))
+        .collect::<BTreeMap<_, _>>();
+    let mut found = BTreeSet::new();
+    for recipe in members {
+        let mut seen = BTreeSet::new();
+        let mut next = recipe
+            .build_dependencies
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        while let Some(name) = next.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let Some(member) = by_name.get(name) else {
+                continue;
+            };
+            if compiled_for_a_product(&member.path) {
+                found.insert((recipe.path.clone(), member.path.clone()));
+            }
+            next.extend(member.dependencies.iter().map(String::as_str));
+        }
+    }
+    found
+}
+
+/// A crate's code and its build recipe are two things: no recipe compiles
+/// the code of a crate of `chips/`, `protocols/`, `oer/`, `hil/` or
+/// `examples/` for the host (CLAUDE.md, "Where code goes").
+#[test]
+fn no_build_recipe_compiles_a_product_crate() {
+    let found = recipes_compiling_a_product(&workspace_members());
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
+    let member = |path: &str, dependencies: &[&str], build: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: build.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    let members = [
+        // A recipe on a tool alone, whose closure is tools and portable/.
+        member(
+            "chips/esp32s31/platform/layout",
+            &["chips/family/platform/layout"],
+            &["tools/chip/render"],
+        ),
+        member("tools/chip/render", &["tools/chip/facts"], &[]),
+        member("tools/chip/facts", &["portable/riscv-isa"], &[]),
+        member("portable/riscv-isa", &[], &[]),
+        // A tool that reaches a product's code: every recipe on it does.
+        member("tools/link/script", &["chips/family/platform/layout"], &[]),
+        member("chips/family/platform/layout", &["portable/memory"], &[]),
+        member("portable/memory", &[], &[]),
+        member("hil/probes/rx-ring", &[], &["tools/link/script"]),
+        // A recipe on a product crate directly, and on the entry.
+        member(
+            "chips/esp32s31/hal",
+            &[],
+            &["chips/esp32s31/platform/layout"],
+        ),
+        member("examples/blink", &[], &["oer"]),
+        member("oer", &["portable/memory"], &[]),
+        // A tool's own recipe is a recipe too.
+        member("tools/image/build", &[], &["hil/probes/rx-ring"]),
+    ];
+    assert_eq!(
+        recipes_compiling_a_product(&members),
+        BTreeSet::from(
+            [
+                ("hil/probes/rx-ring", "chips/family/platform/layout"),
+                ("chips/esp32s31/hal", "chips/esp32s31/platform/layout"),
+                ("chips/esp32s31/hal", "chips/family/platform/layout"),
+                ("examples/blink", "oer"),
+                ("tools/image/build", "hil/probes/rx-ring"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
+
 /// Whether a package under `tools/analysis` may depend on the workspace
 /// package at `path`: the analyzer, `portable/`, the host's operating
 /// system and the journal.
@@ -3601,7 +3723,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         ("oer-tools-test-journal", "tools/test/journal"),
         ("oer-tools-test-layers", "tools/test/layers"),
         ("oer-chips-esp32s31-hal", "chips/esp32s31/hal"),
-        ("oer-chips-family-facts", "chips/family/facts"),
+        ("oer-tools-chip-facts", "tools/chip/facts"),
         ("oer-tools-pins-artifacts", "tools/pins/artifacts"),
         ("oer-tools-vendor-run", "tools/vendor/run"),
         ("oer-tools-chip-profile", "tools/chip/profile"),
@@ -3635,7 +3757,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         assert!(of("tools/analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
             "oer-chips-esp32s31-hal",
-            "oer-chips-family-facts",
+            "oer-tools-chip-facts",
             "oer-tools-pins-artifacts",
             "oer-tools-vendor-run",
             "oer-tools-chip-profile",
@@ -3651,10 +3773,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         assert_eq!(
             of(
                 "tools/analysis/cli",
-                manifest(
-                    table,
-                    &["oer-tools-pins-artifacts", "oer-chips-family-facts"]
-                )
+                manifest(table, &["oer-tools-pins-artifacts", "oer-tools-chip-facts"])
             )
             .len(),
             2,
@@ -3796,7 +3915,7 @@ fn the_family_rule_sees_build_dependencies_and_ignores_dev_dependencies() {
 [dependencies]
 port = { package = "oer-chips-family-platform-port", version = "1" }
 [build-dependencies]
-facts = { package = "oer-chips-family-facts", version = "1" }
+facts = { package = "oer-tools-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
 layout = { package = "oer-chips-esp32s31-platform-layout", version = "1", optional = true }
 [dev-dependencies]
@@ -3823,8 +3942,8 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "chips/family/facts",
-            "oer-chips-family-facts",
+            "tools/chip/facts",
+            "oer-tools-chip-facts",
             Built::Library,
             &[],
         ),
@@ -4276,7 +4395,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (Role::Facts, "chips/family/facts", true),
+            (Role::Facts, "chips/family/drivers/efuse", true),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory", true),
             (Role::Hal, "chips/esp32s31/hal", false),
@@ -5714,26 +5833,6 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
         1,
         "chips/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
     ),
-    (
-        "chips/esp32s31/platform/layout/src/lib.rs",
-        3,
-        "stays: the layout crate's host half, behind the `build` feature its build scripts take",
-    ),
-    (
-        "chips/family/platform/layout/src/build.rs",
-        5,
-        "stays: the layout crate's host half, behind the `build` feature its build scripts take",
-    ),
-    (
-        "chips/family/facts/src/layers.rs",
-        5,
-        "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
-    ),
-    (
-        "chips/family/facts/src/lib.rs",
-        2,
-        "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
-    ),
 ];
 
 #[test]
@@ -6861,7 +6960,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/network/port/", BY_FINAL_CRATES),
     ("protocols/hil/", BY_FINAL_CRATES),
     ("chips/family/radio/ieee80211/policy/", BY_FINAL_CRATES),
-    ("chips/family/facts/", BY_FINAL_CRATES),
+    ("tools/chip/facts/", BY_FINAL_CRATES),
 ];
 
 /// The step that removes a list's entry in `file`.
@@ -9648,7 +9747,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "kept binding: removed by step 17",
     ),
     (
-        "chips/family/platform/layout/src/build.rs",
+        "tools/chip/render/src/link.rs",
         "clippy::print_stdout",
         1,
         "the directives it prints are the build script's output to Cargo",
@@ -9724,12 +9823,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         3,
         "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
-    ),
-    (
-        "chips/family/platform/layout/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
     ),
     (
         "chips/family/platform/layout/src/lib.rs",

@@ -7,7 +7,7 @@ contracts; details live with their owners.
 
 The [shared layout](../chips/family/platform/layout/README.md) defines the
 regions; their addresses and sizes are the
-[chip facts](../chips/family/facts/README.md): the chip layer's internal
+[chip facts](../tools/chip/facts/README.md): the chip layer's internal
 SRAM, flash window and retained memory with each region's attributes, the
 module's PSRAM, `runtime-psram` after the family's bootstrap probe page, what
 the boot chain keeps and what the ROM of the chip's revision uses of the

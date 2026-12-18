@@ -43,7 +43,7 @@ analysis_isr_stack_bytes = 0x8000
 analysis_stack_bytes = 0x4000
 
 # A stack's bounds are not written here: a hart's runtime stacks are named
-# by the family's facts (chips/family/facts/src/stacks.rs), the bootstrap's
+# by the family's facts (tools/chip/facts/src/stacks.rs), the bootstrap's
 # by its `stack` span (chips/family/facts/layers/family.toml `[[sections]]`).
 #
 # Each stack is bounded from the function that runs on it from its top: the

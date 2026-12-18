@@ -24,7 +24,7 @@ pub fn remeasure(
     elf: &std::path::Path,
     link: crate::stack::Link<'_>,
 ) -> Result<Measurements> {
-    let bootstrap = link.stage == oer_chips_family_facts::generate::Stage::Bootstrap;
+    let bootstrap = link.stage == oer_tools_chip_facts::roots::Stage::Bootstrap;
     let runtime;
     let profile = if bootstrap {
         profile
@@ -181,7 +181,7 @@ pub(crate) fn interrupts(
         let storage = image
             .storage(&StackBounds::runtime(
                 hart.core,
-                oer_chips_family_facts::stacks::Stack::Isr,
+                oer_tools_chip_facts::stacks::Stack::Isr,
             ))?
             .ok_or_else(|| format!("sizes: missing {name} storage"))?;
         measurements

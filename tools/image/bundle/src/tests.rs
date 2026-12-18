@@ -4,7 +4,7 @@ use oer_tools_os_durable::{Memory, jsonl::Durability};
 /// A chip with a flash map, whose bundles hold an OTA selection, from the
 /// layer files this build compiled in.
 fn profile() -> oer_tools_chip_profile::Profile {
-    oer_chips_family_facts::tracked::ids()
+    oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .find(|profile| profile.facts.flash.is_some())

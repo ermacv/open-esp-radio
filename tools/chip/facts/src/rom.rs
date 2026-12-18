@@ -5,7 +5,10 @@ use alloc::{collections::BTreeSet, format};
 use crate::{Result, Rom};
 
 impl Rom {
-    pub(crate) fn validate_functions(&self) -> Result<()> {
+    /// Refuses an export that is duplicated, unsourced, misnamed, inside a
+    /// forbidden range or taken from a radio's or libc's script: what the
+    /// ROM linker script may assign.
+    pub fn validate_functions(&self) -> Result<()> {
         let mut names = BTreeSet::new();
         for function in &self.functions {
             let name = &function.name;
@@ -66,7 +69,7 @@ impl Rom {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{RomFunction, RomRange, generate};
+    use crate::{RomFunction, RomRange};
     use alloc::{string::ToString, vec};
 
     fn rom() -> Rom {
@@ -90,40 +93,14 @@ mod tests {
     }
 
     #[test]
-    fn the_script_contains_only_sourced_function_assignments() {
-        let rom = rom();
-        let text = generate::rom_script(&rom).expect("ROM script");
-        assert_eq!(
-            text.lines().skip(1).collect::<alloc::vec::Vec<_>>(),
-            [
-                "/* SOURCE: ESP-IDF pin components/esp_rom/chip/ld/chip.rom.ld:1 */",
-                "delay = 0x00001000;",
-            ]
-        );
-        assert_eq!(
-            text,
-            generate::rom_script(&rom).expect("deterministic ROM script")
-        );
-        let mut empty = rom;
-        empty.functions.clear();
-        assert_eq!(
-            generate::rom_script(&empty)
-                .expect("no exports")
-                .lines()
-                .count(),
-            1
-        );
-    }
-
-    #[test]
     fn invalid_duplicate_unsourced_and_forbidden_exports_are_refused() {
         let mut duplicate = rom();
         duplicate.functions.push(duplicate.functions[0].clone());
-        assert!(generate::rom_script(&duplicate).is_err());
+        assert!(duplicate.validate_functions().is_err());
         for name in ["", "1delay", "delay; INCLUDE vendor.x"] {
             let mut invalid = rom();
             invalid.functions[0].name = name.to_string();
-            assert!(generate::rom_script(&invalid).is_err(), "{name}");
+            assert!(invalid.validate_functions().is_err(), "{name}");
         }
         for source in [
             "",
@@ -134,12 +111,12 @@ mod tests {
         ] {
             let mut invalid = rom();
             invalid.functions[0].source = source.to_string();
-            assert!(generate::rom_script(&invalid).is_err(), "{source}");
+            assert!(invalid.validate_functions().is_err(), "{source}");
         }
         for address in [0, 0x1001, 0x2000, 0x2ffe] {
             let mut invalid = rom();
             invalid.functions[0].address = address;
-            assert!(generate::rom_script(&invalid).is_err(), "{address:#x}");
+            assert!(invalid.validate_functions().is_err(), "{address:#x}");
         }
     }
 
@@ -158,7 +135,7 @@ mod tests {
         ] {
             let mut invalid = rom();
             invalid.functions[0].source = format!("SOURCE: ESP-IDF pin chip.rom.{script}.ld:1");
-            assert!(generate::rom_script(&invalid).is_err(), "{script}");
+            assert!(invalid.validate_functions().is_err(), "{script}");
         }
     }
 }

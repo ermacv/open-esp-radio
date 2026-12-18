@@ -9,7 +9,7 @@ use alloc::{
     vec::Vec,
 };
 
-use crate::{Result, Source};
+use crate::{Facts, Result, Source};
 
 /// Every tracked layer file (the ROM's of each revision included) and each
 /// chip's stack policy
@@ -18,27 +18,27 @@ use crate::{Result, Source};
 pub const FILES: &[(&str, &str)] = &[
     (
         "chips/family/facts/layers/family.toml",
-        include_str!("../layers/family.toml"),
+        include_str!("../../../../chips/family/facts/layers/family.toml"),
     ),
     (
         "chips/esp32s31/facts/chip.toml",
-        include_str!("../../../esp32s31/facts/chip.toml"),
+        include_str!("../../../../chips/esp32s31/facts/chip.toml"),
     ),
     (
         "chips/esp32s31/facts/rom-rev0.toml",
-        include_str!("../../../esp32s31/facts/rom-rev0.toml"),
+        include_str!("../../../../chips/esp32s31/facts/rom-rev0.toml"),
     ),
     (
         "chips/esp32s31/facts/stack.toml",
-        include_str!("../../../esp32s31/facts/stack.toml"),
+        include_str!("../../../../chips/esp32s31/facts/stack.toml"),
     ),
     (
         "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
-        include_str!("../../../esp32s31/facts/modules/esp32-s31-wroom.toml"),
+        include_str!("../../../../chips/esp32s31/facts/modules/esp32-s31-wroom.toml"),
     ),
     (
         "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
-        include_str!("../../../esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"),
+        include_str!("../../../../chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"),
     ),
 ];
 
@@ -82,6 +82,19 @@ impl Source for Tracked {
             .map(ToString::to_string)
             .collect())
     }
+}
+
+/// The tracked facts of chip `id` and the files they resolve from,
+/// relative to the repository root: what a build script generates from and
+/// reruns on.
+pub fn facts(id: &str) -> Result<(Facts, Vec<String>)> {
+    let layers = crate::load(&mut Tracked, id)?;
+    let top = layers.top().to_string();
+    let mut table = layers.table;
+    for registry in crate::REGISTRY {
+        table.remove(*registry);
+    }
+    Ok((Facts::from_table(id, &top, table)?, layers.files))
 }
 
 #[cfg(test)]

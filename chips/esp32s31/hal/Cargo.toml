@@ -53,7 +53,8 @@ oer-chips-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-se
 oer-chips-family-platform-port = { path = "../../family/platform/port", features = ["esp32s31"] }
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../family/facts" }
+oer-tools-chip-facts = { path = "../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../tools/chip/render" }
 
 [dev-dependencies]
 oer-portable-time-virtual = { path = "../../../portable/time-virtual" }

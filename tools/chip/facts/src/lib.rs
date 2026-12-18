@@ -38,18 +38,22 @@ use oer_portable_riscv_isa::{Isa, Xlen};
 use serde::Deserialize;
 use toml::{Table, Value};
 
-pub mod generate;
 mod isr_stack;
 mod layers;
 mod model;
+mod pma;
 mod rom;
+pub mod roots;
 pub mod sections;
 pub mod stacks;
 pub mod tracked;
+mod vectors;
 
 pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
+pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWrite};
+pub use vectors::Vectors;
 
 /// Format of every layer file.
 pub const SCHEMA: u32 = 2;
@@ -470,13 +474,13 @@ impl Facts {
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
                 (Some(staged), Some(_))
-                    if staged.entry_loop_step_bytes != generate::ENTRY_LOOP_STEP_BYTES =>
+                    if staged.entry_loop_step_bytes != sections::ENTRY_LOOP_STEP_BYTES =>
                 {
                     return Err(format!(
                         "`[staged] entry-loop-step-bytes` is {}, but the entries' loops move \
                          words of {} bytes",
                         staged.entry_loop_step_bytes,
-                        generate::ENTRY_LOOP_STEP_BYTES
+                        sections::ENTRY_LOOP_STEP_BYTES
                     )
                     .into());
                 }
@@ -585,7 +589,7 @@ impl Facts {
             );
         }
         if self.hart_entry.is_some() {
-            generate::Pma::of(&self)?;
+            Pma::of(&self)?;
         }
         let mut observed = alloc::collections::BTreeSet::new();
         for pattern in &self.observed_functions {
@@ -774,6 +778,21 @@ pub(crate) mod tests {
         vendor-extensions = []\nrust-target = 'riscv32imac-unknown-none-elf'\nboot = 'staged'\nespflash-chip = 'x'\n\
         revisions = []\n[properties]\nwifi-bands = []\nbluetooth = []\nieee802154 = false\n\
         cores = 1\n";
+
+    #[test]
+    fn the_lp_fast_source_reads_xtal_alone() {
+        assert_eq!(
+            toml::Value::String("xtal".into()).try_into::<LpFastSource>(),
+            Ok(LpFastSource::Xtal)
+        );
+        for unsupported in ["rc-fast", "2", "3"] {
+            assert!(
+                toml::Value::String(unsupported.into())
+                    .try_into::<LpFastSource>()
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn a_staged_boot_without_the_family_s_sections_is_refused() {

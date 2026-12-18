@@ -18,7 +18,7 @@ pub struct EspIdfChip<'a> {
     pub rust_target: &'a str,
     /// The chip as `espflash` names it.
     pub espflash_chip: &'a str,
-    pub flash: &'a oer_chips_family_facts::FlashMap,
+    pub flash: &'a oer_tools_chip_facts::FlashMap,
 }
 
 /// The bundle published in the output `lease` holds, in `fs`, of a catalog

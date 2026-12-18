@@ -57,7 +57,7 @@ pub fn compiler_flags(
                 elf.as_str(),
                 values
                     .iter()
-                    .filter(|(key, _)| !oer_chips_family_facts::stacks::is_size_environment(key))
+                    .filter(|(key, _)| !oer_tools_chip_facts::stacks::is_size_environment(key))
                     .map(|(key, value)| (key.as_str(), value.as_str()))
                     .collect(),
             )

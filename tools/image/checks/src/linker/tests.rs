@@ -728,7 +728,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
     for (chip, expected) in [("esp32s31", vec![0, 1])] {
         let fs = Memory::new();
         let root = Path::new("/repository");
-        for (path, text) in oer_chips_family_facts::tracked::FILES {
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);
@@ -774,14 +774,14 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                     .collect();
                 assert_eq!(guards.len(), 2 * expected.len());
                 for hart in &expected {
-                    for stack in oer_chips_family_facts::stacks::Stack::ALL {
+                    for stack in oer_tools_chip_facts::stacks::Stack::ALL {
                         assert!(
                             guards.contains(
                                 &format!(
                                     "--defsym={}=0",
-                                    oer_chips_family_facts::stacks::symbol(
+                                    oer_tools_chip_facts::stacks::symbol(
                                         hart,
-                                        oer_chips_family_facts::stacks::Symbol::GuardBytes(stack)
+                                        oer_tools_chip_facts::stacks::Symbol::GuardBytes(stack)
                                     )
                                 )
                                 .as_str()
@@ -807,7 +807,7 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
     ] {
         let fs = Memory::new();
         let root = Path::new("/repository");
-        for (path, text) in oer_chips_family_facts::tracked::FILES {
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let spec = root.join(strict::SPEC_FILE);

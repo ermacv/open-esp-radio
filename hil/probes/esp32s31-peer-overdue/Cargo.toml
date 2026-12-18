@@ -23,7 +23,7 @@ oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 
 [build-dependencies]
-oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
+oer-tools-chip-render = { path = "../../../tools/chip/render" }
 
 [lints]
 workspace = true

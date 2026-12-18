@@ -13,7 +13,7 @@
 //! The chip facts that two sources state: each pair is held equal by value,
 //! so the one that changes alone fails here.
 //!
-//! The sources are a chip's resolved facts (`oer-chips-family-facts`: its
+//! The sources are a chip's resolved facts (`oer-tools-chip-facts`: its
 //! layers from the ISA to the board), its `LAYOUT` (generated from those
 //! facts and the chip's stack policy; the linker scripts and the bootstrap
 //! read it), the stage-two header and the zeroed sections of
@@ -22,12 +22,12 @@
 
 use std::{collections::BTreeSet, mem::offset_of};
 
-use oer_chips_family_facts::{Facts, Region, RegionName};
 use oer_chips_family_platform_layout::{
     Layout, Region as LayoutRegion,
     stage_two::{self, Header},
     zeroed::RUNTIME_ZEROED_REGIONS,
 };
+use oer_tools_chip_facts::{Facts, Region, RegionName};
 use oer_tools_chip_profile::Profile;
 
 const CHIPS: [(&str, Layout); 1] = [("esp32s31", oer_chips_esp32s31_platform_layout::LAYOUT)];
@@ -65,7 +65,7 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
     check(
         "runtime-psram",
         memory.runtime_psram,
-        region(layout.runtime_psram().expect("runtime PSRAM fits")),
+        region(layout.runtime_psram),
     );
     check("retained", memory.retained, region(layout.retained));
     let probe = profile

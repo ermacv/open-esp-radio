@@ -10,6 +10,8 @@ use alloc::{format, string::String};
 
 use serde::Deserialize;
 
+use crate::Result;
+
 /// One of a hart's two runtime stacks.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
@@ -111,6 +113,42 @@ pub fn is_size_environment(key: &str) -> bool {
     })
 }
 
+/// What the first, analysis-only link places for every used interrupt stack
+/// (`analysis_isr_stack_bytes` of the chip's stack policy): a placeholder to
+/// link and analyse with, no limit and no fact of the chip.
+pub fn analysis_isr_stack_bytes(policy: &str) -> Result<u32> {
+    let table: toml::Table =
+        toml::from_str(policy).map_err(|error| format!("the chip's stack policy: {error}"))?;
+    table
+        .get("analysis_isr_stack_bytes")
+        .and_then(toml::Value::as_integer)
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .filter(|bytes| *bytes >= 16 && bytes % 16 == 0)
+        .ok_or_else(|| {
+            "the chip's stack policy needs `analysis_isr_stack_bytes`, a u32 of at least 16 \
+             bytes aligned to 16"
+                .into()
+        })
+}
+
+/// What the first, analysis-only link places for every used task stack
+/// (`analysis_stack_bytes` of the chip's stack policy): a placeholder
+/// to link and analyse with, no limit and no fact of the chip.
+pub fn analysis_stack_bytes(policy: &str) -> Result<u32> {
+    let table: toml::Table =
+        toml::from_str(policy).map_err(|error| format!("the chip's stack policy: {error}"))?;
+    table
+        .get("analysis_stack_bytes")
+        .and_then(toml::Value::as_integer)
+        .and_then(|bytes| u32::try_from(bytes).ok())
+        .filter(|bytes| *bytes >= 16 && bytes % 16 == 0)
+        .ok_or_else(|| {
+            "the chip's stack policy needs `analysis_stack_bytes`, a u32 of at least 16 \
+             bytes aligned to 16"
+                .into()
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,5 +182,43 @@ mod tests {
         assert!(!is_size_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
         assert!(!is_size_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
         assert!(!is_size_environment("OPEN_RADIO_LAYOUT_SEED"));
+    }
+
+    #[test]
+    fn the_analysis_placeholder_is_the_policy_s_and_refuses_a_misaligned_one() {
+        for id in tracked_ids() {
+            let policy =
+                crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
+            assert_eq!(analysis_isr_stack_bytes(policy).unwrap(), 0x8000);
+        }
+        for refused in [
+            "",
+            "analysis_isr_stack_bytes = 8",
+            "analysis_isr_stack_bytes = 0x8008",
+        ] {
+            let error = analysis_isr_stack_bytes(refused).unwrap_err().to_string();
+            assert!(error.contains("analysis_isr_stack_bytes"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_task_placeholder_is_the_policy_s_and_refuses_a_misaligned_one() {
+        for id in tracked_ids() {
+            let policy =
+                crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
+            assert_eq!(analysis_stack_bytes(policy).unwrap(), 0x4000);
+        }
+        for refused in [
+            "",
+            "analysis_stack_bytes = 8",
+            "analysis_stack_bytes = 0x4008",
+        ] {
+            let error = analysis_stack_bytes(refused).unwrap_err().to_string();
+            assert!(error.contains("analysis_stack_bytes"), "{error}");
+        }
+    }
+
+    fn tracked_ids() -> Vec<&'static str> {
+        crate::tracked::ids()
     }
 }

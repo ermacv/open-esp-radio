@@ -337,7 +337,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
-    for (path, text) in oer_chips_family_facts::tracked::FILES {
+    for (path, text) in oer_tools_chip_facts::tracked::FILES {
         fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
     let profile = oer_tools_chip_profile::Profile::load(&fs, directory, "esp32s31").unwrap();

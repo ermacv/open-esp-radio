@@ -28,8 +28,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use oer_chips_family_facts::RegionName;
-use oer_chips_family_facts::stacks::{self, Stack};
+use oer_tools_chip_facts::RegionName;
+use oer_tools_chip_facts::stacks::{self, Stack};
 use serde::Deserialize;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -329,7 +329,7 @@ pub struct StackBounds {
 
 impl StackBounds {
     /// Hart `hart`'s runtime `stack`, by the names of the family's facts
-    /// ([`oer_chips_family_facts::stacks`]).
+    /// ([`oer_tools_chip_facts::stacks`]).
     pub fn runtime(hart: u32, stack: Stack) -> Self {
         Self {
             bottom: stacks::symbol(hart, stacks::Symbol::Bottom(stack)),
@@ -338,18 +338,18 @@ impl StackBounds {
     }
 
     /// The bootstrap's stack: the bounds of the family's `stack` span of
-    /// the bootstrap ([`oer_chips_family_facts::sections`]).
+    /// the bootstrap ([`oer_tools_chip_facts::sections`]).
     ///
     /// # Errors
     ///
     /// The family's `[[sections]]` do not read or bound no bootstrap
     /// `stack`.
     pub fn bootstrap() -> Result<Self> {
-        let [bottom, top] = oer_chips_family_facts::sections::family()
+        let [bottom, top] = oer_tools_chip_facts::sections::family()
             .map_err(|error| error.to_string())?
             .into_iter()
             .find(|section| {
-                section.image == oer_chips_family_facts::sections::SectionImage::Bootstrap
+                section.image == oer_tools_chip_facts::sections::SectionImage::Bootstrap
                     && section.id == "stack"
             })
             .and_then(|section| section.bounds)
@@ -1036,7 +1036,7 @@ mod tests {
     fn tracked_loads_record_the_chip_and_both_policy_files_at_their_reads() {
         let fs = Memory::new();
         let root = Path::new("/repository");
-        for (path, text) in oer_chips_family_facts::tracked::FILES {
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         let platform = root.join("chips/esp32s31/facts");
@@ -1153,7 +1153,7 @@ mod tests {
                 .runtime_environment()
                 .contains(&(USED_HARTS_ENV.into(), "1".into()))
         );
-        let table = |placement: &oer_chips_family_facts::Placement| {
+        let table = |placement: &oer_tools_chip_facts::Placement| {
             placement
                 .symbol
                 .iter()
@@ -1163,7 +1163,7 @@ mod tests {
         };
         assert_eq!((table(&chip), table(&image)), (512, 256));
         // The stack analysis's roots: nothing of hart 1.
-        use oer_chips_family_facts::generate::{RootKind, Stage, roots};
+        use oer_tools_chip_facts::roots::{RootKind, Stage, roots};
         let hart = |kind: RootKind| match kind {
             RootKind::VectorEntry { hart, .. }
             | RootKind::Handler { hart, .. }
@@ -1451,11 +1451,11 @@ mod tests {
         assert_eq!(task.bounds, StackBounds::runtime(0, Stack::Main));
         assert_ne!(task.bounds, StackBounds::runtime(0, Stack::Isr));
         let bootstrap = StackRoot::bootstrap(policy.bootstrap_stack.as_ref().unwrap()).unwrap();
-        let span = oer_chips_family_facts::sections::family()
+        let span = oer_tools_chip_facts::sections::family()
             .unwrap()
             .into_iter()
             .find(|section| {
-                section.image == oer_chips_family_facts::sections::SectionImage::Bootstrap
+                section.image == oer_tools_chip_facts::sections::SectionImage::Bootstrap
                     && section.id == "stack"
             })
             .unwrap();

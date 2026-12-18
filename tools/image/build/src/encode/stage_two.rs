@@ -6,7 +6,7 @@
 //! pipeline does not link; both check the shared fixture
 //! `chips/family/platform/layout/fixtures/stage-two.txt`, so they agree.
 use crate::Result;
-use oer_chips_family_facts::StageTwo;
+use oer_tools_chip_facts::StageTwo;
 use std::{fs, path::Path};
 
 /// The little-endian word at byte `offset` of `bytes`.
@@ -201,7 +201,7 @@ mod tests {
             .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect::<Vec<_>>();
         let crc = u32::from_str_radix(&fixture("crc32"), 16).unwrap();
-        let staged = oer_chips_family_facts::tracked::ids()
+        let staged = oer_tools_chip_facts::tracked::ids()
             .into_iter()
             .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
             .filter_map(|profile| profile.facts.staged)

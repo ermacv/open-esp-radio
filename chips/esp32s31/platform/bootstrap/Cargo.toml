@@ -20,8 +20,8 @@ oer-portable-time = { path = "../../../../portable/time" }
 static_cell.workspace = true
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../../family/facts" }
-oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [lints]
 workspace = true

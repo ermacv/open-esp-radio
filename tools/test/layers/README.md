@@ -233,7 +233,7 @@ name resolution.
 `tests/rom_declarations.rs` reads the foreign C functions our code declares
 under `chips/esp32s31`, `chips/family`, `oer`, `examples` and `hil` (a
 `#[link_name]` counts as the name) and fails unless they are exactly the S31
-ROM exports of the committed chip facts (`oer-chips-family-facts`). A
+ROM exports of the committed chip facts (`oer-tools-chip-facts`). A
 declared symbol that one of our `global_asm!` blocks makes global, by a
 literal `.global <name>` or `.globl <name>` line, is our own and no ROM
 function: a symbol made global inside an assembler macro is not seen.

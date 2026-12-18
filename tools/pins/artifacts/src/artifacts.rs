@@ -490,28 +490,24 @@ pub(crate) const ROOT: &str = "/repository";
 #[cfg(test)]
 pub(crate) fn repository() -> oer_tools_os_durable::Memory {
     let fs = oer_tools_os_durable::Memory::new();
-    for (path, text) in oer_chips_family_facts::tracked::FILES
-        .iter()
-        .copied()
-        .chain([
-            (
-                "chips/esp32c5/vendor/artifacts.toml",
-                include_str!("../../../../chips/esp32c5/vendor/artifacts.toml"),
-            ),
-            (
-                "chips/esp32s31/vendor/artifacts.toml",
-                include_str!("../../../../chips/esp32s31/vendor/artifacts.toml"),
-            ),
-            (
-                "chips/esp32s31/vendor/facts/provenance.toml",
-                include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml"),
-            ),
-            (
-                "chips/esp32s31/facts/partitions/applications.csv",
-                include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-            ),
-        ])
-    {
+    for (path, text) in oer_tools_chip_facts::tracked::FILES.iter().copied().chain([
+        (
+            "chips/esp32c5/vendor/artifacts.toml",
+            include_str!("../../../../chips/esp32c5/vendor/artifacts.toml"),
+        ),
+        (
+            "chips/esp32s31/vendor/artifacts.toml",
+            include_str!("../../../../chips/esp32s31/vendor/artifacts.toml"),
+        ),
+        (
+            "chips/esp32s31/vendor/facts/provenance.toml",
+            include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml"),
+        ),
+        (
+            "chips/esp32s31/facts/partitions/applications.csv",
+            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
+        ),
+    ]) {
         fs.put(&Path::new(ROOT).join(path), text.as_bytes())
             .unwrap();
     }

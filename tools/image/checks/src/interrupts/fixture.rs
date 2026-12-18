@@ -10,7 +10,7 @@ use oer_portable_address_space::{Address, Offset};
 use oer_tools_image_stack::{Function, FunctionFacts, Resolutions, Stacks, TableEntry, TrapEntry};
 
 pub(crate) fn contract() -> Contract {
-    oer_chips_family_facts::tracked::ids()
+    oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(crate::stack::contract::tracked_profile)
         .find_map(|profile| {
@@ -18,7 +18,7 @@ pub(crate) fn contract() -> Contract {
             Contract::of(
                 &profile,
                 margin,
-                oer_chips_family_facts::generate::Stage::Runtime,
+                oer_tools_chip_facts::roots::Stage::Runtime,
             )
             .expect("the tracked roots")
         })

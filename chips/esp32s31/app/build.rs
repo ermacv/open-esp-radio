@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/interrupt_table.in");
-    let (facts, files) = oer_chips_family_facts::generate::tracked("esp32s31")?;
+    let (facts, files) = oer_tools_chip_facts::tracked::facts("esp32s31")?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     for file in files {
         println!("cargo:rerun-if-changed={}", root.join(file).display());
@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let template = std::fs::read_to_string("src/interrupt_table.in")?;
     std::fs::write(
         out.join("interrupt_table.rs"),
-        oer_chips_family_facts::generate::interrupt_table(&facts, &template)?,
+        oer_tools_chip_render::interrupt_table(&facts, &template)?,
     )?;
     Ok(())
 }

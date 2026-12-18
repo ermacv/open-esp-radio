@@ -37,7 +37,7 @@ pub fn probe(
         elf,
         super::Link {
             // The probe images are runtime images.
-            stage: oer_chips_family_facts::generate::Stage::Runtime,
+            stage: oer_tools_chip_facts::roots::Stage::Runtime,
             taken,
             // A probe's report reads no manifest declaration.
             installed: &[],

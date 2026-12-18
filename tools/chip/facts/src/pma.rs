@@ -1,8 +1,11 @@
 //! A secondary hart's PMA chain: the chip's `[hart-entry] pma` ranges as an
-//! ascending top-of-range chain over the family's `[pma]` CSRs, rendered as
-//! the straight-line assembly its generated entry runs.
+//! ascending top-of-range chain over the family's `[pma]` CSRs, and the
+//! writes its generated entry makes (its assembly is
+//! `oer-tools-chip-render`'s).
 
-use super::{Facts, Result, String, Vec, format};
+use alloc::{format, string::String, vec::Vec};
+
+use crate::{Facts, Result};
 use crate::{PmaAccess, PmaCsrs, PmaPlace, PmaRange, PmaRegion, RegionAccess, RegionName};
 
 /// One programmed entry: its byte end (the address CSR holds it shifted) and
@@ -138,27 +141,6 @@ impl Pma {
         }
         writes
     }
-
-    /// The assembly macro `PMA_PROGRAM fail kind`: every write of
-    /// [`Pma::writes`], each read back. A mismatch branches to `fail` with
-    /// `a0` = `kind`, `a1` = the write's index, `t0` = the value written and
-    /// `t1` = the value read; it touches no memory and no stack.
-    pub fn assembly(&self) -> String {
-        let mut text = String::from(
-            "    // Generated from the chip's `[hart-entry] pma` and the family's `[pma]`.\n    .macro PMA_PROGRAM fail, kind\n    li a0, \\kind\n",
-        );
-        for write in self.writes() {
-            add_line!(
-                text,
-                "    li a1, {index:#x}\n    li t0, {value:#010x}\n    csrw {csr:#x}, t0\n    csrr t1, {csr:#x}\n    bne t1, t0, \\fail",
-                index = write.index,
-                value = write.value,
-                csr = write.csr,
-            );
-        }
-        text.push_str("    .endm\n");
-        text
-    }
 }
 
 /// A range's bounds, access and cacheability.
@@ -197,8 +179,8 @@ fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAcc
 mod tests {
     use super::*;
     use crate::PmaBounds;
-    use crate::generate::ToString;
     use crate::tests::tracked;
+    use alloc::string::ToString;
 
     #[test]
     fn the_chain_disables_every_entry_first_then_ascends_with_read_back() {
@@ -230,22 +212,6 @@ mod tests {
             assert_ne!(pair[1].value & pma.csrs.enable, 0);
             assert_ne!(pair[1].value & pma.csrs.top_of_range, 0);
         }
-        // Every write is read back and compared.
-        let assembly = pma.assembly();
-        assert_eq!(assembly.matches("csrw ").count(), writes.len());
-        assert_eq!(assembly.matches("csrr t1, ").count(), writes.len());
-        assert_eq!(assembly.matches("bne t1, t0, \\fail").count(), writes.len());
-        let first_address = assembly
-            .find(&format!("csrw {:#x},", pma.csrs.addr_csr))
-            .expect("an address write");
-        let last_disable = assembly
-            .rfind(&format!(
-                "li t0, {:#010x}\n    csrw {:#x}",
-                pma.csrs.disabled,
-                pma.csrs.cfg_csr + pma.csrs.entries - 1
-            ))
-            .expect("the last disable");
-        assert!(last_disable < first_address);
     }
 
     #[test]

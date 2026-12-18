@@ -10,7 +10,7 @@ description = "The thin PAC renderer's synthetic chip, rendered in each variant 
 
 [build-dependencies]
 oer-tools-registers-model = { path = "../model", features = ["test-support"] }
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-render = { path = "../../chip/render" }
 
 [dev-dependencies]
 oer-portable-mmio = { path = "../../../portable/mmio" }

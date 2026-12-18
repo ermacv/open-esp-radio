@@ -21,10 +21,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use toolchain::{Build, OnFailure};
 
-use oer_chips_family_facts::generate::{self, Vectors};
 use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
+use oer_tools_chip_facts::Vectors;
+use oer_tools_chip_render::{sections, stacks, vectors};
 use oer_tools_image_stack::{TrapEntry, exception_copies};
 
 /// The image address of a test's word.
@@ -58,7 +59,7 @@ const VECTORS: &str = include_str!("../../../../chips/family/platform/runtime/sr
 
 /// The vectors the runtime's build generates for chip `id`.
 fn chip(id: &str) -> Vectors {
-    let (facts, _) = generate::tracked(id).unwrap();
+    let (facts, _) = oer_tools_chip_facts::tracked::facts(id).unwrap();
     Vectors::of(&facts).unwrap()
 }
 
@@ -76,12 +77,15 @@ fn runtime(vectors: &str, chip: &Vectors) -> Vec<u8> {
 /// [`runtime`] as a `cfg(oer_trace)` build assembles it when `trace`: each
 /// entry also records the interrupted `ra` in the hart's word.
 fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
-    let generated = held("generated.s", chip.assembly().as_bytes());
-    let markers = held("vector-markers.rs", chip.vector_markers().as_bytes());
-    let symbols = held("stack-symbols.rs", chip.stack_symbols().as_bytes());
+    let generated = held("generated.s", vectors::assembly(chip).as_bytes());
+    let markers = held(
+        "vector-markers.rs",
+        vectors::vector_markers(chip).as_bytes(),
+    );
+    let symbols = held("stack-symbols.rs", stacks::symbols(chip).as_bytes());
     let sections = held(
         "section-symbols.rs",
-        generate::runtime_symbols(&oer_chips_family_facts::sections::family().unwrap()).as_bytes(),
+        sections::runtime_symbols(&oer_tools_chip_facts::sections::family().unwrap()).as_bytes(),
     );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-riscv`'s
@@ -175,7 +179,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
             "include!(concat!(env!(\"OUT_DIR\"), \"/section-symbols.rs\"))",
             &format!("include!({:?})", sections.1),
         );
-    let tables = chip.vector_tables().expect("vector tables");
+    let tables = vectors::vector_tables(chip).expect("vector tables");
     let harts = chip.harts;
     let slots = chip.slots;
     let mtvec_alignment = chip.mtvec_alignment;
@@ -341,7 +345,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
         }
-        for entry in generate::entry_symbols(&chip) {
+        for entry in oer_tools_chip_facts::roots::entry_symbols(&chip) {
             address(&elf, &entry);
         }
         assert_eq!(exception.frame, Offset::new(96));

@@ -28,7 +28,8 @@ oer-chips-family-platform-port = { path = "../port" }
 critical-section = { workspace = true, features = ["restore-state-u32"] }
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../facts" }
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

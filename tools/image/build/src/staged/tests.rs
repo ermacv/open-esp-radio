@@ -5,12 +5,12 @@ use oer_tools_os_durable::{FileSystem, Memory};
 use std::path::PathBuf;
 
 /// Byte 2 of an ESP image header: its flash mode.
-fn mode_byte(mode: oer_chips_family_facts::FlashMode) -> u8 {
+fn mode_byte(mode: oer_tools_chip_facts::FlashMode) -> u8 {
     match mode {
-        oer_chips_family_facts::FlashMode::Qio => 0,
-        oer_chips_family_facts::FlashMode::Qout => 1,
-        oer_chips_family_facts::FlashMode::Dio => 2,
-        oer_chips_family_facts::FlashMode::Dout => 3,
+        oer_tools_chip_facts::FlashMode::Qio => 0,
+        oer_tools_chip_facts::FlashMode::Qout => 1,
+        oer_tools_chip_facts::FlashMode::Dio => 2,
+        oer_tools_chip_facts::FlashMode::Dout => 3,
     }
 }
 
