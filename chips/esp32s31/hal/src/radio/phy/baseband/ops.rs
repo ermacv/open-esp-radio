@@ -575,9 +575,12 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
     // family 1). Not known: whether reading a result word clears or shifts
     // anything (no read-clear or retention semantics is recorded), so the
     // reads stay.
-    let _ = bb.fe.read_power_detector_sar_result_1();
-    let _ = bb.fe.read_power_detector_sar_result_2();
-    let _ = bb.fe.read_power_detector_sar_result_3();
+    // TRIAL (tasks/694, mark 3): `OER_TRIAL_694=3` at build skips them.
+    if !matches!(option_env!("OER_TRIAL_694"), Some("3")) {
+        let _ = bb.fe.read_power_detector_sar_result_1();
+        let _ = bb.fe.read_power_detector_sar_result_2();
+        let _ = bb.fe.read_power_detector_sar_result_3();
+    }
     u16::from_le_bytes([low, high])
 }
 

@@ -169,12 +169,15 @@ where
     // reader between). Not known: whether TSENS's conversion conditions
     // what follows (TX power runs next); it is a measurement with no write
     // of ours, so it stays.
-    crate::analog::temperature::temperature(
-        counter,
-        registers,
-        record,
-        WaitSite::BasebandTemperatureFirst,
-    )?;
+    // TRIAL (tasks/694, mark 13): `OER_TRIAL_694=13` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_694"), Some("13")) {
+        crate::analog::temperature::temperature(
+            counter,
+            registers,
+            record,
+            WaitSite::BasebandTemperatureFirst,
+        )?;
+    }
     let power = crate::tx::power::tx_power::<K>(
         counter,
         registers,

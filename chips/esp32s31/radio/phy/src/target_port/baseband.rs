@@ -182,14 +182,19 @@ where
     // itself changes. Not known: the gain memory, which has no read port,
     // and how far two runs of one build differ (each build ran once). So
     // it stays.
-    super::bluetooth::bluetooth_tx_gain_init::<_, _>(
-        timer,
-        registers,
-        state,
-        done,
-        // Nested in the registration's force-TX/RX pair.
-        crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
-    )?;
+    // TRIAL (tasks/694, mark 10): `OER_TRIAL_694=10` at build skips it.
+    if !matches!(option_env!("OER_TRIAL_694"), Some("10")) {
+        super::bluetooth::bluetooth_tx_gain_init::<_, _>(
+            timer,
+            registers,
+            state,
+            done,
+            // Nested in the registration's force-TX/RX pair.
+            crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
+        )?;
+    } else {
+        let _skipped = done;
+    }
     crate::analog::pbus::memory::pbus_memory(registers);
     Ok(())
 }
