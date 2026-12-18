@@ -1109,13 +1109,29 @@ fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
 #[test]
 fn the_d_codes_are_read_from_the_source_their_select_names() {
     use crate::analog::i2c::analog_i2c::rfpll::{
-        dcode_0_source_select::{DCODE_0_SOURCE_SELECT, EXTERNAL_DCODE_0},
-        dcode_1_source_select::{DCODE_1_SOURCE_SELECT, EXTERNAL_DCODE_1},
+        dcode_0_source_select::{
+            DCODE_0_SOURCE_SELECT, DCODE_0_SOURCE_SELECT_EXTERNAL, DCODE_0_SOURCE_SELECT_INTERNAL,
+            EXTERNAL_DCODE_0,
+        },
+        dcode_1_source_select::{
+            DCODE_1_SOURCE_SELECT, DCODE_1_SOURCE_SELECT_EXTERNAL, DCODE_1_SOURCE_SELECT_INTERNAL,
+            EXTERNAL_DCODE_1,
+        },
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
-    for external in [true, false] {
-        let select = u8::from(external);
+    for (select, second_select, codes) in [
+        (
+            DCODE_0_SOURCE_SELECT_EXTERNAL,
+            DCODE_1_SOURCE_SELECT_EXTERNAL,
+            [0x15, 0x2a],
+        ),
+        (
+            DCODE_0_SOURCE_SELECT_INTERNAL,
+            DCODE_1_SOURCE_SELECT_INTERNAL,
+            [0x0b, 0x31],
+        ),
+    ] {
         let bytes = move |address: Address, _| {
             if address == EXTERNAL_DCODE_0.address() {
                 Some(
@@ -1123,10 +1139,10 @@ fn the_d_codes_are_read_from_the_source_their_select_names() {
                         .insert_truncated(DCODE_0_SOURCE_SELECT.insert_truncated(0, select), 0x15),
                 )
             } else if address == EXTERNAL_DCODE_1.address() {
-                Some(
-                    EXTERNAL_DCODE_1
-                        .insert_truncated(DCODE_1_SOURCE_SELECT.insert_truncated(0, select), 0x2a),
-                )
+                Some(EXTERNAL_DCODE_1.insert_truncated(
+                    DCODE_1_SOURCE_SELECT.insert_truncated(0, second_select),
+                    0x2a,
+                ))
             } else if address == INTERNAL_DCODE_0.address() {
                 Some(INTERNAL_DCODE_0.insert_truncated(0, 0x0b))
             } else if address == INTERNAL_DCODE_1.address() {
@@ -1144,14 +1160,8 @@ fn the_d_codes_are_read_from_the_source_their_select_names() {
         );
         assert_eq!(
             ran,
-            (
-                Ok(crate::tx::iq::Dcodes {
-                    external,
-                    codes: if external { [0x15, 0x2a] } else { [0x0b, 0x31] },
-                }),
-                PhyRecord::CLEAN
-            ),
-            "{external}"
+            (Ok(crate::tx::iq::Dcodes { codes }), PhyRecord::CLEAN),
+            "{select}"
         );
     }
 }

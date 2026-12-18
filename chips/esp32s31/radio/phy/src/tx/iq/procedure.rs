@@ -688,11 +688,10 @@ pub(crate) fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: Shared
     })
 }
 
-/// The two D-codes the RFPLL holds now and where they come from.
+/// The two D-codes the RFPLL holds now: the codes of the source its
+/// select names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Dcodes {
-    /// The source selects the external codes.
-    pub(crate) external: bool,
     /// The codes of the selected source, six bits each.
     pub(crate) codes: [u8; 2],
 }
@@ -711,8 +710,9 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<Dcodes, PhyFault> {
     use crate::analog::i2c::read_field;
-    let external = read_field(counter, registers, DCODE_SOURCE, record, site)? & 1 != 0;
-    let (first, second) = if external {
+    let (first, second) = if read_field(counter, registers, DCODE_SOURCE, record, site)?
+        == analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT_EXTERNAL
+    {
         (EXTERNAL_DCODE_0, EXTERNAL_DCODE_1)
     } else {
         (INTERNAL_DCODE_0, INTERNAL_DCODE_1)
@@ -721,7 +721,7 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
         read_field(counter, registers, first, record, site)?,
         read_field(counter, registers, second, record, site)?,
     ];
-    Ok(Dcodes { external, codes })
+    Ok(Dcodes { codes })
 }
 
 /// The external D-codes' two byte writes, each its code with the external
@@ -740,11 +740,15 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::write_byte;
+    use analog_i2c::rfpll::{dcode_0_source_select as dcode_0, dcode_1_source_select as dcode_1};
     write_byte(
         counter,
         registers,
         DCODE_0_BYTE,
-        (first & 0x3f) | 0x40,
+        dcode_0::DCODE_0_SOURCE_SELECT.insert_truncated(
+            dcode_0::EXTERNAL_DCODE_0.insert_truncated(0, first),
+            dcode_0::DCODE_0_SOURCE_SELECT_EXTERNAL,
+        ),
         record,
         site,
     )?;
@@ -752,7 +756,10 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
         counter,
         registers,
         DCODE_1_BYTE,
-        (second & 0x3f) | 0x40,
+        dcode_1::DCODE_1_SOURCE_SELECT.insert_truncated(
+            dcode_1::EXTERNAL_DCODE_1.insert_truncated(0, second),
+            dcode_1::DCODE_1_SOURCE_SELECT_EXTERNAL,
+        ),
         record,
         site,
     )
@@ -807,7 +814,6 @@ pub(crate) fn tx_iq_init<
     }
     let Dcodes {
         codes: external_dcode,
-        ..
     } = read_dcodes(counter, registers, record, site)?;
     let phase = |variant, attenuation| PhyTxIqCalibrationRequest {
         variant,
