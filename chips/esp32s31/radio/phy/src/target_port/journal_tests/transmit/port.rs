@@ -281,7 +281,8 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
 /// command) and the environment's exit (PBUS busy from its first command).
 /// The control's fault does not stop the exit: the record counts one wait
 /// more than the exit's alone, the exit's last, and the answer is the
-/// fault.
+/// fault. With the control's fault alone (PBUS idle) the answer is the
+/// fault still, and the record's one wait is the control's.
 #[test]
 fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
     use super::super::super::bluetooth::BluetoothTxPowerLevel;
@@ -290,8 +291,8 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     use oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle;
-    let take_down = |control: HostScript| {
-        let mut models = devices(Conversion::After(0), PbusScript::StuckFrom(0));
+    let take_down = |control: HostScript, pbus: PbusScript| {
+        let mut models = devices(Conversion::After(0), pbus);
         models.analog = AnalogMaster::new(control, AnalogAsWritten::new(0));
         let mut log = JournalLog::new(models);
         on(&mut log, |timer, registers, record| {
@@ -305,8 +306,21 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
             level.take_down()
         })
     };
-    let (exit_alone, exit_record) = take_down(HostScript::Idle(HostIdle::AtFirstRead));
-    let (answer, record) = take_down(HostScript::StuckFrom(0));
+    let (exit_alone, exit_record) = take_down(
+        HostScript::Idle(HostIdle::AtFirstRead),
+        PbusScript::StuckFrom(0),
+    );
+    let (answer, record) = take_down(HostScript::StuckFrom(0), PbusScript::StuckFrom(0));
+    let (control_alone, control_record) = take_down(
+        HostScript::StuckFrom(0),
+        PbusScript::Idle(HostIdle::AtFirstRead),
+    );
+    assert_eq!(control_alone, Err(PhyFault));
+    assert_eq!(control_record.count(), 1, "{control_record:?}");
+    assert_eq!(
+        control_record.last().map(|wait| wait.site),
+        Some(WaitSite::BluetoothTxPowerControl)
+    );
     assert_eq!(exit_alone, Err(PhyFault));
     assert_eq!(answer, Err(PhyFault));
     assert_eq!(record.count(), exit_record.count() + 1, "{record:?}");
