@@ -79,6 +79,10 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let generated = held("generated.s", chip.assembly().as_bytes());
     let markers = held("vector-markers.rs", chip.vector_markers().as_bytes());
     let symbols = held("stack-symbols.rs", chip.stack_symbols().as_bytes());
+    let sections = held(
+        "section-symbols.rs",
+        generate::runtime_symbols(&oer_chips_family_facts::sections::family().unwrap()).as_bytes(),
+    );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-riscv`'s
     // crate root names its three file modules by their memfds.
@@ -120,10 +124,18 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
         .split_once("\n/// Vectors of a hart's CLIC")
         .unwrap()
         .0;
-    let layout = include_str!("../../../../chips/family/platform/runtime/src/layout.rs")
+    let layout_source = include_str!("../../../../chips/family/platform/runtime/src/layout.rs");
+    let layout = layout_source
         .split_once("\n/// The linked image's sections and stacks")
         .unwrap()
         .0;
+    // The generated `spans()` reads its ranges by the runtime's own `range`.
+    let range = layout_source
+        .split_once("\nfn range(")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .unwrap()
+        .0;
+    let layout = format!("{layout}\nfn range({range}\n}}\n");
     let (_, assembly) = include_str!("../../../../chips/family/platform/runtime/src/stacks.rs")
         .split_once("core::arch::global_asm!(")
         .unwrap();
@@ -158,6 +170,10 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
         .replace(
             "include!(concat!(env!(\"OUT_DIR\"), \"/vector-markers.rs\"))",
             &format!("include!({:?})", markers.1),
+        )
+        .replace(
+            "include!(concat!(env!(\"OUT_DIR\"), \"/section-symbols.rs\"))",
+            &format!("include!({:?})", sections.1),
         );
     let tables = chip.vector_tables().expect("vector tables");
     let harts = chip.harts;
