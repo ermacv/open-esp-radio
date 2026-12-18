@@ -162,10 +162,11 @@ _runtime_stack_bootstrap:
     lw a7, {frame_a7}(sp)
     .endm
 
-    // Exceptions enter at mtvec's base (CLIC mode: 64-byte aligned), as does
-    // an interrupt of a non-vectored line, which the table never configures.
-    // The handler records the fault and never returns.
-    .balign 64
+    // Exceptions enter at mtvec's base (CLIC mode: `[interrupts]
+    // mtvec-alignment-bytes`), as does an interrupt of a non-vectored line,
+    // which the table never configures. The handler records the fault and
+    // never returns.
+    .balign {mtvec_alignment}
     .global _start_trap
     .type _start_trap, @function
 _start_trap:

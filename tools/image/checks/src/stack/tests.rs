@@ -707,9 +707,9 @@ retained = { origin = 0x20000, length = 0x100 }
 stacks = "sram"
 sections = { text = "sram", rodata = "sram", data = "sram", bss = "sram" }
 [memory.attributes]
-sram = { access = "rwx", kind = "dma" }
-retained = { access = "rwx", kind = "retained" }
-flash-xip = { access = "rx", kind = "cached" }
+sram = { access = "rwx", kind = "dma", cached = false }
+retained = { access = "rwx", kind = "retained", cached = false }
+flash-xip = { access = "rx", kind = "mapped", cached = true }
 "#,
     )
     .unwrap();

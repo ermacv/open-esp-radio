@@ -121,7 +121,8 @@ impl Vectors {
                 let bytes = size_variable(hart, stack);
                 add_line!(
                     text,
-                    "ASSERT({top} - {bottom} == {bytes}, \"hart {hart} exact {kind} stack allocation\")\nASSERT({bottom} >= ORIGIN({region}) && {top} <= ORIGIN({region}) + LENGTH({region}), \"hart {hart} {kind} stack outside memory\")\nASSERT(({bytes} % 16) == 0, \"hart {hart} {kind} stack alignment\")"
+                    "ASSERT({top} - {bottom} == {bytes}, \"hart {hart} exact {kind} stack allocation\")\nASSERT({bottom} >= ORIGIN({region}) && {top} <= ORIGIN({region}) + LENGTH({region}), \"hart {hart} {kind} stack outside memory\")\nASSERT(({bytes} % {stack_alignment}) == 0, \"hart {hart} {kind} stack alignment\")",
+                    stack_alignment = self.stack_alignment
                 );
             }
             add_line!(

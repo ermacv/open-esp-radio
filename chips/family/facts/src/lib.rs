@@ -469,6 +469,17 @@ impl Facts {
             hart_entry: stated.hart_entry,
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
+                (Some(staged), Some(_))
+                    if staged.entry_loop_step_bytes != generate::ENTRY_LOOP_STEP_BYTES =>
+                {
+                    return Err(format!(
+                        "`[staged] entry-loop-step-bytes` is {}, but the entries' loops move \
+                         words of {} bytes",
+                        staged.entry_loop_step_bytes,
+                        generate::ENTRY_LOOP_STEP_BYTES
+                    )
+                    .into());
+                }
                 (Some(staged), Some(sections)) => Some(StagedBoot {
                     zeroed_inputs: sections::zeroed_inputs(sections),
                     ..staged
@@ -917,9 +928,9 @@ pub(crate) mod tests {
              retained = {{ origin = 0x20000, length = 0x100 }}\nstacks = 'sram'\n\
              sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
              [memory.attributes]\n\
-             sram = {{ access = 'rwx', kind = 'dma' }}\n\
-             retained = {{ access = 'rwx', kind = 'retained' }}\n\
-             flash-xip = {{ access = 'rx', kind = 'cached' }}\n"
+             sram = {{ access = 'rwx', kind = 'dma', cached = false }}\n\
+             retained = {{ access = 'rwx', kind = 'retained', cached = false }}\n\
+             flash-xip = {{ access = 'rx', kind = 'mapped', cached = true }}\n"
         );
         let chain = |end: u32| {
             format!(
@@ -1125,8 +1136,8 @@ pub(crate) mod tests {
                  stacks = '{stacks}'\n\
                  sections = {{ text = 'sram', rodata = 'sram', data = 'sram', bss = 'sram' }}\n\
                  [memory.attributes]\n\
-                 sram = {{ access = 'rwx', kind = 'dma' }}\n\
-                 flash-xip = {{ access = 'rx', kind = 'cached' }}\n\
+                 sram = {{ access = 'rwx', kind = 'dma', cached = false }}\n\
+                 flash-xip = {{ access = 'rx', kind = 'mapped', cached = true }}\n\
                  [placement]\nname = 'p'\n\
                  range = [{{ range = ['a', 'b'], region = '{rule_region}' }}]\n\
                  symbol = []\ninterrupt-handlers = []\nsection = []\nstack-swap = []\n"

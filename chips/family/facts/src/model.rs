@@ -302,6 +302,8 @@ impl Region {
 pub struct Attributes {
     pub access: RegionAccess,
     pub kind: RegionKind,
+    /// Whether the L1 cache holds it.
+    pub cached: bool,
 }
 
 /// What the CPU may do in a region of the memory map.
@@ -323,15 +325,15 @@ pub enum RegionKind {
     Dma,
     /// No reset entry initializes it: a record there survives a reset.
     Retained,
-    /// Access goes through the cache and its MMU: code there cannot run while
+    /// Access goes through the MMU's mapping: code there cannot run while
     /// the cache is off.
-    Cached,
+    Mapped,
 }
 
 impl Attributes {
-    /// Whether access goes through the cache and its MMU.
+    /// Whether the L1 cache holds it.
     pub const fn cached(self) -> bool {
-        matches!(self.kind, RegionKind::Cached)
+        self.cached
     }
 
     /// Whether an image's own code writes it.
@@ -673,6 +675,12 @@ pub struct InterruptContract {
     /// The words of one hart's table: the word of line `n` of hart `h` is
     /// word `h * vector_table_hart_slots + n`.
     pub vector_table_hart_slots: u32,
+    /// The alignment of the vector table's base (`mtvt`): a power of two,
+    /// at least 64 bytes, the hart's own beyond that.
+    pub vector_table_alignment_bytes: u32,
+    /// The alignment of the exception entry `mtvec` names in CLIC mode: a
+    /// power of two, at least 64 bytes.
+    pub mtvec_alignment_bytes: u32,
     pub exception_entry_symbol: String,
     /// The CPU lines of each hart's CLIC: `0..lines`, each with its word in
     /// the hart's vector table; line 0 is the exception entry's.
@@ -741,6 +749,20 @@ impl InterruptContract {
                     .into(),
             );
         }
+        // SOURCE: RISC-V CLIC v0.9 (riscv-fast-interrupt, tag v0.9,
+        // faa80cf6), `src/clic.adoc` "New xtvec CSR Mode for CLIC" and "New
+        // xtvt CSRs": both bases lie on a 64-byte or greater power-of-two
+        // boundary.
+        if !self.vector_table_alignment_bytes.is_power_of_two()
+            || self.vector_table_alignment_bytes < 64
+            || !self.mtvec_alignment_bytes.is_power_of_two()
+            || self.mtvec_alignment_bytes < 64
+        {
+            return Err(
+                "the vector table's and mtvec's alignments are powers of two of at least 64 bytes"
+                    .into(),
+            );
+        }
         if self.debug_triggers == 0 {
             return Err("a hart has at least one debug trigger".into());
         }
@@ -785,6 +807,14 @@ pub struct StagedBoot {
     /// The page of the flash timing sweep: the reference span starts on one
     /// at its flash and its mapped address.
     pub flash_tuning_page_bytes: u32,
+    /// The step of the entries' copy and zero loops, our code's: each moves
+    /// one word, so a span they copy or zero starts and ends on it.
+    pub entry_loop_step_bytes: u32,
+    /// The start of an image segment the second-stage loader loads.
+    pub image_segment_alignment_bytes: u32,
+    /// The stack pointer's alignment at every call (the psABI's): a stack's
+    /// top lies on it.
+    pub stack_alignment_bytes: u32,
     pub stage_two: StageTwo,
     pub bootstrap: BootstrapEntries,
 }

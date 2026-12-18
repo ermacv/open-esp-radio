@@ -52,6 +52,7 @@ pub mod build {
         oer_chips_family_platform_layout::build::configure_runtime(
             bin,
             &super::LAYOUT,
+            &super::LINK,
             const { super::LAYOUT.runtime_psram().expect("runtime PSRAM fits") },
             &linker_dir(),
             STACK_SIZES,
@@ -66,6 +67,7 @@ pub mod build {
     ) -> Result<std::vec::Vec<std::string::String>, std::boxed::Box<dyn std::error::Error>> {
         Ok(oer_chips_family_platform_layout::build::runtime(
             &super::LAYOUT,
+            &super::LINK,
             const { super::LAYOUT.runtime_psram().expect("runtime PSRAM fits") },
             &linker_dir(),
             STACK_SIZES,
@@ -85,7 +87,7 @@ pub mod build {
                     .bootstrap_flash_text()
                     .expect("bootstrap Flash text fits")
             },
-            super::FLASH_TUNING_PAGE_BYTES,
+            &super::LINK,
             &linker_dir(),
         )
     }
