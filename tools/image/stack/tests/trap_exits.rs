@@ -345,7 +345,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
         }
-        for entry in oer_chips_family_facts::entry_symbols(&chip) {
+        for entry in oer_chips_family_facts::roots::entry_symbols(&chip) {
             address(&elf, &entry);
         }
         assert_eq!(exception.frame, Offset::new(96));

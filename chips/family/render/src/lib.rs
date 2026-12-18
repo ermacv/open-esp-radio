@@ -354,7 +354,8 @@ pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_chips_family_facts::{Facts, Pma, Vectors, entry_symbols};
+    use oer_chips_family_facts::roots::entry_symbols;
+    use oer_chips_family_facts::{Facts, Pma, Vectors};
 
     /// The tracked facts of `id`.
     fn tracked(id: &str) -> Facts {

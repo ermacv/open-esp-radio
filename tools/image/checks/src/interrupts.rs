@@ -759,7 +759,7 @@ pub fn interrupt_stacks(
         &profile,
         elf,
         crate::stack::Link {
-            stage: oer_chips_family_facts::Stage::Runtime,
+            stage: oer_chips_family_facts::roots::Stage::Runtime,
             taken,
             // A probe's bundle names no installed trap here; this reader
             // has no caller that declares one.
@@ -844,7 +844,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &facts,
         image
             .roots
-            .address(oer_chips_family_facts::RootKind::ExceptionEntry)
+            .address(oer_chips_family_facts::roots::RootKind::ExceptionEntry)
             .ok_or("the runtime holds no declared exception entry")?,
         &mut control,
     )?;

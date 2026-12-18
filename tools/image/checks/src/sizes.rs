@@ -24,7 +24,7 @@ pub fn remeasure(
     elf: &std::path::Path,
     link: crate::stack::Link<'_>,
 ) -> Result<Measurements> {
-    let bootstrap = link.stage == oer_chips_family_facts::Stage::Bootstrap;
+    let bootstrap = link.stage == oer_chips_family_facts::roots::Stage::Bootstrap;
     let runtime;
     let profile = if bootstrap {
         profile

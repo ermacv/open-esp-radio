@@ -43,7 +43,7 @@ mod layers;
 mod model;
 mod pma;
 mod rom;
-mod roots;
+pub mod roots;
 pub mod sections;
 pub mod stacks;
 pub mod tracked;
@@ -53,7 +53,6 @@ pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWrite};
-pub use roots::{Presence, Root, RootKind, Stage, entry_symbols, layout_bounds, roots};
 pub use vectors::Vectors;
 
 /// Format of every layer file.

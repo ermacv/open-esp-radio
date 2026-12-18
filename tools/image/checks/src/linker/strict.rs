@@ -117,7 +117,7 @@ impl Spec {
             &profile,
             elf,
             crate::stack::Link {
-                stage: oer_chips_family_facts::Stage::Runtime,
+                stage: oer_chips_family_facts::roots::Stage::Runtime,
                 taken: &taken,
                 installed: &self.installed_traps,
             },

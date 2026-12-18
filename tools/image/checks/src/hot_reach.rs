@@ -174,9 +174,9 @@ pub(crate) fn part(
     for root in image.roots.roots.iter().filter(|root| {
         matches!(
             root.kind,
-            oer_chips_family_facts::RootKind::ExceptionEntry
-                | oer_chips_family_facts::RootKind::VectorEntry { .. }
-                | oer_chips_family_facts::RootKind::Handler { .. }
+            oer_chips_family_facts::roots::RootKind::ExceptionEntry
+                | oer_chips_family_facts::roots::RootKind::VectorEntry { .. }
+                | oer_chips_family_facts::roots::RootKind::Handler { .. }
         )
     }) {
         if image.analysis.functions.contains_key(&root.address) {

@@ -811,7 +811,7 @@ impl Gates {
             profile,
             input.elf,
             crate::stack::Link {
-                stage: oer_chips_family_facts::Stage::Runtime,
+                stage: oer_chips_family_facts::roots::Stage::Runtime,
                 taken: input.taken,
                 installed: input.installed,
             },
@@ -1064,7 +1064,7 @@ impl Gates {
             input.profile,
             input.elf,
             crate::stack::Link {
-                stage: oer_chips_family_facts::Stage::Bootstrap,
+                stage: oer_chips_family_facts::roots::Stage::Bootstrap,
                 taken: input.taken,
                 installed: input.installed,
             },

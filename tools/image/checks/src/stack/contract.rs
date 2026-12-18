@@ -6,7 +6,7 @@ use oer_portable_address_space::Offset;
 use oer_tools_chip_profile::Profile;
 
 use oer_chips_family_facts::{InterruptContract, Memory};
-use oer_chips_family_facts::{Root, Stage};
+use oer_chips_family_facts::roots::{Root, Stage};
 
 /// The chip's address map and interrupt contract, and the stack policy's
 /// margin above an interrupt stack's proven bound.
@@ -17,7 +17,7 @@ pub struct Contract {
     /// `stack_margin_percent` of the chip's stack policy.
     pub isr_margin_percent: u32,
     /// The image's stage, and the roots and the layout's bounds the facts
-    /// declare for it (`oer_chips_family_facts::roots`, `layout_bounds`), which
+    /// declare for it (`oer_chips_family_facts::roots::roots`, `layout_bounds`), which
     /// the image is checked to hold.
     pub stage: Stage,
     pub roots: Vec<Root>,
@@ -41,9 +41,9 @@ impl Contract {
         else {
             return Ok(None);
         };
-        let roots = oer_chips_family_facts::roots(&profile.facts, stage)?;
+        let roots = oer_chips_family_facts::roots::roots(&profile.facts, stage)?;
         let bounds = match stage {
-            Stage::Runtime => oer_chips_family_facts::layout_bounds(&profile.facts)?,
+            Stage::Runtime => oer_chips_family_facts::roots::layout_bounds(&profile.facts)?,
             Stage::Bootstrap => Vec::new(),
         };
         Ok(Some(Self {
