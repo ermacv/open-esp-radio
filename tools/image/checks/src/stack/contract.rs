@@ -15,7 +15,7 @@ pub struct Contract {
     pub memory: Memory,
     pub interrupts: InterruptContract,
     /// `stack_margin_percent` of the chip's stack policy.
-    pub irq_margin_percent: u32,
+    pub isr_margin_percent: u32,
     /// The image's stage, and the roots and the layout's bounds the facts
     /// declare for it (`generate::roots`, `generate::layout_bounds`), which
     /// the image is checked to hold.
@@ -34,7 +34,7 @@ impl Contract {
     /// The facts declare no roots for `stage`.
     pub fn of(
         profile: &Profile,
-        irq_margin_percent: u32,
+        isr_margin_percent: u32,
         stage: Stage,
     ) -> oer_chips_family_facts::Result<Option<Self>> {
         let (Some(memory), Some(interrupts)) = (&profile.facts.memory, &profile.facts.interrupts)
@@ -49,7 +49,7 @@ impl Contract {
         Ok(Some(Self {
             memory: memory.clone(),
             interrupts: interrupts.clone(),
-            irq_margin_percent,
+            isr_margin_percent,
             stage,
             roots,
             bounds,
@@ -58,12 +58,12 @@ impl Contract {
 
     /// What an interrupt stack whose bound is `bound` must hold above its
     /// guard: the bound plus the policy's margin.
-    pub fn irq_stack_with_margin(&self, bound: Offset) -> oer_chips_family_facts::Result<u64> {
+    pub fn isr_stack_with_margin(&self, bound: Offset) -> oer_chips_family_facts::Result<u64> {
         // The reported bound leaves the analysis here: the chip's sizing
         // counts the margin in its own width.
-        oer_chips_family_facts::irq_stack_with_margin(
+        oer_chips_family_facts::isr_stack_with_margin(
             u64::from(bound.get()),
-            self.irq_margin_percent,
+            self.isr_margin_percent,
         )
     }
 }
@@ -89,7 +89,7 @@ fn tracked_policy(id: &str) -> oer_tools_chip_profile::policy::StackPolicy {
 pub(crate) fn tracked_profile(id: &str) -> oer_tools_chip_profile::Profile {
     let mut profile = oer_tools_chip_profile::Profile::tracked(id).expect("a tracked profile");
     if let Some(interrupts) = profile.facts.interrupts.as_mut() {
-        interrupts.irq_stack_guard_bytes = tracked_policy(id).irq_stack_guard_bytes;
+        interrupts.isr_stack_guard_bytes = tracked_policy(id).isr_stack_guard_bytes;
     }
     profile
 }

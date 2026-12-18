@@ -29,7 +29,7 @@ fn inventory() -> (InterruptStacks, Analysis) {
     stacks
         .contract
         .interrupts
-        .irq_stack_guard_bytes
+        .isr_stack_guard_bytes
         .insert(1, 1024);
     stacks.names = BTreeMap::from([
         (Address::new(0x5000_1000), "alpha::small".into()),
@@ -319,12 +319,12 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
     let text = writer.section_id(StandardSection::Text);
     writer.append_section_data(text, &[0; 32], 4);
     for (name, offset) in [
-        ("__runtime_isr_start", 0),
-        ("__runtime_isr_end", 0x100),
+        ("__runtime_isr_text_start", 0),
+        ("__runtime_isr_text_end", 0x100),
         ("__runtime_critical_data_start", 0x100),
         ("__runtime_critical_bss_end", 0x400),
-        ("__runtime_cpu0_irq_stack_bottom", 0x200),
-        ("__runtime_cpu0_irq_stack_top", 0x300),
+        ("__runtime_isr_stack_hart0_bottom", 0x200),
+        ("__runtime_isr_stack_hart0_top", 0x300),
         ("__runtime_dma_data_start", 0x500),
         ("__runtime_dma_bss_end", 0x600),
     ] {

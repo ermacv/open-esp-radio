@@ -22,7 +22,7 @@ facts at build time; the host checks read the same facts.
 | Region | Current use and source |
 | --- | --- |
 | SRAM | The complete bootstrap code and ordinary constants; runtime strict and hot code, interrupt stacks, critical state and DMA storage: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
-| PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] task-stacks` names `psram` (the S31's): [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
+| PSRAM | Ordinary runtime code and data, and the per-hart task stacks where the chip's `[memory] stacks` names `psram` (the S31's): [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
 | Flash XIP | Explicit bootstrap metadata, stage-two payload and tuning-reference data: [bootstrap sections](../chips/family/platform/layout/linker/bootstrap/sections.x). |
 | ROM | Chip routines available to the images: [S31 ROM facts](../chips/esp32s31/facts/rom-rev0.toml) generate its ROM script in the layout build directory. |
 | RTC retained | Reset-retained records in `.retained.records`, below the boot's stage word; the stage word (`.retained.boot_stage`, [`boot_stage`](../chips/family/platform/layout/src/boot_stage.rs)) is the last word below the reserved tail, written by the bootstrap until it hands off and by the runtime once it has entered: [runtime sections](../chips/family/platform/layout/linker/runtime/sections.x). |
@@ -90,7 +90,7 @@ contracts: [Hardware memory](hardware-memory.md).
 
 - **Every image accounts for every hart** in the chip facts' `[interrupts] harts`.
   Each hart has a task stack and an interrupt stack. The policy
-  (`[core.N.task_stack]`, `[core.N.interrupt_stack]`) declares both used
+  (`[core.N.stack]`, `[core.N.interrupt_stack]`) declares both used
   or both `unused = true`, or, for a secondary hart, both a launch template
   (`launch = "declared"`): the hart runs only in an image that declares it
   in `[package.metadata.open-radio] harts`, and is unused in every other.
@@ -115,7 +115,7 @@ contracts: [Hardware memory](hardware-memory.md).
   a secondary hart's roots must not reach it.
 - `oer-staged-runtime-stacks.x` is generated from the same hart geometry as
   the vectors. It places each interrupt stack in SRAM and each task stack in
-  the region the chip's `[memory] task-stacks` names: `psram` after the
+  the region the chip's `[memory] stacks` names: `psram` after the
   runtime's uninitialized PSRAM, with BSS after the task ranges, or `sram`
   after the DMA memory. It asserts exact sizes, memory ranges, alignment and
   guards, and for each hart that its interrupt stack lies below its task
@@ -128,11 +128,11 @@ contracts: [Hardware memory](hardware-memory.md).
   bound sizes the stack, `align16(ceil(bound * (100 + margin) / 100))`, the
   margin the image's (`stack-margin-percent`, zero included) or else the
   stack policy's (10%); a stack whose bound is not proven takes the size
-  its image declares (`task-stack`, `irq-stack`); neither, or both, fails
+  its image declares (`stack`, `isr-stack`); neither, or both, fails
   the link. The first link places the policy's analysis placeholders; the
   second places the sized stacks. A task stack's guard (the policy's
-  `task_stack_guard_bytes`, placed unless the image declines it with
-  `task-stack-guard = "declined"`) lies below its bottom, aligned to its
+  `stack_guard_bytes`, placed unless the image declines it with
+  `stack-guard = "declined"`) lies below its bottom, aligned to its
   size, and trigger 0 watches it. The runtime's stack painting is the
   stand's report of what a workload used against the proven bound, not a
   gate. The stage-two header's used-hart word names every hart with a task
@@ -149,9 +149,9 @@ contracts: [Hardware memory](hardware-memory.md).
   `align16(ceil(bound * (100 + margin) / 100)) + guard`, the margin the
   image's (`stack-margin-percent`, zero included) or else the stack
   policy's (10%). A hart whose bound is not proven takes the size its image
-  declares (`irq-stack`) plus its guard; neither, or both, fails the build.
+  declares (`isr-stack`) plus its guard; neither, or both, fails the build.
   No maximum limits a stack: the SRAM does. The guard is the stack policy's,
-  placed unless the image declines it (`irq-stack-guard = "declined"`), hart
+  placed unless the image declines it (`isr-stack-guard = "declined"`), hart
   0's stack rounded to hart 1's placed guard. The second link is final: its bound
   must equal the first link's, and a proven bound plus margin must fit the
   allocation minus the guard. Guard frame coverage, unknown frames and guard

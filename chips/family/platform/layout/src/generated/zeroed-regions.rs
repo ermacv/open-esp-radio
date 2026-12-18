@@ -4,8 +4,8 @@
 pub const RUNTIME_ZEROED_REGIONS: &[ZeroedRegion] = &[
     ZeroedRegion {
         output: ".bss",
-        start: "__runtime_data_bss_start",
-        end: "__runtime_data_bss_end",
+        start: "__runtime_bss_start",
+        end: "__runtime_bss_end",
         zeroed_by: "the runtime entry (`entry.rs`)",
         inputs: &[".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON", ],
     },

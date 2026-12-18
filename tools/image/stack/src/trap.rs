@@ -7,7 +7,7 @@
 //! holding the other stack: the interrupt stack's top in thread mode, the
 //! interrupted task's `sp` inside a trap. A hart's interrupt stack lies below
 //! its task stack (the link asserts it, whatever region the chip's
-//! `[memory] task-stacks` names), so the interrupt stack's position is the
+//! `[memory] stacks` names), so the interrupt stack's position is the
 //! lower of the two. The check executes the entry symbolically from its
 //! first instruction to the call of its handler over every path: each memory
 //! access must address the frame below that position, which the entry may

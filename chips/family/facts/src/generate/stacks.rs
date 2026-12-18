@@ -1,7 +1,7 @@
 //! Per-hart stack placement, symbol tables and exact assembly coverage.
 
 use super::{Result, String, Vec, Vectors, entry_symbols, format};
-use crate::TaskStacks;
+use crate::RuntimeRegion;
 use crate::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
 
 /// The first lines of the committed coverage file: the door that writes it
@@ -27,16 +27,16 @@ struct Names {
 impl Names {
     fn of(hart: u32) -> Self {
         Self {
-            isr_bottom: symbol(hart, Symbol::Bottom(Stack::Interrupt)),
-            isr_top: symbol(hart, Symbol::Top(Stack::Interrupt)),
-            isr_guard_end: symbol(hart, Symbol::InterruptGuardEnd),
-            isr_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Interrupt)),
-            isr_bytes: size_variable(hart, Stack::Interrupt),
-            task_guard: symbol(hart, Symbol::TaskGuard),
-            task_bottom: symbol(hart, Symbol::Bottom(Stack::Task)),
-            task_top: symbol(hart, Symbol::Top(Stack::Task)),
-            task_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Task)),
-            task_bytes: size_variable(hart, Stack::Task),
+            isr_bottom: symbol(hart, Symbol::Bottom(Stack::Isr)),
+            isr_top: symbol(hart, Symbol::Top(Stack::Isr)),
+            isr_guard_end: symbol(hart, Symbol::IsrGuardEnd),
+            isr_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Isr)),
+            isr_bytes: size_variable(hart, Stack::Isr),
+            task_guard: symbol(hart, Symbol::GuardStart),
+            task_bottom: symbol(hart, Symbol::Bottom(Stack::Main)),
+            task_top: symbol(hart, Symbol::Top(Stack::Main)),
+            task_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Main)),
+            task_bytes: size_variable(hart, Stack::Main),
         }
     }
 }
@@ -62,17 +62,17 @@ impl Vectors {
                 "{isr_bottom} = ABSOLUTE(.);\n{isr_guard_end} = ABSOLUTE(. + {isr_guard_bytes});\n. += {isr_bytes};\n{isr_top} = ABSOLUTE(.);"
             );
         }
-        // The task stacks lie in the region the chip's `[memory] task-stacks`
+        // The task stacks lie in the region the chip's `[memory] stacks`
         // names; the runtime's `.bss` starts after what the generated part
         // put in PSRAM.
-        let (after, region, insert, bss_after) = match self.task_stacks {
-            TaskStacks::Psram => (
+        let (after, region, insert, bss_after) = match self.stacks {
+            RuntimeRegion::Psram => (
                 "__runtime_payload_end",
                 "PSRAM",
                 "BEFORE .bss",
-                "__runtime_task_stacks_end",
+                "__runtime_stack_end",
             ),
-            TaskStacks::Sram => (
+            RuntimeRegion::Sram => (
                 "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
                 "SRAM",
                 "AFTER .dma.bss",
@@ -99,7 +99,7 @@ impl Vectors {
         }
         add!(
             text,
-            ". = ALIGN(64);\n__runtime_task_stacks_end = ABSOLUTE(.);\n}} > {region}\n}} INSERT {insert};\n__runtime_bss_after = {bss_after};\n"
+            ". = ALIGN(64);\n__runtime_stack_end = ABSOLUTE(.);\n}} > {region}\n}} INSERT {insert};\n__runtime_bss_after = {bss_after};\n"
         );
         for hart in 0..self.harts {
             let Names {
@@ -113,10 +113,9 @@ impl Vectors {
                 task_bytes,
                 ..
             } = Names::of(hart);
-            for (stack, kind, region) in [
-                (Stack::Interrupt, "irq", "SRAM"),
-                (Stack::Task, "task", region),
-            ] {
+            for (stack, kind, region) in
+                [(Stack::Isr, "irq", "SRAM"), (Stack::Main, "task", region)]
+            {
                 let bottom = symbol(hart, Symbol::Bottom(stack));
                 let top = symbol(hart, Symbol::Top(stack));
                 let bytes = size_variable(hart, stack);
@@ -155,7 +154,7 @@ impl Vectors {
             add!(
                 text,
                 " | ({} > 0 ? {} : 0)",
-                size_variable(hart, Stack::Task),
+                size_variable(hart, Stack::Main),
                 1_u64 << hart
             );
         }
@@ -166,7 +165,7 @@ impl Vectors {
         for hart in self.secondaries() {
             add_line!(
                 text,
-                "ASSERT((__runtime_isr_end & 0x80000000) == 0, \"hart {hart}'s entry in .isr.text takes the ROM main path: boot word bit 31 clear\")"
+                "ASSERT((__runtime_isr_text_end & 0x80000000) == 0, \"hart {hart}'s entry in .isr.text takes the ROM main path: boot word bit 31 clear\")"
             );
         }
         let boot = self.boot_hart;
@@ -230,7 +229,7 @@ impl Vectors {
             } = Names::of(hart);
             add_line!(
                 text,
-                "HartStacks {{ irq: range(addr_of!({isr_bottom}), addr_of!({isr_top})), task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(irq_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(task_stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
+                "HartStacks {{ irq: range(addr_of!({isr_bottom}), addr_of!({isr_top})), task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
             );
         }
         text.push_str("] }; }\n");
@@ -248,10 +247,10 @@ impl Vectors {
             add_line!(
                 text,
                 "    oer_chips_family_platform_layout::build::StackSizes {{ task: {:?}, interrupt: {:?}, task_environment: {:?}, interrupt_environment: {:?} }},",
-                size_variable(hart, Stack::Task),
-                size_variable(hart, Stack::Interrupt),
-                size_environment(hart, Stack::Task),
-                size_environment(hart, Stack::Interrupt)
+                size_variable(hart, Stack::Main),
+                size_variable(hart, Stack::Isr),
+                size_environment(hart, Stack::Main),
+                size_environment(hart, Stack::Isr)
             );
         }
         text.push_str("];\n");
@@ -345,7 +344,7 @@ mod tests {
                 "--edition=2024",
                 "--crate-type=lib",
                 // The runtime's image that places its interrupt guards.
-                "--cfg=irq_stack_guard",
+                "--cfg=isr_stack_guard",
                 "--emit=llvm-ir",
                 "-Copt-level=3",
             ])
@@ -370,8 +369,8 @@ mod tests {
             !body.contains("ret i1 false") && !body.contains("ret i1 true"),
             "guard presence must be decided from the linked markers: {body}"
         );
-        for marker in ["irq_stack_bottom", "irq_stack_guard_end"] {
-            assert!(body.contains(&format!("__runtime_cpu{hart}_{marker}")));
+        for marker in [Symbol::Bottom(Stack::Isr), Symbol::IsrGuardEnd] {
+            assert!(body.contains(&symbol(hart, marker)));
         }
     }
 }

@@ -14,30 +14,32 @@ use serde::Deserialize;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stack {
-    /// The hart's main stack, on which its executor runs.
-    Task,
+    /// The hart's main stack, on which its executor and every task of it
+    /// run in turn.
+    Main,
     /// The stack its interrupt entries switch to.
-    Interrupt,
+    Isr,
 }
 
 impl Stack {
     /// Both stacks, the interrupt stack first, as the generated fragment
     /// places them.
-    pub const ALL: [Self; 2] = [Self::Interrupt, Self::Task];
+    pub const ALL: [Self; 2] = [Self::Isr, Self::Main];
 
-    /// The stack's word in a symbol.
+    /// The stack's first part in a symbol: the main stack has none, as
+    /// `.stack` has none beside `.isr.stack`.
     const fn word(self) -> &'static str {
         match self {
-            Self::Task => "task",
-            Self::Interrupt => "irq",
+            Self::Main => "",
+            Self::Isr => "isr_",
         }
     }
 
-    /// The stack's word in a variable.
+    /// The stack's first part in a variable.
     const fn variable_word(self) -> &'static str {
         match self {
-            Self::Task => "TASK",
-            Self::Interrupt => "IRQ",
+            Self::Main => "",
+            Self::Isr => "ISR_",
         }
     }
 }
@@ -52,14 +54,14 @@ pub enum Symbol {
     /// The size of the guard below the stack, an absolute symbol the image
     /// linker defines (zero when the image declines the guard).
     GuardBytes(Stack),
-    /// The start of the task stack's guard, below its bottom.
-    TaskGuard,
+    /// The start of the main stack's guard, below its bottom.
+    GuardStart,
     /// The end of the interrupt stack's guard, which starts at its bottom.
-    InterruptGuardEnd,
+    IsrGuardEnd,
     /// Whether the interrupt stack was sized from its proven bound (1) or
     /// declared by the image (0), an absolute symbol the image linker
     /// defines.
-    InterruptSizedFromBound,
+    IsrSizedFromBound,
 }
 
 /// The name of `symbol` of hart `hart`'s stacks. `hart` is the hart's
@@ -69,16 +71,16 @@ pub fn symbol(hart: impl Display, symbol: Symbol) -> String {
         Symbol::Bottom(stack) => (stack, "bottom"),
         Symbol::Top(stack) => (stack, "top"),
         Symbol::GuardBytes(stack) => (stack, "guard_bytes"),
-        Symbol::TaskGuard => (Stack::Task, "guard"),
-        Symbol::InterruptGuardEnd => (Stack::Interrupt, "guard_end"),
-        Symbol::InterruptSizedFromBound => (Stack::Interrupt, "sized_from_bound"),
+        Symbol::GuardStart => (Stack::Main, "guard_start"),
+        Symbol::IsrGuardEnd => (Stack::Isr, "guard_end"),
+        Symbol::IsrSizedFromBound => (Stack::Isr, "sized_from_bound"),
     };
-    format!("__runtime_cpu{hart}_{}_stack_{end}", stack.word())
+    format!("__runtime_{}stack_hart{hart}_{end}", stack.word())
 }
 
 /// The parts of a size variable's name around its stack's word and its
 /// hart.
-const HART: &str = "_STACK_HART";
+const HART: &str = "STACK_HART";
 const BYTES: &str = "_BYTES";
 /// The prefix of a size's environment variable.
 const ENVIRONMENT: &str = "OPEN_RADIO_";
@@ -116,31 +118,31 @@ mod tests {
     #[test]
     fn a_symbol_names_its_hart_and_its_stack() {
         assert_eq!(
-            symbol(1, Symbol::Top(Stack::Task)),
-            "__runtime_cpu1_task_stack_top"
+            symbol(1, Symbol::Top(Stack::Main)),
+            "__runtime_stack_hart1_top"
         );
         assert_eq!(
-            symbol(0, Symbol::InterruptGuardEnd),
-            "__runtime_cpu0_irq_stack_guard_end"
+            symbol(0, Symbol::IsrGuardEnd),
+            "__runtime_isr_stack_hart0_guard_end"
         );
         assert_eq!(
-            symbol("\\hart\\()", Symbol::Top(Stack::Task)),
-            "__runtime_cpu\\hart\\()_task_stack_top"
+            symbol("\\hart\\()", Symbol::Top(Stack::Main)),
+            "__runtime_stack_hart\\hart\\()_top"
         );
-        assert_eq!(size_variable(0, Stack::Interrupt), "IRQ_STACK_HART0_BYTES");
+        assert_eq!(size_variable(0, Stack::Isr), "ISR_STACK_HART0_BYTES");
         assert_eq!(
-            size_environment(1, Stack::Task),
-            "OPEN_RADIO_TASK_STACK_HART1_BYTES"
+            size_environment(1, Stack::Main),
+            "OPEN_RADIO_STACK_HART1_BYTES"
         );
     }
 
     #[test]
     fn only_a_stack_s_size_is_a_size_environment() {
-        assert!(is_size_environment("OPEN_RADIO_TASK_STACK_HART1_BYTES"));
-        assert!(is_size_environment("OPEN_RADIO_IRQ_STACK_HART12_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_TASK_STACK_GUARD"));
-        assert!(!is_size_environment("OPEN_RADIO_IRQ_STACK_HART_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_TASK_STACK_HARTX_BYTES"));
+        assert!(is_size_environment("OPEN_RADIO_STACK_HART1_BYTES"));
+        assert!(is_size_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
+        assert!(!is_size_environment("OPEN_RADIO_STACK_GUARD"));
+        assert!(!is_size_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
+        assert!(!is_size_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
         assert!(!is_size_environment("OPEN_RADIO_LAYOUT_SEED"));
     }
 }

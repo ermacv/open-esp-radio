@@ -131,14 +131,14 @@ boot's `adoption::run` reports the record. What
 that lowers `sp` past the guard in one frame, or a write that skips it, is
 not caught.
 
-An image may decline its interrupt stacks' guards (`irq-stack-guard =
-"declined"`); the build script then leaves `irq_stack_guard` unset and the
+An image may decline its interrupt stacks' guards (`isr-stack-guard =
+"declined"`); the build script then leaves `isr_stack_guard` unset and the
 runtime compiles no arming code, and the linker places no guard bytes. Such
 an image loses that watch and nothing else: an overflow of hart 0's
 interrupt stack runs below the SRAM's start, one of hart 1's into the top of
 hart 0's stack, and neither is reported. The task stacks' guards are the
-image's choice the same way (`task-stack-guard = "declined"`: the build
-script leaves `task_stack_guard` unset, and no guard bytes and no arming of
+image's choice the same way (`stack-guard = "declined"`: the build
+script leaves `stack_guard` unset, and no guard bytes and no arming of
 trigger 0 remain); an overflow of a task stack then runs into what lies
 below it. Over a proven bound an overflow is not a case: the guards are
 reported, never a gate.

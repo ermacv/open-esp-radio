@@ -21,13 +21,13 @@ pub(crate) fn read(
     memory: &Memory,
 ) -> Result<BTreeMap<u32, LinkedStack>> {
     contract.harts.iter().map(|&hart| {
-        let bottom = stacks::symbol(hart, Symbol::Bottom(Stack::Interrupt));
-        let top = stacks::symbol(hart, Symbol::Top(Stack::Interrupt));
+        let bottom = stacks::symbol(hart, Symbol::Bottom(Stack::Isr));
+        let top = stacks::symbol(hart, Symbol::Top(Stack::Isr));
         let bounds = StorageBounds::range(elf, &bottom, &top)?
             .ok_or_else(|| format!("the runtime lacks `{bottom}`..`{top}`"))?;
-        let guard = elf.address(&stacks::symbol(hart, Symbol::GuardBytes(Stack::Interrupt)))
+        let guard = elf.address(&stacks::symbol(hart, Symbol::GuardBytes(Stack::Isr)))
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard size"))?;
-        let requested = contract.irq_stack_guard_bytes.get(&hart)
+        let requested = contract.isr_stack_guard_bytes.get(&hart)
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard contract"))?;
         if (guard != 0 && (guard != u64::from(*requested)
                 || bounds.capacity <= guard || bounds.start % guard != 0))
@@ -39,7 +39,7 @@ pub(crate) fn read(
         // guard's extents.
         let bytes = Offset::of_field("IRQ stack", bounds.capacity)?;
         let guard_bytes = Offset::of_field("IRQ stack guard", guard)?;
-        let from_bound = elf.address(&stacks::symbol(hart, Symbol::InterruptSizedFromBound)).unwrap_or(0) == 1;
+        let from_bound = elf.address(&stacks::symbol(hart, Symbol::IsrSizedFromBound)).unwrap_or(0) == 1;
         Ok((hart, LinkedStack { bottom: bounds.start, bytes, guard_bytes, from_bound }))
     }).collect()
 }
@@ -65,7 +65,7 @@ impl InterruptStacks {
         }
         self.contract
             .interrupts
-            .irq_stack_guard_bytes
+            .isr_stack_guard_bytes
             .get(&hart)
             .map(|&guard| Offset::new(guard))
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard contract").into())
@@ -110,10 +110,10 @@ impl InterruptStacks {
                     },
                     margin: self
                         .contract
-                        .irq_stack_with_margin(bytes)
+                        .isr_stack_with_margin(bytes)
                         .ok()
                         .map(|total| total.saturating_sub(u64::from(bytes.get()))),
-                    margin_percent: self.contract.irq_margin_percent,
+                    margin_percent: self.contract.isr_margin_percent,
                     guard: guard.get(),
                     allocated: match self.allocated_bytes(hart.core) {
                         Ok(bytes) => Measured::Bytes(u64::from(bytes.get())),

@@ -115,9 +115,9 @@ marks = ["__global_pointer$"]
 
 [[sections]]
 image = "runtime"
-id = "data_bss"
+id = "bss"
 outputs = [".bss"]
-bounds = ["__runtime_data_bss_start", "__runtime_data_bss_end"]
+bounds = ["__runtime_bss_start", "__runtime_bss_end"]
 at-boot = { zeroed = [".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON"] }
 marks = []
 
@@ -125,8 +125,8 @@ marks = []
 image = "runtime"
 id = "isr"
 outputs = [".isr.text"]
-bounds = ["__runtime_isr_start", "__runtime_isr_end"]
-load = ["__runtime_isr_load_start", "__runtime_isr_load_end"]
+bounds = ["__runtime_isr_text_start", "__runtime_isr_text_end"]
+load = ["__runtime_isr_text_load_start", "__runtime_isr_text_load_end"]
 at-boot = "copied"
 marks = []
 
@@ -190,7 +190,7 @@ marks = []
 image = "runtime"
 id = "retained_records"
 outputs = [".retained.records"]
-bounds = ["_rtc_fast_persistent_start", "_rtc_fast_persistent_end"]
+bounds = ["__runtime_retained_records_start", "__runtime_retained_records_end"]
 at-boot = "kept"
 marks = []
 
@@ -200,7 +200,7 @@ id = "image"
 outputs = [".runtime.header", ".runtime.payload_end"]
 bounds = ["__runtime_image_start", "__runtime_payload_end"]
 at-boot = "kept"
-marks = ["__runtime_payload_crc32", "__runtime_image_end"]
+marks = ["__runtime_payload_crc32"]
 
 [[sections]]
 image = "runtime"
@@ -210,45 +210,27 @@ bounds = ["__runtime_text_start", "__runtime_text_end"]
 at-boot = "kept"
 marks = []
 
-# The bounds of `.bss` again, under the names the runtime's Rust reads; and
-# riscv-rt's and esp-hal's names no line of ours reads.
-[[sections]]
-image = "runtime"
-id = "bss"
-outputs = [".bss"]
-bounds = ["__runtime_bss_start", "__runtime_bss_end"]
-at-boot = "kept"
-marks = ["__sbss", "__ebss", "_bss_start", "_bss_end", "_dram_data_start"]
-
 [[sections]]
 image = "bootstrap"
 id = "text"
 outputs = [".text"]
-bounds = ["_rwtext_start", "_rwtext_end"]
+bounds = ["__bootstrap_text_start", "__bootstrap_text_end"]
 at-boot = "kept"
-marks = ["_trap_section_origin"]
-
-[[sections]]
-image = "bootstrap"
-id = "code_bench_iram"
-outputs = [".code_bench.iram"]
-bounds = ["__code_bench_iram_start", "__code_bench_iram_end"]
-at-boot = "kept"
-marks = []
+marks = ["__bootstrap_trap_start"]
 
 [[sections]]
 image = "bootstrap"
 id = "data"
 outputs = [".data"]
-bounds = ["_data_start", "_data_end"]
+bounds = ["__bootstrap_data_start", "__bootstrap_data_end"]
 at-boot = "kept"
-marks = ["__global_pointer$", "_dram_data_start"]
+marks = ["__global_pointer$"]
 
 [[sections]]
 image = "bootstrap"
 id = "bss"
 outputs = [".bss"]
-bounds = ["_bss_start", "_bss_end"]
+bounds = ["__bootstrap_bss_start", "__bootstrap_bss_end"]
 at-boot = { zeroed = [".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON", ".critical.bss", ".critical.bss.*"] }
 marks = []
 
@@ -257,15 +239,7 @@ marks = []
 image = "bootstrap"
 id = "stack"
 outputs = [".stack"]
-bounds = ["_stack_end", "_stack_start"]
-at-boot = "kept"
-marks = []
-
-[[sections]]
-image = "bootstrap"
-id = "code_bench_flash"
-outputs = [".payload.rodata"]
-bounds = ["__code_bench_flash_start", "__code_bench_flash_end"]
+bounds = ["__bootstrap_stack_bottom", "__bootstrap_stack_top"]
 at-boot = "kept"
 marks = []
 
@@ -273,7 +247,7 @@ marks = []
 image = "bootstrap"
 id = "payload"
 outputs = [".payload.rodata"]
-bounds = ["__psram_runtime_payload_flash_start", "__psram_runtime_payload_flash_end"]
+bounds = ["__bootstrap_payload_start", "__bootstrap_payload_end"]
 at-boot = "kept"
 marks = []
 
@@ -281,14 +255,14 @@ marks = []
 image = "bootstrap"
 id = "flash_tuning_reference"
 outputs = [".flash_tuning.reference"]
-bounds = ["__flash_tuning_reference_start", "__flash_tuning_reference_end"]
+bounds = ["__bootstrap_flash_tuning_reference_start", "__bootstrap_flash_tuning_reference_end"]
 at-boot = "kept"
 marks = []
 
 
 # The staged runtime's placement contract (chips/family/platform/layout/linker/runtime):
 # code and data in PSRAM; the per-hart task stacks in the region the chip's
-# `[memory] task-stacks` names (a range rule's `region = "task-stacks"`);
+# `[memory] stacks` names (a range rule's `region = "stacks"`);
 # interrupt entries, vector tables, interrupt stacks, critical code and data,
 # DMA data and the panic entry and hook in SRAM; the interrupt table's
 # handlers in SRAM or ROM.
@@ -303,21 +277,21 @@ name = "psram-code-psram-data"
 image = { span = ["image"], origin = "runtime-psram" }
 entry = { symbol = "_runtime_start", span = ["text"] }
 range = [
-    { span = ["data", "data_bss"], region = "psram" },
+    { span = ["data", "bss"], region = "psram" },
     { span = ["isr"], region = "sram" },
     { span = ["critical_data", "critical_bss"], region = "sram" },
     { span = ["dma_data", "dma_bss"], region = "sram" },
-    # A hart's stack (`stack = "task"` or `"interrupt"`): its bounds are the
+    # A hart's stack (`stack = "main"` or `"isr"`): its bounds are the
     # stack's names (chips/family/facts/src/stacks.rs). Sized at link time
     # from the stack's proven bound or the image's declared size
     # (chips/<id>/facts/stack.toml's rule).
-    { stack = "task", region = "task-stacks", per-hart = true },
-    { stack = "interrupt", region = "sram", per-hart = true },
+    { stack = "main", region = "stacks", per-hart = true },
+    { stack = "isr", region = "sram", per-hart = true },
 ]
 symbol = [
     { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },
-    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
-    { name = "_runtime_irq_exit", bytes = 4, region = "sram", presence = "required" },
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
+    { name = "_runtime_isr_exit", bytes = 4, region = "sram", presence = "required" },
     # Each hart's 64-word vector table (`vector-table-hart-slots`).
     { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
     { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "required" },
@@ -328,7 +302,7 @@ interrupt-handlers = ["sram", "rom"]
 section = [{ prefix = ".critical", region = "sram" }]
 stack-swap = [
     { name = "_start_trap" },
-    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, per-hart = true },
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, per-hart = true },
 ]
 
 # The staged boot's host contract: the stage-two header the image pipeline

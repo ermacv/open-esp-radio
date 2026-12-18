@@ -458,7 +458,7 @@ instance = "TIMER0"
 interrupt = "TIMER0_INTR"
 registers = ["INT_ENA", "INT_RAW", "INT_CLR"]
 observes = ["VALUE"]
-irq-side = true
+isr-side = true
 description = "The handler samples INT_RAW, acknowledges it in INT_CLR and reads VALUE."
 sources = ["SRC_DRIVER"]
 
@@ -979,8 +979,8 @@ rejects!(
 
 // Flags.
 rejects!(
-    shared_irq_side,
-    [("shared = true", "shared = true\nirq-side = true")],
+    shared_isr_side,
+    [("shared = true", "shared = true\nisr-side = true")],
     ErrorKind::Flags(_)
 );
 rejects!(

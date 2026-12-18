@@ -132,15 +132,15 @@ pub struct Layout {
     /// a placeholder of the stack policy, no limit. The image linker sizes
     /// each stack in the second link from its bound or the image's declared
     /// size.
-    pub analysis_task_stack_bytes: u32,
-    /// The region the task stacks lie in (the chip's `[memory] task-stacks`),
+    pub analysis_stack_bytes: u32,
+    /// The region the task stacks lie in (the chip's `[memory] stacks`),
     /// which limits a task stack's allocation.
-    pub task_stacks: Region,
+    pub stacks: Region,
     /// What the first, analysis-only link places for every used interrupt
     /// stack: a placeholder of the stack policy, no limit. The image linker
     /// sizes each stack in the second link from its bound or the image's
     /// declared size.
-    pub analysis_irq_stack_bytes: u32,
+    pub analysis_isr_stack_bytes: u32,
     /// The complete hart geometry, derived from the chip's facts.
     pub harts: u32,
     /// The hart that performs primary initialization.
@@ -207,14 +207,12 @@ impl Layout {
             LayoutFault::BootStageWord
         // Per-hart guards belong to chip.toml and are checked by the image
         // linker; this chip-neutral layout only constrains the placeholder.
-        } else if self.analysis_irq_stack_bytes < 16
-            || !self.analysis_irq_stack_bytes.is_multiple_of(16)
+        } else if self.analysis_isr_stack_bytes < 16
+            || !self.analysis_isr_stack_bytes.is_multiple_of(16)
         {
-            LayoutFault::AnalysisIrqStack
-        } else if self.analysis_task_stack_bytes < 16
-            || !self.analysis_task_stack_bytes.is_multiple_of(16)
-        {
-            LayoutFault::AnalysisTaskStack
+            LayoutFault::AnalysisIsrStack
+        } else if self.analysis_stack_bytes < 16 || !self.analysis_stack_bytes.is_multiple_of(16) {
+            LayoutFault::AnalysisMainStack
         } else {
             return None;
         };
@@ -287,9 +285,9 @@ pub enum LayoutFault {
     /// below its reserved tail.
     BootStageWord,
     /// The analysis placeholder of an interrupt stack is not 16-byte sized.
-    AnalysisIrqStack,
+    AnalysisIsrStack,
     /// The analysis placeholder of a task stack is not 16-byte sized.
-    AnalysisTaskStack,
+    AnalysisMainStack,
 }
 
 impl LayoutFault {
@@ -309,8 +307,8 @@ impl LayoutFault {
             Self::BootStageWord => {
                 "the boot's stage word is not an aligned word of the retained memory below its tail"
             }
-            Self::AnalysisIrqStack => "the interrupt-stack placeholder is not 16-byte sized",
-            Self::AnalysisTaskStack => "the task-stack placeholder is not 16-byte sized",
+            Self::AnalysisIsrStack => "the interrupt-stack placeholder is not 16-byte sized",
+            Self::AnalysisMainStack => "the stack placeholder is not 16-byte sized",
         }
     }
 }

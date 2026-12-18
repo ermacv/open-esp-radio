@@ -230,7 +230,7 @@ impl<P> Handoff<P> {
 impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
     /// Adopt the bootstrap's PSRAM mapping through `board` and install the
     /// stage-two interrupt context of the boot hart: its SRAM interrupt stack and
-    /// vectors, the task-stack watchpoint, and the hart's routes and lines,
+    /// vectors, the stack watchpoint, and the hart's routes and lines,
     /// which the controller `controller` makes from the boot hart's grant
     /// `interrupts` writes. Interrupts stay disabled until
     /// [`Adopted::enable_interrupts`].
@@ -274,9 +274,9 @@ impl<P: oer_chips_family_platform_port::EarlyText> Handoff<P> {
             interrupt_table,
         )?;
         // Interrupts are disabled and trigger 0 is the runtime's; the
-        // generated table names this checked hart's task-stack guard.
-        #[cfg(task_stack_guard)]
-        stacks::guard_task_stack(
+        // generated table names this checked hart's stack guard.
+        #[cfg(stack_guard)]
+        stacks::guard_stack(
             oer_chips_family_platform_port::BOOT_HART
                 .at(&layout::stack_symbols())
                 .task_guard

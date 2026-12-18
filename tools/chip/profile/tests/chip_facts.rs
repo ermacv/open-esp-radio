@@ -85,22 +85,22 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
         .expect("a staged chip has [placement]");
     // A task stack is sized at link time, in the region the facts name.
     let memory = profile.memory.as_ref().expect("a staged chip has [memory]");
-    let task_stacks = memory
-        .region(memory.task_stacks.region())
+    let stacks = memory
+        .region(memory.stacks.region())
         .expect("the task stacks' region is mapped");
-    if task_stacks != region(layout.task_stacks) {
+    if stacks != region(layout.stacks) {
         found.push(format!(
-            "task stacks: facts {task_stacks:x?}, LAYOUT {:x?}",
-            layout.task_stacks
+            "task stacks: facts {stacks:x?}, LAYOUT {:x?}",
+            layout.stacks
         ));
     }
     for (index, rule) in placement
         .range
         .iter()
-        .filter(|rule| rule.range[0].ends_with("_task_stack_bottom"))
+        .filter(|rule| rule.range[0].ends_with("_stack_bottom"))
         .enumerate()
     {
-        if rule.bytes.is_some() || rule.region != memory.task_stacks.region() {
+        if rule.bytes.is_some() || rule.region != memory.stacks.region() {
             found.push(format!("task stack rule {index}: {rule:?}"));
         }
     }
@@ -112,8 +112,8 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
     // An interrupt stack is sized at link time: SRAM, no size fixed.
     for hart in &interrupts.harts {
         let names = [
-            format!("__runtime_cpu{hart}_irq_stack_bottom"),
-            format!("__runtime_cpu{hart}_irq_stack_top"),
+            format!("__runtime_isr_stack_hart{hart}_bottom"),
+            format!("__runtime_isr_stack_hart{hart}_top"),
         ];
         let rule = placement.range.iter().find(|rule| rule.range == names);
         if rule.is_none_or(|rule| rule.region != RegionName::Sram || rule.bytes.is_some()) {
@@ -183,7 +183,7 @@ fn a_changed_memory_fact_on_either_side_is_reported() {
         let mut other = layout;
         other.sram = LayoutRegion::new(layout.sram.origin(), layout.sram.length() + 16)
             .expect("region fits");
-        other.task_stacks = other.sram;
+        other.stacks = other.sram;
         assert!(memory_mismatches(&base, &other).len() >= 2, "{id}");
     }
 }

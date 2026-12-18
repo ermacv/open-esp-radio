@@ -171,7 +171,7 @@ pub fn runtime(
         // Without the image's allocation the boot hart takes the analysis
         // placeholder and every other hart none.
         let default_task = if hart == layout.boot_hart as usize {
-            layout.analysis_task_stack_bytes
+            layout.analysis_stack_bytes
         } else {
             0
         };
@@ -180,13 +180,13 @@ pub fn runtime(
             variable,
             names.task_environment,
             default_task,
-            layout.task_stacks.length(),
+            layout.stacks.length(),
         )?;
         let irq = stack_allocation(
             &mut out,
             variable,
             names.interrupt_environment,
-            irq_default(task, layout.analysis_irq_stack_bytes),
+            isr_default(task, layout.analysis_isr_stack_bytes),
             layout.sram.length(),
         )?;
         out.defsym(names.task, task);
@@ -234,7 +234,7 @@ pub fn runtime(
 /// policy's analysis `placeholder` for a hart with a task stack (the resolved
 /// `task` allocation, the image's included), none for a hart without. The
 /// image linker's second link supplies the sized allocation.
-fn irq_default(task: u32, placeholder: u32) -> u32 {
+fn isr_default(task: u32, placeholder: u32) -> u32 {
     if task == 0 { 0 } else { placeholder }
 }
 
@@ -361,8 +361,8 @@ mod tests {
     fn the_interrupt_default_follows_the_resolved_task_allocation() {
         // An image allocation of a hart whose default is zero still gets its
         // interrupt stack; a hart without a task stack gets none.
-        assert_eq!(irq_default(0x4000, 0x8000), 0x8000);
-        assert_eq!(irq_default(0, 0x8000), 0);
+        assert_eq!(isr_default(0x4000, 0x8000), 0x8000);
+        assert_eq!(isr_default(0, 0x8000), 0);
     }
 
     #[test]

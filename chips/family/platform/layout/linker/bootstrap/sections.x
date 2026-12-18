@@ -8,34 +8,27 @@
    only where that does not hold, with the reader named at its line. */
 SECTIONS {
   .text : ALIGN(4) {
-    _rwtext_start = ABSOLUTE(.);
+    __bootstrap_text_start = ABSOLUTE(.);
     *(.init .init.*);
-    _trap_section_origin = ABSOLUTE(.);
+    __bootstrap_trap_start = ABSOLUTE(.);
     *(.trap .trap.*);
     *(.rwtext .rwtext.* .rwtext.literal .rwtext.literal.*);
     /* Cache suspension and flash tuning call across crate boundaries.
        A caller's section attribute does not place its out-of-line callees. */
     *(.text .text.* .literal .literal.*);
     . = ALIGN(4);
-    _rwtext_end = ABSOLUTE(.);
-  } > SRAM
-
-  .code_bench.iram (NOLOAD) : ALIGN(64) {
-    __code_bench_iram_start = ABSOLUTE(.);
-    . += __code_bench_flash_end - __code_bench_flash_start;
-    __code_bench_iram_end = ABSOLUTE(.);
+    __bootstrap_text_end = ABSOLUTE(.);
   } > SRAM
 
   .data : ALIGN(4) {
-    _data_start = ABSOLUTE(.);
+    __bootstrap_data_start = ABSOLUTE(.);
     /* SOURCE: RISC-V ELF psABI, global-pointer relaxation: signed 12-bit offsets. */
     __global_pointer$ = . + 0x800;
     *(.sdata .sdata.* .data .data.* .data1);
     *(.critical.data .critical.data.*);
     . = ALIGN(4);
-    _data_end = ABSOLUTE(.);
+    __bootstrap_data_end = ABSOLUTE(.);
   } > SRAM
-  _dram_data_start = _data_start;
 
   /* Constants, vtables and compiler-generated tables may be read while
      instruction fetch is suspended, including from a failure path. */
@@ -45,17 +38,17 @@ SECTIONS {
   } > SRAM
 
   .bss (NOLOAD) : ALIGN(4) {
-    _bss_start = ABSOLUTE(.);
+    __bootstrap_bss_start = ABSOLUTE(.);
     *(.sbss .sbss.* .bss .bss.* COMMON);
     *(.critical.bss .critical.bss.*);
     . = ALIGN(4);
-    _bss_end = ABSOLUTE(.);
+    __bootstrap_bss_end = ABSOLUTE(.);
   } > SRAM
 
   .stack (NOLOAD) : ALIGN(16) {
-    _stack_end = ABSOLUTE(.);
+    __bootstrap_stack_bottom = ABSOLUTE(.);
     . = ORIGIN(SRAM) + LENGTH(SRAM);
-    _stack_start = ABSOLUTE(.);
+    __bootstrap_stack_top = ABSOLUTE(.);
   } > SRAM
 
   .retained.records RETAINED_ORIGIN (NOLOAD) : ALIGN(4) {
@@ -93,7 +86,7 @@ ASSERT(SIZEOF(.unsupported) == 0,
        "the bootstrap places nothing in PSRAM, which stage two owns, nor in .noinit");
 ASSERT(ADDR(.rodata) + SIZEOF(.rodata) <= SECOND_STAGE_LOADER_START,
        "a loaded bootstrap SRAM segment reaches the second-stage loader");
-ASSERT(_stack_start > _stack_end, "the bootstrap has no stack space");
+ASSERT(__bootstrap_stack_top > __bootstrap_stack_bottom, "the bootstrap has no stack space");
 ASSERT(ADDR(.retained.records) + SIZEOF(.retained.records) <= BOOT_STAGE_WORD,
        "the bootstrap's retained records reach the boot's stage word");
 ASSERT(SIZEOF(.retained.boot_stage) <= 4, "the boot's stage word is one word");

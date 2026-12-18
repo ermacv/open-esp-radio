@@ -10,12 +10,12 @@
 //! links the runtime, and sets `chip_vectors`. Without a chip (host tests of
 //! this package alone) it generates nothing.
 //!
-//! It also sets `irq_stack_guard` unless the image declines its interrupt
-//! stacks' guards (`OPEN_RADIO_IRQ_STACK_GUARD`, which the image pipeline
-//! sets from `[package.metadata.open-radio] irq-stack-guard`; absent, as in
-//! host tests, the key's default, placed), and `task_stack_guard` unless it
-//! declines its task stacks' (`OPEN_RADIO_TASK_STACK_GUARD`, from
-//! `task-stack-guard`): only then is a guard's arming compiled.
+//! It also sets `isr_stack_guard` unless the image declines its interrupt
+//! stacks' guards (`OPEN_RADIO_ISR_STACK_GUARD`, which the image pipeline
+//! sets from `[package.metadata.open-radio] isr-stack-guard`; absent, as in
+//! host tests, the key's default, placed), and `stack_guard` unless it
+//! declines its task stacks' (`OPEN_RADIO_STACK_GUARD`, from
+//! `stack-guard`): only then is a guard's arming compiled.
 
 use std::path::{Path, PathBuf};
 
@@ -27,8 +27,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-env-changed=DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
     for (variable, cfg) in [
-        ("OPEN_RADIO_IRQ_STACK_GUARD", "irq_stack_guard"),
-        ("OPEN_RADIO_TASK_STACK_GUARD", "task_stack_guard"),
+        ("OPEN_RADIO_ISR_STACK_GUARD", "isr_stack_guard"),
+        ("OPEN_RADIO_STACK_GUARD", "stack_guard"),
     ] {
         guard(variable, cfg)?;
     }

@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(named(RootKind::StageEntry), ["_runtime_start"]);
         assert_eq!(named(RootKind::ExceptionEntry), ["_start_trap"]);
         let entries = (vectors.lines - 1) * vectors.harts;
-        for (kind, count) in [("_runtime_irq_h", entries), ("__oer_interrupt_h", entries)] {
+        for (kind, count) in [("_runtime_isr_h", entries), ("__oer_interrupt_h", entries)] {
             assert_eq!(
                 roots
                     .iter()
@@ -203,7 +203,7 @@ mod tests {
         }
         assert_eq!(
             named(RootKind::VectorEntry { hart: 1, line: 5 }),
-            ["_runtime_irq_h1_l5"]
+            ["_runtime_isr_h1_l5"]
         );
         assert_eq!(
             named(RootKind::Handler { hart: 0, line: 47 }),
@@ -269,13 +269,13 @@ mod tests {
         let facts = tracked("esp32s31");
         let bounds = layout_bounds(&facts).expect("bounds");
         for symbol in [
-            "__runtime_isr_start",
+            "__runtime_isr_text_start",
             "__runtime_dma_data_start",
             "__runtime_text_start",
             "__runtime_image_start",
-            "__runtime_cpu0_irq_stack_top",
-            "__runtime_cpu1_irq_stack_top",
-            "__runtime_cpu1_task_stack_bottom",
+            "__runtime_isr_stack_hart0_top",
+            "__runtime_isr_stack_hart1_top",
+            "__runtime_stack_hart1_bottom",
         ] {
             assert!(bounds.iter().any(|bound| bound == symbol), "{symbol}");
         }

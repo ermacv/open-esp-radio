@@ -394,13 +394,12 @@ impl Shared {
                 input.fs,
                 image,
                 input.policy,
-                &input.policy.runtime_task_stacks(),
+                &input.policy.runtime_stacks(),
             )?;
-            for allocation in &linked.task_stacks {
-                audit.size_sources.insert(
-                    allocation.hart,
-                    linker::task_stack::SizeSource::of(allocation),
-                );
+            for allocation in &linked.stacks {
+                audit
+                    .size_sources
+                    .insert(allocation.hart, linker::stack::SizeSource::of(allocation));
             }
             Ok(audit)
         });
@@ -614,7 +613,7 @@ fn stack_check(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
                 sizes::task(&mut measured, image, stack)?;
             }
             piece.sizes = Some(measured);
-            piece.add(Part::TaskStacks {
+            piece.add(Part::MainStacks {
                 elf: CheckedElf::Runtime,
                 stacks: audit.record(),
             });
@@ -745,11 +744,11 @@ impl Gates {
         // The image linker sized each task stack; its range is exactly that
         // size.
         let linked = linker::strict::Placement::read(input.fs, input.output)?;
-        for allocation in &linked.task_stacks {
+        for allocation in &linked.stacks {
             let oer_tools_chip_profile::policy::StackBounds { bottom, top } =
                 oer_tools_chip_profile::policy::StackBounds::runtime(
                     allocation.hart,
-                    oer_chips_family_facts::stacks::Stack::Task,
+                    oer_chips_family_facts::stacks::Stack::Main,
                 );
             let names = [bottom, top];
             image_profile
@@ -818,7 +817,7 @@ impl Gates {
             },
         )
         .and_then(|mut image| {
-            image.hold_irq_stacks_to(input.policy)?;
+            image.hold_isr_stacks_to(input.policy)?;
             Ok(image)
         })
         .map_err(|error| {
@@ -1141,11 +1140,11 @@ impl Gates {
                             .boot_hart;
                         input
                             .policy
-                            .task_stack(boot_hart)
+                            .stack(boot_hart)
                             .ok_or("boot task stack is missing")?;
                         let top = oer_tools_chip_profile::policy::StackBounds::runtime(
                             boot_hart,
-                            oer_chips_family_facts::stacks::Stack::Task,
+                            oer_chips_family_facts::stacks::Stack::Main,
                         )
                         .top;
                         let stage_two = input.fs.read(stage_two).map_err(|error| {
@@ -1180,7 +1179,7 @@ impl Gates {
                 for (label, bound) in audit.roots(input.policy) {
                     sites.add(&image, &label, bound);
                 }
-                outcome.add(Part::TaskStacks {
+                outcome.add(Part::MainStacks {
                     elf: CheckedElf::Bootstrap,
                     stacks: audit.record(),
                 });

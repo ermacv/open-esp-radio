@@ -29,7 +29,7 @@ workspace = true
 [package.metadata.open-radio]
 critical-section-hart = "boot"
 # Every task stack of this image is sized from its proven bound
-# (`stack.toml`'s rule): it declares no `task-stack`.
+# (`stack.toml`'s rule): it declares no `stack`.
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

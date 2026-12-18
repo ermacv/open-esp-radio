@@ -345,7 +345,7 @@ pub(super) fn check(
 
 /// The flags of one part agree with each other and their evidence.
 fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result<(), Error> {
-    let flagged = part.irq_side
+    let flagged = part.isr_side
         || part.shared
         || part.read_only
         || !part.observes.is_empty()
@@ -356,7 +356,7 @@ fn check_flags(context: Context<'_>, entity: &str, part: &super::Part) -> Result
     } else if !part.sources.is_empty() {
         context.sources(entity, &part.sources)?;
     }
-    let conflict = if part.shared && part.irq_side {
+    let conflict = if part.shared && part.isr_side {
         Some("a shared part is reached from every context, not one interrupt handler")
     } else if part.shared && (part.read_only || part.copy) {
         Some("a shared part is no read-only owner")

@@ -74,7 +74,7 @@ pub struct Part {
     pub observes: Vec<String>,
     /// Owned by an interrupt handler, not a task.
     #[serde(default)]
-    pub irq_side: bool,
+    pub isr_side: bool,
     /// The interrupt sources of the root (their names) whose handler the
     /// part serves: one name, or a list when one bank of the part
     /// acknowledges several sources. Each is bound to the part's instance

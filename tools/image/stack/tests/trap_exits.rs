@@ -237,15 +237,13 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {{
         "--undefined=_runtime_mtvt".to_owned(),
         "--undefined=_start_trap".to_owned(),
     ];
+    let hart = chip.boot_hart;
     for (symbol, value) in [
-        ("task_stack_bottom", "0x48000000"),
-        ("task_stack_top", "0x48010000"),
-        ("irq_stack_top", "0x2f008000"),
+        (format!("__runtime_stack_hart{hart}_bottom"), "0x48000000"),
+        (format!("__runtime_stack_hart{hart}_top"), "0x48010000"),
+        (format!("__runtime_isr_stack_hart{hart}_top"), "0x2f008000"),
     ] {
-        link.push(format!(
-            "--defsym=__runtime_cpu{}_{symbol}={value}",
-            chip.boot_hart
-        ));
+        link.push(format!("--defsym={symbol}={value}"));
     }
     for hart in 0..chip.harts {
         for line in 1..chip.lines {
@@ -488,8 +486,8 @@ fn an_exit_that_lets_interrupts_in_after_masking_fails() {
 #[test]
 fn an_exit_that_moves_sp_below_its_frame_fails() {
     let deep = broken(
-        "_runtime_irq_exit:\n",
-        "_runtime_irq_exit:\n    addi sp, sp, -1024\n    sw zero, 0(sp)\n    addi sp, sp, 1024\n",
+        "_runtime_isr_exit:\n",
+        "_runtime_isr_exit:\n    addi sp, sp, -1024\n    sw zero, 0(sp)\n    addi sp, sp, 1024\n",
     );
     assert!(failure(&deep).contains("moves sp below its frame on its way out"));
 }

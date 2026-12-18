@@ -8,22 +8,12 @@ SECTIONS {
 
   .payload.rodata : ALIGN(4)
   {
-    . = ALIGN(4);
-
-    /* The code-location benchmark emits one canonical instruction stream.
-       It executes in place here and is copied byte-for-byte to IRAM and
-       PSRAM, so all three measurements use identical machine code. */
-    . = ALIGN(64);
-    __code_bench_flash_start = ABSOLUTE(.);
-    *(.code_bench.source);
-    __code_bench_flash_end = ABSOLUTE(.);
-
     /* The stage-two image is carried as ordinary Flash rodata and copied to
        PSRAM after external-memory initialization. */
     . = ALIGN(64);
-    __psram_runtime_payload_flash_start = ABSOLUTE(.);
+    __bootstrap_payload_start = ABSOLUTE(.);
     *(.psram.runtime.payload);
-    __psram_runtime_payload_flash_end = ABSOLUTE(.);
+    __bootstrap_payload_end = ABSOLUTE(.);
 
   } > FLASH_XIP
 
@@ -39,14 +29,14 @@ SECTIONS {
        first, so keep a disjoint page-aligned reference span for the sweep.
        A chip whose bootstrap does not tune Flash keeps it empty. */
     . = ALIGN(4096);
-    __flash_tuning_reference_start = ABSOLUTE(.);
+    __bootstrap_flash_tuning_reference_start = ABSOLUTE(.);
     *(.flash_tuning.reference);
-    __flash_tuning_reference_end = ABSOLUTE(.);
+    __bootstrap_flash_tuning_reference_end = ABSOLUTE(.);
 
   } > FLASH_XIP
 }
 
-ASSERT((__flash_tuning_reference_start & 0xfff) == 0 &&
-       (__flash_tuning_reference_end - __flash_tuning_reference_start) >=
+ASSERT((__bootstrap_flash_tuning_reference_start & 0xfff) == 0 &&
+       (__bootstrap_flash_tuning_reference_end - __bootstrap_flash_tuning_reference_start) >=
            FLASH_TUNING_REFERENCE_BYTES,
        "Flash tuning reference must span the layout's aligned reference bytes");

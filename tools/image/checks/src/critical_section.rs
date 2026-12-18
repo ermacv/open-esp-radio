@@ -54,7 +54,7 @@ pub(crate) fn roots(
     harts: &[oer_tools_image_stack::HartStack],
 ) -> Result<BTreeMap<(u32, Address<Space>), String>> {
     let mut roots = BTreeMap::new();
-    for root in policy.runtime_task_stacks() {
+    for root in policy.runtime_stacks() {
         let hart = root.hart.ok_or("runtime task root has no hart")?;
         let address = image
             .symbol(root.root)
@@ -88,7 +88,7 @@ pub fn audit_runtime(
     interrupts: &InterruptStacks,
     declared: u32,
 ) -> Result<CriticalSection> {
-    if policy.task_stack(declared).is_none() {
+    if policy.stack(declared).is_none() {
         return Err(format!("critical-section-hart {declared} has no used task stack").into());
     }
     audit_roots(
