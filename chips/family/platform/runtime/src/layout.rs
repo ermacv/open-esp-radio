@@ -41,9 +41,8 @@ pub struct Sections {
     /// Where the initialized data's image is loaded.
     pub data_load_start: usize,
     pub data: Range<usize>,
+    /// The PSRAM BSS the bootstrap clears and the runtime clears again.
     pub bss: Range<usize>,
-    /// The PSRAM BSS the bootstrap clears.
-    pub data_bss: Range<usize>,
     /// The SRAM interrupt text and data.
     pub isr: Range<usize>,
     pub dma_data: Range<usize>,
@@ -66,7 +65,6 @@ pub fn sections() -> Sections {
         data_load_start: spans.data_load_start,
         data: spans.data,
         bss: spans.bss,
-        data_bss: spans.data_bss,
         isr: spans.isr,
         dma_data: spans.dma_data,
         dma_bss: spans.dma_bss,

@@ -383,9 +383,9 @@ impl Vectors {
     pub fn assembly(&self) -> String {
         let mut text = String::from("    // Generated from the chip facts' interrupt contract.\n");
         for (kind, stack) in [
-            ("TASK_BOTTOM", Symbol::Bottom(Stack::Task)),
-            ("TASK_TOP", Symbol::Top(Stack::Task)),
-            ("IRQ_TOP", Symbol::Top(Stack::Interrupt)),
+            ("TASK_BOTTOM", Symbol::Bottom(Stack::Main)),
+            ("TASK_TOP", Symbol::Top(Stack::Main)),
+            ("IRQ_TOP", Symbol::Top(Stack::Isr)),
         ] {
             add_line!(
                 text,
@@ -427,7 +427,7 @@ impl Vectors {
         add_line!(
             text,
             "    .macro RUNTIME_TASK_STACK_TOP reg, hart\n    la \\reg, {}\n    .endm",
-            symbol("\\hart\\()", Symbol::Top(Stack::Task))
+            symbol("\\hart\\()", Symbol::Top(Stack::Main))
         );
         for hart in self.secondaries() {
             add_line!(
@@ -509,7 +509,7 @@ impl Vectors {
              #[expect(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
              // The link section is sound: the linker reserves this immutable aligned\n\
              // table in .isr.text.\n\
-             // _runtime_start copies it from __runtime_isr_load_start into SRAM\n\
+             // _runtime_start copies it from __runtime_isr_text_load_start into SRAM\n\
              // before installing its vector CSRs or admitting runtime dispatch.\n\
              #[unsafe(link_section = \".trap.mtvt\")]\n\
              static MTVT: [VectorTable; {tabled}] = [\n",
@@ -854,7 +854,7 @@ mod tests {
             (
                 crate::TaskStacks::Psram,
                 ".stack ALIGN(__runtime_payload_end, 64) (NOLOAD)",
-                "__runtime_bss_after = __runtime_task_stacks_end;",
+                "__runtime_bss_after = __runtime_stack_end;",
                 "} > PSRAM\n} INSERT BEFORE .bss;",
             ),
             (
@@ -877,10 +877,10 @@ mod tests {
             for hart in 0..vectors.harts {
                 // The trap entry's comparison, whatever the regions.
                 assert!(linker.contains(&format!(
-                    "ASSERT(__runtime_cpu{hart}_irq_stack_top < __runtime_cpu{hart}_task_stack_bottom,"
+                    "ASSERT(__runtime_isr_stack_hart{hart}_top < __runtime_stack_hart{hart}_bottom,"
                 )));
                 assert!(linker.contains(&format!(
-                    "ASSERT(__runtime_cpu{hart}_task_stack_bottom >= ORIGIN({memory}) && __runtime_cpu{hart}_task_stack_top <= ORIGIN({memory}) + LENGTH({memory}),"
+                    "ASSERT(__runtime_stack_hart{hart}_bottom >= ORIGIN({memory}) && __runtime_stack_hart{hart}_top <= ORIGIN({memory}) + LENGTH({memory}),"
                 )));
             }
             assert!(!linker.contains("ORIGIN(SRAM) + LENGTH(SRAM) <="));
@@ -1008,7 +1008,7 @@ mod tests {
             // The used-hart mask covers every hart and requires the boot hart.
             for hart in 0..harts {
                 assert!(linker.contains(&format!(
-                    "(TASK_STACK_HART{hart}_BYTES > 0 ? {} : 0)",
+                    "(STACK_HART{hart}_BYTES > 0 ? {} : 0)",
                     1_u64 << hart
                 )));
             }
@@ -1028,11 +1028,11 @@ mod tests {
                     coverage.contains(&format!("\"_runtime_start_h{hart}\"")),
                     hart != vectors.boot_hart
                 );
-                assert!(symbols.contains(&format!("__runtime_cpu{hart}_task_stack_bottom")));
-                assert!(linker.contains(&format!("TASK_STACK_HART{hart}_BYTES")));
+                assert!(symbols.contains(&format!("__runtime_stack_hart{hart}_bottom")));
+                assert!(linker.contains(&format!("STACK_HART{hart}_BYTES")));
             }
             assert!(vectors.assembly().contains(&format!(
-                "__runtime_cpu{}_task_stack_top",
+                "__runtime_stack_hart{}_top",
                 vectors.boot_hart
             )));
             assert_eq!(

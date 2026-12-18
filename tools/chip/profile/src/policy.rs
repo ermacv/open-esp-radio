@@ -728,7 +728,7 @@ impl StackPolicy {
                     hart: Some(hart),
                     name: format!("CPU{hart} task stack"),
                     root: &stack.root,
-                    bounds: StackBounds::runtime(hart, Stack::Task),
+                    bounds: StackBounds::runtime(hart, Stack::Main),
                     minimum_free_bytes: 0,
                 })
             })
@@ -830,7 +830,7 @@ impl StackPolicy {
                 // in the first link and its sized allocation from the image
                 // linker in the second; an unused one has no byte.
                 (
-                    Stack::Task,
+                    Stack::Main,
                     match stacks.task_stack.used() {
                         Some(_) => self.analysis_task_stack_bytes,
                         None => Some(0),
@@ -840,7 +840,7 @@ impl StackPolicy {
                 // placeholder in the first link and its sized allocation
                 // from the image linker in the second.
                 (
-                    Stack::Interrupt,
+                    Stack::Isr,
                     stacks.interrupt_stack.used().map_or(Some(0), |_| None),
                 ),
             ] {
@@ -914,13 +914,13 @@ impl StackPolicy {
         for (&hart, stacks) in &self.core {
             for (stack, kind, region, used) in [
                 (
-                    Stack::Interrupt,
+                    Stack::Isr,
                     "irq",
                     RegionName::Sram,
                     stacks.interrupt_stack.used().is_some(),
                 ),
                 (
-                    Stack::Task,
+                    Stack::Main,
                     "task",
                     task_region,
                     stacks.task_stack.used().is_some(),
@@ -1097,8 +1097,8 @@ mod tests {
             .find(|rule| {
                 rule.range
                     == [
-                        "__runtime_cpu0_task_stack_bottom".to_owned(),
-                        "__runtime_cpu0_task_stack_top".to_owned(),
+                        "__runtime_stack_hart0_bottom".to_owned(),
+                        "__runtime_stack_hart0_top".to_owned(),
                     ]
             })
             .unwrap()
@@ -1107,9 +1107,9 @@ mod tests {
         assert_eq!(adjusted.facts.interrupts.as_ref().unwrap().harts, [0]);
         let environment = policy.runtime_environment();
         for expected in [
-            ("OPEN_RADIO_TASK_STACK_HART0_BYTES", "16384"),
-            ("OPEN_RADIO_TASK_STACK_HART1_BYTES", "0"),
-            ("OPEN_RADIO_IRQ_STACK_HART1_BYTES", "0"),
+            ("OPEN_RADIO_STACK_HART0_BYTES", "16384"),
+            ("OPEN_RADIO_STACK_HART1_BYTES", "0"),
+            ("OPEN_RADIO_ISR_STACK_HART1_BYTES", "0"),
             (TASK_STACK_GUARD_ENV, "placed"),
         ] {
             assert!(
@@ -1121,7 +1121,7 @@ mod tests {
             !environment
                 .iter()
                 .any(|(key, _)| key.contains("MINIMUM_FREE")
-                    || key == "OPEN_RADIO_IRQ_STACK_HART0_BYTES")
+                    || key == "OPEN_RADIO_ISR_STACK_HART0_BYTES")
         );
     }
     #[test]
@@ -1355,7 +1355,7 @@ mod tests {
         assert_eq!(contract.harts, [0]);
         // The used hart's guard is the policy's.
         assert_eq!(contract.irq_stack_guard_bytes, BTreeMap::from([(0, 4096)]));
-        let bottom = format!("__runtime_cpu{}_irq_stack_bottom", 0);
+        let bottom = format!("__runtime_isr_stack_hart{}_bottom", 0);
         let range = image
             .facts
             .placement
@@ -1373,7 +1373,7 @@ mod tests {
             !policy()
                 .runtime_environment()
                 .iter()
-                .any(|(key, _)| *key == format!("OPEN_RADIO_IRQ_STACK_HART{}_BYTES", 0))
+                .any(|(key, _)| *key == format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 0))
         );
         assert_eq!(policy().stack_margin_percent().unwrap(), 10);
     }
@@ -1381,7 +1381,7 @@ mod tests {
     #[test]
     fn an_interrupt_stack_placed_with_a_fixed_size_or_not_at_all_is_refused() {
         let mut base = profile();
-        let name = format!("__runtime_cpu{}_irq_stack_bottom", 0);
+        let name = format!("__runtime_isr_stack_hart{}_bottom", 0);
         let rule = base
             .facts
             .placement
@@ -1457,8 +1457,8 @@ mod tests {
         .unwrap();
         let [task] = <[StackRoot<'_>; 1]>::try_from(policy.runtime_task_stacks()).unwrap();
         assert_eq!(task.hart, Some(0));
-        assert_eq!(task.bounds, StackBounds::runtime(0, Stack::Task));
-        assert_ne!(task.bounds, StackBounds::runtime(0, Stack::Interrupt));
+        assert_eq!(task.bounds, StackBounds::runtime(0, Stack::Main));
+        assert_ne!(task.bounds, StackBounds::runtime(0, Stack::Isr));
         let bootstrap = StackRoot::bootstrap(policy.bootstrap_stack.as_ref().unwrap()).unwrap();
         let span = oer_chips_family_facts::sections::family()
             .unwrap()
@@ -1536,13 +1536,13 @@ mod tests {
                 .unwrap()
                 .range
                 .iter()
-                .any(|rule| rule.range[0] == format!("__runtime_cpu{hart}_irq_stack_bottom"))
+                .any(|rule| rule.range[0] == format!("__runtime_isr_stack_hart{hart}_bottom"))
         };
         assert!(placed(&base, 1) && !placed(&image, 1) && placed(&image, 0));
         assert!(
             policy()
                 .runtime_environment()
-                .contains(&(format!("OPEN_RADIO_IRQ_STACK_HART{}_BYTES", 1), "0".into()))
+                .contains(&(format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 1), "0".into()))
         );
         let mut both = policy();
         both.core.remove(&1);
@@ -1621,13 +1621,13 @@ mod geometry_tests {
                 .unwrap()
                 .range
                 .iter()
-                .find(|rule| rule.range[0] == format!("__runtime_cpu{last}_task_stack_bottom"))
+                .find(|rule| rule.range[0] == format!("__runtime_stack_hart{last}_bottom"))
                 .unwrap();
             assert_eq!(rule.bytes, None);
             for hart in 0..harts {
                 assert!(
                     environment.contains(&(
-                        format!("OPEN_RADIO_TASK_STACK_HART{hart}_BYTES"),
+                        format!("OPEN_RADIO_STACK_HART{hart}_BYTES"),
                         if hart == 0 || hart == last {
                             "65536"
                         } else {
@@ -1687,12 +1687,12 @@ mod launch_tests {
         assert_eq!(roots.len(), 2);
         assert_eq!(roots[1].root, "runtime_secondary_main_h1");
         let environment = policy.runtime_environment();
-        assert!(environment.contains(&("OPEN_RADIO_TASK_STACK_HART1_BYTES".into(), "8192".into())));
+        assert!(environment.contains(&("OPEN_RADIO_STACK_HART1_BYTES".into(), "8192".into())));
         // The interrupt stack takes the layout's analysis placeholder.
         assert!(
             !environment
                 .iter()
-                .any(|(key, _)| key == "OPEN_RADIO_IRQ_STACK_HART1_BYTES")
+                .any(|(key, _)| key == "OPEN_RADIO_ISR_STACK_HART1_BYTES")
         );
         let profile = policy
             .runtime_profile(&crate::Profile::tracked("esp32s31").unwrap())
@@ -1745,7 +1745,7 @@ mod launch_tests {
         let declared = policy.for_image(&[0, 1]).unwrap();
         assert_eq!(declared.used_harts(), 0b11);
         assert!(declared.runtime_environment().contains(&(
-            "OPEN_RADIO_TASK_STACK_HART1_BYTES".into(),
+            "OPEN_RADIO_STACK_HART1_BYTES".into(),
             declared.analysis_task_stack_bytes().unwrap().to_string()
         )));
     }

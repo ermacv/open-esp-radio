@@ -401,7 +401,7 @@ own function frame reached at any of its levels, including the exception
 and executor tasks, is compared with that hart's guard, the stack policy's
 `irq_stack_guard_bytes`: S31 hart 0 has 4096 bytes and hart 1 has 1024.
 Guard findings are reported, never gates in build, run or analysis. The image
-linker exports the physical guard as `__runtime_cpu{hart}_irq_stack_guard_bytes`;
+linker exports the physical guard as `__runtime_isr_stack_hart{hart}_guard_bytes`;
 the runtime arms its trigger from that absolute symbol.
 The IRQ stacks occupy a separate NOLOAD section at the start of internal
 SRAM, before ISR code. A guard is NAPOT-aligned at its stack bottom, and
@@ -637,7 +637,7 @@ recognized by the existing linker symbols `__runtime_data_load_end`,
 span aligned data end to max(start + 1, image start + 64 KiB), contain only
 zero bytes, and contain no sized input symbols or relocations. Bootstrap's
 input-free page-alignment gap is likewise measured from
-`__psram_runtime_payload_flash_end` to `__flash_tuning_reference_start`, verified
+`__bootstrap_payload_end` to `__bootstrap_flash_tuning_reference_start`, verified
 against ALIGN(4096), zero bytes and absence of input symbols/relocations within
 that range. These partial-section filler ranges are recorded separately;
 section names are not used. The bootstrap's embedded runtime is found by matching all bytes

@@ -27,16 +27,16 @@ struct Names {
 impl Names {
     fn of(hart: u32) -> Self {
         Self {
-            isr_bottom: symbol(hart, Symbol::Bottom(Stack::Interrupt)),
-            isr_top: symbol(hart, Symbol::Top(Stack::Interrupt)),
-            isr_guard_end: symbol(hart, Symbol::InterruptGuardEnd),
-            isr_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Interrupt)),
-            isr_bytes: size_variable(hart, Stack::Interrupt),
-            task_guard: symbol(hart, Symbol::TaskGuard),
-            task_bottom: symbol(hart, Symbol::Bottom(Stack::Task)),
-            task_top: symbol(hart, Symbol::Top(Stack::Task)),
-            task_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Task)),
-            task_bytes: size_variable(hart, Stack::Task),
+            isr_bottom: symbol(hart, Symbol::Bottom(Stack::Isr)),
+            isr_top: symbol(hart, Symbol::Top(Stack::Isr)),
+            isr_guard_end: symbol(hart, Symbol::IsrGuardEnd),
+            isr_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Isr)),
+            isr_bytes: size_variable(hart, Stack::Isr),
+            task_guard: symbol(hart, Symbol::GuardStart),
+            task_bottom: symbol(hart, Symbol::Bottom(Stack::Main)),
+            task_top: symbol(hart, Symbol::Top(Stack::Main)),
+            task_guard_bytes: symbol(hart, Symbol::GuardBytes(Stack::Main)),
+            task_bytes: size_variable(hart, Stack::Main),
         }
     }
 }
@@ -70,7 +70,7 @@ impl Vectors {
                 "__runtime_payload_end",
                 "PSRAM",
                 "BEFORE .bss",
-                "__runtime_task_stacks_end",
+                "__runtime_stack_end",
             ),
             TaskStacks::Sram => (
                 "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
@@ -114,8 +114,8 @@ impl Vectors {
                 ..
             } = Names::of(hart);
             for (stack, kind, region) in [
-                (Stack::Interrupt, "irq", "SRAM"),
-                (Stack::Task, "task", region),
+                (Stack::Isr, "irq", "SRAM"),
+                (Stack::Main, "task", region),
             ] {
                 let bottom = symbol(hart, Symbol::Bottom(stack));
                 let top = symbol(hart, Symbol::Top(stack));
@@ -155,7 +155,7 @@ impl Vectors {
             add!(
                 text,
                 " | ({} > 0 ? {} : 0)",
-                size_variable(hart, Stack::Task),
+                size_variable(hart, Stack::Main),
                 1_u64 << hart
             );
         }
@@ -166,7 +166,7 @@ impl Vectors {
         for hart in self.secondaries() {
             add_line!(
                 text,
-                "ASSERT((__runtime_isr_end & 0x80000000) == 0, \"hart {hart}'s entry in .isr.text takes the ROM main path: boot word bit 31 clear\")"
+                "ASSERT((__runtime_isr_text_end & 0x80000000) == 0, \"hart {hart}'s entry in .isr.text takes the ROM main path: boot word bit 31 clear\")"
             );
         }
         let boot = self.boot_hart;
@@ -248,10 +248,10 @@ impl Vectors {
             add_line!(
                 text,
                 "    oer_chips_family_platform_layout::build::StackSizes {{ task: {:?}, interrupt: {:?}, task_environment: {:?}, interrupt_environment: {:?} }},",
-                size_variable(hart, Stack::Task),
-                size_variable(hart, Stack::Interrupt),
-                size_environment(hart, Stack::Task),
-                size_environment(hart, Stack::Interrupt)
+                size_variable(hart, Stack::Main),
+                size_variable(hart, Stack::Isr),
+                size_environment(hart, Stack::Main),
+                size_environment(hart, Stack::Isr)
             );
         }
         text.push_str("];\n");
@@ -370,8 +370,8 @@ mod tests {
             !body.contains("ret i1 false") && !body.contains("ret i1 true"),
             "guard presence must be decided from the linked markers: {body}"
         );
-        for marker in ["irq_stack_bottom", "irq_stack_guard_end"] {
-            assert!(body.contains(&format!("__runtime_cpu{hart}_{marker}")));
+        for marker in [Symbol::Bottom(Stack::Isr), Symbol::IsrGuardEnd] {
+            assert!(body.contains(&symbol(hart, marker)));
         }
     }
 }

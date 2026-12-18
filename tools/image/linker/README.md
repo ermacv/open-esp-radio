@@ -80,7 +80,7 @@ the image's `hot` level (`oer_tools_image_checks::linker::hot`): an output
 section `.hot.<N>.text` in SRAM a level the image takes, the same in both
 links ([code placement](../../../docs/memory.md#code-placement)).
 
-One second link supplies `IRQ_STACK_HART<N>_BYTES` for each used hart
+One second link supplies `ISR_STACK_HART<N>_BYTES` for each used hart
 alongside `strict-text.x`, `strict-rodata.x`, `strict-data.x` and
 `strict-bss.x` (the strict
 code and the data it reaches, [image checks](../checks/README.md)), each
@@ -99,7 +99,7 @@ included in either section.
 
 Each used hart's task stack follows the same rule in the same two links.
 The first link places it at the policy's `analysis_task_stack_bytes`, with
-zero guards. The second link passes `TASK_STACK_HART<N>_BYTES` and
+zero guards. The second link passes `STACK_HART<N>_BYTES` and
 `__runtime_cpu<N>_task_stack_guard_bytes`. A task bound is proven when it
 is complete, rests only on admitted assumptions and reaches no function
 without a frame record and without its one coverage review (the stack

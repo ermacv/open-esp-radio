@@ -241,7 +241,7 @@ fn the_chip_s_placement_ranges_are_the_spans_bounds() {
         .collect();
     assert!(ranges.contains(&[
         String::from("__runtime_data_start"),
-        String::from("__runtime_data_bss_end")
+        String::from("__runtime_bss_end")
     ]));
     assert!(ranges.contains(&[
         String::from("__runtime_critical_data_start"),
@@ -266,8 +266,8 @@ fn the_entries_copy_and_clear_the_spans_in_the_table_s_order() {
         order,
         [
             "__runtime_data_start",
-            "__runtime_data_bss_end",
-            "__runtime_isr_start",
+            "__runtime_bss_end",
+            "__runtime_isr_text_start",
             "__runtime_critical_data_start",
             "__runtime_critical_bss_end",
             "__runtime_dma_data_start",
@@ -276,8 +276,8 @@ fn the_entries_copy_and_clear_the_spans_in_the_table_s_order() {
         ]
     );
     let bootstrap = generate::bootstrap_entry(&sections).unwrap();
-    assert!(bootstrap.contains("la \\reg, _stack_start"));
-    assert!(bootstrap.contains("la a0, _bss_start\n    la a1, _bss_end"));
+    assert!(bootstrap.contains("la \\reg, __bootstrap_stack_top"));
+    assert!(bootstrap.contains("la a0, __bootstrap_bss_start\n    la a1, __bootstrap_bss_end"));
     // Every loop has labels of its own.
     let labels: Vec<&str> = runtime.lines().filter(|line| line.ends_with(':')).collect();
     let distinct: BTreeSet<&&str> = labels.iter().collect();

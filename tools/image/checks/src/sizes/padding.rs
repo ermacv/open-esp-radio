@@ -17,8 +17,8 @@ pub(super) fn ranges(file: &Executable<'_>, section: &Section<'_>) -> Vec<super:
         });
     }
     if let (Some(start), Some(end)) = (
-        file.address("__psram_runtime_payload_flash_end"),
-        file.address("__flash_tuning_reference_start"),
+        file.address("__bootstrap_payload_end"),
+        file.address("__bootstrap_flash_tuning_reference_start"),
     ) && start.checked_add(4095).map(|n| n & !4095) == Some(end)
         && start < end
         && input_free_zeroes(file, section, start, end)
@@ -185,8 +185,8 @@ mod tests {
             );
             writer.append_section_data(section, &[0; 8192], 16);
             for (name, value) in [
-                ("__psram_runtime_payload_flash_end", 128),
-                ("__flash_tuning_reference_start", 4096),
+                ("__bootstrap_payload_end", 128),
+                ("__bootstrap_flash_tuning_reference_start", 4096),
             ] {
                 writer.add_symbol(Symbol {
                     name: name.as_bytes().to_vec(),

@@ -749,7 +749,7 @@ impl Gates {
             let oer_tools_chip_profile::policy::StackBounds { bottom, top } =
                 oer_tools_chip_profile::policy::StackBounds::runtime(
                     allocation.hart,
-                    oer_chips_family_facts::stacks::Stack::Task,
+                    oer_chips_family_facts::stacks::Stack::Main,
                 );
             let names = [bottom, top];
             image_profile
@@ -1145,7 +1145,7 @@ impl Gates {
                             .ok_or("boot task stack is missing")?;
                         let top = oer_tools_chip_profile::policy::StackBounds::runtime(
                             boot_hart,
-                            oer_chips_family_facts::stacks::Stack::Task,
+                            oer_chips_family_facts::stacks::Stack::Main,
                         )
                         .top;
                         let stage_two = input.fs.read(stage_two).map_err(|error| {

@@ -401,7 +401,7 @@ mod tests {
             policy(package)
                 .runtime_environment()
                 .into_iter()
-                .find(|(name, _)| name == "OPEN_RADIO_IRQ_STACK_HART1_BYTES")
+                .find(|(name, _)| name == "OPEN_RADIO_ISR_STACK_HART1_BYTES")
                 .map(|(_, bytes)| bytes)
         };
         assert_ne!(irq1("two-harts").as_deref(), Some("0"));

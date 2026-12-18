@@ -742,7 +742,7 @@ pub fn interrupt_stacks(
         for &hart in &contract.harts {
             let bounds = oer_tools_chip_profile::policy::StackBounds::runtime(
                 hart,
-                oer_chips_family_facts::stacks::Stack::Interrupt,
+                oer_chips_family_facts::stacks::Stack::Isr,
             );
             let range =
                 oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;

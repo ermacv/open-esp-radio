@@ -21,11 +21,11 @@ pub(crate) fn read(
     memory: &Memory,
 ) -> Result<BTreeMap<u32, LinkedStack>> {
     contract.harts.iter().map(|&hart| {
-        let bottom = stacks::symbol(hart, Symbol::Bottom(Stack::Interrupt));
-        let top = stacks::symbol(hart, Symbol::Top(Stack::Interrupt));
+        let bottom = stacks::symbol(hart, Symbol::Bottom(Stack::Isr));
+        let top = stacks::symbol(hart, Symbol::Top(Stack::Isr));
         let bounds = StorageBounds::range(elf, &bottom, &top)?
             .ok_or_else(|| format!("the runtime lacks `{bottom}`..`{top}`"))?;
-        let guard = elf.address(&stacks::symbol(hart, Symbol::GuardBytes(Stack::Interrupt)))
+        let guard = elf.address(&stacks::symbol(hart, Symbol::GuardBytes(Stack::Isr)))
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard size"))?;
         let requested = contract.irq_stack_guard_bytes.get(&hart)
             .ok_or_else(|| format!("hart {hart}'s IRQ stack lacks its guard contract"))?;
@@ -39,7 +39,7 @@ pub(crate) fn read(
         // guard's extents.
         let bytes = Offset::of_field("IRQ stack", bounds.capacity)?;
         let guard_bytes = Offset::of_field("IRQ stack guard", guard)?;
-        let from_bound = elf.address(&stacks::symbol(hart, Symbol::InterruptSizedFromBound)).unwrap_or(0) == 1;
+        let from_bound = elf.address(&stacks::symbol(hart, Symbol::IsrSizedFromBound)).unwrap_or(0) == 1;
         Ok((hart, LinkedStack { bottom: bounds.start, bytes, guard_bytes, from_bound }))
     }).collect()
 }

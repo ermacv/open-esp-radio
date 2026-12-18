@@ -415,8 +415,8 @@ mod tests {
                 .find(|rule| {
                     rule.range
                         == [
-                            format!("__runtime_cpu{hart}_task_stack_bottom"),
-                            format!("__runtime_cpu{hart}_task_stack_top"),
+                            format!("__runtime_stack_hart{hart}_bottom"),
+                            format!("__runtime_stack_hart{hart}_top"),
                         ]
                 })
                 .expect("the task stack's rule");

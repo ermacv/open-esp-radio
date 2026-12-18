@@ -338,7 +338,7 @@ pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
 /// The symbols a fixture image links for hart `hart`'s task stack of
 /// `bytes` bytes from `address`: its bounds by the facts' names.
 pub(crate) fn task_stack(hart: u32, address: u32, bytes: u32) -> [(String, u32, u32); 2] {
-    let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Task);
+    let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Main);
     [(bottom, address, 0), (top, address + bytes, 0)]
 }
 
@@ -786,7 +786,7 @@ type Root<'a> = (&'a str, StackBounds, u32);
 /// with a reserve, the bootstrap stack's rule, on the task stack's fixture.
 fn reserved_task(policy: &StackPolicy) -> Root<'_> {
     let stack = policy.task_stack(0).unwrap();
-    (&stack.root, StackBounds::runtime(0, Stack::Task), 512)
+    (&stack.root, StackBounds::runtime(0, Stack::Main), 512)
 }
 
 /// The bootstrap stack with its own reserve.
@@ -828,7 +828,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "1".to_owned()
             ),
             (
-                oer_chips_family_facts::stacks::size_environment(0, Stack::Task),
+                oer_chips_family_facts::stacks::size_environment(0, Stack::Main),
                 "1024".to_owned()
             ),
         ]
@@ -1077,7 +1077,7 @@ fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
                 hart: Some(hart),
                 name: format!("hart {hart} task stack"),
                 root: &stack.root,
-                bounds: StackBounds::runtime(0, Stack::Task),
+                bounds: StackBounds::runtime(0, Stack::Main),
                 minimum_free_bytes: 0,
             };
             let audit = StackAudit::of(&fs, &image, &policy, &[root]).unwrap();
@@ -1505,7 +1505,7 @@ root = "ROOT"
         assert!(report.contains("1\tunused"), "{report}");
         // An empty linked range is an explicit 0.
         let hart = 1;
-        let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Interrupt);
+        let StackBounds { bottom, top } = StackBounds::runtime(hart, Stack::Isr);
         let empty = self::image(
             &with(None),
             &[
@@ -1782,13 +1782,13 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
             kind: oer_chips_family_facts::generate::RootKind::ExceptionEntry,
             address: Address::new(0x2f00_0040),
         }]),
-        bounds: Vec::from([("__runtime_isr_start".to_owned(), Address::new(0x2f00_0000))]),
+        bounds: Vec::from([("__runtime_isr_text_start".to_owned(), Address::new(0x2f00_0000))]),
     };
     let report = audit_of(&fs, &policy, &image).render();
     assert!(report.contains("declared roots: 1 installed where their kinds say"));
     assert!(report.contains("  0x2f000040 ExceptionEntry _start_trap"));
     assert!(report.contains("layout bounds: 1"));
-    assert!(report.contains("  0x2f000000 __runtime_isr_start"));
+    assert!(report.contains("  0x2f000000 __runtime_isr_text_start"));
 }
 
 #[test]

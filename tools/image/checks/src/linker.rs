@@ -431,29 +431,29 @@ fn link(
         for allocation in &placement.irq_stacks {
             set_defsym(
                 arguments,
-                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Interrupt)),
+                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Isr)),
                 allocation.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::size_variable(allocation.hart, Stack::Interrupt),
+                &stacks::size_variable(allocation.hart, Stack::Isr),
                 allocation.bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::symbol(allocation.hart, Symbol::InterruptSizedFromBound),
+                &stacks::symbol(allocation.hart, Symbol::IsrSizedFromBound),
                 u32::from(allocation.from_bound),
             );
         }
         for task_stack in &placement.task_stacks {
             set_defsym(
                 arguments,
-                &stacks::symbol(task_stack.hart, Symbol::GuardBytes(Stack::Task)),
+                &stacks::symbol(task_stack.hart, Symbol::GuardBytes(Stack::Main)),
                 task_stack.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::size_variable(task_stack.hart, Stack::Task),
+                &stacks::size_variable(task_stack.hart, Stack::Main),
                 task_stack.bytes,
             );
         }

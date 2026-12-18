@@ -625,7 +625,7 @@ fn expand_rules(table: &mut Table) -> Result<()> {
             {
                 let stack: stacks::Stack = stack
                     .try_into()
-                    .map_err(|_| "a `[placement] range` rule's `stack` is `task` or `interrupt`")?;
+                    .map_err(|_| "a `[placement] range` rule's `stack` is `main` or `isr`")?;
                 let bound = |symbol| Value::String(stacks::symbol("{hart}", symbol));
                 fields.insert(
                     "range".to_string(),
@@ -1050,7 +1050,7 @@ pub(crate) mod tests {
             placement
                 .range
                 .iter()
-                .filter(|rule| rule.range[1].contains("irq_stack"))
+                .filter(|rule| rule.range[1].contains("isr_stack"))
                 .inspect(|rule| assert!(rule.region == RegionName::Sram && rule.bytes.is_none()))
                 .map(|rule| rule.range[1].clone())
                 .collect()
@@ -1058,8 +1058,8 @@ pub(crate) mod tests {
         assert_eq!(
             stacks(&s31),
             [
-                "__runtime_cpu0_irq_stack_top",
-                "__runtime_cpu1_irq_stack_top"
+                "__runtime_isr_stack_hart0_top",
+                "__runtime_isr_stack_hart1_top"
             ]
         );
         assert_eq!(s31.stack_swap.len(), 3);
@@ -1164,7 +1164,7 @@ pub(crate) mod tests {
             .expect("placement")
             .range
             .into_iter()
-            .filter(|rule| rule.range[0].ends_with("_task_stack_bottom"))
+            .filter(|rule| rule.range[0].starts_with("__runtime_stack_hart"))
             .map(|rule| rule.region)
             .collect();
         assert_eq!(rules, [task_stacks.region(), task_stacks.region()]);
