@@ -122,8 +122,8 @@ fn a_policy_record_that_renders_nothing_is_refused() {
     )]);
     let evidence = RegisterEvidenceSet::load_all(&plain_zero, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    let model =
-        ChipModel::load(&plain_zero, &at("chip.toml"), &evidence).expect("the fixture root loads");
+    let model = ChipModel::load(&plain_zero, &at("chip.toml"), &evidence, None)
+        .expect("the fixture root loads");
     let error = ChipPolicy::load(&plain_zero, &at("policy.toml"), &model, &evidence)
         .expect_err("a zero write of a plain word renders nothing");
     assert!(error.to_string().contains("clear_command"), "{error}");
@@ -178,7 +178,8 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
             ]);
             let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
                 .expect("evidence");
-            let model = ChipModel::load(&directory, &at("chip.toml"), &evidence).expect("model");
+            let model =
+                ChipModel::load(&directory, &at("chip.toml"), &evidence, None).expect("model");
             assert!(
                 ChipPolicy::load(&directory, &at("policy.toml"), &model, &evidence).is_err(),
                 "{publication} beside {sibling} was admitted"
@@ -467,42 +468,45 @@ fn a_mixed_trigger_requires_safe_replay_of_every_other_lane() {
 }
 
 #[test]
-fn instance_families_follow_one_and_three_harts_and_invalid_lists_are_refused() {
-    for harts in [vec![0], vec![0, 1, 2], vec![1], vec![0, 0], vec![]] {
+fn instance_families_follow_one_and_three_harts() {
+    for harts in [1, 3] {
         let directory = edited(&[
-            (
-                "chip.toml",
-                "chip = \"testchip\"",
-                "chip = \"testchip\"\nhart-facts = \"platform.toml\"",
-            ),
             (
                 "chip.toml",
                 "name = \"COUNTER\"",
                 "name = \"COUNTER%s\"\ndim = { count = \"harts\", stride = 0x1000 }",
             ),
+            ("platform.toml", "", &synthetic::platform(harts)),
         ]);
-        directory
-            .put(
-                &at("platform.toml"),
-                format!("[interrupts]\nboot-hart = 0\nharts = {harts:?}\n").as_bytes(),
-            )
-            .unwrap();
         let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")]).unwrap();
-        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence);
-        if harts == [0] || harts == [0, 1, 2] {
-            let model = model.unwrap();
-            assert_eq!(
-                model
-                    .instances()
-                    .iter()
-                    .filter(|i| i.block_type == "COUNTER")
-                    .count(),
-                harts.len()
-            );
-        } else {
-            assert!(model.is_err());
-        }
+        let facts = synthetic::facts_at(&directory, &at("platform.toml")).unwrap();
+        let model = ChipModel::load(&directory, &at("chip.toml"), &evidence, facts).unwrap();
+        assert_eq!(
+            model
+                .instances()
+                .iter()
+                .filter(|i| i.block_type == "COUNTER")
+                .count(),
+            harts as usize
+        );
     }
+}
+
+#[test]
+fn a_count_of_the_facts_needs_the_facts() {
+    let error = model_rejection(&[(
+        "chip.toml",
+        "name = \"COUNTER\"",
+        "name = \"COUNTER%s\"\ndim = { count = \"harts\", stride = 0x1000 }",
+    )]);
+    assert!(error.contains("needs the chip's facts"), "{error}");
+}
+
+#[test]
+fn a_geometry_without_harts_or_with_its_boot_hart_outside_is_refused() {
+    assert!(crate::chip_model::Geometry::new(0, 0, 48, 3).is_err());
+    assert!(crate::chip_model::Geometry::new(2, 2, 48, 3).is_err());
+    assert!(crate::chip_model::Geometry::new(2, 1, 48, 3).is_ok());
 }
 
 #[test]
@@ -640,7 +644,7 @@ fn model_rejection(edits: &[(&str, &str, &str)]) -> String {
     let directory = edited(edits);
     let evidence = RegisterEvidenceSet::load_all(&directory, &[at("evidence.toml")])
         .expect("the fixture evidence loads");
-    match ChipModel::load(&directory, &at("chip.toml"), &evidence) {
+    match ChipModel::load(&directory, &at("chip.toml"), &evidence, None) {
         Ok(_) => panic!("the edited fixture loads"),
         Err(error) => error.to_string(),
     }

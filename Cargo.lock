@@ -3250,6 +3250,8 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-profile",
  "oer-tools-chip-render",
  "oer-tools-os-durable",
  "oer-tools-registers-contracts",

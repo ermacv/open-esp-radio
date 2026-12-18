@@ -635,8 +635,6 @@ pub struct Doorbell {
 pub struct RootFile {
     pub schema: u32,
     pub chip: String,
-    #[serde(default)]
-    pub hart_facts: Option<String>,
     /// The chip's shared dictionaries and flag sets, relative to the root.
     #[serde(default)]
     pub definitions: Option<String>,

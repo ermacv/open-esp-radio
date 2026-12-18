@@ -25,6 +25,7 @@ mod error;
 mod facts;
 mod source;
 mod topology;
+pub use topology::Geometry;
 
 pub use block_type::{BlockType, Element};
 use block_type::{Context, ExpansionBudget, check_name};
@@ -98,11 +99,14 @@ pub struct ChipModel {
 impl ChipModel {
     /// Load the root at `path` in `fs`, the types and layouts it includes
     /// (relative to its directory), check every rule and expand every
-    /// instance. Every `sources` entry must be an ID of `evidence`.
+    /// instance. Every `sources` entry must be an ID of `evidence`; the
+    /// symbols of the chip's facts resolve from `facts`, which a chip
+    /// without facts does not have.
     pub fn load(
         fs: &dyn FileSystem,
         path: &Path,
         evidence: &RegisterEvidenceSet,
+        facts: Option<Geometry>,
     ) -> Result<Self, Error> {
         let ids = evidence
             .source_ids()
@@ -111,15 +115,7 @@ impl ChipModel {
             .collect::<BTreeSet<_>>();
         let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
-        #[derive(serde::Deserialize)]
-        #[serde(rename_all = "kebab-case")]
-        struct HartSource {
-            hart_facts: Option<String>,
-        }
-        let source: HartSource = toml_edit::de::from_str(&text)
-            .map_err(|e| Error::new(path, "", ErrorKind::Parse(e.to_string())))?;
-        let base = path.parent().unwrap_or(Path::new("."));
-        let harts = topology::count(fs, base, source.hart_facts.as_deref())?;
+        let harts = facts;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
@@ -498,7 +494,7 @@ fn check_instances(
         if let Some(hart_local) = &instance.hart_local {
             if harts.is_none() {
                 return Err(fail(ErrorKind::HartLocal(
-                    "needs the root's hart-facts".to_owned(),
+                    "needs the chip's facts".to_owned(),
                 )));
             }
             context.sources(&instance.name, &hart_local.sources)?;

@@ -9,6 +9,9 @@ publish = false
 description = "The register model of a chip: block types, the chip root, layouts, the ownership policy and the thin PAC renderer"
 
 [dependencies]
+# The chip's facts the model names by symbol (`harts`, `lines`, `control-bits`).
+oer-tools-chip-facts = { path = "../../chip/facts" }
+oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-render = { path = "../../chip/render" }
 oer-tools-registers-contracts = { path = "../contracts" }
 oer-portable-address-space = { path = "../../../portable/address-space" }

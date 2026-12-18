@@ -660,7 +660,7 @@ impl Fixture {
     /// The fixture's evidence and model, loaded.
     fn model(&self) -> TestResult<(RegisterEvidenceSet, ChipModel)> {
         let evidence = RegisterEvidenceSet::load_all(&self.fs, &[self.dir.join("evidence.toml")])?;
-        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence)?;
+        let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, None)?;
         Ok((evidence, model))
     }
 

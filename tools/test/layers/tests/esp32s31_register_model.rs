@@ -299,8 +299,7 @@ fn the_esp32s31_policy_loads_over_the_root() {
     use oer_tools_registers_model::chip_model::FieldClass;
 
     let evidence = evidence();
-    let model = ChipModel::load(&Host, &registers().join("chip.toml"), &evidence)
-        .expect("the chip root loads");
+    let model = model();
     let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let owner = |transaction: &str| {
@@ -618,8 +617,7 @@ fn modem_power_and_coexistence_keep_pulse_resets_and_the_common_32k_mux() {
 #[test]
 fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     let evidence = evidence();
-    let model = ChipModel::load(&Host, &registers().join("chip.toml"), &evidence)
-        .expect("the chip root loads");
+    let model = model();
     let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let rendered = oer_tools_registers_model::chip_render::render(&model, &policy)
