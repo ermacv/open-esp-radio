@@ -145,9 +145,12 @@ free.
 | `TxChain::take_apart` | the chain, `TxReset<Q>`, the right | `TxChainParts`, every handle home |
 
 A buffer is lent from its entry, which lies eight bytes before the MPDU
-wherever the MPDU begins in the buffer (`Arena::lend_span`): the MPDU's
+wherever the MPDU begins in the buffer (`Arena::lend_at`, the entry's
+byte by its index in the buffer): the MPDU's
 front is written flush against its body. A frame held after an end stays
-laid out for another start. The records were taken with chains of one
+laid out for another start. The seats' order is the order on the air: a
+hold takes the seat after the last frame held, and a seat given back in
+the middle is a hole the links pass over until the seats after it empty. The records were taken with chains of one
 descriptor on queue 0; chains of more are not run.
 
 ## Source and test boundary

@@ -144,7 +144,7 @@ macro_rules! brand {
     };
 }
 
-type Chain<B> = TxChain<B, BYTES, SEATS, Queue2>;
+type Chain<B> = TxChain<B, BYTES, SIZE, SEATS, Queue2>;
 
 /// The chain over its own brand, built, with every handle of its arena,
 /// the four rights of an opening and the reset of its stop.
@@ -293,6 +293,64 @@ fn a_start_lends_the_held_frames_in_seat_order_from_their_entries() {
     );
     // Lent, a seat gives nothing back.
     assert!(chain.give_back(Index::FIRST).is_none());
+    chain.reclaim(reset_part(), TxRight::Busy(busy));
+    let TxQueues {
+        zero, one, three, ..
+    } = queues;
+    let resets = TxStopReset { _private: () }.split();
+    resets.zero.retire(zero);
+    resets.one.retire(one);
+    resets.three.retire(three);
+}
+
+#[test]
+fn a_hold_goes_after_the_last_frame_so_the_seats_order_is_the_holds_order() {
+    brand!(order);
+    let Bench {
+        mut chain,
+        mut handles,
+        queues,
+        mut engine,
+    } = bench::<order::Tx>();
+    let first = handles.remove(0);
+    let second = handles.remove(0);
+    let third = handles.remove(0);
+    let fourth = handles.remove(0);
+    assert_eq!(hold(&mut chain, first, 8, 4, 0x11).get(), 0);
+    let middle = hold(&mut chain, second, 8, 4, 0x22);
+    // The first two are held; the second is given back, and the next hold
+    // goes after the first, into the seat the second left: no frame is
+    // held after it.
+    let _second = chain.give_back(middle).expect("held");
+    assert_eq!(hold(&mut chain, third, 8, 4, 0x33).get(), 1);
+    // A hole in the middle is passed over and not filled: the next hold
+    // goes after the last frame held.
+    let third = chain.give_back(Index::FIRST).expect("held");
+    assert_eq!(hold(&mut chain, fourth, 8, 4, 0x44).get(), 2);
+    // Seat 2 is the last: the hole in front of it takes nothing.
+    match chain.hold(
+        third,
+        TxMpdu {
+            at: 8,
+            length: 4,
+            hardware_mic_length: 0,
+        },
+        TxEntry::default(),
+        TxCapacity::Minimal,
+    ) {
+        Err((TxHoldRefused::Full, _third)) => {}
+        _ => panic!("the hole before the last frame is not filled"),
+    }
+    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
+    // On the air: the frame held at seat 1, then the one at seat 2.
+    assert_eq!(
+        engine.asked,
+        [Asked::Start {
+            queue: MacTxQueueIndex::Two,
+            head: link(&chain, 1)
+        }]
+    );
+    assert_eq!(words(&chain)[1].1, link(&chain, 2));
     chain.reclaim(reset_part(), TxRight::Busy(busy));
     let TxQueues {
         zero, one, three, ..
