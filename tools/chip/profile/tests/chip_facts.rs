@@ -16,9 +16,8 @@
 //! The sources are a chip's resolved facts (`oer-tools-chip-facts`: its
 //! layers from the ISA to the board), its `LAYOUT` (generated from those
 //! facts and the chip's stack policy; the linker scripts and the bootstrap
-//! read it), the stage-two header and the zeroed sections of
-//! `oer-chips-family-platform-layout` and the S31 reset-cause table of
-//! `oer-chips-esp32s31-knowledge`.
+//! read it), and the stage-two header and the zeroed sections of
+//! `oer-chips-family-platform-layout`.
 
 use std::{collections::BTreeSet, mem::offset_of};
 
@@ -362,14 +361,4 @@ fn a_changed_core_fact_on_any_side_is_reported() {
     let mut one_hart = layout;
     one_hart.harts = 1;
     assert_eq!(core_mismatches(&base, &one_hart).len(), 1);
-}
-
-#[test]
-fn s31_power_on_code_is_the_reset_cause_table() {
-    use oer_chips_esp32s31_knowledge::reset_cause::ResetCause;
-    let reset_cause = profile("esp32s31")
-        .reset_cause
-        .expect("the S31 stand reads the reset cause");
-    let power_on = u8::try_from(reset_cause.power_on).expect("a reset-cause code fits a byte");
-    assert_eq!(ResetCause::from_code(power_on), ResetCause::ChipPowerOn);
 }

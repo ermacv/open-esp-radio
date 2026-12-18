@@ -307,7 +307,7 @@ impl PowerLoss {
 
 /// Where a chip holds why it last reset: one field of its platform
 /// publication, resolved through the binding index, and the code of a
-/// power-on reset (the chip profile's `[reset-cause]`).
+/// power-on reset (the value the chip profile's `[reset-cause]` names).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResetCauseField {
     /// The address of the word holding the field.
@@ -348,11 +348,14 @@ impl ResetCauseField {
             }
             _ => return Err(format!("no MMIO register {register}")),
         };
+        let power_on = model
+            .field_value(&profile.field, &profile.power_on)
+            .ok_or_else(|| format!("{} has no value {}", profile.field, profile.power_on))?;
         Ok(Self {
             address,
             bit_offset: field.low.to_u32(),
             bit_width: u32::from(field.width.to_u8()),
-            power_on: profile.power_on,
+            power_on,
         })
     }
 
