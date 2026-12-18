@@ -1696,14 +1696,12 @@ async fn power_turn<'a, 'q, 't>(
     record: &mut PowerRecord,
     open: RfOpen<'a, 'q, 't>,
     sensor: PoweredTemperature<'a>,
-    access: RadioAccess,
-    clocks_on: WifiClocksOn,
+    running: WifiClocked,
     timer: &RadioTimer<'_>,
-    platform: &mut (),
     dac: &FirstDac,
 ) -> Result<PowerTurned<'a, 'q, 't>, Failure> {
     let began = timer.now();
-    let mut closed = oer_chips_esp32s31_radio_phy::close::<_, _>(open, &sensor, platform)
+    let mut closed = oer_chips_esp32s31_radio_phy::close::<_, _>(open, &sensor, &mut ())
         .map_err(|_| (POWER_TURN, 0))?;
     // The override's release after `phy_close_rf`: the sensor's owner's.
     let off = sensor.switch_off();
@@ -1711,7 +1709,7 @@ async fn power_turn<'a, 'q, 't>(
     let began = timer.now();
     let (clocked, first) = {
         let radio = closed.radio();
-        let powered = WifiClocked::from_running(access, clocks_on).release_clocks(radio);
+        let powered = running.release_clocks(radio);
         let absent = radio.leave_coex(held.coex.take().ok_or((POWER_TURN, 2))?);
         let cold = powered.power_down(radio, &absent);
         power_words_into(&mut record.last_down, radio, off.observe_power_word());
@@ -1794,8 +1792,10 @@ impl PhyObserver for &mut ConversionTally<'_> {
 /// A tracking pass now at `threshold`: at zero the common and the transmit
 /// branches are due, and the vendor's threshold is set again after it; at
 /// the vendor's a branch runs only where the temperature moved by it. The
-/// pass's conversions and its time in microseconds.
-async fn track_now<'a, 'q, 't>(
+/// pass's conversions and its time in microseconds. Never inlined: its
+/// temporaries lie in a frame of their own, beside the PHY's deepest calls.
+#[inline(never)]
+fn track_now<'a, 'q, 't>(
     open: RfOpen<'a, 'q, 't>,
     sensor: &PoweredTemperature<'_>,
     timer: &RadioTimer<'_>,
@@ -2202,10 +2202,6 @@ impl Resting {
 type Life = Result<Lived, Down>;
 
 /// A life that left the parts at rest.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a state is a sum: the parts at rest lie in the worker's frame either way"
-)]
 enum Lived {
     /// Taken down and answered: the next life follows.
     Rested(Rested),
@@ -2609,7 +2605,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     ring: handles,
                 } = parts;
                 let wifi = cold.into_partition(walker);
-                let taken = take_down(open, sensor_on, request.kind, platform, cycles).await;
+                let taken = take_down(open, sensor_on, request.kind, platform, cycles);
                 // A registration let go is made here, the guard gone.
                 let taken = match taken {
                     Taken::Registration { polls } => {
@@ -2830,7 +2826,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
 /// End the PHY's guard as `kind` asks, with the rest of the radio already
 /// taken down: the cycles of the guard's drop, or the registration to make
 /// after it.
-async fn take_down(
+fn take_down(
     open: RfOpen<'_, '_, '_>,
     sensor: PoweredTemperature<'_>,
     kind: service::TakeDownKind,
@@ -3048,7 +3044,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         cycles,
     );
     // What the keeper sent down before its end, given back up.
-    if crate::receive::give_back_down(&receive).is_err() {
+    if crate::receive::give_back_down(receive).is_err() {
         turns.access = Some((access, clocks_on));
         failed!(Receiving::Stopped, phase::RING, 0x41)
     }
@@ -3068,10 +3064,8 @@ async fn turn<'h, 'q, 'p, 'e>(
                 &mut *record,
                 open,
                 sensor,
-                access,
-                clocks_on,
+                WifiClocked::from_running(access, clocks_on),
                 timer,
-                platform,
                 &dac
             )) {
                 Ok(turned) => {
@@ -3113,9 +3107,9 @@ async fn turn<'h, 'q, 'p, 'e>(
                 }
                 service::TurnKind::CloseWakeAndTrack(threshold) => {
                     match apart!(close_and_wake(open, sensor, timer, platform, &mut *record)) {
-                        Ok((open, sensor, close_micros, wake_micros)) => apart!(track_now(
-                            open, &sensor, timer, &dac, threshold
-                        ))
+                        Ok((open, sensor, close_micros, wake_micros)) => track_now(
+                            open, &sensor, timer, &dac, threshold,
+                        )
                         .map(|(open, track_micros, conversions, pass)| {
                             (
                                 open,

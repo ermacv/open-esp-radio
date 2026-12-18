@@ -77,10 +77,10 @@ pub(crate) const fn phy_channel(channel: Ghz2_4Channel) -> ChannelRequest {
 const _: () = {
     let mut rows = oer_protocols_ieee80211_wire::channel::Channel::ALL.as_slice();
     while let Some((row, rest)) = rows.split_first() {
-        if let Some(channel) = row.ghz2_4_channel() {
-            if phy_channel(channel).frequency.mhz() != channel.center_frequency_mhz() {
-                panic!("a 2.4-GHz channel's centre is outside the PHY's frequency table");
-            }
+        if let Some(channel) = row.ghz2_4_channel()
+            && phy_channel(channel).frequency.mhz() != channel.center_frequency_mhz()
+        {
+            panic!("a 2.4-GHz channel's centre is outside the PHY's frequency table");
         }
         rows = rest;
     }
