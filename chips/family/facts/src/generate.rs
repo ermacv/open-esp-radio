@@ -1125,7 +1125,7 @@ mod tests {
             "entry_loop_step_bytes: 4,",
             "image_segment_bytes: 4,",
             "stack_bytes: 16,",
-            "vector_table_bytes: 256,",
+            "vector_table_bytes: 64,",
             "flash_tuning_page_bytes: 0x1000,",
         ] {
             assert!(layout.contains(field), "{field}\n{layout}");
@@ -1259,7 +1259,7 @@ mod tests {
     fn a_vector_table_alignment_that_no_hart_s_table_keeps_is_refused() {
         let mut facts = tracked("esp32s31");
         let interrupts = facts.interrupts.as_mut().unwrap();
-        assert_eq!(interrupts.vector_table_alignment_bytes, 256);
+        assert_eq!(interrupts.vector_table_alignment_bytes, 64);
         interrupts.vector_table_alignment_bytes = 512;
         assert!(
             Vectors::of(&facts)
