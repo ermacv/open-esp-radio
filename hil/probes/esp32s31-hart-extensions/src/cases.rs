@@ -52,9 +52,9 @@ ext_lbu_word:
     .popsection
 
     // CLIC: a table `mtvt` names lies on the facts'
-    // `vector-table-alignment-bytes`, as the runtime's does. A trap vector
-    // table lies where the runtime's (`.trap.mtvt`) does, in the executable
-    // `.isr.text`.
+    // `vector-table-alignment-bytes` (64 on the S31), as the runtime's
+    // does. A trap vector table lies where the runtime's (`.trap.mtvt`)
+    // does, in the executable `.isr.text`.
     .pushsection .trap.ext_vectors, "a", @progbits
     .balign {vector_alignment}
     .type ext_vectors, @object

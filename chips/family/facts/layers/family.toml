@@ -71,9 +71,14 @@ vector-table-hart-slots = 64
 # SOURCE: RISC-V CLIC v0.9 (riscv-fast-interrupt, tag v0.9, faa80cf6)
 # `src/clic.adoc:815-825` ("New xtvec CSR Mode for CLIC": base with six low
 # zero bits) and `:896-900` ("New xtvt CSRs").
-# The S31's own `mtvt` alignment is in no record yet (`tasks/698`'s stand
-# read); the table lies on its size, 64 words, until that read names it.
-vector-table-alignment-bytes = 256
+# The S31's `mtvt` keeps bits 6-11 of what is written and reads bits 0-5 as
+# zero: its table lies on 64 bytes, the least the CLIC text allows, not on
+# the table's size.
+#
+# SOURCE: stand run `hart-extensions-1797609096842717926` (s31-a, head
+# 453fe3d06, case `mtvt-low-bits` on hart 1): `mtvt` written 0x2f004fff read
+# back 0x2f004fc0, restored 0x2f004800.
+vector-table-alignment-bytes = 64
 mtvec-alignment-bytes = 64
 exception-entry-symbol = "_start_trap"
 # SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clic_reg.h`
