@@ -35,8 +35,11 @@ pub(crate) enum Tag {
     Variant,
     Subprogram,
     Parameter,
-    /// A type whose size is its own (base, pointer, ...) or its target's.
+    /// A type whose size is its own (base, ...) or its target's (a
+    /// typedef, a qualifier).
     Type,
+    /// A pointer or a reference: its size is its own, never its target's.
+    Pointer,
     Array,
     Subrange,
     Other,
@@ -62,7 +65,8 @@ pub(crate) struct Entry {
 }
 
 /// What a type is: its qualified name, its size where it states one, the
-/// type it stands for (a typedef, a qualifier, an array's element).
+/// type it stands for (a typedef, a qualifier, an array's element; never a
+/// pointer's target).
 #[derive(Clone, Debug, Default)]
 struct TypeEntry {
     name: String,
@@ -158,6 +162,17 @@ impl Facts {
         let mut types: BTreeMap<usize, TypeEntry> = BTreeMap::new();
         for (index, entry) in entries.iter().enumerate() {
             match entry.tag {
+                Some(Tag::Pointer) => {
+                    types.insert(
+                        entry.offset,
+                        TypeEntry {
+                            name: entry.name.clone().unwrap_or_default(),
+                            bytes: entry.bytes,
+                            ty: None,
+                            array: None,
+                        },
+                    );
+                }
                 Some(Tag::Composite | Tag::Type) => {
                     types.insert(
                         entry.offset,
@@ -521,6 +536,16 @@ fn number(value: gimli::AttributeValue<SliceReader<'_>>) -> Option<u64> {
     value.udata_value()
 }
 
+/// The size an entry of `tag` has: the `byte_size` it states; a pointer
+/// that states none has its unit's address size (DWARF 5, 5.3: a pointer
+/// type's size defaults to the target's address size).
+fn stated_bytes(tag: Option<Tag>, byte_size: Option<u64>, address_size: u8) -> Option<u64> {
+    match tag {
+        Some(Tag::Pointer) => byte_size.or(Some(u64::from(address_size))),
+        _ => byte_size,
+    }
+}
+
 /// The debug-information offset a reference attribute names.
 fn reference(
     unit: &gimli::Unit<SliceReader<'_>>,
@@ -594,8 +619,10 @@ pub(crate) fn walk(elf: &[u8], root: &str) -> Result<Vec<Entry>> {
                 gimli::DW_TAG_variant => Some(Tag::Variant),
                 gimli::DW_TAG_subprogram => Some(Tag::Subprogram),
                 gimli::DW_TAG_formal_parameter => Some(Tag::Parameter),
+                gimli::DW_TAG_pointer_type
+                | gimli::DW_TAG_reference_type
+                | gimli::DW_TAG_rvalue_reference_type => Some(Tag::Pointer),
                 gimli::DW_TAG_base_type
-                | gimli::DW_TAG_pointer_type
                 | gimli::DW_TAG_typedef
                 | gimli::DW_TAG_const_type
                 | gimli::DW_TAG_volatile_type
@@ -609,7 +636,7 @@ pub(crate) fn walk(elf: &[u8], root: &str) -> Result<Vec<Entry>> {
             // any other entry keeps its place in the tree alone.
             let (named, typed, sized) = match tag {
                 Some(Tag::Namespace) => (true, false, false),
-                Some(Tag::Composite | Tag::Type) => (true, true, true),
+                Some(Tag::Composite | Tag::Type | Tag::Pointer) => (true, true, true),
                 Some(Tag::Member) => (true, true, false),
                 Some(Tag::Array) => (false, true, true),
                 Some(Tag::Subprogram | Tag::Parameter) => (false, true, false),
@@ -645,7 +672,13 @@ pub(crate) fn walk(elf: &[u8], root: &str) -> Result<Vec<Entry>> {
                     })
                     .flatten(),
                 bytes: sized
-                    .then(|| attribute(gimli::DW_AT_byte_size).and_then(number))
+                    .then(|| {
+                        stated_bytes(
+                            tag,
+                            attribute(gimli::DW_AT_byte_size).and_then(number),
+                            unit.header.address_size(),
+                        )
+                    })
                     .flatten(),
                 ty: typed
                     .then(|| attribute(gimli::DW_AT_type).and_then(|value| reference(&unit, value)))

@@ -18,10 +18,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Copies of at least this many bytes in a future's poll are listed, and
-/// futures of at least this many bytes are listed with their waits'
-/// members.
+/// Copies of at least this many bytes in a future's poll are listed.
 pub const VALUE_BYTES: u64 = 1024;
+
+/// Futures of at least this many bytes are listed with their waits'
+/// members.
+pub const HELD_FUTURE_BYTES: u64 = 512;
 
 /// A wait's members of at least this many bytes are listed.
 pub const MEMBER_BYTES: u64 = 128;
@@ -177,12 +179,12 @@ impl Futures {
         out.push('\n');
         push_line!(
             out,
-            "what each future of at least {VALUE_BYTES} B holds across each wait (members of at least {MEMBER_BYTES} B):"
+            "what each future of at least {HELD_FUTURE_BYTES} B holds across each wait (members of at least {MEMBER_BYTES} B):"
         );
         for future in self
             .futures
             .iter()
-            .filter(|future| future.bytes >= VALUE_BYTES)
+            .filter(|future| future.bytes >= HELD_FUTURE_BYTES)
         {
             push_line!(out, "{} ({} B):", future.name, future.bytes);
             for wait in &future.waits {
