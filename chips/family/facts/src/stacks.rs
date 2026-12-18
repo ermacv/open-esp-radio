@@ -140,7 +140,7 @@ mod tests {
     fn only_a_stack_s_size_is_a_size_environment() {
         assert!(is_size_environment("OPEN_RADIO_STACK_HART1_BYTES"));
         assert!(is_size_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
-        assert!(!is_size_environment("OPEN_RADIO_TASK_STACK_GUARD"));
+        assert!(!is_size_environment("OPEN_RADIO_STACK_GUARD"));
         assert!(!is_size_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
         assert!(!is_size_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
         assert!(!is_size_environment("OPEN_RADIO_LAYOUT_SEED"));

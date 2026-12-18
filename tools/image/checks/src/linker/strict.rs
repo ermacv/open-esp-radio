@@ -46,25 +46,25 @@ pub struct Spec {
     #[serde(default)]
     pub harts: Vec<u32>,
     /// The interrupt-stack sizes the image declares for harts whose bound
-    /// is not proven (`[package.metadata.open-radio] irq-stack`).
+    /// is not proven (`[package.metadata.open-radio] isr-stack`).
     #[serde(default)]
-    pub irq_stacks: Vec<super::irq_stacks::DeclaredIrqStack>,
-    /// The task-stack sizes the image declares for harts whose bound is
-    /// not proven (`[package.metadata.open-radio] task-stack`).
+    pub isr_stacks: Vec<super::isr_stacks::DeclaredIsrStack>,
+    /// The stack sizes the image declares for harts whose bound is
+    /// not proven (`[package.metadata.open-radio] stack`).
     #[serde(default)]
-    pub task_stacks: Vec<super::task_stack::DeclaredTaskStack>,
+    pub stacks: Vec<super::stack::DeclaredMainStack>,
     /// The margin above a proven stack bound the image chose
     /// (`stack-margin-percent`); absent, the stack policy's.
     #[serde(default)]
     pub stack_margin_percent: Option<u32>,
     /// Whether the image places its interrupt stacks' guards
-    /// (`irq-stack-guard`).
+    /// (`isr-stack-guard`).
     #[serde(default)]
-    pub irq_stack_guard: oer_tools_chip_profile::policy::StackGuard,
+    pub isr_stack_guard: oer_tools_chip_profile::policy::StackGuard,
     /// Whether the image places its task stacks' guards
-    /// (`task-stack-guard`).
+    /// (`stack-guard`).
     #[serde(default)]
-    pub task_stack_guard: oer_tools_chip_profile::policy::StackGuard,
+    pub stack_guard: oer_tools_chip_profile::policy::StackGuard,
     /// The highest hot level the image takes (`hot`); absent, none.
     #[serde(default)]
     pub hot: Option<super::hot::Level>,
@@ -102,7 +102,7 @@ impl Spec {
         )?
         .for_image(&self.harts)?
         .with_image_stack_margin(self.stack_margin_percent)
-        .with_image_guards(self.irq_stack_guard, self.task_stack_guard);
+        .with_image_guards(self.isr_stack_guard, self.stack_guard);
         let profile = policy.runtime_profile(&profile)?;
         // Compiler facts are an input of the link: the list the wrapper
         // wrote beside this link's output names every crate's facts.
@@ -123,7 +123,7 @@ impl Spec {
             },
             inputs,
         )?;
-        image.hold_irq_stacks_to(&policy)?;
+        image.hold_isr_stacks_to(&policy)?;
         Ok(Some((image, profile, policy)))
     }
 }
@@ -227,11 +227,11 @@ pub struct Placement {
     #[serde(default)]
     pub unplaced: Vec<Unplaced>,
     #[serde(default)]
-    pub irq_stacks: Vec<super::irq_stacks::Allocation>,
+    pub isr_stacks: Vec<super::isr_stacks::Allocation>,
     /// The per-hart task stacks, each sized from its proven bound or the
     /// image's declaration.
     #[serde(default)]
-    pub task_stacks: Vec<super::task_stack::Allocation>,
+    pub stacks: Vec<super::stack::Allocation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<Fingerprint>,
 }
@@ -328,8 +328,8 @@ impl Placement {
             functions,
             objects: Vec::new(),
             unplaced: Vec::new(),
-            irq_stacks: Vec::new(),
-            task_stacks: Vec::new(),
+            isr_stacks: Vec::new(),
+            stacks: Vec::new(),
             fingerprint: None,
         })
     }
@@ -498,8 +498,8 @@ pub(super) fn analyze(
     inputs: &mut Inputs,
 ) -> Result<Placement> {
     let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
-        if !spec.task_stacks.is_empty() {
-            return Err("the image declares task-stack sizes, but its chip has no memory map and interrupt contract".into());
+        if !spec.stacks.is_empty() {
+            return Err("the image declares stack sizes, but its chip has no memory map and interrupt contract".into());
         }
         return Ok(Placement::default());
     };
@@ -529,15 +529,15 @@ pub(super) fn analyze(
         .collect::<Result<Vec<_>>>()?;
     // The task stacks' audit holds the frame coverage both kinds of stack
     // read: a bound that reaches a function of unknown frame is not proven.
-    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
-    let irq_stacks = super::irq_stacks::report_and_select(
+    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_stacks())?;
+    let isr_stacks = super::isr_stacks::report_and_select(
         fs,
         directory,
         &stacks,
-        &spec.irq_stacks,
+        &spec.isr_stacks,
         &audit.coverage.unreviewed_at,
     )?;
-    let free = free_after_stacks(&stacks, placement.free_sram(), &irq_stacks)?;
+    let free = free_after_stacks(&stacks, placement.free_sram(), &isr_stacks)?;
     let mut placement = Placement::select(&requested, sections.code, free)?;
     let selection = data_selection(&image, &stacks, sections.data)?;
     placement.objects = selection.objects;
@@ -551,9 +551,9 @@ pub(super) fn analyze(
         )
         .into());
     }
-    placement.irq_stacks = irq_stacks;
-    placement.task_stacks =
-        super::task_stack::report_and_select(fs, directory, &audit, &policy, &spec.task_stacks)?;
+    placement.isr_stacks = isr_stacks;
+    placement.stacks =
+        super::stack::report_and_select(fs, directory, &audit, &policy, &spec.stacks)?;
     Ok(placement)
 }
 
@@ -564,7 +564,7 @@ pub(super) fn analyze(
 pub(super) fn free_after_stacks(
     stacks: &InterruptStacks,
     free_sram: u64,
-    selected: &[super::irq_stacks::Allocation],
+    selected: &[super::isr_stacks::Allocation],
 ) -> Result<u64> {
     let mut placeholders = 0_u64;
     let mut sized = 0_u64;
@@ -649,10 +649,10 @@ pub(super) fn verify(
         .into());
     }
     placement.unplaced = second.unplaced;
-    super::irq_stacks::verify(&stacks, &placement.irq_stacks)?;
-    if !placement.task_stacks.is_empty() {
-        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_task_stacks())?;
-        super::task_stack::verify(&audit, &placement.task_stacks)?;
+    super::isr_stacks::verify(&stacks, &placement.isr_stacks)?;
+    if !placement.stacks.is_empty() {
+        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_stacks())?;
+        super::stack::verify(&audit, &placement.stacks)?;
     }
     Ok(())
 }

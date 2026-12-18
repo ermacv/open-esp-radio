@@ -85,7 +85,7 @@ hold (its bound with the stack policy's or the image's margin, or the size
 the image declares); the guard is the stack policy's, written into the
 image's profile, and zero where the image declines it (no guard bytes and no
 rounding to it). No maximum applies. A chip states no guard: a chip file
-naming `irq-stack-guard-bytes` is refused. The chip states its debug
+naming `isr-stack-guard-bytes` is refused. The chip states its debug
 triggers per hart (`debug-triggers`, generated as the platform port's
 `DEBUG_TRIGGERS`), which the runtime's guard triggers are checked against at
 compile time.
@@ -104,12 +104,12 @@ it writes is in git:
 
 - `tracked_layout`: a chip's `LAYOUT` (`oer-chips-family-platform-layout`), from
   its facts and its stack policy's analysis placeholders
-  `analysis_task_stack_bytes` and `analysis_irq_stack_bytes`
+  `analysis_stack_bytes` and `analysis_isr_stack_bytes`
   (`chips/<id>/facts/stack.toml`), which its layout crate's build writes
   and every `--defsym` of the linker scripts comes from;
 - `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
   entry-address declarations, every used hart's assembly line entries
-  (`RUNTIME_IRQ_ENTRIES` around the hand-written entry and exit of `vectors.s`),
+  (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
   every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
   `[hart-entry] pma` program `Pma` renders over the family's `[pma]` CSRs:
   every entry disabled, then the ascending top-of-range chain, each write read

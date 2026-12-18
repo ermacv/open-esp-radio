@@ -402,7 +402,7 @@ mod tests {
     }
 
     #[test]
-    fn the_chip_states_no_task_stack_size_the_link_sizes_it() {
+    fn the_chip_states_no_stack_size_the_link_sizes_it() {
         let placement = Profile::load(&repository(), Path::new(ROOT), "esp32s31")
             .unwrap()
             .facts
@@ -452,12 +452,12 @@ mod tests {
             .facts
             .interrupts
             .unwrap();
-        assert!(contract.irq_stack_guard_bytes.is_empty());
+        assert!(contract.isr_stack_guard_bytes.is_empty());
         let policy: crate::policy::StackPolicy =
             toml::from_str(include_str!("../../../../chips/esp32s31/facts/stack.toml")).unwrap();
         policy.validate().unwrap();
         assert_eq!(
-            policy.irq_stack_guard_bytes,
+            policy.isr_stack_guard_bytes,
             BTreeMap::from([(0, 4096), (1, 1024)])
         );
     }

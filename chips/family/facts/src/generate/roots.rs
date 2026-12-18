@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(named(RootKind::StageEntry), ["_runtime_start"]);
         assert_eq!(named(RootKind::ExceptionEntry), ["_start_trap"]);
         let entries = (vectors.lines - 1) * vectors.harts;
-        for (kind, count) in [("_runtime_irq_h", entries), ("__oer_interrupt_h", entries)] {
+        for (kind, count) in [("_runtime_isr_h", entries), ("__oer_interrupt_h", entries)] {
             assert_eq!(
                 roots
                     .iter()
@@ -203,7 +203,7 @@ mod tests {
         }
         assert_eq!(
             named(RootKind::VectorEntry { hart: 1, line: 5 }),
-            ["_runtime_irq_h1_l5"]
+            ["_runtime_isr_h1_l5"]
         );
         assert_eq!(
             named(RootKind::Handler { hart: 0, line: 47 }),

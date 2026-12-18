@@ -76,7 +76,7 @@
 #define DATAGRAM_CAPACITY 2048
 #define MAX_PHASE_MS 600000
 #define TASK_PRIORITY 10
-#define TASK_STACK 4096
+#define STACK 4096
 /* How long after its end a run's counting may take to confirm it stopped. */
 #define STOP_CONFIRM_MS 2000
 /* The run task samples lwIP's 16-bit counters this often and adds their
@@ -624,7 +624,7 @@ static bool start_counting(uint32_t run, uint16_t port)
     static uint8_t stale[DATAGRAM_CAPACITY];
     while (recv(s_socket, stale, sizeof(stale), MSG_DONTWAIT) >= 0) {
     }
-    return xTaskCreate(receiver, "udp-rx", TASK_STACK, (void *)(uintptr_t)run, TASK_PRIORITY,
+    return xTaskCreate(receiver, "udp-rx", STACK, (void *)(uintptr_t)run, TASK_PRIORITY,
                        NULL) == pdPASS;
 }
 
@@ -872,7 +872,7 @@ static void command_rx(char **argv, int argc)
         reply_error("RX", "start");
         return;
     }
-    if (xTaskCreate(run_task, "udp-rx-run", TASK_STACK, (void *)(uintptr_t)s_run,
+    if (xTaskCreate(run_task, "udp-rx-run", STACK, (void *)(uintptr_t)s_run,
                     TASK_PRIORITY + 1, NULL) != pdPASS) {
         /* The counter runs to the run's end with nobody to confirm it. */
         s_state = RUN_FAULTED;

@@ -13,7 +13,7 @@
 //! function-frame reporting limit: the image is compiled with every image
 //! flag (frame records included), and the
 //! whole-stack check has nothing to bound. A policy that names stacks names the
-//! coverage review and, for every core of the chip (`[core.N.task_stack]` and
+//! coverage review and, for every core of the chip (`[core.N.stack]` and
 //! `[core.N.interrupt_stack]`), either the stack's proven root or
 //! `unused = true`, and a bootstrap image's stack where the image has one.
 //! The gate proves an unused stack: nothing in the image starts the core,
@@ -58,12 +58,12 @@ pub struct StackPolicy {
     /// a placeholder to link and analyse with, no limit. Nothing is gated
     /// against it.
     #[serde(default)]
-    pub analysis_task_stack_bytes: Option<u32>,
+    pub analysis_stack_bytes: Option<u32>,
     /// What the first, analysis-only link places for every used interrupt
     /// stack: a placeholder to link and analyse with, no limit. The chip's
     /// generated layout carries it; nothing is gated against it.
     #[serde(default)]
-    pub analysis_irq_stack_bytes: Option<u32>,
+    pub analysis_isr_stack_bytes: Option<u32>,
     /// Reviewed frames above the move limit, scoped to each ELF of the image.
     #[serde(default)]
     pub frame_exceptions: FrameExceptions,
@@ -82,19 +82,19 @@ pub struct StackPolicy {
     /// two of at least 16 bytes, its NAPOT watch (debug trigger 2). An image
     /// that declines the guard places none ([`StackGuard`]).
     #[serde(default)]
-    pub irq_stack_guard_bytes: BTreeMap<u32, u32>,
+    pub isr_stack_guard_bytes: BTreeMap<u32, u32>,
     /// The guard below each used hart's task stack, by hart: a power of two
     /// of at least 16 bytes, its NAPOT watch (debug trigger 0).
     #[serde(default)]
-    pub task_stack_guard_bytes: BTreeMap<u32, u32>,
+    pub stack_guard_bytes: BTreeMap<u32, u32>,
     /// The image's choice of the interrupt stacks' guard; not in the policy
-    /// file (`[package.metadata.open-radio] irq-stack-guard`).
+    /// file (`[package.metadata.open-radio] isr-stack-guard`).
     #[serde(skip)]
-    pub irq_stack_guard: StackGuard,
+    pub isr_stack_guard: StackGuard,
     /// The image's choice of the task stacks' guard; not in the policy file
-    /// (`[package.metadata.open-radio] task-stack-guard`).
+    /// (`[package.metadata.open-radio] stack-guard`).
     #[serde(skip)]
-    pub task_stack_guard: StackGuard,
+    pub stack_guard: StackGuard,
 }
 
 /// Whether an image places a kind of stack's guards.
@@ -111,7 +111,7 @@ pub enum StackGuard {
 
 impl StackGuard {
     /// The value the runtime's build script reads
-    /// ([`IRQ_STACK_GUARD_ENV`], [`TASK_STACK_GUARD_ENV`]).
+    /// ([`ISR_STACK_GUARD_ENV`], [`STACK_GUARD_ENV`]).
     pub const fn name(self) -> &'static str {
         match self {
             Self::Placed => "placed",
@@ -123,11 +123,11 @@ impl StackGuard {
 /// The variable that carries an image's choice of the interrupt stacks'
 /// [`StackGuard`] to the runtime's build script, which compiles the guard's
 /// arming only when it is placed.
-pub const IRQ_STACK_GUARD_ENV: &str = "OPEN_RADIO_IRQ_STACK_GUARD";
+pub const ISR_STACK_GUARD_ENV: &str = "OPEN_RADIO_ISR_STACK_GUARD";
 
 /// The variable that carries an image's choice of the task stacks'
 /// [`StackGuard`] to the runtime's build script.
-pub const TASK_STACK_GUARD_ENV: &str = "OPEN_RADIO_TASK_STACK_GUARD";
+pub const STACK_GUARD_ENV: &str = "OPEN_RADIO_STACK_GUARD";
 
 /// The variable that carries the harts an image runs, one bit a hart, to
 /// the runtime's build script: it generates line entries, vector tables and
@@ -194,7 +194,7 @@ impl<'a> StackRoot<'a> {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CoreStacks {
-    pub task_stack: Slot<TaskStack>,
+    pub stack: Slot<MainStack>,
     pub interrupt_stack: Slot<InterruptStack>,
 }
 
@@ -269,7 +269,7 @@ impl<T: Launched> Slot<T> {
     }
 }
 
-impl Launched for TaskStack {
+impl Launched for MainStack {
     fn launch(&self) -> Option<Launch> {
         self.launch
     }
@@ -292,7 +292,7 @@ impl Launched for InterruptStack {
 /// are its hart's ([`StackBounds::runtime`]).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct TaskStack {
+pub struct MainStack {
     /// The symbol of the function that runs on the stack from its top: the
     /// root of the call chains the gate bounds.
     pub root: String,
@@ -379,7 +379,7 @@ pub fn with_margin(bound: u64, margin_percent: u32) -> Result<u64> {
         .ok_or_else(|| format!("a stack of bound {bound} with {margin_percent}% overflows").into())
 }
 
-impl TaskStack {
+impl MainStack {
     fn validate(&self, name: &str) -> Result<()> {
         if self.root.is_empty() {
             return Err(format!("`{name}` names no root function").into());
@@ -514,8 +514,8 @@ impl StackPolicy {
             return Err("the move limit must be positive".into());
         }
         for (name, bytes) in [
-            ("analysis_irq_stack_bytes", self.analysis_irq_stack_bytes),
-            ("analysis_task_stack_bytes", self.analysis_task_stack_bytes),
+            ("analysis_isr_stack_bytes", self.analysis_isr_stack_bytes),
+            ("analysis_stack_bytes", self.analysis_stack_bytes),
         ] {
             if bytes.is_some_and(|bytes| bytes < 16 || bytes % 16 != 0) {
                 return Err(format!("`{name}` must be at least 16 bytes and aligned to 16").into());
@@ -547,8 +547,8 @@ impl StackPolicy {
             }
         }
         for (kind, guards) in [
-            ("interrupt", &self.irq_stack_guard_bytes),
-            ("task", &self.task_stack_guard_bytes),
+            ("interrupt", &self.isr_stack_guard_bytes),
+            ("task", &self.stack_guard_bytes),
         ] {
             for (&hart, &bytes) in guards {
                 if bytes < 16 || !bytes.is_power_of_two() {
@@ -588,24 +588,24 @@ impl StackPolicy {
             if hart as usize != expected {
                 return Err(format!("`core.{expected}` is missing from the stack policy").into());
             }
-            if stacks.task_stack.kind() != stacks.interrupt_stack.kind() {
+            if stacks.stack.kind() != stacks.interrupt_stack.kind() {
                 return Err(format!(
                     "hart {hart} needs both stacks used, both launch templates or both unused"
                 )
                 .into());
             }
-            if hart == 0 && stacks.task_stack.template().is_some() {
+            if hart == 0 && stacks.stack.template().is_some() {
                 return Err("core 0 runs every image; it is no launch template".into());
             }
             if let Some(task) = stacks
-                .task_stack
+                .stack
                 .used()
-                .or_else(|| stacks.task_stack.template())
+                .or_else(|| stacks.stack.template())
             {
-                task.validate(&format!("core.{hart}.task_stack"))?;
-                if self.analysis_task_stack_bytes.is_none() {
+                task.validate(&format!("core.{hart}.stack"))?;
+                if self.analysis_stack_bytes.is_none() {
                     return Err(
-                        "a policy with task stacks names `analysis_task_stack_bytes`, what the \
+                        "a policy with task stacks names `analysis_stack_bytes`, what the \
                          first link places for each"
                             .into(),
                     );
@@ -632,7 +632,7 @@ impl StackPolicy {
             let stacks = policy.core.get(&hart).ok_or_else(|| {
                 format!("the image declares hart {hart}, which the stack policy does not name")
             })?;
-            if stacks.task_stack.used().is_none() && stacks.task_stack.template().is_none() {
+            if stacks.stack.used().is_none() && stacks.stack.template().is_none() {
                 return Err(format!(
                     "the image declares hart {hart}, whose stacks are unused and no launch template"
                 )
@@ -640,18 +640,18 @@ impl StackPolicy {
             }
         }
         for (&hart, stacks) in &mut policy.core {
-            if stacks.task_stack.template().is_none() {
+            if stacks.stack.template().is_none() {
                 continue;
             }
             if declared.contains(&hart) {
-                if let Slot::Used(stack) = &mut stacks.task_stack {
+                if let Slot::Used(stack) = &mut stacks.stack {
                     stack.clear_launch();
                 }
                 if let Slot::Used(stack) = &mut stacks.interrupt_stack {
                     stack.clear_launch();
                 }
             } else {
-                stacks.task_stack = Slot::Unused(Unused { unused: true });
+                stacks.stack = Slot::Unused(Unused { unused: true });
                 stacks.interrupt_stack = Slot::Unused(Unused { unused: true });
             }
         }
@@ -664,7 +664,7 @@ impl StackPolicy {
     pub fn used_harts(&self) -> u32 {
         self.core
             .iter()
-            .filter(|(_, stacks)| stacks.task_stack.used().is_some())
+            .filter(|(_, stacks)| stacks.stack.used().is_some())
             .filter_map(|(&hart, _)| 1_u32.checked_shl(hart))
             .fold(0, |mask, bit| mask | bit)
     }
@@ -674,7 +674,7 @@ impl StackPolicy {
         if self.core.len() != usize::from(cores) {
             return Err(format!("the stack policy names {} cores but the chip has {cores}: every hart needs both stacks", self.core.len()).into());
         }
-        if self.task_stack(boot_hart).is_none() {
+        if self.stack(boot_hart).is_none() {
             return Err(format!("boot hart {boot_hart} needs both stacks").into());
         }
         Ok(())
@@ -684,7 +684,7 @@ impl StackPolicy {
     pub fn unused_task_cores(&self) -> Vec<u32> {
         self.core
             .iter()
-            .filter(|(_, stacks)| stacks.task_stack.used().is_none())
+            .filter(|(_, stacks)| stacks.stack.used().is_none())
             .map(|(&core, _)| core)
             .collect()
     }
@@ -698,12 +698,12 @@ impl StackPolicy {
             .collect()
     }
 
-    pub fn task_stack(&self, hart: u32) -> Option<&TaskStack> {
-        self.core.get(&hart)?.task_stack.used()
+    pub fn stack(&self, hart: u32) -> Option<&MainStack> {
+        self.core.get(&hart)?.stack.used()
     }
 
-    pub fn task_stack_mut(&mut self, hart: u32) -> Option<&mut TaskStack> {
-        match &mut self.core.get_mut(&hart)?.task_stack {
+    pub fn stack_mut(&mut self, hart: u32) -> Option<&mut MainStack> {
+        match &mut self.core.get_mut(&hart)?.stack {
             Slot::Used(stack) => Some(stack),
             Slot::Unused(_) => None,
         }
@@ -719,11 +719,11 @@ impl StackPolicy {
         }
     }
 
-    pub fn runtime_task_stacks(&self) -> Vec<StackRoot<'_>> {
+    pub fn runtime_stacks(&self) -> Vec<StackRoot<'_>> {
         self.core
             .iter()
             .filter_map(|(&hart, stacks)| {
-                let stack = stacks.task_stack.used()?;
+                let stack = stacks.stack.used()?;
                 Some(StackRoot {
                     hart: Some(hart),
                     name: format!("CPU{hart} task stack"),
@@ -747,12 +747,12 @@ impl StackPolicy {
     }
 
     /// This policy with the image's choices of the interrupt stacks' and the
-    /// task stacks' guards (`[package.metadata.open-radio] irq-stack-guard`,
-    /// `task-stack-guard`).
+    /// task stacks' guards (`[package.metadata.open-radio] isr-stack-guard`,
+    /// `stack-guard`).
     #[must_use]
     pub fn with_image_guards(mut self, irq: StackGuard, task: StackGuard) -> Self {
-        self.irq_stack_guard = irq;
-        self.task_stack_guard = task;
+        self.isr_stack_guard = irq;
+        self.stack_guard = task;
         self
     }
 
@@ -762,10 +762,10 @@ impl StackPolicy {
     /// # Errors
     ///
     /// The image places the guard and the policy names none for the hart.
-    pub fn irq_stack_guard_bytes(&self, hart: u32) -> Result<u32> {
+    pub fn isr_stack_guard_bytes(&self, hart: u32) -> Result<u32> {
         guard_bytes(
-            self.irq_stack_guard,
-            &self.irq_stack_guard_bytes,
+            self.isr_stack_guard,
+            &self.isr_stack_guard_bytes,
             hart,
             "interrupt",
         )
@@ -777,10 +777,10 @@ impl StackPolicy {
     /// # Errors
     ///
     /// The image places the guard and the policy names none for the hart.
-    pub fn task_stack_guard_bytes(&self, hart: u32) -> Result<u32> {
+    pub fn stack_guard_bytes(&self, hart: u32) -> Result<u32> {
         guard_bytes(
-            self.task_stack_guard,
-            &self.task_stack_guard_bytes,
+            self.stack_guard,
+            &self.stack_guard_bytes,
             hart,
             "task",
         )
@@ -801,9 +801,9 @@ impl StackPolicy {
     /// # Errors
     ///
     /// The policy names none.
-    pub fn analysis_task_stack_bytes(&self) -> Result<u32> {
-        self.analysis_task_stack_bytes
-            .ok_or_else(|| "the stack policy names no `analysis_task_stack_bytes`".into())
+    pub fn analysis_stack_bytes(&self) -> Result<u32> {
+        self.analysis_stack_bytes
+            .ok_or_else(|| "the stack policy names no `analysis_stack_bytes`".into())
     }
 
     /// Explicit per-hart inputs; absent allocations use that hart's chip default.
@@ -813,14 +813,14 @@ impl StackPolicy {
         let mut variables = Vec::new();
         if !self.core.is_empty() {
             variables.push((
-                IRQ_STACK_GUARD_ENV.to_owned(),
-                self.irq_stack_guard.name().to_owned(),
+                ISR_STACK_GUARD_ENV.to_owned(),
+                self.isr_stack_guard.name().to_owned(),
             ));
         }
         if !self.core.is_empty() {
             variables.push((
-                TASK_STACK_GUARD_ENV.to_owned(),
-                self.task_stack_guard.name().to_owned(),
+                STACK_GUARD_ENV.to_owned(),
+                self.stack_guard.name().to_owned(),
             ));
             variables.push((USED_HARTS_ENV.to_owned(), self.used_harts().to_string()));
         }
@@ -831,8 +831,8 @@ impl StackPolicy {
                 // linker in the second; an unused one has no byte.
                 (
                     Stack::Main,
-                    match stacks.task_stack.used() {
-                        Some(_) => self.analysis_task_stack_bytes,
+                    match stacks.stack.used() {
+                        Some(_) => self.analysis_stack_bytes,
                         None => Some(0),
                     },
                 ),
@@ -866,7 +866,7 @@ impl StackPolicy {
             .memory
             .as_ref()
             .ok_or("task stacks require a memory map")?
-            .task_stacks
+            .stacks
             .region();
         let placement = profile
             .facts
@@ -903,13 +903,13 @@ impl StackPolicy {
             .ok_or("the placement names no rule for the vector table")?
             .bytes = table_bytes;
         // The guards are the policy's and the image's choice, not the chip's.
-        interrupts.irq_stack_guard_bytes = interrupts
+        interrupts.isr_stack_guard_bytes = interrupts
             .harts
             .iter()
-            .map(|&hart| Ok((hart, self.irq_stack_guard_bytes(hart)?)))
+            .map(|&hart| Ok((hart, self.isr_stack_guard_bytes(hart)?)))
             .collect::<Result<_>>()?;
         // A used stack is sized at link time: an interrupt stack's range
-        // lies in SRAM, a task stack's in the region `[memory] task-stacks`
+        // lies in SRAM, a task stack's in the region `[memory] stacks`
         // names, with no size fixed; the region limits it.
         for (&hart, stacks) in &self.core {
             for (stack, kind, region, used) in [
@@ -923,7 +923,7 @@ impl StackPolicy {
                     Stack::Main,
                     "task",
                     task_region,
-                    stacks.task_stack.used().is_some(),
+                    stacks.stack.used().is_some(),
                 ),
             ] {
                 if !used {
@@ -1083,7 +1083,7 @@ mod tests {
         crate::Profile::tracked("esp32s31").unwrap()
     }
     #[test]
-    fn a_used_task_stack_takes_the_placeholder_and_the_link_sizes_it() {
+    fn a_used_stack_takes_the_placeholder_and_the_link_sizes_it() {
         let base = profile();
         let policy = policy();
         let adjusted = policy.runtime_profile(&base).unwrap();
@@ -1110,7 +1110,7 @@ mod tests {
             ("OPEN_RADIO_STACK_HART0_BYTES", "16384"),
             ("OPEN_RADIO_STACK_HART1_BYTES", "0"),
             ("OPEN_RADIO_ISR_STACK_HART1_BYTES", "0"),
-            (TASK_STACK_GUARD_ENV, "placed"),
+            (STACK_GUARD_ENV, "placed"),
         ] {
             assert!(
                 environment.contains(&(expected.0.into(), expected.1.into())),
@@ -1149,13 +1149,13 @@ mod tests {
             image
                 .symbol
                 .iter()
-                .any(|rule| rule.name == "_runtime_irq_h0_l{n}")
+                .any(|rule| rule.name == "_runtime_isr_h0_l{n}")
         );
         assert!(
             !image
                 .symbol
                 .iter()
-                .any(|rule| rule.name.starts_with("_runtime_irq_h1_"))
+                .any(|rule| rule.name.starts_with("_runtime_isr_h1_"))
         );
         assert!(
             policy()
@@ -1205,13 +1205,13 @@ mod tests {
         assert!(with_margin(u64::MAX - 7, 0).is_err());
     }
     #[test]
-    fn a_policy_with_task_stacks_names_the_first_link_s_placeholder() {
+    fn a_policy_with_stacks_names_the_first_link_s_placeholder() {
         let mut policy = policy();
         policy.validate().unwrap();
-        policy.analysis_task_stack_bytes = None;
+        policy.analysis_stack_bytes = None;
         let error = policy.validate().unwrap_err().to_string();
-        assert!(error.contains("analysis_task_stack_bytes"), "{error}");
-        policy.analysis_task_stack_bytes = Some(8);
+        assert!(error.contains("analysis_stack_bytes"), "{error}");
+        policy.analysis_stack_bytes = Some(8);
         assert!(policy.validate().is_err());
     }
     #[test]
@@ -1244,25 +1244,25 @@ mod tests {
     #[test]
     fn the_task_guards_are_the_policy_s_and_a_declining_image_gets_none() {
         let placed = policy();
-        assert_eq!(placed.task_stack_guard_bytes(0).unwrap(), 1024);
+        assert_eq!(placed.stack_guard_bytes(0).unwrap(), 1024);
         let declined = policy().with_image_guards(StackGuard::Placed, StackGuard::Declined);
-        assert_eq!(declined.task_stack_guard_bytes(0).unwrap(), 0);
-        assert_eq!(declined.irq_stack_guard_bytes(0).unwrap(), 4096);
+        assert_eq!(declined.stack_guard_bytes(0).unwrap(), 0);
+        assert_eq!(declined.isr_stack_guard_bytes(0).unwrap(), 4096);
         assert!(
             declined
                 .runtime_environment()
-                .contains(&(TASK_STACK_GUARD_ENV.into(), "declined".into()))
+                .contains(&(STACK_GUARD_ENV.into(), "declined".into()))
         );
         let mut unnamed = policy();
-        unnamed.task_stack_guard_bytes.clear();
-        assert!(unnamed.task_stack_guard_bytes(0).is_err());
+        unnamed.stack_guard_bytes.clear();
+        assert!(unnamed.stack_guard_bytes(0).is_err());
         let mut odd = policy();
-        odd.task_stack_guard_bytes.insert(0, 1000);
+        odd.stack_guard_bytes.insert(0, 1000);
         assert!(odd.validate().is_err());
     }
     fn unused_core() -> CoreStacks {
         CoreStacks {
-            task_stack: Slot::Unused(Unused { unused: true }),
+            stack: Slot::Unused(Unused { unused: true }),
             interrupt_stack: Slot::Unused(Unused { unused: true }),
         }
     }
@@ -1272,8 +1272,8 @@ mod tests {
             coverage_policy: Some("own-memory".into()),
             max_move_bytes: 4096,
             stack_margin_percent: Some(10),
-            analysis_task_stack_bytes: Some(0x4000),
-            analysis_irq_stack_bytes: Some(0x8000),
+            analysis_stack_bytes: Some(0x4000),
+            analysis_isr_stack_bytes: Some(0x8000),
             frame_exceptions: FrameExceptions::default(),
             observed_functions: Vec::new(),
             core: BTreeMap::from([
@@ -1281,7 +1281,7 @@ mod tests {
                 (
                     0,
                     CoreStacks {
-                        task_stack: Slot::Used(TaskStack {
+                        stack: Slot::Used(MainStack {
                             root: "runtime_main".into(),
                             launch: None,
                         }),
@@ -1290,10 +1290,10 @@ mod tests {
                 ),
             ]),
             bootstrap_stack: None,
-            irq_stack_guard_bytes: [(0, 4096), (1, 1024)].into_iter().collect(),
-            task_stack_guard_bytes: [(0, 1024), (1, 1024)].into_iter().collect(),
-            irq_stack_guard: StackGuard::Placed,
-            task_stack_guard: StackGuard::Placed,
+            isr_stack_guard_bytes: [(0, 4096), (1, 1024)].into_iter().collect(),
+            stack_guard_bytes: [(0, 1024), (1, 1024)].into_iter().collect(),
+            isr_stack_guard: StackGuard::Placed,
+            stack_guard: StackGuard::Placed,
         }
     }
     #[test]
@@ -1306,13 +1306,13 @@ mod tests {
                 .interrupts
                 .as_ref()
                 .unwrap()
-                .irq_stack_guard_bytes,
+                .isr_stack_guard_bytes,
             BTreeMap::from([(0, 4096)])
         );
         assert!(
             policy()
                 .runtime_environment()
-                .contains(&(IRQ_STACK_GUARD_ENV.into(), "placed".into()))
+                .contains(&(ISR_STACK_GUARD_ENV.into(), "placed".into()))
         );
         let declining = policy().with_image_guards(StackGuard::Declined, StackGuard::Placed);
         let declined = declining.runtime_profile(&base).unwrap();
@@ -1322,13 +1322,13 @@ mod tests {
                 .interrupts
                 .as_ref()
                 .unwrap()
-                .irq_stack_guard_bytes,
+                .isr_stack_guard_bytes,
             BTreeMap::from([(0, 0)])
         );
         assert!(
             declining
                 .runtime_environment()
-                .contains(&(IRQ_STACK_GUARD_ENV.into(), "declined".into()))
+                .contains(&(ISR_STACK_GUARD_ENV.into(), "declined".into()))
         );
     }
 
@@ -1341,7 +1341,7 @@ mod tests {
             BTreeMap::from([(0, 4095), (1, 1024)]),
         ] {
             let mut invalid = policy();
-            invalid.irq_stack_guard_bytes = guards.clone();
+            invalid.isr_stack_guard_bytes = guards.clone();
             assert!(invalid.validate().is_err(), "{guards:?}");
         }
     }
@@ -1354,7 +1354,7 @@ mod tests {
         let contract = image.facts.interrupts.as_ref().unwrap();
         assert_eq!(contract.harts, [0]);
         // The used hart's guard is the policy's.
-        assert_eq!(contract.irq_stack_guard_bytes, BTreeMap::from([(0, 4096)]));
+        assert_eq!(contract.isr_stack_guard_bytes, BTreeMap::from([(0, 4096)]));
         let bottom = format!("__runtime_isr_stack_hart{}_bottom", 0);
         let range = image
             .facts
@@ -1414,7 +1414,7 @@ mod tests {
                 .contains("stack_margin_percent")
         );
         let mut placeholder = policy();
-        placeholder.analysis_irq_stack_bytes = Some(8);
+        placeholder.analysis_isr_stack_bytes = Some(8);
         assert!(placeholder.validate().is_err());
     }
 
@@ -1425,8 +1425,8 @@ mod tests {
         StackPolicy::load(&fs, &path)
     }
     const CORE_0: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
-        analysis_task_stack_bytes = 0x4000\n\
-        [core.0.task_stack]\nroot = 'runtime_main'\n\
+        analysis_stack_bytes = 0x4000\n\
+        [core.0.stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n";
     #[test]
     fn a_stack_s_bounds_are_the_facts_names_never_the_policy_s() {
@@ -1438,8 +1438,8 @@ mod tests {
         ] {
             let task = format!(
                 "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
-                 analysis_task_stack_bytes = 0x4000\n\
-                 [core.0.task_stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
+                 analysis_stack_bytes = 0x4000\n\
+                 [core.0.stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
             );
             let bootstrap = format!(
                 "{CORE_0}[bootstrap_stack]\nroot = 'main'\n{storage}minimum_free_bytes = 4096\n"
@@ -1455,7 +1455,7 @@ mod tests {
             "{CORE_0}[bootstrap_stack]\nroot = 'main'\nminimum_free_bytes = 4096\n"
         ))
         .unwrap();
-        let [task] = <[StackRoot<'_>; 1]>::try_from(policy.runtime_task_stacks()).unwrap();
+        let [task] = <[StackRoot<'_>; 1]>::try_from(policy.runtime_stacks()).unwrap();
         assert_eq!(task.hart, Some(0));
         assert_eq!(task.bounds, StackBounds::runtime(0, Stack::Main));
         assert_ne!(task.bounds, StackBounds::runtime(0, Stack::Isr));
@@ -1478,7 +1478,7 @@ mod tests {
         for harts in [1, 3, 7] {
             let mut source = CORE_0.to_string();
             for hart in 1..harts {
-                source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
+                source.push_str(&format!("[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
             }
             let policy = parse(&source).unwrap();
             policy.check_cores(harts, 0).unwrap();
@@ -1496,7 +1496,7 @@ mod tests {
     #[test]
     fn an_unused_stack_names_nothing_and_a_gap_or_half_a_core_is_refused() {
         let core_1 = |task: &str, interrupt: &str| {
-            format!("{CORE_0}[core.1.task_stack]\n{task}\n[core.1.interrupt_stack]\n{interrupt}\n")
+            format!("{CORE_0}[core.1.stack]\n{task}\n[core.1.interrupt_stack]\n{interrupt}\n")
         };
         for refused in [
             // unused together with a root, or not unused at all
@@ -1514,8 +1514,8 @@ mod tests {
         let gap = CORE_0.replace("core.0", "core.1");
         assert!(parse(&gap).is_err());
         let unused_zero = CORE_0.replace(
-            "[core.0.task_stack]\nroot = 'runtime_main'\n",
-            "[core.0.task_stack]\nunused = true\n",
+            "[core.0.stack]\nroot = 'runtime_main'\n",
+            "[core.0.stack]\nunused = true\n",
         );
         assert!(parse(&unused_zero).is_err());
         let used = core_1("root = 'core1_main'", "");
@@ -1561,7 +1561,7 @@ mod geometry_tests {
         for harts in [3, 7] {
             let last = harts - 1;
             let mut source = String::from(
-                "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\nanalysis_task_stack_bytes=65536\nirq_stack_guard_bytes={",
+                "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
             );
             source.push_str(
                 &(0..harts)
@@ -1572,14 +1572,14 @@ mod geometry_tests {
             source.push_str("}\n");
             for hart in 0..harts {
                 if hart == 0 || hart == last {
-                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='entry_{hart}'\n[core.{hart}.interrupt_stack]\n"));
+                    source.push_str(&format!("[core.{hart}.stack]\nroot='entry_{hart}'\n[core.{hart}.interrupt_stack]\n"));
                 } else {
-                    source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
+                    source.push_str(&format!("[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
             }
             let policy: StackPolicy = toml::from_str(&source).unwrap();
             policy.validate().unwrap();
-            assert_eq!(policy.runtime_task_stacks().len(), 2);
+            assert_eq!(policy.runtime_stacks().len(), 2);
             let environment = policy.runtime_environment();
             let mut base = crate::Profile::tracked("esp32s31").unwrap();
             base.facts.properties.cores = harts as u8;
@@ -1592,7 +1592,7 @@ mod geometry_tests {
                 .find(|rule| rule.range[0].starts_with("__runtime_stack_hart"))
                 .unwrap()
                 .clone();
-            let irq_template = placement
+            let isr_template = placement
                 .range
                 .iter()
                 .find(|rule| rule.range[0].starts_with("__runtime_isr_stack_hart"))
@@ -1603,7 +1603,7 @@ mod geometry_tests {
                 .retain(|rule| !rule.range[0].ends_with("stack_bottom"));
             for hart in 0..harts {
                 for (stack, template) in
-                    [(Stack::Main, &task_template), (Stack::Isr, &irq_template)]
+                    [(Stack::Main, &task_template), (Stack::Isr, &isr_template)]
                 {
                     let mut rule = template.clone();
                     let StackBounds { bottom, top } = StackBounds::runtime(hart, stack);
@@ -1646,11 +1646,11 @@ mod launch_tests {
     use super::*;
 
     const TEMPLATE: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
-        analysis_task_stack_bytes = 8192\n\
-        irq_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
-        [core.0.task_stack]\nroot = 'runtime_main'\n\
+        analysis_stack_bytes = 8192\n\
+        isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
+        [core.0.stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n\
-        [core.1.task_stack]\nlaunch = 'declared'\nroot = 'runtime_secondary_main_h1'\n\
+        [core.1.stack]\nlaunch = 'declared'\nroot = 'runtime_secondary_main_h1'\n\
         [core.1.interrupt_stack]\nlaunch = 'declared'\n";
 
     fn parse(source: &str) -> Result<StackPolicy> {
@@ -1672,7 +1672,7 @@ mod launch_tests {
         for stack in Stack::ALL {
             assert!(environment.contains(&(stacks::size_environment(1, stack), "0".into())));
         }
-        assert_eq!(policy.runtime_task_stacks().len(), 1);
+        assert_eq!(policy.runtime_stacks().len(), 1);
     }
 
     #[test]
@@ -1681,7 +1681,7 @@ mod launch_tests {
         assert!(policy.unused_task_cores().is_empty());
         assert!(policy.unused_interrupt_cores().is_empty());
         assert_eq!(policy.used_harts(), 0b11);
-        let roots = policy.runtime_task_stacks();
+        let roots = policy.runtime_stacks();
         assert_eq!(roots.len(), 2);
         assert_eq!(roots[1].root, "runtime_secondary_main_h1");
         let environment = policy.runtime_environment();
@@ -1738,13 +1738,13 @@ mod launch_tests {
         .unwrap();
         let policy = StackPolicy::load(&fs, path).unwrap();
         assert_eq!(policy.used_harts(), 0b01);
-        let template = policy.core[&1].task_stack.template().unwrap();
+        let template = policy.core[&1].stack.template().unwrap();
         assert_eq!(template.root, "runtime_secondary_main_h1");
         let declared = policy.for_image(&[0, 1]).unwrap();
         assert_eq!(declared.used_harts(), 0b11);
         assert!(declared.runtime_environment().contains(&(
             "OPEN_RADIO_STACK_HART1_BYTES".into(),
-            declared.analysis_task_stack_bytes().unwrap().to_string()
+            declared.analysis_stack_bytes().unwrap().to_string()
         )));
     }
 }

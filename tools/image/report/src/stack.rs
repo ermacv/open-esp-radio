@@ -2,7 +2,7 @@
 //! the recorded frames against the move limit, the reachability of the
 //! observed functions over the stack bounds, and the task stacks' report.
 //! Each part prints its text report ([`Profiles::render`],
-//! [`Frames::render`], [`Reachability::render`], [`TaskStacks::render`]).
+//! [`Frames::render`], [`Reachability::render`], [`MainStacks::render`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -477,7 +477,7 @@ impl Reachability {
 /// its storage.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TaskStacks {
+pub struct MainStacks {
     /// The analysis' resources, as JSON.
     pub analysis_resources: String,
     /// Functions whose expressions met the analysis' limit.
@@ -491,7 +491,7 @@ pub struct TaskStacks {
     /// The compiler facts' refusals, each with what it names.
     pub refusals: Vec<String>,
     pub coverage: Coverage,
-    pub stacks: Vec<TaskStack>,
+    pub stacks: Vec<MainStack>,
     /// The verified jump into stage two that ends the bootstrap stack's
     /// path, where there is one.
     pub handoff: Option<Handoff>,
@@ -550,7 +550,7 @@ pub struct Reviewed {
 /// One task stack: its root's bound against its storage.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct TaskStack {
+pub struct MainStack {
     pub name: String,
     pub root: String,
     /// The storage symbol, or the bottom and top symbols.
@@ -637,7 +637,7 @@ pub struct Allocated {
     pub source: String,
 }
 
-impl TaskStack {
+impl MainStack {
     /// The bound's state: `proven`, `conditional (…)` or `partial`.
     pub fn state(&self) -> String {
         match self.depth {
@@ -710,7 +710,7 @@ impl TaskStack {
     }
 }
 
-impl TaskStacks {
+impl MainStacks {
     /// The coverage and each stack's bound, budget, headroom, deepest path
     /// and unresolved sites.
     pub fn render(&self) -> String {

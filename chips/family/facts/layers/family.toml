@@ -262,7 +262,7 @@ marks = []
 
 # The staged runtime's placement contract (chips/family/platform/layout/linker/runtime):
 # code and data in PSRAM; the per-hart task stacks in the region the chip's
-# `[memory] task-stacks` names (a range rule's `region = "task-stacks"`);
+# `[memory] stacks` names (a range rule's `region = "stacks"`);
 # interrupt entries, vector tables, interrupt stacks, critical code and data,
 # DMA data and the panic entry and hook in SRAM; the interrupt table's
 # handlers in SRAM or ROM.
@@ -285,13 +285,13 @@ range = [
     # stack's names (chips/family/facts/src/stacks.rs). Sized at link time
     # from the stack's proven bound or the image's declared size
     # (chips/<id>/facts/stack.toml's rule).
-    { stack = "main", region = "task-stacks", per-hart = true },
+    { stack = "main", region = "stacks", per-hart = true },
     { stack = "isr", region = "sram", per-hart = true },
 ]
 symbol = [
     { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },
-    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
-    { name = "_runtime_irq_exit", bytes = 4, region = "sram", presence = "required" },
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "required" },
+    { name = "_runtime_isr_exit", bytes = 4, region = "sram", presence = "required" },
     # Each hart's 64-word vector table (`vector-table-hart-slots`).
     { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
     { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "required" },
@@ -302,7 +302,7 @@ interrupt-handlers = ["sram", "rom"]
 section = [{ prefix = ".critical", region = "sram" }]
 stack-swap = [
     { name = "_start_trap" },
-    { name = "_runtime_irq_h{hart}_l{n}", per-line = true, per-hart = true },
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, per-hart = true },
 ]
 
 # The staged boot's host contract: the stage-two header the image pipeline

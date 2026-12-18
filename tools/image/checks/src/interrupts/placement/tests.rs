@@ -29,7 +29,7 @@ fn inventory() -> (InterruptStacks, Analysis) {
     stacks
         .contract
         .interrupts
-        .irq_stack_guard_bytes
+        .isr_stack_guard_bytes
         .insert(1, 1024);
     stacks.names = BTreeMap::from([
         (Address::new(0x5000_1000), "alpha::small".into()),

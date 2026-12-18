@@ -486,8 +486,8 @@ fn an_exit_that_lets_interrupts_in_after_masking_fails() {
 #[test]
 fn an_exit_that_moves_sp_below_its_frame_fails() {
     let deep = broken(
-        "_runtime_irq_exit:\n",
-        "_runtime_irq_exit:\n    addi sp, sp, -1024\n    sw zero, 0(sp)\n    addi sp, sp, 1024\n",
+        "_runtime_isr_exit:\n",
+        "_runtime_isr_exit:\n    addi sp, sp, -1024\n    sw zero, 0(sp)\n    addi sp, sp, 1024\n",
     );
     assert!(failure(&deep).contains("moves sp below its frame on its way out"));
 }

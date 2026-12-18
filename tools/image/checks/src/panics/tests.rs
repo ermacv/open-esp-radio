@@ -333,7 +333,7 @@ fn the_pac_layer_is_budgeted_like_the_others() {
 #[test]
 fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
     let (fs, policy) = crate::stack::tests::policy_with(
-        "schema = 6\nmax_move_bytes = 4096\nanalysis_task_stack_bytes = 1024\n",
+        "schema = 6\nmax_move_bytes = 4096\nanalysis_stack_bytes = 1024\n",
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);

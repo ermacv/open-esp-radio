@@ -60,7 +60,7 @@ instance = "USB_DEVICE"
 interrupt = "USB_SERIAL_JTAG"
 registers = ["INT_CLR"]
 observes = ["INT_ST"]
-irq-side = true
+isr-side = true
 description = "The interrupt handler reads INT_ST and acknowledges exactly what it read in INT_CLR; the task owns the FIFO, its configuration and the interrupt enables, which the handler never touches."
 sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG"]
 
@@ -209,7 +209,7 @@ instance = "TIMG0"
 registers = ["INT_RAW_TIMERS", "INT_ST_TIMERS"]
 triggers = [{ register = "INT_CLR_TIMERS", fields = ["T0_INT_CLR"] }]
 interrupt = "TIMERGRP0_T0"
-irq-side = true
+isr-side = true
 description = "The group's whole raw/masked status words and T0's acknowledgement strobe; the program owner holds the enable word. T0 is the only interrupt consumer; the watchdog uses reset actions, and T1/WDT CLR strobes remain unclaimed."
 sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "HW7_S31_TIMG0_20261026"]
 
@@ -230,7 +230,7 @@ instance = "TIMG1"
 registers = ["INT_RAW_TIMERS", "INT_ST_TIMERS"]
 triggers = [{ register = "INT_CLR_TIMERS", fields = ["T0_INT_CLR"] }]
 interrupt = "TIMERGRP1_T0"
-irq-side = true
+isr-side = true
 description = "The group's whole raw/masked status words and T0's acknowledgement strobe; the T0 program owner holds the enable word. The watchdog uses reset actions, and its CLR strobe remains unclaimed; T1's interrupt owner strobes T1's."
 sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL"]
 
@@ -246,7 +246,7 @@ name = "Timg1Timer1Interrupt"
 instance = "TIMG1"
 triggers = [{ register = "INT_CLR_TIMERS", fields = ["T1_INT_CLR"] }]
 interrupt = "TIMERGRP1_T1"
-irq-side = true
+isr-side = true
 description = "T1's alarm handler strobes its own acknowledgement bit, zero in the others; the group's RAW/ST words stay with T0's interrupt owner."
 sources = ["ESP_IDF_4D80C1B2_S31_TIMER1_LL"]
 
@@ -275,7 +275,7 @@ name = "SystimerAlarm0"
 instance = "SYSTIMER"
 triggers = [{ register = "INT_CLR", fields = ["TARGET0_INT_CLR"] }]
 interrupt = "SYSTIMER_TARGET0"
-irq-side = true
+isr-side = true
 description = "Comparator 0's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
 
@@ -284,7 +284,7 @@ name = "SystimerAlarm1"
 instance = "SYSTIMER"
 triggers = [{ register = "INT_CLR", fields = ["TARGET1_INT_CLR"] }]
 interrupt = "SYSTIMER_TARGET1"
-irq-side = true
+isr-side = true
 description = "Comparator 1's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
 
@@ -293,7 +293,7 @@ name = "SystimerAlarm2"
 instance = "SYSTIMER"
 triggers = [{ register = "INT_CLR", fields = ["TARGET2_INT_CLR"] }]
 interrupt = "SYSTIMER_TARGET2"
-irq-side = true
+isr-side = true
 description = "Comparator 2's alarm handler strobes its own acknowledgement bit, zero in the others; the time driver owns the comparator's configuration and enable."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
 
@@ -737,7 +737,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
 name = "WifiMacInterruptEvents"
 instance = "WIFI_MAC"
 registers = ["RAW", "STATUS", "CLEAR"]
-irq-side = true
+isr-side = true
 interrupt = "MODEM_WIFI_MAC"
 description = "The MAC interrupt bank's events: the MAC handler samples the raw and status words and acknowledges what it sampled. The enable part holds the enable word."
 sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
@@ -746,7 +746,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"]
 name = "WifiMacPowerInterrupt"
 instance = "MODEM_PWR"
 registers = ["ENABLE", "RAW", "POWER_INTERRUPT_STATUS", "CLEAR"]
-irq-side = true
+isr-side = true
 interrupt = "MODEM_WIFI_PWR"
 description = "The WDEVPWR interrupt bank: cold setup masks it, then the power handler samples, acknowledges and masks its events."
 sources = ["BLOB_LIBPP_HAL_PWR_INTERRUPT"]
@@ -1304,7 +1304,7 @@ instance = "IEEE802154"
 interrupt = "MODEM_ZB_MAC"
 registers = ["EVENT_STATUS"]
 observes = ["RX_STATUS", "TX_STATUS", "ED_CONFIG"]
-irq-side = true
+isr-side = true
 description = "Before binding, this owner discards inherited event pending while delivery is masked. The hard interrupt handler then samples and acknowledges EVENT_STATUS and reads the RX/TX status words and the ED/CCA result of ED_CONFIG; the task owns every other register, ED_CONFIG's configuration fields included."
 sources = ["esp-idf-7b9cc1ac-ieee802154-common-ll"]
 
@@ -2475,7 +2475,7 @@ name = "AesInterrupt"
 instance = "AES"
 registers = ["INT_CLEAR"]
 interrupt = "AES"
-irq-side = true
+isr-side = true
 description = "DMA completion only; Typical-mode clients retain Silent and keep INT_ENA disabled."
 sources = ["TRM_S31_V01_AES"]
 

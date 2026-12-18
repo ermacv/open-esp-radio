@@ -306,7 +306,7 @@ fn a_hart_that_never_reports_ready_or_faults_after_the_acknowledgement_fails() {
 }
 
 #[test]
-fn a_ready_stack_pointer_outside_the_task_stack_is_refused() {
+fn a_ready_stack_pointer_outside_the_stack_is_refused() {
     for sp in [0x5010_1004, 0x500f_fff0, 0] {
         let mut hart = Hart::new();
         hart.sp = sp;

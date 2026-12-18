@@ -320,7 +320,7 @@ fn the_esp32s31_policy_loads_over_the_root() {
     let Some(Claim::Whole(Holder::Part(irq))) = policy.claim("IEEE802154.EVENT_STATUS") else {
         panic!("a part holds the IEEE 802.15.4 event word");
     };
-    assert!(policy.part(*irq).expect("the holder is a part").irq_side);
+    assert!(policy.part(*irq).expect("the holder is a part").isr_side);
     // Radio words are held whole by their distinct functional owners.
     let word_owner = |word: &str| {
         let Some(Claim::Whole(Holder::Part(id))) = policy.claim(word) else {

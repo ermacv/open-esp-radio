@@ -172,9 +172,9 @@ pub enum Part {
         reachability: stack::Reachability,
     },
     /// One ELF's task stacks.
-    TaskStacks {
+    MainStacks {
         elf: CheckedElf,
-        stacks: stack::TaskStacks,
+        stacks: stack::MainStacks,
     },
     /// The runtime's critical section confined to one hart.
     CriticalSection { section: harts::CriticalSection },
@@ -256,8 +256,8 @@ pub fn panics_file(elf: CheckedElf) -> &'static str {
 }
 
 /// The name of the report of `elf`'s task stacks.
-pub fn task_stacks_file(elf: CheckedElf) -> &'static str {
-    Order::task_stacks(elf).file()
+pub fn stacks_file(elf: CheckedElf) -> &'static str {
+    Order::stacks(elf).file()
 }
 
 /// A part's place in the record: the parts stand in this order, whichever
@@ -275,7 +275,7 @@ pub enum Order {
     HotReach,
     InterruptStack,
     InterruptPlacement,
-    RuntimeTaskStacks,
+    RuntimeMainStacks,
     RuntimeReachability,
     RuntimeProfiles,
     RuntimeIndirectSites,
@@ -285,7 +285,7 @@ pub enum Order {
     Placement,
     BootstrapPlacement,
     BootstrapFrames,
-    BootstrapTaskStacks,
+    BootstrapMainStacks,
     BootstrapReachability,
     BootstrapProfiles,
     BootstrapIndirectSites,
@@ -306,7 +306,7 @@ impl Order {
         Self::HotReach,
         Self::InterruptStack,
         Self::InterruptPlacement,
-        Self::RuntimeTaskStacks,
+        Self::RuntimeMainStacks,
         Self::RuntimeReachability,
         Self::RuntimeProfiles,
         Self::RuntimeIndirectSites,
@@ -316,7 +316,7 @@ impl Order {
         Self::Placement,
         Self::BootstrapPlacement,
         Self::BootstrapFrames,
-        Self::BootstrapTaskStacks,
+        Self::BootstrapMainStacks,
         Self::BootstrapReachability,
         Self::BootstrapProfiles,
         Self::BootstrapIndirectSites,
@@ -338,10 +338,10 @@ impl Order {
         }
     }
 
-    const fn task_stacks(elf: CheckedElf) -> Self {
+    const fn stacks(elf: CheckedElf) -> Self {
         match elf {
-            CheckedElf::Runtime => Self::RuntimeTaskStacks,
-            CheckedElf::Bootstrap => Self::BootstrapTaskStacks,
+            CheckedElf::Runtime => Self::RuntimeMainStacks,
+            CheckedElf::Bootstrap => Self::BootstrapMainStacks,
         }
     }
 
@@ -381,7 +381,7 @@ impl Order {
             Self::HotReach => "runtime-hot-reach.txt",
             Self::InterruptStack => "interrupt-stack.txt",
             Self::InterruptPlacement => "interrupt-placement.txt",
-            Self::RuntimeTaskStacks => "runtime-stack.txt",
+            Self::RuntimeMainStacks => "runtime-stack.txt",
             Self::RuntimeReachability => "runtime-reachability.txt",
             Self::RuntimeProfiles => "runtime-stack-profile.txt",
             Self::RuntimeIndirectSites => "runtime-indirect-sites.txt",
@@ -391,7 +391,7 @@ impl Order {
             Self::Placement => "placement.txt",
             Self::BootstrapPlacement => "bootstrap-placement.txt",
             Self::BootstrapFrames => "bootstrap-frames.txt",
-            Self::BootstrapTaskStacks => "bootstrap-stack.txt",
+            Self::BootstrapMainStacks => "bootstrap-stack.txt",
             Self::BootstrapReachability => "bootstrap-reachability.txt",
             Self::BootstrapProfiles => "bootstrap-stack-profile.txt",
             Self::BootstrapIndirectSites => "bootstrap-indirect-sites.txt",
@@ -415,7 +415,7 @@ impl Part {
             Self::StackProfiles { stack, .. } => Order::profiles(*stack),
             Self::Frames { elf, .. } => Order::frames(*elf),
             Self::Reachability { stack, .. } => Order::reachability(*stack),
-            Self::TaskStacks { elf, .. } => Order::task_stacks(*elf),
+            Self::MainStacks { elf, .. } => Order::stacks(*elf),
             Self::CriticalSection { .. } => Order::CriticalSection,
             Self::Cores { .. } => Order::Cores,
             Self::Masks { .. } => Order::Masks,
@@ -444,7 +444,7 @@ impl Part {
             Self::StackProfiles { profiles, .. } => profiles.render(),
             Self::Frames { frames, .. } => frames.render(),
             Self::Reachability { reachability, .. } => reachability.render(),
-            Self::TaskStacks { stacks, .. } => stacks.render(),
+            Self::MainStacks { stacks, .. } => stacks.render(),
             Self::CriticalSection { section } => section.render(),
             Self::Cores { cores } => cores.render(),
             Self::Masks { masks } => masks.render(),

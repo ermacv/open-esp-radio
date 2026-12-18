@@ -111,12 +111,12 @@ fn policy() -> StackPolicy {
         r#"
 schema = 6
 max_move_bytes = 4096
-analysis_task_stack_bytes = 1024
+analysis_stack_bytes = 1024
 coverage_policy = "coverage.toml"
-[core.{BOOT}.task_stack]
+[core.{BOOT}.stack]
 root = "boot"
 [core.{BOOT}.interrupt_stack]
-[core.{OTHER}.task_stack]
+[core.{OTHER}.stack]
 root = "secondary"
 [core.{OTHER}.interrupt_stack]
 "#

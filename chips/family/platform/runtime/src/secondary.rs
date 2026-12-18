@@ -541,12 +541,12 @@ where
         HANDSHAKE.report_fault(KIND_INTERRUPT_STACK, boot_error_code(error), 0, 0);
         crate::halt()
     }
-    #[cfg(task_stack_guard)]
+    #[cfg(stack_guard)]
     {
         let stacks = crate::layout::stack_symbols();
         match stacks
             .get(usize::from(H))
-            .map(|stack| crate::stacks::guard_task_stack(stack.task_guard.clone()))
+            .map(|stack| crate::stacks::guard_stack(stack.task_guard.clone()))
         {
             Some(Ok(())) => {}
             Some(Err(error)) => {

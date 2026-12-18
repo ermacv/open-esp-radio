@@ -3,10 +3,10 @@
 //!
 //! A hart whose bound is proven takes `align16(bound with the policy's
 //! margin) + guard`; a hart whose bound is not proven takes the size its
-//! image declares (`[package.metadata.open-radio] irq-stack`) plus its guard.
+//! image declares (`[package.metadata.open-radio] isr-stack`) plus its guard.
 //! A size has one source: a declaration where the bound is proven, or neither
 //! a proof nor a declaration, fails the build. The guard is the stack
-//! policy's, placed unless the image declines it (`irq-stack-guard`), and the
+//! policy's, placed unless the image declines it (`isr-stack-guard`), and the
 //! stack is rounded so that the next hart's placed guard is aligned; what
 //! limits the allocation is the SRAM it is placed in.
 
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The key an image declares its unproven interrupt stacks' sizes under.
-pub const DECLARATION: &str = "irq-stack";
+pub const DECLARATION: &str = "isr-stack";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -33,7 +33,7 @@ pub struct Allocation {
 /// is not proven: the bytes the stack holds above its guard.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct DeclaredIrqStack {
+pub struct DeclaredIsrStack {
     pub hart: u32,
     pub bytes: u32,
 }
@@ -53,7 +53,7 @@ pub(crate) fn report_and_select(
     fs: &dyn oer_tools_os_durable::FileSystem,
     directory: &std::path::Path,
     stacks: &InterruptStacks,
-    declared: &[DeclaredIrqStack],
+    declared: &[DeclaredIsrStack],
     unknown: &BTreeMap<
         oer_portable_address_space::Address<oer_portable_address_space::Image>,
         String,
@@ -92,7 +92,7 @@ fn unknown_frames<'a>(
 
 pub(crate) fn select(
     stacks: &InterruptStacks,
-    declared: &[DeclaredIrqStack],
+    declared: &[DeclaredIsrStack],
     unknown: &BTreeMap<
         oer_portable_address_space::Address<oer_portable_address_space::Image>,
         String,
@@ -138,7 +138,7 @@ pub(crate) fn select(
                     )
                     .into());
                 }
-                (Some(bound), None) => stacks.contract.irq_stack_with_margin(bound)?,
+                (Some(bound), None) => stacks.contract.isr_stack_with_margin(bound)?,
                 (None, Some(declaration)) => u64::from(declaration.bytes),
                 (None, None) => {
                     let sites = stacks.open_sites(hart.core);
@@ -162,7 +162,7 @@ pub(crate) fn select(
             let physical = stacks
                 .contract
                 .interrupts
-                .irq_stack_allocation(hart.core, usable)?;
+                .isr_stack_allocation(hart.core, usable)?;
             Ok(Allocation {
                 hart: hart.core,
                 bytes: physical.bytes,
@@ -250,7 +250,7 @@ fn verify_bound(
     let Some(bound) = bound.filter(|_| allocation.from_bound) else {
         return Ok(());
     };
-    let needed = contract.irq_stack_with_margin(bound)?;
+    let needed = contract.isr_stack_with_margin(bound)?;
     let guard = allocation.guard_bytes;
     // A guard larger than its stack leaves none: a refusal, not zero.
     let usable = Offset::new(allocation.bytes)
@@ -262,7 +262,7 @@ fn verify_bound(
             )
         })?;
     if needed > u64::from(usable.get()) {
-        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {} usable bytes; no further link attempted", bound.get(), contract.irq_margin_percent, allocation.bytes, usable.get()).into());
+        return Err(format!("hart {hart}'s IRQ stack after relinking: bound {} + {}% margin requires {needed} usable bytes; allocated {} - guard {guard} = {} usable bytes; no further link attempted", bound.get(), contract.isr_margin_percent, allocation.bytes, usable.get()).into());
     }
     Ok(())
 }
@@ -298,13 +298,13 @@ mod tests {
             let allocation = &planned[0];
             assert!(allocation.from_bound);
             assert_eq!(allocation.guard_bytes, 4096);
-            let usable = stacks.contract.irq_stack_with_margin(Offset::new(bound))?;
+            let usable = stacks.contract.isr_stack_with_margin(Offset::new(bound))?;
             assert_eq!(
                 allocation.bytes,
                 stacks
                     .contract
                     .interrupts
-                    .irq_stack_allocation(0, usable)?
+                    .isr_stack_allocation(0, usable)?
                     .bytes
             );
             link(&mut stacks, &planned);
@@ -328,14 +328,14 @@ mod tests {
         for named in [
             "hart boot",
             "1 reached function(s) without a frame record or its review (asm_helper)",
-            "irq-stack = { boot = <bytes> }",
+            "isr-stack = { boot = <bytes> }",
         ] {
             assert!(error.contains(named), "{error}");
         }
         // Declared, it takes the declared size, not the bound.
         let planned = select(
             &stacks,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 0,
                 bytes: 0x8000,
             }],
@@ -365,7 +365,7 @@ mod tests {
         assert!(error.contains("no proven bound"), "{error}");
         let planned = select(
             &stacks,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 0,
                 bytes: 0x8000,
             }],
@@ -400,7 +400,7 @@ mod tests {
             .to_string();
         for named in [
             "hart boot",
-            "irq-stack = { boot = <bytes> }",
+            "isr-stack = { boot = <bytes> }",
             "1000 + ?",
             "left open by",
         ] {
@@ -408,7 +408,7 @@ mod tests {
         }
         let planned = select(
             &stacks,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 0,
                 bytes: 0x8000,
             }],
@@ -429,7 +429,7 @@ mod tests {
         stacks.harts[0].bytes = Some(Offset::new(1000));
         let error = select(
             &stacks,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 0,
                 bytes: 0x8000,
             }],
@@ -447,7 +447,7 @@ mod tests {
         }
         let error = select(
             &stacks,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 1,
                 bytes: 0x8000,
             }],
@@ -522,7 +522,7 @@ mod tests {
         let mut second = stacks.harts[0].clone();
         second.core = 1;
         stacks.harts.push(second);
-        stacks.contract.interrupts.irq_stack_guard_bytes = [(0, 0), (1, 0)].into_iter().collect();
+        stacks.contract.interrupts.isr_stack_guard_bytes = [(0, 0), (1, 0)].into_iter().collect();
         stacks.allocations.clear();
         let planned = select(&stacks, &[], &BTreeMap::new())?;
         // align16(ceil(1000 * 1.1)) = 1104 for each hart, nothing above it.
@@ -602,33 +602,33 @@ mod tests {
     fn the_image_s_margin_sizes_the_stack_and_a_declared_size_takes_none() -> Result<()> {
         let mut stacks = partial(1000);
         stacks.harts[0].bytes = Some(Offset::new(1000));
-        stacks.contract.irq_margin_percent = 0;
+        stacks.contract.isr_margin_percent = 0;
         let planned = select(&stacks, &[], &BTreeMap::new())?;
         assert_eq!(
             planned[0].bytes,
             stacks
                 .contract
                 .interrupts
-                .irq_stack_allocation(0, 1000)?
+                .isr_stack_allocation(0, 1000)?
                 .bytes
         );
         link(&mut stacks, &planned);
         verify(&stacks, &planned)?;
-        stacks.contract.irq_margin_percent = 50;
+        stacks.contract.isr_margin_percent = 50;
         let wider = select(&stacks, &[], &BTreeMap::new())?;
         assert_eq!(
             wider[0].bytes,
             stacks
                 .contract
                 .interrupts
-                .irq_stack_allocation(0, 1500)?
+                .isr_stack_allocation(0, 1500)?
                 .bytes
         );
         let mut declared = partial(1000);
-        declared.contract.irq_margin_percent = 50;
+        declared.contract.isr_margin_percent = 50;
         let planned = select(
             &declared,
-            &[DeclaredIrqStack {
+            &[DeclaredIsrStack {
                 hart: 0,
                 bytes: 2048,
             }],
@@ -639,7 +639,7 @@ mod tests {
             declared
                 .contract
                 .interrupts
-                .irq_stack_allocation(0, 2048)?
+                .isr_stack_allocation(0, 2048)?
                 .bytes
         );
         Ok(())

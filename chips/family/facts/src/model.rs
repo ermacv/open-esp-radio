@@ -391,14 +391,14 @@ impl core::fmt::Display for RegionName {
 /// the facts are read.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TaskStacks {
+pub enum StackRegion {
     /// After the DMA memory in the internal SRAM, above the interrupt stacks.
     Sram,
     /// After the runtime's uninitialized PSRAM, before its `.bss`.
     Psram,
 }
 
-impl TaskStacks {
+impl StackRegion {
     /// The region the placement check holds them to.
     pub const fn region(self) -> RegionName {
         match self {
@@ -448,7 +448,7 @@ pub struct Memory {
     /// which keeps the panic record across a reset.
     pub retained: Option<Region>,
     /// The region the runtime's task stacks lie in.
-    pub task_stacks: TaskStacks,
+    pub stacks: StackRegion,
     /// The attributes of every region the chip maps: `sram`, `flash-xip`
     /// and, where mapped, `psram` and `retained`. `runtime-psram` has the
     /// PSRAM's.
@@ -522,12 +522,11 @@ impl Memory {
         {
             return Err("SRAM must lie below PSRAM".into());
         }
-        let task_stacks = self.task_stacks.region();
-        if self.region(task_stacks).is_none() {
-            return Err(format!(
-                "`task-stacks` names region `{task_stacks}`, which the chip does not map"
-            )
-            .into());
+        let stacks = self.stacks.region();
+        if self.region(stacks).is_none() {
+            return Err(
+                format!("`stacks` names region `{stacks}`, which the chip does not map").into(),
+            );
         }
         if let Some(chain) = boot_chain {
             if !self.bootstrap_sram.contains_range(
@@ -663,7 +662,7 @@ pub struct InterruptContract {
     /// profile (`StackPolicy::runtime_profile`), zero for each hart of an
     /// image that declines the guard. A chip file never states it.
     #[serde(skip)]
-    pub irq_stack_guard_bytes: BTreeMap<u32, u32>,
+    pub isr_stack_guard_bytes: BTreeMap<u32, u32>,
 }
 
 /// CLIC arbitration after comparing level and priority.
@@ -681,8 +680,8 @@ impl InterruptContract {
             .ok_or_else(|| "CLIC level bits overflow the level count".into())
     }
 
-    pub(crate) fn irq_stack_guard(&self, hart: u32) -> Result<u32> {
-        self.irq_stack_guard_bytes
+    pub(crate) fn isr_stack_guard(&self, hart: u32) -> Result<u32> {
+        self.isr_stack_guard_bytes
             .get(&hart)
             .copied()
             .ok_or_else(|| format!("no interrupt guard for hart {hart}").into())

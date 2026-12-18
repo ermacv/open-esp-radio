@@ -42,7 +42,7 @@ pub fn remeasure(
             .transpose()?
             .unwrap_or_default()
     } else {
-        policy.runtime_task_stacks()
+        policy.runtime_stacks()
     };
     let audit = crate::stack::StackAudit::of(environment.fs, &image, policy, &tasks)?;
     for stack in &audit.stacks {

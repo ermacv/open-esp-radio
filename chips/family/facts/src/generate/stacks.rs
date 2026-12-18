@@ -1,7 +1,7 @@
 //! Per-hart stack placement, symbol tables and exact assembly coverage.
 
 use super::{Result, String, Vec, Vectors, entry_symbols, format};
-use crate::TaskStacks;
+use crate::StackRegion;
 use crate::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
 
 /// The first lines of the committed coverage file: the door that writes it
@@ -62,17 +62,17 @@ impl Vectors {
                 "{isr_bottom} = ABSOLUTE(.);\n{isr_guard_end} = ABSOLUTE(. + {isr_guard_bytes});\n. += {isr_bytes};\n{isr_top} = ABSOLUTE(.);"
             );
         }
-        // The task stacks lie in the region the chip's `[memory] task-stacks`
+        // The task stacks lie in the region the chip's `[memory] stacks`
         // names; the runtime's `.bss` starts after what the generated part
         // put in PSRAM.
-        let (after, region, insert, bss_after) = match self.task_stacks {
-            TaskStacks::Psram => (
+        let (after, region, insert, bss_after) = match self.stacks {
+            StackRegion::Psram => (
                 "__runtime_payload_end",
                 "PSRAM",
                 "BEFORE .bss",
                 "__runtime_stack_end",
             ),
-            TaskStacks::Sram => (
+            StackRegion::Sram => (
                 "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
                 "SRAM",
                 "AFTER .dma.bss",
@@ -229,7 +229,7 @@ impl Vectors {
             } = Names::of(hart);
             add_line!(
                 text,
-                "HartStacks {{ irq: range(addr_of!({isr_bottom}), addr_of!({isr_top})), task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(irq_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(task_stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
+                "HartStacks {{ irq: range(addr_of!({isr_bottom}), addr_of!({isr_top})), task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
             );
         }
         text.push_str("] }; }\n");
@@ -344,7 +344,7 @@ mod tests {
                 "--edition=2024",
                 "--crate-type=lib",
                 // The runtime's image that places its interrupt guards.
-                "--cfg=irq_stack_guard",
+                "--cfg=isr_stack_guard",
                 "--emit=llvm-ir",
                 "-Copt-level=3",
             ])

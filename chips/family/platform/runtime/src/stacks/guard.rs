@@ -9,9 +9,9 @@ pub(super) const fn napot_guard(bottom: usize, bytes: usize) -> Result<usize, cr
 }
 
 /// Arm the guard below an interrupt stack. Compiled only in an image that
-/// places its guards (`irq_stack_guard`); there the linked guard is the
+/// places its guards (`isr_stack_guard`); there the linked guard is the
 /// stack policy's, never zero.
-#[cfg(irq_stack_guard)]
+#[cfg(isr_stack_guard)]
 pub(super) fn arm_interrupt_guard(
     bottom: usize,
     bytes: usize,
@@ -25,7 +25,7 @@ pub(super) fn arm_interrupt_guard(
 mod tests {
     use super::napot_guard;
 
-    #[cfg(irq_stack_guard)]
+    #[cfg(isr_stack_guard)]
     #[test]
     fn a_placed_guard_arms_its_region_and_a_missing_one_is_a_boot_error()
     -> Result<(), crate::BootError> {

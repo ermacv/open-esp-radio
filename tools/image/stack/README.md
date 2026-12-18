@@ -281,7 +281,7 @@ or loop forever, and (c) an exception-root `Bound` with no `level_drops`
 `traps = Unknown`, so a handler's own `unimp` cannot justify itself. The
 result applies to every function: `Unknown` leaves a gap, while `Terminal`
 ends the path with a targetless `Trap` edge. The reports print the result
-and any failed condition. The exception path adds no task-stack cost:
+and any failed condition. The exception path adds no stack cost:
 the checked entry uses the interrupt stack, and the exception bound is
 already included above every hart's interrupt levels.
 
@@ -400,7 +400,7 @@ path to the call of its handler: the trap arrives with the interrupted `sp`
 and `mscratch`, the other stack (the interrupt stack's top in thread mode, the
 task's `sp` inside a trap), and a hart's interrupt stack lies below its task
 stack (the link asserts it, in whichever region the chip's
-`[memory] task-stacks` places the task stacks). Each memory access must address the entry's frame below
+`[memory] stacks` places the task stacks). Each memory access must address the entry's frame below
 the lower of the two, which the entry may learn only from an unsigned
 comparison of both (a register swap through three `xor`s keeps the values
 apart); an access before that, an unknown transfer or different handlers on

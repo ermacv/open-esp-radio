@@ -119,7 +119,7 @@ retained = { origin = 0x2e000000, length = 0x8000 }
 # The region the runtime's task stacks lie in: `psram` (after the runtime's
 # uninitialized PSRAM, before its `.bss`) or `sram` (after the DMA memory,
 # above the interrupt stacks). The generated linker script places them there.
-task-stacks = "psram"
+stacks = "psram"
 
 # What each region is. The internal SRAM is instruction and data RAM at one
 # address and the radio's DMA window; LP RAM is executable and outside that

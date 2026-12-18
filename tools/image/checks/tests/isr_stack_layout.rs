@@ -48,21 +48,21 @@ mod build;
 use build::{Build, OnFailure, held};
 
 fn link(harts: u32, allocations: &[u32], origin: u32) -> Result<Vec<u8>, String> {
-    link_with_task_stack(harts, allocations, origin, 196608)
+    link_with_stack(harts, allocations, origin, 196608)
 }
 
-fn link_with_task_stack(
+fn link_with_stack(
     harts: u32,
     allocations: &[u32],
     origin: u32,
-    task_stack: u32,
+    stack: u32,
 ) -> Result<Vec<u8>, String> {
     let guards: Vec<_> = (0..harts)
         .map(|hart| if hart == 0 { 4096 } else { 1024 })
         .collect();
     let tasks: Vec<_> = allocations
         .iter()
-        .map(|&bytes| if bytes == 0 { 0 } else { task_stack })
+        .map(|&bytes| if bytes == 0 { 0 } else { stack })
         .collect();
     link_stacks(allocations, &tasks, &guards, origin)
 }
@@ -97,7 +97,7 @@ fn link_guarded(
     // else is read through it.
     static LINKS: AtomicUsize = AtomicUsize::new(0);
     let build = Build::new(
-        &format!("irq-stack-layout-{}", LINKS.fetch_add(1, Ordering::Relaxed)),
+        &format!("isr-stack-layout-{}", LINKS.fetch_add(1, Ordering::Relaxed)),
         OnFailure::Remove,
     );
     let directory = build.case("link");
@@ -338,8 +338,8 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
         let mut sizes = vec![0; contract.harts.len()];
         for &hart in &contract.harts {
             let bound = if hart == 0 { 16192 } else { 1008 };
-            let usable = oer_chips_family_facts::irq_stack_with_margin(bound, margin).unwrap();
-            sizes[hart as usize] = contract.irq_stack_allocation(hart, usable).unwrap().bytes;
+            let usable = oer_chips_family_facts::isr_stack_with_margin(bound, margin).unwrap();
+            sizes[hart as usize] = contract.isr_stack_allocation(hart, usable).unwrap().bytes;
         }
         let bytes = link(
             contract.harts.len() as u32,
@@ -355,7 +355,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
             let top = elf
                 .address(&format!("__runtime_isr_stack_hart{hart}_top"))
                 .unwrap();
-            assert_eq!(bottom % u64::from(contract.irq_stack_guard_bytes[&hart]), 0);
+            assert_eq!(bottom % u64::from(contract.isr_stack_guard_bytes[&hart]), 0);
             assert_eq!(top - bottom, u64::from(sizes[hart as usize]));
         }
         let object = object::File::parse(&*bytes).unwrap();
@@ -372,14 +372,14 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
 }
 
 #[test]
-fn a_task_stack_sized_from_its_bound_is_an_exact_range_below_bss() {
-    for task_stack in [17264, 196608] {
-        let bytes = link_with_task_stack(1, &[32768], 0x20000000, task_stack).unwrap();
+fn a_stack_sized_from_its_bound_is_an_exact_range_below_bss() {
+    for stack in [17264, 196608] {
+        let bytes = link_with_stack(1, &[32768], 0x20000000, stack).unwrap();
         let elf = object::File::parse(&*bytes).unwrap();
         let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
         let bottom = address(&format!("__runtime_stack_hart{}_bottom", 0));
         let top = address(&format!("__runtime_stack_hart{}_top", 0));
-        assert_eq!(top - bottom, u64::from(task_stack));
+        assert_eq!(top - bottom, u64::from(stack));
         assert_eq!(bottom % 64, 0);
         assert!(elf.section_by_name(".bss").unwrap().address() >= top);
         assert!(elf.symbol_by_name("__bootstrap_stack_bottom").is_none());
