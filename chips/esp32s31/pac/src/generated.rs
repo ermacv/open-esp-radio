@@ -377091,6 +377091,10 @@ pub mod analog_i2c {
             pub const DCODE_0_SOURCE_SELECT_WIDTH: u32 = 1;
             /// Greatest field image.
             pub const DCODE_0_SOURCE_SELECT_MAX: u8 = 1;
+            /// Named image of `RFPLL_DCODE_0_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
+            pub const DCODE_0_SOURCE_SELECT_INTERNAL: u8 = 0;
+            /// Named image of `RFPLL_DCODE_0_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT, ROM_REV0_PHY_SET_EXT_DCODE.
+            pub const DCODE_0_SOURCE_SELECT_EXTERNAL: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const DCODE_0_SOURCE_SELECT: Field =
                 match Field::new(Address::new(0x62, 0x13), 6, 6) {
@@ -377121,6 +377125,10 @@ pub mod analog_i2c {
             pub const DCODE_1_SOURCE_SELECT_WIDTH: u32 = 1;
             /// Greatest field image.
             pub const DCODE_1_SOURCE_SELECT_MAX: u8 = 1;
+            /// Named image of `RFPLL_DCODE_1_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
+            pub const DCODE_1_SOURCE_SELECT_INTERNAL: u8 = 0;
+            /// Named image of `RFPLL_DCODE_1_SOURCE_SELECT`. SOURCE: ROM_REV0_PHY_SET_EXT_DCODE.
+            pub const DCODE_1_SOURCE_SELECT_EXTERNAL: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const DCODE_1_SOURCE_SELECT: Field =
                 match Field::new(Address::new(0x62, 0x14), 6, 6) {

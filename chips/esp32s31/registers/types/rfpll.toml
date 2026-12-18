@@ -230,9 +230,10 @@ description = "First external RFPLL DCODE field."
 
 [[registers.fields]]
 name = "RFPLL_DCODE_0_SOURCE_SELECT"
+values = [{ name = "INTERNAL", value = 0, description = "The RFPLL's internal D-codes (registers 0x11 and 0x12) are selected.", sources = ["BLOB_LIBPHY_PHY_TXIQ_CAL_INIT"] }, { name = "EXTERNAL", value = 1, description = "The external D-codes (bits 5:0 of registers 0x13 and 0x14) are selected.", sources = ["BLOB_LIBPHY_PHY_TXIQ_CAL_INIT", "ROM_REV0_PHY_SET_EXT_DCODE"] }]
 bits = "6"
 class = "plain"
-description = "First RFPLL DCODE source-select bit."
+description = "First RFPLL DCODE source-select bit: the vendor's read decides on it which pair of codes holds the RFPLL's D-codes."
 
 [[registers]]
 name = "RFPLL_DCODE_1_SOURCE_SELECT"
@@ -248,9 +249,10 @@ description = "Second external RFPLL DCODE field."
 
 [[registers.fields]]
 name = "RFPLL_DCODE_1_SOURCE_SELECT"
+values = [{ name = "INTERNAL", value = 0, description = "The RFPLL's internal second D-code (register 0x12) is selected.", sources = ["BLOB_LIBPHY_PHY_TXIQ_CAL_INIT"] }, { name = "EXTERNAL", value = 1, description = "The external second D-code (bits 5:0 of register 0x14) is selected.", sources = ["ROM_REV0_PHY_SET_EXT_DCODE"] }]
 bits = "6"
 class = "plain"
-description = "Second RFPLL DCODE source-select bit."
+description = "Second RFPLL DCODE source-select bit: the vendor's write sets it with the first; its read decides on the first alone."
 
 [[registers]]
 name = "BYTE_0D_OPAQUE"
