@@ -154,15 +154,8 @@ pub fn render(
     let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
     let stack_coverage =
         oer_tools_chip_render::stacks::coverage(&vectors).map_err(|error| error.to_string())?;
-    let module_file = files
-        .iter()
-        .find(|file| file.contains("/facts/modules/"))
-        .ok_or_else(|| format!("{chip}: the facts name no module layer"))?;
-    let module = Path::new(module_file)
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| format!("{module_file}: a module layer has a name"))?
-        .to_string();
+    let (module_file, module) = oer_tools_chip_render::link::module_layer(&files)
+        .map_err(|error| format!("{chip}: {error}"))?;
     let (layout, _) =
         oer_tools_chip_render::StagedLayout::tracked(chip).map_err(|error| error.to_string())?;
     let dma = loaded

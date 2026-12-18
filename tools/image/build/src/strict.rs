@@ -2,7 +2,7 @@
 
 use crate::Result;
 use oer_tools_image_checks::linker::strict::{
-    FRAGMENTS, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
+    PARTS, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
 use oer_tools_os_durable::{FileSystem, Kind};
 use oer_tools_os_process::Program;
@@ -34,11 +34,9 @@ pub(crate) fn configure(
     let path = std::path::absolute(output.join(SPEC_FILE))?;
     crate::write_over(fs, &path, toml::to_string(&analysis)?.as_bytes())?;
     // Only an image without an interrupt contract has known empty results
-    // before Cargo runs. A reused strict link must keep its original record.
+    // before Cargo runs, and its link writes no parts. A reused strict link
+    // must keep its original record.
     if !interrupts {
-        for fragment in FRAGMENTS {
-            crate::write_over(fs, &output.join(fragment), b"")?;
-        }
         crate::write_over(
             fs,
             &output.join(PLACEMENT),
@@ -67,17 +65,17 @@ pub(crate) fn build_with_retry(
     Ok(())
 }
 
-/// The placement record and fragments of the runtime link the last build of
+/// The placement record and parts of the runtime link the last build of
 /// an output left there, read before the build empties it: what a link
 /// Cargo reports Fresh, which runs no linker, is validated against.
 pub(crate) struct PreviousLink {
     placement: Vec<u8>,
-    /// Each of [`FRAGMENTS`], in its order.
-    fragments: Vec<Vec<u8>>,
+    /// Each of [`PARTS`], in its order.
+    parts: Vec<Vec<u8>>,
 }
 
 /// The runtime link the last build left in `output` in `fs`; none when the
-/// output lacks its record or one of its fragments.
+/// output lacks its record or one of its parts.
 pub(crate) fn previous_link(fs: &dyn FileSystem, output: &Path) -> Result<Option<PreviousLink>> {
     let read = |file: &str| -> Result<Option<Vec<u8>>> {
         let path = output.join(file);
@@ -90,17 +88,14 @@ pub(crate) fn previous_link(fs: &dyn FileSystem, output: &Path) -> Result<Option
     let Some(placement) = read(PLACEMENT)? else {
         return Ok(None);
     };
-    let mut fragments = Vec::new();
-    for fragment in FRAGMENTS {
-        let Some(bytes) = read(fragment)? else {
+    let mut parts = Vec::new();
+    for part in PARTS {
+        let Some(bytes) = read(part)? else {
             return Ok(None);
         };
-        fragments.push(bytes);
+        parts.push(bytes);
     }
-    Ok(Some(PreviousLink {
-        placement,
-        fragments,
-    }))
+    Ok(Some(PreviousLink { placement, parts }))
 }
 
 /// Build the runtime with `build`, then validate its link in `output` in
@@ -122,7 +117,7 @@ pub(crate) fn build_reusing(
 
 /// Whether the runtime link that `output` records in `fs` (where a linker
 /// run wrote one), else `previous`, is the one of `elf`, `specification` and
-/// `linker`; if so, `previous`'s record and fragment are restored into
+/// `linker`; if so, `previous`'s record and parts are restored into
 /// `output`.
 pub(crate) fn restore_if_matching(
     fs: &dyn FileSystem,
@@ -132,10 +127,10 @@ pub(crate) fn restore_if_matching(
     specification: &Path,
     linker: &Path,
 ) -> Result<bool> {
-    // A linker run writes its record and fragments into the output. Cargo
+    // A linker run writes its record and parts into the output. Cargo
     // Fresh runs no linker and leaves them absent: validate the record the
     // last build left, read before the output was emptied, and restore it
-    // with its exact fragments.
+    // with its exact parts.
     let written;
     let (link, restore) = if matches!(fs.kind(&output.join(PLACEMENT)), Ok(Some(Kind::File))) {
         let Some(link) = previous_link(fs, output)? else {
@@ -165,21 +160,34 @@ pub(crate) fn restore_if_matching(
     if !fingerprint.matches(fs, elf, specification, linker)? {
         return Ok(false);
     }
-    if link
-        .fragments
-        .iter()
-        .zip(placement.fragments())
-        .any(|(written, expected)| *written != expected.as_bytes())
-    {
+    let selects = PARTS
+        .into_iter()
+        .zip(&link.parts)
+        .find(|(part, _)| *part == oer_tools_chip_render::parts::LINK)
+        .is_some_and(|(_, bytes)| placement.selected_by(bytes));
+    if !selects {
         return Ok(false);
     }
     if restore {
-        for (fragment, bytes) in FRAGMENTS.into_iter().zip(&link.fragments) {
-            crate::write_over(fs, &output.join(fragment), bytes)?;
+        for (part, bytes) in PARTS.into_iter().zip(&link.parts) {
+            crate::write_over(fs, &output.join(part), bytes)?;
         }
         crate::write_over(fs, &output.join(PLACEMENT), &link.placement)?;
     }
     Ok(true)
+}
+
+/// The parts the image linker writes for `placement`, as a test holds
+/// them: an image's part, and a link's part that selects its sections.
+#[cfg(test)]
+pub(crate) fn parts_of(placement: &Placement) -> [String; 2] {
+    let strict = placement.strict();
+    let link = [strict.code, strict.constants, strict.data, strict.zeroed]
+        .into_iter()
+        .flatten()
+        .map(|selected| format!("    \"{}\"(\"{}\");\n", selected.file, selected.section))
+        .collect();
+    ["/* the image's part */\n".into(), link]
 }
 
 #[cfg(test)]
@@ -217,17 +225,19 @@ mod tests {
                 .get_envs()
                 .any(|(name, value)| name == SPEC_ENV && value == Some(path.as_os_str()))
         );
-        for file in FRAGMENTS.into_iter().chain([PLACEMENT]) {
+        for file in PARTS.into_iter().chain([PLACEMENT]) {
             assert_eq!(fs.kind(&root.join(file)).unwrap(), None);
             fs.put(&root.join(file), b"preserved").unwrap();
         }
         configure(&fs, &mut command, &spec, root, true).unwrap();
-        for file in FRAGMENTS.into_iter().chain([PLACEMENT]) {
+        for file in PARTS.into_iter().chain([PLACEMENT]) {
             assert_eq!(fs.read(&root.join(file)).unwrap(), b"preserved");
         }
+        // Without an interrupt contract the link writes no parts: only the
+        // empty record is known before it.
         configure(&fs, &mut command, &spec, root, false).unwrap();
-        for fragment in FRAGMENTS {
-            assert_eq!(fs.read(&root.join(fragment)).unwrap(), b"");
+        for part in PARTS {
+            assert_eq!(fs.read(&root.join(part)).unwrap(), b"preserved");
         }
         assert!(Placement::read(&fs, root).unwrap().functions.is_empty());
         // A policy that is not there is refused before anything is written.
@@ -241,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn reused_elf_keeps_its_nonempty_selection_and_fragments_in_the_new_bundle() {
+    fn reused_elf_keeps_its_nonempty_selection_and_parts_in_the_new_bundle() {
         use oer_tools_image_checks::linker::strict::{Fill, PlacedFunction, PlacedObject};
         let fs = Memory::new();
         let root = Path::new("/work");
@@ -297,8 +307,8 @@ mod tests {
             .unwrap()
         );
         fs.put(&published.join(PLACEMENT), text.as_bytes()).unwrap();
-        // A record without each of its fragments is not reused.
-        for (fragment, text) in FRAGMENTS.into_iter().zip(placed.fragments()) {
+        // A record without each of its parts is not reused.
+        for (part, text) in PARTS.into_iter().zip(parts_of(&placed)) {
             assert!(
                 !restore_if_matching(
                     &fs,
@@ -310,7 +320,7 @@ mod tests {
                 )
                 .unwrap()
             );
-            fs.put(&published.join(fragment), text.as_bytes()).unwrap();
+            fs.put(&published.join(part), text.as_bytes()).unwrap();
         }
         assert!(
             restore_if_matching(
@@ -324,10 +334,10 @@ mod tests {
             .unwrap()
         );
         assert_eq!(fs.read(&output.join(PLACEMENT)).unwrap(), text.as_bytes());
-        for (fragment, text) in FRAGMENTS.into_iter().zip(placed.fragments()) {
-            assert_eq!(fs.read(&output.join(fragment)).unwrap(), text.as_bytes());
+        for (part, text) in PARTS.into_iter().zip(parts_of(&placed)) {
+            assert_eq!(fs.read(&output.join(part)).unwrap(), text.as_bytes());
         }
-        assert!(placed.fragments()[3].contains(".bss.cell"));
+        assert!(parts_of(&placed)[1].contains(".bss.cell"));
         assert_eq!(
             Placement::read(&fs, &output).unwrap().functions[0].other_symbols,
             ["neighbour"]

@@ -2867,6 +2867,7 @@ dependencies = [
  "oer-tools-image-checks",
  "oer-tools-image-report",
  "oer-tools-image-stack",
+ "oer-tools-link-script",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -2933,6 +2934,7 @@ dependencies = [
 name = "oer-tools-image-linker"
 version = "0.1.0"
 dependencies = [
+ "oer-tools-chip-facts",
  "oer-tools-image-checks",
  "oer-tools-os-durable",
  "oer-tools-os-process",

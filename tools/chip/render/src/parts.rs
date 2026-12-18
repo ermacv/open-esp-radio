@@ -6,7 +6,11 @@
 //!
 //! The sections both parts add are the family's `[[link.inserts]]` rows:
 //! each lies after its anchor, in its anchor's region and range, for its
-//! anchor's consumer. The engine checks them against the runtime's entry
+//! anchor's consumer. The linker matches input sections against the rules
+//! in the order it reads them, and `INSERT` moves an output section, not
+//! its rules: the entry includes both parts before its own sections, so a
+//! part's selection is taken before the entry's wider patterns (`.text.*`)
+//! could take the same input. The engine checks them against the runtime's entry
 //! script ([`crate::script::scripts`] does so with the parts of an image
 //! that takes everything).
 
@@ -25,6 +29,12 @@ use oer_tools_link_script::{
 pub use oer_tools_link_script::Source;
 
 use crate::script::{family, refused, region_name, requirement};
+
+/// The image's part, which the runtime's entry includes by this name.
+pub const IMAGE: &str = "image.x";
+
+/// The link's part, which the runtime's entry includes by this name.
+pub const LINK: &str = "link.x";
 
 /// A number the link takes, with what gives it.
 #[derive(Clone, Debug, Eq, PartialEq)]

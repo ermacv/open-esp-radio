@@ -1,7 +1,8 @@
 //! The hot code an image takes, in `[package.metadata.open-radio]`:
 //! `hot = N`, the highest level of `#[hot(N)]` functions the link places in
 //! SRAM (`oer-portable-hot`); absent, none. The image linker writes the
-//! fragment of those levels (`oer_tools_image_checks::linker::hot`).
+//! image's part of the link with those levels
+//! (`oer_tools_chip_render::parts::image`).
 
 use oer_tools_image_checks::linker::hot::Level;
 use serde_json::Value;

@@ -584,10 +584,10 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
     let directory = Path::new("/link");
     let output = directory.join("probe-dma");
     for script in [
-        vec!["-Truntime/link.x"],
-        vec!["-T", "runtime/link.x"],
-        vec!["--script=runtime/link.x"],
-        vec!["--script", "/checkout/linker/runtime/link.x"],
+        vec!["-Truntime.x"],
+        vec!["-T", "runtime.x"],
+        vec!["--script=runtime.x"],
+        vec!["--script", "/checkout/linker/runtime.x"],
     ] {
         let response = directory.join("link.rsp");
         fs.put(&response, script.join(" ").as_bytes()).unwrap();
@@ -610,6 +610,7 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
                 data: &[],
             },
             None,
+            &[],
             |_| panic!("a runtime without a specification must never reach LLD"),
         )
         .unwrap_err()
@@ -635,7 +636,7 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
     let input = directory.join("ordinary.o");
     fs.put(&input, &object_without_initialized_zeroed_sections())
         .unwrap();
-    let script = directory.join("bootstrap/link.x");
+    let script = directory.join("bootstrap.x");
     fs.put(
         &script,
         b"ENTRY(_start)\nSECTIONS { .text 0x20000000 : { *(.text) } }\n",
@@ -678,7 +679,8 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
                 data: &[],
             },
             Some(&specification),
-            |arguments| {
+            &[],
+            |arguments: &[OsString]| {
                 links.push(arguments.to_vec());
                 0
             },
@@ -752,10 +754,12 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
         )
         .unwrap();
         let mut arguments = vec![
-            OsString::from("-Truntime/link.x"),
+            OsString::from("-Truntime.x"),
             "-o".into(),
             root.join("runtime.elf").into(),
         ];
+        use oer_tools_chip_facts::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
+        let part = root.join(oer_tools_chip_render::parts::LINK);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
@@ -766,29 +770,27 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 data: &[],
             },
             Some(&spec),
-            |arguments| {
-                let guards: Vec<_> = arguments
-                    .iter()
-                    .filter_map(|argument| argument.to_str())
-                    .filter(|argument| argument.ends_with("_guard_bytes=0"))
-                    .collect();
-                assert_eq!(guards.len(), 2 * expected.len());
+            &[(size_environment(1, Stack::Main), "4096".to_owned())],
+            |arguments: &[OsString]| {
+                // The link's part is in the linker's search path, and no
+                // value is a `--defsym`.
+                assert!(arguments.iter().all(|argument| {
+                    !argument.to_str().is_some_and(|text| text.contains("--defsym"))
+                }));
+                let text = String::from_utf8(fs.read(&part).unwrap()).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
                 for hart in &expected {
-                    for stack in oer_tools_chip_facts::stacks::Stack::ALL {
-                        assert!(
-                            guards.contains(
-                                &format!(
-                                    "--defsym={}=0",
-                                    oer_tools_chip_facts::stacks::symbol(
-                                        hart,
-                                        oer_tools_chip_facts::stacks::Symbol::GuardBytes(stack)
-                                    )
-                                )
-                                .as_str()
-                            )
-                        );
+                    for stack in Stack::ALL {
+                        let guard = format!("{} = 0;", symbol(hart, Symbol::GuardBytes(stack)));
+                        assert!(lines.contains(&guard.as_str()), "{guard}\n{text}");
                     }
                 }
+                // The image's allocation of hart 1, and the interrupt stack
+                // that follows it.
+                let task = format!("{} = 0x1000;", size_variable(1, Stack::Main));
+                assert!(lines.contains(&task.as_str()), "{text}");
+                assert!(!text.contains(&format!("{} = 0;", size_variable(1, Stack::Isr))));
+                assert!(!text.contains("sized_from_bound"), "{text}");
                 // Stop here: this test checks the contract handoff before any
                 // analysis or output ELF is available.
                 17
@@ -831,11 +833,11 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
         )
         .unwrap();
         let mut arguments = vec![
-            OsString::from("-Truntime/link.x"),
+            OsString::from("-Truntime.x"),
             "-o".into(),
             root.join("runtime.elf").into(),
         ];
-        let fragment = root.join(hot::FRAGMENT);
+        let part = root.join(oer_tools_chip_render::parts::IMAGE);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
             &fs,
@@ -846,10 +848,11 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 data: &[],
             },
             Some(&spec),
-            |_| {
-                // The fragment is in the linker's search path before the first
-                // pass: the levels the image takes, and no other.
-                let text = String::from_utf8(fs.read(&fragment).unwrap()).unwrap();
+            &[],
+            |_: &[OsString]| {
+                // The image's part is in the linker's search path before the
+                // first pass: the levels the image takes, and no other.
+                let text = String::from_utf8(fs.read(&part).unwrap()).unwrap();
                 for (level, taken) in (1..).zip(expected) {
                     assert_eq!(
                         text.contains(&format!(".hot.{level}.text :")),
@@ -889,6 +892,7 @@ fn folding_and_merging_in_response_files_fail_before_lld_runs() {
                 data: &[],
             },
             None,
+            &[],
             |_| panic!("rejected link reached LLD"),
         )
         .unwrap_err();
@@ -916,7 +920,8 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
                 data: &[],
             },
             None,
-            |actual| {
+            &[],
+            |actual: &[OsString]| {
                 assert_eq!(actual, ["--gc-sections", "-oimage.elf"]);
                 0
             }

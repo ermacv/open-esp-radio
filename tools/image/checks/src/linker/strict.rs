@@ -1,7 +1,6 @@
 //! Placement selected by the interrupt analysis after the first link.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -21,17 +20,13 @@ pub use fingerprint::Fingerprint;
 /// An analysis specification; only links using the runtime script consume it.
 pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
-pub const FRAGMENT: &str = "strict-text.x";
-/// The input sections of the read-only data that strict code reaches,
-/// included in `.critical.rodata`: SRAM that the image does not write.
-pub const RODATA_FRAGMENT: &str = "strict-rodata.x";
-/// The writable ones the image carries, included in `.critical.data`.
-pub const DATA_FRAGMENT: &str = "strict-data.x";
-/// The zero-filled ones, included in `.critical.bss`.
-pub const BSS_FRAGMENT: &str = "strict-bss.x";
-/// Every fragment the image linker writes from the placement, in the order
-/// of [`Placement::fragments`].
-pub const FRAGMENTS: [&str; 4] = [FRAGMENT, RODATA_FRAGMENT, DATA_FRAGMENT, BSS_FRAGMENT];
+/// The parts of the runtime's link the image linker writes beside its
+/// specification before each link, in its order: the image's and the
+/// link's (`oer_tools_chip_render::parts`).
+pub const PARTS: [&str; 2] = [
+    oer_tools_chip_render::parts::IMAGE,
+    oer_tools_chip_render::parts::LINK,
+];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
 /// The same chip, stack policy and pinned ROM/summaries as the image check.
@@ -334,34 +329,55 @@ impl Placement {
         })
     }
 
-    /// Empty when the first link needs no relocation. Exact file and section
-    /// selectors cannot collect a similarly named section from another object.
-    pub fn fragment(&self) -> String {
-        selectors(
-            self.functions
+    /// The input sections the second link selects, by file and section,
+    /// each kind in its own section: the strict code, the read-only data,
+    /// the writable data the image carries and the zero-filled data. Exact
+    /// selectors cannot collect a similarly named section from another
+    /// object.
+    pub fn strict(&self) -> oer_tools_chip_render::parts::Strict {
+        use oer_tools_chip_render::parts::{Selected, Strict};
+        let selected = |file: &String, section: &String| Selected {
+            file: file.clone(),
+            section: section.clone(),
+        };
+        let data = |fill: Fill| {
+            self.objects
                 .iter()
-                .map(|function| (&function.file, &function.section)),
-        )
+                .filter(|object| object.fill == fill)
+                .map(|object| selected(&object.file, &object.section))
+                .collect()
+        };
+        Strict {
+            code: self
+                .functions
+                .iter()
+                .map(|function| selected(&function.file, &function.section))
+                .collect(),
+            constants: data(Fill::ReadOnly),
+            data: data(Fill::Initialized),
+            zeroed: data(Fill::Zero),
+        }
     }
 
-    /// Each fragment of [`FRAGMENTS`], in its order: the strict code, the
-    /// read-only data, the writable data the image carries and the
-    /// zero-filled data.
-    pub fn fragments(&self) -> [String; 4] {
-        let data = |fill: Fill| {
-            selectors(
-                self.objects
-                    .iter()
-                    .filter(move |object| object.fill == fill)
-                    .map(|object| (&object.file, &object.section)),
-            )
+    /// Whether the link's part `link` selects exactly this placement's input
+    /// sections: the part of the link this record was made with.
+    pub fn selected_by(&self, link: &[u8]) -> bool {
+        let Ok(text) = std::str::from_utf8(link) else {
+            return false;
         };
-        [
-            self.fragment(),
-            data(Fill::ReadOnly),
-            data(Fill::Initialized),
-            data(Fill::Zero),
-        ]
+        let strict = self.strict();
+        let expected: BTreeSet<String> = [strict.code, strict.constants, strict.data, strict.zeroed]
+            .into_iter()
+            .flatten()
+            .map(|selected| format!("\"{}\"(\"{}\");", selected.file, selected.section))
+            .collect();
+        let written: BTreeSet<String> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('"'))
+            .map(str::to_owned)
+            .collect();
+        written == expected
     }
 
     /// The bytes of the input sections moved: each file and section
@@ -455,16 +471,6 @@ impl Placement {
         }
         Ok(())
     }
-}
-
-/// One exact file and section selector per moved input section.
-fn selectors<'a>(moved: impl Iterator<Item = (&'a String, &'a String)>) -> String {
-    let sections: BTreeSet<_> = moved.collect();
-    let mut text = String::new();
-    for (file, section) in sections {
-        let _ = writeln!(text, "\"{file}\"(\"{section}\");");
-    }
-    text
 }
 
 pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> {
