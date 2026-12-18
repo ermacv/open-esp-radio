@@ -3,8 +3,8 @@
 use alloc::{string::String, vec::Vec};
 
 use crate::{
-    Contents, Directive, Entry, Expr, Insert, Item, Kind, Output, Place, Region, Script, Sections,
-    Source, Statement, check,
+    Contents, Directive, Entry, Expr, Insert, Item, Kind, Output, Place, Range, Region, Script,
+    Sections, Source, Statement, check,
 };
 
 /// The latest thing a script put in each region, as the expression of its
@@ -191,7 +191,7 @@ fn section(out: &mut Writer, output: &Output, inserted: bool, cursor: &mut Curso
     // Its address: a range's later member takes the location counter, on
     // its owners' alignments.
     let (address, attribute) = match (&output.place, &output.contents) {
-        (Place::Follows, Contents::Continues) => (
+        (Place::Follows, Contents::Continues(_)) => (
             None,
             (!output.align.is_empty()).then(|| Expr::Max(output.align.clone())),
         ),
@@ -212,7 +212,7 @@ fn section(out: &mut Writer, output: &Output, inserted: bool, cursor: &mut Curso
         .is_some_and(|(region, offset)| *offset && *region == output.region);
     let load = match &output.contents {
         Contents::Copied { into, step } => Some(cursor.end(into).align(step.clone())),
-        Contents::Continues => None,
+        Contents::Continues(_) => None,
         Contents::InPlace | Contents::Zeroed => address.clone().filter(|_| carried),
     };
     let mut head = String::from(name);
@@ -220,7 +220,7 @@ fn section(out: &mut Writer, output: &Output, inserted: bool, cursor: &mut Curso
         head.push(' ');
         head.push_str(&address.text());
     }
-    if output.contents == Contents::Zeroed {
+    if output.contents.range() == Some(Range::Zeroed) {
         head.push_str(" (NOLOAD)");
     }
     head.push_str(" :");
@@ -274,17 +274,14 @@ fn section(out: &mut Writer, output: &Output, inserted: bool, cursor: &mut Curso
     cursor.put(&output.region, Expr::end(name));
     cursor.range = match &output.contents {
         Contents::Copied { into, .. } => Some(into.clone()),
-        Contents::Continues => cursor.range.take(),
-        Contents::InPlace | Contents::Zeroed => None,
+        Contents::Continues(Range::Copied) => cursor.range.take(),
+        Contents::InPlace | Contents::Zeroed | Contents::Continues(Range::Zeroed) => None,
     };
     if let Some(into) = cursor.range.clone() {
         cursor.put(&into, Expr::load_end(name));
     }
     cursor.previous = Some((
         output.region.clone(),
-        matches!(
-            output.contents,
-            Contents::Copied { .. } | Contents::Continues
-        ),
+        output.contents.range() == Some(Range::Copied),
     ));
 }

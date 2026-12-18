@@ -136,6 +136,15 @@ pub enum Place {
     At(Expr),
 }
 
+/// The kind of a range of output sections the entry treats as one span.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Range {
+    /// Loaded elsewhere and copied to where it lies.
+    Copied,
+    /// Neither loaded nor copied.
+    Zeroed,
+}
+
 /// What an output section's bytes are and where they are loaded from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Contents {
@@ -144,10 +153,24 @@ pub enum Contents {
     /// The first member of a range loaded into `into` and copied to where
     /// it lies, loaded on the copy's `step`.
     Copied { into: String, step: Expr },
-    /// A later member of the copied range before it.
-    Continues,
-    /// Neither loaded nor copied: zeroed or kept by its owner.
+    /// Neither loaded nor copied: zeroed or kept by its owner. It opens a
+    /// zeroed range.
     Zeroed,
+    /// A later member of the range of this kind before it.
+    Continues(Range),
+}
+
+impl Contents {
+    /// The kind of range it opens or continues; none for a section loaded
+    /// in place.
+    pub fn range(&self) -> Option<Range> {
+        match self {
+            Self::InPlace => None,
+            Self::Copied { .. } => Some(Range::Copied),
+            Self::Zeroed => Some(Range::Zeroed),
+            Self::Continues(range) => Some(*range),
+        }
+    }
 }
 
 /// One statement inside an output section.

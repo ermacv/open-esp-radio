@@ -86,7 +86,12 @@ fn entry() -> Script {
             block(vec![
                 output("header", "LOAD", Place::Origin, Contents::InPlace),
                 text,
-                output("fast.end", "FAST", Place::Follows, Contents::Continues),
+                output(
+                    "fast.end",
+                    "FAST",
+                    Place::Follows,
+                    Contents::Continues(Range::Copied),
+                ),
                 output("fast.bss", "FAST", Place::Follows, Contents::Zeroed),
                 output("text", "LOAD", Place::Follows, Contents::InPlace),
             ]),
@@ -265,7 +270,12 @@ fn a_range_member_or_a_place_its_order_does_not_allow_is_refused() {
     };
     for entries in [
         // A later member with no range before it.
-        vec![output("a", "FAST", Place::Follows, Contents::Continues)],
+        vec![output(
+            "a",
+            "FAST",
+            Place::Follows,
+            Contents::Continues(Range::Copied),
+        )],
         // A later member of a range in another region.
         vec![
             output(
@@ -277,7 +287,12 @@ fn a_range_member_or_a_place_its_order_does_not_allow_is_refused() {
                     step: step(),
                 },
             ),
-            output("b", "FAST", Place::Follows, Contents::Continues),
+            output(
+                "b",
+                "FAST",
+                Place::Follows,
+                Contents::Continues(Range::Copied),
+            ),
         ],
         // A later member at a fixed place.
         vec![
@@ -290,7 +305,12 @@ fn a_range_member_or_a_place_its_order_does_not_allow_is_refused() {
                     step: step(),
                 },
             ),
-            output("b", "FAST", Place::Origin, Contents::Continues),
+            output(
+                "b",
+                "FAST",
+                Place::Origin,
+                Contents::Continues(Range::Copied),
+            ),
         ],
         // A copy into its own region.
         vec![output(
@@ -339,7 +359,10 @@ fn inserted(insert: Insert, contents: Contents) -> Script {
 
 #[test]
 fn an_inserted_block_lies_inside_a_copied_range_of_its_anchors_script() {
-    let after = inserted(Insert::After("fast.text".into()), Contents::Continues);
+    let after = inserted(
+        Insert::After("fast.text".into()),
+        Contents::Continues(Range::Copied),
+    );
     check(&[&entry(), &after]).unwrap();
     let text = render(&after).unwrap();
     assert!(
@@ -348,7 +371,10 @@ fn an_inserted_block_lies_inside_a_copied_range_of_its_anchors_script() {
     );
     check(&[
         &entry(),
-        &inserted(Insert::Before("fast.end".into()), Contents::Continues),
+        &inserted(
+            Insert::Before("fast.end".into()),
+            Contents::Continues(Range::Copied),
+        ),
     ])
     .unwrap();
     // After the closing member, before the opening one, outside any range.
@@ -361,7 +387,7 @@ fn an_inserted_block_lies_inside_a_copied_range_of_its_anchors_script() {
             matches!(
                 refusal(check(&[
                     &entry(),
-                    &inserted(anchor.clone(), Contents::Continues)
+                    &inserted(anchor.clone(), Contents::Continues(Range::Copied))
                 ])),
                 Some(Refusal::Order { .. })
             ),
@@ -371,7 +397,10 @@ fn an_inserted_block_lies_inside_a_copied_range_of_its_anchors_script() {
     assert!(matches!(
         refusal(check(&[
             &entry(),
-            &inserted(Insert::After("missing".into()), Contents::Continues)
+            &inserted(
+                Insert::After("missing".into()),
+                Contents::Continues(Range::Copied)
+            )
         ])),
         Some(Refusal::UnknownSection { .. })
     ));
@@ -449,4 +478,41 @@ fn expressions_write_every_operation_in_parentheses() {
         expr.text(),
         "(((A % 0x10) == 0) ? MAX(1, MAX(0x40, .)) : 0)"
     );
+}
+
+#[test]
+fn a_zeroed_range_continues_on_the_location_counter_and_takes_inserted_members() {
+    let mut script = entry();
+    if let Some(Item::Sections(block)) = script.items.get_mut(2) {
+        block.entries.insert(
+            4,
+            Entry::Output(alloc::boxed::Box::new(output(
+                "fast.bss.end",
+                "FAST",
+                Place::Follows,
+                Contents::Continues(Range::Zeroed),
+            ))),
+        );
+    }
+    let text = render(&script).unwrap();
+    assert!(text.contains("  fast.bss.end (NOLOAD) :\n"), "{text}");
+    let strict = inserted(
+        Insert::After("fast.bss".into()),
+        Contents::Continues(Range::Zeroed),
+    );
+    check(&[&script, &strict]).unwrap();
+    assert!(
+        render(&strict)
+            .unwrap()
+            .contains("  fast.level (NOLOAD) :\n")
+    );
+    // A copied member does not continue a zeroed range.
+    let copied = inserted(
+        Insert::After("fast.bss".into()),
+        Contents::Continues(Range::Copied),
+    );
+    assert!(matches!(
+        refusal(check(&[&script, &copied])),
+        Some(Refusal::Order { .. })
+    ));
 }

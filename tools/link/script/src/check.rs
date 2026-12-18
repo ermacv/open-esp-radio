@@ -4,7 +4,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 
 use crate::{
-    Contents, Entry, Expr, Insert, Item, Output, Place, Region, Script, Source, Statement,
+    Contents, Entry, Expr, Insert, Item, Output, Place, Range, Region, Script, Source, Statement,
 };
 
 /// A refusal of a script or a link.
@@ -156,7 +156,7 @@ pub(crate) fn local(script: &Script) -> Result<()> {
     let mut patterns: Vec<(&str, &str)> = Vec::new();
     // The latest output of the script's own order: its region and whether
     // it opens or continues a copied range.
-    let mut previous: Option<(&str, bool)> = None;
+    let mut previous: Option<(&str, Option<Range>)> = None;
     for item in &script.items {
         match item {
             Item::Directive(_, row) => source(row)?,
@@ -184,13 +184,7 @@ pub(crate) fn local(script: &Script) -> Result<()> {
                             match &block.insert {
                                 None => {
                                     order(output, previous)?;
-                                    previous = Some((
-                                        &output.region,
-                                        matches!(
-                                            output.contents,
-                                            Contents::Copied { .. } | Contents::Continues
-                                        ),
-                                    ));
+                                    previous = Some((&output.region, output.contents.range()));
                                 }
                                 Some(_) => inserted(output)?,
                             }
@@ -280,7 +274,7 @@ fn refuse(output: &Output, reason: &'static str) -> Result<()> {
 }
 
 /// A section of the script's own order, after `previous`.
-fn order(output: &Output, previous: Option<(&str, bool)>) -> Result<()> {
+fn order(output: &Output, previous: Option<(&str, Option<Range>)>) -> Result<()> {
     if !matches!(output.place, Place::Follows) && !output.align.is_empty() {
         return refuse(
             output,
@@ -288,14 +282,14 @@ fn order(output: &Output, previous: Option<(&str, bool)>) -> Result<()> {
         );
     }
     match &output.contents {
-        Contents::Continues => {
+        Contents::Continues(range) => {
             if !matches!(output.place, Place::Follows) {
                 return refuse(
                     output,
                     "a copied range's later member follows the member before it",
                 );
             }
-            if previous != Some((output.region.as_str(), true)) {
+            if previous != Some((output.region.as_str(), Some(*range))) {
                 return refuse(
                     output,
                     "a copied range's later member follows a member of the range in its region",
@@ -315,7 +309,8 @@ fn order(output: &Output, previous: Option<(&str, bool)>) -> Result<()> {
 
 /// A section of a block the linker inserts into another script's order.
 fn inserted(output: &Output) -> Result<()> {
-    if !matches!(output.contents, Contents::Continues) || !matches!(output.place, Place::Follows) {
+    if !matches!(output.contents, Contents::Continues(_)) || !matches!(output.place, Place::Follows)
+    {
         return refuse(
             output,
             "an inserted section is a later member of the copied range it is inserted in",
@@ -541,16 +536,14 @@ fn meets(output: &Output, region: &Region) -> Result<()> {
 fn anchored(link: &Link<'_>, insert: &Insert, output: &Output) -> Result<()> {
     let ranged = |section: Option<&Output>| {
         section.is_some_and(|section| {
-            section.region == output.region
-                && matches!(
-                    section.contents,
-                    Contents::Copied { .. } | Contents::Continues
-                )
+            section.region == output.region && section.contents.range() == output.contents.range()
         })
     };
     let closes = |section: Option<&Output>| {
         section.is_some_and(|section| {
-            section.region == output.region && matches!(section.contents, Contents::Continues)
+            section.region == output.region
+                && matches!(section.contents, Contents::Continues(_))
+                && section.contents.range() == output.contents.range()
         })
     };
     let (name, inside) = match insert {

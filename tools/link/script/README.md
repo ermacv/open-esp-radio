@@ -35,9 +35,9 @@ The engine writes each address from the section's place and contents:
   region, or the load end of the latest one loaded into it, or the
   region's origin;
 - a copied range's first member (`Copied`) loads at
-  `ALIGN(load end of its load region, step)`; a later member
-  (`Continues`) takes the location counter, and the linker keeps the
-  range's load offset;
+  `ALIGN(load end of its load region, step)`; a zeroed range opens with a
+  `Zeroed` section; a later member of either (`Continues`) takes the
+  location counter, and the linker keeps the range's load offset;
 - a section loaded in place or zeroed after a range's member of its region
   names its own address as its load address, so the linker does not carry
   the range's offset into it.
