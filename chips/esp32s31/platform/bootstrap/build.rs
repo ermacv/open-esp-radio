@@ -31,7 +31,8 @@ fn main() {
         .expect("flash capacity fits u32");
     std::fs::write(out.join("flash-capacity.rs"), format!("{bytes}u32\n"))
         .expect("write flash capacity from module facts");
-    oer_chips_esp32s31_platform_layout::build::configure_bootstrap(
+    oer_tools_chip_render::link::configure_bootstrap(
+        "esp32s31",
         "oer-chips-esp32s31-platform-bootstrap",
     )
     .expect("link the bootstrap with the shared scripts");

@@ -49,6 +49,7 @@ macro_rules! add_line {
     }};
 }
 
+pub mod link;
 pub mod pma;
 pub mod sections;
 pub mod stacks;
@@ -134,6 +135,157 @@ fn region(region: Region) -> String {
     )
 }
 
+/// What the shared linker scripts align to, each value its owner's fact
+/// (`[staged]` and `[interrupts]`, with their `SOURCE:`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkAlignments {
+    /// The entries' copy and zero loops' step.
+    pub entry_loop_step_bytes: u32,
+    /// The start of a segment the second-stage loader loads.
+    pub image_segment_bytes: u32,
+    /// The stack pointer's alignment at a call.
+    pub stack_bytes: u32,
+    /// The vector table's base (`mtvt`).
+    pub vector_table_bytes: u32,
+    /// The page of the flash timing sweep.
+    pub flash_tuning_page_bytes: u32,
+}
+
+/// A chip's staged-boot layout as its facts give it: the one place its
+/// values and the regions derived from them are computed. The chip's
+/// `LAYOUT` is rendered from it ([`layout`]) and the links read it
+/// ([`link`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StagedLayout {
+    pub id: String,
+    pub board: String,
+    pub sram: Region,
+    pub bootstrap_sram: Region,
+    pub second_stage_loader_start: u32,
+    pub flash_xip: Region,
+    pub psram: Region,
+    pub bootstrap_psram_bytes: u32,
+    pub mmu_page_bytes: u32,
+    pub image_segment_header_bytes: u32,
+    pub retained: Region,
+    pub retained_reserved_tail: u32,
+    pub boot_stage_word: u32,
+    pub analysis_stack_bytes: u32,
+    pub stacks: Region,
+    pub analysis_isr_stack_bytes: u32,
+    pub harts: u32,
+    pub boot_hart: u32,
+    pub flash_tuning_reference_bytes: u32,
+    pub rom_script: String,
+    /// Derived: the bootstrap's Flash-mapped text, `flash_xip` after the ESP
+    /// image segment header.
+    pub bootstrap_flash_text: Region,
+    /// Derived: stage two's PSRAM, `psram` after the bootstrap's probe page,
+    /// as the model computes it (`Memory::runtime_psram`).
+    pub runtime_psram: Region,
+    pub alignments: LinkAlignments,
+    /// The stage-two header's magic, ABI version and size
+    /// (`[staged.stage-two]`).
+    pub stage_two_magic: u32,
+    pub stage_two_abi_version: u32,
+    pub stage_two_header_bytes: u32,
+}
+
+/// `region` after its first `bytes`, or none when they do not fit.
+fn after(region: Region, bytes: u32) -> Option<Region> {
+    let length = region.length().checked_sub(bytes)?;
+    Region::new(region.origin().checked_add(bytes)?, length).ok()
+}
+
+impl StagedLayout {
+    /// The layout of `facts` with the stack policy's task- and
+    /// interrupt-stack placeholders of the analysis-only link.
+    pub fn of(
+        facts: &Facts,
+        analysis_stack_bytes: u32,
+        analysis_isr_stack_bytes: u32,
+    ) -> Result<Self> {
+        let missing = |what: &str| format!("{}: a staged layout needs {what}", facts.id);
+        let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
+        let psram = memory.psram.ok_or_else(|| missing("the module's PSRAM"))?;
+        let retained = memory
+            .retained
+            .ok_or_else(|| missing("`[memory] retained`"))?;
+        let chain = facts
+            .boot_chain
+            .as_ref()
+            .ok_or_else(|| missing("`[boot-chain]`"))?;
+        let staged = facts.staged.as_ref().ok_or_else(|| missing("`[staged]`"))?;
+        let interrupts = facts
+            .interrupts
+            .as_ref()
+            .ok_or_else(|| missing("`[interrupts]`"))?;
+        let rom = facts.rom.as_ref().ok_or_else(|| missing("`[rom]`"))?;
+        let harts = u32::try_from(interrupts.harts.len()).map_err(|_| missing("fewer harts"))?;
+        let stacks = memory
+            .region(memory.stacks.region())
+            .ok_or_else(|| missing("the region `[memory] stacks` names"))?;
+        Ok(Self {
+            id: facts.id.clone(),
+            board: facts
+                .board
+                .as_ref()
+                .map_or_else(|| "its module".to_string(), |board| board.name.clone()),
+            sram: memory.sram,
+            bootstrap_sram: memory.bootstrap_sram,
+            second_stage_loader_start: chain.second_stage_loader_start,
+            flash_xip: memory.flash_xip,
+            psram,
+            bootstrap_psram_bytes: staged.bootstrap_psram_bytes,
+            mmu_page_bytes: staged.mmu_page_bytes,
+            image_segment_header_bytes: staged.image_segment_header_bytes,
+            retained,
+            retained_reserved_tail: chain.retained_reserved_tail,
+            boot_stage_word: facts.boot_stage_word().ok_or_else(|| {
+                missing("room for the boot's stage word below the retained tail")
+            })?,
+            analysis_stack_bytes,
+            stacks,
+            analysis_isr_stack_bytes,
+            harts,
+            boot_hart: interrupts.boot_hart,
+            flash_tuning_reference_bytes: staged.flash_tuning_reference_bytes,
+            rom_script: rom.linker_script.clone(),
+            bootstrap_flash_text: after(memory.flash_xip, staged.image_segment_header_bytes)
+                .ok_or_else(|| missing("a Flash window larger than the segment header"))?,
+            runtime_psram: memory
+                .runtime_psram
+                .ok_or_else(|| missing("the runtime's PSRAM"))?,
+            alignments: LinkAlignments {
+                entry_loop_step_bytes: staged.entry_loop_step_bytes,
+                image_segment_bytes: staged.image_segment_alignment_bytes,
+                stack_bytes: staged.stack_alignment_bytes,
+                vector_table_bytes: interrupts.vector_table_alignment_bytes,
+                flash_tuning_page_bytes: staged.flash_tuning_page_bytes,
+            },
+            stage_two_magic: staged.stage_two.magic,
+            stage_two_abi_version: staged.stage_two.abi_version,
+            stage_two_header_bytes: staged.stage_two.header_bytes,
+        })
+    }
+
+    /// The layout of the tracked chip `id`, from its facts and its stack
+    /// policy's analysis placeholders, and the files it reads.
+    pub fn tracked(id: &str) -> Result<(Self, Vec<String>)> {
+        let (facts, mut files) = oer_tools_chip_facts::tracked::facts(id)?;
+        let policy = format!("{}/stack.toml", oer_tools_chip_facts::platform_dir(id));
+        let text = oer_tools_chip_facts::tracked::text(&policy)
+            .ok_or_else(|| format!("{policy} is not tracked"))?;
+        let layout = Self::of(
+            &facts,
+            analysis_stack_bytes(text)?,
+            analysis_isr_stack_bytes(text)?,
+        )?;
+        files.push(policy);
+        Ok((layout, files))
+    }
+}
+
 /// The Rust source of a chip's `LAYOUT` (`oer_chips_family_platform_layout::Layout`)
 /// with its compile-time check, from its facts and the stack policy's task-
 /// and interrupt-stack placeholders of the analysis-only link.
@@ -142,26 +294,15 @@ pub fn layout(
     analysis_stack_bytes: u32,
     analysis_isr_stack_bytes: u32,
 ) -> Result<String> {
-    let missing = |what: &str| format!("{}: a staged layout needs {what}", facts.id);
-    let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
-    let psram = memory.psram.ok_or_else(|| missing("the module's PSRAM"))?;
-    let retained = memory
-        .retained
-        .ok_or_else(|| missing("`[memory] retained`"))?;
-    let chain = facts
-        .boot_chain
-        .as_ref()
-        .ok_or_else(|| missing("`[boot-chain]`"))?;
-    let staged = facts.staged.as_ref().ok_or_else(|| missing("`[staged]`"))?;
-    let interrupts = facts
-        .interrupts
-        .as_ref()
-        .ok_or_else(|| missing("`[interrupts]`"))?;
-    let rom = facts.rom.as_ref().ok_or_else(|| missing("`[rom]`"))?;
-    let harts = u32::try_from(interrupts.harts.len()).map_err(|_| missing("fewer harts"))?;
-    let stacks = memory
-        .region(memory.stacks.region())
-        .ok_or_else(|| missing("the region `[memory] stacks` names"))?;
+    Ok(layout_source(&StagedLayout::of(
+        facts,
+        analysis_stack_bytes,
+        analysis_isr_stack_bytes,
+    )?))
+}
+
+/// The Rust source of `staged`'s `LAYOUT` and `LINK`.
+pub fn layout_source(staged: &StagedLayout) -> String {
     let mut text = String::new();
     add!(
         text,
@@ -188,6 +329,8 @@ pub fn layout(
          \x20   boot_hart: {boot_hart},\n\
          \x20   flash_tuning_reference_bytes: {tuning:#x},\n\
          \x20   rom_script: {script:?},\n\
+         \x20   bootstrap_flash_text: {flash_text},\n\
+         \x20   runtime_psram: {runtime_psram},\n\
          }};\n\n\
          /// What the shared linker scripts align to (`[staged]` and\n\
          /// `[interrupts]`, each with its `SOURCE:`): the links and the\n\
@@ -201,37 +344,35 @@ pub fn layout(
          }};\n\n\
          const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
          const _: () = if LAYOUT.boot_hart as usize != oer_chips_family_platform_layout::boot::BOOT_HART {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
-        id = facts.id,
-        board = facts
-            .board
-            .as_ref()
-            .map_or_else(|| "its module".to_string(), |board| board.name.clone()),
-        sram = region(memory.sram),
-        bootstrap_sram = region(memory.bootstrap_sram),
-        loader = chain.second_stage_loader_start,
-        flash_xip = region(memory.flash_xip),
-        psram = region(psram),
+        id = staged.id,
+        board = staged.board,
+        sram = region(staged.sram),
+        bootstrap_sram = region(staged.bootstrap_sram),
+        loader = staged.second_stage_loader_start,
+        flash_xip = region(staged.flash_xip),
+        psram = region(staged.psram),
         probe = staged.bootstrap_psram_bytes,
         page = staged.mmu_page_bytes,
         header = staged.image_segment_header_bytes,
-        retained = region(retained),
-        tail = chain.retained_reserved_tail,
-        boot_stage = facts
-            .boot_stage_word()
-            .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
-        task = analysis_stack_bytes,
-        stacks = region(stacks),
-        boot_hart = interrupts.boot_hart,
-        irq = analysis_isr_stack_bytes,
+        retained = region(staged.retained),
+        tail = staged.retained_reserved_tail,
+        boot_stage = staged.boot_stage_word,
+        task = staged.analysis_stack_bytes,
+        stacks = region(staged.stacks),
+        harts = staged.harts,
+        boot_hart = staged.boot_hart,
+        irq = staged.analysis_isr_stack_bytes,
         tuning = staged.flash_tuning_reference_bytes,
-        tuning_page = staged.flash_tuning_page_bytes,
-        step = staged.entry_loop_step_bytes,
-        segment = staged.image_segment_alignment_bytes,
-        stack = staged.stack_alignment_bytes,
-        table = interrupts.vector_table_alignment_bytes,
-        script = rom.linker_script,
+        script = staged.rom_script,
+        flash_text = region(staged.bootstrap_flash_text),
+        runtime_psram = region(staged.runtime_psram),
+        tuning_page = staged.alignments.flash_tuning_page_bytes,
+        step = staged.alignments.entry_loop_step_bytes,
+        segment = staged.alignments.image_segment_bytes,
+        stack = staged.alignments.stack_bytes,
+        table = staged.alignments.vector_table_bytes,
     );
-    Ok(text)
+    text
 }
 
 /// The debug triggers of each hart, from the interrupt contract: the
@@ -338,17 +479,8 @@ pub const fn index(self) -> oer_portable_bounded::Index<HARTS> { match self {
 /// The generated `LAYOUT` of the tracked chip `id`, from its facts and its
 /// stack policy's analysis placeholders, and the files it reads.
 pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
-    let (facts, mut files) = oer_tools_chip_facts::tracked::facts(id)?;
-    let policy = format!("{}/stack.toml", oer_tools_chip_facts::platform_dir(id));
-    let text = oer_tools_chip_facts::tracked::text(&policy)
-        .ok_or_else(|| format!("{policy} is not tracked"))?;
-    let layout = layout(
-        &facts,
-        analysis_stack_bytes(text)?,
-        analysis_isr_stack_bytes(text)?,
-    )?;
-    files.push(policy);
-    Ok((layout, files))
+    let (staged, files) = StagedLayout::tracked(id)?;
+    Ok((layout_source(&staged), files))
 }
 
 #[cfg(test)]

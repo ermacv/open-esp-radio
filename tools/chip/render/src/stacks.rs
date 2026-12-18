@@ -3,7 +3,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use oer_tools_chip_facts::roots::entry_symbols;
-use oer_tools_chip_facts::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
+use oer_tools_chip_facts::stacks::{Stack, Symbol, size_variable, symbol};
 use oer_tools_chip_facts::{Result, RuntimeRegion, Vectors};
 
 /// The first lines of the committed coverage file: the door that writes it
@@ -233,27 +233,6 @@ pub fn symbols(vectors: &Vectors) -> String {
         );
     }
     text.push_str("] }; }\n");
-    text
-}
-
-/// The chip layout's `STACK_SIZES`: each hart's stack-size names, in
-/// hart order, which its `build` module hands the family layout's link
-/// (`oer_chips_family_platform_layout::build::StackSizes`).
-pub fn sizes(vectors: &Vectors) -> String {
-    let mut text = String::from(
-        "// Generated from the chip hart geometry.\nconst STACK_SIZES: &[oer_chips_family_platform_layout::build::StackSizes] = &[\n",
-    );
-    for hart in 0..vectors.harts {
-        add_line!(
-            text,
-            "    oer_chips_family_platform_layout::build::StackSizes {{ task: {:?}, interrupt: {:?}, task_environment: {:?}, interrupt_environment: {:?} }},",
-            size_variable(hart, Stack::Main),
-            size_variable(hart, Stack::Isr),
-            size_environment(hart, Stack::Main),
-            size_environment(hart, Stack::Isr)
-        );
-    }
-    text.push_str("];\n");
     text
 }
 

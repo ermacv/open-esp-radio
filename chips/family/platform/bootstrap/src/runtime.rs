@@ -272,9 +272,7 @@ fn validate_header(header: RuntimeHeader, layout: &Layout) -> Result<ValidatedLa
         return Err(StageError::Header);
     };
     if !header.is_compatible()
-        || !layout
-            .runtime_psram()
-            .is_some_and(|region| load_address == region.origin())
+        || load_address != layout.runtime_psram.origin()
         || header.payload_end <= load_address
         || header.text_start < header_end
         || header.text_end <= header.text_start

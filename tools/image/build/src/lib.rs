@@ -399,19 +399,14 @@ fn runtime_link(command: &mut oer_tools_os_process::Program, spec: &ImageSpec) -
         Some((_, value)) => value.clone(),
         None => std::env::var(name).ok(),
     };
-    let arguments = match spec.chip.as_str() {
-        "esp32s31" => oer_chips_esp32s31_platform_layout::build::runtime_link_arguments(&variable)
-            .map_err(|error| format!("{}: {error}", spec.chip))?,
-        chip => return Err(format!("no runtime layout of chip `{chip}`").into()),
-    };
-    let path = spec
-        .root
-        .join("target/fw/runtime-link")
-        .join(format!("{}.args", spec.application.package));
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .map_err(|error| format!("{}: {error}", directory.display()))?;
-    }
+    // The chip's own scripts (its ROM symbols, its stacks' sections, its
+    // DMA window) are written beside the arguments, where the link searches.
+    let directory = spec.root.join("target/fw/runtime-link");
+    let scripts = directory.join(&spec.chip);
+    std::fs::create_dir_all(&scripts).map_err(|error| format!("{}: {error}", scripts.display()))?;
+    let arguments = oer_tools_chip_render::link::runtime_link_arguments(&spec.chip, &scripts, &variable)
+        .map_err(|error| format!("{}: {error}", spec.chip))?;
+    let path = directory.join(format!("{}.args", spec.application.package));
     std::fs::write(&path, arguments.join("\n"))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     command.env(oer_tools_image_checks::linker::RUNTIME_LINK_ENV, &path);

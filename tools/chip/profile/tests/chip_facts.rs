@@ -65,7 +65,7 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
     check(
         "runtime-psram",
         memory.runtime_psram,
-        region(layout.runtime_psram().expect("runtime PSRAM fits")),
+        region(layout.runtime_psram),
     );
     check("retained", memory.retained, region(layout.retained));
     let probe = profile

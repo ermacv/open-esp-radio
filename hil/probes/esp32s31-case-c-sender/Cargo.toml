@@ -48,7 +48,7 @@ oer-hil-services-radio-pair = { path = "../../services/radio-pair" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 
 [build-dependencies]
-oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
+oer-tools-chip-render = { path = "../../../tools/chip/render" }
 
 [features]
 # Cell E of `tasks/161`: case C's QoS cases protected under CCMP, sealed in

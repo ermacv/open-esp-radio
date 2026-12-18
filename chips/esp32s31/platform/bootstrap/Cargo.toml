@@ -22,7 +22,6 @@ static_cell.workspace = true
 [build-dependencies]
 oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
 oer-tools-chip-render = { path = "../../../../tools/chip/render" }
-oer-chips-esp32s31-platform-layout = { workspace = true, features = ["build"] }
 
 [lints]
 workspace = true

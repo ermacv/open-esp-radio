@@ -21,11 +21,13 @@ const LAYOUT: Layout = Layout {
     boot_hart: 0,
     flash_tuning_reference_bytes: 0,
     rom_script: "",
+    bootstrap_flash_text: Region::new(0x4000_0010, 0xff0).expect("fixture region"),
+    runtime_psram: Region::new(0x5000_0200, 512).expect("fixture region"),
 };
 
 fn image() -> [u8; 64] {
     let mut payload = [0xa5; 64];
-    let load_address = LAYOUT.runtime_psram().expect("runtime region").origin();
+    let load_address = LAYOUT.runtime_psram.origin();
     let header = RuntimeHeader {
         magic: stage_two::MAGIC,
         abi_version: stage_two::ABI_VERSION,
