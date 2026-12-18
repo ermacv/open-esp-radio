@@ -73,7 +73,7 @@ pub struct Scripts {
 }
 
 /// The engine's refusal as the facts' error.
-fn refused(error: oer_tools_link_script::Error) -> oer_tools_chip_facts::Error {
+pub(crate) fn refused(error: oer_tools_link_script::Error) -> oer_tools_chip_facts::Error {
     format!("the link engine refuses the scripts: {error}").into()
 }
 
@@ -82,7 +82,8 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     let module = module(chip)?;
     let runtime = entry(chip, SectionImage::Runtime)?;
     let bootstrap = entry(chip, SectionImage::Bootstrap)?;
-    check(&[&runtime, &module]).map_err(refused)?;
+    let (image, link) = taking_everything(chip)?;
+    check(&[&runtime, &module, &image, &link]).map_err(refused)?;
     check(&[&bootstrap, &module]).map_err(refused)?;
     Ok(Scripts {
         runtime: render(&runtime).map_err(refused)?,
@@ -91,12 +92,53 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     })
 }
 
+/// The parts of an image that takes every insert row: a hot level, a strict
+/// section of each kind and both stacks of every hart, so that the engine
+/// checks each row against the runtime's entry.
+fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
+    use crate::parts::{Datum, HartStacks, LinkData, Selected, Strict};
+    let datum = || Datum {
+        value: 0,
+        source: family("an image that takes every insert row"),
+    };
+    let one = |section: &str| {
+        [Selected {
+            file: "image.o".into(),
+            section: section.into(),
+        }]
+        .into_iter()
+        .collect()
+    };
+    let data = LinkData {
+        stacks: (0..chip.vectors.harts)
+            .map(|hart| HartStacks {
+                hart,
+                task: datum(),
+                interrupt: datum(),
+                task_guard: datum(),
+                interrupt_guard: datum(),
+                interrupt_from_bound: Some(datum()),
+            })
+            .collect(),
+        strict: Strict {
+            code: one(".text.strict"),
+            constants: one(".rodata.strict"),
+            data: one(".data.strict"),
+            zeroed: one(".bss.strict"),
+        },
+    };
+    Ok((
+        crate::parts::image_script(chip.facts, chip.rows, 1)?,
+        crate::parts::link_script(chip.facts, chip.rows, &data)?,
+    ))
+}
+
 /// A number as an expression.
 fn number(value: u32) -> Expr {
     Expr::Number(u64::from(value))
 }
 
-fn family(fact: impl Into<String>) -> Source {
+pub(crate) fn family(fact: impl Into<String>) -> Source {
     Source::new(fact, FAMILY)
 }
 
@@ -166,28 +208,7 @@ impl Chip<'_> {
 
     /// The region `region` names in `image`'s script.
     fn region_name(&self, image: SectionImage, region: LinkRegion) -> Result<&'static str> {
-        let stacks = || {
-            self.facts
-                .memory
-                .as_ref()
-                .map(|memory| memory.stacks)
-                .ok_or_else(|| format!("{}: no `[memory]`", self.facts.id))
-        };
-        Ok(match (image, region) {
-            (_, LinkRegion::Sram) => "SRAM",
-            (_, LinkRegion::Retained) => "RETAINED",
-            (SectionImage::Runtime, LinkRegion::Psram) => "RUNTIME_PSRAM",
-            (SectionImage::Bootstrap, LinkRegion::Psram) => "PSRAM",
-            (SectionImage::Bootstrap, LinkRegion::FlashXip) => "FLASH_XIP",
-            (SectionImage::Runtime, LinkRegion::Stacks) => match stacks()? {
-                RuntimeRegion::Sram => "SRAM",
-                RuntimeRegion::Psram => "RUNTIME_PSRAM",
-            },
-            (SectionImage::Runtime, LinkRegion::FlashXip)
-            | (SectionImage::Bootstrap, LinkRegion::Stacks) => {
-                return Err(format!("the {image:?} image has no `{region:?}` region").into());
-            }
-        })
+        region_name(self.facts, image, region)
     }
 
     /// An owner's alignment, with the fact that states it.
@@ -234,10 +255,39 @@ impl Chip<'_> {
     }
 }
 
+/// The region `region` names in `image`'s script.
+pub(crate) fn region_name(
+    facts: &Facts,
+    image: SectionImage,
+    region: LinkRegion,
+) -> Result<&'static str> {
+    let stacks = || {
+        facts
+            .memory
+            .as_ref()
+            .map(|memory| memory.stacks)
+            .ok_or_else(|| format!("{}: no `[memory]`", facts.id))
+    };
+    Ok(match (image, region) {
+        (_, LinkRegion::Sram) => "SRAM",
+        (_, LinkRegion::Retained) => "RETAINED",
+        (SectionImage::Runtime, LinkRegion::Psram) => "RUNTIME_PSRAM",
+        (SectionImage::Bootstrap, LinkRegion::Psram) => "PSRAM",
+        (SectionImage::Bootstrap, LinkRegion::FlashXip) => "FLASH_XIP",
+        (SectionImage::Runtime, LinkRegion::Stacks) => match stacks()? {
+            RuntimeRegion::Sram => "SRAM",
+            RuntimeRegion::Psram => "RUNTIME_PSRAM",
+        },
+        (SectionImage::Runtime, LinkRegion::FlashXip)
+        | (SectionImage::Bootstrap, LinkRegion::Stacks) => {
+            return Err(format!("the {image:?} image has no `{region:?}` region").into());
+        }
+    })
+}
+
 /// The engine's requirement of the row's consumer.
-fn requirement(chip: &Chip<'_>, row: &Row) -> Result<Requirement> {
-    let need = chip
-        .rows
+pub(crate) fn requirement(rows: &Layout, row: &Row) -> Result<Requirement> {
+    let need = rows
         .link
         .requirement(&row.requires)
         .ok_or_else(|| format!("`{}` requires `{}`, no requirement", row.name, row.requires))?;
@@ -610,7 +660,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
             contents,
             align,
             body,
-            requirement: requirement(chip, row)?,
+            requirement: requirement(chip.rows, row)?,
             source,
         },
         after,
@@ -1287,5 +1337,22 @@ mod tests {
         let module = scripts_of(&inputs()).unwrap().module;
         assert!(module.contains("  PSRAM (RWX) : ORIGIN = 0x50000000, LENGTH = 0x1000000"));
         assert!(module.contains("  RUNTIME_PSRAM (RWX) : ORIGIN = 0x50010000, LENGTH = 0xff0000"));
+    }
+
+    #[test]
+    fn an_insert_whose_anchor_lies_in_place_is_refused() {
+        let mut inputs = inputs();
+        // `.hot.text` loads where it runs: nothing copies it, so nothing
+        // can be inserted inside a copy after it.
+        let code = row(&mut inputs.rows, SectionImage::Runtime, ".text")
+            .requires
+            .clone();
+        for name in [".hot.text", ".hot.end"] {
+            let hot = row(&mut inputs.rows, SectionImage::Runtime, name);
+            hot.region = LinkRegion::Psram;
+            hot.requires.clone_from(&code);
+        }
+        let error = scripts_of(&inputs).unwrap_err().to_string();
+        assert!(error.contains(".hot.1.text"), "{error}");
     }
 }
