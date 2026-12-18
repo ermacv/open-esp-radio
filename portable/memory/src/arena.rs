@@ -197,6 +197,29 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
+    /// Lend a held buffer to the hardware from where `span` begins: the
+    /// handle goes, and the address of the span's first byte is the HAL's
+    /// to publish. A transmit buffer whose frame starts inside it (a front
+    /// written flush against its body) is read from there. A span holds a
+    /// byte of its buffer by its type unless it is empty: an empty span,
+    /// which may end the buffer, gives the buffer's first byte, so the
+    /// address lies in the buffer's place either way.
+    pub fn lend_span(
+        &self,
+        handle: Handle<B>,
+        span: Span<B>,
+    ) -> (Lent<B>, DmaWindowAddress<B::Window>) {
+        let within = if span.is_empty() { 0 } else { span.start };
+        let offset = buffer_offset::<B>(handle.index).wrapping_add(u32::from(within));
+        (
+            Lent {
+                index: handle.index,
+                brand: PhantomData,
+            },
+            self.at.byte_within(offset),
+        )
+    }
+
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
         Handle {

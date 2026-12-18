@@ -26,11 +26,11 @@ pub use crate::radio::ieee80211::registers::{
     MacRxHangStatistics, MacRxHangStatisticsDelta, MacRxLane, MacRxPrimaryStatistics,
     MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot, MacSppMode, MacStaApReceivePlan,
     MacStaPolicyMode, MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation,
-    MacTxControlFrame, MacTxDetachOutcome, MacTxDetachReason, MacTxFlow, MacTxPowerPair,
-    MacTxPowerTable, MacTxPrepareFault, MacTxPrepareRefused, MacTxProtection, MacTxPtiCount,
-    MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached, MacTxQueueIndex, MacTxQueueOwnership,
-    MacTxQueuePending, MacTxQueueReleased, MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot,
-    StaTbttSchedule, TxBlockAckPayload,
+    MacTxControlFrame, MacTxDetachOutcome, MacTxDetachReason, MacTxDetachStuck, MacTxFlow,
+    MacTxPowerPair, MacTxPowerTable, MacTxPrepareFault, MacTxPrepareRefused, MacTxProgram,
+    MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached,
+    MacTxQueueIndex, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueReleased,
+    MacTxStatisticsSnapshot, RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
 };
 
 /// The generated names the HAL's public functions and fields take, under
