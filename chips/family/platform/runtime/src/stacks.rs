@@ -71,6 +71,12 @@ use oer_chips_family_platform_port::HARTS;
 #[cfg(chip_vectors)]
 pub use crate::vectors::VECTOR_TABLE_WORDS;
 
+/// The alignment of a table `mtvt` names, generated from the chip facts
+/// (`vector-table-alignment-bytes`): a table of a probe's own lies on it as
+/// the runtime's does.
+#[cfg(chip_vectors)]
+pub use crate::vectors::VECTOR_TABLE_ALIGNMENT_BYTES;
+
 #[cfg(target_arch = "riscv32")]
 static ISR_PAINTED: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
 

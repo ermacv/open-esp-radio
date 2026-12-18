@@ -72,6 +72,7 @@ cases! {
     fence_i: "zifencei-fence.i" => Instruction::FenceI;
     control: "control-take" => Instruction::Control;
     push_masked: "zcmp-push-masked" => Instruction::PushMasked;
+    mtvt_low: "mtvt-low-bits" => Instruction::MtvtLowBits;
 }
 
 fn main() -> oer_tools_hil_harness::Main {
@@ -107,7 +108,7 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
         End::Returned => false,
     };
     let value = record.value;
-    let [w0, w1, ..] = record.words;
+    let [w0, w1, w2, _] = record.words;
     let expected = match instruction {
         // An interrupt ends only the control: in any other case `MIE` was
         // set where the case holds it clear.
@@ -127,6 +128,10 @@ fn verdict(instruction: Instruction, record: &Record) -> Verdict {
         Instruction::MoveToArguments | Instruction::MoveToSaved => w0 == S0_MARK && w1 == S1_MARK,
         Instruction::FenceI => value == 1,
         Instruction::PushMasked => value & MSTATUS_MIE == 0 && record.interrupts == 0 && w0 == 1,
+        // What the hart keeps of the ones is the record; the address
+        // written back is the case's own check.
+        Instruction::MtvtLowBits if w2 == w0 => return Verdict::Reported,
+        Instruction::MtvtLowBits => false,
     };
     if expected {
         Verdict::Expected

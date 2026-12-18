@@ -88,6 +88,11 @@ pub enum Case {
     /// value is `mstatus` read after the push, word 0 whether the line was
     /// still raised after the case.
     PushMasked,
+    /// `mtvt`'s low bits: ones written to bits 0 to 11 over the table's
+    /// address, read back, the address written again. The value is the
+    /// read; words 0, 1 and 2 are the address before, the word written and
+    /// `mtvt` after its restore.
+    MtvtLowBits,
 }
 
 /// A case's answer.
