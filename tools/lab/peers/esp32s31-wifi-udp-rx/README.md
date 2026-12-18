@@ -12,8 +12,9 @@ off.
 Two catalog entries build this application against the ESP-IDF revision and
 ESP32-S31 archives pinned in
 [`chips/esp32s31/vendor/artifacts.toml`](../../../../chips/esp32s31/vendor/artifacts.toml),
-with the HIL partition table (the application in `ota_0`) and the stand's
-16 MB flash. They share `sdkconfig.defaults` and the source
+with the HIL partition table (the application in `ota_0`) and the flash size
+of the chip facts' module, which `cargo fw idf build` renders into a fragment
+the projects' `CMakeLists.txt` list after `sdkconfig.defaults`. They share `sdkconfig.defaults` and the source
 `main/udp_rx.c` and differ only in how the load is consumed:
 
 | Image | Project | Consumer |

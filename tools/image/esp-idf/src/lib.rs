@@ -57,6 +57,12 @@ const TOOLS: &str = "idf-tools";
 const CONFIGURED_TREE: &str = "configured-tree";
 /// The recipe that last configured a project's outputs.
 const CONFIGURED_RECIPE: &str = "configured-recipe";
+/// The configuration fragment rendered from the chip's facts, in the output
+/// directory; a project lists it among its `SDKCONFIG_DEFAULTS` through the
+/// environment variable [`FACTS_DEFAULTS_VARIABLE`].
+const FACTS_DEFAULTS: &str = "sdkconfig.facts";
+/// The variable naming [`FACTS_DEFAULTS`] to the project's `CMakeLists.txt`.
+const FACTS_DEFAULTS_VARIABLE: &str = "OER_SDKCONFIG_FACTS";
 
 /// Marker of a completed tool installation for one ESP-IDF tree and chip.
 const TOOLS_MARKER: &str = ".oer-installed";
@@ -420,7 +426,37 @@ pub fn recipe(fs: &dyn FileSystem, root: &Path, pins: &str, project: &Project) -
         &oer_tools_pins_artifacts::git_pins(fs, root, pins)?,
         &project.source,
         &project.shared,
+        facts_defaults(&project.chip)?.as_deref(),
     )
+}
+
+/// The configuration a tracked chip's facts give its peer builds: the
+/// module's flash size, which the bootloader the build writes must describe.
+/// `None` for a chip without tracked facts (the ESP32-C5 peer's), whose
+/// project states its own.
+pub fn facts_defaults(chip: &str) -> Result<Option<String>> {
+    if !oer_tools_chip_facts::tracked::ids().contains(&chip) {
+        return Ok(None);
+    }
+    let (facts, _) =
+        oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
+    let module = facts
+        .module
+        .ok_or_else(|| format!("{chip}'s facts name no module, whose flash a peer build needs"))?;
+    flash_size_defaults(module.flash.size_mib).map(Some)
+}
+
+/// The fragment that sets ESP-IDF's flash size to `size_mib` MiB.
+fn flash_size_defaults(size_mib: u32) -> Result<String> {
+    // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
+    // choice `ESPTOOLPY_FLASHSIZE`: 1, 2, 4, 8, 16, 32, 64 and 128 MB.
+    if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&size_mib) {
+        return Err(format!("ESP-IDF has no flash size of {size_mib} MiB").into());
+    }
+    Ok(format!(
+        "# Rendered by oer-tools-image-esp-idf from the module's facts; do not edit.\n\
+         CONFIG_ESPTOOLPY_FLASHSIZE_{size_mib}MB=y\n"
+    ))
 }
 
 fn project_recipe(
@@ -428,6 +464,7 @@ fn project_recipe(
     pins: &[GitPin],
     source: &Path,
     shared: &[PathBuf],
+    facts: Option<&str>,
 ) -> Result<String> {
     let revision = &pins
         .iter()
@@ -449,6 +486,10 @@ fn project_recipe(
         let digest = oer_tools_os_durable::sha256_file(fs, &path)
             .map_err(|error| format!("shared file {}: {error}", path.display()))?;
         text.push_str(&format!("{digest} shared {}\n", file.display()));
+    }
+    if let Some(facts) = facts {
+        let digest = oer_tools_os_durable::sha256_bytes(facts.as_bytes());
+        text.push_str(&format!("{digest} facts {FACTS_DEFAULTS}\n"));
     }
     Ok(oer_tools_os_durable::sha256_bytes(text.as_bytes()))
 }
@@ -581,6 +622,13 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
             remove_if_present(&Host, &output.join("sdkconfig"))?;
         }
         configure_recipe(&Host, &output, &recipe)?;
+        let facts = facts_defaults(chip)?
+            .map(|text| -> Result<PathBuf> {
+                let path = output.join(FACTS_DEFAULTS);
+                std::fs::write(&path, text)?;
+                Ok(path)
+            })
+            .transpose()?;
         std::fs::write(
             output.join(CONFIGURED_TREE),
             tree.to_string_lossy().as_bytes(),
@@ -591,6 +639,10 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
             r#". "$IDF_PATH/export.sh" >/dev/null
 idf.py --preview -C "$OER_PROJECT" -B "$OER_BUILD" -DIDF_TARGET="$OER_CHIP" -DSDKCONFIG="$OER_SDKCONFIG" build"#,
             &[
+                (
+                    FACTS_DEFAULTS_VARIABLE,
+                    facts.as_deref().unwrap_or(Path::new("")),
+                ),
                 ("IDF_PATH", &tree),
                 ("IDF_TOOLS_PATH", &tools),
                 ("OER_PROJECT", &project.source),
@@ -839,23 +891,68 @@ mod tests {
         let project = Path::new("/project");
         fs.put(&project.join("main/main.c"), b"a").unwrap();
         let pins = [pin("esp-idf", "aa")];
-        let recipe = project_recipe(&fs, &pins, project, &[]).unwrap();
-        assert_eq!(project_recipe(&fs, &pins, project, &[]).unwrap(), recipe);
+        let recipe = project_recipe(&fs, &pins, project, &[], None).unwrap();
+        assert_eq!(
+            project_recipe(&fs, &pins, project, &[], None).unwrap(),
+            recipe
+        );
         assert_ne!(
-            project_recipe(&fs, &[pin("esp-idf", "bb")], project, &[]).unwrap(),
+            project_recipe(&fs, &[pin("esp-idf", "bb")], project, &[], None).unwrap(),
             recipe
         );
         fs.put(&project.join("main/main.c"), b"b").unwrap();
-        let changed = project_recipe(&fs, &pins, project, &[]).unwrap();
+        let changed = project_recipe(&fs, &pins, project, &[], None).unwrap();
         assert_ne!(changed, recipe);
         // A new file takes part, and so does its name.
         fs.put(&project.join("main/other.c"), b"").unwrap();
-        let added = project_recipe(&fs, &pins, project, &[]).unwrap();
+        let added = project_recipe(&fs, &pins, project, &[], None).unwrap();
         assert_ne!(added, changed);
         fs.remove_file(&project.join("main/other.c")).unwrap();
         fs.put(&project.join("main/renamed.c"), b"").unwrap();
-        assert_ne!(project_recipe(&fs, &pins, project, &[]).unwrap(), added);
-        assert!(project_recipe(&fs, &[pin("esp32-wifi-lib", "cc")], project, &[]).is_err());
+        assert_ne!(
+            project_recipe(&fs, &pins, project, &[], None).unwrap(),
+            added
+        );
+        assert!(project_recipe(&fs, &[pin("esp32-wifi-lib", "cc")], project, &[], None).is_err());
+    }
+
+    #[test]
+    fn the_facts_fragment_takes_part_in_the_recipe() {
+        let pins = [GitPin {
+            id: "esp-idf".into(),
+            repository: "https://example.invalid/esp-idf".into(),
+            revision: "aa".into(),
+            artifacts: vec![],
+        }];
+        let fs = Memory::new();
+        let project = Path::new("/project");
+        fs.put(&project.join("CMakeLists.txt"), b"a").unwrap();
+        let sixteen = flash_size_defaults(16).unwrap();
+        let none = project_recipe(&fs, &pins, project, &[], None).unwrap();
+        let with = project_recipe(&fs, &pins, project, &[], Some(&sixteen)).unwrap();
+        assert_ne!(none, with);
+        let eight = flash_size_defaults(8).unwrap();
+        assert_ne!(
+            project_recipe(&fs, &pins, project, &[], Some(&eight)).unwrap(),
+            with
+        );
+    }
+
+    #[test]
+    fn the_flash_size_is_the_module_s_and_one_esp_idf_names() {
+        assert!(
+            flash_size_defaults(16)
+                .unwrap()
+                .ends_with("\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\n")
+        );
+        assert!(flash_size_defaults(3).is_err());
+        let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
+        let module = facts.module.expect("the S31's module");
+        assert_eq!(
+            facts_defaults("esp32s31").unwrap(),
+            Some(flash_size_defaults(module.flash.size_mib).unwrap())
+        );
+        assert_eq!(facts_defaults("esp32c5").unwrap(), None);
     }
 
     #[test]
@@ -871,14 +968,14 @@ mod tests {
         fs.put(&a.join("main/main.c"), b"a").unwrap();
         fs.put(&b.join("CMakeLists.txt"), b"b").unwrap();
         let shared = [PathBuf::from("../a/main/main.c")];
-        let own = project_recipe(&fs, &pins, b, &[]).unwrap();
-        let with = project_recipe(&fs, &pins, b, &shared).unwrap();
+        let own = project_recipe(&fs, &pins, b, &[], None).unwrap();
+        let with = project_recipe(&fs, &pins, b, &shared, None).unwrap();
         assert_ne!(own, with, "the shared file is part of the recipe");
         fs.put(&a.join("main/main.c"), b"changed").unwrap();
-        assert_ne!(project_recipe(&fs, &pins, b, &shared).unwrap(), with);
+        assert_ne!(project_recipe(&fs, &pins, b, &shared, None).unwrap(), with);
         let missing = [PathBuf::from("../a/main/gone.c")];
         assert!(
-            project_recipe(&fs, &pins, b, &missing)
+            project_recipe(&fs, &pins, b, &missing, None)
                 .unwrap_err()
                 .to_string()
                 .contains("shared file")
