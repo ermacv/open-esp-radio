@@ -406,6 +406,10 @@ jobs:
         with:
           path: ~/.cargo-mutants
           key: cargo-mutants-27.1.0-${{ runner.os }}
+      - name: The mutation program, on the path
+        # `--root` installs it outside cargo's own bin directory, so `cargo
+        # mutants` finds the subcommand only through PATH.
+        run: echo "$HOME/.cargo-mutants/bin" >> "$GITHUB_PATH"
       - name: The packages and their mutants
         env:
           EVENT: ${{ github.event_name }}
