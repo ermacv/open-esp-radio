@@ -1,11 +1,11 @@
 #![no_std]
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    CloseGate, CommandPlace, DataPort, GateOpen, InCommand,
+    CloseGate, CommandPlace, TransmitPort, GateOpen, InCommand,
 };
 // The close-gate command takes this installation's open gate: another
 // installation's is no command of this port.
-pub fn close<'a, 'b, P: DataPort<'a>>(
+pub fn close<'a, 'b, P: TransmitPort<'a>>(
     port: &mut P,
     place: CommandPlace<'a>,
     own: GateOpen<'a>,

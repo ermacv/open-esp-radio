@@ -1,12 +1,12 @@
 #![no_std]
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, CommandPlace, DataPort, GroupKeyId, GroupCommand, GroupSlot, Station,
+    AccessPoint, CommandPlace, ControlCommands, GroupKeyId, GroupCommand, GroupSlot, Station,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 // A key slot names its interface by its type: a station's slot is not an
 // access point's key command's.
-pub fn install<'id, P: DataPort<'id>>(
+pub fn install<'id, P: ControlCommands<'id>>(
     port: &mut P,
     place: CommandPlace<'id>,
     station: GroupSlot<'id, Station>,

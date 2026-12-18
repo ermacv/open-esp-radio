@@ -1,5 +1,5 @@
 //! The lower-MAC port's validated values: what a caller states to a
-//! [`DataPort`](crate::DataPort) or a [`PortCommand`](crate::PortCommand)
+//! port's part ([`TransmitPort`](crate::TransmitPort), [`RadioPort`](crate::RadioPort)) or a command
 //! is checked here once, when it is made.
 //!
 //! Every refusal a caller's own state explains is a type here or in the
@@ -21,9 +21,7 @@
 //! | no Block Ack slot, an invalid agreement | a Block Ack slot, [`SupportedBlockAck`] and the agreement token that holds the slot |
 //! | an unsupported EDCA record | [`SupportedEdca`] |
 //!
-//! These stay the world's outcomes: a port's
-//! [`DataPort::Fault`](crate::DataPort::Fault), a clock that could not be
-//! read, a TSF that failed its timing check, and hardware that rejects a
+//! These stay the world's outcomes: a clock that could not be read, a TSF that failed its timing check, and hardware that rejects a
 //! key or misreads a programmed agreement (a fault).
 //!
 //! # Capabilities
@@ -143,9 +141,9 @@
 //! ```
 //!
 //! ```
-//! # use oer_protocols_ieee80211_contracts_port::{DataPort, PortRate, PhyRate};
+//! # use oer_protocols_ieee80211_contracts_port::{PhyRate, PortRate, RadioPort};
 //! # use oer_protocols_ieee80211_wire::phy::LegacyRate;
-//! fn rate<'id, P: DataPort<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
+//! fn rate<'id, P: RadioPort<'id>>(port: &P) -> Option<PortRate<'id, P::Caps>> {
 //!     port.rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
 //! }
 //! ```
@@ -517,7 +515,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 }
 
 /// A rate the port's channel carries, for one borrow `'t` of the port:
-/// only [`DataPort::rate`](crate::DataPort::rate) checks it against the
+/// only [`RadioPort::rate`](crate::RadioPort::rate) checks it against the
 /// capabilities and the channel the port runs on.
 ///
 /// The capabilities and the port borrow remain in every derived rate,
@@ -542,7 +540,7 @@ impl<K> core::fmt::Debug for PortRate<'_, K> {
 }
 
 impl<'t, K> PortRate<'t, K> {
-    /// A rate [`DataPort::rate`](crate::DataPort::rate) checked; nothing
+    /// A rate [`RadioPort::rate`](crate::RadioPort::rate) checked; nothing
     /// else mints one.
     pub(crate) const fn checked(rate: PhyRate) -> Self {
         Self {

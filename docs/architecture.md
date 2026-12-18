@@ -1419,12 +1419,19 @@ its model and conformance case.
   outside it. The pair's probes are the composition that applies it today:
   their radio's owner on P1, called by the HIL console, and the radio's
   task on P2.
-- The Wi-Fi port is two traits of one owner, the task that holds it (the
-  contract; on the S31 its receive side is the port crate,
-  `chips/esp32s31/radio/ieee80211/port`): the
-  radio's life (`RadioPort`: start, retune, stop, retire, release) and the
-  data path (`DataPort`: chains, commands, the gate; `ReceivePort`:
-  receive as a round). It is the owner of its hardware in the sense of
+- The Wi-Fi port is one owner, the task that holds it, whose contract is
+  cut by plane (on the S31 its receive side is the port crate,
+  `chips/esp32s31/radio/ieee80211/port`): its types (`PortBase`: the
+  capabilities and the layout), the radio's life (`RadioPort`: start,
+  retune, stop, retire, release, the channel and the rates), transmit
+  (`TransmitPort`: chains, the gate), receive (`ReceivePort`: receive as
+  a round), a link's commands (`LinkCommands`: pairwise keys and
+  agreements), the radio's commands (`ControlCommands`: group keys, the
+  receive rule, values, the clock's sample) and the wake (`PortWake`: the
+  facts and the deadline). Each part but the first stands on `PortBase`
+  alone; `DataPlane` and `Port` are their sums, by blanket implementation,
+  and a core, a place or a case is bound on the narrowest part it uses.
+  It is the owner of its hardware in the sense of
   RAII: what an operation sets up, its opposite takes down, and a stop
   returns the port to its state before the start. No call returns an
   error.

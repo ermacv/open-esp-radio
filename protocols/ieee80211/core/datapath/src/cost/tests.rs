@@ -4,7 +4,7 @@ use super::*;
 use crate::model::installed;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_protocols_ieee80211_contracts_port::{
-    DataPort, IndeterminateCause, Protection, RetryStage, SingleResponse,
+    IndeterminateCause, Protection, RadioPort, RetryStage, SingleResponse,
 };
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long

@@ -52,11 +52,11 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, DataPort, First,
-    FrameSet, GateOpen, HEADROOM, HeaderLen, Ieee80211Capabilities, Layout, LongChain, LongIn,
-    LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue,
-    QueueNow, QueuePlaces, RetryPlan, RxMetadata, Second, SingleEnd, SingleOutcome, SingleResponse,
-    TxEstimate, TxFacts, TxOutcome,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, First, FrameSet,
+    GateOpen, HEADROOM, HeaderLen, Ieee80211Capabilities, Layout, LongChain, LongIn, LongIs,
+    LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue, QueueNow,
+    QueuePlaces, RetryPlan, RxMetadata, Second, SingleEnd, SingleOutcome, SingleResponse,
+    TransmitPort, TxEstimate, TxFacts, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::{
     qos::AcAdmission,
@@ -670,9 +670,9 @@ pub type LongPair<'id, const SLOTS: usize> =
 /// that went and those acknowledged, copied out of the port's place.
 type EndOf<'id, P> = (
     ArenaOutcome<
-        <P as DataPort<'id>>::Ack,
-        <P as DataPort<'id>>::BlockAck,
-        <P as DataPort<'id>>::Denial,
+        <P as TransmitPort<'id>>::Ack,
+        <P as TransmitPort<'id>>::BlockAck,
+        <P as TransmitPort<'id>>::Denial,
     >,
     FrameSet,
     FrameSet,
@@ -924,7 +924,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// network through `returned`, counted, and the link's place, its
     /// agreements' windows with it, is free again. The arena on the air
     /// settles at its end, its frames released.
-    pub fn stop<P: DataPort<'id, Caps = K>>(
+    pub fn stop<P: TransmitPort<'id, Caps = K>>(
         &mut self,
         port: &mut P,
         mut returned: impl FnMut(P::Memory),
@@ -945,7 +945,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// the frames written under the link's key before a new one replaces it
     /// carry that key's packet numbers. What went home, a TID each, in
     /// [`WmmUserPriority::select`]'s order.
-    pub fn withdraw_unpublished<P: DataPort<'id, Caps = K>>(
+    pub fn withdraw_unpublished<P: TransmitPort<'id, Caps = K>>(
         &mut self,
         port: &mut P,
         mut returned: impl FnMut(P::Memory),
@@ -1020,7 +1020,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
 
     /// Return every frame the arena of `side` holds while it is not on the
     /// air; its right goes back to idle.
-    fn withdraw<P: DataPort<'id, Caps = K>>(
+    fn withdraw<P: TransmitPort<'id, Caps = K>>(
         &mut self,
         port: &mut P,
         side: ArenaSide,
@@ -1113,7 +1113,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// sequence number of its TID in `numbers` and, on a protected link,
     /// the CCMP header of `key`'s next packet number. No sequence number
     /// is drawn for an MSDU that waits or is refused.
-    pub fn intake<P: DataPort<'id, Caps = K>, T: TxKey>(
+    pub fn intake<P: TransmitPort<'id, Caps = K>, T: TxKey>(
         &mut self,
         port: &mut P,
         link: &P::Link<oer_protocols_ieee80211_contracts_port::Station>,
@@ -1267,7 +1267,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// A-MPDU under the TID's agreement, else a single MPDU of its first
     /// frame. The plan that went; `None` while an arena is on the air, none
     /// holds a frame, or `how` gives nothing of the plan's kind.
-    pub fn publication<P: DataPort<'id, Caps = K>>(
+    pub fn publication<P: TransmitPort<'id, Caps = K>>(
         &mut self,
         port: &mut P,
         gate: &GateOpen<'id>,
@@ -1283,7 +1283,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
 
     /// The publication of the arena of `side`, which holds a frame and is
     /// open.
-    fn publication_of<P: DataPort<'id, Caps = K>>(
+    fn publication_of<P: TransmitPort<'id, Caps = K>>(
         &mut self,
         port: &mut P,
         gate: &GateOpen<'id>,
@@ -1476,7 +1476,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         events: &mut impl EventSink<DataEvent>,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
     where
-        P: DataPort<'id, Caps = K, Ack: Copy, BlockAck: Copy, Denial: Copy>,
+        P: TransmitPort<'id, Caps = K, Ack: Copy, BlockAck: Copy, Denial: Copy>,
         P::Layout: Layout<Longs = (First, Second)>,
     {
         let side = [ArenaSide::First, ArenaSide::Second]
@@ -1759,7 +1759,7 @@ fn withdraw_held<'id, P, M, const SLOTS: usize>(
     leave: &mut impl FnMut(P::Memory),
 ) -> bool
 where
-    P: DataPort<'id>,
+    P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     match place.state() {
@@ -1779,7 +1779,7 @@ fn reopen<'id, P, M, const SLOTS: usize>(
     link: &P::Link<oer_protocols_ieee80211_contracts_port::Station>,
     tid: WmmUserPriority,
 ) where
-    P: DataPort<'id>,
+    P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     let idle = match place.state() {
@@ -1810,7 +1810,7 @@ fn write_in<'id, P, M, const SLOTS: usize, W>(
     front: impl FnOnce() -> Result<W, IntakeRefusal>,
 ) -> Written<P::Memory>
 where
-    P: DataPort<'id>,
+    P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
     W: FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
 {
@@ -1841,7 +1841,7 @@ fn publish_held<'id, P, M, const SLOTS: usize>(
     now: Instant,
 ) -> Option<u8>
 where
-    P: DataPort<'id>,
+    P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     let (LongNow::Open(open), QueueNow::Free(free)) =
@@ -1861,7 +1861,7 @@ fn ended_held<'id, P, M, const SLOTS: usize>(
     now: Instant,
 ) -> Option<EndOf<'id, P>>
 where
-    P: DataPort<'id, Ack: Copy, BlockAck: Copy, Denial: Copy>,
+    P: TransmitPort<'id, Ack: Copy, BlockAck: Copy, Denial: Copy>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     let LongNow::OnAir(on_air) = place.state() else {
@@ -1884,7 +1884,7 @@ fn settle_held<'id, P, M, const SLOTS: usize>(
     afterward: Afterward,
 ) -> Option<()>
 where
-    P: DataPort<'id>,
+    P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     let LongNow::OnAir(on_air) = place.state() else {

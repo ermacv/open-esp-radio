@@ -9,7 +9,7 @@ use crate::plane::{AggregateRate, AggregateRates, HtLimits};
 use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::DataPort;
+use oer_protocols_ieee80211_contracts_port::RadioPort;
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, FrameSet, HEADROOM, Protection, RetryStage,
 };

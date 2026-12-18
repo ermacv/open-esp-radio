@@ -35,12 +35,13 @@ use std::vec::Vec;
 use core::num::NonZeroU8;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AmpduRate, ArenaOutcome, CloseGate, CommandPlace, CommandPoll, DataPort, FrameSet,
-    GateClosed, GateOpen, GroupCommand, GroupEnd, HEADROOM, HeaderLen, InCommand, InterfaceLayout,
-    InterfaceRights, InterfaceRole, Layout, LayoutRights, MpduLength, PairwiseCommand, PairwiseEnd,
-    PhyRate, PortRate, PortSink, Queue, RadioLayout, RadioPort, RadioRights, ReceiveCommand,
-    ReceiveEnd, ReceivePort, Round, StartPoll, Station, StationReceive, StopFrom, StopPoll,
-    StopRight, Stopped, TbttEvent, TxFacts, TxOutcome, ValueCommand, ValueEnd,
+    AccessPoint, AmpduRate, ArenaOutcome, CloseGate, CommandPlace, CommandPoll, ControlCommands,
+    FrameSet, GateClosed, GateOpen, GroupCommand, GroupEnd, HEADROOM, HeaderLen, InCommand,
+    InterfaceLayout, InterfaceRights, InterfaceRole, Layout, LayoutRights, LinkCommands,
+    MpduLength, PairwiseCommand, PairwiseEnd, PhyRate, PortBase, PortRate, PortSink, PortWake,
+    Queue, RadioLayout, RadioPort, RadioRights, ReceiveCommand, ReceiveEnd, Round, StartPoll,
+    Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitPort,
+    TxFacts, TxOutcome, ValueCommand, ValueEnd,
 };
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongNow, LongPlace, LongPpdu, LongSettled,
@@ -58,7 +59,7 @@ pub const NOW: Instant = Instant::from_micros(0);
 /// A port under the suite, with the levers of its hardware.
 pub trait Harness<'id, L: Layout> {
     /// The port, of the layout `L`.
-    type Port: ReceivePort<'id> + DataPort<'id, Layout = L>;
+    type Port: oer_protocols_ieee80211_contracts_port::Port<'id, Layout = L>;
     /// What the hardware was asked to program in a run.
     type Record: Eq + core::fmt::Debug;
     /// What the hardware holds that a stop takes down.
@@ -73,9 +74,9 @@ pub trait Harness<'id, L: Layout> {
     /// The channel a run starts on.
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel;
     /// The network's memory of an MSDU body of `len` octets.
-    fn memory(&mut self, len: u16) -> <Self::Port as DataPort<'id>>::Memory;
+    fn memory(&mut self, len: u16) -> <Self::Port as TransmitPort<'id>>::Memory;
     /// A link of the interface `I`.
-    fn link<I: InterfaceRole>(&self) -> <Self::Port as DataPort<'id>>::Link<I>;
+    fn link<I: InterfaceRole>(&self) -> <Self::Port as TransmitPort<'id>>::Link<I>;
     /// Land a received MPDU on the ring.
     fn land(&mut self, bytes: &[u8]);
     /// The anomalies the backend may indicate.
@@ -251,7 +252,7 @@ fn run_command<'id, H, C, K, E, L: Layout>(
 ) -> (CommandPlace<'id>, E)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let mut flight = begin(harness.port(), place, command);
     let mut ends = Ends;
@@ -278,7 +279,7 @@ fn close_gate<'id, H, L: Layout>(
 ) -> (CommandPlace<'id>, GateClosed<'id>)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -293,11 +294,11 @@ where
 fn receive_command<'id, H, L: Layout, I: InterfaceRole>(
     harness: &mut H,
     place: CommandPlace<'id>,
-    command: ReceiveCommand<'id, I, <H::Port as RadioPort<'id>>::Caps>,
+    command: ReceiveCommand<'id, I, <H::Port as PortBase<'id>>::Caps>,
 ) -> (CommandPlace<'id>, ReceiveEnd<'id, I>)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -316,7 +317,7 @@ fn pairwise_command<'id, H, L: Layout, I: InterfaceRole>(
 ) -> (CommandPlace<'id>, PairwiseEnd<'id, I>)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -335,7 +336,7 @@ fn group_command<'id, H, L: Layout, I: InterfaceRole>(
 ) -> (CommandPlace<'id>, GroupEnd<'id, I>)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -350,11 +351,11 @@ where
 fn value_command<'id, H, L: Layout>(
     harness: &mut H,
     place: CommandPlace<'id>,
-    command: ValueCommand<<H::Port as RadioPort<'id>>::Caps>,
+    command: ValueCommand<<H::Port as PortBase<'id>>::Caps>,
 ) -> (CommandPlace<'id>, ValueEnd)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -373,7 +374,7 @@ fn data_run<'id, H, const N: usize, const G: usize, const A: usize>(
     rights: &mut Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let gate = rights.gate.take().expect("the gate is closed");
     let open: GateOpen<'id> = harness.port().open_gate(gate);
@@ -462,7 +463,7 @@ pub fn every_right_is_in_exactly_one_place<'id, H, const N: usize, const G: usiz
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     data_run(harness, &mut rights);
@@ -512,11 +513,11 @@ pub fn the_receive_rule_is_a_right<'id, H, const N: usize, const G: usize, const
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<N, G, A>>,
     address: oer_protocols_ieee802_wire::IndividualAddress,
-    rule: StationReceive<<H::Port as RadioPort<'id>>::Caps>,
-    other: StationReceive<<H::Port as RadioPort<'id>>::Caps>,
+    rule: StationReceive<<H::Port as PortBase<'id>>::Caps>,
+    other: StationReceive<<H::Port as PortBase<'id>>::Caps>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     let (radio, station) = rights.data.take().expect("the rights are home");
@@ -623,7 +624,7 @@ pub fn a_clients_key_goes_alone<
     mut rights: Rights<'id, AccessPointLayout<N, P, G, A>>,
 ) where
     H: Harness<'id, AccessPointLayout<N, P, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     const {
         if P < 2 {
@@ -748,7 +749,7 @@ fn agreement_command<'id, H, L: Layout, I: InterfaceRole>(
     command: oer_protocols_ieee80211_contracts_port::AgreementCommand<
         'id,
         I,
-        <H::Port as RadioPort<'id>>::Caps,
+        <H::Port as PortBase<'id>>::Caps,
     >,
 ) -> (
     CommandPlace<'id>,
@@ -756,7 +757,7 @@ fn agreement_command<'id, H, L: Layout, I: InterfaceRole>(
 )
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     run_command(
         harness,
@@ -779,7 +780,7 @@ fn agree<'id, H, L: Layout, I: InterfaceRole>(
 )
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let agreement = oer_protocols_ieee80211_contracts_port::SupportedBlockAck::new(
         peer,
@@ -811,7 +812,7 @@ fn disagree<'id, H, L: Layout, I: InterfaceRole>(
 )
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let (place, oer_protocols_ieee80211_contracts_port::AgreementEnd::Empty(slot)) =
         agreement_command(
@@ -854,11 +855,11 @@ fn station_up<'id, H, const N: usize, const P: usize, const G: usize, const A: u
     harness: &mut H,
     place: CommandPlace<'id>,
     places: StationPlaces<'id>,
-    settings: &TwoInterfaces<<H::Port as RadioPort<'id>>::Caps>,
+    settings: &TwoInterfaces<<H::Port as PortBase<'id>>::Caps>,
 ) -> (CommandPlace<'id>, StationSetUp<'id>)
 where
     H: Harness<'id, StationAccessPointLayout<N, P, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     // Each step changes what the hardware holds of the station: a setting
     // up that does nothing fails here.
@@ -931,7 +932,7 @@ fn station_rest_down<'id, H, const N: usize, const P: usize, const G: usize, con
 ) -> (CommandPlace<'id>, StationPlaces<'id>)
 where
     H: Harness<'id, StationAccessPointLayout<N, P, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let (place, GroupEnd::Empty(group)) =
         group_command(harness, place, GroupCommand::Remove(up.group))
@@ -963,7 +964,7 @@ fn station_down<'id, H, const N: usize, const P: usize, const G: usize, const A:
 ) -> (CommandPlace<'id>, StationPlaces<'id>)
 where
     H: Harness<'id, StationAccessPointLayout<N, P, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let (place, PairwiseEnd::Empty(pairwise)) =
         pairwise_command(harness, place, PairwiseCommand::Remove(up.pairwise))
@@ -994,10 +995,10 @@ pub fn one_stops_while_the_other_runs<
 >(
     harness: &mut H,
     mut rights: Rights<'id, StationAccessPointLayout<N, P, G, A>>,
-    settings: TwoInterfaces<<H::Port as RadioPort<'id>>::Caps>,
+    settings: TwoInterfaces<<H::Port as PortBase<'id>>::Caps>,
 ) where
     H: Harness<'id, StationAccessPointLayout<N, P, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     const {
@@ -1158,7 +1159,7 @@ pub fn a_second_run_is_as_the_first<'id, H, const N: usize, const G: usize, cons
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     // The gate is closed at each start and opened only on a running radio;
     // the data's stop takes down the keys and closes the gate with their
@@ -1215,7 +1216,7 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize,
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let running = run(harness, &mut rights);
@@ -1290,12 +1291,12 @@ fn send<'id, H, L: Layout>(
     queues: &mut QueuePlaces<'id>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     bytes: &'static [u8],
-    how: OnePpdu<'id, <H::Port as RadioPort<'id>>::Caps>,
+    how: OnePpdu<'id, <H::Port as PortBase<'id>>::Caps>,
     open: &GateOpen<'id>,
 ) -> oer_protocols_ieee80211_wire::qos::WmmAccessCategory
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id>,
+    H::Port: TransmitPort<'id>,
 {
     send_as::<Station, H, L>(harness, queues, category, bytes, how, open)
 }
@@ -1306,12 +1307,12 @@ fn send_as<'id, I: InterfaceRole, H, L: Layout>(
     queues: &mut QueuePlaces<'id>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     bytes: &'static [u8],
-    how: OnePpdu<'id, <H::Port as RadioPort<'id>>::Caps>,
+    how: OnePpdu<'id, <H::Port as PortBase<'id>>::Caps>,
     open: &GateOpen<'id>,
 ) -> oer_protocols_ieee80211_wire::qos::WmmAccessCategory
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id>,
+    H::Port: TransmitPort<'id>,
 {
     let link = harness.link::<I>();
     let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
@@ -1346,7 +1347,7 @@ fn back<'id>(queues: QueuePlaces<'id>) -> [Queue<'id>; 4] {
 /// The four kinds of a chain of one, in [`QUEUES`]' order: an acknowledged
 /// frame on voice, a frame without acknowledgement on video, a group frame
 /// on best effort, a BlockAckReq on background.
-fn four_kinds<'id, P: DataPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
+fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the port sends 6 Mb/s");
@@ -1435,7 +1436,7 @@ fn four_ends<'id, H, L: Layout>(
 ) -> ([Option<Answer>; 4], usize)
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let kinds = four_kinds(harness.port());
     for ((category, how), bytes) in QUEUES.into_iter().zip(kinds).zip(FOUR_FRONTS) {
@@ -1478,7 +1479,7 @@ pub fn each_kind_ends_with_its_own_response<
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
@@ -1539,7 +1540,7 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let running = run(harness, &mut rights);
@@ -1601,7 +1602,7 @@ pub fn the_indication_holds_until_the_stop<'id, H, const N: usize, const G: usiz
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     for anomaly in 0..harness.anomalies() {
         let running = run(harness, &mut rights);
@@ -1625,7 +1626,7 @@ pub fn a_unit_is_in_one_place<'id, H, const N: usize, const G: usize, const A: u
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     harness.land(&data_mpdu(40));
@@ -1671,14 +1672,14 @@ struct Publication {
 fn publication<'id, H, const N: usize, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<N, G, A>>,
-    length: MpduLength<<H::Port as RadioPort<'id>>::Caps>,
+    length: MpduLength<<H::Port as PortBase<'id>>::Caps>,
     body: u16,
     frames: u8,
-    how: impl FnOnce(&H::Port) -> LongPpdu<'id, <H::Port as RadioPort<'id>>::Caps>,
+    how: impl FnOnce(&H::Port) -> LongPpdu<'id, <H::Port as PortBase<'id>>::Caps>,
 ) -> Publication
 where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let running = run(harness, &mut rights);
@@ -1779,8 +1780,8 @@ fn opened<'p, 'id, H, L: Layout, M, const S: usize>(
 ) -> OpenLong<'p, 'id, M, S>
 where
     H: Harness<'id, L>,
-    H::Port: DataPort<'id>,
-    M: LongIn<<<H::Port as RadioPort<'id>>::Layout as Layout>::Longs>,
+    H::Port: TransmitPort<'id>,
+    M: LongIn<<<H::Port as PortBase<'id>>::Layout as Layout>::Longs>,
 {
     let link = harness.link::<Station>();
     let tid = oer_protocols_ieee80211_wire::qos::Tid::constant::<0>();
@@ -1810,7 +1811,7 @@ fn two_queues<'id, H, const N: usize, const G: usize, const A: usize>(
 ) -> RadioRights<'id, (First, Second), N>
 where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let (first, second) = radio.chains;
@@ -1910,7 +1911,7 @@ pub fn chains_on_two_queues_end_each_with_its_queue<
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
@@ -1939,7 +1940,7 @@ pub fn a_stop_returns_every_chain_and_queue<
     mut rights: Rights<'id, StationLayout<N, G, A>>,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
@@ -1965,7 +1966,7 @@ pub fn a_stop_returns_every_chain_and_queue<
 }
 
 /// The plan of one frame alone: one transmission at 6 Mb/s.
-fn alone<'id, P: DataPort<'id>>(port: &P) -> RetryPlan<PortRate<'id, P::Caps>> {
+fn alone<'id, P: RadioPort<'id>>(port: &P) -> RetryPlan<PortRate<'id, P::Caps>> {
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the port sends 6 Mb/s");
@@ -1977,7 +1978,7 @@ fn alone<'id, P: DataPort<'id>>(port: &P) -> RetryPlan<PortRate<'id, P::Caps>> {
 }
 
 /// An aggregate at HT `mcs`, a frame alone at 6 Mb/s.
-fn aggregate<'id, P: DataPort<'id>>(port: &P, mcs: u8) -> LongPpdu<'id, P::Caps> {
+fn aggregate<'id, P: RadioPort<'id>>(port: &P, mcs: u8) -> LongPpdu<'id, P::Caps> {
     LongPpdu::Aggregate(AggregatePpdu {
         rate: ht_rate(port, mcs),
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
@@ -2000,12 +2001,12 @@ pub fn a_publication_sends_the_prefix_its_rate_admits<
 >(
     harness: &mut H,
     rights: Rights<'id, StationLayout<N, G, A>>,
-    length: MpduLength<<H::Port as RadioPort<'id>>::Caps>,
+    length: MpduLength<<H::Port as PortBase<'id>>::Caps>,
     body: u16,
     frames: u8,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let went = publication(harness, rights, length, body, frames, |port| {
         aggregate(port, 0)
@@ -2026,11 +2027,11 @@ pub fn a_publication_sends_the_prefix_its_rate_admits<
 pub fn the_ports_octets_stay_the_ports<'id, H, const N: usize, const G: usize, const A: usize>(
     harness: &mut H,
     rights: Rights<'id, StationLayout<N, G, A>>,
-    length: MpduLength<<H::Port as RadioPort<'id>>::Caps>,
+    length: MpduLength<<H::Port as PortBase<'id>>::Caps>,
     body: u16,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let went = publication(harness, rights, length, body, 3, |port| {
         LongPpdu::Single(alone(port))
@@ -2050,11 +2051,11 @@ pub fn a_single_publication_sends_the_first_frame<
 >(
     harness: &mut H,
     rights: Rights<'id, StationLayout<N, G, A>>,
-    length: MpduLength<<H::Port as RadioPort<'id>>::Caps>,
+    length: MpduLength<<H::Port as PortBase<'id>>::Caps>,
     body: u16,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let went = publication(harness, rights, length, body, 3, |port| {
         LongPpdu::Single(alone(port))
@@ -2076,12 +2077,12 @@ pub fn an_aggregate_of_one_frame_ends_single<
 >(
     harness: &mut H,
     rights: Rights<'id, StationLayout<N, G, A>>,
-    length: MpduLength<<H::Port as RadioPort<'id>>::Caps>,
+    length: MpduLength<<H::Port as PortBase<'id>>::Caps>,
     body: u16,
     mcs: u8,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let went = publication(harness, rights, length, body, 2, |port| {
         aggregate(port, mcs)
@@ -2091,7 +2092,7 @@ pub fn an_aggregate_of_one_frame_ends_single<
 }
 
 /// HT `mcs` at 20 MHz with the long guard interval.
-fn ht_rate<'id, P: DataPort<'id>>(port: &P, mcs: u8) -> AmpduRate<'id, P::Caps> {
+fn ht_rate<'id, P: RadioPort<'id>>(port: &P, mcs: u8) -> AmpduRate<'id, P::Caps> {
     let rate = PhyRate::Ht(
         HtRate::new(
             HtMcs::new(mcs).unwrap(),
@@ -2114,7 +2115,7 @@ pub fn a_round_services_the_ring_once<'id, H, const N: usize, const G: usize, co
     services: impl Fn(&H) -> u32,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     for _ in 0..places + 2 {
@@ -2151,7 +2152,7 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<
     dropped: impl Fn(&H) -> u32,
 ) where
     H: Harness<'id, StationLayout<N, G, A>>,
-    H::Port: DataPort<'id, Ack = (), Denial = ()>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let running = run(harness, &mut rights);
     // Protocol version 3: no frame of this standard.
@@ -2172,6 +2173,45 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<
 /// **2. No call returns an error of the port**: the data path's calls, as
 /// the trait declares them, answer outcomes; this function compiles only
 /// while they do.
-pub fn no_call_returns_an_error<'id, P: DataPort<'id>>() {
+pub fn no_call_returns_an_error<'id, P: TransmitPort<'id>>() {
     let _: fn(&mut QueuePlace<'id>) -> QueueIs = |place| place.now();
+}
+
+/// **A transmit core needs the transmit part alone**: bound on
+/// [`TransmitPort`] and nothing else, a chain of one is sent by its
+/// memory's handle in `category`'s free queue, ends, and at its
+/// settlement its memory comes home once and its queue is free; the
+/// caller made `how` and `link`, which need the radio's part.
+pub fn a_transmit_core_needs_the_transmit_part_alone<
+    'id,
+    P: TransmitPort<'id>,
+    I: InterfaceRole,
+    W: FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
+>(
+    port: &mut P,
+    queues: &mut QueuePlaces<'id>,
+    category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
+    frame: OneFrame<'_, P::Link<I>, P::Memory, W>,
+    how: OnePpdu<'id, P::Caps>,
+    open: &GateOpen<'id>,
+) {
+    let QueueNow::Free(free) = queues.at_mut(category).state() else {
+        panic!("the queue is free");
+    };
+    let _ = free.send::<I, _, _>(port, frame, how, open, NOW, ());
+    let QueueNow::One(one) = queues.at_mut(category).state() else {
+        panic!("the frame is on the air");
+    };
+    assert!(
+        one.ended(port, TxFacts::DUE, NOW).is_some(),
+        "the chain of one ended"
+    );
+    let mut went_home = 0;
+    let _ = one.settle(port, &mut |_memory| went_home += 1);
+    assert_eq!(went_home, 1, "the frame's memory came home once");
+    assert_eq!(
+        queues.at(category).now(),
+        QueueIs::Free,
+        "a settled chain of one's queue is free"
+    );
 }
