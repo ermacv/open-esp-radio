@@ -130,4 +130,4 @@ zero allocation reserves no storage. The runtime's generated address tables
 use that same geometry. `strict-placement.toml` keys task selections by hart,
 and the final pass verifies the complete inventory and each bound separately.
 Regenerate exact vector coverage with
-`cargo run -p oer-tools-chip-profile --example stack-coverage`.
+`cargo registers generate --chip esp32s31`.

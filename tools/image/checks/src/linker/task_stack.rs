@@ -332,7 +332,7 @@ mod tests {
 #[cfg(test)]
 mod hart_tests {
     use super::*;
-    use crate::stack::tests::{image, policy_with, program};
+    use crate::stack::tests::{image, named, policy_with, program, task_stack};
 
     const HEAD: &str = "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n\
         stack_margin_percent=0\nanalysis_task_stack_bytes=1024\n\
@@ -345,7 +345,7 @@ mod hart_tests {
         let (fs, policy) = policy_with(
             &format!(
                 "{}\
-                 [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+                 [core.0.task_stack]\nroot='runtime_main'\n\
                  [core.0.interrupt_stack]\n",
                 HEAD.replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "")
             ),
@@ -353,7 +353,7 @@ mod hart_tests {
         );
         let mut code = program(true);
         code[0].words[2] = call(TEXT + 8, TEXT + 36);
-        let image = image(&code, &[("task_0", 0, 1024)]);
+        let image = image(&code, &named(&task_stack(0, 0, 1024)));
         let mut audit =
             StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
         // The fixture has no chip contract; its boot hart is hart 0.
@@ -418,14 +418,14 @@ mod hart_tests {
         let (fs, policy) = policy_with(
             &format!(
                 "{}\
-                 [core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+                 [core.0.task_stack]\nroot='runtime_main'\n\
                  [core.0.interrupt_stack]\n",
                 HEAD.replace("stack_margin_percent=0", "stack_margin_percent=50")
                     .replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "")
             ),
             "",
         );
-        let image = image(&program(true), &[("task_0", 0, 1024)]);
+        let image = image(&program(true), &named(&task_stack(0, 0, 1024)));
         let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
         let bound = u64::from(audit.stacks[0].linked.1.bytes.unwrap().get());
         let planned = select(&audit, &policy, &[]).unwrap();
@@ -461,14 +461,14 @@ mod hart_tests {
         code[0].words[2] = call(TEXT + 8, TEXT + 4 * (6 + 3 + 7));
         let head = HEAD.replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "");
         let source = format!(
-            "{head}[core.0.task_stack]\nroot='runtime_main'\nstorage_symbol='task_0'\n\
+            "{head}[core.0.task_stack]\nroot='runtime_main'\n\
              [core.0.interrupt_stack]\n"
         );
         let review = "[[reviewed]]\nsymbols = [\"asm_entry\"]\ncategory = \"assembly\"\n\
                       source = \"entry.rs\"\nreason = \"naked entry\"\n";
         for (reviews, proven) in [("", false), (review, true)] {
             let (fs, policy) = policy_with(&source, reviews);
-            let image = image(&code, &[("task_0", 0, 1024)]);
+            let image = image(&code, &named(&task_stack(0, 0, 1024)));
             let mut audit =
                 StackAudit::of(&fs, &image, &policy, &policy.runtime_task_stacks()).unwrap();
             audit.boot_hart = Some(0);
@@ -510,20 +510,17 @@ mod hart_tests {
             for hart in 0..harts {
                 if hart == 0 || hart == last {
                     let root = if hart == 0 { "runtime_main" } else { "leaf" };
-                    source.push_str(&format!("[core.{hart}.task_stack]\nroot='{root}'\nstorage_symbol='task_{hart}'\n[core.{hart}.interrupt_stack]\n"));
+                    source.push_str(&format!(
+                        "[core.{hart}.task_stack]\nroot='{root}'\n[core.{hart}.interrupt_stack]\n"
+                    ));
                 } else {
                     source.push_str(&format!("[core.{hart}.task_stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
             }
             let (fs, policy) = policy_with(&source, "");
-            let first_name = format!("task_{}", 0);
-            let last_name = format!("task_{last}");
             let first = image(
                 &program(true),
-                &[
-                    (first_name.as_str(), 0, 1024),
-                    (last_name.as_str(), 1024, 1024),
-                ],
+                &named(&[task_stack(0, 0, 1024), task_stack(last, 1024, 1024)].concat()),
             );
             let audit =
                 StackAudit::of(&fs, &first, &policy, &policy.runtime_task_stacks()).unwrap();
@@ -537,7 +534,7 @@ mod hart_tests {
             );
             let final_image = image(
                 &program(true),
-                &[(first_name.as_str(), 0, 48), (last_name.as_str(), 128, 32)],
+                &named(&[task_stack(0, 0, 48), task_stack(last, 128, 32)].concat()),
             );
             let mut audit =
                 StackAudit::of(&fs, &final_image, &policy, &policy.runtime_task_stacks()).unwrap();

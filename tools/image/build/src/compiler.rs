@@ -184,10 +184,10 @@ pub fn configure(
         compiler.max_move_bytes,
     )?;
     for (key, _) in env::vars_os() {
-        if key.to_str().is_some_and(|key| {
-            key.starts_with("OPEN_RADIO_TASK_STACK_HART")
-                || key.starts_with("OPEN_RADIO_IRQ_STACK_HART")
-        }) {
+        if key
+            .to_str()
+            .is_some_and(oer_chips_family_facts::stacks::is_size_environment)
+        {
             command.env_remove(key);
         }
     }

@@ -165,7 +165,7 @@ _runtime_secondary_report_h\hart:
     .option norelax
     la gp, __global_pointer$
     .option pop
-    la sp, __runtime_cpu\hart\()_task_stack_top
+    RUNTIME_TASK_STACK_TOP sp, \hart
     call _runtime_enable_fpu
     tail runtime_secondary_main_h\hart
     .size \entry, . - \entry

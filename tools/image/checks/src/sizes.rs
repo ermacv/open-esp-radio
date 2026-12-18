@@ -3,7 +3,7 @@
 //! measure is the record's ([`oer_tools_image_report::memory`]).
 use crate::{Result, stack::Image};
 use oer_portable_address_space::Offset;
-use oer_tools_chip_profile::{Profile, policy::Storage};
+use oer_tools_chip_profile::{Profile, policy::StackBounds};
 use oer_tools_image_report::memory::{
     Filler, Hole, Measurements, Memory, Resources, Section, SectionClass, StackBound,
 };
@@ -38,7 +38,8 @@ pub fn remeasure(
         policy
             .stacks()?
             .bootstrap_stack
-            .map(|s| vec![oer_tools_chip_profile::policy::StackRoot::bootstrap(s)])
+            .map(|s| oer_tools_chip_profile::policy::StackRoot::bootstrap(s).map(|root| vec![root]))
+            .transpose()?
             .unwrap_or_default()
     } else {
         policy.runtime_task_stacks()
@@ -177,13 +178,11 @@ pub(crate) fn interrupts(
 ) -> Result<()> {
     for hart in &stacks.harts {
         let name = format!("irq hart {}", hart.core);
-        let bottom = format!("__runtime_cpu{}_irq_stack_bottom", hart.core);
-        let top = format!("__runtime_cpu{}_irq_stack_top", hart.core);
         let storage = image
-            .storage(Storage::Range {
-                bottom: &bottom,
-                top: &top,
-            })?
+            .storage(&StackBounds::runtime(
+                hart.core,
+                oer_chips_family_facts::stacks::Stack::Interrupt,
+            ))?
             .ok_or_else(|| format!("sizes: missing {name} storage"))?;
         measurements
             .allocated_stacks

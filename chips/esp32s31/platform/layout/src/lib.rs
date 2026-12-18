@@ -41,6 +41,8 @@ pub mod build {
 
     use std::path::Path;
 
+    include!(concat!(env!("OUT_DIR"), "/stack-sizes.rs"));
+
     fn linker_dir() -> std::path::PathBuf {
         Path::new(env!("OUT_DIR")).to_path_buf()
     }
@@ -52,6 +54,7 @@ pub mod build {
             &super::LAYOUT,
             const { super::LAYOUT.runtime_psram().expect("runtime PSRAM fits") },
             &linker_dir(),
+            STACK_SIZES,
         )
     }
 
@@ -65,6 +68,7 @@ pub mod build {
             &super::LAYOUT,
             const { super::LAYOUT.runtime_psram().expect("runtime PSRAM fits") },
             &linker_dir(),
+            STACK_SIZES,
             variable,
         )?
         .linker_arguments())

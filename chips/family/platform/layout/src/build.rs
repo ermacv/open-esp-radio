@@ -122,6 +122,17 @@ fn link(
     Ok(())
 }
 
+/// The names of one hart's stack sizes: the linker variables the shared
+/// scripts read and the environment variables an image gives them by. They
+/// are the family's facts' (`oer_chips_family_facts::stacks`), which the
+/// chip's layout build generates: this crate names no stack.
+pub struct StackSizes {
+    pub task: &'static str,
+    pub interrupt: &'static str,
+    pub task_environment: &'static str,
+    pub interrupt_environment: &'static str,
+}
+
 /// Links binary `bin` as a stage-two runtime of `layout` from its build
 /// script ([`runtime`] with the build's environment).
 pub fn configure_runtime(
@@ -129,10 +140,15 @@ pub fn configure_runtime(
     layout: &Layout,
     runtime_psram: Region,
     chip_linker_dir: &Path,
+    stacks: &[StackSizes],
 ) -> Result<(), std::boxed::Box<dyn std::error::Error>> {
-    runtime(layout, runtime_psram, chip_linker_dir, &|variable| {
-        std::env::var(variable).ok()
-    })?
+    runtime(
+        layout,
+        runtime_psram,
+        chip_linker_dir,
+        stacks,
+        &|variable| std::env::var(variable).ok(),
+    )?
     .print(bin);
     Ok(())
 }
@@ -141,15 +157,17 @@ pub fn configure_runtime(
 /// PSRAM, task stacks in the region the chip's facts name, interrupt
 /// entries, stacks and DMA state in internal SRAM. The chip binding evaluates `layout.runtime_psram()` in a const
 /// initializer and passes that admitted subregion as `runtime_psram`;
-/// `variable` reads the image's stack allocations and layout seed.
+/// `variable` reads the image's stack allocations and layout seed; `stacks`
+/// names each hart's stack sizes, in hart order.
 pub fn runtime(
     layout: &Layout,
     runtime_psram: Region,
     chip_linker_dir: &Path,
+    stacks: &[StackSizes],
     variable: &dyn Fn(&str) -> Option<std::string::String>,
 ) -> Result<Link, std::boxed::Box<dyn std::error::Error>> {
     let mut out = Link::default();
-    for hart in 0..layout.harts as usize {
+    for (hart, names) in stacks.iter().enumerate() {
         // Without the image's allocation the boot hart takes the analysis
         // placeholder and every other hart none.
         let default_task = if hart == layout.boot_hart as usize {
@@ -160,21 +178,19 @@ pub fn runtime(
         let task = stack_allocation(
             &mut out,
             variable,
-            "TASK",
-            hart,
+            names.task_environment,
             default_task,
             layout.task_stacks.length(),
         )?;
         let irq = stack_allocation(
             &mut out,
             variable,
-            "IRQ",
-            hart,
+            names.interrupt_environment,
             irq_default(task, layout.analysis_irq_stack_bytes),
             layout.sram.length(),
         )?;
-        out.defsym(&std::format!("TASK_STACK_HART{hart}_BYTES"), task);
-        out.defsym(&std::format!("IRQ_STACK_HART{hart}_BYTES"), irq);
+        out.defsym(names.task, task);
+        out.defsym(names.interrupt, irq);
     }
     link(
         &mut out,
@@ -225,14 +241,12 @@ fn irq_default(task: u32, placeholder: u32) -> u32 {
 fn stack_allocation(
     out: &mut Link,
     variable: &dyn Fn(&str) -> Option<std::string::String>,
-    kind: &str,
-    hart: usize,
+    key: &str,
     default: u32,
     memory: u32,
 ) -> Result<u32, std::boxed::Box<dyn std::error::Error>> {
-    let key = std::format!("OPEN_RADIO_{kind}_STACK_HART{hart}_BYTES");
-    let value = variable(&key);
-    out.variables.push(key.clone());
+    let value = variable(key);
+    out.variables.push(key.into());
     match value {
         Some(value) => Ok(
             image_stack_bytes(&value, memory).map_err(|error| std::format!("{key}: {error}"))?

@@ -120,8 +120,12 @@ it writes is in git:
   `LINES`, from the chip's harts and CLIC lines; `Vectors::used_by` narrows
   the entries, the tables and the secondaries to the harts an image runs
   (`USED_HARTS`). The same geometry generates
-  `oer-staged-runtime-stacks.x`, runtime marker tables and exact vector coverage;
-  handwritten ABI reviews live in `platform-layout/stack-coverage-reviews.toml`.
+  `oer-staged-runtime-stacks.x`, runtime marker tables and exact vector coverage
+  (`platform/layout/stack-coverage.toml`, written by `cargo registers
+  generate`); handwritten ABI reviews live in
+  `platform/layout/stack-coverage-reviews.toml`. Every name of a hart's
+  runtime stacks and of their sizes is `stacks`'s: the generator, the
+  runtime's entry, the chip profile and the image checks take it from there.
 - `rom_script`: the ROM linker assignments from `[[rom.functions]]`, each
   with a `name`, `address` and pinned `SOURCE:` citation in `source`. The
   S31 layout build writes `[rom] linker-script` under its `OUT_DIR` and
