@@ -782,6 +782,9 @@ pub struct StagedBoot {
     /// The cold flash the bootstrap keeps for its flash timing tuning; zero
     /// on a chip whose bootstrap does not tune flash.
     pub flash_tuning_reference_bytes: u32,
+    /// The page of the flash timing sweep: the reference span starts on one
+    /// at its flash and its mapped address.
+    pub flash_tuning_page_bytes: u32,
     pub stage_two: StageTwo,
     pub bootstrap: BootstrapEntries,
 }

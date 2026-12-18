@@ -85,6 +85,7 @@ pub mod build {
                     .bootstrap_flash_text()
                     .expect("bootstrap Flash text fits")
             },
+            super::FLASH_TUNING_PAGE_BYTES,
             &linker_dir(),
         )
     }

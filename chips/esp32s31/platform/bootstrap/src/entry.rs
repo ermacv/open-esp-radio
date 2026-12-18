@@ -14,6 +14,13 @@ staged::app_descriptor!(
     LAYOUT.mmu_page_bytes
 );
 
+// The sweep's page is the family's fact the linker script aligns the
+// tuning span to; the sweep keeps its own constant, held equal here.
+const _: () = if oer_chips_esp32s31_platform_layout::FLASH_TUNING_PAGE_BYTES
+    != flash::TUNING_PAGE_BYTES
+{
+    panic!("the flash tuning sweep's page differs from the layout's");
+};
 const FLASH_TUNING_REFERENCE_WORDS: usize =
     LAYOUT.flash_tuning_reference_bytes as usize / size_of::<u32>();
 const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
