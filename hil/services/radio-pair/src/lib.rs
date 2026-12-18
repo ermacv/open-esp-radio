@@ -82,6 +82,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint TxFacts = "radio-pair/tx-facts" => TxFacted;
+    topic TxFacted = "radio-pair/tx-facted";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1656,6 +1658,7 @@ oer_protocols_hil_agent::service! {
         Single(Single) => command single,
         Burst(Burst) => command burst,
         LevelRestart(LevelRestart) => command level_restart,
+        TxFacts(TxFacts) => command tx_facts,
     }
 }
 
@@ -1682,6 +1685,104 @@ oer_protocols_hil_agent::service! {
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
     }
+}
+
+/// TRIAL (tasks/699, not for a PR): which transmit fact a [`TxFacts`]
+/// measures.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TxFact {
+    /// E1: each frame sent and awaited, its descriptor released by the
+    /// detach; then its buffer and descriptor compared with what was
+    /// written, its body overwritten, and the queue watched for
+    /// [`TX_FACT_WATCH_MICROS`].
+    Released,
+    /// E2: each frame started in a long backoff, the queue aborted
+    /// (the HAL's forced abort) after `abort_after_micros`; an
+    /// aborted frame's memory compared, its body overwritten and the queue
+    /// watched; a frame on the air awaited.
+    Aborted { abort_after_micros: u32 },
+    /// E3: each frame started and the queue's three events watched without
+    /// acknowledging them until the first rises or
+    /// [`TX_FACT_EDGE_MICROS`] pass; the time to it kept; then ended as
+    /// the event says.
+    Edge,
+}
+
+/// TRIAL (tasks/699): where a fact's frames go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TxFactTo {
+    /// The receiver, which acknowledges them.
+    Receiver,
+    /// An address no station holds: nothing acknowledges.
+    Silent,
+}
+
+/// TRIAL (tasks/699): measure `fact` over `frames` frames of `length`
+/// octets at 6 Mb/s to `to`, the queue's `timeout` field, `aifsn` and
+/// `contention_window` as given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TxFacts {
+    pub fact: TxFact,
+    pub to: TxFactTo,
+    pub frames: u16,
+    pub length: u16,
+    pub timeout: u16,
+    pub aifsn: u8,
+    pub contention_window: u16,
+}
+
+/// TRIAL (tasks/699): how long a released or aborted frame's queue is
+/// watched after its proof.
+pub const TX_FACT_WATCH_MICROS: u32 = 20_000;
+/// TRIAL (tasks/699): how long [`TxFact::Edge`] waits for an event.
+pub const TX_FACT_EDGE_MICROS: u32 = 200_000;
+
+/// TRIAL (tasks/699): what one [`TxFacts`] saw.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TxFactRecord {
+    pub frames: u16,
+    /// The first event seen a frame: completion, timeout, collision, none
+    /// in the bound.
+    pub completed: u16,
+    pub timed_out: u16,
+    pub collided: u16,
+    pub quiet: u16,
+    /// Of them, frames that showed the completion and the timeout together.
+    pub both: u16,
+    /// The abort's outcomes.
+    pub aborted: u16,
+    pub on_air: u16,
+    pub no_edge: u16,
+    /// Completions by status 0 to 7.
+    pub statuses: [u16; 8],
+    /// The last completion's detail.
+    pub last_detail: u32,
+    /// From the queue's start to the first event, in microseconds (E3).
+    pub least_micros: u32,
+    pub greatest_micros: u32,
+    pub sum_micros: u64,
+    /// After a release or an abort: frames whose buffer or descriptor word
+    /// differed from what was written, and the first differing offset
+    /// (`u32::MAX` none; the descriptor's word 0 is offset `0xffff_0000`).
+    pub changed: u16,
+    pub first_changed: u32,
+    /// After a release or an abort, in the watch: frames whose queue raised
+    /// an event, and frames whose queue was not idle at its end.
+    pub raised_after: u16,
+    pub not_idle_after: u16,
+    /// The queue's state at the first frame's first event (E3).
+    pub first_state: u32,
+}
+
+/// TRIAL (tasks/699): the answer to [`TxFacts`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TxFacted {
+    Done(TxFactRecord),
+    Failed {
+        record: TxFactRecord,
+        failure: Failure,
+    },
+    Refused(Refusal),
 }
 
 #[cfg(test)]

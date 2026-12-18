@@ -419,6 +419,13 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     Bursted(service::Bursted),
+    TxFacted(service::TxFacted),
+}
+
+impl From<service::TxFacted> for Answer {
+    fn from(answer: service::TxFacted) -> Self {
+        Self::TxFacted(answer)
+    }
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -504,6 +511,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
+            Self::TxFacted(answer) => frame.write(answer),
         }
     }
 }
@@ -739,6 +747,7 @@ fn refuse(
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
+        SenderCommand::TxFacts(_) => answer(identity, || service::TxFacted::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal));
         }
@@ -1002,6 +1011,37 @@ async fn worker(
             }
             SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
                 answer(id, || service::Bursted::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::TxFacts(_) if matches!(steps, Steps::Failed) => {
+                answer(id, || service::TxFacted::Refused(Refusal::StepFailed));
+            }
+            // TRIAL (tasks/699, not for a PR): the transmit facts E1 to E3.
+            SenderCommand::TxFacts(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, || service::TxFacted::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                match transmit::tx_facts(
+                    &frames,
+                    &mut ordinary,
+                    &mut access,
+                    station,
+                    peer,
+                    request,
+                    &mut sequence,
+                    &timer,
+                )
+                .await
+                {
+                    Ok(record) => answer(id, || service::TxFacted::Done(record)),
+                    Err((record, (phase, index))) => {
+                        answer(id, || service::TxFacted::Failed {
+                            record,
+                            failure: service::Failure { phase, index },
+                        });
+                        steps = Steps::Failed;
+                    }
+                }
             }
             SenderCommand::Burst(request) => {
                 let Some(peer) = receiver else {

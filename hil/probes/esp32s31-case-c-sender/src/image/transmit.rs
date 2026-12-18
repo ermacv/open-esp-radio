@@ -603,3 +603,400 @@ pub(super) fn prepare(sources: &Sources) -> Result<(Frames, Descriptor), Failure
     };
     Ok((frames, ordinary))
 }
+
+/// TRIAL (tasks/699, not for a PR): an address no station of the stand
+/// holds, locally administered.
+const SILENT: [u8; 6] = [0x02, 0x00, 0x00, 0x69, 0x96, 0x99];
+
+/// TRIAL (tasks/699): FNV-1a over `length` bytes at `at`, read volatile.
+#[expect(unsafe_code, reason = "TRIAL (tasks/699): the slot read in place")]
+fn trial_hash(at: *const u8, length: usize) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for offset in 0..length {
+        // SAFETY: TRIAL: `at` is the frame's slot in the pool's DMA static,
+        // live for the image; the MAC only reads it.
+        let byte = unsafe { core::ptr::read_volatile(at.add(offset)) };
+        hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+/// TRIAL (tasks/699): the queue's three events now, unacknowledged.
+fn trial_raised(access: &mut RadioAccess) -> (bool, bool, bool, u32) {
+    use oer_chips_esp32s31_hal::types::MacTxQueueOwnership;
+    let snapshot = access.wifi_mac_hal().ordinary_tx_queue_snapshot(QUEUE);
+    let ownership = match snapshot.ownership {
+        MacTxQueueOwnership::Idle => 0,
+        MacTxQueueOwnership::Enabled => 1,
+        MacTxQueueOwnership::Valid => 2,
+        MacTxQueueOwnership::Published => 3,
+    };
+    let (c, t, x) = (
+        snapshot.pending.completion(),
+        snapshot.pending.timeout(),
+        snapshot.pending.collision(),
+    );
+    let state = ownership
+        | u32::from(c) << 4
+        | u32::from(t) << 5
+        | u32::from(x) << 6
+        | u32::from(snapshot.mac_active_state) << 8;
+    (c, t, x, state)
+}
+
+/// TRIAL (tasks/699): what a frame's memory was at its start.
+struct Written {
+    at: *mut u8,
+    length: usize,
+    hash: u32,
+    word: u32,
+}
+
+/// TRIAL (tasks/699): compare the frame's memory with `written`, then
+/// overwrite its body and watch the queue for the watch's length.
+#[expect(
+    unsafe_code,
+    reason = "TRIAL (tasks/699): the released slot overwritten"
+)]
+async fn after_proof(
+    access: &mut RadioAccess,
+    written: &Written,
+    word: u32,
+    record: &mut service::TxFactRecord,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+) {
+    let hash = trial_hash(written.at.cast_const(), written.length);
+    if hash != written.hash || word != written.word {
+        record.changed = record.changed.saturating_add(1);
+        if record.first_changed == u32::MAX {
+            record.first_changed = if word != written.word {
+                0xffff_0000
+            } else {
+                hash
+            };
+        }
+    }
+    // The body after the entry and the 24-octet header: a pattern the
+    // receiver does not count as the sender's.
+    for offset in (METADATA + 24)..written.length.saturating_sub(FCS) {
+        // SAFETY: TRIAL: the slot, released by the proof just taken.
+        unsafe { core::ptr::write_volatile(written.at.add(offset), 0xa5) };
+    }
+    let start = timer.now();
+    let mut raised = false;
+    loop {
+        let (c, t, x, _) = trial_raised(access);
+        raised |= c | t | x;
+        let spent = timer.now().saturating_duration_since(start).as_micros();
+        if spent >= u64::from(service::TX_FACT_WATCH_MICROS) {
+            break;
+        }
+        wait_micros(timer, 100).await;
+    }
+    let (_, _, _, state) = trial_raised(access);
+    if raised {
+        record.raised_after = record.raised_after.saturating_add(1);
+    }
+    if state & 0xf != 0 {
+        record.not_idle_after = record.not_idle_after.saturating_add(1);
+    }
+}
+
+/// TRIAL (tasks/699): one completion taken: its status, then the detach;
+/// the descriptor's word as the end found it.
+fn trial_complete(
+    access: &mut RadioAccess,
+    descriptor: &mut Descriptor,
+    record: &mut service::TxFactRecord,
+) -> Result<u32, Failure> {
+    let Some(observation) = access.wifi_mac_hal().take_tx_completion(QUEUE) else {
+        return Err((tx_phase::COMPLETION, 9));
+    };
+    let status = observation.status();
+    if let Some(slot) = record.statuses.get_mut(usize::from(status)) {
+        *slot = slot.saturating_add(1);
+    }
+    record.last_detail = u32::from(observation.detail());
+    let word = oer_portable_mmio::LayoutWord::word(descriptor.descriptor_word0());
+    let _ = complete_taken(access, descriptor)?;
+    Ok(word)
+}
+
+/// A completion already taken: the descriptor released by the detach.
+fn complete_taken(access: &mut RadioAccess, descriptor: &mut Descriptor) -> Result<(), Failure> {
+    descriptor
+        .mark_completed()
+        .map_err(|_| (tx_phase::RELEASE, 3))?;
+    match access.wifi_mac_hal().with_tx_queue_detached(
+        QUEUE,
+        MacTxDetachReason::Completed,
+        |detached| descriptor.release_completed(detached),
+    ) {
+        MacTxDetachOutcome::Detached(Ok(())) => {}
+        _ => return Err((tx_phase::RELEASE, 4)),
+    }
+    let _lease = descriptor.detach();
+    Ok(())
+}
+
+/// TRIAL (tasks/699): abort the queue; an aborted frame's word as the
+/// abort found it, `None` when the frame was on the air.
+fn trial_abort(
+    access: &mut RadioAccess,
+    descriptor: &mut Descriptor,
+    cause: oer_chips_esp32s31_hal::types::MacTxAbortCause,
+    record: &mut service::TxFactRecord,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+) -> Result<Option<u32>, Failure> {
+    use oer_chips_esp32s31_hal::types::MacTxAbortOutcome;
+    let word = oer_portable_mmio::LayoutWord::word(descriptor.descriptor_word0());
+    match access
+        .wifi_mac_hal()
+        .abort_tx_queue(QUEUE, cause, timer, |aborted| {
+            descriptor.release_aborted(aborted)
+        }) {
+        MacTxAbortOutcome::Aborted(Ok(())) => {
+            record.aborted = record.aborted.saturating_add(1);
+            let _lease = descriptor.detach();
+            Ok(Some(word))
+        }
+        MacTxAbortOutcome::Aborted(Err(_)) => Err((tx_phase::RELEASE, 5)),
+        MacTxAbortOutcome::NoEdge => {
+            record.no_edge = record.no_edge.saturating_add(1);
+            Err((tx_phase::COMPLETION, 3))
+        }
+        MacTxAbortOutcome::OnAir => {
+            record.on_air = record.on_air.saturating_add(1);
+            Ok(None)
+        }
+    }
+}
+
+/// TRIAL (tasks/699): wait for the queue's first event for at most
+/// `bound` µs: which, after how long, and the queue's state then.
+async fn first_event(
+    access: &mut RadioAccess,
+    start: oer_portable_time::Instant,
+    bound: u32,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+) -> Option<(bool, bool, bool, u32, u32)> {
+    loop {
+        let (c, t, x, state) = trial_raised(access);
+        let spent = timer.now().saturating_duration_since(start).as_micros();
+        if c | t | x {
+            return Some((c, t, x, state, u32::try_from(spent).unwrap_or(u32::MAX)));
+        }
+        if spent >= u64::from(bound) {
+            return None;
+        }
+        wait_micros(timer, 10).await;
+    }
+}
+
+/// TRIAL (tasks/699): the frames of a [`service::TxFacts`], one at a time.
+pub(super) async fn tx_facts(
+    frames: &Frames,
+    ordinary: &mut Descriptor,
+    access: &mut RadioAccess,
+    station: [u8; 6],
+    peer: [u8; 6],
+    request: service::TxFacts,
+    sequence: &mut u16,
+    timer: &(impl Timer + oer_portable_settle::SettleCounter),
+) -> Result<service::TxFactRecord, (service::TxFactRecord, Failure)> {
+    use oer_chips_esp32s31_hal::types::MacTxAbortCause;
+    let mut record = service::TxFactRecord {
+        least_micros: u32::MAX,
+        first_changed: u32::MAX,
+        ..service::TxFactRecord::default()
+    };
+    let receiver = match request.to {
+        service::TxFactTo::Receiver => peer,
+        service::TxFactTo::Silent => SILENT,
+    };
+    let length = usize::from(request.length);
+    for _ in 0..request.frames {
+        record.frames = record.frames.saturating_add(1);
+        let mut header = [0_u8; 24];
+        header[0] = 0x08;
+        let [low, high] = sequence.wrapping_shl(4).to_le_bytes();
+        *sequence = sequence.wrapping_add(1);
+        header[22] = low;
+        header[23] = high;
+        for (cell, byte) in header[4..10].iter_mut().zip(receiver) {
+            *cell = byte;
+        }
+        for (cell, byte) in header[10..16].iter_mut().zip(station) {
+            *cell = byte;
+        }
+        for (cell, byte) in header[16..22].iter_mut().zip(receiver) {
+            *cell = byte;
+        }
+        let lease = frames
+            .lease_frame(ORDINARY_SLOT, length, |offset| {
+                header.get(offset).copied().unwrap_or(offset as u8)
+            })
+            .map_err(|failure| (record, failure))?;
+        let (at, slot) = {
+            let bytes = lease.as_slice();
+            (bytes.as_ptr().cast_mut(), transfer(length).min(bytes.len()))
+        };
+        let air = frames.air(Rate::Ofdm6M);
+        let mut parameters = parameters(length, air, request.timeout);
+        parameters.aifsn = request.aifsn;
+        parameters.contention_window = request.contention_window;
+        start_with(access, ordinary, lease, length, parameters).map_err(|f| (record, f))?;
+        let started = timer.now();
+        let written = Written {
+            at,
+            length: slot,
+            hash: trial_hash(at.cast_const(), slot),
+            word: oer_portable_mmio::LayoutWord::word(ordinary.descriptor_word0()),
+        };
+        match request.fact {
+            service::TxFact::Released => {
+                match first_event(access, started, COMPLETION_MS * 1_000, timer).await {
+                    Some((true, timeout, _, _, _)) => {
+                        record.completed = record.completed.saturating_add(1);
+                        record.both = record.both.saturating_add(u16::from(timeout));
+                        let word = trial_complete(access, ordinary, &mut record)
+                            .map_err(|f| (record, f))?;
+                        after_proof(access, &written, word, &mut record, timer).await;
+                    }
+                    _ => {
+                        record.quiet = record.quiet.saturating_add(1);
+                        return Err((record, (tx_phase::COMPLETION, 20)));
+                    }
+                }
+            }
+            service::TxFact::Aborted { abort_after_micros } => {
+                if abort_after_micros != 0 {
+                    wait_micros(timer, u64::from(abort_after_micros)).await;
+                }
+                match trial_abort(
+                    access,
+                    ordinary,
+                    MacTxAbortCause::Forced,
+                    &mut record,
+                    timer,
+                )
+                .map_err(|f| (record, f))?
+                {
+                    Some(word) => after_proof(access, &written, word, &mut record, timer).await,
+                    None => {
+                        match first_event(access, started, COMPLETION_MS * 1_000, timer).await {
+                            Some((true, _, _, _, _)) => {
+                                record.completed = record.completed.saturating_add(1);
+                                let _ = trial_complete(access, ordinary, &mut record)
+                                    .map_err(|f| (record, f))?;
+                            }
+                            _ => {
+                                record.quiet = record.quiet.saturating_add(1);
+                                return Err((record, (tx_phase::COMPLETION, 21)));
+                            }
+                        }
+                    }
+                }
+            }
+            service::TxFact::Edge => {
+                match first_event(access, started, service::TX_FACT_EDGE_MICROS, timer).await {
+                    Some((completion, timeout, collision, state, micros)) => {
+                        if record.frames == 1 {
+                            record.first_state = state;
+                        }
+                        record.least_micros = record.least_micros.min(micros);
+                        record.greatest_micros = record.greatest_micros.max(micros);
+                        record.sum_micros = record.sum_micros.saturating_add(u64::from(micros));
+                        if completion {
+                            record.completed = record.completed.saturating_add(1);
+                            record.both = record.both.saturating_add(u16::from(timeout));
+                            let _ = trial_complete(access, ordinary, &mut record)
+                                .map_err(|f| (record, f))?;
+                            if timeout {
+                                // The timeout's edge beside the completion:
+                                // acknowledged by the abort's last step.
+                                let mut aside = record;
+                                let _ = trial_abort(
+                                    access,
+                                    ordinary,
+                                    MacTxAbortCause::TimeoutEdge,
+                                    &mut aside,
+                                    timer,
+                                );
+                            }
+                        } else if timeout {
+                            record.timed_out = record.timed_out.saturating_add(1);
+                            if trial_abort(
+                                access,
+                                ordinary,
+                                MacTxAbortCause::TimeoutEdge,
+                                &mut record,
+                                timer,
+                            )
+                            .map_err(|f| (record, f))?
+                            .is_none()
+                            {
+                                match first_event(access, timer.now(), COMPLETION_MS * 1_000, timer)
+                                    .await
+                                {
+                                    Some((true, _, _, _, _)) => {
+                                        let _ = trial_complete(access, ordinary, &mut record)
+                                            .map_err(|f| (record, f))?;
+                                    }
+                                    _ => return Err((record, (tx_phase::COMPLETION, 22))),
+                                }
+                            }
+                        } else {
+                            let _ = collision;
+                            record.collided = record.collided.saturating_add(1);
+                            return Err((record, (tx_phase::COMPLETION, 23)));
+                        }
+                    }
+                    None => {
+                        record.quiet = record.quiet.saturating_add(1);
+                        let _ = trial_abort(
+                            access,
+                            ordinary,
+                            MacTxAbortCause::Forced,
+                            &mut record,
+                            timer,
+                        )
+                        .map_err(|f| (record, f))?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(record)
+}
+
+/// TRIAL (tasks/699): [`start_keyed`] with the program's parameters given.
+fn start_with(
+    access: &mut RadioAccess,
+    descriptor: &mut Descriptor,
+    lease: Lease,
+    length: usize,
+    parameters: MacLegacyTxParameters,
+) -> Result<(), Failure> {
+    descriptor.attach(lease).map_err(|_| (tx_phase::START, 1))?;
+    let TxDmaAccess::Free(mut free) = descriptor.access() else {
+        return Err((tx_phase::START, 2));
+    };
+    let frame = TxFrame::lay_out(
+        free.buffer_mut().map_err(|_| (tx_phase::START, 3))?,
+        length,
+        0,
+        TxEntry::default(),
+        TxCapacity::Minimal,
+    )
+    .map_err(|_| (tx_phase::START, 3))?;
+    free.reserve(frame).map_err(|_| (tx_phase::START, 3))?;
+    let publication = descriptor.publication().map_err(|_| (tx_phase::START, 4))?;
+    let program = MacLegacyTxProgram::new(&publication, parameters).ok_or((tx_phase::START, 5))?;
+    let mut hal = access.wifi_mac_hal();
+    hal.prepare_bound_legacy_tx(&publication, QUEUE, program)
+        .map_err(|_| (tx_phase::START, 6))?;
+    hal.start_bound_tx(publication, QUEUE, || {})
+        .map_err(|_| (tx_phase::START, 7))?;
+    Ok(())
+}
