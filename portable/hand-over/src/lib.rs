@@ -34,6 +34,5 @@ pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
 pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
-    AffineSpscTryReceiveError, AffineSpscTrySendError, CachedSpscCursor, CompactSpscCursor,
-    SpscCursor,
+    AffineSpscTryReceiveError, AffineSpscTrySendError,
 };

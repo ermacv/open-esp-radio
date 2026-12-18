@@ -77,13 +77,12 @@ impl Drop for Owner {
 
 #[test]
 fn nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap() {
-    nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap_with::<CachedSpscCursor>();
-    nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap_with::<CompactSpscCursor>();
+    nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap_with();
 }
 
-fn nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap_with<C: SpscCursor>() {
+fn nonempty_resplit_preserves_owned_values_and_fifo_across_cursor_wrap_with() {
     let drops = Arc::new(AtomicUsize::new(0));
-    let mut queue = AffineSpscQueue::<Owner, 3, C>::new();
+    let mut queue = AffineSpscQueue::<Owner, 3>::new();
     for epoch in 0..12 {
         {
             let (sender, _receiver) = queue.split();
@@ -128,16 +127,15 @@ fn queue_drop_releases_each_leftover_owner_once() {
 
 #[test]
 fn endpoint_transfer_between_threads_preserves_fifo() {
-    endpoint_transfer_between_threads_preserves_fifo_with::<CachedSpscCursor>();
-    endpoint_transfer_between_threads_preserves_fifo_with::<CompactSpscCursor>();
+    endpoint_transfer_between_threads_preserves_fifo_with();
 }
 
 /// How many times a thread looks at the queue before the test fails: a
 /// broken cursor fails the test rather than holding it for ever.
 const LOOKS: usize = 10_000_000;
 
-fn endpoint_transfer_between_threads_preserves_fifo_with<C: SpscCursor>() {
-    let mut queue = AffineSpscQueue::<u8, 3, C>::new();
+fn endpoint_transfer_between_threads_preserves_fifo_with() {
+    let mut queue = AffineSpscQueue::<u8, 3>::new();
     let (sender, receiver) = queue.split();
     std::thread::scope(|scope| {
         scope.spawn(move || {
