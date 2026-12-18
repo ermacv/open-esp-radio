@@ -299,3 +299,30 @@ fn the_committed_boot_chain_files_are_the_table_s() {
         "the bootstrap's generated/entry.s is not the table's: {REGENERATE}"
     );
 }
+
+/// The region the runtime's script places output section `name` in: the
+/// word after the `>` that closes its description.
+fn placed_in(name: &str) -> Option<String> {
+    let script = uncommented(RUNTIME[0]);
+    let header = script.lines().find(|line| {
+        let line = line.trim_start();
+        line.split_whitespace().next() == Some(name) && line.contains(':')
+    })?;
+    let (before, _) = script.split_once(header)?;
+    let (_, from) = script.strip_prefix(before)?.split_once('{')?;
+    let (_, after) = from.split_once("} >")?;
+    after.split_whitespace().next().map(String::from)
+}
+
+#[test]
+fn the_runtime_places_each_standard_section_in_the_region_the_chip_names() {
+    let (facts, _) = generate::tracked("esp32s31").unwrap();
+    let memory = facts.memory.expect("memory");
+    for (name, region) in memory.sections.each() {
+        assert_eq!(
+            placed_in(name).as_deref(),
+            Some(region.script()),
+            "{name}: the chip's `[memory] sections` and the runtime's script differ"
+        );
+    }
+}

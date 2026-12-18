@@ -386,25 +386,59 @@ impl core::fmt::Display for RegionName {
     }
 }
 
-/// The region the runtime's task stacks lie in: one of the two the
-/// generated linker script places them in. Any other name is refused where
-/// the facts are read.
+/// A region the runtime places its stacks or a standard section in: one of
+/// the two its linker scripts name. Any other name is refused where the
+/// facts are read.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum StackRegion {
+pub enum RuntimeRegion {
     /// After the DMA memory in the internal SRAM, above the interrupt stacks.
     Sram,
-    /// After the runtime's uninitialized PSRAM, before its `.bss`.
+    /// The runtime's part of PSRAM; the stacks lie after its payload,
+    /// before its `.bss`.
     Psram,
 }
 
-impl StackRegion {
+impl RuntimeRegion {
     /// The region the placement check holds them to.
     pub const fn region(self) -> RegionName {
         match self {
             Self::Sram => RegionName::Sram,
             Self::Psram => RegionName::Psram,
         }
+    }
+
+    /// The region's name in the runtime's linker scripts.
+    pub const fn script(self) -> &'static str {
+        match self {
+            Self::Sram => "SRAM",
+            Self::Psram => "PSRAM",
+        }
+    }
+}
+
+/// The region each of the runtime's standard sections lies in: a fact of the
+/// chip, as its stacks' region is. No section is bound to a memory by its
+/// name; the runtime's linker script places each where this says, which a
+/// test of this crate holds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandardSections {
+    pub text: RuntimeRegion,
+    pub rodata: RuntimeRegion,
+    pub data: RuntimeRegion,
+    pub bss: RuntimeRegion,
+}
+
+impl StandardSections {
+    /// Each standard output section with its region.
+    pub const fn each(&self) -> [(&'static str, RuntimeRegion); 4] {
+        [
+            (".text", self.text),
+            (".rodata", self.rodata),
+            (".data", self.data),
+            (".bss", self.bss),
+        ]
     }
 }
 
@@ -447,8 +481,10 @@ pub struct Memory {
     /// Memory no reset entry initializes (the chip's RTC fast or LP RAM),
     /// which keeps the panic record across a reset.
     pub retained: Option<Region>,
-    /// The region the runtime's task stacks lie in.
-    pub stacks: StackRegion,
+    /// The region the runtime's stacks lie in.
+    pub stacks: RuntimeRegion,
+    /// The region each of the runtime's standard sections lies in.
+    pub sections: StandardSections,
     /// The attributes of every region the chip maps: `sram`, `flash-xip`
     /// and, where mapped, `psram` and `retained`. `runtime-psram` has the
     /// PSRAM's.

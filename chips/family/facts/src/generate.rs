@@ -262,7 +262,7 @@ pub struct Vectors {
     /// The words of one hart's table, which is aligned to its size.
     pub slots: u32,
     /// The region the generated linker script places the task stacks in.
-    pub stacks: crate::StackRegion,
+    pub stacks: crate::RuntimeRegion,
     /// The harts the image runs, one bit a hart: what is generated for a
     /// hart (its line entries, its table's words, its secondary entry) is
     /// generated for these alone. [`Vectors::of`] takes every hart of the
@@ -852,13 +852,13 @@ mod tests {
         let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
         for (stacks, placed, bss_after, region) in [
             (
-                crate::StackRegion::Psram,
+                crate::RuntimeRegion::Psram,
                 ".stack ALIGN(__runtime_payload_end, 64) (NOLOAD)",
                 "__runtime_bss_after = __runtime_stack_end;",
                 "} > PSRAM\n} INSERT BEFORE .bss;",
             ),
             (
-                crate::StackRegion::Sram,
+                crate::RuntimeRegion::Sram,
                 ".stack ALIGN(ADDR(.dma.bss) + SIZEOF(.dma.bss), 64) (NOLOAD)",
                 "__runtime_bss_after = __runtime_payload_end;",
                 "} > SRAM\n} INSERT AFTER .dma.bss;",
@@ -869,7 +869,7 @@ mod tests {
             for expected in [placed, bss_after, region] {
                 assert!(linker.contains(expected), "{stacks:?}: {expected}");
             }
-            let memory = if stacks == crate::StackRegion::Sram {
+            let memory = if stacks == crate::RuntimeRegion::Sram {
                 "SRAM"
             } else {
                 "PSRAM"

@@ -1,7 +1,7 @@
 //! Per-hart stack placement, symbol tables and exact assembly coverage.
 
 use super::{Result, String, Vec, Vectors, entry_symbols, format};
-use crate::StackRegion;
+use crate::RuntimeRegion;
 use crate::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
 
 /// The first lines of the committed coverage file: the door that writes it
@@ -66,13 +66,13 @@ impl Vectors {
         // names; the runtime's `.bss` starts after what the generated part
         // put in PSRAM.
         let (after, region, insert, bss_after) = match self.stacks {
-            StackRegion::Psram => (
+            RuntimeRegion::Psram => (
                 "__runtime_payload_end",
                 "PSRAM",
                 "BEFORE .bss",
                 "__runtime_stack_end",
             ),
-            StackRegion::Sram => (
+            RuntimeRegion::Sram => (
                 "ADDR(.dma.bss) + SIZEOF(.dma.bss)",
                 "SRAM",
                 "AFTER .dma.bss",

@@ -273,7 +273,8 @@ struct StatedMemory {
     flash_xip: Region,
     psram_origin: Option<u32>,
     retained: Option<Region>,
-    stacks: StackRegion,
+    stacks: RuntimeRegion,
+    sections: StandardSections,
     attributes: alloc::collections::BTreeMap<RegionName, Attributes>,
 }
 
@@ -441,6 +442,7 @@ impl Facts {
                     runtime_psram,
                     retained: memory.retained,
                     stacks: memory.stacks,
+                    sections: memory.sections,
                     attributes: memory.attributes,
                 })
             })
@@ -913,6 +915,7 @@ pub(crate) mod tests {
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0x1000, length = 0x1000 }}\n\
              flash-xip = {{ origin = 0x10000, length = 0x1000 }}\n\
              retained = {{ origin = 0x20000, length = 0x100 }}\nstacks = 'sram'\n\
+             sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
              [memory.attributes]\n\
              sram = {{ access = 'rwx', kind = 'dma' }}\n\
              retained = {{ access = 'rwx', kind = 'retained' }}\n\
@@ -1120,6 +1123,7 @@ pub(crate) mod tests {
                 "{CHIP}[memory]\ninternal-sram = {{ origin = 0x1000, length = 0x1000 }}\n\
                  flash-xip = {{ origin = 0x10000, length = 0x1000 }}\n\
                  stacks = '{stacks}'\n\
+                 sections = {{ text = 'sram', rodata = 'sram', data = 'sram', bss = 'sram' }}\n\
                  [memory.attributes]\n\
                  sram = {{ access = 'rwx', kind = 'dma' }}\n\
                  flash-xip = {{ access = 'rx', kind = 'cached' }}\n\
@@ -1128,8 +1132,8 @@ pub(crate) mod tests {
                  symbol = []\ninterrupt-handlers = []\nsection = []\nstack-swap = []\n"
             )
         };
-        let read = facts(&memory("sram", "stacks")).expect("the task stacks' region");
-        assert_eq!(read.memory.expect("memory").stacks, StackRegion::Sram);
+        let read = facts(&memory("sram", "stacks")).expect("the stacks' region");
+        assert_eq!(read.memory.expect("memory").stacks, RuntimeRegion::Sram);
         assert_eq!(
             read.placement.expect("placement").range[0].region,
             RegionName::Sram
@@ -1229,6 +1233,7 @@ pub(crate) mod tests {
         let memory = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
              flash-xip = {{ origin = 16, length = 16 }}\npsram-origin = 64\nstacks = 'sram'\n\
+             sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
              attributes = {{}}\n"
         );
         let error = facts(&memory).expect_err("no PSRAM fitted");
