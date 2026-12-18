@@ -609,8 +609,10 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
                 code: &[],
                 data: &[],
             },
-            None,
-            &[],
+            Analysis {
+                spec: None,
+                stack_sizes: &[],
+            },
             |_| panic!("a runtime without a specification must never reach LLD"),
         )
         .unwrap_err()
@@ -678,8 +680,10 @@ fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
                 code: &[],
                 data: &[],
             },
-            Some(&specification),
-            &[],
+            Analysis {
+                spec: Some(&specification),
+                stack_sizes: &[],
+            },
             |arguments: &[OsString]| {
                 links.push(arguments.to_vec());
                 0
@@ -758,7 +762,9 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
             "-o".into(),
             root.join("runtime.elf").into(),
         ];
-        use oer_tools_chip_facts::stacks::{Stack, Symbol, size_environment, size_variable, symbol};
+        use oer_tools_chip_facts::stacks::{
+            Stack, Symbol, size_environment, size_variable, symbol,
+        };
         let part = root.join(oer_tools_chip_render::parts::LINK);
         let status = link(
             oer_tools_os_process::Parent::test_owner(),
@@ -769,13 +775,17 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 code: &[],
                 data: &[],
             },
-            Some(&spec),
-            &[(size_environment(1, Stack::Main), "4096".to_owned())],
+            Analysis {
+                spec: Some(&spec),
+                stack_sizes: &[(size_environment(1, Stack::Main), "4096".to_owned())],
+            },
             |arguments: &[OsString]| {
                 // The link's part is in the linker's search path, and no
                 // value is a `--defsym`.
                 assert!(arguments.iter().all(|argument| {
-                    !argument.to_str().is_some_and(|text| text.contains("--defsym"))
+                    !argument
+                        .to_str()
+                        .is_some_and(|text| text.contains("--defsym"))
                 }));
                 let text = String::from_utf8(fs.read(&part).unwrap()).unwrap();
                 let lines: Vec<&str> = text.lines().collect();
@@ -847,8 +857,10 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 code: &[],
                 data: &[],
             },
-            Some(&spec),
-            &[],
+            Analysis {
+                spec: Some(&spec),
+                stack_sizes: &[],
+            },
             |_: &[OsString]| {
                 // The image's part is in the linker's search path before the
                 // first pass: the levels the image takes, and no other.
@@ -891,8 +903,10 @@ fn folding_and_merging_in_response_files_fail_before_lld_runs() {
                 code: &[],
                 data: &[],
             },
-            None,
-            &[],
+            Analysis {
+                spec: None,
+                stack_sizes: &[],
+            },
             |_| panic!("rejected link reached LLD"),
         )
         .unwrap_err();
@@ -919,8 +933,10 @@ fn ordinary_link_arguments_pass_through_the_codegen_guard() {
                 code: &[],
                 data: &[],
             },
-            None,
-            &[],
+            Analysis {
+                spec: None,
+                stack_sizes: &[],
+            },
             |actual: &[OsString]| {
                 assert_eq!(actual, ["--gc-sections", "-oimage.elf"]);
                 0

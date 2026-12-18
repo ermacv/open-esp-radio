@@ -265,8 +265,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     fs.put(&spec.output.join(PLACEMENT), record.as_bytes())
         .unwrap();
     for (part, text) in PARTS.into_iter().zip(&parts) {
-        fs.put(&spec.output.join(part), text.as_bytes())
-            .unwrap();
+        fs.put(&spec.output.join(part), text.as_bytes()).unwrap();
     }
     let builds = std::cell::RefCell::new(Vec::new());
     let error = build(
@@ -316,10 +315,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         record.as_bytes()
     );
     for (part, text) in PARTS.into_iter().zip(&parts) {
-        assert_eq!(
-            fs.read(&spec.output.join(part)).unwrap(),
-            text.as_bytes()
-        );
+        assert_eq!(fs.read(&spec.output.join(part)).unwrap(), text.as_bytes());
     }
 }
 

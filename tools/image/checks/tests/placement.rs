@@ -133,7 +133,13 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
         oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
     )
     .current_dir(build::root())
-    .args(["-T", &shared, "-T", &extra_script.1, "--orphan-handling=error"])
+    .args([
+        "-T",
+        &shared,
+        "-T",
+        &extra_script.1,
+        "--orphan-handling=error",
+    ])
     .arg(&entry.1)
     .arg(&dependency.1)
     .arg("-o")

@@ -366,11 +366,12 @@ impl Placement {
             return false;
         };
         let strict = self.strict();
-        let expected: BTreeSet<String> = [strict.code, strict.constants, strict.data, strict.zeroed]
-            .into_iter()
-            .flatten()
-            .map(|selected| format!("\"{}\"(\"{}\");", selected.file, selected.section))
-            .collect();
+        let expected: BTreeSet<String> =
+            [strict.code, strict.constants, strict.data, strict.zeroed]
+                .into_iter()
+                .flatten()
+                .map(|selected| format!("\"{}\"(\"{}\");", selected.file, selected.section))
+                .collect();
         let written: BTreeSet<String> = text
             .lines()
             .map(str::trim)

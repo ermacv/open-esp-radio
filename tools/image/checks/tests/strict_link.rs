@@ -294,8 +294,9 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
         assert!(plan.unplaced.is_empty(), "{:?}", plan.unplaced);
         assert_eq!(plan.objects.len(), 3, "{:?}", plan.objects);
         let strict = plan.strict();
-        let holds = |kind: &std::collections::BTreeSet<oer_tools_chip_render::parts::Selected>,
-                     part: &str| kind.iter().any(|selected| selected.section.contains(part));
+        let holds =
+            |kind: &std::collections::BTreeSet<oer_tools_chip_render::parts::Selected>,
+             part: &str| kind.iter().any(|selected| selected.section.contains(part));
         assert!(strict.code.is_empty());
         assert!(holds(&strict.constants, "TABLE") && !holds(&strict.constants, "LAST"));
         assert!(holds(&strict.data, "LAST"));

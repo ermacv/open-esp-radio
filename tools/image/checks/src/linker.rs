@@ -309,8 +309,10 @@ pub fn run(
             code: &sections,
             data: &data,
         },
-        handed.spec.as_deref(),
-        &handed.stack_sizes,
+        Analysis {
+            spec: handed.spec.as_deref(),
+            stack_sizes: &handed.stack_sizes,
+        },
         |arguments| run_linker(parent, arguments),
     ) {
         Ok(code) => code,
@@ -352,16 +354,24 @@ fn write_steps(
     Ok(())
 }
 
+/// What a runtime link analyses its image from: the analysis
+/// specification and the image's stack sizes, as [`Handed`] holds them.
+#[derive(Clone, Copy)]
+struct Analysis<'a> {
+    spec: Option<&'a Path>,
+    stack_sizes: &'a [(String, String)],
+}
+
 fn link(
     parent: Parent,
     fs: &dyn FileSystem,
     laps: &mut oer_tools_image_report::steps::Laps<'_>,
     arguments: &mut Vec<OsString>,
     sections: strict::InputSections<'_>,
-    spec: Option<&Path>,
-    stack_sizes: &[(String, String)],
+    image: Analysis<'_>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
+    let Analysis { spec, stack_sizes } = image;
     crate::codegen::linker_arguments(arguments)?;
     if !uses_runtime_script(arguments) {
         let code = run_linker(arguments);

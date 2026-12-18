@@ -106,7 +106,7 @@ fn link_guarded(
     let data = oer_tools_chip_render::parts::LinkData {
         stacks: (0..harts)
             .map(|hart| {
-                let at = |values: &[u32]| values[hart as usize];
+                let at = |values: &[u32]| values.get(hart as usize).copied().unwrap();
                 hart_stacks(
                     hart,
                     at(allocations),

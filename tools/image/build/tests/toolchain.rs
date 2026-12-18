@@ -390,10 +390,7 @@ fn loader_fixture(
     let entry = include_str!("../../../../chips/esp32s31/platform/layout/linker/bootstrap.x");
     assert_eq!(entry.matches(include).count(), 1);
     let script = if split {
-        entry.replace(
-            include,
-            &format!("INCLUDE \"{}\"\n", module_path.display()),
-        )
+        entry.replace(include, &format!("INCLUDE \"{}\"\n", module_path.display()))
     } else {
         format!(
             "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n\

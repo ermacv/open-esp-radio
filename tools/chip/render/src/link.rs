@@ -243,7 +243,10 @@ fn stack_allocation(
         Some(value) => Ok(Datum {
             value: image_stack_bytes(&value, memory, alignment)
                 .map_err(|error| format!("{key}: {error}"))?,
-            source: Source::new(format!("`{key}`: the image's allocation"), "the image's build"),
+            source: Source::new(
+                format!("`{key}`: the image's allocation"),
+                "the image's build",
+            ),
         }),
         None => Ok(default),
     }

@@ -445,9 +445,7 @@ mod tests {
             SymbolScope,
             write::{Object, Symbol, SymbolSection},
         };
-        use oer_tools_image_checks::linker::strict::{
-            Fingerprint, PARTS, PLACEMENT, Placement,
-        };
+        use oer_tools_image_checks::linker::strict::{Fingerprint, PARTS, PLACEMENT, Placement};
 
         let fs = oer_tools_os_durable::Memory::new();
         let root = Path::new("/probes");

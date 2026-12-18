@@ -224,8 +224,14 @@ fn one_name_s_sections_move_together_and_each_fill_has_its_fragment() {
     let strict = placement.strict();
     assert!(strict.code.is_empty());
     assert!(strict.constants.is_empty());
-    assert_eq!(strict.data.into_iter().collect::<Vec<_>>(), [selected(".data.cell")]);
-    assert_eq!(strict.zeroed.into_iter().collect::<Vec<_>>(), [selected(".bss.count")]);
+    assert_eq!(
+        strict.data.into_iter().collect::<Vec<_>>(),
+        [selected(".data.cell")]
+    );
+    assert_eq!(
+        strict.zeroed.into_iter().collect::<Vec<_>>(),
+        [selected(".bss.count")]
+    );
     assert_eq!(placement.moved_bytes().unwrap(), 16);
     assert!(
         placement
