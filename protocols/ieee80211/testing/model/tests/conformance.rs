@@ -533,7 +533,7 @@ fn port_of<const PLACES: usize>(
 /// close asks for another round while frames wait and a place is free.
 #[test]
 fn the_receive_fact_follows_the_ring_and_its_places() {
-    use oer_protocols_ieee80211_contracts_port::{DataPort, Rest, Signal};
+    use oer_protocols_ieee80211_contracts_port::{PortWake, Rest, Signal};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     port_of::<MODEL_PLACES>(|mut port, _, _| {
         assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
@@ -567,6 +567,49 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
     });
 }
 
+/// A transmit core bound on the transmit part alone runs over the model.
+#[test]
+fn a_transmit_core_needs_the_transmit_part_alone() {
+    use oer_protocols_ieee80211_contracts_port::{
+        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, QueuePlaces, RadioPort,
+        RetryPlan, RetryStage, TransmitPort,
+    };
+    use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
+    fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
+        HeaderLen::new(24).unwrap()
+    }
+    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate| {
+        let open = port.open_gate(gate);
+        let mut queues = QueuePlaces::<'_>::new(radio.queues);
+        let rate = port
+            .rate(PhyRate::Legacy(
+                oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
+            ))
+            .unwrap();
+        suite::a_transmit_core_needs_the_transmit_part_alone::<_, Station, _>(
+            &mut port,
+            &mut queues,
+            Ac::Voice,
+            OneFrame {
+                link: &ModelLink { protected: false },
+                tid: Tid::constant::<0>(),
+                body: ModelMemory {
+                    id: 1,
+                    len: 4,
+                    front: [0; HEADROOM],
+                },
+                header,
+            },
+            OnePpdu::Acked(RetryPlan::new(RetryStage {
+                rate,
+                transmissions: core::num::NonZeroU8::MIN,
+                protection: Protection::None,
+            })),
+            &open,
+        );
+    });
+}
+
 /// The transmit fact follows the air: quiet while a chain is held, raised
 /// once its air answers, and still raised while its end waits to be
 /// settled; a queue's place keeps what its holder noted of its frame until
@@ -574,8 +617,8 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
 #[test]
 fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
     use oer_protocols_ieee80211_contracts_port::{
-        DataPort, HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, QueueNow,
-        QueuePlaces, RetryPlan, RetryStage,
+        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, PortWake, Protection, QueueNow,
+        QueuePlaces, RadioPort, RetryPlan, RetryStage, TransmitPort,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());

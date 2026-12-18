@@ -1,12 +1,12 @@
 #![no_std]
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    DataPort, FreeQueue, GateOpen, Layout, LongIn, LongOnAir, LongPpdu, OpenLong, PortRate,
+    TransmitPort, FreeQueue, GateOpen, Layout, LongIn, LongOnAir, LongPpdu, OpenLong, PortRate,
     Protection, RetryPlan, RetryStage,
 };
 // A rate is checked for one installation: another installation's goes to
 // none of this port's publications.
-pub fn publish<'p, 'a, 'b, P: DataPort<'a>, M: LongIn<<P::Layout as Layout>::Longs>, const S: usize>(
+pub fn publish<'p, 'a, 'b, P: TransmitPort<'a>, M: LongIn<<P::Layout as Layout>::Longs>, const S: usize>(
     port: &mut P,
     open: OpenLong<'p, 'a, M, S>,
     queue: FreeQueue<'_, 'a, ()>,

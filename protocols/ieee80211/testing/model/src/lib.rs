@@ -29,7 +29,9 @@
 //! subject of the conformance suite (`oer-protocols-ieee80211-testing-conformance`).
 //!
 //! [`ModelPort`] stands where a chip's port stands: it implements the
-//! radio's life ([`RadioPort`]), the data path ([`DataPort`]) and the
+//! every part of the port: the radio's life ([`RadioPort`]), its wake
+//! ([`PortWake`]), transmit ([`TransmitPort`]), the link's and the
+//! controller's commands ([`LinkCommands`], [`ControlCommands`]) and the
 //! receive round's primitives ([`ReceivePort`]) over a modelled MAC:
 //!
 //! - a ring of descriptors a test lands units on ([`ModelPort::land`]) and
@@ -71,18 +73,18 @@ use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AgreementCommand, AgreementEnd, AgreementHeld,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
-    ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, DataPort, Ended,
+    ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, ControlCommands, Ended,
     EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
     GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen, Ieee80211Capabilities,
     Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout, InterfaceRole, Layout,
-    LayoutRights, Lendable, LongChain, LongIn, LongPpdu, LowerMacCapabilities, MpduLength, OnePpdu,
-    OutsideTheUnit, PairwiseCommand, PairwiseEnd, PairwiseHeld, PortKey, PortSink, Protection,
-    Queue, RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld,
-    ReceivePort, Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal,
-    SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll,
-    Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TxFacts,
-    TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
-    WithdrawCause,
+    LayoutRights, Lendable, LinkCommands, LongChain, LongIn, LongPpdu, LowerMacCapabilities,
+    MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd, PairwiseHeld, PortBase,
+    PortKey, PortSink, PortWake, Protection, Queue, RadioLayout, RadioPort, RateSupport,
+    ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort, Rest, Retired, RetunePoll, Retuning,
+    Running, RxHead, RxMeta, Second, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged,
+    StagedPlaces, StartFailure, StartPoll, Starting, Station, StopFrom, StopPoll, StopRight,
+    Stopped, Stopping, SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot, TxSlotOf,
+    UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole, WithdrawCause,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -227,7 +229,7 @@ mod served {
     pub trait Sealed {}
 }
 
-/// A layout the model serves: a port serves the layouts its `RadioPort` is
+/// A layout the model serves: a port serves the layouts its `PortBase` is
 /// implemented for, and the model is implemented for these.
 pub trait Served: served::Sealed + Layout {
     /// The pairwise key places of the layout's station, none without one.
@@ -1467,12 +1469,19 @@ enum Stays {
     /// A role-written frame's memory stays.
     RoleFrames,
 }
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortBase<'id>
     for ModelPort<'id, L, PLACES, TX_FRONT>
 {
     type Caps = ModelCaps;
-    type Channel = SupportedChannel<ModelCaps>;
+
     type Layout = L;
+}
+
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
+    for ModelPort<'id, L, PLACES, TX_FRONT>
+{
+    type Channel = SupportedChannel<ModelCaps>;
+
     type Released<'a>
         = ()
     where
@@ -1602,19 +1611,23 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         self.call();
         self.key.release(retired, right);
     }
+
+    fn channel(&self) -> Channel {
+        self.channel.channel()
+    }
+
+    fn ampdu_capabilities(&self) -> AmpduCapabilities {
+        AmpduCapabilities {
+            max_subframes: u16::from(MODEL_ARENA_SLOTS),
+            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
+            max_length: &MODEL_AMPDU_LENGTHS,
+        }
+    }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortWake<'id>
     for ModelPort<'id, L, PLACES, TX_FRONT>
 {
-    type Link<I: InterfaceRole> = ModelLink;
-    type Memory = ModelMemory;
-    const TX_FRONT: usize = TX_FRONT;
-    const TX_BEHIND: usize = MODEL_TX_BEHIND;
-    type Ack = ();
-    type BlockAck = ();
-    type Denial = ();
-
     fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
         self.call();
         // A chain on the air raises once its queue's air, as it is set now,
@@ -1645,23 +1658,24 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
     fn deadline(&self) -> Option<Instant> {
         None
     }
+}
 
-    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
-        self.call();
-        Ok(Ieee80211Instant::from_micros(0))
-    }
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'id>
+    for ModelPort<'id, L, PLACES, TX_FRONT>
+{
+    type Link<I: InterfaceRole> = ModelLink;
 
-    fn channel(&self) -> Channel {
-        self.channel.channel()
-    }
+    type Memory = ModelMemory;
 
-    fn ampdu_capabilities(&self) -> AmpduCapabilities {
-        AmpduCapabilities {
-            max_subframes: u16::from(MODEL_ARENA_SLOTS),
-            formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
-            max_length: &MODEL_AMPDU_LENGTHS,
-        }
-    }
+    const TX_FRONT: usize = TX_FRONT;
+
+    const TX_BEHIND: usize = MODEL_TX_BEHIND;
+
+    type Ack = ();
+
+    type BlockAck = ();
+
+    type Denial = ();
 
     fn open_chain<I: InterfaceRole, C: ChainOf<'id, L>>(
         &mut self,
@@ -1897,6 +1911,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
         self.call();
     }
 
+    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id> {
+        self.call();
+        self.parts.on(Part::Gate);
+        self.program(Programmed::Gate(true));
+        self.issuer.open(gate)
+    }
+
     fn begin_close(
         &mut self,
         place: CommandPlace<'id>,
@@ -1923,7 +1944,11 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
         self.program(Programmed::Gate(false));
         CommandPoll::Ended(place, self.issuer.close(open))
     }
+}
 
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> LinkCommands<'id>
+    for ModelPort<'id, L, PLACES, TX_FRONT>
+{
     fn begin_pairwise<I: InterfaceRole>(
         &mut self,
         place: CommandPlace<'id>,
@@ -1981,6 +2006,56 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
         CommandPoll::Ended(place, end)
     }
 
+    fn begin_agreement<I: InterfaceRole>(
+        &mut self,
+        place: CommandPlace<'id>,
+        command: AgreementCommand<'id, I, Self::Caps>,
+        _now: Instant,
+    ) -> InCommand<'id, AgreementHeld<'id, I>> {
+        let held = match command {
+            AgreementCommand::Add { slot, .. } => AgreementHeld::Adding(slot),
+            AgreementCommand::End(agreement) => AgreementHeld::Ending(agreement),
+        };
+        self.begin(place, held)
+    }
+
+    fn poll_agreement<I: InterfaceRole>(
+        &mut self,
+        command: InCommand<'id, AgreementHeld<'id, I>>,
+        now: Instant,
+        sink: &mut impl PortSink,
+    ) -> CommandPoll<'id, AgreementHeld<'id, I>, AgreementEnd<'id, I>> {
+        self.polled(now, sink);
+        let expire = self.parts.take(Part::Expire);
+        let (place, running) = self.ended(command);
+        let end = match running {
+            AgreementHeld::Adding(slot) => {
+                let index = slot.index();
+                if expire {
+                    AgreementEnd::Empty(slot)
+                } else {
+                    self.set_agreement::<I>(index, Slot::Held);
+                    AgreementEnd::Added(self.key.agreement_added(slot))
+                }
+            }
+            AgreementHeld::Ending(agreement) => {
+                let index = agreement.index();
+                self.set_agreement::<I>(index, Slot::Empty);
+                AgreementEnd::Empty(self.key.agreement_ended(agreement))
+            }
+        };
+        CommandPoll::Ended(place, end)
+    }
+}
+
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ControlCommands<'id>
+    for ModelPort<'id, L, PLACES, TX_FRONT>
+{
+    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
+        self.call();
+        Ok(Ieee80211Instant::from_micros(0))
+    }
+
     fn begin_group<I: InterfaceRole>(
         &mut self,
         place: CommandPlace<'id>,
@@ -2030,47 +2105,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
                 let index = installed.index();
                 self.set_group::<I>(index, Slot::Empty);
                 GroupEnd::Empty(self.key.group_removed(installed))
-            }
-        };
-        CommandPoll::Ended(place, end)
-    }
-
-    fn begin_agreement<I: InterfaceRole>(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: AgreementCommand<'id, I, Self::Caps>,
-        _now: Instant,
-    ) -> InCommand<'id, AgreementHeld<'id, I>> {
-        let held = match command {
-            AgreementCommand::Add { slot, .. } => AgreementHeld::Adding(slot),
-            AgreementCommand::End(agreement) => AgreementHeld::Ending(agreement),
-        };
-        self.begin(place, held)
-    }
-
-    fn poll_agreement<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, AgreementHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, AgreementHeld<'id, I>, AgreementEnd<'id, I>> {
-        self.polled(now, sink);
-        let expire = self.parts.take(Part::Expire);
-        let (place, running) = self.ended(command);
-        let end = match running {
-            AgreementHeld::Adding(slot) => {
-                let index = slot.index();
-                if expire {
-                    AgreementEnd::Empty(slot)
-                } else {
-                    self.set_agreement::<I>(index, Slot::Held);
-                    AgreementEnd::Added(self.key.agreement_added(slot))
-                }
-            }
-            AgreementHeld::Ending(agreement) => {
-                let index = agreement.index();
-                self.set_agreement::<I>(index, Slot::Empty);
-                AgreementEnd::Empty(self.key.agreement_ended(agreement))
             }
         };
         CommandPoll::Ended(place, end)
@@ -2167,13 +2201,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPort<'id>
             });
         }
         CommandPoll::Ended(place, end)
-    }
-
-    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id> {
-        self.call();
-        self.parts.on(Part::Gate);
-        self.program(Programmed::Gate(true));
-        self.issuer.open(gate)
     }
 }
 

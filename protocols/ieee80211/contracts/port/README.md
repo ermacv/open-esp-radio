@@ -19,6 +19,27 @@ indication with no payload, "the port needs a stop"
 (`Facts::needs_stop`), which the installation machine
 (`oer-protocols-ieee80211-core-installation`) answers with the stop it has.
 
+## The port's parts
+
+The contract is cut by plane, so that a core is bound on what it uses:
+
+| Part | Module | What it holds |
+| --- | --- | --- |
+| `PortBase` | `life` | the types alone: `Caps`, `Layout` |
+| `RadioPort` | `life` | the radio's life, its channel and its rates |
+| `TransmitPort` | `data` | the chains, their places' primitives and the gate |
+| `ReceivePort` | `receive` | receive as a round |
+| `LinkCommands` | `data` | a link's commands: pairwise keys, agreements |
+| `ControlCommands` | `data` | group keys, the receive rule, values, the clock's sample |
+| `PortWake` | `data` | the facts and the deadline |
+
+Each part but `PortBase` stands on `PortBase` alone and on no other part.
+`DataPlane` (transmit, receive and a link's commands) and `Port` (every
+part) are sums by blanket implementation: a port implements the parts and
+never a sum, and no part forwards to another. A place takes the transmit
+part, so a port with receive alone cannot reach it
+(`tests/ui/place_needs_transmit.rs`).
+
 ## Rights
 
 Every right of an installation is a value branded by the installation
@@ -77,7 +98,7 @@ have no place in a bundle.
 `I: InterfaceRole` (sealed: `Station`, `AccessPoint`), its index the
 interface's own; a command and its held and end values carry it too. A
 port reads the hardware's selector from the type: a chain's interface is
-its link's (`DataPort::Link<I>`, `open::<I>`), so a publication names its
+its link's (`TransmitPort::Link<I>`, `open::<I>`), so a publication names its
 interface with no argument. A right or a link of one interface does not
 build in another's call (`tests/ui/foreign_interface_link.rs`,
 `tests/ui/foreign_interface_key.rs`).
@@ -90,7 +111,7 @@ gives `(RadioRights, the bundle)` for one interface and
 `(RadioRights, (the bundles))` for two, and its one check, evaluated
 where it is named, refuses two members of one role
 (`tests/ui/one_interface_a_role.rs`). A port serves the layouts its
-`RadioPort` is implemented for (`RadioPort::Layout`); a layout it does not
+`PortBase` is implemented for (`PortBase::Layout`); a layout it does not
 serve does not build.
 
 **The receive rule is a right.** An interface's bundle holds
@@ -126,9 +147,12 @@ reinstall: a port is installed once.
 
 ## The data path
 
-`DataPort` (module `data`): `poll_facts`, `deadline` and `sample_clock`;
-the rates the port sends and aggregates at, checked once and branded by the
-installation (`rate` gives a `PortRate`, `ampdu_rate` an `AmpduRate`).
+`TransmitPort` (module `data`) holds the chains and the gate;
+`PortWake` the facts and the deadline (`poll_facts`, `deadline`);
+`ControlCommands` the clock's sample (`sample_clock`). The rates the port
+sends and aggregates at, checked once and branded by the installation, are
+the radio's (`RadioPort::rate` gives a `PortRate`, `RadioPort::ampdu_rate`
+an `AmpduRate`).
 
 **A chain is a place, filled and published once.** The radio's bundle
 holds its long chains of `SLOTS` descriptors, an aggregate's, a closed set
@@ -151,7 +175,7 @@ with its frames, or on the air. A holder lends a place by `&mut`; `state()`
 answers the proof of the state it is in, borrowing the place
 (`QueueNow::{Free, One, Carried}`, `LongNow::{Idle, Open, OnAir}`), and a
 transition is the proof's method, which calls the port's sealed primitive
-(`DataPort::open_chain`, `place_frame`, `write_frame`, `publish_one`,
+(`TransmitPort::open_chain`, `place_frame`, `write_frame`, `publish_one`,
 `publish_long`, `ended_one`, `ended_long`, `settle_one`, `settle_chain`,
 `withdraw_chain`, each taking `Sealed`) and writes the place's next state.
 No holder takes a right out of a place: a place's state is private
@@ -173,9 +197,9 @@ says where the MPDU begins. The headroom holds what the network wrote
 there: a data MSDU's Ethernet header is its last 14 octets.
 
 **A transmit slot is the port's memory around a body.** A port states two
-numbers of its transmit memory: `DataPort::TX_FRONT`, the octets it needs
+numbers of its transmit memory: `TransmitPort::TX_FRONT`, the octets it needs
 in front of the headroom (what its hardware reads before the MPDU), and
-`DataPort::TX_BEHIND`, the octets behind a body and its MIC's room
+`TransmitPort::TX_BEHIND`, the octets behind a body and its MIC's room
 whatever the cipher (what its hardware appends: an FCS). The MIC's room is
 the contract's one constant, `MIC_ROOM`: the longest MIC of the ciphers it
 carries (CCMP's 8). Nothing above the port writes the port's octets.

@@ -32,7 +32,7 @@ impl Alarm for Fake {
     }
 }
 
-type Queue = AffineSpscQueue<Session<Fake>, 1, CompactSpscCursor>;
+type Queue = AffineSpscQueue<Session<Fake>, 1>;
 
 fn sampler(fake: Fake) -> (Sampler<Fake>, Handler<Fake>, &'static Shared) {
     let request: &'static mut Queue = Box::leak(Box::new(Queue::new()));

@@ -16,13 +16,13 @@
 use core::task::{Context, Poll};
 
 use oer_portable_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{LayoutRights, RadioPort, StopFrom};
+use oer_protocols_ieee80211_contracts_port::{LayoutRights, PortBase, RadioPort, StopFrom};
 use oer_protocols_ieee80211_core_installation::{
     DataStop, Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };
 
 /// The rights of port `P`'s layout: the radio's and its interfaces'.
-pub type RightsOf<'id, P> = LayoutRights<'id, <P as RadioPort<'id>>::Layout>;
+pub type RightsOf<'id, P> = LayoutRights<'id, <P as PortBase<'id>>::Layout>;
 
 /// The installation machine of port `P`.
 pub type MachineOf<'id, P> = Machine<'id, <P as RadioPort<'id>>::Channel, RightsOf<'id, P>>;

@@ -59,13 +59,13 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, Agreement, AgreementCommand, AgreementEnd, AgreementHeld,
-    AgreementSlot, CloseGate, CommandPlace, CommandPoll, First, FreeQueue, GateClosed, GateOpen,
-    GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities, InCommand, InstalledPairwise,
-    InterfaceLayout, InterfaceRights, InterfaceRole, LongChain, MpduLength, OneFrame, OnePpdu,
-    PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, PortRate, PortSink, QUEUES,
-    QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioRights, ReceiveOff, ReceivePort, Received,
-    RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole, TbttEvent,
-    TxFacts, TxOutcome, UnitHandle,
+    AgreementSlot, CloseGate, CommandPlace, CommandPoll, DataPlanePort, First, FreeQueue,
+    GateClosed, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities, InCommand,
+    InstalledPairwise, InterfaceLayout, InterfaceRights, InterfaceRole, LongChain, MpduLength,
+    OneFrame, OnePpdu, PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, PortRate,
+    PortSink, QUEUES, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioRights, ReceiveOff,
+    Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole,
+    TbttEvent, TxFacts, TxOutcome, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::{DataStop, Rest};
@@ -546,7 +546,7 @@ pub trait KeyPlaces<'id, I: InterfaceRole>: keys_sealed::Sealed + Sized {
 
     /// Begin taking the installed key down, the data's stop: the command,
     /// or the places and the command's place back when none is installed.
-    fn remove<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         place: CommandPlace<'id>,
         port: &mut P,
@@ -555,7 +555,7 @@ pub trait KeyPlaces<'id, I: InterfaceRole>: keys_sealed::Sealed + Sized {
 
     /// Begin what a command's end said the places become next, or nothing
     /// when it is nothing.
-    fn begin<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         then: Self::Then,
         place: CommandPlace<'id>,
@@ -564,7 +564,7 @@ pub trait KeyPlaces<'id, I: InterfaceRole>: keys_sealed::Sealed + Sized {
     ) -> KeyBegun<'id, Self, Self::Command>;
 
     /// Poll the command through `sink`.
-    fn poll<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         command: Self::Command,
         port: &mut P,
         now: Instant,
@@ -590,7 +590,7 @@ pub struct StationKeying<'id, T> {
 impl<'id, T> StationKey<'id, T> {
     /// Begin a key's command toward `target`: the installed key's removal
     /// (then `target`), or `target`'s installation in the empty slot.
-    fn toward<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn toward<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         target: KeyTarget<T>,
         place: CommandPlace<'id>,
@@ -635,7 +635,7 @@ impl<'id, T> KeyPlaces<'id, StationRole> for StationKey<'id, T> {
     type Command = StationKeying<'id, T>;
     type Then = KeyTarget<T>;
 
-    fn remove<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         place: CommandPlace<'id>,
         port: &mut P,
@@ -644,7 +644,7 @@ impl<'id, T> KeyPlaces<'id, StationRole> for StationKey<'id, T> {
         self.toward(KeyTarget::Empty, place, port, now)
     }
 
-    fn begin<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         then: Self::Then,
         place: CommandPlace<'id>,
@@ -662,7 +662,7 @@ impl<'id, T> KeyPlaces<'id, StationRole> for StationKey<'id, T> {
         }
     }
 
-    fn poll<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         command: Self::Command,
         port: &mut P,
         now: Instant,
@@ -733,7 +733,7 @@ impl<'id, const PEERS: usize> KeyPlaces<'id, AccessPointRole> for ApKeys<'id, PE
     type Then = core::convert::Infallible;
 
     /// Nothing is installed: the clients' keys are the controller's.
-    fn remove<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         place: CommandPlace<'id>,
         _port: &mut P,
@@ -745,7 +745,7 @@ impl<'id, const PEERS: usize> KeyPlaces<'id, AccessPointRole> for ApKeys<'id, PE
         }
     }
 
-    fn begin<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         self,
         then: Self::Then,
         _place: CommandPlace<'id>,
@@ -755,7 +755,7 @@ impl<'id, const PEERS: usize> KeyPlaces<'id, AccessPointRole> for ApKeys<'id, PE
         match then {}
     }
 
-    fn poll<P: oer_protocols_ieee80211_contracts_port::DataPort<'id>>(
+    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
         command: Self::Command,
         _port: &mut P,
         _now: Instant,
@@ -846,7 +846,7 @@ type Of<I> = fn() -> I;
 
 /// What a linked peer's entry of form `F` keeps of its link over port `P`.
 type EntryOf<'id, P, F, T> = <F as Form>::Entry<
-    <P as oer_protocols_ieee80211_contracts_port::DataPort<'id>>::Link<<F as Form>::Role>,
+    <P as oer_protocols_ieee80211_contracts_port::TransmitPort<'id>>::Link<<F as Form>::Role>,
     T,
 >;
 
@@ -1030,7 +1030,7 @@ pub struct ReceivePolicy {
 /// frames, `WINDOW < STAGING`).
 pub struct Engine<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -1067,7 +1067,7 @@ pub struct Seal(());
 
 /// The form-specific half of the sections, which only the engine calls
 /// ([`Seal`]).
-pub trait Sections<'id, P: ReceivePort<'id>, const PEERS: usize> {
+pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// The rights of the form's layout: the radio's and its interface's.
     type Rights;
     /// The role of the engine's one interface.
@@ -1210,7 +1210,7 @@ macro_rules! access_point {
 
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -1515,7 +1515,7 @@ pub enum KeyEnd {
 
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -1975,7 +1975,7 @@ pub struct RxReply<'a, E> {
 
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2062,7 +2062,7 @@ pub struct BusyKey<'a, E>(PhantomData<&'a mut E>);
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2181,7 +2181,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2227,7 +2227,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2386,7 +2386,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2436,7 +2436,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2481,7 +2481,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2533,7 +2533,7 @@ where
 /// A name's hold ends: the TID's intake goes on.
 fn unhold<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     N: Network<P::Memory, P::Lent>,
@@ -2574,7 +2574,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2625,7 +2625,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2669,7 +2669,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,
@@ -2706,7 +2706,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2715,7 +2715,7 @@ impl<
     const WINDOW: usize,
 > FreePeer<'a, station!(), 1>
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2751,7 +2751,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
@@ -2761,7 +2761,7 @@ impl<
     const WINDOW: usize,
 > FreePeer<'a, access_point!(), PEERS>
 where
-    P: ReceivePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::Denial: Copy,
 {
@@ -2785,7 +2785,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2794,7 +2794,7 @@ impl<
     const WINDOW: usize,
 > LinkedPeer<'a, station!(), 1>
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2816,7 +2816,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2825,7 +2825,7 @@ impl<
     const WINDOW: usize,
 > IdleKey<'a, station!()>
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2856,7 +2856,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2865,7 +2865,7 @@ impl<
     const WINDOW: usize,
 > NamedTid<'a, station!(), 1>
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2904,7 +2904,7 @@ where
 impl<
     'a,
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2913,7 +2913,7 @@ impl<
     const WINDOW: usize,
 > LinkedPeer<'a, station!(), 1>
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -2940,7 +2940,7 @@ where
 
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T,
     const POOL: usize,
     const GROUPS: usize,
@@ -2949,7 +2949,7 @@ impl<
     const WINDOW: usize,
 > station!()
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
 {
     /// The port's A-MPDU limits at the rate the aggregate rate selection
     /// gives now: the arenas' fill follows them.
@@ -2963,7 +2963,7 @@ where
 /// A station: its access point's link in the plane.
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const POOL: usize,
     const GROUPS: usize,
@@ -2972,7 +2972,7 @@ impl<
     const WINDOW: usize,
 > Sections<'id, P, 1> for station!()
 where
-    P: ReceivePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -3531,7 +3531,7 @@ where
 /// time, by their memory's handle.
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
@@ -3541,7 +3541,7 @@ impl<
     const WINDOW: usize,
 > Sections<'id, P, PEERS> for access_point!()
 where
-    P: ReceivePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
     P::Ack: Copy,
     P::Denial: Copy,
 {
@@ -3976,7 +3976,7 @@ where
 }
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     T: TxKey,
     const PEERS: usize,
     const POOL: usize,
@@ -3986,7 +3986,7 @@ impl<
     const WINDOW: usize,
 > access_point!()
 where
-    P: ReceivePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
+    P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
 {
     /// Write `msdu` of `queue` by copy into its queue's data place and
     /// publish it; its memory goes home at the write. An MSDU that cannot
@@ -4142,7 +4142,7 @@ impl<L: core::fmt::Debug> Keyed for ClientLink<L> {
 #[cfg(test)]
 impl<
     'id,
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Form,
     T,
     const PEERS: usize,

@@ -19,7 +19,8 @@ use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_radio_port::ClockError;
 
-use crate::life::{PortKey, RadioPort};
+use crate::life::{PortBase, PortKey, RadioPort};
+use crate::receive::ReceivePort;
 use crate::{
     AggregateOutcome, AmpduRate, GateClosed, GateOpen, Ieee80211Instant, InterfaceRole, MpduLength,
     PortRate, Protection, RetryPlan, SingleOutcome, StationHe, SupportedBlockAck, SupportedEdca,
@@ -430,10 +431,10 @@ impl HeaderLen {
 pub const MIC_ROOM: usize = oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
 
 /// The length of a transmit slot for a body of `body` octets: the port's
-/// octets in front of the headroom ([`DataPort::TX_FRONT`]), the
+/// octets in front of the headroom ([`TransmitPort::TX_FRONT`]), the
 /// [`HEADROOM`], the body, its MIC's room ([`MIC_ROOM`]) and the port's
-/// octets behind them ([`DataPort::TX_BEHIND`]); `None` past `usize`.
-pub const fn tx_slot<'id, P: DataPort<'id>>(body: usize) -> Option<usize> {
+/// octets behind them ([`TransmitPort::TX_BEHIND`]); `None` past `usize`.
+pub const fn tx_slot<'id, P: TransmitPort<'id>>(body: usize) -> Option<usize> {
     let Some(front) = P::TX_FRONT.checked_add(HEADROOM) else {
         return None;
     };
@@ -500,7 +501,7 @@ impl<P> TxSlot<P> {
     /// [`TxSlotRefused`] names the relation that does not hold.
     pub const fn new<'id>(body: usize, len: usize) -> Result<Self, TxSlotRefused>
     where
-        P: DataPort<'id>,
+        P: TransmitPort<'id>,
     {
         let Some(at) = P::TX_FRONT.checked_add(HEADROOM) else {
             return Err(TxSlotRefused::Overflow);
@@ -574,7 +575,7 @@ pub struct TxSlotOf<'id, P, const BODY: usize, const LEN: usize> {
     port: PhantomData<(Brand<'id>, fn() -> P)>,
 }
 
-impl<'id, P: DataPort<'id>, const BODY: usize, const LEN: usize> TxSlotOf<'id, P, BODY, LEN> {
+impl<'id, P: TransmitPort<'id>, const BODY: usize, const LEN: usize> TxSlotOf<'id, P, BODY, LEN> {
     /// The checked slot.
     pub const SLOT: TxSlot<P> = match TxSlot::new(BODY, LEN) {
         Ok(slot) => slot,
@@ -626,7 +627,8 @@ pub enum ArenaOutcome<A, B, D> {
 }
 
 /// A chain's end, kept by the port and read in place through the
-/// reference [`DataPort::ended`] returns: what the prefix's frames
+/// reference [`TransmitPort::ended_one`] or
+/// [`TransmitPort::ended_long`] returns: what the prefix's frames
 /// did on the air.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ended<E> {
@@ -873,72 +875,38 @@ pub trait PortSink {
     fn tbtt(&mut self, event: TbttEvent);
 }
 
-/// The data path, as a port gives it (section 4).
-pub trait DataPort<'id>: RadioPort<'id> {
+/// A port's transmit (section 4): chains of frames filled, published
+/// once on a queue and settled, and the gate that admits them. Its
+/// primitives are sealed ([`Sealed`]): a core reaches them only through
+/// the places' transitions ([`QueuePlace`], [`LongPlace`]).
+pub trait TransmitPort<'id>: PortBase<'id> {
     /// The link of the interface `I` a chain is opened for: it carries
     /// its key, and names the interface the chain's frames go as.
     type Link<I: InterfaceRole>;
+
     /// The MSDU's memory, by its handle.
     type Memory;
+
     /// Octets the port's transmit memory needs in front of the
     /// [`HEADROOM`], in the same memory: what the hardware reads before
     /// the MPDU. Nothing above the port writes them.
     const TX_FRONT: usize;
+
     /// Octets the port's transmit memory needs behind a body and its MIC's
     /// room ([`MIC_ROOM`]), whatever the cipher: what the hardware appends.
     /// Nothing above the port writes them.
     const TX_BEHIND: usize;
+
     /// The evidence of a single's acknowledgement.
     type Ack;
+
     /// The evidence of an aggregate's BlockAck.
     type BlockAck;
+
     /// The air's denial.
     type Denial;
 
-    /// The port's facts; a fact not raised registers the waker.
-    fn poll_facts(&mut self, cx: &mut Context<'_>) -> Facts;
-
-    /// The earliest instant at which a call must run without a fact.
-    fn deadline(&self) -> Option<Instant>;
-
-    /// The channel the port runs on.
-    fn channel(&self) -> crate::Channel;
-
-    /// What the port aggregates.
-    fn ampdu_capabilities(&self) -> crate::AmpduCapabilities;
-
-    /// The rate, when the port's capabilities send it on its channel: a
-    /// check of the caller's value. Only this mints a [`PortRate`], which
-    /// holds for the installation.
-    fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'id, Self::Caps>> {
-        if <Self::Caps as crate::Ieee80211Capabilities>::CAPS.supports_rate(rate, self.channel()) {
-            Some(PortRate::checked(rate))
-        } else {
-            None
-        }
-    }
-
-    /// The rate, when the port aggregates at it.
-    fn ampdu_rate(&self, rate: PortRate<'id, Self::Caps>) -> Option<AmpduRate<'id, Self::Caps>> {
-        let capabilities = self.ampdu_capabilities();
-        (capabilities
-            .formats
-            .contains(crate::PhyFormat::of_rate(rate.get()))
-            && capabilities.max_length.at(rate.get()).is_ok())
-        .then(|| AmpduRate::checked(rate))
-    }
-
-    /// A reading of the port's radio clock.
-    ///
-    /// # Errors
-    ///
-    /// The clock cannot be read now.
-    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError>;
-
-    /// The chain primitives follow, each sealed ([`Sealed`]): a core
-    /// reaches them only through the places' transitions
-    /// ([`QueuePlace`], [`LongPlace`]). Open `chain` for `link` of the
-    /// interface `I` and `tid`.
+    /// Open `chain` for `link` of the interface `I` and `tid`.
     fn open_chain<I: InterfaceRole, C: ChainOf<'id, Self::Layout>>(
         &mut self,
         token: Sealed,
@@ -1047,6 +1015,9 @@ pub trait DataPort<'id>: RadioPort<'id> {
     /// Serve the transmit facts: the queues' next, the TBTT.
     fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
 
+    /// Open the closed gate.
+    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id>;
+
     /// Begin closing the gate.
     fn begin_close(
         &mut self,
@@ -1062,7 +1033,11 @@ pub trait DataPort<'id>: RadioPort<'id> {
         now: Instant,
         sink: &mut impl PortSink,
     ) -> CommandPoll<'id, GateOpen<'id>, GateClosed<'id>>;
+}
 
+/// The commands ordered against a link's frames: its pairwise key and
+/// its agreements. The data engine issues them in its turn.
+pub trait LinkCommands<'id>: PortBase<'id> {
     /// Begin a pairwise key command.
     fn begin_pairwise<I: InterfaceRole>(
         &mut self,
@@ -1079,22 +1054,6 @@ pub trait DataPort<'id>: RadioPort<'id> {
         sink: &mut impl PortSink,
     ) -> CommandPoll<'id, PairwiseHeld<'id, I>, PairwiseEnd<'id, I>>;
 
-    /// Begin a group key command.
-    fn begin_group<I: InterfaceRole>(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: GroupCommand<'id, I>,
-        now: Instant,
-    ) -> InCommand<'id, GroupHeld<'id, I>>;
-
-    /// Poll a group key command.
-    fn poll_group<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, GroupHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, GroupHeld<'id, I>, GroupEnd<'id, I>>;
-
     /// Begin an agreement command.
     fn begin_agreement<I: InterfaceRole>(
         &mut self,
@@ -1110,6 +1069,33 @@ pub trait DataPort<'id>: RadioPort<'id> {
         now: Instant,
         sink: &mut impl PortSink,
     ) -> CommandPoll<'id, AgreementHeld<'id, I>, AgreementEnd<'id, I>>;
+}
+
+/// The commands the radio's controller issues: group keys, an
+/// interface's receive rule, values, and the radio clock's reading.
+pub trait ControlCommands<'id>: PortBase<'id> {
+    /// A reading of the port's radio clock.
+    ///
+    /// # Errors
+    ///
+    /// The clock cannot be read now.
+    fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError>;
+
+    /// Begin a group key command.
+    fn begin_group<I: InterfaceRole>(
+        &mut self,
+        place: CommandPlace<'id>,
+        command: GroupCommand<'id, I>,
+        now: Instant,
+    ) -> InCommand<'id, GroupHeld<'id, I>>;
+
+    /// Poll a group key command.
+    fn poll_group<I: InterfaceRole>(
+        &mut self,
+        command: InCommand<'id, GroupHeld<'id, I>>,
+        now: Instant,
+        sink: &mut impl PortSink,
+    ) -> CommandPoll<'id, GroupHeld<'id, I>, GroupEnd<'id, I>>;
 
     /// Begin a command on an interface's receive rule.
     fn begin_receive<I: InterfaceRole>(
@@ -1142,9 +1128,44 @@ pub trait DataPort<'id>: RadioPort<'id> {
         now: Instant,
         sink: &mut impl PortSink,
     ) -> CommandPoll<'id, ValueKind, ValueEnd>;
+}
 
-    /// Open the closed gate.
-    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id>;
+/// What wakes the radio's level task: the port's facts and the instant
+/// a call must run without one.
+pub trait PortWake<'id>: PortBase<'id> {
+    /// The port's facts; a fact not raised registers the waker.
+    fn poll_facts(&mut self, cx: &mut Context<'_>) -> Facts;
+
+    /// The earliest instant at which a call must run without a fact.
+    fn deadline(&self) -> Option<Instant>;
+}
+
+/// The data engine's port: transmit, receive and the link's commands.
+pub trait DataPlanePort<'id>: TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id> {}
+
+impl<'id, P: TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id>> DataPlanePort<'id> for P {}
+
+/// The whole port: every part.
+pub trait Port<'id>:
+    RadioPort<'id>
+    + PortWake<'id>
+    + TransmitPort<'id>
+    + ReceivePort<'id>
+    + LinkCommands<'id>
+    + ControlCommands<'id>
+{
+}
+
+impl<
+    'id,
+    P: RadioPort<'id>
+        + PortWake<'id>
+        + TransmitPort<'id>
+        + ReceivePort<'id>
+        + LinkCommands<'id>
+        + ControlCommands<'id>,
+> Port<'id> for P
+{
 }
 
 /// The seal of a port's primitives: only this crate makes one, so a core

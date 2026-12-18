@@ -18,7 +18,8 @@ use oer_protocols_ieee80211_wire::frame::{
     DecodedHeader, FrameControl, FrameControlFields, FrameType,
 };
 
-use crate::data::{DataPort, Sealed};
+use crate::data::Sealed;
+use crate::life::PortBase;
 use crate::rx::RxMetadata;
 
 /// The brand of one installation, invariant in `'id`.
@@ -185,7 +186,7 @@ pub enum Rest {
 }
 
 /// The port's primitives of a round, each taking the seal.
-pub trait ReceivePort<'id>: DataPort<'id> {
+pub trait ReceivePort<'id>: PortBase<'id> {
     /// What the hardware observed of a unit.
     type Meta: RxMetadata;
     /// A unit lent to the network, in place.

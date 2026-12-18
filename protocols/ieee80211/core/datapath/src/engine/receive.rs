@@ -32,7 +32,7 @@
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    EthernetAddresses, Lendable, ReceivePort, Received, Rest as PortRest, Round, RxCryptoStatus,
+    DataPlanePort, EthernetAddresses, Lendable, Received, Rest as PortRest, Round, RxCryptoStatus,
     RxEvidence, RxHead, RxHeader, RxMetadata, UnitHandle,
 };
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -310,7 +310,7 @@ impl<'id> Receive<'id> {
         links: Links<'_, 'id, F, K, BANKS, WINDOW>,
     ) -> Rest
     where
-        P: ReceivePort<'id>,
+        P: DataPlanePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
@@ -478,7 +478,7 @@ impl<'id> Receive<'id> {
         now: Instant,
     ) -> Option<UnitHandle<'id>>
     where
-        P: ReceivePort<'id>,
+        P: DataPlanePort<'id>,
         K: Ieee80211Capabilities,
     {
         let mut agreements = reorder.agreements.view();
@@ -536,7 +536,7 @@ impl<'id> Receive<'id> {
         now: Instant,
         newcomer: Option<(u8, Taken)>,
     ) where
-        P: ReceivePort<'id>,
+        P: DataPlanePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
@@ -576,7 +576,7 @@ impl<'id> Receive<'id> {
         now: Instant,
         taken: Taken,
     ) where
-        P: ReceivePort<'id>,
+        P: DataPlanePort<'id>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
@@ -612,7 +612,7 @@ impl<'id> Receive<'id> {
         decision: Decision<UnitHandle<'id>, Loan>,
         network: &mut N,
     ) where
-        P: ReceivePort<'id>,
+        P: DataPlanePort<'id>,
         N: Network<P::Memory, P::Lent>,
     {
         match decision {
@@ -670,7 +670,7 @@ struct Loan {
 /// What a unit needs of the network, from its bytes: one MSDU it may lend,
 /// else the frames to copy, else the reason it is unread. Its MSDUs are left
 /// in `msdus` for the delivery.
-fn need<'id, P: ReceivePort<'id>>(
+fn need<'id, P: DataPlanePort<'id>>(
     round: &Round<'_, 'id, P>,
     handle: &UnitHandle<'id>,
     msdus: &mut heapless::Vec<Msdu, AMSDU_MSDUS>,
@@ -699,7 +699,7 @@ fn link<'id, P, F, const PEERS: usize>(
     peer_of: &F,
 ) -> Link
 where
-    P: ReceivePort<'id>,
+    P: DataPlanePort<'id>,
     F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
 {
     let held = round

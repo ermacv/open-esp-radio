@@ -13,46 +13,6 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-mod cursor_sealed {
-    pub trait Sealed {}
-}
-
-/// Sealed cursor storage layouts for a bounded SPSC queue.
-/// Existing cross-core queues use `CachedSpscCursor`; same-core priority
-/// handoffs may use `CompactSpscCursor` without cache-line padding.
-pub trait SpscCursor: cursor_sealed::Sealed + Send + Sync {
-    #[doc(hidden)]
-    const NEW: Self;
-    #[doc(hidden)]
-    fn counter(&self) -> &AtomicUsize;
-    #[doc(hidden)]
-    fn counter_mut(&mut self) -> &mut AtomicUsize;
-}
-
-/// One cache line per cursor, the default queue layout.
-#[repr(align(64))]
-pub struct CachedSpscCursor(AtomicUsize);
-/// Unpadded atomic cursor for a same-core priority handoff.
-pub struct CompactSpscCursor(AtomicUsize);
-
-macro_rules! cursor {
-    ($layout:ty) => {
-        impl cursor_sealed::Sealed for $layout {}
-        impl SpscCursor for $layout {
-            const NEW: Self = Self(AtomicUsize::new(0));
-            #[inline(always)]
-            fn counter(&self) -> &AtomicUsize {
-                &self.0
-            }
-            fn counter_mut(&mut self) -> &mut AtomicUsize {
-                &mut self.0
-            }
-        }
-    };
-}
-cursor!(CachedSpscCursor);
-cursor!(CompactSpscCursor);
-
 /// Full value returned when a bounded SPSC publication finds no free slot.
 #[derive(Debug)]
 pub struct AffineSpscTrySendError<T>(pub T);
@@ -87,10 +47,10 @@ pub enum AffineSpscTryReceiveError {
 /// use oer_portable_hand_over::AffineSpscQueue;
 /// let queue = AffineSpscQueue::<(), { usize::MAX / 2 + 1 }>::new();
 /// ```
-pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
+pub struct AffineSpscQueue<T, const DEPTH: usize> {
     values: [UnsafeCell<MaybeUninit<T>>; DEPTH],
-    producer: C,
-    consumer: C,
+    producer: AtomicUsize,
+    consumer: AtomicUsize,
 }
 
 #[expect(
@@ -103,9 +63,9 @@ pub struct AffineSpscQueue<T, const DEPTH: usize, C: SpscCursor = CachedSpscCurs
 // Short local endpoint loans suspend the original endpoint. A local producer
 // loan is copyable only within its context and offers synchronous publication,
 // with no reservation that could overlap another local copy's publication.
-unsafe impl<T: Send, const DEPTH: usize, C: SpscCursor> Sync for AffineSpscQueue<T, DEPTH, C> {}
+unsafe impl<T: Send, const DEPTH: usize> Sync for AffineSpscQueue<T, DEPTH> {}
 
-impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
+impl<T, const DEPTH: usize> AffineSpscQueue<T, DEPTH> {
     /// The queue's depth, not zero: its one statement of the lower bound.
     const SLOTS: NonZeroUsize = match NonZeroUsize::new(DEPTH) {
         Some(depth) => depth,
@@ -125,8 +85,8 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         Self::check_capacity();
         Self {
             values: [const { UnsafeCell::new(MaybeUninit::uninit()) }; DEPTH],
-            producer: C::NEW,
-            consumer: C::NEW,
+            producer: AtomicUsize::new(0),
+            consumer: AtomicUsize::new(0),
         }
     }
 
@@ -137,8 +97,8 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     pub fn split(
         &mut self,
     ) -> (
-        AffineSpscSender<'_, T, DEPTH, C>,
-        AffineSpscReceiver<'_, T, DEPTH, C>,
+        AffineSpscSender<'_, T, DEPTH>,
+        AffineSpscReceiver<'_, T, DEPTH>,
     ) {
         (
             AffineSpscSender {
@@ -156,8 +116,8 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         // ORDERING: Acquire on both cursors, stronger than a count needs: the
         // length is a snapshot that decides no access to a slot; `vacant_slot`
         // and `try_receive` take their own loads.
-        let consumer = self.consumer.counter().load(Ordering::Acquire);
-        let producer = self.producer.counter().load(Ordering::Acquire);
+        let consumer = self.consumer.load(Ordering::Acquire);
+        let producer = self.producer.load(Ordering::Acquire);
         Self::cursor_distance(consumer, producer).min(DEPTH)
     }
 
@@ -189,14 +149,14 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         }
     }
 
-    fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH, C>> {
+    fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH>> {
         // ORDERING: Relaxed: the producer reads its own cursor, which only it
         // writes.
-        let producer = self.producer.counter().load(Ordering::Relaxed);
+        let producer = self.producer.load(Ordering::Relaxed);
         // ORDERING: Acquire: pairs with the consumer's `Release` store after
         // its read of a slot, so the slot the cursor frees is read before this
         // side writes it.
-        let consumer = self.consumer.counter().load(Ordering::Acquire);
+        let consumer = self.consumer.load(Ordering::Acquire);
         if Self::cursor_distance(consumer, producer) >= DEPTH {
             return None;
         }
@@ -220,10 +180,10 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
     fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
         // ORDERING: Relaxed: the consumer reads its own cursor, which only it
         // writes.
-        let consumer = self.consumer.counter().load(Ordering::Relaxed);
+        let consumer = self.consumer.load(Ordering::Relaxed);
         // ORDERING: Acquire: pairs with the producer's `Release` store after
         // its write of a slot, so the value read below is the one it wrote.
-        let producer = self.producer.counter().load(Ordering::Acquire);
+        let producer = self.producer.load(Ordering::Acquire);
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
         }
@@ -245,22 +205,21 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscQueue<T, DEPTH, C> {
         // producer, which loads this cursor by `Acquire`, writes the slot after
         // the read.
         self.consumer
-            .counter()
             .store(Self::advance(consumer), Ordering::Release);
         Ok(value)
     }
 }
 
-impl<T, const DEPTH: usize, C: SpscCursor> Default for AffineSpscQueue<T, DEPTH, C> {
+impl<T, const DEPTH: usize> Default for AffineSpscQueue<T, DEPTH> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T, const DEPTH: usize, C: SpscCursor> Drop for AffineSpscQueue<T, DEPTH, C> {
+impl<T, const DEPTH: usize> Drop for AffineSpscQueue<T, DEPTH> {
     fn drop(&mut self) {
-        let mut consumer = *self.consumer.counter_mut().get_mut();
-        let producer = *self.producer.counter_mut().get_mut();
+        let mut consumer = *self.consumer.get_mut();
+        let producer = *self.producer.get_mut();
         while consumer != producer {
             #[expect(
                 unsafe_code,
@@ -280,19 +239,19 @@ impl<T, const DEPTH: usize, C: SpscCursor> Drop for AffineSpscQueue<T, DEPTH, C>
             }
             consumer = Self::advance(consumer);
         }
-        *self.consumer.counter_mut().get_mut() = producer;
+        *self.consumer.get_mut() = producer;
     }
 }
 
 /// The only producer endpoint for one [`AffineSpscQueue`] ownership epoch.
-pub struct AffineSpscSender<'queue, T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
-    queue: &'queue AffineSpscQueue<T, DEPTH, C>,
+pub struct AffineSpscSender<'queue, T, const DEPTH: usize> {
+    queue: &'queue AffineSpscQueue<T, DEPTH>,
     // Moving the endpoint is valid, but safe code must not share one endpoint
     // between concurrent producers and violate the SPSC cursor proof.
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, DEPTH, C> {
+impl<'queue, T, const DEPTH: usize> AffineSpscSender<'queue, T, DEPTH> {
     #[inline]
     pub fn try_send(&self, value: T) -> Result<(), AffineSpscTrySendError<T>> {
         self.queue.try_send(value)
@@ -319,7 +278,7 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
     /// sender.try_reserve().ok().unwrap().send(1);
     /// assert_eq!(receiver.try_receive(), Ok(1));
     /// ```
-    pub fn try_reserve(&mut self) -> Result<AffineSpscSendPermit<'_, T, DEPTH, C>, &mut Self> {
+    pub fn try_reserve(&mut self) -> Result<AffineSpscSendPermit<'_, T, DEPTH>, &mut Self> {
         match self.queue.vacant_slot() {
             Some(permit) => Ok(permit),
             None => Err(self),
@@ -344,13 +303,13 @@ impl<'queue, T, const DEPTH: usize, C: SpscCursor> AffineSpscSender<'queue, T, D
 /// The producer endpoint remains borrowed; the consumer can only free more
 /// cells. Dropping an unused permit leaves the cursor and capacity unchanged.
 #[must_use = "send a value or drop the permit to release the producer borrow"]
-pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
-    queue: &'sender AffineSpscQueue<T, DEPTH, C>,
+pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize> {
+    queue: &'sender AffineSpscQueue<T, DEPTH>,
     producer: usize,
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscSendPermit<'_, T, DEPTH, C> {
+impl<T, const DEPTH: usize> AffineSpscSendPermit<'_, T, DEPTH> {
     /// Publish into the reserved cell, transferring the complete owner.
     pub fn send(self, value: T) {
         #[expect(
@@ -368,22 +327,22 @@ impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscSendPermit<'_, T, DEPTH, C>
         // ORDERING: Release: the write of the slot above comes before it, so
         // the consumer, which loads this cursor by `Acquire`, reads the value
         // written.
-        self.queue.producer.counter().store(
-            AffineSpscQueue::<T, DEPTH, C>::advance(self.producer),
+        self.queue.producer.store(
+            AffineSpscQueue::<T, DEPTH>::advance(self.producer),
             Ordering::Release,
         );
     }
 }
 
 /// The only consumer endpoint for one [`AffineSpscQueue`] ownership epoch.
-pub struct AffineSpscReceiver<'queue, T, const DEPTH: usize, C: SpscCursor = CachedSpscCursor> {
-    queue: &'queue AffineSpscQueue<T, DEPTH, C>,
+pub struct AffineSpscReceiver<'queue, T, const DEPTH: usize> {
+    queue: &'queue AffineSpscQueue<T, DEPTH>,
     // Moving the endpoint is valid, but safe code must not share one endpoint
     // between concurrent consumers and violate the SPSC cursor proof.
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<T, const DEPTH: usize, C: SpscCursor> AffineSpscReceiver<'_, T, DEPTH, C> {
+impl<T, const DEPTH: usize> AffineSpscReceiver<'_, T, DEPTH> {
     #[inline]
     pub fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
         self.queue.try_receive()

@@ -25,6 +25,18 @@ The hand-over between two contexts that preempt each other.
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Question<W>` | one question, and its answer of `W` words | the permit to ask (`Ask`) is taken by the question and comes back only with the answer's take, so a second question before the answer cannot be written |
 
+## One layout of the cursors
+
+A queue's two cursors are plain atomic words beside its slots, with no
+padding to a cache line. Padding a cursor to a line keeps two harts from
+moving one line between their caches; on the chips this crate serves
+there is no such line to move. On the ESP32-S31 the two harts share one
+L1 data cache (ESP-IDF `cache_ll.h` at fff9895c: the data cache's line
+size answers for `cache_id 0` alone, `:866-875`; one
+`L1_DCACHE_SHUT_DBUS0` gates every core's data path, `:951-1013`), and a
+place in SRAM (`.critical.*`) is not cached at all. A chip whose harts
+each have a data cache brings its own layout with that fact.
+
 ## `unsafe`
 
 The queue is this crate's one `unsafe` home: its slots are `UnsafeCell`s

@@ -27,7 +27,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender, CompactSpscCursor};
+use oer_portable_hand_over::{AffineSpscReceiver, AffineSpscSender};
 use oer_portable_trace::profile::{PcSample, ReturnSample};
 
 /// The schedule's program: the timer's operations a session needs.
@@ -62,8 +62,8 @@ impl<A> Session<A> {
     }
 }
 
-type Sender<A> = AffineSpscSender<'static, Session<A>, 1, CompactSpscCursor>;
-type Receiver<A> = AffineSpscReceiver<'static, Session<A>, 1, CompactSpscCursor>;
+type Sender<A> = AffineSpscSender<'static, Session<A>, 1>;
+type Receiver<A> = AffineSpscReceiver<'static, Session<A>, 1>;
 
 /// What the handler and the starting task share.
 pub struct Shared {
@@ -290,7 +290,7 @@ mod chip {
         Bound, Controller, Entry, EventAuthority, HandlerCell, InterruptSources, Router, Table,
     };
     use oer_portable_clock::Timer as _;
-    use oer_portable_hand_over::{AffineSpscQueue, CompactSpscCursor};
+    use oer_portable_hand_over::AffineSpscQueue;
     use oer_portable_time::{Duration, Instant};
     use oer_portable_trace::Observer;
     use static_cell::StaticCell;
@@ -426,7 +426,7 @@ mod chip {
         }
     }
 
-    type Queue<I, T> = AffineSpscQueue<Session<Timer<I, T>>, 1, CompactSpscCursor>;
+    type Queue<I, T> = AffineSpscQueue<Session<Timer<I, T>>, 1>;
 
     struct Cells<I: Entry<Part = T::Interrupt> + 'static, T: SamplerTimer> {
         request: Queue<I, T>,

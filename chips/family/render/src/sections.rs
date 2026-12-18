@@ -68,6 +68,11 @@ pub fn runtime_symbols(sections: &[Section]) -> String {
     text
 }
 
+/// The step of the entries' loops: one word, `lw`/`sw`. The facts'
+/// `[staged] entry-loop-step-bytes` states it for the linker scripts, and
+/// the facts are refused where the two differ.
+pub const ENTRY_LOOP_STEP_BYTES: u32 = 4;
+
 /// A word loop that copies `[load, load + (end - start))` to
 /// `[start, end)`, at local labels `label` and `label + 1`.
 fn copy(text: &mut String, [load, _]: &[String; 2], [start, end]: &[String; 2], label: u32) {

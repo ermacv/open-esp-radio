@@ -167,19 +167,20 @@ pub mod receive;
 pub use data::{
     AggregatePpdu, Agreement, AgreementCommand, AgreementEnd, AgreementHeld, AgreementSlot,
     ArenaOutcome, Buffers, ChainKind, ChainOf, CloseGate, CommandPlace, CommandPoll, Complete,
-    DataPort, Ended, Facts, First, FramePlace, FrameSet, FreeQueue, GroupCommand, GroupEnd,
-    GroupHeld, GroupSlot, HEADROOM, HeaderLen, IdleLong, InCommand, InstalledGroup,
-    InstalledPairwise, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights,
-    LongChain, LongChains, LongIn, LongIs, LongMarker, LongNow, LongOnAir, LongPlace, LongPpdu,
-    LongSettled, MIC_ROOM, Member, OneFrame, OneOnAir, OnePpdu, OpenLong, PairwiseCommand,
-    PairwiseEnd, PairwiseHeld, PairwiseSlot, PortSink, QUEUES, Queue, QueueIs, QueueNow,
-    QueuePlace, QueuePlaces, RadioLayout, RadioRights, ReceiveCommand, ReceiveEnd, ReceiveHeld,
-    ReceiveOff, Receiving, Second, Signal, TxFacts, TxSlot, TxSlotOf, TxSlotRefused, ValueCommand,
-    ValueEnd, ValueKind, tx_slot,
+    ControlCommands, DataPlanePort, Ended, Facts, First, FramePlace, FrameSet, FreeQueue,
+    GroupCommand, GroupEnd, GroupHeld, GroupSlot, HEADROOM, HeaderLen, IdleLong, InCommand,
+    InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRights, Interfaces, Layout,
+    LayoutRights, LinkCommands, LongChain, LongChains, LongIn, LongIs, LongMarker, LongNow,
+    LongOnAir, LongPlace, LongPpdu, LongSettled, MIC_ROOM, Member, OneFrame, OneOnAir, OnePpdu,
+    OpenLong, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, Port, PortSink, PortWake,
+    QUEUES, Queue, QueueIs, QueueNow, QueuePlace, QueuePlaces, RadioLayout, RadioRights,
+    ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceiveOff, Receiving, Second, Signal, TransmitPort,
+    TxFacts, TxSlot, TxSlotOf, TxSlotRefused, ValueCommand, ValueEnd, ValueKind, tx_slot,
 };
 pub use life::{
-    Install, MintSeal, PortKey, PortPools, RadioPort, Retired, RetunePoll, Retuning, Running,
-    StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetunePoll, Retuning,
+    Running, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    UnitsHome,
 };
 pub use receive::{
     EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, Round,

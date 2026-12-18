@@ -6,8 +6,8 @@ use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, DataPort, First, GateClosed, GateOpen, LongChain, PortPools, Queue,
-    RadioPort, RegulatedChannel, Second, StartPoll, SupportedChannel,
+    Channel, ChannelWidth, First, GateClosed, GateOpen, LongChain, PortPools, Queue, RadioPort,
+    RegulatedChannel, Second, StartPoll, SupportedChannel, TransmitPort,
 };
 use oer_protocols_ieee80211_testing_model::{
     MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,

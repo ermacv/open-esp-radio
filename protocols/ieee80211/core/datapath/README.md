@@ -129,7 +129,7 @@ of a kind the plane did not ask.
 `Linkage::Linked` variant, and `DataPlane::stop` ends it, after returning
 the frames of the arenas not on the air; `DataPlane::withdraw_unpublished` returns them alone, before a
 pairwise key changes. `DataPlane::intake` makes an MSDU one MPDU in place,
-as the standby arena takes it (`DataPort::place`, `Place::write`): its
+as the standby arena takes it (`OpenLong::place`, `FramePlace::write`): its
 body stays in the network's memory, and its front (the header from the
 template with the next sequence number of its TID, the CCMP header of the
 key's next packet number, LLC/SNAP) is written into the port's headroom
@@ -148,7 +148,7 @@ point's spacing and the protection the BSS asks), the longest prefix its
 rate admits going, else a single MPDU of the arena's first frame
 (`LongPpdu::Single`), so the frames of a TID whose agreement ended drain one
 MPDU at a time. `DataPlane::completed` reads the arena's end in place, settles it
-(`DataPort::settle`, which gives its queue back), then, when a
+(`LongOnAir::settle`, which gives its queue back), then, when a
 BlockAck acknowledged every frame the arena held, publishes the other
 arena at once (`Settled::ahead`).
 Acknowledged frames are delivered; missing ones of an A-MPDU are kept in
