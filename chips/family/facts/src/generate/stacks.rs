@@ -99,7 +99,7 @@ impl Vectors {
         }
         add!(
             text,
-            ". = ALIGN(64);\n__runtime_task_stacks_end = ABSOLUTE(.);\n}} > {region}\n}} INSERT {insert};\n__runtime_bss_after = {bss_after};\n"
+            ". = ALIGN(64);\n__runtime_stack_end = ABSOLUTE(.);\n}} > {region}\n}} INSERT {insert};\n__runtime_bss_after = {bss_after};\n"
         );
         for hart in 0..self.harts {
             let Names {
@@ -113,10 +113,9 @@ impl Vectors {
                 task_bytes,
                 ..
             } = Names::of(hart);
-            for (stack, kind, region) in [
-                (Stack::Isr, "irq", "SRAM"),
-                (Stack::Main, "task", region),
-            ] {
+            for (stack, kind, region) in
+                [(Stack::Isr, "irq", "SRAM"), (Stack::Main, "task", region)]
+            {
                 let bottom = symbol(hart, Symbol::Bottom(stack));
                 let top = symbol(hart, Symbol::Top(stack));
                 let bytes = size_variable(hart, stack);

@@ -1031,10 +1031,11 @@ mod tests {
                 assert!(symbols.contains(&format!("__runtime_stack_hart{hart}_bottom")));
                 assert!(linker.contains(&format!("STACK_HART{hart}_BYTES")));
             }
-            assert!(vectors.assembly().contains(&format!(
-                "__runtime_stack_hart{}_top",
-                vectors.boot_hart
-            )));
+            assert!(
+                vectors
+                    .assembly()
+                    .contains(&format!("__runtime_stack_hart{}_top", vectors.boot_hart))
+            );
             assert_eq!(
                 entry_symbols(&vectors).len(),
                 (harts * (vectors.lines - 1)) as usize

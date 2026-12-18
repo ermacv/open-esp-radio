@@ -438,18 +438,18 @@ fn nonadjacent_unused_harts_reserve_zero_bytes_with_heterogeneous_guards() {
     let mut previous_irq_top = 0;
     let mut previous_task_top = 0;
     for (hart, ((irq, task), guard)) in irq.iter().zip(task).zip(guards).enumerate() {
-        for (kind, bytes, previous) in [
-            ("irq", *irq, &mut previous_irq_top),
-            ("task", task, &mut previous_task_top),
+        for (stack, bytes, previous) in [
+            ("isr_", *irq, &mut previous_irq_top),
+            ("", task, &mut previous_task_top),
         ] {
-            let bottom = address(&format!("__runtime_cpu{hart}_{kind}_stack_bottom"));
-            let top = address(&format!("__runtime_cpu{hart}_{kind}_stack_top"));
+            let bottom = address(&format!("__runtime_{stack}stack_hart{hart}_bottom"));
+            let top = address(&format!("__runtime_{stack}stack_hart{hart}_top"));
             assert_eq!(top - bottom, u64::from(bytes));
             assert!(bottom >= *previous);
             if bytes == 0 {
                 assert_eq!(bottom, *previous);
             }
-            if kind == "irq" && bytes > 0 {
+            if stack == "isr_" && bytes > 0 {
                 assert_eq!(bottom % u64::from(guard), 0);
             }
             *previous = top;

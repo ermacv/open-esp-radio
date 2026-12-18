@@ -770,15 +770,21 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 let guards: Vec<_> = arguments
                     .iter()
                     .filter_map(|argument| argument.to_str())
-                    .filter(|argument| argument.starts_with("--defsym=__runtime_cpu"))
+                    .filter(|argument| argument.ends_with("_guard_bytes=0"))
                     .collect();
                 assert_eq!(guards.len(), 2 * expected.len());
                 for hart in &expected {
-                    for kind in ["irq", "task"] {
+                    for stack in oer_chips_family_facts::stacks::Stack::ALL {
                         assert!(
                             guards.contains(
-                                &format!("--defsym=__runtime_cpu{hart}_{kind}_stack_guard_bytes=0")
-                                    .as_str()
+                                &format!(
+                                    "--defsym={}=0",
+                                    oer_chips_family_facts::stacks::symbol(
+                                        hart,
+                                        oer_chips_family_facts::stacks::Symbol::GuardBytes(stack)
+                                    )
+                                )
+                                .as_str()
                             )
                         );
                     }

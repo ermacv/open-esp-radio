@@ -1589,25 +1589,25 @@ mod geometry_tests {
             let task_template = placement
                 .range
                 .iter()
-                .find(|rule| rule.range[0].ends_with("task_stack_bottom"))
+                .find(|rule| rule.range[0].starts_with("__runtime_stack_hart"))
                 .unwrap()
                 .clone();
             let irq_template = placement
                 .range
                 .iter()
-                .find(|rule| rule.range[0].ends_with("irq_stack_bottom"))
+                .find(|rule| rule.range[0].starts_with("__runtime_isr_stack_hart"))
                 .unwrap()
                 .clone();
             placement
                 .range
                 .retain(|rule| !rule.range[0].ends_with("stack_bottom"));
             for hart in 0..harts {
-                for (kind, template) in [("task", &task_template), ("irq", &irq_template)] {
+                for (stack, template) in
+                    [(Stack::Main, &task_template), (Stack::Isr, &irq_template)]
+                {
                     let mut rule = template.clone();
-                    rule.range = [
-                        format!("__runtime_cpu{hart}_{kind}_stack_bottom"),
-                        format!("__runtime_cpu{hart}_{kind}_stack_top"),
-                    ];
+                    let StackBounds { bottom, top } = StackBounds::runtime(hart, stack);
+                    rule.range = [bottom, top];
                     rule.hart = Some(hart);
                     placement.range.push(rule);
                 }
@@ -1669,10 +1669,8 @@ mod launch_tests {
         assert_eq!(policy.unused_interrupt_cores(), [1]);
         assert_eq!(policy.used_harts(), 0b01);
         let environment = policy.runtime_environment();
-        for kind in ["TASK", "IRQ"] {
-            assert!(
-                environment.contains(&(format!("OPEN_RADIO_{kind}_STACK_HART1_BYTES"), "0".into()))
-            );
+        for stack in Stack::ALL {
+            assert!(environment.contains(&(stacks::size_environment(1, stack), "0".into())));
         }
         assert_eq!(policy.runtime_task_stacks().len(), 1);
     }

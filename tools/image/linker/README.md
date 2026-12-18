@@ -100,7 +100,7 @@ included in either section.
 Each used hart's task stack follows the same rule in the same two links.
 The first link places it at the policy's `analysis_task_stack_bytes`, with
 zero guards. The second link passes `STACK_HART<N>_BYTES` and
-`__runtime_cpu<N>_task_stack_guard_bytes`. A task bound is proven when it
+`__runtime_stack_hart<N>_guard_bytes`. A task bound is proven when it
 is complete, rests only on admitted assumptions and reaches no function
 without a frame record and without its one coverage review (the stack
 check's coverage); a proven bound takes
