@@ -4,6 +4,7 @@
 //! each branch's innermost scope with the take-downs that follow, the
 //! compensation's restore and the grant's release last.
 
+use crate::record::Cause;
 use oer_chips_esp32s31_hal::radio::phy::{
     devices::{
         Accumulators, Activity, AnalogAsWritten, AnalogMaster, Conversion, Estimator,
@@ -23,7 +24,6 @@ use crate::{
     port_error::PhyTargetPortError,
     record::WaitSite,
     target_port::{NoopPhyObserver, PhyGrantProtectPort, tracking::calibration},
-    tracking::calibration::PhyCalibrationTrackingFailure as Failure,
     tracking::decision::{Branch, Decided, Measured, TrackingDecision},
     tracking::parameters::CalibrationProgress,
 };
@@ -285,7 +285,7 @@ fn program<A: Answers>(
     log: &mut JournalLog<A>,
     prepare: impl FnOnce(&mut PhyState),
     threshold: u16,
-) -> Ran<Result<CalibrationProgress, Failure>> {
+) -> Ran<Result<CalibrationProgress, crate::fault::PhyFault>> {
     over(log, prepare, async |timer, hardware, grant, state| {
         let decided = vendor_decided(state, Measured::new(temperature_of(state)), threshold);
         calibration::<_, _, _, _>(
@@ -314,11 +314,10 @@ fn common_inner<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
-    crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)
-        .map_err(Failure::RxGain)?;
+    crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)?;
     let request = TUNED;
     crate::target_port::channel::channel::<_, _, _>(
         timer,
@@ -329,7 +328,6 @@ fn common_inner<A: Answers>(
         request,
     )
     .map(|_| ())
-    .map_err(Failure::Channel)
 }
 
 /// The common branch's steps inside its force: the PBUS clear, the
@@ -339,22 +337,20 @@ fn common_forced<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
         state.record_mut(),
         WaitSite::TrackingPbusClear,
-    )
-    .map_err(|_| Failure::PbusClearTimedOut)?;
+    )?;
     let codes = crate::analog::dcode::dcode::<_>(
         timer,
         hardware,
         state.record_mut(),
         WaitSite::TrackingDcode,
-    )
-    .map_err(Failure::Dcode)?;
+    )?;
     state.apply_dcode_outcome(codes);
     frequency::disable_wifi(hardware);
     let inner = common_inner(timer, hardware, state);
@@ -369,7 +365,7 @@ fn transmit_inner<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     let mut observer = NoopPhyObserver;
     let slot = crate::target_port::ObserverSlot::new(&mut observer);
     let (dc, record) = state.tx_dc_and_record();
@@ -380,8 +376,7 @@ fn transmit_inner<A: Answers>(
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut crate::target_port::calibration::Conversions(&slot),
         record,
-    )
-    .map_err(Failure::TxDcPwdet)?;
+    )?;
     let image = state.wifi_tracking_gain_image(TUNED.frequency, state.wifi_tx_gain_base());
     crate::hardware::publish_phy_tx_gain_memory(hardware, &image);
     crate::analog::pbus::force_txrx::<_>(timer, hardware, ForceTxRx::Hold);
@@ -396,15 +391,14 @@ fn transmit_gained<A: Answers>(
     timer: &super::Stepping<'_>,
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::frequency;
     crate::analog::pbus::pbus_clear::<_>(
         timer,
         hardware,
         state.record_mut(),
         WaitSite::TrackingPbusClear,
-    )
-    .map_err(|_| Failure::PbusClearTimedOut)?;
+    )?;
     let width = TUNED.width;
     frequency::disable_wifi(hardware);
     frequency::configure_channel_cbw(hardware, crate::PhyChannelWidth::Mhz20);
@@ -438,7 +432,7 @@ fn vendor_order<A: Answers>(
     grant: &mut Grant<'_, A>,
     state: &mut PhyState,
     branches: Branches,
-) -> Result<CalibrationProgress, Failure> {
+) -> Result<CalibrationProgress, crate::fault::PhyFault> {
     use oer_chips_esp32s31_hal::radio::phy::{baseband, frequency};
     // Each branch's reference is the temperature that decided it (tasks/682;
     // the vendor commits the reading its channel's restore made, which the
@@ -474,7 +468,7 @@ fn vendor_order<A: Answers>(
 
 /// A run of the program or of the vendor order, the port's refusals
 /// unwrapped.
-type Answered = Ran<Result<CalibrationProgress, Failure>>;
+type Answered = Ran<Result<CalibrationProgress, crate::fault::PhyFault>>;
 
 /// The journals' difference, if any.
 type Difference = Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>>;
@@ -647,14 +641,13 @@ fn a_fault_ends_in_the_take_downs(
     prepare: fn(&mut PhyState),
     threshold: u16,
     branches: Branches,
-    fault: fn(&Failure) -> bool,
+    fault: fn(Option<(WaitSite, Cause)>) -> bool,
 ) {
     let (difference, [ours, vendor]) = compared(make, prepare, threshold, branches);
     assert_eq!(difference, None);
-    let Err(failure) = ours.answer else {
-        panic!("the pass fails: {:?}", ours.answer)
-    };
-    assert!(fault(&failure), "{failure:?}");
+    assert!(ours.answer.is_err(), "the pass fails: {:?}", ours.answer);
+    let last = ours.state.record().last_cause();
+    assert!(fault(last), "{last:?}");
     assert_eq!(ours.answer, vendor.answer);
     assert_eq!(ours.edges, vendor.edges);
     // One branch ran: its grant set, then released last.
@@ -706,7 +699,7 @@ fn a_failed_rx_gain_ends_in_the_common_branch_s_take_downs() {
         fresh,
         DUE,
         Branches::Both,
-        |failure| matches!(failure, Failure::RxGain(_)),
+        |last| last == Some((WaitSite::RxGain, Cause::EstimatorReady)),
     );
 }
 
@@ -720,15 +713,7 @@ fn a_failed_channel_restore_ends_in_the_common_branch_s_take_downs() {
         fresh,
         DUE,
         Branches::Both,
-        |failure| {
-            matches!(
-                failure,
-                Failure::Channel(
-                    crate::channel::PhyChipChannelFailure::Temperature(_)
-                        | crate::channel::PhyChipChannelFailure::TxCap(_)
-                )
-            )
-        },
+        in_the_channel_s_bus,
     );
 }
 
@@ -738,16 +723,23 @@ fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
     let commands = (0..4_096)
         .find(|commands| {
             let mut log = JournalLog::new(stuck_from(*commands));
-            matches!(
-                program(&mut log, fresh, DUE).answer,
-                Err(Failure::Channel(
-                    crate::channel::PhyChipChannelFailure::Temperature(_)
-                        | crate::channel::PhyChipChannelFailure::TxCap(_)
-                ))
-            )
+            let ran = program(&mut log, fresh, DUE);
+            ran.answer.is_err() && in_the_channel_s_bus(ran.state.record().last_cause())
         })
         .expect("the channel's restore reaches the bus after the RX gain");
     stuck_from(commands)
+}
+
+/// The record's last wait is the channel step's bus: its temperature's or
+/// its TX capacitance's.
+fn in_the_channel_s_bus(last: Option<(WaitSite, Cause)>) -> bool {
+    matches!(
+        last,
+        Some((
+            WaitSite::ChannelTemperature | WaitSite::ChannelTxCap,
+            Cause::AnalogBus
+        ))
+    )
 }
 
 fn stuck_from(commands: usize) -> PhyDevices<AsWritten> {
@@ -780,7 +772,7 @@ fn a_failed_tx_dc_ends_in_the_transmit_branch_s_take_downs() {
         transmit_due,
         THRESHOLD,
         Branches::Transmit,
-        |failure| matches!(failure, Failure::TxDcPwdet(_)),
+        |last| last == Some((WaitSite::TxDcPowerDetectorSearch, Cause::SarReady)),
     );
 }
 
@@ -794,8 +786,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
         fn() -> PhyDevices<AsWritten>,
         fn(&mut PhyState),
         u16,
-        fn(&Failure) -> bool,
-        WaitSite,
+        (WaitSite, Cause),
     );
     let cases: [Case; 4] = [
         (
@@ -808,8 +799,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             },
             fresh,
             DUE,
-            |failure| matches!(failure, Failure::PbusClearTimedOut),
-            WaitSite::TrackingPbusClear,
+            (WaitSite::TrackingPbusClear, Cause::Pbus),
         ),
         (
             || {
@@ -820,8 +810,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             },
             fresh,
             DUE,
-            |failure| matches!(failure, Failure::Dcode(_)),
-            WaitSite::TrackingDcode,
+            (WaitSite::TrackingDcode, Cause::FrequencyReady),
         ),
         (
             || {
@@ -836,8 +825,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             },
             fresh,
             DUE,
-            |failure| matches!(failure, Failure::RxGain(_)),
-            WaitSite::RxGain,
+            (WaitSite::RxGain, Cause::EstimatorReady),
         ),
         (
             || {
@@ -854,23 +842,15 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
             },
             transmit_due,
             THRESHOLD,
-            |failure| matches!(failure, Failure::TxDcPwdet(_)),
             // The SAR's first wait is the search's: the procedure's own site.
-            WaitSite::TxDcPowerDetectorSearch,
+            (WaitSite::TxDcPowerDetectorSearch, Cause::SarReady),
         ),
     ];
-    for (make, prepare, threshold, fault, site) in cases {
+    for (make, prepare, threshold, expected) in cases {
         let mut log = JournalLog::new(make());
         let ran = program(&mut log, prepare, threshold);
-        let Err(failure) = ran.answer else {
-            panic!("the pass fails: {:?}", ran.answer)
-        };
-        assert!(fault(&failure), "{failure:?}");
-        assert_eq!(
-            ran.state.record().last().map(|last| last.site),
-            Some(site),
-            "{failure:?}"
-        );
+        assert_eq!(ran.answer.map(|_| ()), Err(crate::fault::PhyFault));
+        assert_eq!(ran.state.record().last_cause(), Some(expected));
     }
 }
 
@@ -1297,14 +1277,18 @@ fn a_failed_child_ends_the_pass_with_the_calibration_s_error() {
     assert!(
         matches!(
             ran.answer,
-            Err(crate::target_port::TargetPhyParamTrackingError::Calibration(Failure::RxGain(_)))
+            Err(
+                crate::target_port::TargetPhyParamTrackingError::Calibration(
+                    crate::fault::PhyFault
+                )
+            )
         ),
         "{:?}",
         ran.answer
     );
     assert_eq!(
-        ran.state.record().last().map(|last| last.site),
-        Some(WaitSite::RxGain)
+        ran.state.record().last_cause(),
+        Some((WaitSite::RxGain, Cause::EstimatorReady))
     );
 }
 

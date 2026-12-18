@@ -18,12 +18,9 @@
 use oer_tools_test_journal::compare_runs;
 
 use super::*;
-use crate::{
-    calibration::baseband::{PhyBbInitFailure as Failure, PhyBbTemperaturePass},
-    tx::{
-        calibration::{PhyTxCalibrationParameters, PhyTxCapParameters},
-        chain::{TxChainDone, TxResults},
-    },
+use crate::tx::{
+    calibration::{PhyTxCalibrationParameters, PhyTxCapParameters},
+    chain::{TxChainDone, TxResults},
 };
 
 /// `run` over the chip's blocks of `log`, TSENS acquired: its result and
@@ -53,7 +50,7 @@ fn one_by_one<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     results: &mut TxResults,
     record: &mut PhyRecord,
-) -> Result<(), Failure> {
+) -> Result<(), PhyFault> {
     crate::tx::dc_offset::tx_dc::<_>(
         timer,
         hardware,
@@ -61,8 +58,7 @@ fn one_by_one<A: Answers>(
         &mut results.dc,
         record,
         WaitSite::TxDcOffset,
-    )
-    .map_err(Failure::TxDc)?;
+    )?;
     let environment = PhyTxCalibrationParameters {
         dco: results.dc.first_row(),
     };
@@ -72,8 +68,7 @@ fn one_by_one<A: Answers>(
         environment,
         record,
         WaitSite::TxPowerDetector,
-    )
-    .map_err(Failure::Pwdet)?;
+    )?;
     let capacitance = crate::tx::calibration::tx_cap::<_>(
         timer,
         hardware,
@@ -83,19 +78,14 @@ fn one_by_one<A: Answers>(
         },
         record,
         WaitSite::TxCap,
-    )
-    .map_err(Failure::TxCap)?;
+    )?;
     results.capacitance = capacitance;
     crate::analog::temperature::temperature(
         timer,
         hardware,
         record,
         WaitSite::BasebandTemperatureFirst,
-    )
-    .map_err(|fault| Failure::Temperature {
-        pass: PhyBbTemperaturePass::First,
-        fault,
-    })?;
+    )?;
     crate::tx::power::tx_power::<_>(
         timer,
         hardware,
@@ -109,8 +99,7 @@ fn one_by_one<A: Answers>(
         &mut results.power,
         record,
         WaitSite::TxPower,
-    )
-    .map_err(Failure::TxPower)?;
+    )?;
     crate::target_port::calibration::tx_dc_pwdet::<_, _>(
         timer,
         hardware,
@@ -118,10 +107,8 @@ fn one_by_one<A: Answers>(
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut crate::tx::sar::Unwatched,
         record,
-    )
-    .map_err(Failure::TxDcPwdet)?;
-    let dcode = crate::analog::dcode::dcode::<_>(timer, hardware, record, WaitSite::BasebandDcode)
-        .map_err(Failure::Dcode)?;
+    )?;
+    let dcode = crate::analog::dcode::dcode::<_>(timer, hardware, record, WaitSite::BasebandDcode)?;
     results.dcode = dcode;
     let [_, _, low, high, ..] = dcode.codes;
     crate::tx::iq::tx_iq_init::<_, _>(
@@ -138,8 +125,7 @@ fn one_by_one<A: Answers>(
         },
         &mut results.iq,
         record,
-    )
-    .map_err(Failure::TxIq)?;
+    )?;
     Ok(())
 }
 
@@ -149,7 +135,7 @@ fn one_by_one<A: Answers>(
 fn chain_over<M: Answers>(
     make: impl Fn() -> M,
 ) -> (
-    Result<TxChainDone, Failure>,
+    Result<TxChainDone, PhyFault>,
     TxResults,
     crate::record::PhyRecord,
 ) {
@@ -236,10 +222,12 @@ fn the_chain_is_its_procedures_in_order_to_its_end() {
 /// DC, with nothing after it run.
 #[test]
 fn a_conversion_never_ready_ends_the_chain_at_the_tx_dc() {
-    assert!(matches!(
-        chain_over(|| devices(Conversion::Never, IDLE)).0,
-        Err(Failure::TxDc(_))
-    ));
+    let (answer, _, record) = chain_over(|| devices(Conversion::Never, IDLE));
+    assert_eq!(answer, Err(PhyFault));
+    assert_eq!(
+        record.last_cause(),
+        Some((WaitSite::TxDcOffset, crate::record::Cause::TxDcReady))
+    );
 }
 
 /// PBUS busy from its first command ends the chain at the TX DC's
@@ -248,7 +236,7 @@ fn a_conversion_never_ready_ends_the_chain_at_the_tx_dc() {
 fn pbus_busy_ends_the_chain_at_the_tx_dc() {
     let (answer, _, record) =
         chain_over(|| devices(Conversion::After(0), PbusScript::StuckFrom(0)));
-    assert!(matches!(answer, Err(Failure::TxDc(PhyFault))));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last_cause(),
         Some((WaitSite::TxDcOffset, crate::record::Cause::Pbus))
@@ -265,7 +253,7 @@ fn a_frequency_never_ready_ends_the_chain_at_the_capacitance() {
         models.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::Never);
         models
     });
-    assert_eq!(answer, Err(Failure::TxCap(PhyFault)));
+    assert_eq!(answer, Err(PhyFault));
     assert_eq!(
         record.last_cause(),
         Some((

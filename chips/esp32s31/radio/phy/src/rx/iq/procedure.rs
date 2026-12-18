@@ -645,7 +645,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
             self.registers,
             PhyClockPair::Enabled,
             self.record,
-            WaitSite::TxIqField,
+            WaitSite::RxIqLoopback,
         )
     }
 
@@ -655,7 +655,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
             self.registers,
             PhyClockPair::Disabled,
             self.record,
-            WaitSite::TxIqField,
+            WaitSite::RxIqLoopback,
         );
         for command in ROOT_TX_OFF {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that

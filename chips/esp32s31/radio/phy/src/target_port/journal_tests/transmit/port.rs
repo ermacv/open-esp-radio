@@ -54,14 +54,10 @@ fn vendor_power(
     registers: &mut Hardware<'_, '_, Devices>,
     record: &mut PhyRecord,
 ) -> Result<
-    Result<
-        crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome,
-        crate::calibration::bluetooth::PhyBluetoothTxPowerFailure,
-    >,
+    Result<crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome, crate::fault::PhyFault>,
     PhyTargetPortError,
 > {
     use crate::analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
-    use crate::calibration::bluetooth::PhyBluetoothTxPowerFailure as Failure;
     use oer_chips_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlOperation as Control;
     control(timer, registers, Control::ConfigureCalibration)?;
     let mut body = || {
@@ -70,9 +66,8 @@ fn vendor_power(
             registers,
             ENVIRONMENT,
             record,
-            WaitSite::TxCalibrationEnvironment,
-        )
-        .map_err(Failure::Calibration)?;
+            WaitSite::BluetoothTxPowerEnvironment,
+        )?;
         let force = |registers: &mut Hardware<'_, '_, Devices>,
                      record: &mut PhyRecord,
                      point: PbusPoint,
@@ -85,7 +80,6 @@ fn vendor_power(
                 record,
                 WaitSite::BluetoothTxPower,
             )
-            .map_err(|_| Failure::PbusTimedOut(command))
         };
         force(
             registers,
@@ -140,12 +134,11 @@ fn vendor_power(
             crate::tx::power::PhyTxPowerMode::Bluetooth,
             &mut place,
             record,
-            WaitSite::TxPower,
+            WaitSite::BluetoothTxPowerConversion,
         )
         .map(|written| {
             crate::calibration::bluetooth::PhyBluetoothTxPowerOutcome::of(written.place())
         })
-        .map_err(Failure::Calibration)
     };
     let body = body();
     let restored = control(
@@ -159,13 +152,13 @@ fn vendor_power(
         timer,
         registers,
         record,
-        WaitSite::TxCalibrationEnvironment,
+        WaitSite::BluetoothTxPowerEnvironment,
     );
     match body {
         Err(failure) => Ok(Err(failure)),
         Ok(outcome) => {
             restored?;
-            Ok(exited.map(|()| outcome).map_err(Failure::Calibration))
+            Ok(exited.map(|()| outcome))
         }
     }
 }
@@ -199,7 +192,7 @@ const TX_DC_PWDET: PhyTxDcPwdetParameters = PhyTxDcPwdetParameters {
 /// after its end; the busy runs meet both.
 #[test]
 fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
-    use crate::calibration::bluetooth::PhyBluetoothTxPowerFailure as Failure;
+    use crate::record::Cause;
     let mut answers = std::vec::Vec::new();
     let runs = [(Conversion::After(0), IDLE), (Conversion::Never, IDLE)]
         .into_iter()
@@ -228,28 +221,31 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
         let (vendor, vendor_record) = vendor.expect("the vendor's ran");
         assert_eq!(ours, vendor, "{ready:?} {pbus:?}");
         assert_eq!(ours_record, vendor_record, "{ready:?} {pbus:?}");
-        answers.push(ours);
+        answers.push((ours, ours_record.last_cause()));
     }
-    assert!(matches!(answers[0], Ok(Ok(_))), "{:?}", answers[0]);
-    assert!(
-        matches!(answers[1], Ok(Err(Failure::Calibration(_)))),
-        "{:?}",
-        answers[1]
+    assert!(matches!(answers[0], (Ok(Ok(_)), None)), "{:?}", answers[0]);
+    assert_eq!(
+        answers[1],
+        (
+            Ok(Err(PhyFault)),
+            Some((WaitSite::BluetoothTxPowerConversion, Cause::SarReady))
+        )
     );
-    // The busy runs: a fault of the set-up (the environment's PBUS), a
-    // fault of the body's forces, and of the TX power's.
+    // The busy runs: every one ends in the environment's exit, whose PBUS
+    // is busy too, so the record's last wait is the exit's whether the
+    // set-up or the body's forces ran out first; the run-for-run equality
+    // with the vendor's record above holds which.
+    let failed: std::vec::Vec<_> = answers
+        .iter()
+        .skip(2)
+        .filter(|(answer, _)| matches!(answer, Ok(Err(PhyFault))))
+        .collect();
+    assert!(!failed.is_empty(), "{answers:?}");
     assert!(
-        answers
+        failed
             .iter()
-            .any(|answer| matches!(answer, Ok(Err(Failure::PbusTimedOut(_))))),
-        "{answers:?}"
-    );
-    assert!(
-        answers
-            .iter()
-            .skip(2)
-            .any(|answer| matches!(answer, Ok(Err(Failure::Calibration(_))))),
-        "{answers:?}"
+            .all(|(_, last)| *last == Some((WaitSite::BluetoothTxPowerEnvironment, Cause::Pbus))),
+        "{failed:?}"
     );
 }
 
@@ -319,7 +315,7 @@ fn the_power_level_s_take_down_answers_the_control_s_fault_first() {
     );
     assert_eq!(
         record.last().map(|wait| wait.site),
-        Some(WaitSite::TxCalibrationEnvironment)
+        Some(WaitSite::BluetoothTxPowerEnvironment)
     );
 }
 

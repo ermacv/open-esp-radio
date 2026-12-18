@@ -40,10 +40,7 @@ use crate::{
         i2c::Byte,
         pbus::{ForceTxRxDepth, ForceTxRxPair},
     },
-    channel::{
-        ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS, tx_cap_value,
-        wifi_tx_gain_image,
-    },
+    channel::{ChannelRequest, TX_CAP_ADDRESS, tx_cap_value, wifi_tx_gain_image},
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
@@ -74,12 +71,6 @@ pub(crate) const LONGEST_STRETCH: oer_portable_time::Duration =
 
 /// The TX capacitance's byte on the analog bus.
 const TX_CAP: Byte = routed_byte!(TX_CAP_ADDRESS);
-
-impl From<Infallible> for Failure {
-    fn from(never: Infallible) -> Self {
-        match never {}
-    }
-}
 
 /// The AGC off: set up by its disable, taken down by the DC memory's clear
 /// and its enable.
@@ -147,7 +138,7 @@ pub fn channel<K, R, O>(
     state: &mut PhyState,
     depth: ForceTxRxDepth,
     request: ChannelRequest,
-) -> Result<(), Failure>
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
@@ -199,7 +190,7 @@ fn tune<K, R, O>(
     state: &mut PhyState,
     depth: ForceTxRxDepth,
     request: ChannelRequest,
-) -> Result<(), Failure>
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + SharedPhyAccess,
@@ -211,8 +202,7 @@ where
         registers,
         state.record_mut(),
         WaitSite::ChannelTemperature,
-    )
-    .map_err(Failure::Temperature)?;
+    )?;
     state.apply_temperature_outcome(temperature);
     observer.temperature_completed(temperature);
     crate::analog::rfpll::set_table_frequency::<_>(
@@ -221,8 +211,7 @@ where
         request.frequency,
         state.record_mut(),
         WaitSite::ChannelFrequency,
-    )
-    .map_err(Failure::Frequency)?;
+    )?;
     let ChannelRequest {
         frequency: tuned,
         width,
@@ -237,8 +226,7 @@ where
         capacitance,
         state.record_mut(),
         WaitSite::ChannelTxCap,
-    )
-    .map_err(Failure::TxCap)?;
+    )?;
     // The pinned root accepts off-grid MHz inputs: the frequency's own NRX
     // took the input's MHz, this one the canonical frequency of the
     // truncated channel.
@@ -253,8 +241,7 @@ where
         TX_CAP,
         state.record_mut(),
         WaitSite::ChannelTxCap,
-    )
-    .map_err(Failure::TxCap)?;
+    )?;
     frequency::publish_tx_cap(registers, captured);
     frequency::configure_channel_cbw(registers, width);
     if matches!(state.channel_14_mic(), crate::Channel14Mic::On) {

@@ -348,56 +348,5 @@ pub const fn phy_rx_table_gain_entry(index: PhyRxTableEntry) -> PhyGainMemoryEnt
     PhyGainMemoryEntry::receive_table(index.to_u8(), crate::analog::pbus::RX_PATH)
 }
 
-/// Terminal failures from the owned children of `phy_bb_init`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBbInitFailure {
-    /// The TX DC offset; the record keeps
-    /// [`crate::record::WaitSite::TxDcOffset`].
-    TxDc(crate::fault::PhyFault),
-    /// The power detector's reference codes; the record keeps
-    /// [`crate::record::WaitSite::TxPowerDetector`].
-    Pwdet(crate::fault::PhyFault),
-    /// The TX capacitance; the record keeps
-    /// [`crate::record::WaitSite::TxCap`] or its environment's, field's or
-    /// frequency's site.
-    TxCap(crate::fault::PhyFault),
-    /// A temperature read; the record keeps its pass's site.
-    Temperature {
-        pass: PhyBbTemperaturePass,
-        fault: crate::fault::PhyFault,
-    },
-    /// The TX power; the record keeps [`crate::record::WaitSite::TxPower`]
-    /// or its environment's, byte's or frequency's site.
-    TxPower(crate::fault::PhyFault),
-    /// The TX DC through the power detector; the record keeps
-    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
-    TxDcPwdet(crate::fault::PhyFault),
-    /// The D-code; the record keeps [`crate::record::WaitSite::BasebandDcode`].
-    Dcode(crate::fault::PhyFault),
-    /// The TX IQ; the record keeps the site (see
-    /// [`crate::tx::iq::tx_iq_init`]).
-    TxIq(crate::fault::PhyFault),
-    BluetoothTxGain(crate::calibration::bluetooth::PhyBluetoothTxGainInitFailure),
-    /// The RX IQ; the record keeps the site (see
-    /// [`crate::rx::iq::rx_iq_init`]).
-    RxIq(crate::fault::PhyFault),
-    /// The RX saturation check; the record keeps
-    /// [`crate::record::WaitSite::RxSaturation`].
-    RxSaturation(crate::fault::PhyFault),
-    /// The RX gain's calibration and publication; the record keeps the
-    /// site (see [`crate::rx::gain`]).
-    RxGain(crate::fault::PhyFault),
-    Channel(crate::channel::PhyChipChannelFailure),
-}
-
-/// The baseband's two temperature reads.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBbTemperaturePass {
-    /// After the TX capacitor's calibration.
-    First,
-    /// After the forced digital gain is released.
-    Second,
-}
-
 #[cfg(test)]
 mod tests;

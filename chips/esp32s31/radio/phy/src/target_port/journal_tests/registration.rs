@@ -25,10 +25,7 @@ use crate::{
     PhyConfig, PhyState,
     analog::pbus::{ForceTxRx, force_txrx},
     fault::PhyFault,
-    target_port::{
-        NoopPhyObserver,
-        registration::{PhyRegisterFailed, PhyRegisterFailure},
-    },
+    target_port::{NoopPhyObserver, registration::PhyRegisterFailed},
 };
 
 type Hardware<'a, 'b, A> =
@@ -240,11 +237,13 @@ fn the_registration_ends_done_and_its_tail_is_the_vendor_s() {
 /// clock nor the BBPLL calibration, which it did not reach, is written.
 #[test]
 fn a_busy_master_ends_the_prelude_with_the_force_s_take_down_alone() {
-    let (answer, places, _) = registered(models(HostIdle::Never));
+    let (answer, places, record) = registered(models(HostIdle::Never));
+    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
     assert_eq!(
-        answer,
-        Err(PhyRegisterFailed::Radio(
-            PhyRegisterFailure::I2cMasterResetTimedOut { host: Host::Host0 }
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((
+            crate::record::WaitSite::RegistrationMasterReset,
+            crate::record::Transaction::MasterReset(Host::Host0)
         ))
     );
     assert!(ends_with(&places, &force_down()));
@@ -260,10 +259,7 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     let mut devices = models(HostIdle::AtFirstRead);
     devices.fe.pbus = Pbus::new(PbusScript::Idle(HostIdle::NeverAfterCommand));
     let (answer, places, record) = registered(devices);
-    assert_eq!(
-        answer,
-        Err(PhyRegisterFailed::Radio(PhyRegisterFailure::Rf(PhyFault)))
-    );
+    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
     assert_eq!(
         record.last_cause(),
         Some((
@@ -302,14 +298,16 @@ fn a_busy_master_is_pulsed_and_waited_for() {
 /// host 1, with the force's take-down alone.
 #[test]
 fn a_busy_second_master_ends_the_prelude_naming_it() {
-    let (answer, places, _) = registered(models_of(HostScript::PerHost([
+    let (answer, places, record) = registered(models_of(HostScript::PerHost([
         HostIdle::AtFirstRead,
         HostIdle::Never,
     ])));
+    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
     assert_eq!(
-        answer,
-        Err(PhyRegisterFailed::Radio(
-            PhyRegisterFailure::I2cMasterResetTimedOut { host: Host::Host1 }
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((
+            crate::record::WaitSite::RegistrationMasterReset,
+            crate::record::Transaction::MasterReset(Host::Host1)
         ))
     );
     assert!(ends_with(&places, &force_down()));
@@ -329,8 +327,9 @@ fn the_prelude_ends_two_microseconds_after_its_start() {
     let log = &log;
     let timer = super::Stepping(log.time());
     let start = log.time().now();
+    let mut record = crate::record::PhyRecord::CLEAN;
     let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
-        crate::target_port::registration::before_calibration::<_, _>(&timer, hardware)
+        crate::target_port::registration::before_calibration::<_, _>(&timer, hardware, &mut record)
     })
     .expect("each memory holds its block's window");
     assert_eq!(answer, Ok(()));
@@ -383,4 +382,40 @@ fn the_bbpll_calibration_is_left_disabled() {
         );
     }
     assert!(compared > 0, "the two modes differ in some bit");
+}
+
+/// The registration's last analog-bus read that never ends is the
+/// radio's fault at its own site, the read's byte in the record: the bus
+/// busy from the run's last command on.
+#[test]
+fn a_final_read_that_never_ends_is_recorded_at_its_site() {
+    let stuck = |commands: usize| registered(models_of(HostScript::StuckFrom(commands)));
+    // The fewest commands idle for which the registration completes: the
+    // bus busy from the one before them stops its last.
+    let mut done = 1_usize;
+    while stuck(done).0.is_err() {
+        done = done
+            .checked_mul(2)
+            .expect("the registration's commands are bounded");
+    }
+    let mut failed = done / 2;
+    while done - failed > 1 {
+        let middle = failed + (done - failed) / 2;
+        if stuck(middle).0.is_err() {
+            failed = middle;
+        } else {
+            done = middle;
+        }
+    }
+    let (answer, _, record) = stuck(done - 1);
+    assert_eq!(answer, Err(PhyRegisterFailed::Radio(PhyFault)));
+    assert_eq!(
+        record.last().map(|last| (last.site, last.transaction)),
+        Some((
+            crate::record::WaitSite::RegistrationFinalI2c,
+            crate::record::Transaction::AnalogBus(
+                crate::analog::i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address()
+            )
+        ))
+    );
 }

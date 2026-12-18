@@ -1113,7 +1113,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         } else if stuck == frequency {
             WaitSite::RxIqInit
         } else {
-            WaitSite::TxIqField
+            WaitSite::RxIqLoopback
         };
         assert_eq!(record.last().map(|last| last.site), Some(site), "{stuck}");
     }
@@ -1158,7 +1158,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     assert!(result.is_err());
     assert_eq!(
         (record.count(), record.last().map(|last| last.site)),
-        (1, Some(WaitSite::TxIqField))
+        (1, Some(WaitSite::RxIqLoopback))
     );
     // The take-down goes on past every fault: the loopback's last analog
     // command stuck alone is one wait at the loopback's field; with every
@@ -1189,7 +1189,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
     assert_eq!(record.count(), 1);
     assert_eq!(
         record.last_cause(),
-        Some((WaitSite::TxIqField, crate::record::Cause::AnalogBus))
+        Some((WaitSite::RxIqLoopback, crate::record::Cause::AnalogBus))
     );
     let (with_forces, record) = loopback(PbusScript::StuckFrom(forces - 5));
     assert_eq!(with_forces, Err(PhyFault));

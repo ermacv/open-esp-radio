@@ -36,14 +36,31 @@ pub enum WaitSite {
     RxIqInit,
     /// A force test of the RX DC offset.
     RxDcOffset,
-    /// A force test of the TX calibration's environment.
-    TxCalibrationEnvironment,
+    /// A force test of the TX calibration's environment around the TX
+    /// capacitance.
+    TxCapEnvironment,
+    /// A force test of the TX calibration's environment around Wi-Fi's TX
+    /// power.
+    TxPowerEnvironment,
+    /// A force test of the TX calibration's environment around the TX IQ.
+    TxIqEnvironment,
+    /// A force test of the TX calibration's environment around Bluetooth's
+    /// TX power.
+    BluetoothTxPowerEnvironment,
     /// A force test or the comparators' ready poll of the TX DC offset.
     TxDcOffset,
+    /// A force test or the comparators' ready poll of Bluetooth's TX DC
+    /// offset.
+    BluetoothTxDcOffset,
     /// A force test of the TX DC by the power detector.
     TxDcPowerDetector,
     /// A force test or a conversion of the TX DC power detector's search.
     TxDcPowerDetectorSearch,
+    /// A force test of Bluetooth's TX DC by the power detector.
+    BluetoothTxDcPowerDetector,
+    /// A force test or a conversion of Bluetooth's TX DC power detector's
+    /// search.
+    BluetoothTxDcPowerDetectorSearch,
     /// A force test or a conversion of the TX IQ.
     TxIq,
     /// A force test or a conversion of the TX power detector.
@@ -52,6 +69,8 @@ pub enum WaitSite {
     TxCap,
     /// A conversion of the TX power calibration.
     TxPower,
+    /// A conversion of Bluetooth's TX power calibration.
+    BluetoothTxPowerConversion,
     /// A force test of the Bluetooth TX power.
     BluetoothTxPower,
     /// A bus transaction of the Bluetooth TX power's analog control.
@@ -60,11 +79,19 @@ pub enum WaitSite {
     RxGainField,
     /// A field write of tracking.
     TrackingField,
-    /// A field write of the TX calibration.
-    TxCalibrationField,
-    /// A field write of the TX IQ: its loopback's (in the RX IQ's root
-    /// too), its D-codes' and its capacitance byte's.
+    /// A field write of the TX capacitance calibration.
+    TxCapField,
+    /// A field write of Wi-Fi's TX power calibration.
+    TxPowerField,
+    /// Bluetooth's TX capacitance byte, before its TX power.
+    BluetoothTxCapField,
+    /// A field write of Bluetooth's TX power calibration.
+    BluetoothTxPowerField,
+    /// A field write of the TX IQ: its loopback's, its D-codes' and its
+    /// capacitance byte's.
     TxIqField,
+    /// A field write of the TX IQ's loopback in the RX IQ's root.
+    RxIqLoopback,
     /// The channel frequency's initialization of the cold RF-init prefix.
     ChannelFrequencyInit,
     /// The crystal duty's frequency of the cold RF-init prefix.
@@ -83,6 +110,8 @@ pub enum WaitSite {
     TxCapFrequency,
     /// The TX power calibration's frequency.
     TxPowerFrequency,
+    /// Bluetooth's TX power calibration's frequency.
+    BluetoothTxPowerFrequency,
     /// The D-code calibration of the baseband initialization.
     BasebandDcode,
     /// The D-code calibration of a tracking pass.
@@ -116,6 +145,10 @@ pub enum WaitSite {
     BasebandTemperatureSecond,
     /// The registration's temperature read.
     RegistrationTemperature,
+    /// The registration's reset of the analog I2C master.
+    RegistrationMasterReset,
+    /// The registration's last analog-bus read.
+    RegistrationFinalI2c,
     /// A channel's temperature read.
     ChannelTemperature,
     /// A channel's frequency step.

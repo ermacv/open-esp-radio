@@ -75,7 +75,7 @@ pub(crate) fn tx_dc_pwdet<
             mode,
             watch,
             record,
-            crate::record::WaitSite::TxDcPowerDetector,
+            mode.site(),
         )
     })
 }
@@ -111,8 +111,8 @@ impl<O: PhyObserver> crate::tx::sar::Watch for Conversions<'_, '_, O> {
 ///
 /// # Errors
 ///
-/// The procedure that stopped the chain, as the baseband's failure names
-/// it; the record keeps its site.
+/// [`crate::fault::PhyFault`]: a procedure of the chain stopped it; the
+/// record keeps its site.
 pub(crate) fn tx_chain<K>(
     counter: &K,
     registers: &mut (
@@ -121,14 +121,12 @@ pub(crate) fn tx_chain<K>(
          ),
     results: &mut crate::tx::chain::TxResults,
     record: &mut crate::record::PhyRecord,
-) -> Result<crate::tx::chain::TxChainDone, crate::calibration::baseband::PhyBbInitFailure>
+) -> Result<crate::tx::chain::TxChainDone, crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 {
-    use crate::calibration::baseband::{PhyBbInitFailure as Failure, PhyBbTemperaturePass};
     use crate::record::WaitSite;
     use crate::tx::calibration::{PhyTxCalibrationParameters, PhyTxCapParameters};
-    let stop = |failure| failure;
     let crate::tx::chain::TxResults {
         dc,
         capacitance,
@@ -143,8 +141,7 @@ where
         dc,
         record,
         WaitSite::TxDcOffset,
-    )
-    .map_err(|fault| stop(Failure::TxDc(fault)))?;
+    )?;
     let environment = PhyTxCalibrationParameters {
         dco: dc.place().first_row(),
     };
@@ -154,8 +151,7 @@ where
         environment,
         record,
         WaitSite::TxPowerDetector,
-    )
-    .map_err(|fault| stop(Failure::Pwdet(fault)))?;
+    )?;
     *capacitance = crate::tx::calibration::tx_cap::<K>(
         counter,
         registers,
@@ -165,8 +161,7 @@ where
         },
         record,
         WaitSite::TxCap,
-    )
-    .map_err(|fault| stop(Failure::TxCap(fault)))?;
+    )?;
     // REDUNDANT: the first temperature read (`phy_bb_init`'s after TX cap):
     // its sample is dropped, and the state's temperature is written again
     // (TX IQ's at the chain's end, then the baseband's second pass) before
@@ -179,13 +174,7 @@ where
         registers,
         record,
         WaitSite::BasebandTemperatureFirst,
-    )
-    .map_err(|fault| {
-        stop(Failure::Temperature {
-            pass: PhyBbTemperaturePass::First,
-            fault,
-        })
-    })?;
+    )?;
     let power = crate::tx::power::tx_power::<K>(
         counter,
         registers,
@@ -199,23 +188,18 @@ where
         power,
         record,
         WaitSite::TxPower,
-    )
-    .map_err(|fault| stop(Failure::TxPower(fault)))?;
+    )?;
     let (dc, _) = dc.revise(|dc| {
-        match tx_dc_pwdet::<K, _>(
+        tx_dc_pwdet::<K, _>(
             counter,
             registers,
             dc,
             crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
             &mut crate::tx::sar::Unwatched,
             record,
-        ) {
-            Ok(measurements) => Ok(measurements),
-            Err(fault) => Err(stop(Failure::TxDcPwdet(fault))),
-        }
+        )
     })?;
-    *dcode = crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)
-        .map_err(|fault| stop(Failure::Dcode(fault)))?;
+    *dcode = crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)?;
     let [_, _, channel_6_low, channel_6_high, ..] = dcode.codes;
     let iq = crate::tx::iq::tx_iq_init::<K, _>(
         counter,
@@ -231,7 +215,6 @@ where
         },
         iq,
         record,
-    )
-    .map_err(|fault| stop(Failure::TxIq(fault)))?;
+    )?;
     Ok(crate::tx::chain::TxChainDone::after(&iq))
 }

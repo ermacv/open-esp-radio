@@ -1,6 +1,5 @@
 //! Periodic calibration and power-tracking state machines.
 
-pub(crate) mod calibration;
 pub mod decision;
 pub mod i2c;
 pub(crate) mod parameters;

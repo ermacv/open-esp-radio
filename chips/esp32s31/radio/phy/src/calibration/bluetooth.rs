@@ -187,30 +187,5 @@ impl PhyBluetoothTxPowerOutcome {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBluetoothTxPowerFailure {
-    PbusTimedOut(crate::analog::pbus::ForceTest),
-    /// The TX calibration's environment or the TX power; the record keeps
-    /// the site.
-    Calibration(crate::fault::PhyFault),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyBluetoothTxGainInitFailure {
-    /// The table frequency; the record keeps
-    /// [`crate::record::WaitSite::BluetoothTxGainFrequency`].
-    Rfpll(crate::fault::PhyFault),
-    /// Channel six's TX capacitance; the record keeps
-    /// [`crate::record::WaitSite::TxCalibrationField`].
-    TxCap(crate::fault::PhyFault),
-    /// The TX DC offset; the record keeps
-    /// [`crate::record::WaitSite::TxDcOffset`].
-    TxDc(crate::fault::PhyFault),
-    TxPower(PhyBluetoothTxPowerFailure),
-    /// The TX DC through the power detector; the record keeps
-    /// [`crate::record::WaitSite::TxDcPowerDetector`] or its search's.
-    TxDcPwdet(crate::fault::PhyFault),
-}
-
 #[cfg(test)]
 mod tests;

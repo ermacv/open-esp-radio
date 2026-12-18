@@ -17,7 +17,7 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 use crate::{
     PhyConfig, PhyState,
     analog::pbus::ForceTxRxDepth,
-    channel::{ChannelRequest, PhyChipChannelFailure as Failure, TX_CAP_ADDRESS},
+    channel::{ChannelRequest, TX_CAP_ADDRESS},
     record::WaitSite,
     target_port::{NoopPhyObserver, channel::channel},
 };
@@ -88,8 +88,14 @@ fn over_on<A: Answers, T>(
     (answer, state)
 }
 
+/// A program's answer and the record's last wait, its site and cause.
+type Answer = (
+    Result<(), crate::fault::PhyFault>,
+    Option<(WaitSite, crate::record::Cause)>,
+);
+
 /// The program at `depth`: its answer.
-fn program<A: Answers>(log: &mut JournalLog<A>, depth: ForceTxRxDepth) -> Result<(), Failure> {
+fn program<A: Answers>(log: &mut JournalLog<A>, depth: ForceTxRxDepth) -> Answer {
     program_of(log, depth, REQUEST)
 }
 
@@ -98,11 +104,11 @@ fn program_of<A: Answers>(
     log: &mut JournalLog<A>,
     depth: ForceTxRxDepth,
     request: ChannelRequest,
-) -> Result<(), Failure> {
-    over(log, async |timer, hardware, state| {
+) -> Answer {
+    let (answer, state) = over(log, async |timer, hardware, state| {
         channel::<_, _, _>(timer, hardware, &mut NoopPhyObserver, state, depth, request)
-    })
-    .0
+    });
+    (answer, state.record().last_cause())
 }
 
 /// One of the TX capacitance's two transactions, `byte` written when it
@@ -112,7 +118,7 @@ fn tx_cap<A: Answers>(
     hardware: &mut Hardware<'_, '_, A>,
     state: &mut PhyState,
     byte: Option<u8>,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     const TX_CAP: crate::analog::i2c::Byte = routed_byte!(TX_CAP_ADDRESS);
     match byte {
         Some(value) => crate::analog::i2c::write_byte(
@@ -122,8 +128,7 @@ fn tx_cap<A: Answers>(
             value,
             state.record_mut(),
             WaitSite::ChannelTxCap,
-        )
-        .map_err(Failure::TxCap),
+        ),
         None => crate::analog::i2c::read_byte(
             timer,
             hardware,
@@ -131,8 +136,7 @@ fn tx_cap<A: Answers>(
             state.record_mut(),
             WaitSite::ChannelTxCap,
         )
-        .map(|_| ())
-        .map_err(Failure::TxCap),
+        .map(|_| ()),
     }
 }
 
@@ -154,21 +158,20 @@ async fn vendor_order<A: Answers>(
     depth: ForceTxRxDepth,
     request: ChannelRequest,
     mic: crate::Channel14Mic,
-) -> Result<(), Failure> {
+) -> Result<(), crate::fault::PhyFault> {
     use crate::journal_runs::{PairCall, vendor_count, vendor_force_txrx_off};
     use oer_chips_esp32s31_hal::radio::phy::{agc, baseband, frequency, i2c};
     let mut count = vendor_count(depth);
     agc::disable(hardware);
     vendor_force_txrx_off(timer, hardware, &mut count, PairCall::Enter);
     i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
-    let steps: Result<(), Failure> = async {
+    let steps: Result<(), crate::fault::PhyFault> = async {
         let temperature = crate::analog::temperature::temperature(
             timer,
             hardware,
             state.record_mut(),
             WaitSite::ChannelTemperature,
-        )
-        .map_err(Failure::Temperature)?;
+        )?;
         state.apply_temperature_outcome(temperature);
         crate::analog::rfpll::set_table_frequency::<_>(
             timer,
@@ -176,8 +179,7 @@ async fn vendor_order<A: Answers>(
             request.frequency,
             state.record_mut(),
             WaitSite::ChannelFrequency,
-        )
-        .map_err(Failure::Frequency)?;
+        )?;
         frequency::configure_bss_cbw(hardware, request.width);
         agc::configure_rx_compensation(hardware);
         let capacitance = crate::channel::tx_cap_value(
@@ -229,13 +231,13 @@ async fn vendor_order<A: Answers>(
 fn compared(
     make: impl Fn() -> PhyDevices<AsWritten>,
     depth: ForceTxRxDepth,
-    answers: impl Fn(&Result<(), Failure>),
+    answers: impl Fn(&Answer),
 ) -> Option<oer_tools_test_journal::Difference<oer_tools_test_journal::Unmarked>> {
     oer_tools_test_journal::compare_runs(
         make,
         |log| answers(&program(log, depth)),
         |log| {
-            let (answer, _) = over(log, async |timer, hardware, state| {
+            let (answer, state) = over(log, async |timer, hardware, state| {
                 vendor_order(
                     timer,
                     hardware,
@@ -246,7 +248,7 @@ fn compared(
                 )
                 .await
             });
-            answers(&answer);
+            answers(&(answer, state.record().last_cause()));
         },
     )
 }
@@ -273,7 +275,7 @@ fn each_width_s_trace_is_the_vendor_s() {
         let depth = ForceTxRxDepth::Outermost;
         let difference = oer_tools_test_journal::compare_runs(
             ready,
-            |log| assert_eq!(program_of(log, depth, request), Ok(())),
+            |log| assert_eq!(program_of(log, depth, request).0, Ok(())),
             |log| {
                 let (answer, _) = over(log, async |timer, hardware, state| {
                     vendor_order(
@@ -385,7 +387,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
 #[test]
 fn the_success_trace_is_the_vendor_s_at_each_depth() {
     for depth in DEPTHS {
-        let difference = compared(ready, depth, |answer| assert_eq!(*answer, Ok(())));
+        let difference = compared(ready, depth, |answer| assert_eq!(answer.0, Ok(())));
         assert_eq!(difference, None, "{depth:?}");
     }
 }
@@ -413,19 +415,31 @@ fn tx_capacitance_write_command() -> usize {
     (0..64)
         .find(|commands| {
             let mut log = JournalLog::new(bus_stuck_from(*commands));
-            matches!(
-                program(&mut log, ForceTxRxDepth::Outermost),
-                Err(Failure::TxCap(_))
-            )
+            program(&mut log, ForceTxRxDepth::Outermost) == TX_CAP_FAULT
         })
         .expect("the TX capacitance's write follows the temperature's commands")
 }
+
+/// The answer of a channel whose TX capacitance's bus never ends.
+const TX_CAP_FAULT: Answer = (
+    Err(crate::fault::PhyFault),
+    Some((WaitSite::ChannelTxCap, crate::record::Cause::AnalogBus)),
+);
 
 /// The models whose bus completes the TX capacitance's write and is busy
 /// from its read on: the command after the write's.
 fn stuck_at_the_tx_capacitance_read() -> PhyDevices<AsWritten> {
     bus_stuck_from(tx_capacitance_write_command() + 1)
 }
+
+/// The answer of a channel whose frequency is never ready.
+const FREQUENCY_FAULT: Answer = (
+    Err(crate::fault::PhyFault),
+    Some((
+        WaitSite::ChannelFrequency,
+        crate::record::Cause::FrequencyReady,
+    )),
+);
 
 /// A fault inside the three scopes, at its first step (the temperature's
 /// bus never idle), in its middle (the frequency never ready) and late
@@ -434,16 +448,18 @@ fn stuck_at_the_tx_capacitance_read() -> PhyDevices<AsWritten> {
 /// vendor's at every depth, and the program's answer that fault.
 #[test]
 fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
-    type Case = (
-        &'static str,
-        fn() -> PhyDevices<AsWritten>,
-        fn(&Result<(), Failure>) -> bool,
-    );
+    type Case = (&'static str, fn() -> PhyDevices<AsWritten>, Answer);
     let cases: [Case; 3] = [
         (
             "temperature",
             || models(HostScript::StuckFrom(0), FrequencyReadiness::After(0)),
-            |answer| matches!(answer, Err(Failure::Temperature(_))),
+            (
+                Err(crate::fault::PhyFault),
+                Some((
+                    WaitSite::ChannelTemperature,
+                    crate::record::Cause::AnalogBus,
+                )),
+            ),
         ),
         (
             "frequency",
@@ -453,16 +469,14 @@ fn a_fault_inside_the_scopes_takes_all_three_down_as_the_vendor_does() {
                     FrequencyReadiness::Never,
                 )
             },
-            |answer| matches!(answer, Err(Failure::Frequency(_))),
+            FREQUENCY_FAULT,
         ),
-        ("TX capacitance", stuck_at_the_tx_capacitance, |answer| {
-            matches!(answer, Err(Failure::TxCap(_)))
-        }),
+        ("TX capacitance", stuck_at_the_tx_capacitance, TX_CAP_FAULT),
     ];
     for (name, make, fault) in cases {
         for depth in DEPTHS {
             let difference = compared(make, depth, |answer| {
-                assert!(fault(answer), "{name} at {depth:?}: {answer:?}");
+                assert_eq!(*answer, fault, "{name} at {depth:?}");
             });
             assert_eq!(difference, None, "{name} at {depth:?}");
         }
@@ -522,7 +536,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
         FrequencyReadiness::Never,
     ));
     let answer = program(&mut log, ForceTxRxDepth::Outermost);
-    assert!(matches!(answer, Err(Failure::Frequency(_))), "{answer:?}");
+    assert_eq!(answer, FREQUENCY_FAULT);
     let trace = places(&log);
     let tail = take_downs();
     assert!(
@@ -540,7 +554,7 @@ fn a_fault_ends_in_the_take_downs_and_nothing_after_its_step() {
             .count()
     };
     let mut success = JournalLog::new(ready());
-    assert!(program(&mut success, ForceTxRxDepth::Outermost).is_ok());
+    assert!(program(&mut success, ForceTxRxDepth::Outermost).0.is_ok());
     assert!(writes(&trace) < writes(&places(&success)));
 }
 
@@ -844,10 +858,17 @@ fn a_bus_hung_on_the_tx_capacitance_read_stops_the_channel_at_it() {
         let count = places_and_values(&log).len();
         (answer, state.record().last(), count)
     };
-    let (at_write, _, write_count) = writes(stuck_at_the_tx_capacitance);
+    let (at_write, write_last, write_count) = writes(stuck_at_the_tx_capacitance);
     let (at_read, last, read_count) = writes(stuck_at_the_tx_capacitance_read);
-    assert_eq!(at_write, Err(Failure::TxCap(crate::fault::PhyFault)));
-    assert_eq!(at_read, Err(Failure::TxCap(crate::fault::PhyFault)));
+    assert_eq!(at_write, Err(crate::fault::PhyFault));
+    assert_eq!(
+        write_last.map(|last| (last.site, last.transaction)),
+        Some((
+            WaitSite::ChannelTxCap,
+            crate::record::Transaction::AnalogBus(TX_CAP_ADDRESS)
+        ))
+    );
+    assert_eq!(at_read, Err(crate::fault::PhyFault));
     let last = last.expect("the read's wait is recorded");
     assert_eq!(last.site, WaitSite::ChannelTxCap);
     assert_eq!(
@@ -898,9 +919,8 @@ impl crate::target_port::MacChannelSwitch for Mac {
 }
 
 /// A channel's procedure that failed: its TX capacitance's bus write.
-const TX_CAP_FAILED: crate::target_port::ChannelError = crate::target_port::ChannelError::Channel(
-    crate::channel::PhyChipChannelFailure::TxCap(crate::fault::PhyFault),
-);
+const TX_CAP_FAILED: crate::target_port::ChannelError =
+    crate::target_port::ChannelError::Channel(crate::fault::PhyFault);
 
 /// A switch over `mac` whose channel answers `channel`, and the record
 /// it leaves.

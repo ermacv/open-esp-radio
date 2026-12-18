@@ -48,29 +48,11 @@ pub const PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT: u16 = 1_000;
 const FINAL_BYTE: crate::analog::i2c::Byte =
     routed_byte!(crate::analog::i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address());
 
-/// Why a registration did not complete: the radio's failure, its site in
-/// the record where it has one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhyRegisterFailure {
-    /// The I2C master `host` stayed busy through
-    /// [`PHY_REGISTER_I2C_RESET_SAMPLE_LIMIT`] samples after its reset.
-    I2cMasterResetTimedOut { host: Host },
-    /// `phy_rf_init`'s procedure; the record keeps the fault's site.
-    Rf(PhyFault),
-    /// The baseband's program.
-    Baseband(crate::calibration::baseband::PhyBbInitFailure),
-    /// The temperature read; the record keeps
-    /// [`WaitSite::RegistrationTemperature`].
-    Temperature(PhyFault),
-    /// The final read's wait ran out.
-    FinalI2cDeadlineExceeded,
-}
-
 /// Why a registration did not complete: the radio's failure, or the
 /// port's (a refused wait, a HAL invariant).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyRegisterFailed {
-    Radio(PhyRegisterFailure),
+    Radio(PhyFault),
     Port(PhyTargetPortError),
 }
 
@@ -147,8 +129,17 @@ impl<R: PhyInitializationAccess> Level for CalibrationClock<'_, R> {
 
 /// The prelude inside the force's level: the frequency module's reset, the
 /// hardware frequency control off and its 2 µs, each I2C master reset when
-/// busy (`phy_i2c_master_reset`). The master that stays busy, if one does.
-pub(super) fn before_calibration<T, R>(timer: &T, registers: &mut R) -> Result<(), Host>
+/// busy (`phy_i2c_master_reset`).
+///
+/// # Errors
+///
+/// [`PhyFault`]: a master stayed busy; the record keeps its host and
+/// [`WaitSite::RegistrationMasterReset`].
+pub(super) fn before_calibration<T, R>(
+    timer: &T,
+    registers: &mut R,
+    record: &mut crate::record::PhyRecord,
+) -> Result<(), PhyFault>
 where
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: PhyInitializationAccess,
@@ -168,7 +159,11 @@ where
                 }
             }
             if !idle {
-                return Err(host);
+                record.exhausted(
+                    WaitSite::RegistrationMasterReset,
+                    crate::record::Transaction::MasterReset(host),
+                );
+                return Err(PhyFault);
             }
         }
     }
@@ -209,7 +204,7 @@ pub(super) async fn registration<T, R, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: ChannelRequest,
-) -> Result<Result<(), PhyRegisterFailure>, PhyTargetPortError>
+) -> Result<Result<(), PhyFault>, PhyTargetPortError>
 where
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
@@ -217,8 +212,8 @@ where
 {
     let held = ForceHeld::<T, R> { timer, registers };
     within_waiting(held, async |held: &mut ForceHeld<'_, '_, T, R>| {
-        if let Err(host) = before_calibration::<T, R>(timer, held.registers) {
-            return Ok(Err(PhyRegisterFailure::I2cMasterResetTimedOut { host }));
+        if let Err(fault) = before_calibration::<T, R>(timer, held.registers, state.record_mut()) {
+            return Ok(Err(fault));
         }
         state.begin_full_calibration(crate::PhyConfig::production());
         prelude::configure_fixed_xtal_40mhz(held.registers);
@@ -235,7 +230,7 @@ where
                         if let Err(fault) =
                             super::rf_init::rf_init::<_, _>(timer, clock.registers, state).await?
                         {
-                            return Ok(Err(PhyRegisterFailure::Rf(fault)));
+                            return Ok(Err(fault));
                         }
                         if let Err(failure) = super::baseband::baseband::<_, _, _>(
                             timer,
@@ -244,7 +239,7 @@ where
                             state,
                             channel,
                         )? {
-                            return Ok(Err(PhyRegisterFailure::Baseband(failure)));
+                            return Ok(Err(failure));
                         }
                         Ok::<_, PhyTargetPortError>(Ok(()))
                     },
@@ -260,7 +255,7 @@ where
                     WaitSite::RegistrationTemperature,
                 ) {
                     Ok(outcome) => state.apply_register_temperature_outcome(outcome),
-                    Err(fault) => return Ok(Err(PhyRegisterFailure::Temperature(fault))),
+                    Err(fault) => return Ok(Err(fault)),
                 }
                 Ok::<_, PhyTargetPortError>(Ok(()))
             },
@@ -271,14 +266,16 @@ where
         }
         // The final read's value: nothing reads it, as nothing reads the
         // vendor's. One poll, an observation settle (20 µs at most).
-        if oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+        if let Err(fault) = oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
             oer_chips_esp32s31_hal::radio::phy::registers::analog_master(held.registers),
             FINAL_BYTE,
             crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),
-        )
-        .is_err()
-        {
-            return Ok(Err(PhyRegisterFailure::FinalI2cDeadlineExceeded));
+        ) {
+            return Ok(Err(crate::analog::i2c::bus_fault(
+                state.record_mut(),
+                WaitSite::RegistrationFinalI2c,
+                fault.address,
+            )));
         }
         Ok::<_, PhyTargetPortError>(Ok(()))
     })

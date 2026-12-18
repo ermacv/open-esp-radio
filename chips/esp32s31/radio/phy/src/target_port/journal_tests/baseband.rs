@@ -14,7 +14,6 @@ use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
     PhyConfig, PhyState,
-    calibration::baseband::PhyBbInitFailure as Failure,
     target_port::{NoopPhyObserver, PhyTargetPortError},
 };
 
@@ -65,8 +64,23 @@ fn models() -> PhyDevices<AsWritten> {
 
 /// The program over the chip's blocks of `log`, TSENS acquired, from a new
 /// state: its answer.
-fn program<A: Answers>(log: &mut JournalLog<A>) -> Result<Result<(), Failure>, PhyTargetPortError> {
-    program_on(log, &mut PhyState::new(PhyConfig::production()))
+fn program<A: Answers>(
+    log: &mut JournalLog<A>,
+) -> Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError> {
+    program_recorded(log).0
+}
+
+/// The program over the chip's blocks of `log`, TSENS acquired, from a new
+/// state: its answer and its record.
+fn program_recorded<A: Answers>(
+    log: &mut JournalLog<A>,
+) -> (
+    Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError>,
+    crate::record::PhyRecord,
+) {
+    let mut state = PhyState::new(PhyConfig::production());
+    let answer = program_on(log, &mut state);
+    (answer, *state.record())
 }
 
 /// The program over the chip's blocks of `log`, TSENS acquired, over
@@ -74,7 +88,7 @@ fn program<A: Answers>(log: &mut JournalLog<A>) -> Result<Result<(), Failure>, P
 fn program_on<A: Answers>(
     log: &mut JournalLog<A>,
     state: &mut PhyState,
-) -> Result<Result<(), Failure>, PhyTargetPortError> {
+) -> Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError> {
     let memories = RadioMemories::new(log, 0);
     let log = &*log;
     let timer = super::Stepping(log.time());
@@ -212,9 +226,16 @@ fn agc_enable() -> std::vec::Vec<Place> {
 
 /// The program over `make`'s models: its answer and the places of its
 /// accesses.
-fn failed(make: impl Fn() -> PhyDevices<AsWritten>) -> (Result<(), Failure>, std::vec::Vec<Place>) {
+fn failed(
+    make: impl Fn() -> PhyDevices<AsWritten>,
+) -> (
+    Result<(), crate::fault::PhyFault>,
+    std::vec::Vec<Place>,
+    crate::record::PhyRecord,
+) {
     let mut log = JournalLog::new(make());
-    let answer = program(&mut log).expect("the port's waits end");
+    let (answer, record) = program_recorded(&mut log);
+    let answer = answer.expect("the port's waits end");
     let places = log
         .accesses()
         .iter()
@@ -226,7 +247,7 @@ fn failed(make: impl Fn() -> PhyDevices<AsWritten>) -> (Result<(), Failure>, std
             )
         })
         .collect();
-    (answer, places)
+    (answer, places, record)
 }
 
 /// `places` ends with `tail`.
@@ -241,7 +262,7 @@ fn ends_with(places: &[Place], tail: &[Place]) -> bool {
 /// it again, see the program's DEPARTURE).
 #[test]
 fn a_fault_inside_the_gain_s_scope_takes_down_both_scopes() {
-    let (answer, places) = failed(|| {
+    let (answer, places, record) = failed(|| {
         let mut devices = models();
         devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
             ready: Measurement::Never,
@@ -258,7 +279,14 @@ fn a_fault_inside_the_gain_s_scope_takes_down_both_scopes() {
         });
         devices
     });
-    assert!(matches!(answer, Err(Failure::TxDc(_))), "{answer:?}");
+    assert_eq!(answer, Err(crate::fault::PhyFault));
+    assert_eq!(
+        record.last_cause(),
+        Some((
+            crate::record::WaitSite::TxDcOffset,
+            crate::record::Cause::TxDcReady
+        ))
+    );
     let tail = [gain_disable(), idle()].concat();
     assert!(ends_with(&places, &tail));
     let agc = agc_enable();
@@ -274,7 +302,7 @@ fn a_fault_inside_the_gain_s_scope_takes_down_both_scopes() {
 /// gain's disable is not written again.
 #[test]
 fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
-    let (answer, places) = failed(|| {
+    let (answer, places, record) = failed(|| {
         let mut devices = models();
         devices.fe.estimator = Estimator::new(EstimatorScript {
             ready: Readiness::Never,
@@ -284,7 +312,14 @@ fn a_fault_after_the_gain_s_scope_takes_down_the_calibration_mode_alone() {
         });
         devices
     });
-    assert!(matches!(answer, Err(Failure::RxIq(_))), "{answer:?}");
+    assert_eq!(answer, Err(crate::fault::PhyFault));
+    assert_eq!(
+        record.last_cause(),
+        Some((
+            crate::record::WaitSite::RxDcOffset,
+            crate::record::Cause::EstimatorReady
+        ))
+    );
     let gain = gain_disable();
     let tail = [gain.clone(), idle()].concat();
     assert!(ends_with(&places, &idle()));
@@ -308,17 +343,28 @@ fn stuck_in_the_channel() -> PhyDevices<AsWritten> {
     let switches = (0..256)
         .find(|switches| {
             let mut log = JournalLog::new(stuck_after(*switches));
-            matches!(program(&mut log), Ok(Err(Failure::Channel(_))))
+            let (answer, record) = program_recorded(&mut log);
+            matches!(answer, Ok(Err(crate::fault::PhyFault))) && in_the_channel(&record)
         })
         .expect("the channel switches the frequency after the procedures");
     stuck_after(switches)
 }
 
+/// The record's last wait is the channel step's: its frequency never ready.
+fn in_the_channel(record: &crate::record::PhyRecord) -> bool {
+    record.last_cause()
+        == Some((
+            crate::record::WaitSite::ChannelFrequency,
+            crate::record::Cause::FrequencyReady,
+        ))
+}
+
 /// A fault in the channel ends the program with the idle mode alone.
 #[test]
 fn a_fault_in_the_channel_takes_down_the_calibration_mode_alone() {
-    let (answer, places) = failed(stuck_in_the_channel);
-    assert!(matches!(answer, Err(Failure::Channel(_))), "{answer:?}");
+    let (answer, places, record) = failed(stuck_in_the_channel);
+    assert_eq!(answer, Err(crate::fault::PhyFault));
+    assert!(in_the_channel(&record), "{record:?}");
     assert!(ends_with(&places, &idle()));
     assert!(!ends_with(&places, &[gain_disable(), idle()].concat()));
 }
@@ -348,7 +394,8 @@ fn the_core_s_take_down_follows_the_program_s() {
         answer
     })
     .expect("each memory holds its block's window");
-    assert!(matches!(answer, Ok(Err(Failure::Channel(_)))), "{answer:?}");
+    assert_eq!(answer, Ok(Err(crate::fault::PhyFault)));
+    assert!(in_the_channel(state.record()), "{:?}", state.record());
     let places: std::vec::Vec<Place> = log
         .accesses()
         .iter()
@@ -620,4 +667,92 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
     // command (index, commit set, commit clear).
     assert_eq!(data_writes, 32 * 4, "32 entries");
     assert_eq!(reads_before_first_write, 1, "the base index, once");
+}
+
+/// Bluetooth's TX gain initialization over `devices` from a new state: the
+/// last wait its record keeps, if any.
+fn bluetooth_gain_last(
+    devices: PhyDevices<AsWritten>,
+) -> Option<(crate::record::WaitSite, crate::record::Cause)> {
+    let mut log = JournalLog::new(devices);
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let timer = super::Stepping(log.time());
+    let mut state = PhyState::new(PhyConfig::production());
+    let _answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+        crate::target_port::bluetooth::bluetooth_tx_gain_init::<_, _>(
+            &timer,
+            hardware,
+            &mut state,
+            crate::tx::chain::TxChainDone::for_tests(),
+            crate::analog::pbus::ForceTxRxDepth::Outermost,
+        )
+    })
+    .expect("each memory holds its block's window");
+    state.record().last_cause()
+}
+
+/// Every wait of Bluetooth's TX gain initialization that runs out is
+/// recorded at a site of Bluetooth's own or of a step only it runs, never at
+/// one of Wi-Fi's TX calibration: PBUS busy from each command, then each
+/// command of the analog bus whose completion alone runs out. The sites met include Bluetooth's
+/// TX DC, its TX power's environment, its power detector and its
+/// capacitance (its TX power's field write is the TX power's own test's).
+#[test]
+fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
+    use crate::record::WaitSite as S;
+    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+        AnalogAsWritten, AnalogMaster, HostScript,
+    };
+    let mut sites = std::collections::BTreeSet::new();
+    for from in 0..400 {
+        let mut devices = models();
+        devices.fe.pbus =
+            oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(PbusScript::StuckFrom(from));
+        if let Some((site, _)) = bluetooth_gain_last(devices) {
+            sites.insert(std::format!("{site:?}"));
+        }
+        // One completion that runs out, the bus idle again after it: the
+        // level's take-down does not write over the fault's site.
+        let mut devices = models();
+        let commands: &'static [usize] = std::vec![from].leak();
+        devices.analog = AnalogMaster::new(
+            HostScript::BusyAfter {
+                commands,
+                busy: oer_portable_time::Duration::from_micros(1_000),
+            },
+            AnalogAsWritten::new(0),
+        );
+        if let Some((site, _)) = bluetooth_gain_last(devices) {
+            sites.insert(std::format!("{site:?}"));
+        }
+    }
+    for wifi in [
+        S::TxDcOffset,
+        S::TxDcPowerDetector,
+        S::TxDcPowerDetectorSearch,
+        S::TxCapEnvironment,
+        S::TxPowerEnvironment,
+        S::TxIqEnvironment,
+        S::TxCapField,
+        S::TxPowerField,
+        S::TxPowerFrequency,
+        S::TxPower,
+    ] {
+        assert!(
+            !sites.contains(&std::format!("{wifi:?}")),
+            "{wifi:?} in {sites:?}"
+        );
+    }
+    for bluetooth in [
+        S::BluetoothTxDcOffset,
+        S::BluetoothTxPowerEnvironment,
+        S::BluetoothTxDcPowerDetector,
+        S::BluetoothTxCapField,
+    ] {
+        assert!(
+            sites.contains(&std::format!("{bluetooth:?}")),
+            "{bluetooth:?} not in {sites:?}"
+        );
+    }
 }

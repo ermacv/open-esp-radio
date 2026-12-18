@@ -39,9 +39,7 @@ use oer_chips_esp32s31_hal::{
 
 use super::{PhyObserver, PhyTargetPortError, Timer};
 use crate::{
-    calibration::baseband::{
-        PhyBbInitFailure as Failure, PhyBbTemperaturePass, REGISTER_INIT, RX_TABLE_INIT,
-    },
+    calibration::baseband::{REGISTER_INIT, RX_TABLE_INIT},
     channel::ChannelRequest,
     record::WaitSite,
     scope::{Level, within},
@@ -51,7 +49,7 @@ use crate::{
 /// What ends the program before its end: the radio's failure, its site in
 /// the record, or the port's.
 pub(super) enum Stop {
-    Failure(Failure),
+    Failure(crate::fault::PhyFault),
     Port(PhyTargetPortError),
 }
 
@@ -128,7 +126,7 @@ pub(super) fn baseband<T, R, O>(
     observer: &mut O,
     state: &mut PhyState,
     request: ChannelRequest,
-) -> Result<Result<(), Failure>, PhyTargetPortError>
+) -> Result<Result<(), crate::fault::PhyFault>, PhyTargetPortError>
 where
     T: Timer + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess + PhyInitializationAccess,
@@ -210,7 +208,7 @@ where
         crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
     )
     .map_err(Stop::Port)?
-    .map_err(|failure| Stop::Failure(Failure::BluetoothTxGain(failure)))?;
+    .map_err(Stop::Failure)?;
     crate::analog::pbus::memory::pbus_memory(registers);
     Ok(())
 }
@@ -229,17 +227,12 @@ where
         state.record_mut(),
         WaitSite::BasebandTemperatureSecond,
     )
-    .map_err(|fault| {
-        Stop::Failure(Failure::Temperature {
-            pass: PhyBbTemperaturePass::Second,
-            fault,
-        })
-    })?;
+    .map_err(Stop::Failure)?;
     state.apply_temperature_outcome(temperature);
     let parameters = state.rx_iq_parameters();
     let coefficient =
         crate::rx::iq::rx_iq_init::<_, _>(timer, registers, &parameters, state.record_mut())
-            .map_err(|fault| Stop::Failure(Failure::RxIq(fault)))?;
+            .map_err(Stop::Failure)?;
     state.apply_rx_iq_outcome(coefficient);
     crate::hardware::configure_phy_rx_table(registers, RX_TABLE_INIT);
     // SOURCE: libphy `phy_bb_init` +0xf6..+0x104: bit 26 of the saturation
@@ -255,12 +248,12 @@ where
         state.record_mut(),
         WaitSite::RxSaturation,
     )
-    .map_err(|fault| Stop::Failure(Failure::RxSaturation(fault)))?;
+    .map_err(Stop::Failure)?;
     state.apply_rx_saturation(saturation);
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<_, _>(timer, registers, parameters, tables, record)
-        .map_err(|fault| Stop::Failure(Failure::RxGain(fault)))?;
+        .map_err(Stop::Failure)?;
     state.commit_rx_gain_tables();
     // SOURCE: libphy `phy_bb_init` +0x12c, `phy_rfrx_sat_rst(1)`: the
     // enabling branch, after the RX gain table.
@@ -304,5 +297,5 @@ where
         crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
         request,
     )
-    .map_err(|failure| Stop::Failure(Failure::Channel(failure)))
+    .map_err(Stop::Failure)
 }

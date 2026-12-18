@@ -45,7 +45,6 @@ use crate::{
     record::WaitSite,
     scope::{Level, within},
     state::PhyState,
-    tracking::calibration::PhyCalibrationTrackingFailure as Failure,
     tracking::parameters::CalibrationProgress,
 };
 
@@ -454,7 +453,7 @@ pub fn calibration<K, R, G, O>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     branches: crate::tracking::decision::CalibrationBranches,
-) -> Result<CalibrationProgress, Failure>
+) -> Result<CalibrationProgress, crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
@@ -492,7 +491,7 @@ fn common<K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Failure>
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: oer_chips_esp32s31_hal::system::owner::SensorAccess
@@ -517,8 +516,7 @@ where
                         forced.registers,
                         state.record_mut(),
                         WaitSite::TrackingDcode,
-                    )
-                    .map_err(Failure::Dcode)?;
+                    )?;
                     state.apply_dcode_outcome(codes);
                     within(
                         BasebandOff {
@@ -537,7 +535,6 @@ where
                                 ForceTxRxDepth::Outermost.nested(),
                                 request,
                             )
-                            .map_err(Failure::Channel)
                         },
                     )
                 },
@@ -560,7 +557,7 @@ fn transmit<K, R, G, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Failure>
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext + PhyInitializationAccess,
@@ -628,7 +625,11 @@ where
 }
 
 /// The PBUS clear of a branch.
-fn pbus_clear<K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Failure>
+fn pbus_clear<K, R>(
+    counter: &K,
+    registers: &mut R,
+    state: &mut PhyState,
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -639,13 +640,16 @@ where
         state.record_mut(),
         WaitSite::TrackingPbusClear,
     )
-    .map_err(|_| Failure::PbusClearTimedOut)
 }
 
 /// The RX gain, whole, over the state's tables: written in their place, as
 /// the registration's. Its common reference is the branch's, written at the
 /// branch's end.
-fn rx_gain<K, R>(counter: &K, registers: &mut R, state: &mut PhyState) -> Result<(), Failure>
+fn rx_gain<K, R>(
+    counter: &K,
+    registers: &mut R,
+    state: &mut PhyState,
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -653,7 +657,6 @@ where
     let parameters = state.rx_gain_init_parameters();
     let (tables, record) = state.rx_gain_tables_and_record();
     crate::rx::gain::rx_gain::<K, R>(counter, registers, parameters, tables, record)
-        .map_err(Failure::RxGain)
 }
 
 /// Under the baseband off at bandwidth 0: the TX DC through the power
@@ -665,7 +668,7 @@ fn tx_dc_and_gain<K, R, O>(
     observer: &mut O,
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
-) -> Result<(), Failure>
+) -> Result<(), crate::fault::PhyFault>
 where
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -682,8 +685,7 @@ where
         crate::tx::dc_power_detector::PhyTxDcPwdetMode::Wifi,
         &mut super::calibration::Conversions(&slot),
         record,
-    )
-    .map_err(Failure::TxDcPwdet)?;
+    )?;
     // DATUM: the gain image, 186 bytes, built in this frame from the
     // state's places, the new rows among them, and published whole.
     let image = state.wifi_tracking_gain_image(channel.frequency, state.wifi_tx_gain_base());

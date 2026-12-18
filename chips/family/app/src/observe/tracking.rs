@@ -155,15 +155,22 @@ impl TrackingCounter {
             let [low, high] = value.to_le_bytes();
             let word = PRESENT | u32::from(u16::from_le_bytes([low, high]));
             self.last.store(word, Ordering::Relaxed);
-            let keep = |extreme: &AtomicU32, better: fn(i16, i16) -> bool| {
+            /// `word` kept in `extreme` where `value` is `better` than what
+            /// it holds, or it holds nothing.
+            fn keep(
+                extreme: &AtomicU32,
+                word: u32,
+                value: i16,
+                better: impl Fn(i16, i16) -> bool,
+            ) {
                 if temperature(extreme.load(Ordering::Relaxed))
                     .is_none_or(|kept| better(value, kept))
                 {
                     extreme.store(word, Ordering::Relaxed);
                 }
-            };
-            keep(&self.min, |new, kept| new < kept);
-            keep(&self.max, |new, kept| new > kept);
+            }
+            keep(&self.min, word, value, |new, kept| new < kept);
+            keep(&self.max, word, value, |new, kept| new > kept);
         }
         let longest = tick.micros.saturating_add(1);
         if longest > self.longest.load(Ordering::Relaxed) {

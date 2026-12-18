@@ -56,6 +56,24 @@ pub(crate) enum PhyTxDcPwdetMode {
     Bluetooth,
 }
 
+impl PhyTxDcPwdetMode {
+    /// Where the mode's force tests are recorded.
+    pub(crate) const fn site(self) -> crate::record::WaitSite {
+        match self {
+            Self::Wifi => crate::record::WaitSite::TxDcPowerDetector,
+            Self::Bluetooth => crate::record::WaitSite::BluetoothTxDcPowerDetector,
+        }
+    }
+
+    /// Where the mode's search is recorded.
+    const fn search_site(self) -> crate::record::WaitSite {
+        match self {
+            Self::Wifi => crate::record::WaitSite::TxDcPowerDetectorSearch,
+            Self::Bluetooth => crate::record::WaitSite::BluetoothTxDcPowerDetectorSearch,
+        }
+    }
+}
+
 const fn tx_off(index: u8) -> ForceTest {
     match index {
         0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
@@ -482,7 +500,7 @@ pub(crate) fn tx_dc_pwdet<
                     },
                     watch,
                     record,
-                    crate::record::WaitSite::TxDcPowerDetectorSearch,
+                    mode.search_site(),
                 )?;
                 *dc.power_detector_row_mut(row) = outcome.dco;
                 total_measurements =
