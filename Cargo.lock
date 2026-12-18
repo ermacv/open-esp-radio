@@ -2742,6 +2742,7 @@ name = "oer-tools-chip-render"
 version = "0.1.0"
 dependencies = [
  "oer-tools-chip-facts",
+ "oer-tools-link-script",
  "syn 2.0.119",
  "tempfile",
 ]
