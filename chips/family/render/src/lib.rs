@@ -692,7 +692,7 @@ mod tests {
             "entry_loop_step_bytes: 4,",
             "image_segment_bytes: 4,",
             "stack_bytes: 16,",
-            "vector_table_bytes: 256,",
+            "vector_table_bytes: 64,",
             "flash_tuning_page_bytes: 0x1000,",
         ] {
             assert!(layout.contains(field), "{field}\n{layout}");

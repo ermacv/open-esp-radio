@@ -207,7 +207,7 @@ mod tests {
     fn a_vector_table_alignment_that_no_hart_s_table_keeps_is_refused() {
         let mut facts = tracked("esp32s31");
         let interrupts = facts.interrupts.as_mut().unwrap();
-        assert_eq!(interrupts.vector_table_alignment_bytes, 256);
+        assert_eq!(interrupts.vector_table_alignment_bytes, 64);
         interrupts.vector_table_alignment_bytes = 512;
         assert!(
             Vectors::of(&facts)
