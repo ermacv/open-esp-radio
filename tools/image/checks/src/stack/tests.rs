@@ -421,6 +421,20 @@ mod frame_limits {
     }
 
     #[test]
+    fn a_frame_of_1024_bytes_within_the_limit_is_listed_without_a_warning() {
+        let (_fs, policy) = policy_with(BASE, "");
+        let below = FrameAudit::of(&subject(1023), &policy, CheckedElf::Runtime);
+        assert!(below.listed.is_empty());
+        let listed = FrameAudit::of(&subject(1024), &policy, CheckedElf::Runtime);
+        assert_eq!(listed.listed.len(), 1);
+        assert_eq!(listed.listed[0].bytes, 1024);
+        assert!(listed.check().unwrap().is_empty());
+        let text = listed.render();
+        assert!(text.contains("1024\twithin limit\ttest::large::<u8>\n"));
+        assert!(text.contains("of at least 1024 1, above limit 0\n"));
+    }
+
+    #[test]
     fn the_policy_supplies_the_limit_and_missing_records_belong_to_coverage() {
         let (_fs, mut policy) = policy_with(BASE, "");
         policy.max_move_bytes = 16;

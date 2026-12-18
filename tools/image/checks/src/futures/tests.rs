@@ -18,13 +18,20 @@ impl Entries {
 }
 
 /// A crate `app` with two futures: `outer`'s state holds `inner` across its
-/// wait 0, with a vector of 2 692 bytes; `inner` holds a word. `outer`'s
+/// wait 0, with a vector of 2 692 bytes and a `&mut` of that vector, which
+/// states no size of its own, as rustc's DWARF does; `inner` holds a word. `outer`'s
 /// poll takes `Pin<&mut outer's state>`; `up` returns the vector.
 fn entries() -> Vec<Entry> {
     let mut e = Entries(Vec::new());
     e.add(1, 1, Tag::Type, |x| {
         x.name = Some("u32".into());
         x.bytes = Some(4);
+    });
+    e.add(4, 1, Tag::Pointer, |x| {
+        x.name = Some("&mut app::Readings".into());
+        x.ty = Some(3);
+        // What the walk reads for it on a 32-bit target.
+        x.bytes = stated_bytes(Some(Tag::Pointer), None, 4);
     });
     e.add(2, 1, Tag::Namespace, |x| x.name = Some("app".into()));
     e.add(3, 2, Tag::Composite, |x| {
@@ -59,6 +66,10 @@ fn entries() -> Vec<Entry> {
     e.add(18, 5, Tag::Member, |x| {
         x.name = Some("small".into());
         x.ty = Some(1);
+    });
+    e.add(19, 5, Tag::Member, |x| {
+        x.name = Some("observer".into());
+        x.ty = Some(4);
     });
     // inner's namespace and state.
     e.add(20, 2, Tag::Namespace, |x| x.name = Some("inner".into()));
@@ -122,7 +133,7 @@ fn every_future_with_its_holder_and_its_waits_members_by_size() {
                 },
             ],
         }],
-        "the word of 4 bytes is below the members' size"
+        "the word and the reference, of 4 bytes each, are below the members' size"
     );
     assert_eq!(
         facts
@@ -135,6 +146,28 @@ fn every_future_with_its_holder_and_its_waits_members_by_size() {
         facts.returns.get("app::up"),
         Some(&("app::Readings".to_owned(), 2692))
     );
+}
+
+#[test]
+fn a_pointer_is_its_address_size_where_it_states_no_size_and_never_its_target() {
+    assert_eq!(stated_bytes(Some(Tag::Pointer), None, 4), Some(4));
+    assert_eq!(stated_bytes(Some(Tag::Pointer), Some(8), 4), Some(8));
+    assert_eq!(stated_bytes(Some(Tag::Type), None, 4), None);
+    // A pointer that states no size has none: its target's is not taken.
+    let mut entries = entries();
+    for entry in &mut entries {
+        if entry.offset == 4 {
+            entry.bytes = None;
+        }
+    }
+    let futures = part(Facts::of(&entries), Vec::new()).futures;
+    let members: Vec<&str> = futures
+        .iter()
+        .flat_map(|future| &future.waits)
+        .flat_map(|wait| &wait.members)
+        .map(|member| member.name.as_str())
+        .collect();
+    assert_eq!(members, ["readings", "__awaitee"]);
 }
 
 /// Inline chains by site, held in memory.

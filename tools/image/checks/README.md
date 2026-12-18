@@ -109,7 +109,9 @@ allocations, reserves and move limit. Exceptions apply only to implementations
 linked by that image configuration.
 
 `runtime-frames.txt` and `bootstrap-frames.txt` report the limit, recorded
-functions and count above the limit, each large function, and each applied
+functions, the count of at least 1 024 bytes (`stack::LISTED_FRAME_BYTES`)
+and the count above the limit, each frame of at least 1 024 bytes or above
+the limit, largest first, with its status, and each applied
 exception's current frame, ceiling, spare bytes and reason. Warnings and
 configuration errors are written into these reports before returning the
 result. Frame exceptions do not change the guard reports or whole-stack bounds.
@@ -252,7 +254,11 @@ and the large values their polls copy (`futures.rs`; the record's part,
 pass of its own: every future (a structure `{async_fn_env#N}` or
 `{async_block_env#N}`), its size, the future whose state holds it across a
 wait, and for each wait (`SuspendK`) its line and the members of at least
-128 bytes it holds (`futures::MEMBER_BYTES`), each with its type. The poll
+128 bytes it holds (`futures::MEMBER_BYTES`), each with its type; the text
+lists the members of the futures of at least 512 bytes
+(`futures::HELD_FUTURE_BYTES`). A member that is a pointer or a reference
+has the pointer's size, its unit's address size where the DWARF states
+none, never its target's; its type is printed as it is (`&mut T`). The poll
 of a future is the subprogram whose first parameter is its `Pin<&mut _>`.
 Each copy site of at least 1 024 bytes (`futures::VALUE_BYTES`) whose
 inline chain passes a future's poll is listed with that future, its frame

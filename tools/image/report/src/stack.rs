@@ -199,8 +199,9 @@ pub struct Frames {
     pub limit: u64,
     /// The functions with a compiler frame record.
     pub recorded: usize,
-    /// Each recorded frame above the limit.
-    pub above: Vec<Frame>,
+    /// Each recorded frame of at least [`LISTED_FRAME_BYTES`] or above the
+    /// limit, largest first.
+    pub listed: Vec<Frame>,
     /// Each exception that names one implementation with a frame record,
     /// with that frame.
     pub exceptions: Vec<Excepted>,
@@ -209,7 +210,12 @@ pub struct Frames {
     pub errors: Vec<String>,
 }
 
-/// A recorded frame above the move limit.
+/// Recorded frames of at least this many bytes are listed, whether or not
+/// they are above the move limit.
+pub const LISTED_FRAME_BYTES: u64 = 1024;
+
+/// A recorded frame of at least [`LISTED_FRAME_BYTES`] or above the move
+/// limit.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Frame {
@@ -238,7 +244,7 @@ impl Frames {
     /// The declarations' errors, a line each.
     pub fn check(&self) -> Result<Vec<String>, String> {
         let mut warnings = Vec::new();
-        for frame in &self.above {
+        for frame in self.above() {
             if !frame.excepted {
                 warnings.push(format!(
                     "frame `{}` is {} bytes, above the {}-byte move limit",
@@ -261,17 +267,28 @@ impl Frames {
         }
     }
 
-    /// The text: the frames above the limit, the exceptions with their
-    /// spare bytes, the declarations' errors and the check's lines.
+    /// The listed frames above the limit.
+    pub fn above(&self) -> impl Iterator<Item = &Frame> {
+        self.listed.iter().filter(|frame| frame.bytes > self.limit)
+    }
+
+    /// The text: the listed frames, the exceptions with their spare bytes,
+    /// the declarations' errors and the check's lines.
     pub fn render(&self) -> String {
         let mut out = format!(
-            "Function frames (bytes): limit {}, recorded {}, above limit {}\nframe\tstatus\tfunction\n",
+            "Function frames (bytes): limit {}, recorded {}, of at least {LISTED_FRAME_BYTES} {}, above limit {}\nframe\tstatus\tfunction\n",
             self.limit,
             self.recorded,
-            self.above.len()
+            self.listed
+                .iter()
+                .filter(|frame| frame.bytes >= LISTED_FRAME_BYTES)
+                .count(),
+            self.above().count()
         );
-        for frame in &self.above {
-            let status = if frame.excepted {
+        for frame in &self.listed {
+            let status = if frame.bytes <= self.limit {
+                "within limit"
+            } else if frame.excepted {
                 "exception"
             } else {
                 "over limit"

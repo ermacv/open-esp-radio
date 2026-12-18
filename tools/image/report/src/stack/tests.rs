@@ -102,10 +102,11 @@ fn each_part_prints_its_report_from_the_record_alone() {
     let texts: Vec<_> = parts.iter().map(crate::Part::render).collect();
     assert_eq!(
         texts[0],
-        "Function frames (bytes): limit 4096, recorded 12, above limit 2\n\
+        "Function frames (bytes): limit 4096, recorded 12, of at least 1024 3, above limit 2\n\
          frame\tstatus\tfunction\n\
          6528\tover limit\tapp::big\n\
          5000\texception\tapp::excepted\n\
+         1024\twithin limit\tapp::middle\n\
          \n\
          Frame exceptions (bytes)\n\
          frame\tceiling\tspare\tfunction\treason\n\
@@ -115,7 +116,7 @@ fn each_part_prints_its_report_from_the_record_alone() {
     );
     assert_eq!(
         texts[1],
-        "Function frames (bytes): limit 4096, recorded 3, above limit 0\n\
+        "Function frames (bytes): limit 4096, recorded 3, of at least 1024 0, above limit 0\n\
          frame\tstatus\tfunction\n\
          \n\
          Frame exceptions (bytes)\n\

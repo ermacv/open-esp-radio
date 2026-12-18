@@ -5,9 +5,10 @@
     "frames": {
       "limit": 4096,
       "recorded": 12,
-      "above": [
+      "listed": [
         { "function": "app::big", "bytes": 6528, "excepted": false },
-        { "function": "app::excepted", "bytes": 5000, "excepted": true }
+        { "function": "app::excepted", "bytes": 5000, "excepted": true },
+        { "function": "app::middle", "bytes": 1024, "excepted": false }
       ],
       "exceptions": [
         { "function": "app::excepted", "ceiling_bytes": 4800, "reason": "a buffer", "bytes": 5000 }
@@ -21,7 +22,7 @@
     "frames": {
       "limit": 4096,
       "recorded": 3,
-      "above": [],
+      "listed": [],
       "exceptions": [],
       "errors": ["frame exception `gone` matches 0 functions (expected exactly one)"]
     }

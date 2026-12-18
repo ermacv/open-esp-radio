@@ -1,4 +1,5 @@
-//! Each recorded frame, reachable or not, is reported against the move limit.
+//! Each recorded frame, reachable or not, is reported against the move limit;
+//! every frame of at least [`LISTED_FRAME_BYTES`] is listed.
 //! Missing records belong to the separate coverage check.
 
 use oer_portable_address_space::Address;
@@ -6,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_image_report::Part;
-use oer_tools_image_report::stack::{Excepted, Frame, Frames};
+use oer_tools_image_report::stack::{Excepted, Frame, Frames, LISTED_FRAME_BYTES};
 
 use super::{Image, Result};
 use oer_tools_image_bundle::CheckedElf;
@@ -33,7 +34,7 @@ impl FrameAudit {
         let mut audit = Frames {
             limit: policy.max_move_bytes,
             recorded: image.stack_sizes.len(),
-            above: Vec::new(),
+            listed: Vec::new(),
             exceptions: Vec::new(),
             errors: Vec::new(),
         };
@@ -84,19 +85,24 @@ impl FrameAudit {
         for (&address, bytes) in &image.stack_sizes {
             // The audit's report counts against the policy's limit.
             let bytes = u64::from(bytes.get());
-            if bytes > audit.limit {
+            if bytes >= LISTED_FRAME_BYTES || bytes > audit.limit {
                 let function = image
                     .names
                     .label(address)
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("{address:#010x}"));
-                audit.above.push(Frame {
+                audit.listed.push(Frame {
                     function,
                     bytes,
                     excepted: excepted.contains(&address.get()),
                 });
             }
         }
+        audit.listed.sort_by(|a, b| {
+            b.bytes
+                .cmp(&a.bytes)
+                .then_with(|| a.function.cmp(&b.function))
+        });
         audit
     }
 }
