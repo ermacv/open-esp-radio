@@ -70,7 +70,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         String::new()
     };
     let secondary_rust = vectors.secondary_rust();
+    // The layout's sections are the family's: every chip shares them.
+    let sections = oer_chips_family_facts::sections::family()?;
     for (name, text) in [
+        (
+            "section-symbols.rs",
+            oer_chips_family_facts::generate::runtime_symbols(&sections),
+        ),
+        (
+            "entry-sections.s",
+            oer_chips_family_facts::generate::runtime_entry(&sections),
+        ),
         ("secondary.s", secondary_assembly),
         ("secondary.rs", secondary_rust),
         ("vectors.rs", vectors.rust()?),

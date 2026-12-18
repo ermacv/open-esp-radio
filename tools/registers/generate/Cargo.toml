@@ -10,6 +10,7 @@ description = "The generated outputs of a chip's register model and the register
 
 [dependencies]
 oer-tools-registers-model = { path = "../model" }
+oer-chips-family-facts = { path = "../../../chips/family/facts" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-repository-checkout = { path = "../../repository/checkout" }
 oer-tools-os-durable = { path = "../../os/durable" }

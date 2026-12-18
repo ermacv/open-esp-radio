@@ -4,6 +4,7 @@
 use core::ops::Range;
 use core::ptr::addr_of;
 
+include!(concat!(env!("OUT_DIR"), "/section-symbols.rs"));
 include!(concat!(env!("OUT_DIR"), "/stack-symbols.rs"));
 include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 
@@ -15,21 +16,7 @@ include!(concat!(env!("OUT_DIR"), "/vector-markers.rs"));
 // in the loaded image (`.runtime.header`), readable for the whole runtime;
 // every bit pattern is a valid `u32`.
 unsafe extern "C" {
-    safe static __runtime_image_start: [u8; 0];
-    safe static __runtime_payload_end: [u8; 0];
-    safe static __runtime_bss_start: [u8; 0];
-    safe static __runtime_bss_end: [u8; 0];
-    safe static __runtime_data_load_start: [u8; 0];
-    safe static __runtime_data_start: [u8; 0];
-    safe static __runtime_data_end: [u8; 0];
-    safe static __runtime_data_bss_start: [u8; 0];
-    safe static __runtime_data_bss_end: [u8; 0];
-    safe static __runtime_isr_start: [u8; 0];
-    safe static __runtime_isr_end: [u8; 0];
-    safe static __runtime_dma_data_start: [u8; 0];
-    safe static __runtime_dma_data_end: [u8; 0];
-    safe static __runtime_dma_bss_start: [u8; 0];
-    safe static __runtime_dma_bss_end: [u8; 0];
+    section_markers!();
     stack_markers!();
     vector_markers!();
     pub(crate) safe static _runtime_mtvt: [u8; 0];
@@ -73,27 +60,16 @@ fn range(start: *const [u8; 0], end: *const [u8; 0]) -> Range<usize> {
 
 /// The linked image's sections and stacks.
 pub fn sections() -> Sections {
+    let spans = spans();
     Sections {
-        image: range(
-            addr_of!(__runtime_image_start),
-            addr_of!(__runtime_payload_end),
-        ),
-        data_load_start: addr_of!(__runtime_data_load_start) as usize,
-        data: range(addr_of!(__runtime_data_start), addr_of!(__runtime_data_end)),
-        bss: range(addr_of!(__runtime_bss_start), addr_of!(__runtime_bss_end)),
-        data_bss: range(
-            addr_of!(__runtime_data_bss_start),
-            addr_of!(__runtime_data_bss_end),
-        ),
-        isr: range(addr_of!(__runtime_isr_start), addr_of!(__runtime_isr_end)),
-        dma_data: range(
-            addr_of!(__runtime_dma_data_start),
-            addr_of!(__runtime_dma_data_end),
-        ),
-        dma_bss: range(
-            addr_of!(__runtime_dma_bss_start),
-            addr_of!(__runtime_dma_bss_end),
-        ),
+        image: spans.image,
+        data_load_start: spans.data_load_start,
+        data: spans.data,
+        bss: spans.bss,
+        data_bss: spans.data_bss,
+        isr: spans.isr,
+        dma_data: spans.dma_data,
+        dma_bss: spans.dma_bss,
         irq_stacks: stack_symbols().map(|stack| stack.irq),
         task_stacks: stack_symbols().map(|stack| stack.task),
     }

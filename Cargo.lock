@@ -3211,6 +3211,7 @@ dependencies = [
 name = "oer-tools-registers-generate"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-family-facts",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",

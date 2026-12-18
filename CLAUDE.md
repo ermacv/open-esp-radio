@@ -439,7 +439,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   regenerate them. `cargo registers generate --chip <chip>` renders the PAC
   and `chips/*/platform/layout/linker/dma-window.x`; the linker fragment may
   be read, never edited. Its inputs are `chips/<chip>/registers/chip.toml`,
-  `types/`, `layouts/`, `evidence/` and the schema-7 `policy.toml`.
+  `types/`, `layouts/`, `evidence/` and the schema-7 `policy.toml`. The
+  same command renders, from the family's `[[sections]]`
+  (`chips/family/facts/layers/family.toml`), the boot chain's
+  `chips/family/platform/layout/src/generated/zeroed-regions.rs` and
+  `chips/family/platform/bootstrap/src/generated/entry.s`: never edited,
+  kept equal to the table by a test of `oer-chips-family-facts`.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables

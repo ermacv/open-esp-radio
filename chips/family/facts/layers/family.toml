@@ -91,6 +91,212 @@ tie-break = "highest-line"
 # functions this list names with the contexts they may run in.
 level-writers = []
 
+# The layout's sections: the one place their names are written
+# (chips/family/facts/src/sections.rs). Each row is a span of output
+# sections of one image's linker script, with the symbols of its bounds and
+# of its load image and what the boot does with it: `copied` from its load
+# image by the image's entry, `zeroed` by it, `refused` (the script takes
+# every input of it and asserts it empty) or `kept`. A zeroed or refused
+# span names the input sections it takes. The runtime's entry copies and
+# zeroes its `copied` and `zeroed` spans in this order; the bootstrap's
+# clears its `zeroed` span and starts on the top of its `stack`. From this
+# table are made the runtime's declarations and entry, the bootstrap's
+# entry, the layout crate's zeroed table, `[staged] zeroed-inputs` and the
+# bounds of `[placement]`'s `span`s; a test keeps the names both scripts
+# define equal to it.
+[[sections]]
+image = "runtime"
+id = "data"
+outputs = [".data"]
+bounds = ["__runtime_data_start", "__runtime_data_end"]
+load = ["__runtime_data_load_start", "__runtime_data_load_end"]
+at-boot = "copied"
+marks = ["__global_pointer$"]
+
+[[sections]]
+image = "runtime"
+id = "data_bss"
+outputs = [".bss"]
+bounds = ["__runtime_data_bss_start", "__runtime_data_bss_end"]
+at-boot = { zeroed = [".psram.bss", ".psram.bss.*", ".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON"] }
+marks = ["__runtime_explicit_psram_bss_start", "__runtime_explicit_psram_bss_end"]
+
+[[sections]]
+image = "runtime"
+id = "isr"
+outputs = [".isr.text"]
+bounds = ["__runtime_isr_start", "__runtime_isr_end"]
+load = ["__runtime_isr_load_start", "__runtime_isr_load_end"]
+at-boot = "copied"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "critical_data"
+outputs = [".critical.rodata", ".critical.data"]
+bounds = ["__runtime_critical_data_start", "__runtime_critical_data_end"]
+load = ["__runtime_critical_data_load_start", "__runtime_critical_data_load_end"]
+at-boot = "copied"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "critical_bss"
+outputs = [".critical.bss"]
+bounds = ["__runtime_critical_bss_start", "__runtime_critical_bss_end"]
+at-boot = { zeroed = [".critical.bss", ".critical.bss.*", ".flash.critical.bss", ".flash.critical.bss.*"] }
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "dma_data"
+outputs = [".dma.data"]
+bounds = ["__runtime_dma_data_start", "__runtime_dma_data_end"]
+load = ["__runtime_dma_data_load_start", "__runtime_dma_data_load_end"]
+at-boot = "copied"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "dma_bss"
+outputs = [".dma.bss"]
+bounds = ["__runtime_dma_bss_start", "__runtime_dma_bss_end"]
+at-boot = { zeroed = [".dma.bss", ".dma.bss.*"] }
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "hot_text"
+outputs = [".hot.text", ".hot.text.end"]
+bounds = ["__runtime_hot_text_start", "__runtime_hot_text_end"]
+load = ["__runtime_hot_text_load_start", "__runtime_hot_text_load_end"]
+at-boot = "copied"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "dram2_uninit"
+outputs = [".dram2_uninit.unsupported"]
+bounds = ["_dram2_uninit_bss_start", "_dram2_uninit_bss_end"]
+at-boot = { refused = [".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*"] }
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "rtc_fast_bss"
+outputs = [".rtc_fast.bss"]
+bounds = ["_rtc_fast_bss_start", "_rtc_fast_bss_end"]
+at-boot = { refused = [".rtc_fast.bss", ".rtc_fast.bss.*"] }
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "rtc_fast_persistent"
+outputs = [".rtc_fast.persistent"]
+bounds = ["_rtc_fast_persistent_start", "_rtc_fast_persistent_end"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "image"
+outputs = [".runtime.header", ".runtime.payload_end"]
+bounds = ["__runtime_image_start", "__runtime_payload_end"]
+at-boot = "kept"
+marks = ["__runtime_payload_crc32", "__runtime_image_end"]
+
+[[sections]]
+image = "runtime"
+id = "text"
+outputs = [".text"]
+bounds = ["__runtime_text_start", "__runtime_text_end"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "runtime"
+id = "psram_noinit"
+outputs = [".psram.noinit"]
+bounds = ["__runtime_psram_noinit_start", "__runtime_psram_noinit_end"]
+at-boot = "kept"
+marks = []
+
+# The bounds of `.bss` again, under the names the runtime's Rust reads; and
+# riscv-rt's and esp-hal's names no line of ours reads.
+[[sections]]
+image = "runtime"
+id = "bss"
+outputs = [".bss"]
+bounds = ["__runtime_bss_start", "__runtime_bss_end"]
+at-boot = "kept"
+marks = ["__sbss", "__ebss", "_bss_start", "_bss_end", "_dram_data_start"]
+
+[[sections]]
+image = "bootstrap"
+id = "text"
+outputs = [".rwtext"]
+bounds = ["_rwtext_start", "_rwtext_end"]
+at-boot = "kept"
+marks = ["_trap_section_origin"]
+
+[[sections]]
+image = "bootstrap"
+id = "code_bench_iram"
+outputs = [".code_bench.iram"]
+bounds = ["__code_bench_iram_start", "__code_bench_iram_end"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "bootstrap"
+id = "data"
+outputs = [".data"]
+bounds = ["_data_start", "_data_end"]
+at-boot = "kept"
+marks = ["__global_pointer$", "_dram_data_start"]
+
+[[sections]]
+image = "bootstrap"
+id = "bss"
+outputs = [".bss"]
+bounds = ["_bss_start", "_bss_end"]
+at-boot = { zeroed = [".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON", ".critical.bss", ".critical.bss.*"] }
+marks = []
+
+# The bootstrap's one stack: bounds are its bottom and its top.
+[[sections]]
+image = "bootstrap"
+id = "stack"
+outputs = [".stack"]
+bounds = ["_stack_end", "_stack_start"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "bootstrap"
+id = "code_bench_flash"
+outputs = [".flash.rodata"]
+bounds = ["__code_bench_flash_start", "__code_bench_flash_end"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "bootstrap"
+id = "payload"
+outputs = [".flash.rodata"]
+bounds = ["__psram_runtime_payload_flash_start", "__psram_runtime_payload_flash_end"]
+at-boot = "kept"
+marks = []
+
+[[sections]]
+image = "bootstrap"
+id = "flash_tuning_reference"
+outputs = [".flash.tuning.reference"]
+bounds = ["__flash_tuning_reference_start", "__flash_tuning_reference_end"]
+at-boot = "kept"
+marks = []
+
+
 # The staged runtime's placement contract (chips/family/platform/layout/linker/runtime):
 # code and data in PSRAM; the per-hart task stacks in the region the chip's
 # `[memory] task-stacks` names (a range rule's `region = "task-stacks"`);
@@ -105,13 +311,13 @@ level-writers = []
 # line (1 to `[interrupts] lines` less one).
 [placement]
 name = "psram-code-psram-data"
-image = { start = "__runtime_image_start", end = "__runtime_payload_end", origin = "runtime-psram" }
-entry = { symbol = "_runtime_start", text = ["__runtime_text_start", "__runtime_text_end"] }
+image = { span = ["image"], origin = "runtime-psram" }
+entry = { symbol = "_runtime_start", span = ["text"] }
 range = [
-    { range = ["__runtime_data_start", "__runtime_data_bss_end"], region = "psram" },
-    { range = ["__runtime_isr_start", "__runtime_isr_end"], region = "sram" },
-    { range = ["__runtime_critical_data_start", "__runtime_critical_bss_end"], region = "sram" },
-    { range = ["__runtime_dma_data_start", "__runtime_dma_bss_end"], region = "sram" },
+    { span = ["data", "data_bss"], region = "psram" },
+    { span = ["isr"], region = "sram" },
+    { span = ["critical_data", "critical_bss"], region = "sram" },
+    { span = ["dma_data", "dma_bss"], region = "sram" },
     # Sized at link time from the stack's proven bound or the image's declared
     # size (chips/<id>/facts/stack.toml's rule).
     { range = ["__runtime_cpu{hart}_task_stack_bottom", "__runtime_cpu{hart}_task_stack_top"], region = "task-stacks", per-hart = true },
@@ -135,17 +341,10 @@ stack-swap = [
 ]
 
 # The staged boot's host contract: the stage-two header the image pipeline
-# packs (chips/family/platform/layout stage_two.rs) and the input sections
-# the runtime linker script zeroes (zeroed.rs), which the image linker refuses
-# initialized bytes in.
+# packs (chips/family/platform/layout stage_two.rs). The input sections the
+# runtime linker script zeroes, which the image linker refuses initialized
+# bytes in, are `[[sections]]`' (`zeroed-inputs`, derived).
 [staged]
-zeroed-inputs = [
-    ".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*",
-    ".rtc_fast.bss", ".rtc_fast.bss.*",
-    ".critical.bss", ".critical.bss.*", ".flash.critical.bss", ".flash.critical.bss.*",
-    ".dma.bss", ".dma.bss.*",
-    ".psram.bss", ".psram.bss.*", ".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON",
-]
 # The PSRAM page the bootstrap probes before it copies stage two: stage two
 # lies after it.
 bootstrap-psram-bytes = 0x1_0000
