@@ -152,6 +152,13 @@ pub struct AesDmaStorage {
     large: [DmaBytes<AES_DMA_BYTES>; 2],
 }
 
+/// The storage takes no alignment beyond its descriptors'.
+const _: () = {
+    if core::mem::align_of::<AesDmaStorage>() != AxiDmaDescriptor::ALIGN {
+        panic!("the AES-DMA storage's alignment is its descriptors' (the generated layout's)");
+    }
+};
+
 crate::dma_static! {
     #[expect(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
     static STORAGE: AesDmaStorage = zeroed in ".dma.bss.aes";
