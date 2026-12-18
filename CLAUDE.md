@@ -498,7 +498,21 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   entry an image uses, `examples/` examples on it, `hil/` checks on hardware
   (`agent`, `services`, `images` on the entry, `probes` below it,
   `scenarios` their host programs). A probe differs from a scenario only in what it is allowed to use. A probe may use an API of any level, `unsafe` and any other means it needs; a scenario uses only the public API. The work between the DUT and the host is done through the HIL protocol and the agent. Executables only in `examples/`, `hil/`,
-  `tools/` and a chip's `bootstrap`. Every package is `oer-` plus its whole
+  `tools/` and a chip's `bootstrap`. A crate's code and its build recipe
+  are two things. The code (`src/`, `[dependencies]`) runs on the chip;
+  the recipe (`build.rs`, `[build-dependencies]`) runs on the host, is a
+  thin line that calls a tool of `tools/`, and depends on tools alone, so
+  that no recipe compiles the code of a crate of `chips/`, `protocols/`,
+  `oer/`, `hil/` or `examples/` for the host (`portable/` libraries may be
+  among a tool's dependencies). `chips/` holds what runs on the chip and
+  the data about the chip (the facts' TOML); the facts' model
+  (`tools/chip/facts`), its renders and the links (`tools/chip/render`)
+  are tools. A value derived from the facts is computed once, by the tool,
+  and rendered as a constant the code reads; where the code must compute
+  it too, a check at compile time compares it with the rendered constant.
+  A recipe with logic of its own, a product crate in a recipe's closure
+  and host code behind a feature of a product crate are debt to remove,
+  never a precedent to repeat. Every package is `oer-` plus its whole
   path (`oer-chips-esp32s31-hal`, `oer-hil-probes-esp32s31-rx-ring`); the
   entry is `oer`. A crate never sits inside another; a new crate needs a
   reason (dependency direction, license, target, independent consumer).

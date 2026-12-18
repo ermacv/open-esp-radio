@@ -1120,8 +1120,6 @@ enum Role {
 /// The role of every chip and HIL package. A package under `chips/`,
 /// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
 const ROLES: &[(&str, Role)] = &[
-    ("tools/chip/facts", Role::Facts),
-    ("tools/chip/render", Role::Facts),
     ("chips/family/drivers/efuse", Role::Facts),
     ("chips/esp32s31/knowledge", Role::Facts),
     ("chips/esp32s31/pac", Role::Pac),
@@ -3214,7 +3212,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
         ("chips/family/radio/ieee80211/policy", false),
-        ("tools/chip/facts", false),
+        ("chips/family/drivers/efuse", false),
         ("chips/esp32s31/pac", false),
         ("chips/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
@@ -3535,6 +3533,104 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
                 ("portable/time", "tools/analysis/elf"),
                 ("tools/test/journal", "tools/analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
+            ]
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+        )
+    );
+}
+
+/// Whether the code of the package at `path` is a product's: it runs on the
+/// chip or is part of an image's sources. `portable/` libraries are outside:
+/// a tool may build on them.
+fn compiled_for_a_product(path: &str) -> bool {
+    ["chips/", "protocols/", "hil/", "examples/"]
+        .iter()
+        .any(|root| path.starts_with(root))
+        || path == "oer"
+        || path.starts_with("oer/")
+}
+
+/// The product packages a build recipe compiles for the host: for every
+/// package, what its `[build-dependencies]` reach through normal
+/// dependencies, as (the recipe's package, the product package reached).
+fn recipes_compiling_a_product(members: &[Member]) -> BTreeSet<Edge> {
+    let by_name = members
+        .iter()
+        .map(|member| (member.name.as_str(), member))
+        .collect::<BTreeMap<_, _>>();
+    let mut found = BTreeSet::new();
+    for recipe in members {
+        let mut seen = BTreeSet::new();
+        let mut next = recipe
+            .build_dependencies
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        while let Some(name) = next.pop() {
+            if !seen.insert(name) {
+                continue;
+            }
+            let Some(member) = by_name.get(name) else {
+                continue;
+            };
+            if compiled_for_a_product(&member.path) {
+                found.insert((recipe.path.clone(), member.path.clone()));
+            }
+            next.extend(member.dependencies.iter().map(String::as_str));
+        }
+    }
+    found
+}
+
+/// A crate's code and its build recipe are two things: no recipe compiles
+/// the code of a crate of `chips/`, `protocols/`, `oer/`, `hil/` or
+/// `examples/` for the host (CLAUDE.md, "Where code goes").
+#[test]
+fn no_build_recipe_compiles_a_product_crate() {
+    let found = recipes_compiling_a_product(&workspace_members());
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
+    let member = |path: &str, dependencies: &[&str], build: &[&str]| Member {
+        path: path.to_owned(),
+        name: path.to_owned(),
+        executable: false,
+        dependencies: dependencies.iter().map(|name| (*name).to_owned()).collect(),
+        build_dependencies: build.iter().map(|name| (*name).to_owned()).collect(),
+    };
+    let members = [
+        // A recipe on a tool alone, whose closure is tools and portable/.
+        member(
+            "chips/esp32s31/platform/layout",
+            &["chips/family/platform/layout"],
+            &["tools/chip/render"],
+        ),
+        member("tools/chip/render", &["tools/chip/facts"], &[]),
+        member("tools/chip/facts", &["portable/riscv-isa"], &[]),
+        member("portable/riscv-isa", &[], &[]),
+        // A tool that reaches a product's code: every recipe on it does.
+        member("tools/link/script", &["chips/family/platform/layout"], &[]),
+        member("chips/family/platform/layout", &["portable/memory"], &[]),
+        member("portable/memory", &[], &[]),
+        member("hil/probes/rx-ring", &[], &["tools/link/script"]),
+        // A recipe on a product crate directly, and on the entry.
+        member("chips/esp32s31/hal", &[], &["chips/esp32s31/platform/layout"]),
+        member("examples/blink", &[], &["oer"]),
+        member("oer", &["portable/memory"], &[]),
+        // A tool's own recipe is a recipe too.
+        member("tools/image/build", &[], &["hil/probes/rx-ring"]),
+    ];
+    assert_eq!(
+        recipes_compiling_a_product(&members),
+        BTreeSet::from(
+            [
+                ("hil/probes/rx-ring", "chips/family/platform/layout"),
+                ("chips/esp32s31/hal", "chips/esp32s31/platform/layout"),
+                ("chips/esp32s31/hal", "chips/family/platform/layout"),
+                ("examples/blink", "oer"),
+                ("tools/image/build", "hil/probes/rx-ring"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
@@ -4277,7 +4373,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (Role::Facts, "tools/chip/facts", true),
+            (Role::Facts, "chips/family/drivers/efuse", true),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory", true),
             (Role::Hal, "chips/esp32s31/hal", false),
@@ -5714,26 +5810,6 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
         "chips/esp32s31/platform/runtime/src/sampler.rs",
         1,
         "chips/esp32s31/hal: `&mut dyn FnMut()` of the masked section, removed by the pump, the entry and the images",
-    ),
-    (
-        "chips/esp32s31/platform/layout/src/lib.rs",
-        3,
-        "stays: the layout crate's host half, behind the `build` feature its build scripts take",
-    ),
-    (
-        "chips/family/platform/layout/src/build.rs",
-        5,
-        "stays: the layout crate's host half, behind the `build` feature its build scripts take",
-    ),
-    (
-        "tools/chip/facts/src/layers.rs",
-        5,
-        "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
-    ),
-    (
-        "tools/chip/facts/src/lib.rs",
-        2,
-        "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
     ),
 ];
 
@@ -9649,7 +9725,7 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "kept binding: removed by step 17",
     ),
     (
-        "chips/family/platform/layout/src/build.rs",
+        "tools/chip/render/src/link.rs",
         "clippy::print_stdout",
         1,
         "the directives it prints are the build script's output to Cargo",
@@ -9725,12 +9801,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         3,
         "minting the entry is the runtime's generated-entry promise / minting the proof is the runtime entry's promise / the trait carries the board's adoption promise",
-    ),
-    (
-        "chips/family/platform/layout/src/lib.rs",
-        "clippy::cast_possible_truncation",
-        1,
-        BY_UNOWNED_ROWS,
     ),
     (
         "chips/family/platform/layout/src/lib.rs",

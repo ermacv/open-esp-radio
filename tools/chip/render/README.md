@@ -8,7 +8,24 @@ It depends on the model, never the reverse: the readers of the model alone
 This crate turns the facts into the sources a person writing them could get
 wrong, each a pure function of the facts. Build scripts call it for what
 stays in their build directory; `cargo registers generate` calls it for the
-three committed files named below:
+three committed files named below. It is a host tool: a product crate's
+build script calls it in one line, and no product crate's code depends on
+it.
+
+- `StagedLayout`: a chip's staged-boot layout as its facts give it, the one
+  place its values and the regions derived from them are computed: the
+  bootstrap's Flash text (`flash_xip` after the segment header) here, the
+  runtime's PSRAM as the model's `Memory::runtime_psram`. `LAYOUT` is
+  rendered from it, and the links read it;
+- `link`: the links of a chip's staged images. `configure_runtime` and
+  `configure_bootstrap` are the one line of a build script that links a
+  binary: they write the chip's own scripts (its ROM symbols, its stacks'
+  sections, its DMA window) into the build's `OUT_DIR`, define every layout
+  value as a `--defsym` symbol for the shared scripts under
+  `chips/family/platform/layout/linker`, keep the link's relocations
+  (`--emit-relocs`) for the stack analysis and print Cargo's directives.
+  `runtime_link_arguments` gives the image pipeline the same arguments
+  for an image on the application entry;
 
 - `tracked_layout`: a chip's `LAYOUT` (`oer-chips-family-platform-layout`), from
   its facts and its stack policy's analysis placeholders
@@ -34,9 +51,8 @@ three committed files named below:
   runtime's entry, the chip profile and the image checks take it from there.
 - `rom_script`: the ROM linker assignments from `[[rom.functions]]`, each
   with a `name`, `address` and pinned `SOURCE:` citation in `source`. The
-  S31 layout build writes `[rom] linker-script` under its `OUT_DIR` and
-  stages the register-model-generated DMA window beside it for the shared
-  linker binding. A host test scans our S31, shared chip and firmware
+  link writes `[rom] linker-script` into the directory it searches and
+  stages the register-model-generated DMA window beside it. A host test scans our S31, shared chip and firmware
   foreign function declarations and requires exactly the same export set;
   the provenance test restricts S31 exports to the pinned nonradio script.
   Radio ROM and vendor libc/compiler-intrinsic script provenance and

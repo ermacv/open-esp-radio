@@ -512,6 +512,37 @@ mod tests {
         assert!(lp_fast_source(&facts).is_err());
     }
 
+    /// The two alignments of the CLIC are two facts: each render takes its
+    /// own, so facts where they differ tell a swap apart (the tracked chip
+    /// has both at 64).
+    #[test]
+    fn the_vector_table_and_mtvec_alignments_render_each_from_its_own_fact() {
+        for (table, mtvec) in [(64, 256), (128, 64)] {
+            let mut facts = tracked("esp32s31");
+            let interrupts = facts.interrupts.as_mut().expect("interrupts");
+            interrupts.vector_table_alignment_bytes = table;
+            interrupts.mtvec_alignment_bytes = mtvec;
+            let vectors = Vectors::of(&facts).expect("vectors");
+            let rust = vectors::rust(&vectors).expect("Rust");
+            assert!(
+                rust.contains(&format!("pub const VECTOR_TABLE_ALIGNMENT_BYTES: usize = {table};")),
+                "{rust}"
+            );
+            assert!(
+                rust.contains(&format!("pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};")),
+                "{rust}"
+            );
+            let tables = vectors::vector_tables(&vectors).expect("vector tables");
+            assert!(tables.contains(&format!("#[repr(C, align({table}))]")), "{tables}");
+            let staged = StagedLayout::of(&facts, 0x8000, 0x8000).expect("staged layout");
+            assert_eq!(staged.alignments.vector_table_bytes, table);
+            assert!(
+                layout_source(&staged).contains(&format!("vector_table_bytes: {table},")),
+                "the layout's table alignment"
+            );
+        }
+    }
+
     #[test]
     fn levels_derive_from_mnlbits_and_excess_level_bits_are_refused() {
         let mut facts = tracked("esp32s31");

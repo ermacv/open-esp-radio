@@ -15,7 +15,7 @@ tools/
   analysis/   binary analysis: ELF, RV32 decoding, lifting, the program model;
               cli/ is Blobray's command line as a library, blobray/ its general
               program `blobray`
-  chip/       the supported chips' profiles and stack policy
+  chip/       the chip facts' model, its renders and links, and the chips' profiles and stack policy
   pins/       the vendor pins: artifacts/ reads and fetches them, cli/ is `cargo pins`
   regulatory/ `cargo regdb`: generate the regulatory domain tables from wireless-regdb
   registers/  the register model and its generation; cli/ is `cargo registers`
