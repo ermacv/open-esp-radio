@@ -572,9 +572,14 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
     // `phy_get_tone_sar_dout_` (+0x32) consumes only the first word's
     // upper sample (Blobray `function-records`; evidence
     // `opaque-phy.toml`; oer-notes/research/671-access-blocks-2026-12-13.md,
-    // family 1). Not known: whether reading a result word clears or shifts
-    // anything (no read-clear or retention semantics is recorded), so the
-    // reads stay.
+    // family 1). A build without them (tasks/694, s31-a, 2026-12-18, one
+    // cold run against three of the build with them; oer-notes
+    // research/694-session-2026-12-18.md) registered done, and its 109
+    // words and 63 analog registers at channel 13 lay within the three
+    // runs' spread. Not known: whether reading a result word clears or
+    // shifts anything (no read-clear or retention semantics is recorded),
+    // other boards and temperatures, and how a pass after the registration
+    // reads; so the reads stay.
     let _ = bb.fe.read_power_detector_sar_result_1();
     let _ = bb.fe.read_power_detector_sar_result_2();
     let _ = bb.fe.read_power_detector_sar_result_3();
