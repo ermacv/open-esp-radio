@@ -7,14 +7,14 @@ use crate::{InterruptContract, Result};
 
 /// Physical IRQ storage and its diagnostic guard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct IrqStackAllocation {
+pub struct IsrStackAllocation {
     pub bytes: u32,
     pub guard_bytes: u32,
 }
 
 /// A proven bound plus `margin_percent`, rounding fractional bytes upwards:
 /// what the stack must hold above its guard.
-pub fn irq_stack_with_margin(bound: u64, margin_percent: u32) -> Result<u64> {
+pub fn isr_stack_with_margin(bound: u64, margin_percent: u32) -> Result<u64> {
     let bytes = u128::from(margin_percent)
         .checked_add(100)
         .and_then(|factor| u128::from(bound).checked_mul(factor))
@@ -31,12 +31,12 @@ impl InterruptContract {
     /// zero is an image that declines it: no guard bytes and no alignment to
     /// one. What limits the allocation is the SRAM it is placed in, which the
     /// link checks.
-    pub fn irq_stack_allocation(&self, hart: u32, usable: u64) -> Result<IrqStackAllocation> {
+    pub fn isr_stack_allocation(&self, hart: u32, usable: u64) -> Result<IsrStackAllocation> {
         let mut harts = self.harts.iter().skip_while(|&&core| core != hart);
         harts
             .next()
             .ok_or_else(|| format!("no interrupt stack for hart {hart}"))?;
-        let guard_bytes = self.irq_stack_guard(hart)?;
+        let guard_bytes = self.isr_stack_guard(hart)?;
         let bytes = usable
             .checked_next_multiple_of(16)
             .and_then(|bytes| bytes.checked_add(u64::from(guard_bytes)))
@@ -44,7 +44,7 @@ impl InterruptContract {
         // The next hart's NAPOT guard, or 16 where it has none (the last
         // hart, or an image that declines the guards).
         let alignment = match harts.next() {
-            Some(&next) => self.irq_stack_guard(next)?.max(16),
+            Some(&next) => self.isr_stack_guard(next)?.max(16),
             None => 16,
         };
         let bytes = bytes
@@ -57,7 +57,7 @@ impl InterruptContract {
         let bytes = u32::try_from(bytes).map_err(|_| {
             format!("hart {hart}'s IRQ stack of {bytes} bytes does not fit a u32 allocation")
         })?;
-        Ok(IrqStackAllocation { bytes, guard_bytes })
+        Ok(IsrStackAllocation { bytes, guard_bytes })
     }
 }
 
@@ -72,7 +72,7 @@ mod tests {
         let mut contract = crate::tests::tracked(chip)
             .interrupts
             .expect("a staged chip has an interrupt contract");
-        contract.irq_stack_guard_bytes = [(0, 4096), (1, 1024)].into_iter().collect();
+        contract.isr_stack_guard_bytes = [(0, 4096), (1, 1024)].into_iter().collect();
         contract
     }
 
@@ -80,48 +80,48 @@ mod tests {
     fn per_hart_bounds_round_percentage_then_sixteen_then_the_next_guard() {
         let s31 = contract("esp32s31");
         // ceil(1001 * 1.1) = 1102; align16 = 1104.
-        assert_eq!(irq_stack_with_margin(1001, 10).unwrap(), 1102);
+        assert_eq!(isr_stack_with_margin(1001, 10).unwrap(), 1102);
         assert_eq!(
-            s31.irq_stack_allocation(1, 1102).unwrap().bytes,
+            s31.isr_stack_allocation(1, 1102).unwrap().bytes,
             1104 + 1024
         );
         // Hart 0's top is hart 1's bottom, aligned to 1024.
-        assert_eq!(s31.irq_stack_allocation(0, 1102).unwrap().bytes, 6144);
-        assert_eq!(s31.irq_stack_allocation(0, 17812).unwrap().bytes, 22528);
+        assert_eq!(s31.isr_stack_allocation(0, 1102).unwrap().bytes, 6144);
+        assert_eq!(s31.isr_stack_allocation(0, 17812).unwrap().bytes, 22528);
     }
 
     #[test]
     fn no_maximum_limits_a_stack_and_a_placed_guard_is_below_it() {
         let contract = contract("esp32s31");
         for &hart in &contract.harts {
-            let guard = contract.irq_stack_guard(hart).unwrap();
+            let guard = contract.isr_stack_guard(hart).unwrap();
             for usable in [16, 32768, 40000, 0x40000] {
-                let allocation = contract.irq_stack_allocation(hart, usable).unwrap();
+                let allocation = contract.isr_stack_allocation(hart, usable).unwrap();
                 assert_eq!(allocation.guard_bytes, guard);
                 assert!(u64::from(allocation.bytes) >= usable + u64::from(guard));
             }
         }
-        assert!(irq_stack_with_margin(u64::MAX, 10).is_err());
-        assert!(contract.irq_stack_allocation(0, u64::MAX).is_err());
-        assert!(contract.irq_stack_allocation(7, 16).is_err());
+        assert!(isr_stack_with_margin(u64::MAX, 10).is_err());
+        assert!(contract.isr_stack_allocation(0, u64::MAX).is_err());
+        assert!(contract.isr_stack_allocation(7, 16).is_err());
     }
 
     #[test]
     fn missing_current_or_following_guard_returns_an_error() {
         let mut missing = contract("esp32s31");
-        missing.irq_stack_guard_bytes.remove(&0);
+        missing.isr_stack_guard_bytes.remove(&0);
         assert!(
             missing
-                .irq_stack_allocation(0, 1)
+                .isr_stack_allocation(0, 1)
                 .unwrap_err()
                 .to_string()
                 .contains("hart 0")
         );
         let mut missing = contract("esp32s31");
-        missing.irq_stack_guard_bytes.remove(&1);
+        missing.isr_stack_guard_bytes.remove(&1);
         assert!(
             missing
-                .irq_stack_allocation(0, 1)
+                .isr_stack_allocation(0, 1)
                 .unwrap_err()
                 .to_string()
                 .contains("hart 1")
@@ -131,12 +131,12 @@ mod tests {
     #[test]
     fn declined_guards_place_no_bytes_and_no_rounding() {
         let mut declined = contract("esp32s31");
-        declined.irq_stack_guard_bytes = [(0, 0), (1, 0)].into_iter().collect();
+        declined.isr_stack_guard_bytes = [(0, 0), (1, 0)].into_iter().collect();
         for hart in [0, 1] {
-            let allocation = declined.irq_stack_allocation(hart, 1102).unwrap();
+            let allocation = declined.isr_stack_allocation(hart, 1102).unwrap();
             assert_eq!(
                 allocation,
-                IrqStackAllocation {
+                IsrStackAllocation {
                     bytes: 1104,
                     guard_bytes: 0
                 }

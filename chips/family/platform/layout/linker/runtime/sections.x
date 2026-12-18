@@ -30,9 +30,9 @@ SECTIONS
   .retained.records (NOLOAD) :
   {
     . = ALIGN(4);
-    _rtc_fast_persistent_start = ABSOLUTE(.);
+    __runtime_retained_records_start = ABSOLUTE(.);
     *(.retained.records .retained.records.*);
-    _rtc_fast_persistent_end = ABSOLUTE(.);
+    __runtime_retained_records_end = ABSOLUTE(.);
   } > RETAINED
 
   /* The boot's stage word, at the chip's fixed address: the bootstrap
@@ -51,8 +51,8 @@ SECTIONS
     LONG(_runtime_start);           /* inherited-stack entry point */
     LONG(__runtime_payload_end);    /* initialized payload end VMA */
     /* The PSRAM BSS the bootstrap clears; runtime clears it again. */
-    LONG(__runtime_data_bss_start);
-    LONG(__runtime_data_bss_end);
+    LONG(__runtime_bss_start);
+    LONG(__runtime_bss_end);
     LONG(STAGE_TWO_HEADER_BYTES);  /* header size in bytes */
     LONG(__runtime_text_start);     /* executable range start */
     LONG(__runtime_text_end);       /* executable range end */
@@ -68,7 +68,7 @@ SECTIONS
   .isr.text ALIGN(ADDR(.isr.stack) + SIZEOF(.isr.stack), 256) :
     AT(ALIGN(LOADADDR(.runtime.header) + SIZEOF(.runtime.header), 64))
   {
-    __runtime_isr_start = ABSOLUTE(.);
+    __runtime_isr_text_start = ABSOLUTE(.);
     *(.trap .trap.*);
     *(.isr.text .isr.text.*);
     *(.flash.critical.text .flash.critical.text.*);
@@ -77,10 +77,10 @@ SECTIONS
        and panic analysis through this generated fragment. */
     INCLUDE strict-text.x
     . = ALIGN(4);
-    __runtime_isr_end = ABSOLUTE(.);
+    __runtime_isr_text_end = ABSOLUTE(.);
   } > SRAM
-  __runtime_isr_load_start = LOADADDR(.isr.text);
-  __runtime_isr_load_end = LOADADDR(.isr.text) + SIZEOF(.isr.text);
+  __runtime_isr_text_load_start = LOADADDR(.isr.text);
+  __runtime_isr_text_load_end = LOADADDR(.isr.text) + SIZEOF(.isr.text);
 
   /* Hot code: a function marked `#[hot(N)]` (oer-portable-hot) has an
      input section of its own, `.hot.<N>.text.*`. The image linker writes
@@ -226,23 +226,13 @@ SECTIONS
      stacks' end where they lie in PSRAM, else the payload's end. */
   .bss ALIGN(__runtime_bss_after, 64) (NOLOAD) :
   {
-    __runtime_data_bss_start = ABSOLUTE(.);
-    _bss_start = ABSOLUTE(.);
+    __runtime_bss_start = ABSOLUTE(.);
     *(.sbss .sbss.*);
     *(.bss .bss.*);
     *(COMMON);
     . = ALIGN(16);
-    __runtime_data_bss_end = ABSOLUTE(.);
-    _bss_end = ABSOLUTE(.);
+    __runtime_bss_end = ABSOLUTE(.);
   } > PSRAM
-
-  __runtime_bss_start = __runtime_data_bss_start;
-  __runtime_bss_end = __runtime_data_bss_end;
-  __runtime_image_end = __runtime_data_bss_end;
-  __sbss = __runtime_data_bss_start;
-  __ebss = __runtime_data_bss_end;
-
-  _dram_data_start = SRAM_ORIGIN;
 
   /* Metadata that occupies no memory: debug information, the toolchain
      comment, the RISC-V attributes and the compiler's frame records
@@ -287,17 +277,17 @@ ASSERT(SIZEOF(.retained.unsupported) == 0,
  * (RESERVE_RTC_MEM); the chip layout states its size for the bootloader
  * this platform boots through. Runtime RTC-fast data grows up from ORIGIN
  * and must stay below the boot's stage word, which lies just below it. */
-ASSERT(_rtc_fast_persistent_end <= BOOT_STAGE_WORD,
+ASSERT(__runtime_retained_records_end <= BOOT_STAGE_WORD,
        "runtime RTC-fast data reaches the boot's stage word");
 ASSERT(BOOT_STAGE_WORD + 4 <= ORIGIN(RETAINED) + LENGTH(RETAINED) - RETAINED_RESERVED_TAIL,
        "the boot's stage word reaches ESP-IDF's reserved LP RAM tail");
 ASSERT(SIZEOF(.retained.boot_stage) <= 4, "the boot's stage word is one word");
-ASSERT(__runtime_data_bss_end <= ORIGIN(PSRAM) + LENGTH(PSRAM),
+ASSERT(__runtime_bss_end <= ORIGIN(PSRAM) + LENGTH(PSRAM),
        "runtime data/BSS does not fit PSRAM");
 ASSERT(__runtime_data_load_start >= ORIGIN(PSRAM) &&
        __runtime_data_load_end <= ORIGIN(PSRAM) + LENGTH(PSRAM),
        "runtime initialized data load image is outside payload");
-ASSERT(__runtime_isr_end <= ORIGIN(SRAM) + LENGTH(SRAM),
+ASSERT(__runtime_isr_text_end <= ORIGIN(SRAM) + LENGTH(SRAM),
        "runtime interrupt code does not fit internal SRAM");
 ASSERT(__runtime_hot_text_end <= ORIGIN(SRAM) + LENGTH(SRAM),
        "runtime hot code does not fit internal SRAM");
@@ -316,8 +306,8 @@ ASSERT(__runtime_dma_bss_end <= ORIGIN(SRAM) + LENGTH(SRAM),
    is the proof the HAL's placement constructor relies on. A chip whose model
    names no DMA window holds no DMA storage. */
 INCLUDE dma-window.x
-ASSERT((__runtime_isr_load_start & 3) == 0 &&
-       ((__runtime_isr_end - __runtime_isr_start) & 3) == 0,
+ASSERT((__runtime_isr_text_load_start & 3) == 0 &&
+       ((__runtime_isr_text_end - __runtime_isr_text_start) & 3) == 0,
        "runtime interrupt copy must be word aligned");
 ASSERT(LOADADDR(.hot.end) - ADDR(.hot.end) ==
        LOADADDR(.hot.text) - ADDR(.hot.text),

@@ -114,36 +114,36 @@ pub fn rom_script(rom: &Rom) -> Result<String> {
 }
 
 /// What the first, analysis-only link places for every used interrupt stack
-/// (`analysis_irq_stack_bytes` of the chip's stack policy): a placeholder to
+/// (`analysis_isr_stack_bytes` of the chip's stack policy): a placeholder to
 /// link and analyse with, no limit and no fact of the chip.
-pub fn analysis_irq_stack_bytes(policy: &str) -> Result<u32> {
+pub fn analysis_isr_stack_bytes(policy: &str) -> Result<u32> {
     let table: toml::Table =
         toml::from_str(policy).map_err(|error| format!("the chip's stack policy: {error}"))?;
     table
-        .get("analysis_irq_stack_bytes")
+        .get("analysis_isr_stack_bytes")
         .and_then(toml::Value::as_integer)
         .and_then(|bytes| u32::try_from(bytes).ok())
         .filter(|bytes| *bytes >= 16 && bytes % 16 == 0)
         .ok_or_else(|| {
-            "the chip's stack policy needs `analysis_irq_stack_bytes`, a u32 of at least 16 \
+            "the chip's stack policy needs `analysis_isr_stack_bytes`, a u32 of at least 16 \
              bytes aligned to 16"
                 .into()
         })
 }
 
 /// What the first, analysis-only link places for every used task stack
-/// (`analysis_task_stack_bytes` of the chip's stack policy): a placeholder
+/// (`analysis_stack_bytes` of the chip's stack policy): a placeholder
 /// to link and analyse with, no limit and no fact of the chip.
-pub fn analysis_task_stack_bytes(policy: &str) -> Result<u32> {
+pub fn analysis_stack_bytes(policy: &str) -> Result<u32> {
     let table: toml::Table =
         toml::from_str(policy).map_err(|error| format!("the chip's stack policy: {error}"))?;
     table
-        .get("analysis_task_stack_bytes")
+        .get("analysis_stack_bytes")
         .and_then(toml::Value::as_integer)
         .and_then(|bytes| u32::try_from(bytes).ok())
         .filter(|bytes| *bytes >= 16 && bytes % 16 == 0)
         .ok_or_else(|| {
-            "the chip's stack policy needs `analysis_task_stack_bytes`, a u32 of at least 16 \
+            "the chip's stack policy needs `analysis_stack_bytes`, a u32 of at least 16 \
              bytes aligned to 16"
                 .into()
         })
@@ -162,8 +162,8 @@ fn region(region: Region) -> String {
 /// and interrupt-stack placeholders of the analysis-only link.
 pub fn layout(
     facts: &Facts,
-    analysis_task_stack_bytes: u32,
-    analysis_irq_stack_bytes: u32,
+    analysis_stack_bytes: u32,
+    analysis_isr_stack_bytes: u32,
 ) -> Result<String> {
     let missing = |what: &str| format!("{}: a staged layout needs {what}", facts.id);
     let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
@@ -182,9 +182,9 @@ pub fn layout(
         .ok_or_else(|| missing("`[interrupts]`"))?;
     let rom = facts.rom.as_ref().ok_or_else(|| missing("`[rom]`"))?;
     let harts = u32::try_from(interrupts.harts.len()).map_err(|_| missing("fewer harts"))?;
-    let task_stacks = memory
-        .region(memory.task_stacks.region())
-        .ok_or_else(|| missing("the region `[memory] task-stacks` names"))?;
+    let stacks = memory
+        .region(memory.stacks.region())
+        .ok_or_else(|| missing("the region `[memory] stacks` names"))?;
     let mut text = String::new();
     add!(
         text,
@@ -204,9 +204,9 @@ pub fn layout(
          \x20   retained: {retained},\n\
          \x20   retained_reserved_tail: {tail},\n\
          \x20   boot_stage_word: {boot_stage:#010x},\n\
-         \x20   analysis_task_stack_bytes: {task:#x},\n\
-         \x20   task_stacks: {task_stacks},\n\
-         \x20   analysis_irq_stack_bytes: {irq:#x},\n\
+         \x20   analysis_stack_bytes: {task:#x},\n\
+         \x20   stacks: {stacks},\n\
+         \x20   analysis_isr_stack_bytes: {irq:#x},\n\
          \x20   harts: {harts},\n\
          \x20   boot_hart: {boot_hart},\n\
          \x20   flash_tuning_reference_bytes: {tuning:#x},\n\
@@ -232,10 +232,10 @@ pub fn layout(
         boot_stage = facts
             .boot_stage_word()
             .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
-        task = analysis_task_stack_bytes,
-        task_stacks = region(task_stacks),
+        task = analysis_stack_bytes,
+        stacks = region(stacks),
         boot_hart = interrupts.boot_hart,
-        irq = analysis_irq_stack_bytes,
+        irq = analysis_isr_stack_bytes,
         tuning = staged.flash_tuning_reference_bytes,
         script = rom.linker_script,
     );
@@ -262,7 +262,7 @@ pub struct Vectors {
     /// The words of one hart's table, which is aligned to its size.
     pub slots: u32,
     /// The region the generated linker script places the task stacks in.
-    pub task_stacks: crate::TaskStacks,
+    pub stacks: crate::RuntimeRegion,
     /// The harts the image runs, one bit a hart: what is generated for a
     /// hart (its line entries, its table's words, its secondary entry) is
     /// generated for these alone. [`Vectors::of`] takes every hart of the
@@ -291,11 +291,11 @@ impl Vectors {
             )
             .into());
         }
-        let task_stacks = facts
+        let stacks = facts
             .memory
             .as_ref()
-            .ok_or_else(|| format!("{}: the task stacks need `[memory] task-stacks`", facts.id))?
-            .task_stacks;
+            .ok_or_else(|| format!("{}: the task stacks need `[memory] stacks`", facts.id))?
+            .stacks;
         Ok(Self {
             lines: interrupts.lines,
             first_source_line: interrupts.first_source_line,
@@ -306,7 +306,7 @@ impl Vectors {
             harts,
             boot_hart: interrupts.boot_hart,
             slots: interrupts.vector_table_hart_slots,
-            task_stacks,
+            stacks,
             used: 1_u32
                 .checked_shl(harts)
                 .map_or(u32::MAX, |bit| bit.wrapping_sub(1)),
@@ -315,7 +315,7 @@ impl Vectors {
 
     /// The symbol of the entry of `line` on `hart`.
     pub fn entry(hart: u32, line: u32) -> String {
-        format!("_runtime_irq_h{hart}_l{line}")
+        format!("_runtime_isr_h{hart}_l{line}")
     }
 
     /// The handler the entry of `line` on `hart` calls: the interrupt table's
@@ -383,9 +383,9 @@ impl Vectors {
     pub fn assembly(&self) -> String {
         let mut text = String::from("    // Generated from the chip facts' interrupt contract.\n");
         for (kind, stack) in [
-            ("TASK_BOTTOM", Symbol::Bottom(Stack::Task)),
-            ("TASK_TOP", Symbol::Top(Stack::Task)),
-            ("IRQ_TOP", Symbol::Top(Stack::Interrupt)),
+            ("TASK_BOTTOM", Symbol::Bottom(Stack::Main)),
+            ("TASK_TOP", Symbol::Top(Stack::Main)),
+            ("IRQ_TOP", Symbol::Top(Stack::Isr)),
         ] {
             add_line!(
                 text,
@@ -393,9 +393,9 @@ impl Vectors {
                 symbol(self.boot_hart, stack)
             );
         }
-        text.push_str("    .macro RUNTIME_IRQ_ENTRIES\n");
+        text.push_str("    .macro RUNTIME_ISR_ENTRIES\n");
         for (hart, line) in self.entries() {
-            add_line!(text, "    IRQ_ENTRY {hart}, {line}");
+            add_line!(text, "    ISR_ENTRY {hart}, {line}");
         }
         text.push_str("    .endm\n");
         text
@@ -426,8 +426,8 @@ impl Vectors {
         // `SECONDARY_ENTRY`'s stack: the top of its hart's task stack.
         add_line!(
             text,
-            "    .macro RUNTIME_TASK_STACK_TOP reg, hart\n    la \\reg, {}\n    .endm",
-            symbol("\\hart\\()", Symbol::Top(Stack::Task))
+            "    .macro RUNTIME_STACK_TOP reg, hart\n    la \\reg, {}\n    .endm",
+            symbol("\\hart\\()", Symbol::Top(Stack::Main))
         );
         for hart in self.secondaries() {
             add_line!(
@@ -509,7 +509,7 @@ impl Vectors {
              #[expect(unsafe_code, reason = \"the runtime owns MTVT placement\")]\n\
              // The link section is sound: the linker reserves this immutable aligned\n\
              // table in .isr.text.\n\
-             // _runtime_start copies it from __runtime_isr_load_start into SRAM\n\
+             // _runtime_start copies it from __runtime_isr_text_load_start into SRAM\n\
              // before installing its vector CSRs or admitting runtime dispatch.\n\
              #[unsafe(link_section = \".trap.mtvt\")]\n\
              static MTVT: [VectorTable; {tabled}] = [\n",
@@ -729,8 +729,8 @@ pub fn tracked_layout(id: &str) -> Result<(String, Vec<String>)> {
     let text = crate::tracked::text(&policy).ok_or_else(|| format!("{policy} is not tracked"))?;
     let layout = layout(
         &facts,
-        analysis_task_stack_bytes(text)?,
-        analysis_irq_stack_bytes(text)?,
+        analysis_stack_bytes(text)?,
+        analysis_isr_stack_bytes(text)?,
     )?;
     files.push(policy);
     Ok((layout, files))
@@ -807,7 +807,7 @@ mod tests {
         let assembly = s31.assembly();
         let entries: Vec<_> = assembly
             .lines()
-            .filter_map(|line| line.trim().strip_prefix("IRQ_ENTRY "))
+            .filter_map(|line| line.trim().strip_prefix("ISR_ENTRY "))
             .collect();
         assert_eq!(entries.len(), (s31.harts * (s31.lines - 1)) as usize);
         for hart in 0..s31.harts {
@@ -848,28 +848,28 @@ mod tests {
     }
 
     #[test]
-    fn the_task_stacks_lie_in_the_region_the_fact_names() {
+    fn the_stacks_lie_in_the_region_the_fact_names() {
         let mut vectors = Vectors::of(&tracked("esp32s31")).unwrap();
-        for (task_stacks, placed, bss_after, region) in [
+        for (stacks, placed, bss_after, region) in [
             (
-                crate::TaskStacks::Psram,
+                crate::RuntimeRegion::Psram,
                 ".stack ALIGN(__runtime_payload_end, 64) (NOLOAD)",
-                "__runtime_bss_after = __runtime_task_stacks_end;",
+                "__runtime_bss_after = __runtime_stack_end;",
                 "} > PSRAM\n} INSERT BEFORE .bss;",
             ),
             (
-                crate::TaskStacks::Sram,
+                crate::RuntimeRegion::Sram,
                 ".stack ALIGN(ADDR(.dma.bss) + SIZEOF(.dma.bss), 64) (NOLOAD)",
                 "__runtime_bss_after = __runtime_payload_end;",
                 "} > SRAM\n} INSERT AFTER .dma.bss;",
             ),
         ] {
-            vectors.task_stacks = task_stacks;
+            vectors.stacks = stacks;
             let linker = vectors.stack_linker();
             for expected in [placed, bss_after, region] {
-                assert!(linker.contains(expected), "{task_stacks:?}: {expected}");
+                assert!(linker.contains(expected), "{stacks:?}: {expected}");
             }
-            let memory = if task_stacks == crate::TaskStacks::Sram {
+            let memory = if stacks == crate::RuntimeRegion::Sram {
                 "SRAM"
             } else {
                 "PSRAM"
@@ -877,10 +877,10 @@ mod tests {
             for hart in 0..vectors.harts {
                 // The trap entry's comparison, whatever the regions.
                 assert!(linker.contains(&format!(
-                    "ASSERT(__runtime_cpu{hart}_irq_stack_top < __runtime_cpu{hart}_task_stack_bottom,"
+                    "ASSERT(__runtime_isr_stack_hart{hart}_top < __runtime_stack_hart{hart}_bottom,"
                 )));
                 assert!(linker.contains(&format!(
-                    "ASSERT(__runtime_cpu{hart}_task_stack_bottom >= ORIGIN({memory}) && __runtime_cpu{hart}_task_stack_top <= ORIGIN({memory}) + LENGTH({memory}),"
+                    "ASSERT(__runtime_stack_hart{hart}_bottom >= ORIGIN({memory}) && __runtime_stack_hart{hart}_top <= ORIGIN({memory}) + LENGTH({memory}),"
                 )));
             }
             assert!(!linker.contains("ORIGIN(SRAM) + LENGTH(SRAM) <="));
@@ -896,7 +896,7 @@ mod tests {
             vectors
                 .assembly()
                 .lines()
-                .filter(|line| line.contains("IRQ_ENTRY "))
+                .filter(|line| line.contains("ISR_ENTRY "))
                 .map(str::to_owned)
                 .collect()
         };
@@ -904,7 +904,7 @@ mod tests {
         assert!(
             entries(&one)
                 .iter()
-                .all(|line| line.starts_with("    IRQ_ENTRY 0,"))
+                .all(|line| line.starts_with("    ISR_ENTRY 0,"))
         );
         assert_eq!(entries(&chip).len(), 94);
         for text in [one.vector_markers(), one.linker_defaults()] {
@@ -947,9 +947,9 @@ mod tests {
         let tables = gap.vector_tables().unwrap();
         let rows: Vec<&str> = tables.split("VectorTable([None,").skip(1).collect();
         assert_eq!(rows.len(), 3);
-        assert!(rows[0].contains("_runtime_irq_h0_l1)"));
+        assert!(rows[0].contains("_runtime_isr_h0_l1)"));
         assert!(!rows[1].contains("Some("), "{}", rows[1]);
-        assert!(rows[2].contains("_runtime_irq_h2_l1)"));
+        assert!(rows[2].contains("_runtime_isr_h2_l1)"));
         assert!(gap.secondary_rust().contains("_runtime_start_h2"));
         assert!(!gap.secondary_rust().contains("_runtime_start_h1"));
         // A hart outside the chip, or no boot hart, is refused.
@@ -1008,7 +1008,7 @@ mod tests {
             // The used-hart mask covers every hart and requires the boot hart.
             for hart in 0..harts {
                 assert!(linker.contains(&format!(
-                    "(TASK_STACK_HART{hart}_BYTES > 0 ? {} : 0)",
+                    "(STACK_HART{hart}_BYTES > 0 ? {} : 0)",
                     1_u64 << hart
                 )));
             }
@@ -1028,13 +1028,14 @@ mod tests {
                     coverage.contains(&format!("\"_runtime_start_h{hart}\"")),
                     hart != vectors.boot_hart
                 );
-                assert!(symbols.contains(&format!("__runtime_cpu{hart}_task_stack_bottom")));
-                assert!(linker.contains(&format!("TASK_STACK_HART{hart}_BYTES")));
+                assert!(symbols.contains(&format!("__runtime_stack_hart{hart}_bottom")));
+                assert!(linker.contains(&format!("STACK_HART{hart}_BYTES")));
             }
-            assert!(vectors.assembly().contains(&format!(
-                "__runtime_cpu{}_task_stack_top",
-                vectors.boot_hart
-            )));
+            assert!(
+                vectors
+                    .assembly()
+                    .contains(&format!("__runtime_stack_hart{}_top", vectors.boot_hart))
+            );
             assert_eq!(
                 entry_symbols(&vectors).len(),
                 (harts * (vectors.lines - 1)) as usize
@@ -1062,9 +1063,9 @@ mod tests {
             "retained: const { oer_chips_family_platform_layout::Region::new(0x2e000000, 0x00008000).expect(\"region end fits u32\") },",
             "retained_reserved_tail: 24,",
             "boot_stage_word: 0x2e007fe4,",
-            "analysis_irq_stack_bytes: 0x8000,",
-            "analysis_task_stack_bytes: 0x4000,",
-            "task_stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
+            "analysis_isr_stack_bytes: 0x8000,",
+            "analysis_stack_bytes: 0x4000,",
+            "stacks: const { oer_chips_family_platform_layout::Region::new(0x50000000, 0x01000000).expect(\"region end fits u32\") },",
             "flash_tuning_reference_bytes: 0x10000,",
             "mmu_page_bytes: 0x10000,",
             "rom_script: \"rom/esp32s31-eco0.x\",",
@@ -1077,7 +1078,7 @@ mod tests {
         assert!(
             super::layout(&facts, 0x40000, 0x8000)
                 .expect("bigger")
-                .contains("analysis_task_stack_bytes: 0x40000,")
+                .contains("analysis_stack_bytes: 0x40000,")
         );
 
         let mut bare = facts.clone();
@@ -1095,15 +1096,15 @@ mod tests {
         for id in tracked_ids() {
             let policy =
                 crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
-            assert_eq!(analysis_irq_stack_bytes(policy).unwrap(), 0x8000);
+            assert_eq!(analysis_isr_stack_bytes(policy).unwrap(), 0x8000);
         }
         for refused in [
             "",
-            "analysis_irq_stack_bytes = 8",
-            "analysis_irq_stack_bytes = 0x8008",
+            "analysis_isr_stack_bytes = 8",
+            "analysis_isr_stack_bytes = 0x8008",
         ] {
-            let error = analysis_irq_stack_bytes(refused).unwrap_err().to_string();
-            assert!(error.contains("analysis_irq_stack_bytes"), "{error}");
+            let error = analysis_isr_stack_bytes(refused).unwrap_err().to_string();
+            assert!(error.contains("analysis_isr_stack_bytes"), "{error}");
         }
     }
 
@@ -1112,15 +1113,15 @@ mod tests {
         for id in tracked_ids() {
             let policy =
                 crate::tracked::text(&format!("chips/{id}/facts/stack.toml")).expect("policy");
-            assert_eq!(analysis_task_stack_bytes(policy).unwrap(), 0x4000);
+            assert_eq!(analysis_stack_bytes(policy).unwrap(), 0x4000);
         }
         for refused in [
             "",
-            "analysis_task_stack_bytes = 8",
-            "analysis_task_stack_bytes = 0x4008",
+            "analysis_stack_bytes = 8",
+            "analysis_stack_bytes = 0x4008",
         ] {
-            let error = analysis_task_stack_bytes(refused).unwrap_err().to_string();
-            assert!(error.contains("analysis_task_stack_bytes"), "{error}");
+            let error = analysis_stack_bytes(refused).unwrap_err().to_string();
+            assert!(error.contains("analysis_stack_bytes"), "{error}");
         }
     }
 

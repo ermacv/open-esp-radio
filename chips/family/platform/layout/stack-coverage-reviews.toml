@@ -2,7 +2,7 @@
 schema = 1
 
 [[reviewed]]
-symbols = ["_runtime_irq_exit", "_runtime_stack_bootstrap", "_start_trap"]
+symbols = ["_runtime_isr_exit", "_runtime_stack_bootstrap", "_start_trap"]
 category = "assembly"
 source = "chips/family/platform/runtime/src/vectors.s"
 reason = "Handwritten stack-switch, interrupt-entry and checked-exit assembly, outside compiler frame metadata. This exception supplies no frame size or call-chain bound; the interrupt-stack gate bounds the interrupt entries and checks their exit from their machine code."

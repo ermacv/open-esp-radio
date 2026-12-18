@@ -115,8 +115,8 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
     }
     for core in policy.core.keys() {
         for (stack, kind, unused) in [
-            (Stack::Task, "task", unused_tasks.contains(core)),
-            (Stack::Interrupt, "irq", unused_interrupts.contains(core)),
+            (Stack::Main, "task", unused_tasks.contains(core)),
+            (Stack::Isr, "irq", unused_interrupts.contains(core)),
         ] {
             let StackBounds { bottom, top } = StackBounds::runtime(*core, stack);
             let linked = linked_bytes(image, &bottom, &top)?;
@@ -142,8 +142,8 @@ pub fn audit_runtime(image: &Image, policy: &StackPolicy, profile: &Profile) -> 
         };
         report.cores.push(Core {
             core: *core,
-            task: describe(unused_tasks.contains(core), Stack::Task)?,
-            interrupt: describe(unused_interrupts.contains(core), Stack::Interrupt)?,
+            task: describe(unused_tasks.contains(core), Stack::Main)?,
+            interrupt: describe(unused_interrupts.contains(core), Stack::Isr)?,
         });
     }
     report.starters = starters;

@@ -170,7 +170,7 @@ fn check_interrupts(
         for part in &partition.parts {
             let entity = format!("{}.{}", partition.name, part.name);
             let fail = |reason: String| context.error(&entity, ErrorKind::Interrupt(reason));
-            if part.interrupt.is_empty() && part.irq_side {
+            if part.interrupt.is_empty() && part.isr_side {
                 return Err(fail(
                     "an interrupt handler's part names its interrupt".to_owned(),
                 ));

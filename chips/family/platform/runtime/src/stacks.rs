@@ -7,12 +7,12 @@
 //! `_runtime_mtvt`, `VECTOR_TABLE_WORDS` per hart, in SRAM; the build
 //! generates the tables and every hart's line entries from the chip facts,
 //! and `vectors.s` holds their common entry and exit. The word of line `n` holds
-//! `_runtime_irq_h<hart>_l<n>`, which swaps `sp` with `mscratch` before its
+//! `_runtime_isr_h<hart>_l<n>`, which swaps `sp` with `mscratch` before its
 //! first memory access, saves the interrupted caller registers and
 //! `mstatus`, `mepc`, `mcause` and the CLIC threshold on the hart-local SRAM
 //! stack, admits nesting, calls the line's handler `__oer_interrupt_h<hart>_l<n>`
 //! directly (the interrupt table's entry, or `oer_unhandled_interrupt` for a
-//! line no entry binds) and leaves through `_runtime_irq_exit`, which
+//! line no entry binds) and leaves through `_runtime_isr_exit`, which
 //! closes nesting, restores those CSRs from its frame and the original stack
 //! immediately before `mret` (`vectors.s`). Nested traps stay on the
 //! same SRAM stack; only the outermost trap swaps back to PSRAM.
@@ -23,7 +23,7 @@
 //! of silently corrupting the interrupted task's registers (on a core without
 //! the F extension the field reads zero and the writes do nothing). A debug
 //! trigger watches each linked IRQ guard, unless the image declines the
-//! guards (`irq_stack_guard` unset: no guard bytes and no arming code). Guard
+//! guards (`isr_stack_guard` unset: no guard bytes and no arming code). Guard
 //! coverage is reported and does not guarantee overflow capture.
 //!
 //! The runtime linker script reserves every hart's task stack and sizes each
@@ -72,22 +72,22 @@ use oer_chips_family_platform_port::HARTS;
 pub use crate::vectors::VECTOR_TABLE_WORDS;
 
 #[cfg(target_arch = "riscv32")]
-static IRQ_PAINTED: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
+static ISR_PAINTED: [AtomicBool; HARTS] = [const { AtomicBool::new(false) }; HARTS];
 
 /// Debug trigger of the interrupt-stack guard. Trigger 0 is the task stack
-/// guard ([`guard_task_stack`]); trigger 1 stays free.
+/// guard ([`guard_stack`]); trigger 1 stays free.
 #[cfg(target_arch = "riscv32")]
-const IRQ_STACK_GUARD_TRIGGER: usize = 2;
+const ISR_STACK_GUARD_TRIGGER: usize = 2;
 
 /// Debug trigger of the task stack guard.
 #[cfg(target_arch = "riscv32")]
-const TASK_STACK_GUARD_TRIGGER: usize = 0;
+const STACK_GUARD_TRIGGER: usize = 0;
 
 /// Both triggers the runtime arms lie among the hart's debug triggers (the
 /// chip facts' `debug-triggers`).
 #[cfg(target_arch = "riscv32")]
 const _: () = {
-    let mut triggers: &[usize] = &[TASK_STACK_GUARD_TRIGGER, IRQ_STACK_GUARD_TRIGGER];
+    let mut triggers: &[usize] = &[STACK_GUARD_TRIGGER, ISR_STACK_GUARD_TRIGGER];
     while let [trigger, rest @ ..] = triggers {
         if *trigger >= oer_chips_family_platform_port::DEBUG_TRIGGERS {
             panic!("the stack guards' triggers lie among the hart's debug triggers");
@@ -109,7 +109,7 @@ fn interrupt_stack(hart: usize) -> Option<core::ops::Range<usize>> {
         .filter(|stack| !stack.is_empty())
 }
 
-#[cfg(all(target_arch = "riscv32", irq_stack_guard))]
+#[cfg(all(target_arch = "riscv32", isr_stack_guard))]
 #[inline(always)]
 fn interrupt_stack_guard_bytes(hart: usize) -> Option<usize> {
     crate::layout::stack_symbols()
@@ -119,13 +119,13 @@ fn interrupt_stack_guard_bytes(hart: usize) -> Option<usize> {
 
 /// Linked interrupt allocation for a checked hart, including explicit zero.
 #[cfg(target_arch = "riscv32")]
-pub fn irq_stack_bytes(hart: oer_chips_family_platform_port::Hart) -> usize {
+pub fn isr_stack_bytes(hart: oer_chips_family_platform_port::Hart) -> usize {
     hart.at(&crate::layout::stack_symbols()).irq.len()
 }
 
 /// Linked PSRAM task allocation for a checked hart, including explicit zero.
 #[cfg(target_arch = "riscv32")]
-pub fn task_stack_bytes(hart: oer_chips_family_platform_port::Hart) -> usize {
+pub fn stack_bytes(hart: oer_chips_family_platform_port::Hart) -> usize {
     hart.at(&crate::layout::stack_symbols()).task.len()
 }
 
@@ -166,7 +166,7 @@ pub fn install_interrupt_stack<const H: u8>(
     // Safe architectural APIs can change MIE even while a token is held.
     // Mask here as well; the local token excludes an interrupt-context caller.
     oer_portable_riscv::disable_interrupts();
-    let (Some(stack), Some(painted)) = (interrupt_stack(hart), IRQ_PAINTED.get(hart)) else {
+    let (Some(stack), Some(painted)) = (interrupt_stack(hart), ISR_PAINTED.get(hart)) else {
         return Err(crate::BootError::NoInterruptStack { hart });
     };
     let (bottom, top) = (stack.start, stack.end);
@@ -178,7 +178,7 @@ pub fn install_interrupt_stack<const H: u8>(
     }
     // An image that declines the guard has no arming code: its stack has no
     // guard bytes and no trigger watches it.
-    #[cfg(irq_stack_guard)]
+    #[cfg(isr_stack_guard)]
     {
         let guard =
             interrupt_stack_guard_bytes(hart).ok_or(crate::BootError::NoInterruptStack { hart })?;
@@ -213,14 +213,14 @@ pub(crate) fn verify_current_hart_vectors() -> Result<(), crate::BootError> {
 /// Arm trigger 0 as a store watchpoint on `guard`, the guard below the
 /// task stack; a trigger a connected debugger owns stays its own. Compiled
 /// only in an image that places its task stacks' guards
-/// (`task_stack_guard`); there the linked guard is the stack policy's.
+/// (`stack_guard`); there the linked guard is the stack policy's.
 ///
 /// Call with local interrupts disabled; the runtime reserves trigger 0 for
 /// this guard.
-#[cfg(all(target_arch = "riscv32", task_stack_guard))]
-pub(crate) fn guard_task_stack(guard: core::ops::Range<usize>) -> Result<(), crate::BootError> {
+#[cfg(all(target_arch = "riscv32", stack_guard))]
+pub(crate) fn guard_stack(guard: core::ops::Range<usize>) -> Result<(), crate::BootError> {
     let data2 = guard::napot_guard(guard.start, guard.len())?;
-    oer_portable_riscv::arm_store_trigger(TASK_STACK_GUARD_TRIGGER, data2);
+    oer_portable_riscv::arm_store_trigger(STACK_GUARD_TRIGGER, data2);
     Ok(())
 }
 
@@ -243,10 +243,10 @@ fn invalid_hart() -> ! {
 ///
 /// Called with local interrupts disabled; the runtime reserves trigger 2
 /// for this hart's interrupt-stack guard.
-#[cfg(all(target_arch = "riscv32", irq_stack_guard))]
+#[cfg(all(target_arch = "riscv32", isr_stack_guard))]
 fn guard_interrupt_stack(bottom: usize, bytes: usize) -> Result<(), crate::BootError> {
     guard::arm_interrupt_guard(bottom, bytes, |data2| {
-        oer_portable_riscv::arm_store_trigger(IRQ_STACK_GUARD_TRIGGER, data2);
+        oer_portable_riscv::arm_store_trigger(ISR_STACK_GUARD_TRIGGER, data2);
     })
 }
 
@@ -268,7 +268,7 @@ pub(crate) fn on_interrupt_stack(hart: usize, sp: usize) -> bool {
 pub fn current_hart_interrupt_stack_free_bytes() -> usize {
     let hart = oer_portable_riscv::hart_id();
     let sp = oer_portable_riscv::stack_pointer();
-    let (Some(stack), Some(painted)) = (interrupt_stack(hart), IRQ_PAINTED.get(hart)) else {
+    let (Some(stack), Some(painted)) = (interrupt_stack(hart), ISR_PAINTED.get(hart)) else {
         invalid_hart()
     };
     let bottom = stack.start as *const u32;

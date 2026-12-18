@@ -768,7 +768,7 @@ name = "Irq"
 instance = "IEEE802154"
 registers = ["EVENT_STATUS", "EVENT_CLEAR"]
 observes = ["RX_STATUS", "TX_STATUS", "ED_CONFIG"]
-irq-side = true
+isr-side = true
 description = "The handler samples and acknowledges events and reads the RX and TX status."
 sources = ["IDF_IEEE802154_LL"]
 
@@ -833,9 +833,9 @@ A part's flags:
 | Flag | Meaning | Rule |
 | --- | --- | --- |
 | `observes` | registers of the instance it reads | each reads without a side effect and is held by another part |
-| `irq-side` | an interrupt handler owns it | not `shared`; names its `interrupt` |
+| `isr-side` | an interrupt handler owns it | not `shared`; names its `interrupt` |
 | `interrupt` | the root's interrupt sources the part serves: a name, or a list of names when one bank of the part acknowledges several sources | each bound to the part's instance, listed once; one part per source; the part's owner names one source (`InterruptSource`) or several (`InterruptSources` alone) |
-| `shared` | every context reaches it through `&self` | each word is a side-effect-free read, write-trigger strobes or one `plain` or `write-only` field stored whole; a strobe writes from zero, never a read-modify-write, so a `write-one-to-clear` field beside the strobes takes zero and is only read; no FIFO, data port, command, `read-clears`, and no `write-one-to-clear` field in a word without a strobe; no `observes`, `triggers`, `read-only`, `irq-side`; no transaction |
+| `shared` | every context reaches it through `&self` | each word is a side-effect-free read, write-trigger strobes or one `plain` or `write-only` field stored whole; a strobe writes from zero, never a read-modify-write, so a `write-one-to-clear` field beside the strobes takes zero and is only read; no FIFO, data port, command, `read-clears`, and no `write-one-to-clear` field in a word without a strobe; no `observes`, `triggers`, `read-only`, `isr-side`; no transaction |
 | `read-only` | the owner only reads its words | each word reads without a side effect; no `triggers`; no writing transaction |
 | `copy` | the read-only owner is `Copy` | only with `read-only` |
 

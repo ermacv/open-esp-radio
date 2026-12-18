@@ -401,7 +401,7 @@ Each ELF contains:
   number; `interrupt-stack.txt` labels each hart the same way, with `nesting`
   where a handler may lower the interrupt level. `runtime-stack.txt` ends with
   each task stack's allocation and where it came from: its proven bound with
-  the margin, or the image's declared size (`task-stack`).
+  the margin, or the image's declared size (`stack`).
 - `runtime-indirect-sites.txt` and `bootstrap-indirect-sites.txt`, printed
   from the record's parts (`oer_tools_image_report::sites`), list, for each root of the reachability reports (each hart/priority and its
   exception, per-hart entries and the task roots; the bootstrap root), every indirect site

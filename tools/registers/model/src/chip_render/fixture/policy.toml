@@ -17,7 +17,7 @@ instance = "RADIO0"
 interrupt = "RADIO0_INTR"
 registers = ["RAD_EVENTS", "RAD_EVENT_CLR", "RAD_ENABLE"]
 observes = ["RAD_CONFIG"]
-irq-side = true
+isr-side = true
 description = "The handler samples and acknowledges the events and reads the configuration."
 sources = ["SRC_DRIVER"]
 

@@ -402,9 +402,9 @@ impl InterruptStacks {
                     hart.partial
                 }
             };
-            let percent = self.contract.irq_margin_percent;
+            let percent = self.contract.isr_margin_percent;
             let usable = self.usable_bytes(hart.core)?;
-            if self.contract.irq_stack_with_margin(bytes)? > u64::from(usable.get()) {
+            if self.contract.isr_stack_with_margin(bytes)? > u64::from(usable.get()) {
                 return Err(format!(
                     "hart {}'s interrupt stack needs {} bytes and a {}% margin, more than \
                      its usable {} bytes:\n{}",
@@ -742,7 +742,7 @@ pub fn interrupt_stacks(
         for &hart in &contract.harts {
             let bounds = oer_tools_chip_profile::policy::StackBounds::runtime(
                 hart,
-                oer_chips_family_facts::stacks::Stack::Interrupt,
+                oer_chips_family_facts::stacks::Stack::Isr,
             );
             let range =
                 oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
@@ -1460,7 +1460,7 @@ pub(crate) mod tests {
     fn allocation_uses_a_proven_bound_in_every_build_and_reports_its_source() {
         let mut stacks = partial(1000);
         let select = |stacks: &InterruptStacks| {
-            crate::linker::irq_stacks::select(stacks, &[], &std::collections::BTreeMap::new())
+            crate::linker::isr_stacks::select(stacks, &[], &std::collections::BTreeMap::new())
                 .map(|mut planned| planned.remove(0))
         };
         // No proof and no declaration: no size.
@@ -1877,7 +1877,7 @@ pub(crate) mod tests {
         // Another hart has none.
         assert!(report.open_sites(1).is_empty());
         let error =
-            crate::linker::irq_stacks::select(&report, &[], &std::collections::BTreeMap::new())
+            crate::linker::isr_stacks::select(&report, &[], &std::collections::BTreeMap::new())
                 .unwrap_err()
                 .to_string();
         assert!(error.contains("left open by 2 site(s)"), "{error}");
@@ -2025,8 +2025,8 @@ pub(crate) mod tests {
     #[test]
     fn the_margin_is_a_share_of_the_bound() {
         assert_eq!(
-            contract().irq_stack_with_margin(Offset::new(1000)).unwrap(),
-            1000 + 1000 * u64::from(contract().irq_margin_percent) / 100
+            contract().isr_stack_with_margin(Offset::new(1000)).unwrap(),
+            1000 + 1000 * u64::from(contract().isr_margin_percent) / 100
         );
     }
 }

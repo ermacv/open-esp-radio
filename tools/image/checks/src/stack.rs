@@ -64,7 +64,7 @@ pub const ADMITTED: &[oer_tools_image_stack::Assumption] =
     &[oer_tools_image_stack::Assumption::ExecutorInvariant];
 
 /// Every assumption the analysis can make is admitted: the stacks' sizing
-/// (`linker::task_stack`, `linker::irq_stacks`) asks no assumption of a
+/// (`linker::stack`, `linker::isr_stacks`) asks no assumption of a
 /// bound. A new assumption fails to compile here, where it is admitted
 /// (and added to [`ADMITTED`]) or the sizing asks for it again.
 const _: fn(oer_tools_image_stack::Assumption) = |assumption| match assumption {
@@ -116,7 +116,7 @@ pub fn audit_runtime_stacks(
     policy: &StackPolicy,
     output: &Path,
 ) -> Result<Vec<String>> {
-    let stacks = StackAudit::of(fs, image, policy, &policy.runtime_task_stacks())?;
+    let stacks = StackAudit::of(fs, image, policy, &policy.runtime_stacks())?;
     write_reports(
         fs,
         image,
@@ -182,7 +182,7 @@ fn write_reports(
         StackReport::Runtime | StackReport::Interrupt => CheckedElf::Runtime,
     };
     let write = |part: Part| crate::write_over(fs, output.join(part.file()), part.render());
-    write(Part::TaskStacks {
+    write(Part::MainStacks {
         elf,
         stacks: audit.record(),
     })?;
@@ -357,9 +357,9 @@ impl Image {
     /// # Errors
     ///
     /// The image has an interrupt contract and `policy` names no margin.
-    pub fn hold_irq_stacks_to(&mut self, policy: &StackPolicy) -> Result<()> {
+    pub fn hold_isr_stacks_to(&mut self, policy: &StackPolicy) -> Result<()> {
         if let Some(contract) = &mut self.contract {
-            contract.irq_margin_percent = policy.stack_margin_percent()?;
+            contract.isr_margin_percent = policy.stack_margin_percent()?;
         }
         Ok(())
     }
@@ -717,7 +717,7 @@ pub struct StackAudit {
     /// The boot identity from the image's chip contract, absent without a contract.
     pub(crate) boot_hart: Option<u32>,
     /// Where the task stack's size came from, when the image's link says.
-    pub size_sources: BTreeMap<u32, crate::linker::task_stack::SizeSource>,
+    pub size_sources: BTreeMap<u32, crate::linker::stack::SizeSource>,
     /// The verified jump into stage two that ends the bootstrap stack's path.
     pub handoff: Option<handoff::Handoff>,
     /// The declared roots and bounds, as the image holds them.
@@ -971,7 +971,7 @@ impl StackAudit {
     }
 
     /// The task stacks as the image's record holds them.
-    pub fn record(&self) -> oer_tools_image_report::stack::TaskStacks {
+    pub fn record(&self) -> oer_tools_image_report::stack::MainStacks {
         use oer_tools_image_report::stack;
         let coverage = &self.coverage;
         let mut resources = (*self.resources).clone();
@@ -982,7 +982,7 @@ impl StackAudit {
                     oer_tools_analysis_riscv_model::LocalBudgetScope::FunctionExpressions,
                 ));
         }
-        stack::TaskStacks {
+        stack::MainStacks {
             analysis_resources: budget::resources_json(&resources),
             expression_limited_functions: self.expression_limited_functions,
             traps: self.traps.to_string(),
@@ -1070,10 +1070,10 @@ impl StackBound {
     }
 
     /// The stack as the image's record holds it.
-    pub fn record(&self) -> oer_tools_image_report::stack::TaskStack {
+    pub fn record(&self) -> oer_tools_image_report::stack::MainStack {
         use oer_tools_image_report::stack;
         let (capacity, bound) = &self.linked;
-        stack::TaskStack {
+        stack::MainStack {
             name: self.name.clone(),
             root: self.root.clone(),
             storage: self.storage.clone(),

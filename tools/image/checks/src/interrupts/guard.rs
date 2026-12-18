@@ -36,7 +36,7 @@ impl InterruptStacks {
     /// Whether the image declines `hart`'s guard: the stack policy wrote
     /// zero bytes for it into the image's profile.
     pub(crate) fn guard_declined(&self, hart: u32) -> bool {
-        self.contract.interrupts.irq_stack_guard_bytes.get(&hart) == Some(&0)
+        self.contract.interrupts.isr_stack_guard_bytes.get(&hart) == Some(&0)
     }
 
     /// What an image that declines `hart`'s guard loses: where an overflow of
@@ -191,7 +191,7 @@ mod tests {
         report
             .contract
             .interrupts
-            .irq_stack_guard_bytes
+            .isr_stack_guard_bytes
             .insert(0, 0);
         let linked = report.allocations.get_mut(&0).unwrap();
         linked.guard_bytes = Offset::new(0);
@@ -272,7 +272,7 @@ mod tests {
         report
             .contract
             .interrupts
-            .irq_stack_guard_bytes
+            .isr_stack_guard_bytes
             .insert(1, 1024);
         report.harts.push(hart1);
         assert!(report.check(Required::Product)?.is_empty());

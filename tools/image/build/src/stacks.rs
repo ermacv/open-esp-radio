@@ -7,28 +7,28 @@
 //! - `stack-margin-percent`: the margin above a proven bound, for both
 //!   kinds, a whole number of per cent, zero included; absent, the stack
 //!   policy's.
-//! - `task-stack` and `irq-stack`: the size of each stack whose bound is not
+//! - `stack` and `isr-stack`: the size of each stack whose bound is not
 //!   proven, by hart as `harts` names them (`boot`, or the hart's number):
 //!   the bytes the stack holds above its guard. A declaration for a hart
 //!   whose bound is proven fails the link, naming the proof: a size has one
 //!   source.
-//! - `task-stack-guard` and `irq-stack-guard`: `"placed"` (the default) or
+//! - `stack-guard` and `isr-stack-guard`: `"placed"` (the default) or
 //!   `"declined"`. Declined, no guard bytes are placed, nothing is rounded
 //!   to a guard and the runtime compiles no arming code; an overflow then
 //!   runs into what lies below the stack.
 
 use oer_tools_chip_profile::{Profile, policy::StackGuard};
-use oer_tools_image_checks::linker::irq_stacks::DeclaredIrqStack;
-use oer_tools_image_checks::linker::task_stack::DeclaredTaskStack;
+use oer_tools_image_checks::linker::isr_stacks::DeclaredIsrStack;
+use oer_tools_image_checks::linker::stack::DeclaredMainStack;
 use serde_json::Value;
 
 use crate::Result;
 
 const MARGIN: &str = "stack-margin-percent";
-const IRQ: &str = oer_tools_image_checks::linker::irq_stacks::DECLARATION;
-const TASK: &str = oer_tools_image_checks::linker::task_stack::DECLARATION;
-const IRQ_GUARD: &str = "irq-stack-guard";
-const TASK_GUARD: &str = "task-stack-guard";
+const IRQ: &str = oer_tools_image_checks::linker::isr_stacks::DECLARATION;
+const TASK: &str = oer_tools_image_checks::linker::stack::DECLARATION;
+const IRQ_GUARD: &str = "isr-stack-guard";
+const TASK_GUARD: &str = "stack-guard";
 
 /// What an image chose for its stacks.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -36,11 +36,11 @@ pub struct StackChoices {
     /// The margin above a proven bound; `None` takes the stack policy's.
     pub margin_percent: Option<u32>,
     /// The sizes of interrupt stacks whose bound is not proven.
-    pub irq_declared: Vec<DeclaredIrqStack>,
+    pub isr_declared: Vec<DeclaredIsrStack>,
     /// The sizes of task stacks whose bound is not proven.
-    pub task_declared: Vec<DeclaredTaskStack>,
+    pub task_declared: Vec<DeclaredMainStack>,
     /// Whether the image places the interrupt stacks' guards.
-    pub irq_guard: StackGuard,
+    pub isr_guard: StackGuard,
     /// Whether the image places the task stacks' guards.
     pub task_guard: StackGuard,
 }
@@ -69,15 +69,15 @@ pub(crate) fn of_metadata(
     };
     Ok(StackChoices {
         margin_percent,
-        irq_declared: sizes(metadata, package, IRQ, profile)?
+        isr_declared: sizes(metadata, package, IRQ, profile)?
             .into_iter()
-            .map(|(hart, bytes)| DeclaredIrqStack { hart, bytes })
+            .map(|(hart, bytes)| DeclaredIsrStack { hart, bytes })
             .collect(),
         task_declared: sizes(metadata, package, TASK, profile)?
             .into_iter()
-            .map(|(hart, bytes)| DeclaredTaskStack { hart, bytes })
+            .map(|(hart, bytes)| DeclaredMainStack { hart, bytes })
             .collect(),
-        irq_guard: guard(metadata, package, IRQ_GUARD)?,
+        isr_guard: guard(metadata, package, IRQ_GUARD)?,
         task_guard: guard(metadata, package, TASK_GUARD)?,
     })
 }
@@ -182,8 +182,8 @@ mod tests {
         let choices = of_metadata(
             &metadata(serde_json::json!({
                 "stack-margin-percent": 0,
-                "irq-stack": { "boot": 32768, "1": 4096 },
-                "task-stack": { "1": 8192, "boot": 196608 },
+                "isr-stack": { "boot": 32768, "1": 4096 },
+                "stack": { "1": 8192, "boot": 196608 },
             })),
             "image",
             &profile(),
@@ -191,13 +191,13 @@ mod tests {
         .unwrap();
         assert_eq!(choices.margin_percent, Some(0));
         assert_eq!(
-            choices.irq_declared,
+            choices.isr_declared,
             [
-                DeclaredIrqStack {
+                DeclaredIsrStack {
                     hart: 0,
                     bytes: 32768
                 },
-                DeclaredIrqStack {
+                DeclaredIsrStack {
                     hart: 1,
                     bytes: 4096
                 },
@@ -206,11 +206,11 @@ mod tests {
         assert_eq!(
             choices.task_declared,
             [
-                DeclaredTaskStack {
+                DeclaredMainStack {
                     hart: 0,
                     bytes: 196608
                 },
-                DeclaredTaskStack {
+                DeclaredMainStack {
                     hart: 1,
                     bytes: 8192
                 },
@@ -227,18 +227,18 @@ mod tests {
                 StackGuard::Placed,
             ),
             (
-                serde_json::json!({ "irq-stack-guard": "declined" }),
+                serde_json::json!({ "isr-stack-guard": "declined" }),
                 StackGuard::Declined,
                 StackGuard::Placed,
             ),
             (
-                serde_json::json!({ "task-stack-guard": "declined", "irq-stack-guard": "placed" }),
+                serde_json::json!({ "stack-guard": "declined", "isr-stack-guard": "placed" }),
                 StackGuard::Placed,
                 StackGuard::Declined,
             ),
         ] {
             let choices = of_metadata(&metadata(open_radio), "image", &profile()).unwrap();
-            assert_eq!((choices.irq_guard, choices.task_guard), (irq, task));
+            assert_eq!((choices.isr_guard, choices.task_guard), (irq, task));
         }
     }
 
@@ -247,18 +247,18 @@ mod tests {
         for (open_radio, key) in [
             (serde_json::json!({ "stack-margin-percent": -1 }), MARGIN),
             (serde_json::json!({ "stack-margin-percent": "10" }), MARGIN),
-            (serde_json::json!({ "irq-stack": [32768] }), IRQ),
-            (serde_json::json!({ "irq-stack": { "main": 32768 } }), IRQ),
-            (serde_json::json!({ "irq-stack": { "7": 32768 } }), IRQ),
-            (serde_json::json!({ "irq-stack": { "boot": 0 } }), IRQ),
-            (serde_json::json!({ "task-stack": { "boot": 100 } }), TASK),
+            (serde_json::json!({ "isr-stack": [32768] }), IRQ),
+            (serde_json::json!({ "isr-stack": { "main": 32768 } }), IRQ),
+            (serde_json::json!({ "isr-stack": { "7": 32768 } }), IRQ),
+            (serde_json::json!({ "isr-stack": { "boot": 0 } }), IRQ),
+            (serde_json::json!({ "stack": { "boot": 100 } }), TASK),
             (
-                serde_json::json!({ "task-stack": { "boot": 16, "0": 16 } }),
+                serde_json::json!({ "stack": { "boot": 16, "0": 16 } }),
                 TASK,
             ),
-            (serde_json::json!({ "task-stack": "proven" }), TASK),
-            (serde_json::json!({ "irq-stack-guard": "none" }), IRQ_GUARD),
-            (serde_json::json!({ "task-stack-guard": false }), TASK_GUARD),
+            (serde_json::json!({ "stack": "proven" }), TASK),
+            (serde_json::json!({ "isr-stack-guard": "none" }), IRQ_GUARD),
+            (serde_json::json!({ "stack-guard": false }), TASK_GUARD),
         ] {
             let error = of_metadata(&metadata(open_radio.clone()), "image", &profile())
                 .unwrap_err()

@@ -1,7 +1,7 @@
     // The runtime's traps: the exception entry `mtvec` names, one entry per
     // hart and CPU line in the hart's vector table (`mtvt`), and their one
     // checked exit. The runtime's build generates, from the chip facts' lines
-    // and harts, the macros `RUNTIME_IRQ_ENTRIES` (an `IRQ_ENTRY hart, line`
+    // and harts, the macros `RUNTIME_ISR_ENTRIES` (an `ISR_ENTRY hart, line`
     // for every line but 0 of every hart), plus typed Rust vector tables.
     // This text holds what every assembly entry shares and invokes the macro.
     // `stacks.rs` assembles, before the generated text and this one, the
@@ -182,11 +182,11 @@ _start_trap:
     // lets only a higher level in), call the line's handler, exit. The
     // exception entry leaves them off: a store into the interrupt stack's
     // guard trapped to it, and its own frame lies below that guard.
-    .macro IRQ_ENTRY hart, line
+    .macro ISR_ENTRY hart, line
     .balign 4
-    .global _runtime_irq_h\hart\()_l\line
-    .type _runtime_irq_h\hart\()_l\line, @function
-_runtime_irq_h\hart\()_l\line:
+    .global _runtime_isr_h\hart\()_l\line
+    .type _runtime_isr_h\hart\()_l\line, @function
+_runtime_isr_h\hart\()_l\line:
     TRAP_ENTER
     RECORD_RA \hart
     csrr t1, {tcontrol}
@@ -195,16 +195,16 @@ _runtime_irq_h\hart\()_l\line:
     csrs {tcontrol}, t1
     csrsi mstatus, {mie}
     call __oer_interrupt_h\hart\()_l\line
-    j _runtime_irq_exit
-    .size _runtime_irq_h\hart\()_l\line, . - _runtime_irq_h\hart\()_l\line
+    j _runtime_isr_exit
+    .size _runtime_isr_h\hart\()_l\line, . - _runtime_isr_h\hart\()_l\line
     .endm
 
-    RUNTIME_IRQ_ENTRIES
+    RUNTIME_ISR_ENTRIES
 
     .balign 4
-    .global _runtime_irq_exit
-    .type _runtime_irq_exit, @function
-_runtime_irq_exit:
+    .global _runtime_isr_exit
+    .type _runtime_isr_exit, @function
+_runtime_isr_exit:
     csrci mstatus, {mie}
     lw t0, {frame_mcause}(sp)
     csrw mcause, t0
@@ -232,6 +232,6 @@ _runtime_irq_exit:
     TRAP_RESTORE_REGISTERS
     addi sp, sp, {frame_bytes}
     mret
-    .size _runtime_irq_exit, . - _runtime_irq_exit
+    .size _runtime_isr_exit, . - _runtime_isr_exit
 
     .option pop

@@ -14,7 +14,7 @@ max_move_bytes = 4096
 # `align16(ceil(bound * (100 + stack_margin_percent) / 100))` above its guard;
 # the image may set its own margin (`[package.metadata.open-radio]
 # stack-margin-percent`, zero included). An image whose bound for a stack is
-# not proven declares that stack's size itself (`task-stack`, `irq-stack`);
+# not proven declares that stack's size itself (`stack`, `isr-stack`);
 # a declaration beside a proven bound is refused. What limits a stack is the
 # memory it is placed in.
 stack_margin_percent = 10
@@ -22,25 +22,25 @@ stack_margin_percent = 10
 # the runtime watches with debug trigger 2, a power of two of at least 16
 # bytes. Hart 0's stack is rounded up so that hart 1's guard above it is
 # aligned. An image declines the guard (`[package.metadata.open-radio]
-# irq-stack-guard = "declined"`): then no guard bytes, no rounding and no
+# isr-stack-guard = "declined"`): then no guard bytes, no rounding and no
 # arming code; an overflow of hart 0's stack runs below the SRAM's start and
 # one of hart 1's into the top of hart 0's stack.
-irq_stack_guard_bytes = { 0 = 4096, 1 = 1024 }
+isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }
 # The guard below each used hart's task stack, by hart: a NAPOT region the
 # runtime watches with debug trigger 0, a power of two of at least 16 bytes,
 # its start aligned to its size. An image declines it
-# (`[package.metadata.open-radio] task-stack-guard = "declined"`): then no
+# (`[package.metadata.open-radio] stack-guard = "declined"`): then no
 # guard bytes and no arming code, and an overflow runs into what lies below
 # the stack. Over a proven bound an overflow is not a case; the guard is
 # reported, never a gate.
-task_stack_guard_bytes = { 0 = 1024, 1 = 1024 }
+stack_guard_bytes = { 0 = 1024, 1 = 1024 }
 # What the first, analysis-only link places for every used interrupt stack:
 # only large enough to link and to be analysed. No size is gated against it,
 # and the second link's allocation does not depend on it.
-analysis_irq_stack_bytes = 0x8000
+analysis_isr_stack_bytes = 0x8000
 # What the first, analysis-only link places for every used task stack, as
 # for the interrupt stacks: a placeholder, no limit.
-analysis_task_stack_bytes = 0x4000
+analysis_stack_bytes = 0x4000
 
 # A stack's bounds are not written here: a hart's runtime stacks are named
 # by the family's facts (chips/family/facts/src/stacks.rs), the bootstrap's
@@ -57,7 +57,7 @@ analysis_task_stack_bytes = 0x4000
 
 # `_runtime_start` switches to the top of this stack (`_runtime_stack_bootstrap`)
 # and tail-calls `runtime_main`, which runs the boot hart's executor.
-[core.0.task_stack]
+[core.0.stack]
 root = "runtime_main"
 
 # The dedicated SRAM interrupt stacks are sized from their bound and
@@ -77,7 +77,7 @@ root = "runtime_main"
 # follow the rule above, as hart 0's. Every image that does not declare
 # hart 1 keeps both stacks unused, and the image gate proves no starter,
 # route or storage admits it.
-[core.1.task_stack]
+[core.1.stack]
 launch = "declared"
 root = "runtime_secondary_main_h1"
 

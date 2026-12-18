@@ -738,12 +738,12 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 root: root.to_owned(),
                 chip: chip.to_owned(),
                 stack_policy: root.join("unused.toml"),
-                irq_stacks: Vec::new(),
-                task_stacks: Vec::new(),
+                isr_stacks: Vec::new(),
+                stacks: Vec::new(),
                 stack_margin_percent: None,
                 harts: Vec::new(),
-                irq_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
-                task_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                isr_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
                 hot: None,
                 installed_traps: Vec::new(),
             })
@@ -770,15 +770,21 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 let guards: Vec<_> = arguments
                     .iter()
                     .filter_map(|argument| argument.to_str())
-                    .filter(|argument| argument.starts_with("--defsym=__runtime_cpu"))
+                    .filter(|argument| argument.ends_with("_guard_bytes=0"))
                     .collect();
                 assert_eq!(guards.len(), 2 * expected.len());
                 for hart in &expected {
-                    for kind in ["irq", "task"] {
+                    for stack in oer_chips_family_facts::stacks::Stack::ALL {
                         assert!(
                             guards.contains(
-                                &format!("--defsym=__runtime_cpu{hart}_{kind}_stack_guard_bytes=0")
-                                    .as_str()
+                                &format!(
+                                    "--defsym={}=0",
+                                    oer_chips_family_facts::stacks::symbol(
+                                        hart,
+                                        oer_chips_family_facts::stacks::Symbol::GuardBytes(stack)
+                                    )
+                                )
+                                .as_str()
                             )
                         );
                     }
@@ -811,12 +817,12 @@ fn the_first_pass_links_the_hot_levels_the_image_takes() {
                 root: root.to_owned(),
                 chip: chip.to_owned(),
                 stack_policy: root.join("unused.toml"),
-                irq_stacks: Vec::new(),
-                task_stacks: Vec::new(),
+                isr_stacks: Vec::new(),
+                stacks: Vec::new(),
                 stack_margin_percent: None,
                 harts: Vec::new(),
-                irq_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
-                task_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                isr_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+                stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
                 hot: hot.map(|level| hot::Level::try_from(level).unwrap()),
                 installed_traps: Vec::new(),
             })

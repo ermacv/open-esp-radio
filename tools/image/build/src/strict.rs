@@ -23,11 +23,11 @@ pub(crate) fn configure(
         chip: spec.chip.clone(),
         stack_policy: fs.canonicalize(&spec.root.join(&spec.stack_policy))?,
         harts: spec.harts.clone(),
-        irq_stacks: spec.irq_stacks.clone(),
-        task_stacks: spec.task_stacks.clone(),
+        isr_stacks: spec.isr_stacks.clone(),
+        stacks: spec.stacks.clone(),
         stack_margin_percent: spec.stack_margin_percent,
-        irq_stack_guard: spec.irq_stack_guard,
-        task_stack_guard: spec.task_stack_guard,
+        isr_stack_guard: spec.isr_stack_guard,
+        stack_guard: spec.stack_guard,
         installed_traps: spec.installed_traps.clone(),
         hot: spec.hot,
     };
@@ -198,11 +198,11 @@ mod tests {
             chip: "test".into(),
             stack_policy: "stack.toml".into(),
             harts: Vec::new(),
-            irq_stacks: Vec::new(),
-            task_stacks: Vec::new(),
+            isr_stacks: Vec::new(),
+            stacks: Vec::new(),
             stack_margin_percent: None,
-            irq_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
-            task_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+            isr_stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
+            stack_guard: oer_tools_chip_profile::policy::StackGuard::Placed,
             hot: None,
             installed_traps: Vec::new(),
         };
@@ -255,8 +255,8 @@ mod tests {
         }
         let digest = oer_tools_os_durable::sha256_bytes(b"unchanged");
         let placed = Placement {
-            irq_stacks: Vec::new(),
-            task_stacks: Vec::new(),
+            isr_stacks: Vec::new(),
+            stacks: Vec::new(),
             functions: vec![PlacedFunction {
                 name: "strict".into(),
                 symbol: "strict".into(),

@@ -157,7 +157,7 @@ pub(crate) fn build<H: Hold>(
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
         .with_image_stack_margin(stacks.margin_percent)
-        .with_image_guards(stacks.irq_guard, stacks.task_guard);
+        .with_image_guards(stacks.isr_guard, stacks.task_guard);
     let Compiled {
         runtime_elf,
         runtime_crc32,

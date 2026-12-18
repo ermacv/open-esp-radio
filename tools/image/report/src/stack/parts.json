@@ -66,7 +66,7 @@
     }
   },
   {
-    "part": "task-stacks",
+    "part": "main-stacks",
     "elf": "bootstrap",
     "stacks": {
       "analysis_resources": "{\"work_units\":9}",

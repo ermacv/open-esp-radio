@@ -305,14 +305,14 @@ fn stack_allocation_flags_are_reported_by_the_allocation_rule() {
         BTreeMap::from([
             ("RUSTFLAGS".into(), "same compiler flags".into()),
             (
-                format!("OPEN_RADIO_IRQ_STACK_HART{}_BYTES", 0),
+                format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 0),
                 "8192".into(),
             ),
         ]),
     );
     let mut b = a.clone();
     b.provenance.flags.get_mut("runtime").unwrap().insert(
-        format!("OPEN_RADIO_IRQ_STACK_HART{}_BYTES", 0),
+        format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 0),
         "16384".into(),
     );
     runtime(&mut b)
@@ -782,7 +782,7 @@ fn an_unused_interrupt_stack_is_an_allocation_difference_not_an_incompatible_bui
         .flags
         .get_mut("runtime")
         .unwrap()
-        .insert(format!("OPEN_RADIO_IRQ_STACK_HART{}_BYTES", 3), "0".into());
+        .insert(format!("OPEN_RADIO_ISR_STACK_HART{}_BYTES", 3), "0".into());
     runtime(&mut a)
         .allocated_stacks
         .insert("hart1_irq".into(), 2144);

@@ -41,17 +41,16 @@ pub struct Sections {
     /// Where the initialized data's image is loaded.
     pub data_load_start: usize,
     pub data: Range<usize>,
+    /// The PSRAM BSS the bootstrap clears and the runtime clears again.
     pub bss: Range<usize>,
-    /// The PSRAM BSS the bootstrap clears.
-    pub data_bss: Range<usize>,
     /// The SRAM interrupt text and data.
     pub isr: Range<usize>,
     pub dma_data: Range<usize>,
     pub dma_bss: Range<usize>,
     /// Each hart's SRAM interrupt stack.
-    pub irq_stacks: [Range<usize>; oer_chips_family_platform_port::HARTS],
+    pub isr_stacks: [Range<usize>; oer_chips_family_platform_port::HARTS],
     /// Each hart's PSRAM task stack; an unused range is empty.
-    pub task_stacks: [Range<usize>; oer_chips_family_platform_port::HARTS],
+    pub stacks: [Range<usize>; oer_chips_family_platform_port::HARTS],
 }
 
 fn range(start: *const [u8; 0], end: *const [u8; 0]) -> Range<usize> {
@@ -66,12 +65,11 @@ pub fn sections() -> Sections {
         data_load_start: spans.data_load_start,
         data: spans.data,
         bss: spans.bss,
-        data_bss: spans.data_bss,
         isr: spans.isr,
         dma_data: spans.dma_data,
         dma_bss: spans.dma_bss,
-        irq_stacks: stack_symbols().map(|stack| stack.irq),
-        task_stacks: stack_symbols().map(|stack| stack.task),
+        isr_stacks: stack_symbols().map(|stack| stack.irq),
+        stacks: stack_symbols().map(|stack| stack.task),
     }
 }
 
@@ -80,10 +78,10 @@ pub(crate) struct HartStacks {
     pub irq: Range<usize>,
     pub task: Range<usize>,
     /// The interrupt stack's guard bytes, in an image that places them.
-    #[cfg(irq_stack_guard)]
+    #[cfg(isr_stack_guard)]
     pub guard: usize,
     /// The guard below the task stack, in an image that places it.
-    #[cfg(task_stack_guard)]
+    #[cfg(stack_guard)]
     pub task_guard: Range<usize>,
 }
 

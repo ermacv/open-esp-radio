@@ -140,7 +140,7 @@ D/I window. This grants no executable-flash exception.
 | `cargo fw run` | `Reported` | None |
 | HIL image builds | `All` | Every requested check and audit |
 
-App builds report frame sizes, panic inventories, task-stack bounds, the
+App builds report frame sizes, panic inventories, stack bounds, the
 bootstrap-stack bound and placement. Frame and panic thresholds produce
 warnings under every enforcement policy, including HIL's `All`. Missing or
 malformed panic-budget metadata is a configuration error.
@@ -166,12 +166,12 @@ the admitted executor invariant passes with a warning. A task stack follows
 the interrupt stacks' rule of size: a proven bound (or one conditional on an
 admitted assumption) sizes it with the margin, at link time by the image
 linker (see the [image linker](../linker/README.md)); a task stack whose
-bound is not proven takes the size the image declares, `task-stack = { boot
+bound is not proven takes the size the image declares, `stack = { boot
 = <bytes>, 1 = <bytes> }`, its unresolved sites listed in
 `runtime-stack.txt`; neither, or a declaration beside a proof, fails the
 link. `runtime-stack.txt` names the source of each size; the stack check
 after the link is reported. The task stacks' guard is the image's
-choice, `task-stack-guard = "placed"` (the default) or `"declined"`. Any other
+choice, `stack-guard = "placed"` (the default) or `"declined"`. Any other
 value of these keys is an error. HIL retains its
 `Product`/`Diagnostic` interrupt policy according to image class: diagnostic
 images report strict/executor-task code placement violations and breaches of the
@@ -311,7 +311,7 @@ The application must fit its partition; at 90 % the build warns.
 
 The image build pipeline invokes the gates in `oer-tools-image-checks`.
 [`oer_tools_image_checks::stack`](../checks/src/stack.rs) implements the runtime
-task-stack gate (`audit_runtime_stacks`) and the bootstrap stack gate
+stack gate (`audit_runtime_stacks`) and the bootstrap stack gate
 (`audit_bootstrap_stack`). The checks analyze each ELF once with
 `oer-tools-image-stack`, the pinned ROM and its summaries, and resolve
 indirect sites with the same facts (waker vtables, function-pointer field
@@ -399,17 +399,17 @@ hart's levels and their critical paths to `interrupt-stack.txt`.
 Each hart's exception bound (including its entry frame) plus the largest
 own function frame reached at any of its levels, including the exception
 and executor tasks, is compared with that hart's guard, the stack policy's
-`irq_stack_guard_bytes`: S31 hart 0 has 4096 bytes and hart 1 has 1024.
+`isr_stack_guard_bytes`: S31 hart 0 has 4096 bytes and hart 1 has 1024.
 Guard findings are reported, never gates in build, run or analysis. The image
-linker exports the physical guard as `__runtime_cpu{hart}_irq_stack_guard_bytes`;
+linker exports the physical guard as `__runtime_isr_stack_hart{hart}_guard_bytes`;
 the runtime arms its trigger from that absolute symbol.
 The IRQ stacks occupy a separate NOLOAD section at the start of internal
 SRAM, before ISR code. A guard is NAPOT-aligned at its stack bottom, and
 hart 0's stack is rounded to hart 1's guard. The guard is the image's choice:
-`irq-stack-guard = "declined"` under `[package.metadata.open-radio]`
+`isr-stack-guard = "declined"` under `[package.metadata.open-radio]`
 (`"placed"`, the default, otherwise) places no guard bytes, rounds no stack
 and compiles no arming code (the runtime's build script reads
-`OPEN_RADIO_IRQ_STACK_GUARD`, which the pipeline sets from the key). Such an
+`OPEN_RADIO_ISR_STACK_GUARD`, which the pipeline sets from the key). Such an
 image loses the watch: an overflow of hart 0's stack runs below the SRAM's
 start and one of hart 1's into the top of hart 0's stack, unreported; the
 guard table's line for each hart says so. There is no shared
@@ -419,7 +419,7 @@ stack policy's `stack_margin_percent` (10) unless the image sets
 `stack-margin-percent` under `[package.metadata.open-radio]` (a whole
 number of per cent, zero included, one figure for both kinds of stack). A hart whose bound is not proven, in any
 build, a probe's included, takes the size its image declares,
-`irq-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
+`isr-stack = { boot = <bytes>, 1 = <bytes> }` (the bytes above the guard,
 harts named as `harts` names them), plus its guard; neither a proof nor a
 declaration, or a declaration where the bound is proven, fails the build.
 
@@ -637,7 +637,7 @@ recognized by the existing linker symbols `__runtime_data_load_end`,
 span aligned data end to max(start + 1, image start + 64 KiB), contain only
 zero bytes, and contain no sized input symbols or relocations. Bootstrap's
 input-free page-alignment gap is likewise measured from
-`__psram_runtime_payload_flash_end` to `__flash_tuning_reference_start`, verified
+`__bootstrap_payload_end` to `__bootstrap_flash_tuning_reference_start`, verified
 against ALIGN(4096), zero bytes and absence of input symbols/relocations within
 that range. These partial-section filler ranges are recorded separately;
 section names are not used. The bootstrap's embedded runtime is found by matching all bytes

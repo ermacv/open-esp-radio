@@ -54,7 +54,7 @@ An interrupt stack without a proven bound (`partial + ?`), above its budget,
 or dependent on an assumption outside `ADMITTED` fails `build`, and so CI.
 A bound conditional only on the admitted executor invariant passes with a
 warning. A task stack without a proven bound and without the image's
-declared size (`task-stack`) fails the link; an image whose task stack its
+declared size (`stack`) fails the link; an image whose task stack its
 bound sizes retains its task/bootstrap stack gate. Frame and panic limits are
 reports under every policy: `build` prints runtime/bootstrap frame excesses
 and panic counts by layer and hardware context, with their sites. Missing or

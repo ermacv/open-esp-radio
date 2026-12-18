@@ -133,7 +133,7 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     )?
     .for_image(&analysis.harts)?
     .with_image_stack_margin(analysis.stack_margin_percent)
-    .with_image_guards(analysis.irq_stack_guard, analysis.task_stack_guard);
+    .with_image_guards(analysis.isr_stack_guard, analysis.stack_guard);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
@@ -288,11 +288,11 @@ fn analysis(
         chip: profile.facts.id.clone(),
         stack_policy: profile.stack_policy(),
         harts: crate::harts::of_metadata(metadata, package, profile)?,
-        irq_stacks: stacks.irq_declared,
-        task_stacks: stacks.task_declared,
+        isr_stacks: stacks.isr_declared,
+        stacks: stacks.task_declared,
         stack_margin_percent: stacks.margin_percent,
-        irq_stack_guard: stacks.irq_guard,
-        task_stack_guard: stacks.task_guard,
+        isr_stack_guard: stacks.isr_guard,
+        stack_guard: stacks.task_guard,
         hot: crate::hot::of_metadata(metadata, package)?,
         installed_traps: crate::installed_trap::of_metadata(metadata, package)?,
     })
@@ -391,7 +391,7 @@ mod tests {
             let policy = policy(package);
             let stacks = &policy.core[&1];
             (
-                stacks.task_stack.used().is_some(),
+                stacks.stack.used().is_some(),
                 stacks.interrupt_stack.used().is_some(),
             )
         };
@@ -401,7 +401,7 @@ mod tests {
             policy(package)
                 .runtime_environment()
                 .into_iter()
-                .find(|(name, _)| name == "OPEN_RADIO_IRQ_STACK_HART1_BYTES")
+                .find(|(name, _)| name == "OPEN_RADIO_ISR_STACK_HART1_BYTES")
                 .map(|(_, bytes)| bytes)
         };
         assert_ne!(irq1("two-harts").as_deref(), Some("0"));

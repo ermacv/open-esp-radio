@@ -31,9 +31,9 @@ use std::{
 };
 
 pub mod hot;
-pub mod irq_stacks;
+pub mod isr_stacks;
+pub mod stack;
 pub mod strict;
-pub mod task_stack;
 use oer_portable_address_space::Offset;
 use oer_portable_bounded::Set;
 use oer_portable_riscv_isa::{BaseIsa, Isa, Name, Xlen};
@@ -422,39 +422,39 @@ fn link(
     laps.lap("the analysis after the first link");
     if !placement.functions.is_empty()
         || !placement.objects.is_empty()
-        || !placement.irq_stacks.is_empty()
-        || !placement.task_stacks.is_empty()
+        || !placement.isr_stacks.is_empty()
+        || !placement.stacks.is_empty()
     {
         for (fragment, text) in strict::FRAGMENTS.into_iter().zip(placement.fragments()) {
             crate::write_over(fs, directory.join(fragment), text.as_bytes())?;
         }
-        for allocation in &placement.irq_stacks {
+        for allocation in &placement.isr_stacks {
             set_defsym(
                 arguments,
-                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Interrupt)),
+                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Isr)),
                 allocation.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::size_variable(allocation.hart, Stack::Interrupt),
+                &stacks::size_variable(allocation.hart, Stack::Isr),
                 allocation.bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::symbol(allocation.hart, Symbol::InterruptSizedFromBound),
+                &stacks::symbol(allocation.hart, Symbol::IsrSizedFromBound),
                 u32::from(allocation.from_bound),
             );
         }
-        for task_stack in &placement.task_stacks {
+        for stack in &placement.stacks {
             set_defsym(
                 arguments,
-                &stacks::symbol(task_stack.hart, Symbol::GuardBytes(Stack::Task)),
-                task_stack.guard_bytes,
+                &stacks::symbol(stack.hart, Symbol::GuardBytes(Stack::Main)),
+                stack.guard_bytes,
             );
             set_defsym(
                 arguments,
-                &stacks::size_variable(task_stack.hart, Stack::Task),
-                task_stack.bytes,
+                &stacks::size_variable(stack.hart, Stack::Main),
+                stack.bytes,
             );
         }
         let code = run_linker(arguments);

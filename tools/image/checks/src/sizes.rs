@@ -42,7 +42,7 @@ pub fn remeasure(
             .transpose()?
             .unwrap_or_default()
     } else {
-        policy.runtime_task_stacks()
+        policy.runtime_stacks()
     };
     let audit = crate::stack::StackAudit::of(environment.fs, &image, policy, &tasks)?;
     for stack in &audit.stacks {
@@ -181,7 +181,7 @@ pub(crate) fn interrupts(
         let storage = image
             .storage(&StackBounds::runtime(
                 hart.core,
-                oer_chips_family_facts::stacks::Stack::Interrupt,
+                oer_chips_family_facts::stacks::Stack::Isr,
             ))?
             .ok_or_else(|| format!("sizes: missing {name} storage"))?;
         measurements
