@@ -51,11 +51,12 @@ ext_lbu_word:
     .word {lbu_word}
     .popsection
 
-    // CLIC: `mtvt` is aligned to the table's size in the facts. A trap
-    // vector table lies where the runtime's (`.trap.mtvt`) does, in the
-    // executable `.isr.text`.
+    // CLIC: a table `mtvt` names lies on the facts'
+    // `vector-table-alignment-bytes`, as the runtime's does. A trap vector
+    // table lies where the runtime's (`.trap.mtvt`) does, in the executable
+    // `.isr.text`.
     .pushsection .trap.ext_vectors, "a", @progbits
-    .balign {vector_bytes}
+    .balign {vector_alignment}
     .type ext_vectors, @object
 ext_vectors:
     .rept {vector_words}
@@ -407,7 +408,7 @@ ext_record:
     mtvt = const oer_portable_riscv::clic::MTVT,
     clic_mode = const oer_portable_riscv::machine::MTVEC_CLIC_MODE,
     vector_words = const VECTOR_WORDS,
-    vector_bytes = const VECTOR_WORDS * 4,
+    vector_alignment = const oer_chips_family_platform_runtime::stacks::VECTOR_TABLE_ALIGNMENT_BYTES,
 );
 
 /// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
