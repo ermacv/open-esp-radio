@@ -201,14 +201,14 @@ struct PeerFlash {
     /// records.
     rust_target: String,
     espflash_chip: String,
-    flash: oer_chips_family_facts::FlashMap,
+    flash: oer_tools_chip_facts::FlashMap,
 }
 
 /// The identity and flash map the bundle of a catalog image's chip records.
 struct Chip {
     rust_target: String,
     espflash_chip: String,
-    flash: oer_chips_family_facts::FlashMap,
+    flash: oer_tools_chip_facts::FlashMap,
 }
 
 impl Chip {
@@ -470,7 +470,7 @@ mod tests {
         assert_eq!(bundle.chip, "esp32c5");
         assert_eq!(bundle.boot, crate::Boot::EspIdfBootloader);
         assert_eq!(bundle.rust_target, "riscv32imac-unknown-none-elf");
-        assert_eq!(bundle.flash.start, oer_chips_family_facts::Start::PowerOn);
+        assert_eq!(bundle.flash.start, oer_tools_chip_facts::Start::PowerOn);
         assert_eq!(
             bundle
                 .segments()

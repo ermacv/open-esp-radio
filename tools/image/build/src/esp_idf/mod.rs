@@ -57,13 +57,13 @@ mod tests {
             application: 0x10000,
             otadata: 0xd000,
             partitions: "platform/chip-a/partitions/applications.csv".into(),
-            application_encoding: oer_chips_family_facts::FlashSettings {
-                mode: oer_chips_family_facts::FlashMode::Qio,
+            application_encoding: oer_tools_chip_facts::FlashSettings {
+                mode: oer_tools_chip_facts::FlashMode::Qio,
                 frequency_mhz: 80,
                 size_mib: 16,
             },
-            bootloader_mode: oer_chips_family_facts::FlashMode::Dio,
-            start: oer_chips_family_facts::Start::PowerOn,
+            bootloader_mode: oer_tools_chip_facts::FlashMode::Dio,
+            start: oer_tools_chip_facts::Start::PowerOn,
         }
     }
 

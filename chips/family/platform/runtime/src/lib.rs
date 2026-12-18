@@ -51,7 +51,7 @@
 //! chip through the platform port (`oer-chips-family-platform-port`), whose
 //! metadata names it to the build; the build generates the vector tables,
 //! every hart's line entries, each line's default handler and the interrupt
-//! table's lines from its facts (`oer-chips-family-facts`): its harts and CLIC
+//! table's lines from its facts (`oer-tools-chip-facts`): its harts and CLIC
 //! lines. The hart geometry is the port's, and the image names its platform
 //! (the HAL's port type) once, in [`entry!`].
 //!

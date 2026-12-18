@@ -16,7 +16,7 @@
 //! The chip-neutral contract (the `Layout` type, the stage-two header, the
 //! zeroed sections and the shared linker scripts) is
 //! `oer-chips-family-platform-layout`. This crate's build generates the board's
-//! [`LAYOUT`] from the chip facts (`oer-chips-family-facts`: its layers from the
+//! [`LAYOUT`] from the chip facts (`oer-tools-chip-facts`: its layers from the
 //! ISA to the board, `chips/esp32s31/facts/`) and the chip's stack policy,
 //! for the bootstrap, the board, and the build scripts of every image; each
 //! value's `SOURCE:` is in those files. With the `build` feature, [`build`]
@@ -119,14 +119,14 @@ mod tests {
 
     #[test]
     fn the_linker_inputs_are_generated_from_the_tracked_facts() {
-        let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").expect("chip facts");
+        let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("chip facts");
         let rom = facts.rom.as_ref().expect("ROM facts");
         let out = std::path::Path::new(env!("OUT_DIR"));
         let script = std::fs::read_to_string(out.join(super::LAYOUT.rom_script))
             .expect("generated ROM script");
         assert_eq!(
             script,
-            oer_chips_family_render::rom_script(rom).expect("ROM generation")
+            oer_tools_chip_render::rom_script(rom).expect("ROM generation")
         );
         assert_eq!(
             std::fs::read(out.join("dma-window.x")).expect("staged DMA fragment"),

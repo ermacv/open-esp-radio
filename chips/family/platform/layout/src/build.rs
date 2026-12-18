@@ -124,7 +124,7 @@ fn link(
 
 /// The names of one hart's stack sizes: the linker variables the shared
 /// scripts read and the environment variables an image gives them by. They
-/// are the family's facts' (`oer_chips_family_facts::stacks`), which the
+/// are the family's facts' (`oer_tools_chip_facts::stacks`), which the
 /// chip's layout build generates: this crate names no stack.
 pub struct StackSizes {
     pub task: &'static str,

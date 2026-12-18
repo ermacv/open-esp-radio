@@ -655,7 +655,7 @@ fn sans_io_has_no_normal_dependency_on_platform_or_terminal_fault_owners() {
 
 #[test]
 fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_riscv_tool() {
-    let facts = "chips/family/facts";
+    let facts = "tools/chip/facts";
     assert!(sans_io(&read_toml(&root().join(facts).join("Cargo.toml"))));
     let graph = |dependency: &str| {
         BTreeMap::from([
@@ -1120,8 +1120,8 @@ enum Role {
 /// The role of every chip and HIL package. A package under `chips/`,
 /// `protocols/hil/` or `hil/` (but `hil/probes/`), or a `hil` leaf, is listed here.
 const ROLES: &[(&str, Role)] = &[
-    ("chips/family/facts", Role::Facts),
-    ("chips/family/render", Role::Facts),
+    ("tools/chip/facts", Role::Facts),
+    ("tools/chip/render", Role::Facts),
     ("chips/family/drivers/efuse", Role::Facts),
     ("chips/esp32s31/knowledge", Role::Facts),
     ("chips/esp32s31/pac", Role::Pac),
@@ -3214,7 +3214,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/security/cipher", false),
         ("protocols/ieee80211/core/upper-mac", false),
         ("chips/family/radio/ieee80211/policy", false),
-        ("chips/family/facts", false),
+        ("tools/chip/facts", false),
         ("chips/esp32s31/pac", false),
         ("chips/esp32s31/hal", false),
         ("protocols/ieee80211/runtime", true),
@@ -3602,7 +3602,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         ("oer-tools-test-journal", "tools/test/journal"),
         ("oer-tools-test-layers", "tools/test/layers"),
         ("oer-chips-esp32s31-hal", "chips/esp32s31/hal"),
-        ("oer-chips-family-facts", "chips/family/facts"),
+        ("oer-tools-chip-facts", "tools/chip/facts"),
         ("oer-tools-pins-artifacts", "tools/pins/artifacts"),
         ("oer-tools-vendor-run", "tools/vendor/run"),
         ("oer-tools-chip-profile", "tools/chip/profile"),
@@ -3636,7 +3636,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
         assert!(of("tools/analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
             "oer-chips-esp32s31-hal",
-            "oer-chips-family-facts",
+            "oer-tools-chip-facts",
             "oer-tools-pins-artifacts",
             "oer-tools-vendor-run",
             "oer-tools-chip-profile",
@@ -3654,7 +3654,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
                 "tools/analysis/cli",
                 manifest(
                     table,
-                    &["oer-tools-pins-artifacts", "oer-chips-family-facts"]
+                    &["oer-tools-pins-artifacts", "oer-tools-chip-facts"]
                 )
             )
             .len(),
@@ -3797,7 +3797,7 @@ fn the_family_rule_sees_build_dependencies_and_ignores_dev_dependencies() {
 [dependencies]
 port = { package = "oer-chips-family-platform-port", version = "1" }
 [build-dependencies]
-facts = { package = "oer-chips-family-facts", version = "1" }
+facts = { package = "oer-tools-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
 layout = { package = "oer-chips-esp32s31-platform-layout", version = "1", optional = true }
 [dev-dependencies]
@@ -3824,8 +3824,8 @@ hal = { package = "oer-chips-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "chips/family/facts",
-            "oer-chips-family-facts",
+            "tools/chip/facts",
+            "oer-tools-chip-facts",
             Built::Library,
             &[],
         ),
@@ -4277,7 +4277,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (Role::Facts, "chips/family/facts", true),
+            (Role::Facts, "tools/chip/facts", true),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory", true),
             (Role::Hal, "chips/esp32s31/hal", false),
@@ -5726,12 +5726,12 @@ const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
         "stays: the layout crate's host half, behind the `build` feature its build scripts take",
     ),
     (
-        "chips/family/facts/src/layers.rs",
+        "tools/chip/facts/src/layers.rs",
         5,
         "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
     ),
     (
-        "chips/family/facts/src/lib.rs",
+        "tools/chip/facts/src/lib.rs",
         2,
         "stays: the facts' layer loader, a build-dependency of image crates and a host tool's",
     ),
@@ -6862,7 +6862,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("protocols/network/port/", BY_FINAL_CRATES),
     ("protocols/hil/", BY_FINAL_CRATES),
     ("chips/family/radio/ieee80211/policy/", BY_FINAL_CRATES),
-    ("chips/family/facts/", BY_FINAL_CRATES),
+    ("tools/chip/facts/", BY_FINAL_CRATES),
 ];
 
 /// The step that removes a list's entry in `file`.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::exclusion::tests::lease;
 use crate::tests::{ROOT, flash_profiles, partition_tables};
-use oer_chips_family_facts::Boot;
+use oer_tools_chip_facts::Boot;
 use oer_tools_chip_profile::Profile;
 use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
 

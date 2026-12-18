@@ -22,8 +22,8 @@ oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-chips-family-platform-layout.workspace = true
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../facts" }
-oer-chips-family-render = { path = "../../render" }
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [lints]
 workspace = true

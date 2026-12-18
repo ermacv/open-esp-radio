@@ -39,8 +39,8 @@ oer-portable-trace = { path = "../../../portable/trace" }
 embassy-time = { workspace = true }
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../family/facts" }
-oer-chips-family-render = { path = "../../family/render" }
+oer-tools-chip-facts = { path = "../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../tools/chip/render" }
 
 [lints]
 workspace = true

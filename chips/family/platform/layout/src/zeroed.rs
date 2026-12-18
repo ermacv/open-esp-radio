@@ -7,7 +7,7 @@
 //! image linker (`tools/image/checks`) refuses a link in which an input there
 //! carries one. [`RUNTIME_ZEROED_REGIONS`] is generated into the tree
 //! (`generated/zeroed-regions.rs`, by `cargo registers generate`) from the
-//! family's `[[sections]]` (`oer_chips_family_facts::sections`), which also
+//! family's `[[sections]]` (`oer_tools_chip_facts::sections`), which also
 //! gives the chip profiles' `[staged] zeroed-inputs`; a test of that crate
 //! keeps it equal to the table, and one here to the linker script.
 

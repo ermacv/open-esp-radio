@@ -3,7 +3,7 @@
 
 use super::{InterruptStacks, Result, cached_hook_references, code::Role};
 use crate::stack::Image;
-use oer_chips_family_facts::Region;
+use oer_tools_chip_facts::Region;
 use oer_portable_address_space::{Address, Image as Space, Offset};
 use oer_tools_analysis_elf::{Executable, SymbolKind};
 use oer_tools_chip_profile::Profile;
@@ -94,7 +94,7 @@ impl Sram {
         let mut ranges = Vec::new();
         if let Some(placement) = &profile.facts.placement {
             for rule in &placement.range {
-                if rule.region != oer_chips_family_facts::RegionName::Sram {
+                if rule.region != oer_tools_chip_facts::RegionName::Sram {
                     continue;
                 }
                 let [start, end] = &rule.range;

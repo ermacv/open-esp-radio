@@ -1290,11 +1290,9 @@ dependencies = [
  "oer-chips-esp32s31-platform-runtime",
  "oer-chips-family-app",
  "oer-chips-family-boot",
- "oer-chips-family-facts",
  "oer-chips-family-platform-executor",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-platform-runtime",
- "oer-chips-family-render",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",
@@ -1302,6 +1300,8 @@ dependencies = [
  "oer-portable-time",
  "oer-portable-trace",
  "oer-portable-waker",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
 ]
 
 [[package]]
@@ -1330,7 +1330,6 @@ dependencies = [
  "oer-chips-family-drivers-system-timer",
  "oer-chips-family-drivers-usb-serial-jtag",
  "oer-chips-family-drivers-watchdog",
- "oer-chips-family-facts",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-platform-port",
  "oer-chips-family-radio-coex",
@@ -1338,7 +1337,6 @@ dependencies = [
  "oer-chips-family-radio-phy",
  "oer-chips-family-radio-power",
  "oer-chips-family-registers-analog-i2c",
- "oer-chips-family-render",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1352,6 +1350,8 @@ dependencies = [
  "oer-portable-time-virtual",
  "oer-protocols-radio-coex",
  "oer-protocols-radio-regulatory",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "oer-tools-test-journal",
  "oer-tools-test-ui-cases",
  "pin-project",
@@ -1396,12 +1396,12 @@ dependencies = [
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-system-timer",
- "oer-chips-family-facts",
  "oer-chips-family-platform-bootstrap",
- "oer-chips-family-render",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-time",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "static_cell",
 ]
 
@@ -1409,9 +1409,9 @@ dependencies = [
 name = "oer-chips-esp32s31-platform-layout"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
- "oer-chips-family-render",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
 ]
 
 [[package]]
@@ -1546,15 +1546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-chips-family-facts"
-version = "0.1.0"
-dependencies = [
- "oer-portable-riscv-isa",
- "serde",
- "toml",
-]
-
-[[package]]
 name = "oer-chips-family-platform-bootstrap"
 version = "0.1.0"
 dependencies = [
@@ -1616,11 +1607,11 @@ version = "0.1.0"
 name = "oer-chips-family-platform-port"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
- "oer-chips-family-render",
  "oer-portable-bounded",
  "oer-portable-mmio",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
 ]
 
 [[package]]
@@ -1631,11 +1622,9 @@ dependencies = [
  "critical-section",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-watchdog",
- "oer-chips-family-facts",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
- "oer-chips-family-render",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
@@ -1645,6 +1634,8 @@ dependencies = [
  "oer-portable-time",
  "oer-portable-time-virtual",
  "oer-portable-trace",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "oer-tools-test-ui-cases",
  "tempfile",
 ]
@@ -1693,15 +1684,6 @@ version = "0.1.0"
 [[package]]
 name = "oer-chips-family-registers-analog-i2c"
 version = "0.1.0"
-
-[[package]]
-name = "oer-chips-family-render"
-version = "0.1.0"
-dependencies = [
- "oer-chips-family-facts",
- "syn 2.0.119",
- "tempfile",
-]
 
 [[package]]
 name = "oer-hil-agent"
@@ -2736,16 +2718,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-chip-facts"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-riscv-isa",
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "oer-tools-chip-profile"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-platform-layout",
- "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
+ "oer-tools-chip-facts",
  "oer-tools-os-durable",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "oer-tools-chip-render"
+version = "0.1.0"
+dependencies = [
+ "oer-tools-chip-facts",
+ "syn 2.0.119",
+ "tempfile",
 ]
 
 [[package]]
@@ -2810,13 +2810,13 @@ dependencies = [
  "md-5 0.11.0",
  "object",
  "oer-chips-esp32s31-platform-layout",
- "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
  "oer-portable-bounded",
  "oer-portable-riscv-isa",
  "oer-portable-wire",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-program",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
@@ -2838,7 +2838,7 @@ dependencies = [
 name = "oer-tools-image-bundle"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "serde",
@@ -2850,8 +2850,6 @@ name = "oer-tools-image-checks"
 version = "0.1.0"
 dependencies = [
  "object",
- "oer-chips-family-facts",
- "oer-chips-family-render",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-hot",
@@ -2863,7 +2861,9 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
+ "oer-tools-chip-render",
  "oer-tools-image-bundle",
  "oer-tools-image-checks",
  "oer-tools-image-report",
@@ -2942,7 +2942,7 @@ dependencies = [
 name = "oer-tools-image-report"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
+ "oer-tools-chip-facts",
  "oer-tools-image-bundle",
  "oer-tools-os-durable",
  "serde",
@@ -2955,8 +2955,6 @@ version = "0.1.0"
 dependencies = [
  "gimli",
  "object",
- "oer-chips-family-facts",
- "oer-chips-family-render",
  "oer-portable-address-space",
  "oer-portable-riscv",
  "oer-tools-analysis-elf",
@@ -2965,6 +2963,8 @@ dependencies = [
  "oer-tools-analysis-riscv-lift",
  "oer-tools-analysis-riscv-model",
  "oer-tools-analysis-riscv-program",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "oer-tools-image-taken",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
@@ -2999,8 +2999,8 @@ name = "oer-tools-lab-board"
 version = "0.1.0"
 dependencies = [
  "espflash",
- "oer-chips-family-facts",
  "oer-chips-family-platform-layout",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-image-bundle",
  "oer-tools-lab-model",
@@ -3018,7 +3018,7 @@ name = "oer-tools-lab-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "oer-chips-family-facts",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-lab-arbiter",
  "oer-tools-lab-client",
@@ -3079,7 +3079,7 @@ name = "oer-tools-lab-model"
 version = "0.1.0"
 dependencies = [
  "hex",
- "oer-chips-family-facts",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "serde",
@@ -3182,7 +3182,7 @@ dependencies = [
 name = "oer-tools-pins-artifacts"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
+ "oer-tools-chip-facts",
  "oer-tools-chip-profile",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -3226,12 +3226,12 @@ dependencies = [
 name = "oer-tools-registers-generate"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
- "oer-chips-family-render",
  "oer-tools-analysis-blobray-application",
  "oer-tools-analysis-blobray-domain",
  "oer-tools-analysis-elf",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
@@ -3249,9 +3249,9 @@ dependencies = [
 name = "oer-tools-registers-model"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-render",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-tools-chip-render",
  "oer-tools-os-durable",
  "oer-tools-registers-contracts",
  "serde",
@@ -3265,11 +3265,11 @@ name = "oer-tools-registers-model-rendered"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-chips-family-render",
  "oer-portable-bounded",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
+ "oer-tools-chip-render",
  "oer-tools-registers-model",
  "oer-tools-test-ui-cases",
 ]
@@ -3323,8 +3323,8 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
- "oer-chips-family-facts",
- "oer-chips-family-render",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
  "oer-tools-image-build",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -3349,9 +3349,9 @@ dependencies = [
 name = "oer-tools-vendor-blobray"
 version = "0.1.0"
 dependencies = [
- "oer-chips-family-facts",
  "oer-tools-analysis-cli",
  "oer-tools-analysis-riscv-model",
+ "oer-tools-chip-facts",
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",

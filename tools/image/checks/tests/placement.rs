@@ -20,7 +20,7 @@ use object::{
     Architecture, BinaryFormat, Endianness, RelocationFlags, SectionKind, SymbolFlags, SymbolKind,
     SymbolScope,
 };
-use oer_chips_family_facts::Region;
+use oer_tools_chip_facts::Region;
 use oer_tools_image_checks::placement::bootstrap;
 
 const SRAM: Region = match Region::new(0x2f00_0000, 0x1000) {

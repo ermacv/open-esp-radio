@@ -1,5 +1,5 @@
 use super::*;
-use oer_chips_family_facts::stacks::Stack;
+use oer_tools_chip_facts::stacks::Stack;
 use oer_tools_image_stack::{Assumption, Fact};
 use oer_tools_os_durable::{FileSystem as _, Memory};
 
@@ -843,7 +843,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "1".to_owned()
             ),
             (
-                oer_chips_family_facts::stacks::size_environment(0, Stack::Main),
+                oer_tools_chip_facts::stacks::size_environment(0, Stack::Main),
                 "1024".to_owned()
             ),
         ]
@@ -1078,7 +1078,7 @@ fn a_partial_task_bound_passes_the_gate_on_every_hart_with_its_warning() {
         let mut contract = Contract::of(
             &crate::stack::contract::tracked_profile("esp32s31"),
             crate::stack::contract::tracked_margin("esp32s31"),
-            oer_chips_family_facts::roots::Stage::Runtime,
+            oer_tools_chip_facts::roots::Stage::Runtime,
         )
         .unwrap()
         .unwrap();
@@ -1416,7 +1416,7 @@ fn reviews_match_without_crate_disambiguators_only() {
 fn the_repository_policies_load() {
     let fs = Memory::new();
     let root = Path::new("/repository");
-    for (path, text) in oer_chips_family_facts::tracked::FILES
+    for (path, text) in oer_tools_chip_facts::tracked::FILES
         .iter()
         .copied()
         .chain([
@@ -1490,7 +1490,7 @@ root = "ROOT"
     fn chip() -> oer_tools_chip_profile::Profile {
         let fs = Memory::new();
         let root = Path::new("/repository");
-        for (path, text) in oer_chips_family_facts::tracked::FILES {
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         oer_tools_chip_profile::Profile::load(&fs, root, "esp32s31").unwrap()
@@ -1719,7 +1719,7 @@ fn a_root_that_reaches_forbidden_rom_fails() {
         )
         .expect("the synthetic image is valid")
     };
-    let forbidden = [oer_chips_family_facts::RomRange {
+    let forbidden = [oer_tools_chip_facts::RomRange {
         name: "radio".into(),
         start: ROM + 4,
         end: ROM + 8,
@@ -1793,7 +1793,7 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
     image.roots = crate::roots::Checks {
         roots: Vec::from([crate::roots::Checked {
             symbol: "_start_trap".into(),
-            kind: oer_chips_family_facts::roots::RootKind::ExceptionEntry,
+            kind: oer_tools_chip_facts::roots::RootKind::ExceptionEntry,
             address: Address::new(0x2f00_0040),
         }]),
         bounds: Vec::from([(

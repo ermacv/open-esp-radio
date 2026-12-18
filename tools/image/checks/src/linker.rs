@@ -23,7 +23,7 @@
 //! image that declares it proven, from their bounds. Other links ignore the
 //! specification.
 
-use oer_chips_family_facts::stacks::{self, Stack, Symbol};
+use oer_tools_chip_facts::stacks::{self, Stack, Symbol};
 use std::{
     ffi::{OsStr, OsString},
     fmt,

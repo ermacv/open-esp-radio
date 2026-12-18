@@ -18,7 +18,7 @@ oer-tools-image-report = { path = "../report" }
 oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-facts = { path = "../../chip/facts" }
 # The chips' runtime layouts the image linker gets for an image on the
 # application entry.
 oer-chips-esp32s31-platform-layout = { path = "../../../chips/esp32s31/platform/layout", features = ["build"] }

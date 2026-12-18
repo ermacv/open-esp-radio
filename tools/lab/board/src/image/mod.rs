@@ -55,7 +55,7 @@ use std::{
 use crate::Result;
 
 use crate::flash::After;
-pub use oer_chips_family_facts::Start;
+pub use oer_tools_chip_facts::Start;
 use oer_tools_image_bundle::{ImageBundle, Snapshot};
 pub use oer_tools_lab_model::device_id::DeviceId;
 use serde::{Deserialize, Serialize};

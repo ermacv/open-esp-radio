@@ -95,7 +95,7 @@ use std::{
 pub use build_log::{BuildLog, BuildStepFailed};
 
 pub use cargo::LAYOUT_SEED_ENV;
-pub use oer_chips_family_facts::{Boot, FlashMap};
+pub use oer_tools_chip_facts::{Boot, FlashMap};
 use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

@@ -43,7 +43,7 @@ reason = "Reset installs the stack, clears BSS and enters bootstrap_main. The tr
 [[reviewed]]
 symbols = ["_runtime_mtvt"]
 category = "vector-data"
-source = "chips/family/facts/src/generate.rs"
+source = "tools/chip/facts/src/generate.rs"
 reason = "Vectors::vector_tables generates immutable typed Rust MTVT rows from the chip facts. Their entry-address markers are vector data, not compiler-generated functions. The interrupt-stack gate bounds their handlers."
 
 [[reviewed]]

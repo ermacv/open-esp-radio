@@ -1,6 +1,6 @@
-# oer-chips-family-render
+# oer-tools-chip-render
 
-The sources generated from the chip facts (`oer-chips-family-facts`). The
+The sources generated from the chip facts (`oer-tools-chip-facts`). The
 model answers what they are generated from; this crate writes their text.
 It depends on the model, never the reverse: the readers of the model alone
 (the image tools, the lab, the pins, Blobray) do not build the renders.

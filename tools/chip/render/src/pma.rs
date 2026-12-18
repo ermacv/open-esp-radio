@@ -3,7 +3,7 @@
 
 use alloc::{format, string::String};
 
-use oer_chips_family_facts::Pma;
+use oer_tools_chip_facts::Pma;
 
 /// The assembly macro `PMA_PROGRAM fail kind`: every write of
 /// [`Pma::writes`], each read back. A mismatch branches to `fail` with
@@ -32,7 +32,7 @@ mod tests {
 
     #[test]
     fn every_write_is_read_back_and_compared_after_every_entry_is_disabled() {
-        let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").expect("S31 facts");
+        let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
         let pma = Pma::of(&facts).expect("S31 PMA chain");
         let writes = pma.writes();
         // Every write is read back and compared.

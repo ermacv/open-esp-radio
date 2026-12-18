@@ -4,7 +4,7 @@
 //! rendered is committed.
 use std::path::PathBuf;
 
-use oer_chips_family_render::hart_geometry;
+use oer_tools_chip_render::hart_geometry;
 use oer_tools_registers_model::synthetic;
 
 /// An edit `(path, from, to)` of the synthetic chip.

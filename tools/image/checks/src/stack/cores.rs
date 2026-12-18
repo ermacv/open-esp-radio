@@ -13,7 +13,7 @@
 //! - an interrupt-table entry routes to a core with an interrupt stack only
 //!   (checked where the table is read, [`crate::interrupts`]).
 
-use oer_chips_family_facts::stacks::Stack;
+use oer_tools_chip_facts::stacks::Stack;
 use oer_tools_chip_profile::policy::StackBounds;
 use oer_tools_chip_profile::{Profile, policy::StackPolicy};
 use oer_tools_image_report::harts::{Core, CoreStack, Cores};

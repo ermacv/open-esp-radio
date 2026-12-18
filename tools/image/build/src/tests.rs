@@ -25,7 +25,7 @@ fn an_application_selects_its_features_alone() {
 
 #[test]
 fn every_chip_with_images_names_its_flash_map() {
-    let profiles = oer_chips_family_facts::tracked::ids()
+    let profiles = oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .collect::<Vec<_>>();
@@ -112,7 +112,7 @@ fn bundle_fs() -> Memory {
 
 /// An empty bundle in `/bundle` of the first tracked chip with a flash map.
 fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
-    let profile = oer_chips_family_facts::tracked::ids()
+    let profile = oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .find(|profile| profile.facts.flash.is_some())
@@ -346,7 +346,7 @@ pub(crate) const ROOT: &str = "/repository";
 
 /// Every tracked chip profile with a flash map for its images.
 pub(crate) fn flash_profiles() -> Vec<oer_tools_chip_profile::Profile> {
-    let profiles = oer_chips_family_facts::tracked::ids()
+    let profiles = oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .filter(|profile| profile.facts.flash.is_some())
@@ -410,7 +410,7 @@ pub(crate) fn held_partition_table(
 /// paths below its root: every tracked chip file, the peer chip's flash
 /// map, the partition tables and the catalog's manifests.
 fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    oer_chips_family_facts::tracked::FILES
+    oer_tools_chip_facts::tracked::FILES
         .iter()
         .copied()
         .chain([

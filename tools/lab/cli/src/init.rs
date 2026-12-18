@@ -9,7 +9,7 @@ use std::path::Path;
 
 use oer_tools_chip_profile::Profile;
 
-use oer_chips_family_facts::{BluetoothMode, Start, WifiBand};
+use oer_tools_chip_facts::{BluetoothMode, Start, WifiBand};
 use oer_tools_lab_model::Stand;
 
 use crate::Result;

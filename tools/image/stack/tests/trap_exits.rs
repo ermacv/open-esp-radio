@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use toolchain::{Build, OnFailure};
 
-use oer_chips_family_facts::Vectors;
-use oer_chips_family_render::{sections, stacks, vectors};
+use oer_tools_chip_facts::Vectors;
+use oer_tools_chip_render::{sections, stacks, vectors};
 use oer_portable_address_space::{Address, Image, Offset};
 use oer_tools_analysis_riscv_model::{Error, ErrorCode, Result};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
@@ -59,7 +59,7 @@ const VECTORS: &str = include_str!("../../../../chips/family/platform/runtime/sr
 
 /// The vectors the runtime's build generates for chip `id`.
 fn chip(id: &str) -> Vectors {
-    let (facts, _) = oer_chips_family_facts::tracked::facts(id).unwrap();
+    let (facts, _) = oer_tools_chip_facts::tracked::facts(id).unwrap();
     Vectors::of(&facts).unwrap()
 }
 
@@ -85,7 +85,7 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     let symbols = held("stack-symbols.rs", stacks::symbols(chip).as_bytes());
     let sections = held(
         "section-symbols.rs",
-        sections::runtime_symbols(&oer_chips_family_facts::sections::family().unwrap()).as_bytes(),
+        sections::runtime_symbols(&oer_tools_chip_facts::sections::family().unwrap()).as_bytes(),
     );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-riscv`'s
@@ -345,7 +345,7 @@ fn every_runtime_entry_returns_through_the_checked_exit() {
                 None => assert!(line == 0 || line >= chip.lines, "{id} slot {slot}"),
             }
         }
-        for entry in oer_chips_family_facts::roots::entry_symbols(&chip) {
+        for entry in oer_tools_chip_facts::roots::entry_symbols(&chip) {
             address(&elf, &entry);
         }
         assert_eq!(exception.frame, Offset::new(96));

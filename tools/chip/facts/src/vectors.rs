@@ -1,6 +1,6 @@
 //! The CPU lines and vector tables of a chip's harts, from its interrupt
 //! contract: the geometry the generated entries, tables and stacks follow
-//! (their text is `oer-chips-family-render`'s) and the image checks read.
+//! (their text is `oer-tools-chip-render`'s) and the image checks read.
 
 use alloc::{format, string::String};
 

@@ -39,10 +39,10 @@ pub enum After {
 
 impl After {
     /// What a write followed by `start` leaves to the start.
-    pub const fn of(start: oer_chips_family_facts::Start) -> Self {
+    pub const fn of(start: oer_tools_chip_facts::Start) -> Self {
         match start {
-            oer_chips_family_facts::Start::Reset => Self::HardReset,
-            oer_chips_family_facts::Start::PowerOn => Self::StayInBootloader,
+            oer_tools_chip_facts::Start::Reset => Self::HardReset,
+            oer_tools_chip_facts::Start::PowerOn => Self::StayInBootloader,
         }
     }
 }

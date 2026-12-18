@@ -199,7 +199,7 @@ pub struct ResetCause {
 ///
 /// Fields cannot be constructed or mutated without checking the exclusive end.
 /// ```compile_fail
-/// use oer_chips_family_facts::Region;
+/// use oer_tools_chip_facts::Region;
 /// let mut region = Region::new(1, 1).unwrap();
 /// region.length = u32::MAX;
 /// ```

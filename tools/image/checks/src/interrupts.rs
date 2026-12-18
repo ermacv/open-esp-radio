@@ -742,7 +742,7 @@ pub fn interrupt_stacks(
         for &hart in &contract.harts {
             let bounds = oer_tools_chip_profile::policy::StackBounds::runtime(
                 hart,
-                oer_chips_family_facts::stacks::Stack::Isr,
+                oer_tools_chip_facts::stacks::Stack::Isr,
             );
             let range =
                 oer_tools_analysis_elf::StorageBounds::range(&file, &bounds.bottom, &bounds.top)?;
@@ -759,7 +759,7 @@ pub fn interrupt_stacks(
         &profile,
         elf,
         crate::stack::Link {
-            stage: oer_chips_family_facts::roots::Stage::Runtime,
+            stage: oer_tools_chip_facts::roots::Stage::Runtime,
             taken,
             // A probe's bundle names no installed trap here; this reader
             // has no caller that declares one.
@@ -844,7 +844,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         &facts,
         image
             .roots
-            .address(oer_chips_family_facts::roots::RootKind::ExceptionEntry)
+            .address(oer_tools_chip_facts::roots::RootKind::ExceptionEntry)
             .ok_or("the runtime holds no declared exception entry")?,
         &mut control,
     )?;
@@ -1006,7 +1006,7 @@ pub(crate) fn cached_hook_references(
     elf: &oer_tools_analysis_elf::Executable<'_>,
     functions: &[oer_tools_image_stack::Function],
     reached: &BTreeSet<Address<Space>>,
-    memory: &oer_chips_family_facts::Memory,
+    memory: &oer_tools_chip_facts::Memory,
     accesses: &mut impl FnMut(&oer_tools_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
     use oer_tools_analysis_elf::Target;
@@ -1191,7 +1191,7 @@ pub(crate) struct ImageCode<'a> {
     pub(crate) analysis: &'a Analysis,
     pub(crate) names: &'a crate::stack::Names,
     pub(crate) resolutions: &'a oer_tools_image_stack::Resolutions,
-    pub(crate) memory: &'a oer_chips_family_facts::Memory,
+    pub(crate) memory: &'a oer_tools_chip_facts::Memory,
 }
 
 /// The references into cached data of the code that must not depend on the
@@ -1248,7 +1248,7 @@ fn panic_path_code(
     analysis: &Analysis,
     names: &crate::stack::Names,
     resolutions: &oer_tools_image_stack::Resolutions,
-    memory: &oer_chips_family_facts::Memory,
+    memory: &oer_tools_chip_facts::Memory,
 ) -> Result<HandlerCode> {
     Ok(handler_code(
         analysis,
@@ -1276,7 +1276,7 @@ fn handler_code(
     analysis: &Analysis,
     reached: &BTreeSet<Address<Space>>,
     names: &crate::stack::Names,
-    memory: &oer_chips_family_facts::Memory,
+    memory: &oer_tools_chip_facts::Memory,
 ) -> HandlerCode {
     let panicking =
         |address: Address<Space>| names.any(address, |name| name.starts_with("core::panicking::"));
@@ -1317,7 +1317,7 @@ fn handler_code(
 fn level_writers(
     dwarf: &Dwarf,
     lines: &oer_tools_image_stack::Lines,
-    interrupts: &oer_chips_family_facts::InterruptContract,
+    interrupts: &oer_tools_chip_facts::InterruptContract,
 ) -> Result<Vec<String>> {
     let writers: Vec<&str> = interrupts
         .level_writers

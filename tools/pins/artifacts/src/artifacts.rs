@@ -490,7 +490,7 @@ pub(crate) const ROOT: &str = "/repository";
 #[cfg(test)]
 pub(crate) fn repository() -> oer_tools_os_durable::Memory {
     let fs = oer_tools_os_durable::Memory::new();
-    for (path, text) in oer_chips_family_facts::tracked::FILES
+    for (path, text) in oer_tools_chip_facts::tracked::FILES
         .iter()
         .copied()
         .chain([

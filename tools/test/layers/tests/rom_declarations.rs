@@ -124,7 +124,7 @@ fn every_declared_rom_function_and_only_those_functions_has_a_fact() {
     for directory in ["chips/esp32s31", "chips/family", "oer", "examples", "hil"] {
         scan(&root.join(directory), &mut declarations);
     }
-    let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").expect("S31 facts");
+    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
     let rom = facts.rom.expect("S31 ROM");
     let exports: BTreeSet<_> = rom
         .functions
@@ -140,10 +140,10 @@ fn every_declared_rom_function_and_only_those_functions_has_a_fact() {
 
 #[test]
 fn s31_exports_no_rom_function() {
-    let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").expect("S31 facts");
+    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
     let rom = facts.rom.expect("S31 ROM");
     assert!(rom.functions.is_empty(), "{:?}", rom.functions);
-    let script = oer_chips_family_render::rom_script(&rom).expect("S31 ROM script");
+    let script = oer_tools_chip_render::rom_script(&rom).expect("S31 ROM script");
     for name in [
         "ets_delay_us",
         "ets_update_cpu_frequency",

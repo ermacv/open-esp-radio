@@ -112,10 +112,10 @@ the station it was written for is at the tag `legacy-wifi-2026-11-20`.
 ## Data and supporting files
 
 - `chips/family/facts/layers/` holds family and ISA fact layers.
-- `chips/family/render/` holds the sources generated from the facts: the
+- `tools/chip/render/` holds the sources generated from the facts: the
   layouts, linker scripts, vector tables, entries, stacks and the boot
   chain's copies and clears. It is a crate of its own for the dependency's
-  direction: it depends on the model (`chips/family/facts`), never the
+  direction: it depends on the model (`tools/chip/facts`), never the
   reverse, so the readers of the model alone (the image tools, the lab,
   the pins, Blobray) build no render. Its readers are the build scripts of
   `chips/` and `cargo registers generate`.

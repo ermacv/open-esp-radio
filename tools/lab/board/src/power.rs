@@ -323,7 +323,7 @@ impl ResetCauseField {
     pub fn resolve(
         root: &std::path::Path,
         chip: &str,
-        profile: &oer_chips_family_facts::ResetCause,
+        profile: &oer_tools_chip_facts::ResetCause,
     ) -> crate::power::Result<Self> {
         let loaded =
             oer_tools_registers_model::Chip::load(&oer_tools_os_durable::Host, root, chip)?;
@@ -333,7 +333,7 @@ impl ResetCauseField {
 
     fn of(
         model: &oer_tools_registers_model::chip_model::ChipModel,
-        profile: &oer_chips_family_facts::ResetCause,
+        profile: &oer_tools_chip_facts::ResetCause,
     ) -> std::result::Result<Self, String> {
         let (register, _) = profile
             .field

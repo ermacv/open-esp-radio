@@ -17,12 +17,12 @@ build = ["oer-chips-family-platform-layout/build"]
 oer-chips-family-platform-layout = { path = "../../../family/platform/layout" }
 
 [build-dependencies]
-oer-chips-family-facts = { path = "../../../family/facts" }
-oer-chips-family-render = { path = "../../../family/render" }
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [dev-dependencies]
-oer-chips-family-facts = { path = "../../../family/facts" }
-oer-chips-family-render = { path = "../../../family/render" }
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [lints]
 workspace = true

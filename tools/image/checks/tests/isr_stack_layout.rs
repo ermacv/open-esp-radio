@@ -101,13 +101,13 @@ fn link_guarded(
         OnFailure::Remove,
     );
     let directory = build.case("link");
-    let (facts, _) = oer_chips_family_facts::tracked::facts("esp32s31").unwrap();
-    let mut vectors = oer_chips_family_facts::Vectors::of(&facts).unwrap();
+    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
+    let mut vectors = oer_tools_chip_facts::Vectors::of(&facts).unwrap();
     vectors.harts = harts;
     vectors.boot_hart = 0;
     let stacks = held(
         "stacks",
-        oer_chips_family_render::stacks::linker(&vectors).as_bytes(),
+        oer_tools_chip_render::stacks::linker(&vectors).as_bytes(),
     );
     let strict = held("strict-text", b"");
     let strict_rodata = held("strict-rodata", b"");
@@ -323,7 +323,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
     // The checkout's layer files, compiled in.
     let tree = Memory::new();
     let root = Path::new("/checkout");
-    for (path, text) in oer_chips_family_facts::tracked::FILES {
+    for (path, text) in oer_tools_chip_facts::tracked::FILES {
         tree.put(&root.join(path), text.as_bytes()).unwrap();
     }
     for chip in ["esp32s31"] {
@@ -343,7 +343,7 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
         let mut sizes = vec![0; contract.harts.len()];
         for &hart in &contract.harts {
             let bound = if hart == 0 { 16192 } else { 1008 };
-            let usable = oer_chips_family_facts::isr_stack_with_margin(bound, margin).unwrap();
+            let usable = oer_tools_chip_facts::isr_stack_with_margin(bound, margin).unwrap();
             sizes[hart as usize] = contract.isr_stack_allocation(hart, usable).unwrap().bytes;
         }
         let bytes = link(

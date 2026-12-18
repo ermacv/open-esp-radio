@@ -18,7 +18,7 @@ and the project commands pass it to Blobray for that artifact's input
 (`--isa ROLE=ISA`).
 
 It reads chip profiles and facts through `oer-tools-chip-profile` and
-`oer-chips-family-facts`, and uses `serde`, `toml` and the host process and
+`oer-tools-chip-facts`, and uses `serde`, `toml` and the host process and
 durable-file libraries.
 
 The `cargo pins fetch` program is in `tools/pins/cli`. Vendor checks and

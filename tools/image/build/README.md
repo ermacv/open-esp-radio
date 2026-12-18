@@ -274,7 +274,7 @@ flashed the same way.
 ## Flash map
 
 Each chip's `chips/<chip>/facts/chip.toml` `[flash]` table
-([`oer-chips-family-facts`](../../../chips/family/facts/README.md)' `FlashMap`,
+([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)' `FlashMap`,
 with the flash size of the chip's module) holds the
 bootloader, partition-table, application and OTA-data offsets and the
 partition-table CSV path (`chips/<chip>/facts/partitions/`). The S31

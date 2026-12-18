@@ -18,27 +18,27 @@ use crate::{Facts, Result, Source};
 pub const FILES: &[(&str, &str)] = &[
     (
         "chips/family/facts/layers/family.toml",
-        include_str!("../layers/family.toml"),
+        include_str!("../../../../chips/family/facts/layers/family.toml"),
     ),
     (
         "chips/esp32s31/facts/chip.toml",
-        include_str!("../../../esp32s31/facts/chip.toml"),
+        include_str!("../../../../chips/esp32s31/facts/chip.toml"),
     ),
     (
         "chips/esp32s31/facts/rom-rev0.toml",
-        include_str!("../../../esp32s31/facts/rom-rev0.toml"),
+        include_str!("../../../../chips/esp32s31/facts/rom-rev0.toml"),
     ),
     (
         "chips/esp32s31/facts/stack.toml",
-        include_str!("../../../esp32s31/facts/stack.toml"),
+        include_str!("../../../../chips/esp32s31/facts/stack.toml"),
     ),
     (
         "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
-        include_str!("../../../esp32s31/facts/modules/esp32-s31-wroom.toml"),
+        include_str!("../../../../chips/esp32s31/facts/modules/esp32-s31-wroom.toml"),
     ),
     (
         "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
-        include_str!("../../../esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"),
+        include_str!("../../../../chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml"),
     ),
 ];
 

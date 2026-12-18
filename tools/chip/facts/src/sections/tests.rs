@@ -3,11 +3,11 @@ use std::{collections::BTreeSet, string::String, vec::Vec};
 use super::*;
 
 const RUNTIME: &[&str] = &[include_str!(
-    "../../../platform/layout/linker/runtime/sections.x"
+    "../../../../../chips/family/platform/layout/linker/runtime/sections.x"
 )];
 const BOOTSTRAP: &[&str] = &[
-    include_str!("../../../platform/layout/linker/bootstrap/sections.x"),
-    include_str!("../../../platform/layout/linker/bootstrap/flash-sections.x"),
+    include_str!("../../../../../chips/family/platform/layout/linker/bootstrap/sections.x"),
+    include_str!("../../../../../chips/family/platform/layout/linker/bootstrap/flash-sections.x"),
 ];
 
 fn scripts(image: SectionImage) -> &'static [&'static str] {

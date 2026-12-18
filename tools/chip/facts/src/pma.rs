@@ -1,7 +1,7 @@
 //! A secondary hart's PMA chain: the chip's `[hart-entry] pma` ranges as an
 //! ascending top-of-range chain over the family's `[pma]` CSRs, and the
 //! writes its generated entry makes (its assembly is
-//! `oer-chips-family-render`'s).
+//! `oer-tools-chip-render`'s).
 
 use alloc::{format, string::String, vec::Vec};
 

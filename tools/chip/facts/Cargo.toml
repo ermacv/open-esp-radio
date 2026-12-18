@@ -1,5 +1,5 @@
 [package]
-name = "oer-chips-family-facts"
+name = "oer-tools-chip-facts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

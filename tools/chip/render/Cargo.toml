@@ -1,5 +1,5 @@
 [package]
-name = "oer-chips-family-render"
+name = "oer-tools-chip-render"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish = false
 description = "The sources generated from the chip facts: layouts, linker scripts, vector tables and entries, stacks, the PMA program and the boot chain's copies and clears"
 
 [dependencies]
-oer-chips-family-facts = { path = "../facts" }
+oer-tools-chip-facts = { path = "../facts" }
 
 [dev-dependencies]
 syn = { version = "=2.0.119", features = ["full", "visit"] }

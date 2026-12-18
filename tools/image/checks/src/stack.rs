@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use oer_chips_family_facts::roots::{RootKind, Stage};
+use oer_tools_chip_facts::roots::{RootKind, Stage};
 use oer_tools_analysis_riscv_program::facts::ImageFacts;
 use oer_tools_image_stack::taken::Fact as Taken;
 

@@ -1,6 +1,6 @@
 # Chip facts
 
-`oer-chips-family-facts` resolves the facts of an Espressif chip from TOML
+`oer-tools-chip-facts` resolves the facts of an Espressif chip from TOML
 layers into one checked model, [`Facts`](src/lib.rs). It touches no hardware
 and no file system (a `Source` reads the files) and builds for the chip
 targets; `oer-tools-chip-profile` adds the image registry and is what the host
@@ -101,7 +101,7 @@ read back), the stack policy's analysis placeholders
 (`stacks::analysis_stack_bytes`, `stacks::analysis_isr_stack_bytes`), the
 entries' loop step (`sections::ENTRY_LOOP_STEP_BYTES`) and the tracked facts
 of a chip with the files they resolve from (`tracked::facts`). The text
-generated from them is `oer-chips-family-render`'s
+generated from them is `oer-tools-chip-render`'s
 ([its README](../render/README.md)).
 
 `lp-fast-source` is a typed chip/profile startup policy, rather than a

@@ -2,7 +2,7 @@
 //! default handler and the interrupt table's CPU lines from the facts of the
 //! chip the HAL selects through the platform port, whose build publishes its
 //! id as the port's `chip` metadata (`DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP`)
-//! (`oer_chips_family_render::vectors`):
+//! (`oer_tools_chip_render::vectors`):
 //! `vectors.rs`, `vector-tables.rs`, `vector-markers.rs`, `vectors.s`, the
 //! secondary harts' entries and roots (`secondary.s`, `secondary.rs`) and the linker script fragment
 //! `oer-staged-runtime-vectors.x`, which the runtime linker script includes
@@ -39,12 +39,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into_string()
         .map_err(|id| format!("the port's chip id {id:?} is not UTF-8"))?;
     let id = id.as_str();
-    let (facts, files) = oer_chips_family_facts::tracked::facts(id)?;
+    let (facts, files) = oer_tools_chip_facts::tracked::facts(id)?;
     // The harts the image runs (the stage-two header's used-hart word, which
     // the image pipeline sets from the image's `harts`); absent, as in a
     // build outside the pipeline, every hart of the chip.
     println!("cargo:rerun-if-env-changed={USED_HARTS}");
-    let vectors = oer_chips_family_facts::Vectors::of(&facts)?;
+    let vectors = oer_tools_chip_facts::Vectors::of(&facts)?;
     let vectors = match std::env::var(USED_HARTS) {
         Err(std::env::VarError::NotPresent) => vectors,
         Ok(mask) => vectors.used_by(
@@ -64,48 +64,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // PMA program and one `SECONDARY_ENTRY` per hart. The Rust of the
     // entries is generated always: without a secondary its one arm is `None`.
     let secondary_assembly = if vectors.secondaries().next().is_some() {
-        let pma = oer_chips_family_facts::Pma::of(&facts)?;
-        oer_chips_family_render::vectors::secondary_assembly(&vectors, &pma)
+        let pma = oer_tools_chip_facts::Pma::of(&facts)?;
+        oer_tools_chip_render::vectors::secondary_assembly(&vectors, &pma)
     } else {
         String::new()
     };
-    let secondary_rust = oer_chips_family_render::vectors::secondary_rust(&vectors);
+    let secondary_rust = oer_tools_chip_render::vectors::secondary_rust(&vectors);
     // The layout's sections are the family's: every chip shares them.
-    let sections = oer_chips_family_facts::sections::family()?;
+    let sections = oer_tools_chip_facts::sections::family()?;
     for (name, text) in [
         (
             "section-symbols.rs",
-            oer_chips_family_render::sections::runtime_symbols(&sections),
+            oer_tools_chip_render::sections::runtime_symbols(&sections),
         ),
         (
             "entry-sections.s",
-            oer_chips_family_render::sections::runtime_entry(&sections),
+            oer_tools_chip_render::sections::runtime_entry(&sections),
         ),
         ("secondary.s", secondary_assembly),
         ("secondary.rs", secondary_rust),
         (
             "vectors.rs",
-            oer_chips_family_render::vectors::rust(&vectors)?,
+            oer_tools_chip_render::vectors::rust(&vectors)?,
         ),
         (
             "vector-markers.rs",
-            oer_chips_family_render::vectors::vector_markers(&vectors),
+            oer_tools_chip_render::vectors::vector_markers(&vectors),
         ),
         (
             "vector-tables.rs",
-            oer_chips_family_render::vectors::vector_tables(&vectors)?,
+            oer_tools_chip_render::vectors::vector_tables(&vectors)?,
         ),
         (
             "stack-symbols.rs",
-            oer_chips_family_render::stacks::symbols(&vectors),
+            oer_tools_chip_render::stacks::symbols(&vectors),
         ),
         (
             "vectors.s",
-            oer_chips_family_render::vectors::assembly(&vectors),
+            oer_tools_chip_render::vectors::assembly(&vectors),
         ),
         (
             "oer-staged-runtime-vectors.x",
-            oer_chips_family_render::vectors::linker_defaults(&vectors),
+            oer_tools_chip_render::vectors::linker_defaults(&vectors),
         ),
     ] {
         std::fs::write(out.join(name), text)?;

@@ -8,7 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-use oer_chips_family_facts::{
+use oer_tools_chip_facts::{
     HandlerRegion, InterruptContract, Memory, Placement, Presence, Region, RegionName, Symbols,
 };
 use oer_tools_image_report::placement::{BootstrapPlacement, NamedSpan, Placement as Placed, Span};

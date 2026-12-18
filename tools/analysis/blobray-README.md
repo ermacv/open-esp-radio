@@ -138,7 +138,7 @@ repository root, `cargo blobray` runs `oer-tools-vendor-blobray` with the
 (`ROLE=PATH`).
 
 Use `cargo blobray` in the checkout: Cargo rebuilds the CLI when its Rust
-inputs or the tracked chip fact layers (`oer-chips-family-facts`) change. A
+inputs or the tracked chip fact layers (`oer-tools-chip-facts`) change. A
 directly invoked binary checks every layer file of a pinned input's chip
 against the one compiled in and refuses changed or newly added layers with a
 `cargo blobray` rebuild message before resolving the artifact. Both the tools

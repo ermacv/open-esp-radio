@@ -19,7 +19,7 @@ use std::{
 use oer_tools_os_durable::FileSystem;
 
 use crate::image::{Receipt, Store, Transport};
-use oer_chips_family_facts::Start;
+use oer_tools_chip_facts::Start;
 use oer_tools_lab_model::device_id::DeviceId;
 use oer_tools_lab_model::{BoardRef, ResetStep, Stand};
 

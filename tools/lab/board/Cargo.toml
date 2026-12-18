@@ -11,7 +11,7 @@ description = "Board discovery, serial consoles, resets, OpenOCD and receipted i
 [dependencies]
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 oer-tools-chip-profile = { path = "../../chip/profile" }
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layout" }
 oer-tools-lab-model = { path = "../model" }
 oer-tools-os-durable = { path = "../../os/durable" }

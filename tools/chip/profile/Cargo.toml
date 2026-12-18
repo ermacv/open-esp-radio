@@ -9,7 +9,7 @@ publish = false
 description = "The chip profiles (chip.toml) and the stack policies (stack.toml) every image tool reads"
 
 [dependencies]
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-facts = { path = "../facts" }
 oer-tools-os-durable = { path = "../../os/durable" }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }

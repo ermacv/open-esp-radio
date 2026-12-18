@@ -190,7 +190,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     );
     if let Some(geometry) = model.hart_geometry {
         output.push_str(
-            &oer_chips_family_render::hart_geometry(geometry.harts, geometry.boot_hart)
+            &oer_tools_chip_render::hart_geometry(geometry.harts, geometry.boot_hart)
                 .map_err(|e| Error::new("hart-facts", e.to_string()))?,
         );
     }

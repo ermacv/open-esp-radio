@@ -15,7 +15,7 @@ verified against its SHA-256.
   `cargo vendor-check check provenance` prints.
 - **The chip's facts must be fresh.** Before a pin is resolved, every layer
   file its chip's facts read must be the one this build compiled in
-  (`oer-chips-family-facts`). A changed or added layer is refused with a
+  (`oer-tools-chip-facts`). A changed or added layer is refused with a
   `cargo blobray` rebuild message.
 
 The general command, `blobray`

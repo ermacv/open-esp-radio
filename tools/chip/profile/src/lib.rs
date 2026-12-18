@@ -1,5 +1,5 @@
 //! The chips this repository supports, from their tracked layered facts
-//! (`oer-chips-family-facts`), and the stack policy of their image families
+//! (`oer-tools-chip-facts`), and the stack policy of their image families
 //! ([`policy`]).
 //!
 //! Every supported chip has `chips/<id>/facts/chip.toml`, its chip layer:
@@ -44,7 +44,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_chips_family_facts::{Facts, Source};
+use oer_tools_chip_facts::{Facts, Source};
 use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +56,7 @@ const CHIPS: &str = "chips";
 /// relative to the root: its layers, stack policy, partitions and ROM
 /// function summaries.
 pub fn platform_dir(id: &str) -> PathBuf {
-    PathBuf::from(oer_chips_family_facts::platform_dir(id))
+    PathBuf::from(oer_tools_chip_facts::platform_dir(id))
 }
 
 pub mod policy;
@@ -73,7 +73,7 @@ pub struct Profile {
 }
 
 /// The image registry of a chip layer: the keys
-/// [`oer_chips_family_facts::REGISTRY`] names.
+/// [`oer_tools_chip_facts::REGISTRY`] names.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registry {
@@ -117,14 +117,14 @@ struct Tree<'a> {
 }
 
 impl Source for Tree<'_> {
-    fn read(&mut self, path: &str) -> oer_chips_family_facts::Result<String> {
+    fn read(&mut self, path: &str) -> oer_tools_chip_facts::Result<String> {
         let path = self.root.join(path);
         self.inputs
             .read_to_string(self.fs, &path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()).into())
     }
 
-    fn files(&mut self, directory: &str) -> oer_chips_family_facts::Result<Vec<String>> {
+    fn files(&mut self, directory: &str) -> oer_tools_chip_facts::Result<Vec<String>> {
         let directory = self.root.join(directory);
         let entries = match self.fs.read_dir(&directory) {
             Ok(entries) => entries,
@@ -180,17 +180,17 @@ impl Profile {
     }
 
     /// The profile of `id` from the layer files this build compiled in
-    /// ([`oer_chips_family_facts::tracked`]).
+    /// ([`oer_tools_chip_facts::tracked`]).
     pub fn tracked(id: &str) -> Result<Self> {
-        Self::from_source(&mut oer_chips_family_facts::tracked::Tracked, id)
+        Self::from_source(&mut oer_tools_chip_facts::tracked::Tracked, id)
     }
 
     fn from_source(source: &mut dyn Source, id: &str) -> Result<Self> {
-        let layers = oer_chips_family_facts::load(source, id)?;
+        let layers = oer_tools_chip_facts::load(source, id)?;
         let top = layers.top().to_owned();
         let mut table = layers.table;
         let mut registry = toml::Table::new();
-        for key in oer_chips_family_facts::REGISTRY {
+        for key in oer_tools_chip_facts::REGISTRY {
             if let Some(value) = table.remove(*key) {
                 registry.insert((*key).to_owned(), value);
             }
@@ -260,7 +260,7 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
     let mut ids = Vec::new();
     for name in fs.read_dir(&root.join(CHIPS))? {
         let id = name.to_string_lossy().into_owned();
-        if is_file(fs, &root.join(oer_chips_family_facts::chip_file(&id))) {
+        if is_file(fs, &root.join(oer_tools_chip_facts::chip_file(&id))) {
             ids.push(id);
         }
     }
@@ -323,7 +323,7 @@ mod tests {
     fn repository() -> Memory {
         let fs = Memory::new();
         let root = Path::new(ROOT);
-        for (path, text) in oer_chips_family_facts::tracked::FILES
+        for (path, text) in oer_tools_chip_facts::tracked::FILES
             .iter()
             .copied()
             .chain([(
@@ -384,7 +384,7 @@ mod tests {
             let facts = &chip.facts;
             assert_eq!(*chip, Profile::tracked(&facts.id).unwrap(), "{}", facts.id);
             assert!(
-                oer_chips_family_facts::valid_identifier(&facts.family),
+                oer_tools_chip_facts::valid_identifier(&facts.family),
                 "{}",
                 facts.id
             );

@@ -224,7 +224,7 @@ impl CheckOutcome {
 }
 
 /// The ROM ranges of `profile`'s chip no image may call into.
-fn forbidden_rom(profile: &oer_tools_chip_profile::Profile) -> &[oer_chips_family_facts::RomRange] {
+fn forbidden_rom(profile: &oer_tools_chip_profile::Profile) -> &[oer_tools_chip_facts::RomRange] {
     profile.facts.rom.as_ref().map_or(&[], |rom| &rom.forbidden)
 }
 
@@ -347,7 +347,7 @@ fn rom_code(
     fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     profile: &Profile,
-) -> Result<Vec<oer_chips_family_facts::Region>> {
+) -> Result<Vec<oer_tools_chip_facts::Region>> {
     let Some(rom) = &profile.facts.rom else {
         return Ok(Vec::new());
     };
@@ -362,7 +362,7 @@ fn rom_code(
     elf.sections()
         .filter(|section| section.allocated && section.executable && section.size > 0)
         .map(|section| {
-            Ok(oer_chips_family_facts::Region::new(
+            Ok(oer_tools_chip_facts::Region::new(
                 u32::try_from(section.address)?,
                 u32::try_from(section.size)?,
             )?)
@@ -748,7 +748,7 @@ impl Gates {
             let oer_tools_chip_profile::policy::StackBounds { bottom, top } =
                 oer_tools_chip_profile::policy::StackBounds::runtime(
                     allocation.hart,
-                    oer_chips_family_facts::stacks::Stack::Main,
+                    oer_tools_chip_facts::stacks::Stack::Main,
                 );
             let names = [bottom, top];
             image_profile
@@ -811,7 +811,7 @@ impl Gates {
             profile,
             input.elf,
             crate::stack::Link {
-                stage: oer_chips_family_facts::roots::Stage::Runtime,
+                stage: oer_tools_chip_facts::roots::Stage::Runtime,
                 taken: input.taken,
                 installed: input.installed,
             },
@@ -991,7 +991,7 @@ impl Gates {
                 (Some(memory), Some(placement)) => ran((|| -> Result<()> {
                     let rom = if placement
                         .interrupt_handlers
-                        .contains(&oer_chips_family_facts::HandlerRegion::Rom)
+                        .contains(&oer_tools_chip_facts::HandlerRegion::Rom)
                     {
                         rom_code(parent, input.fs, input.root, profile)?
                     } else {
@@ -1064,7 +1064,7 @@ impl Gates {
             input.profile,
             input.elf,
             crate::stack::Link {
-                stage: oer_chips_family_facts::roots::Stage::Bootstrap,
+                stage: oer_tools_chip_facts::roots::Stage::Bootstrap,
                 taken: input.taken,
                 installed: input.installed,
             },
@@ -1144,7 +1144,7 @@ impl Gates {
                             .ok_or("boot task stack is missing")?;
                         let top = oer_tools_chip_profile::policy::StackBounds::runtime(
                             boot_hart,
-                            oer_chips_family_facts::stacks::Stack::Main,
+                            oer_tools_chip_facts::stacks::Stack::Main,
                         )
                         .top;
                         let stage_two = input.fs.read(stage_two).map_err(|error| {

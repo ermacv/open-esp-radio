@@ -9,7 +9,7 @@ publish = false
 description = "An image's record: one typed value of everything the image pipeline's checks and reports know about one image build, written as report.json"
 
 [dependencies]
-oer-chips-family-facts = { path = "../../../chips/family/facts" }
+oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-os-durable = { path = "../../os/durable" }
 serde = { workspace = true, features = ["derive"] }
