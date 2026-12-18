@@ -303,7 +303,7 @@ impl Board {
         let Some(profile) = chips.iter().find(|profile| profile.facts.id == self.chip) else {
             return if self.roles.contains(&BoardRole::Dut) {
                 Err(format!(
-                    "board `{name}`: chip `{}` has no profile (portable/{}/platform/chip.toml)",
+                    "board `{name}`: chip `{}` has no profile (chips/{}/facts/chip.toml)",
                     self.chip, self.chip
                 )
                 .into())
@@ -1013,7 +1013,7 @@ client_address = "192.168.77.2/24"
         dut.roles = vec![BoardRole::Dut];
         assert_eq!(
             dut.validate_chip(&chips).unwrap_err().to_string(),
-            "board `c5-a`: chip `esp32c5` has no profile (portable/esp32c5/platform/chip.toml)"
+            "board `c5-a`: chip `esp32c5` has no profile (chips/esp32c5/facts/chip.toml)"
         );
         stand.board("s31-a").unwrap().validate_chip(&chips).unwrap();
     }
