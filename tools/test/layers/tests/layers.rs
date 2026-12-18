@@ -5674,7 +5674,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 363, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
-    ("radio/ieee80211/dma/transmit.rs", 597, TX_CHAIN_ATOMS),
+    ("radio/ieee80211/dma/transmit.rs", 632, TX_CHAIN_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 213, PHY_DRIVER),
@@ -9424,8 +9424,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/transmit.rs",
         "unsafe_code",
-        1,
-        "the transmit chain's release proof: one of its three ends",
+        3,
+        "the transmit chain's release proof after its abort / the transmit chain's release proof after its detach / the transmit chain's release proof after the MAC's reset",
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",

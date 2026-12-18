@@ -338,15 +338,18 @@ limits; `Rearmable`, the re-arm's), their constructors private to it, and
   `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
   `HW_RST_WIFIMAC_RUNNING_RX_20261119`).
 
-The HAL's transmit chain (`radio::ieee80211::dma::transmit`) makes one
-release proof, `Released::assume` for every lent seat of the chain, in the
-one private function its three ends call. Each end takes the queue's busy
-right (`TxBusy<Q>`), which only the chain's start of that queue gives, and
-names its observation: the detach after a taken completion with ENABLE and
-VALID read clear (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`), the vendor's
-abort that found VALID set (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`),
-and the queue's part of the MAC block's reset after a stop (`TxReset<Q>`,
-`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`).
+The HAL's transmit chain (`radio::ieee80211::dma::transmit`) makes three
+release proofs, one for each of its ends, each a `Released::assume` for
+every lent seat with its own observation. Each end takes the queue's busy
+right (`TxBusy<Q>`), which only the chain's start of that queue gives: the
+detach after a taken completion with ENABLE and VALID read clear
+(`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`), the vendor's abort that found
+VALID set (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`), and the queue's
+part of the MAC block's reset after a stop (`TxReset<Q>`,
+`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). That the right and the
+reset's part are of the MAC's present opening is an assumption no type
+holds yet, on the receive side as well; the proof of "down" a start takes
+holds it.
 
 `oer-portable-memory::Occupied` is a place that holds a value, the handle a
 filling of `&mut MaybeUninit<T>` gives: three sites, its two dereferences

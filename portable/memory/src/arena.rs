@@ -197,20 +197,23 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
-    /// Lend a held buffer to the hardware from where `span` begins: the
-    /// handle goes, and the address of the span's first byte is the HAL's
-    /// to publish. A transmit buffer whose frame starts inside it (a front
-    /// written flush against its body) is read from there. A span holds a
-    /// byte of its buffer by its type unless it is empty: an empty span,
-    /// which may end the buffer, gives the buffer's first byte, so the
-    /// address lies in the buffer's place either way.
-    pub fn lend_span(
+    /// Lend a held buffer to the hardware from its byte `first`: the
+    /// handle goes, and that byte's address is the HAL's to publish. A
+    /// transmit buffer whose frame starts inside it (a front written flush
+    /// against its body) is read from there. `first` names a byte of the
+    /// buffer by its type (`SIZE` is the brand's buffer, checked when this
+    /// is built), so the address lies in the buffer's place.
+    pub fn lend_at<const SIZE: usize>(
         &self,
         handle: Handle<B>,
-        span: Span<B>,
+        first: oer_portable_bounded::Index<SIZE>,
     ) -> (Lent<B>, DmaWindowAddress<B::Window>) {
-        let within = if span.is_empty() { 0 } else { span.start };
-        let offset = buffer_offset::<B>(handle.index).wrapping_add(u32::from(within));
+        const {
+            if SIZE != B::SIZE {
+                panic!("a byte's index counts the bytes of the brand's buffer")
+            }
+        }
+        let offset = buffer_offset::<B>(handle.index).wrapping_add(first.to_u32());
         (
             Lent {
                 index: handle.index,

@@ -225,29 +225,28 @@ pub enum TxHoldRefused {
 }
 
 /// A frame laid out in its buffer, the CPU's.
-struct Laid<B: Brand> {
+struct Laid<B: Brand, const SIZE: usize> {
     handle: Handle<B>,
-    /// From the entry's first byte, the descriptor's capacity: what the MAC
-    /// reads.
-    from: Span<B>,
+    /// The entry's first byte in the buffer: where the MAC begins to read.
+    first: Index<SIZE>,
     /// The descriptor's word 0: its capacity, the transfer, owned and last.
     word: WifiTxDmaDescriptorControl,
 }
 
 /// A frame lent to the MAC: what it was before its lending.
-struct OnLoan<B: Brand> {
+struct OnLoan<B: Brand, const SIZE: usize> {
     lent: Lent<B>,
     /// The handle's span before the lending, which its release gives back.
     span: Span<B>,
-    from: Span<B>,
+    first: Index<SIZE>,
     word: WifiTxDmaDescriptorControl,
 }
 
 /// A chain's seat.
-enum Seat<B: Brand> {
+enum Seat<B: Brand, const SIZE: usize> {
     Empty,
-    Held(Laid<B>),
-    Lent(OnLoan<B>),
+    Held(Laid<B, SIZE>),
+    Lent(OnLoan<B, SIZE>),
 }
 
 /// A taken completion of queue `Q`, which the detach takes.
@@ -273,26 +272,22 @@ pub enum TxAborted<Q: TxQueue> {
     NoEdge(TxBusy<Q>),
 }
 
-/// Which end released the chain, named for its proof.
-#[derive(Clone, Copy)]
-enum Ended {
-    /// The completion taken, then the detach with ENABLE and VALID clear.
-    Detached,
-    /// The vendor's abort found VALID set.
-    Aborted,
-    /// The MAC block's reset after a stop.
-    Reset,
-}
-
-/// One queue's transmit chain: `N` seats over the arena `B`.
-pub struct TxChain<B: Brand, const BYTES: usize, const N: usize, Q: TxQueue> {
+/// One queue's transmit chain: `N` seats over the arena `B`, whose
+/// buffers are `SIZE` bytes each.
+///
+/// The seats' order is the chain's order on the air: `start` links the
+/// held seats in their order, and `hold` takes the seat after the last
+/// one not empty, so the order of the seats is the order of the holds. A
+/// seat emptied in the middle by [`Self::give_back`] is a hole the links
+/// pass over; no hold fills it while a later seat is not empty.
+pub struct TxChain<B: Brand, const BYTES: usize, const SIZE: usize, const N: usize, Q: TxQueue> {
     table: TxTable<N>,
     arena: Arena<B, BYTES>,
-    seats: [Seat<B>; N],
+    seats: [Seat<B, SIZE>; N],
     queue: PhantomData<fn() -> Q>,
 }
 
-impl<B, const BYTES: usize, const N: usize, Q> TxChain<B, BYTES, N, Q>
+impl<B, const BYTES: usize, const SIZE: usize, const N: usize, Q> TxChain<B, BYTES, SIZE, N, Q>
 where
     B: Brand<Window = DmaWindow>,
     Q: TxQueue,
@@ -325,8 +320,9 @@ where
     }
 
     /// Lay the frame `mpdu` out in `handle`'s buffer (the entry before it,
-    /// the MIC and FCS room after it zeroed) and hold it in the first empty
-    /// seat: the next start lends it.
+    /// the MIC and FCS room after it zeroed) and hold it in the seat after
+    /// the last one not empty: the next start lends it after every frame
+    /// held before it.
     ///
     /// # Errors
     ///
@@ -338,12 +334,12 @@ where
         entry: TxEntry,
         capacity: TxCapacity,
     ) -> Result<Index<N>, (TxHoldRefused, Handle<B>)> {
-        let Some(at) = self
+        let after_last = self
             .seats
             .iter()
-            .position(|seat| matches!(seat, Seat::Empty))
-            .and_then(|at| Index::<N>::new(at).ok())
-        else {
+            .rposition(|seat| !matches!(seat, Seat::Empty))
+            .map_or(Some(0), |last| last.checked_add(1));
+        let Some(at) = after_last.and_then(|at| Index::<N>::new(at).ok()) else {
             return Err((TxHoldRefused::Full, handle));
         };
         let Some(entry_at) = mpdu.at.checked_sub(TX_ENTRY_BYTES) else {
@@ -364,16 +360,22 @@ where
             Ok(frame) => frame,
             Err(refused) => return Err((TxHoldRefused::Frame(refused), handle)),
         };
-        let capacity = frame.descriptor_capacity() as usize;
-        let (Some(from), Some(word)) = (
-            start
-                .checked_add(entry_at)
-                .and_then(|first| Span::new(first, capacity)),
-            tx_owned_word(frame.descriptor_capacity(), frame.transfer_length()),
-        ) else {
+        // The frame was laid out from `entry_at`, so that byte is the
+        // buffer's: an index past it would have left no room to lay out.
+        let Some(first) = start
+            .checked_add(entry_at)
+            .and_then(|first| Index::<SIZE>::new(first).ok())
+        else {
+            return Err((TxHoldRefused::Frame(TxFrameRefused::BufferTooSmall), handle));
+        };
+        let Some(word) = tx_owned_word(frame.descriptor_capacity(), frame.transfer_length()) else {
             return Err((TxHoldRefused::Capacity, handle));
         };
-        *at.slot(&mut self.seats) = Seat::Held(Laid { handle, from, word });
+        *at.slot(&mut self.seats) = Seat::Held(Laid {
+            handle,
+            first,
+            word,
+        });
         Ok(at)
     }
 
@@ -412,15 +414,19 @@ where
             .zip(self.table.descriptors.chain.iter().zip(&self.table.links));
         for (seat, (descriptor, link)) in lanes.rev() {
             *seat = match replace(seat, Seat::Empty) {
-                Seat::Held(Laid { handle, from, word }) => {
+                Seat::Held(Laid {
+                    handle,
+                    first,
+                    word,
+                }) => {
                     let span = handle.span();
-                    let (lent, address) = arena.lend_span(handle, from);
+                    let (lent, address) = arena.lend_at(handle, first);
                     descriptor.publish_owned(word, address, next);
                     next = Some(*link);
                     Seat::Lent(OnLoan {
                         lent,
                         span,
-                        from,
+                        first,
                         word,
                     })
                 }
@@ -487,7 +493,25 @@ where
         match engine.detach(Q::INDEX) {
             Ok(()) => {
                 let TxBusy { .. } = busy;
-                self.release(Ended::Detached);
+                self.release(|lent, span| {
+                    #[expect(
+                        unsafe_code,
+                        reason = "the transmit chain's release proof after its detach"
+                    )]
+                    // SAFETY: the completion of queue `Q` was taken and its
+                    // detach read ENABLE and VALID clear, after which the MAC
+                    // wrote nothing into the chain and read nothing of it
+                    // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). A seat is
+                    // lent only by `start`, which took `Q`'s idle right and
+                    // gave the busy one this detach took, so every lent seat
+                    // lies on that chain. That the right is of this opening
+                    // of the MAC is an assumption no type holds until step 13.
+                    // The MAC only reads a transmit buffer: its bytes are the
+                    // CPU's as they were lent, over the handle's own span.
+                    unsafe {
+                        Released::assume(lent, span)
+                    }
+                });
                 Ok(TxIdle::new())
             }
             Err(stuck) => Err((stuck, busy)),
@@ -506,7 +530,25 @@ where
         match engine.abort(Q::INDEX, cause, counter) {
             Abort::Aborted => {
                 let TxBusy { .. } = busy;
-                self.release(Ended::Aborted);
+                self.release(|lent, span| {
+                    #[expect(
+                        unsafe_code,
+                        reason = "the transmit chain's release proof after its abort"
+                    )]
+                    // SAFETY: the vendor's abort of queue `Q` found VALID set
+                    // and disabled the queue, after which the MAC wrote
+                    // nothing into the chain and read nothing of it
+                    // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). A seat
+                    // is lent only by `start`, which took `Q`'s idle right and
+                    // gave the busy one this abort took, so every lent seat
+                    // lies on that chain. That the right is of this opening
+                    // of the MAC is an assumption no type holds until step 13.
+                    // The MAC only reads a transmit buffer: its bytes are the
+                    // CPU's as they were lent, over the handle's own span.
+                    unsafe {
+                        Released::assume(lent, span)
+                    }
+                });
                 TxAborted::Released(TxIdle::new())
             }
             Abort::OnAir => TxAborted::OnAir(busy),
@@ -522,7 +564,25 @@ where
         match right {
             TxRight::Idle(TxIdle { .. }) | TxRight::Busy(TxBusy { .. }) => {}
         }
-        self.release(Ended::Reset);
+        self.release(|lent, span| {
+            #[expect(
+                unsafe_code,
+                reason = "the transmit chain's release proof after the MAC's reset"
+            )]
+            // SAFETY: the MAC block's reset after a stop ended queue `Q`'s
+            // chain and the MAC writes nothing into it
+            // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). A seat is lent
+            // only by `start`, which took `Q`'s idle right; that right, idle
+            // or busy, came here with the reset's part of `Q`, so every lent
+            // seat lies on a chain the reset ended. That the part and the
+            // right are of this opening of the MAC is an assumption no type
+            // holds until step 13. The MAC only reads a transmit buffer: its
+            // bytes are the CPU's as they were lent, over the handle's own
+            // span.
+            unsafe {
+                Released::assume(lent, span)
+            }
+        });
     }
 
     /// The chain taken apart after the MAC block's reset: every frame's
@@ -549,47 +609,22 @@ where
         (TxChainParts { table, arena }, place)
     }
 
-    /// Every lent seat held again, its handle's span as before its lending.
-    fn release(&mut self, ended: Ended) {
+    /// Every lent seat held again, its handle's span as before its lending,
+    /// by the release proof of the end that calls it.
+    fn release(&mut self, mut proof: impl FnMut(Lent<B>, Span<B>) -> Released<B>) {
         let arena = &self.arena;
         for seat in &mut self.seats {
             *seat = match replace(seat, Seat::Empty) {
                 Seat::Lent(OnLoan {
                     lent,
                     span,
-                    from,
+                    first,
                     word,
-                }) => {
-                    let (Ended::Detached | Ended::Aborted | Ended::Reset) = ended;
-                    #[expect(
-                        unsafe_code,
-                        reason = "the transmit chain's release proof: one of its three ends"
-                    )]
-                    // SAFETY: a seat is lent only by `start`, which takes the
-                    // queue's idle right and gives the busy one; `release` is
-                    // called only by the three ends, each of which takes that
-                    // busy right of the queue `Q` (or the reset's part with
-                    // the right, idle or busy), so every lent seat lies on the
-                    // chain the queue was started on. `Detached`: the
-                    // completion was taken and the disable read ENABLE and
-                    // VALID clear, after which the MAC wrote nothing into the
-                    // chain and read nothing of it
-                    // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). `Aborted`:
-                    // the vendor's abort found VALID set and disabled the
-                    // queue, after which the same held
-                    // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`).
-                    // `Reset`: the MAC block's reset after a stop ended the
-                    // queue's chain and the MAC writes nothing into it
-                    // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). The
-                    // MAC only reads a transmit buffer, so its bytes are the
-                    // CPU's as they were lent, over the handle's own span.
-                    let released = unsafe { Released::assume(lent, span) };
-                    Seat::Held(Laid {
-                        handle: arena.reclaim(released),
-                        from,
-                        word,
-                    })
-                }
+                }) => Seat::Held(Laid {
+                    handle: arena.reclaim(proof(lent, span)),
+                    first,
+                    word,
+                }),
                 kept => kept,
             };
         }
