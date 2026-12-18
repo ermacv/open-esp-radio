@@ -22,7 +22,7 @@ use crate::{channel::ChannelRequest, fault::PhyFault, state::PhyState};
 mod owner;
 pub use owner::{
     PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
-    switch_channel, track, wake,
+    switch_channel, track, trial_read_analog, wake,
 };
 mod domain;
 pub use domain::register_state;

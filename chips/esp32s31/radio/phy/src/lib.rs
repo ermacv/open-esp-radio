@@ -159,7 +159,7 @@ pub use target_port::{
 };
 pub use target_port::{
     PhyPlace, Registered, RfClosed, RfOpen, close, measure_temperature, register, select_channel,
-    switch_channel, track, wake,
+    switch_channel, track, trial_read_analog, wake,
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};

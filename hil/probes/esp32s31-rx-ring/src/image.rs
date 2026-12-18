@@ -1169,6 +1169,13 @@ pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     RestoreTable(service::RestoreTable),
     LastPassed(service::LastPassed),
+    Peeked(service::Peeked),
+}
+
+impl From<service::Peeked> for Answer {
+    fn from(answer: service::Peeked) -> Self {
+        Self::Peeked(answer)
+    }
 }
 
 impl From<service::LastPassed> for Answer {
@@ -1318,6 +1325,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::LevelRestarted(answer) => frame.write(answer),
             Self::RestoreTable(answer) => frame.write(answer),
             Self::LastPassed(answer) => frame.write(answer),
+            Self::Peeked(answer) => frame.write(answer),
         }
     }
 }
@@ -1917,6 +1925,55 @@ fn refuse(
             answer(identity, || service::RestoreTable::Refused(refusal));
         }
         ReceiverCommand::LastPass(_) => answer(identity, || service::LastPassed::Refused(refusal)),
+        ReceiverCommand::Peek(_) => answer(identity, || service::Peeked::Refused(refusal)),
+    }
+}
+
+/// TRIAL (tasks/694, not for a PR): one page of a peek table's values,
+/// read now on the open RF: each word once, each analog byte whole;
+/// `u32::MAX` where an analog transaction did not end.
+#[expect(unsafe_code, reason = "tasks/694 trial: volatile reads of the table's words")]
+fn peek<T>(
+    open: &mut oer_chips_esp32s31_radio_phy::RfOpen<'_, '_, T>,
+    request: service::Peek,
+) -> service::Peeked
+where
+    T: oer_portable_clock::Clock
+        + oer_portable_settle::SettleCounter
+        + oer_chips_esp32s31_radio_phy::wait::WaitTally,
+{
+    let length = match request.table {
+        service::PeekTable::Words => service::PEEK_WORDS.len(),
+        service::PeekTable::Analog => service::PEEK_ANALOG.len(),
+    };
+    let pages = length.div_ceil(service::PEEK_PAGE);
+    let page = usize::from(request.page);
+    if page >= pages {
+        return service::Peeked::Refused(Refusal::NoSuchPage);
+    }
+    let mut values = heapless::Vec::new();
+    let first = page.saturating_mul(service::PEEK_PAGE);
+    let end = length.min(first.saturating_add(service::PEEK_PAGE));
+    for at in first..end {
+        let value = match request.table {
+            service::PeekTable::Words => service::PEEK_WORDS.get(at).map_or(u32::MAX, |&address| {
+                // SAFETY: trial, not for a PR: one volatile read of a word the
+                // registration wrote, its block clocked while RF is open.
+                unsafe { core::ptr::read_volatile(address as usize as *const u32) }
+            }),
+            service::PeekTable::Analog => {
+                service::PEEK_ANALOG.get(at).map_or(u32::MAX, |&(block, index)| {
+                    oer_chips_esp32s31_radio_phy::trial_read_analog(open, block, index)
+                        .map_or(u32::MAX, u32::from)
+                })
+            }
+        };
+        let _ = values.push(value);
+    }
+    service::Peeked::Page {
+        page: request.page,
+        pages: u16::try_from(pages).unwrap_or(u16::MAX),
+        values,
     }
 }
 
@@ -2677,6 +2734,10 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 Some(pass) => service::LastPassed::Passed(pass),
                 None => service::LastPassed::NoPass,
             }),
+            ReceiverCommand::Peek(request) => answer(id, || match &mut receiving {
+                Receiving::Up { open, .. } => peek(open, request),
+                Receiving::Stopped => service::Peeked::Refused(Refusal::Down),
+            }),
             ReceiverCommand::Turn(request) => {
                 let places = TurnPlaces {
                     turns: &mut turns,
@@ -2816,7 +2877,8 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     | ReceiverCommand::LevelWait(_)
                     | ReceiverCommand::LevelRestart(_)
                     | ReceiverCommand::RestoreFields(_)
-                    | ReceiverCommand::LastPass(_) => {}
+                    | ReceiverCommand::LastPass(_)
+                    | ReceiverCommand::Peek(_) => {}
                 }
             }
         }

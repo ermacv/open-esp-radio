@@ -142,6 +142,30 @@ where
     }
 }
 
+/// TRIAL (tasks/694, not for a PR): one analog byte at (`block`, `index`),
+/// read whole on the open RF; none where no host serves the block or the
+/// transaction did not end.
+pub fn trial_read_analog<T>(open: &mut RfOpen<'_, '_, T>, block: u8, index: u8) -> Option<u8>
+where
+    T: oer_portable_clock::Clock + oer_portable_settle::SettleCounter + crate::wait::WaitTally,
+{
+    let byte = oer_chips_esp32s31_hal::peripherals::analog_bus::routed(
+        crate::analog::i2c::Address::new(block, index),
+    )?;
+    let (parts, on) = open.parts_and_clock();
+    let timer = parts.timer;
+    let mut hardware = parts.module.hardware(on);
+    let mut record = crate::record::PhyRecord::CLEAN;
+    crate::analog::i2c::read_byte(
+        timer,
+        &mut hardware,
+        byte,
+        &mut record,
+        crate::record::WaitSite::RxGain,
+    )
+    .ok()
+}
+
 /// A completed registration: the guard that RF is open, and what the
 /// registration produced.
 #[must_use = "letting the guard go takes the PHY down"]

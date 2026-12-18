@@ -82,6 +82,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint Peek = "radio-pair/peek" => Peeked;
+    topic Peeked = "radio-pair/peeked";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1681,8 +1683,114 @@ oer_protocols_hil_agent::service! {
         LevelRestart(LevelRestart) => command level_restart,
         RestoreFields(RestoreFields) => command restore_fields,
         LastPass(LastPass) => command last_pass,
+        Peek(Peek) => command peek,
     }
 }
+
+/// TRIAL (tasks/694, not for a PR): which table a [`Peek`] reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum PeekTable {
+    /// [`PEEK_WORDS`], each word read once.
+    Words,
+    /// [`PEEK_ANALOG`], each byte read on the analog bus; `u32::MAX` where
+    /// its transaction did not end.
+    Analog,
+}
+
+/// TRIAL (tasks/694): a page of a table's values, read while up, in the
+/// table's order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Peek {
+    pub table: PeekTable,
+    pub page: u16,
+}
+
+/// TRIAL (tasks/694): the values a [`Peeked`] page carries.
+pub const PEEK_PAGE: usize = 40;
+
+/// TRIAL (tasks/694): the answer to [`Peek`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Peeked {
+    Page {
+        page: u16,
+        pages: u16,
+        values: heapless::Vec<u32, PEEK_PAGE>,
+    },
+    Refused(Refusal),
+}
+
+/// TRIAL (tasks/694): the numbers of a table file, comments skipped, each
+/// decimal or `0x` hexadecimal and ended by a comma.
+const fn peek_numbers<const N: usize>(text: &str) -> [u32; N] {
+    let bytes = text.as_bytes();
+    let mut out = [0u32; N];
+    let mut count = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'/' && at + 1 < bytes.len() && bytes[at + 1] == b'*' {
+            at += 2;
+            while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') {
+                at += 1;
+            }
+            at += 2;
+        } else if byte.is_ascii_digit() {
+            let mut value: u32 = 0;
+            let mut radix = 10;
+            if byte == b'0' && at + 1 < bytes.len() && bytes[at + 1] == b'x' {
+                radix = 16;
+                at += 2;
+            }
+            while at < bytes.len() && bytes[at].is_ascii_hexdigit() {
+                let digit = match bytes[at] {
+                    b'0'..=b'9' => bytes[at] - b'0',
+                    b'a'..=b'f' => bytes[at] - b'a' + 10,
+                    _ => bytes[at] - b'A' + 10,
+                };
+                if digit >= radix as u8 {
+                    panic!("a table's digit outside its radix");
+                }
+                value = value * radix + digit as u32;
+                at += 1;
+            }
+            if count == N {
+                panic!("a table holds more numbers than its length");
+            }
+            out[count] = value;
+            count += 1;
+        } else {
+            at += 1;
+        }
+    }
+    if count != N {
+        panic!("a table holds fewer numbers than its length");
+    }
+    out
+}
+
+/// TRIAL (tasks/694): the words a registration changes, by absolute
+/// address: `peek-words.inc`, the file the vendor peer reads too.
+pub const PEEK_WORDS: [u32; 109] = const { peek_numbers::<109>(include_str!("peek-words.inc")) };
+
+const PEEK_ANALOG_FLAT: [u32; 126] =
+    const { peek_numbers::<126>(include_str!("peek-analog.inc")) };
+
+/// TRIAL (tasks/694): the analog registers a registration changes, (block,
+/// index): `peek-analog.inc`, the file the vendor peer reads too.
+pub const PEEK_ANALOG: [(u8, u8); 63] = const {
+    let mut out = [(0u8, 0u8); 63];
+    let mut at = 0;
+    while at < 63 {
+        let block = PEEK_ANALOG_FLAT[2 * at];
+        let index = PEEK_ANALOG_FLAT[2 * at + 1];
+        if block > 0xff || index > 0xff {
+            panic!("an analog address outside a byte");
+        }
+        out[at] = (block as u8, index as u8);
+        at += 1;
+    }
+    out
+};
 
 #[cfg(test)]
 mod tests;
