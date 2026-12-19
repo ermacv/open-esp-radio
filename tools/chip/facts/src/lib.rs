@@ -1124,6 +1124,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_pointer_is_the_isa_s_xlen_and_the_word_is_32_bits() {
+        assert_eq!(Widths::of("rv32imac").unwrap().pointer_bytes, 4);
+        assert_eq!(Widths::of("rv64gc").unwrap().pointer_bytes, 8);
+        assert!(Widths::of("rv33i").is_err());
+        assert_eq!(Widths::WORD_BYTES, 4);
+    }
+
+    #[test]
+    fn the_stage_two_offsets_follow_the_words_order() {
+        let stated = StageTwo {
+            magic: 1,
+            abi_version: 2,
+            words: HeaderWord::ALL.to_vec(),
+            header_bytes: 0,
+            magic_offset: 0,
+            abi_version_offset: 0,
+            header_size_offset: 0,
+            crc_offset: 0,
+        };
+        let derived = stated.clone().derived(4).unwrap();
+        assert_eq!(
+            (
+                derived.header_bytes,
+                derived.magic_offset,
+                derived.abi_version_offset,
+                derived.header_size_offset,
+                derived.crc_offset
+            ),
+            (48, 0, 4, 28, 44)
+        );
+        let mut moved = stated.clone();
+        moved.words.rotate_left(1);
+        let moved = moved.derived(4).unwrap();
+        assert_eq!((moved.magic_offset, moved.crc_offset), (44, 40));
+        // A word named twice, or not at all, is refused.
+        let mut twice = stated.clone();
+        twice.words[1] = HeaderWord::Magic;
+        assert!(twice.derived(4).is_err());
+        let mut missing = stated;
+        missing.words.pop();
+        assert!(missing.derived(4).is_err());
+    }
+
+    #[test]
     fn the_rust_target_is_within_the_harts_isa() {
         assert!(facts(CHIP).is_ok());
         let wider = CHIP.replace("'rv32imac'", "'rv32imafc_zicsr_zifencei'");

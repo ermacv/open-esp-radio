@@ -608,12 +608,24 @@ mod tests {
         assert_eq!(
             (
                 vectors::assembly(&again),
-                vectors::linker_defaults(&again),
+                vectors::linker_defaults(
+                    &again,
+                    &oer_tools_chip_facts::sections::family()
+                        .unwrap()
+                        .link
+                        .symbols
+                ),
                 vectors::rust(&again).ok()
             ),
             (
                 vectors::assembly(&s31),
-                vectors::linker_defaults(&s31),
+                vectors::linker_defaults(
+                    &s31,
+                    &oer_tools_chip_facts::sections::family()
+                        .unwrap()
+                        .link
+                        .symbols
+                ),
                 vectors::rust(&s31).ok()
             )
         );
@@ -640,7 +652,13 @@ mod tests {
         assert_eq!(entries(&chip).len(), 94);
         for text in [
             vectors::vector_markers(&one),
-            vectors::linker_defaults(&one),
+            vectors::linker_defaults(
+                &one,
+                &oer_tools_chip_facts::sections::family()
+                    .unwrap()
+                    .link
+                    .symbols,
+            ),
         ] {
             assert!(!text.contains("_h1_"), "{text}");
             assert!(text.contains("_h0_l47"), "{text}");
@@ -703,8 +721,21 @@ mod tests {
             vectors.harts = harts;
             vectors.boot_hart = harts - 1;
             vectors.used = (1 << harts) - 1;
-            let defaults = vectors::linker_defaults(&vectors);
-            let coverage = stacks::coverage(&vectors).unwrap();
+            let defaults = vectors::linker_defaults(
+                &vectors,
+                &oer_tools_chip_facts::sections::family()
+                    .unwrap()
+                    .link
+                    .symbols,
+            );
+            let coverage = stacks::coverage(
+                &vectors,
+                &oer_tools_chip_facts::sections::family()
+                    .unwrap()
+                    .link
+                    .symbols,
+            )
+            .unwrap();
             let symbols = stacks::symbols(&vectors);
             let tables = vectors::vector_tables(&vectors).expect("vector tables");
             let markers = vectors::vector_markers(&vectors);
@@ -763,7 +794,14 @@ mod tests {
         }
         let vectors = Vectors::of(&tracked("esp32s31")).unwrap();
         assert!(
-            stacks::coverage(&vectors).unwrap()
+            stacks::coverage(
+                &vectors,
+                &oer_tools_chip_facts::sections::family()
+                    .unwrap()
+                    .link
+                    .symbols
+            )
+            .unwrap()
                 == include_str!("../../../../chips/family/platform/layout/stack-coverage.toml"),
             "chips/family/platform/layout/stack-coverage.toml is not the facts': run \
              `cargo registers generate --chip esp32s31`"

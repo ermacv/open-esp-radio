@@ -22,8 +22,8 @@ use alloc::{
 };
 
 use oer_tools_chip_facts::sections::{
-    Alignment, AtBoot, Body, Bytes, Carries, Input, Layout, Least, LinkAccess, LinkRegion, Output as Row,
-    OutputPlace, Property, Section, SectionImage,
+    Alignment, AtBoot, Body, Bytes, Carries, Input, Layout, Least, LinkAccess, LinkRegion,
+    Output as Row, OutputPlace, Property, Section, SectionImage,
 };
 use oer_tools_chip_facts::stacks::{Stack, Symbol as StackSymbol, size_variable, symbol};
 use oer_tools_chip_facts::{
@@ -361,10 +361,7 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     let header = |fact: &str| family(format!("`[staged.stage-two]`: {fact}"));
     for word in &stage_two.words {
         let (value, source) = match word {
-            HeaderWord::Magic => (
-                number(stage_two.magic),
-                header("the \"STG2\" magic"),
-            ),
+            HeaderWord::Magic => (number(stage_two.magic), header("the \"STG2\" magic")),
             HeaderWord::AbiVersion => (
                 number(stage_two.abi_version),
                 header("the bootstrap and runtime ABI version"),
@@ -386,18 +383,12 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
                 header("the PSRAM BSS the bootstrap clears; the runtime clears it again"),
             ),
             HeaderWord::BssEnd => (Expr::symbol(bss_end), header("the PSRAM BSS's end")),
-            HeaderWord::HeaderSize => (
-                number(stage_two.header_bytes),
-                header("the header's size"),
-            ),
+            HeaderWord::HeaderSize => (number(stage_two.header_bytes), header("the header's size")),
             HeaderWord::TextStart => (
                 Expr::symbol(text_start),
                 header("the executable range's start"),
             ),
-            HeaderWord::TextEnd => (
-                Expr::symbol(text_end),
-                header("the executable range's end"),
-            ),
+            HeaderWord::TextEnd => (Expr::symbol(text_end), header("the executable range's end")),
             HeaderWord::UsedHarts => (
                 Expr::symbol(&symbols.used_harts),
                 header("a bit a hart with a task stack: the bootstrap opens its bus"),
@@ -964,7 +955,10 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
         }
     }
     let [_, isr_end] = chip.bounds(SectionImage::Runtime, "isr")?;
-    let isr = chip.rows.link.outputs_in(chip.span(SectionImage::Runtime, "isr")?)
+    let isr = chip
+        .rows
+        .link
+        .outputs_in(chip.span(SectionImage::Runtime, "isr")?)
         .next()
         .map_or("the `isr` span", |row| row.name.as_str());
     if vectors.secondaries().next().is_some() {
@@ -1244,6 +1238,55 @@ mod tests {
     }
 
     #[test]
+    fn the_boot_word_bound_is_the_rom_s_bit() {
+        let mut inputs = inputs();
+        inputs.facts.rom.as_mut().unwrap().secondary = Some(oer_tools_chip_facts::RomSecondary {
+            direct_jump_bit: 30,
+        });
+        let runtime = scripts_of(&inputs).unwrap().runtime;
+        assert!(
+            runtime.contains("(__runtime_isr_text_end < 0x40000000)"),
+            "{runtime}"
+        );
+        assert!(runtime.contains("boot word bit 30 clear"));
+        // A chip with a secondary hart and a ROM that says nothing of how
+        // it starts one is refused.
+        inputs.facts.rom.as_mut().unwrap().secondary = None;
+        let error = scripts_of(&inputs).unwrap_err().to_string();
+        assert!(error.contains("[rom.secondary]"), "{error}");
+    }
+
+    #[test]
+    fn the_header_s_words_follow_the_facts_order() {
+        let mut inputs = inputs();
+        let stage_two = &mut inputs.facts.staged.as_mut().unwrap().stage_two;
+        stage_two.words.swap(2, 3);
+        let runtime = scripts_of(&inputs).unwrap().runtime;
+        let entry = runtime.find("LONG(_runtime_start);").unwrap();
+        let start = runtime.find("LONG(__runtime_image_start);").unwrap();
+        assert!(entry < start, "{runtime}");
+    }
+
+    #[test]
+    fn the_names_the_hand_written_code_reads_are_the_rows() {
+        let mut inputs = inputs();
+        inputs.rows.link.symbols.payload_crc32 = "crc_word".into();
+        inputs.rows.link.symbols.used_harts = "used_word".into();
+        inputs.rows.link.symbols.unhandled_interrupt = "stop".into();
+        inputs.rows.link.regions.runtime_psram = "STAGE_TWO".into();
+        let scripts = scripts_of(&inputs).unwrap();
+        for wanted in [
+            "crc_word = ABSOLUTE(.);",
+            "LONG(used_word);",
+            "EXTERN(stop);",
+        ] {
+            assert!(scripts.runtime.contains(wanted), "{wanted}");
+        }
+        assert!(scripts.module.contains("  STAGE_TWO (RWX) :"));
+        assert!(scripts.runtime.contains("> STAGE_TWO"));
+    }
+
+    #[test]
     fn the_module_declares_exactly_the_rom_functions_of_its_revision() {
         let mut inputs = inputs();
         let rom = inputs.facts.rom.as_mut().unwrap();
@@ -1372,14 +1415,6 @@ mod tests {
         let mut without = self::inputs();
         without.dma = None;
         assert!(!scripts_of(&without).unwrap().runtime.contains("0xfffff"));
-    }
-
-    #[test]
-    fn a_header_word_the_facts_place_elsewhere_is_refused() {
-        let mut inputs = inputs();
-        inputs.facts.staged.as_mut().unwrap().stage_two.crc_offset = 40;
-        let error = scripts_of(&inputs).unwrap_err().to_string();
-        assert!(error.contains("[staged.stage-two]"), "{error}");
     }
 
     #[test]

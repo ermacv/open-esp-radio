@@ -27,7 +27,7 @@ use oer_chips_family_platform_layout::{
     stage_two::{self, Header},
     zeroed::RUNTIME_ZEROED_REGIONS,
 };
-use oer_tools_chip_facts::{Facts, Region, RegionName};
+use oer_tools_chip_facts::{Facts, HeaderWord, Region, RegionName, Widths};
 use oer_tools_chip_profile::Profile;
 use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
@@ -222,32 +222,46 @@ fn staged_mismatches(profile: &Facts) -> Vec<String> {
             header.header_bytes,
             stage_two::HEADER_BYTES as u32,
         ),
-        (
-            "magic-offset",
-            header.magic_offset,
-            offset_of!(Header, magic) as u32,
-        ),
-        (
-            "abi-version-offset",
-            header.abi_version_offset,
-            offset_of!(Header, abi_version) as u32,
-        ),
-        (
-            "header-size-offset",
-            header.header_size_offset,
-            offset_of!(Header, header_size) as u32,
-        ),
-        (
-            "crc-offset",
-            header.crc_offset,
-            stage_two::CRC_OFFSET as u32,
-        ),
     ] {
         if toml != code {
             found.push(format!(
                 "stage-two {name}: chip.toml {toml:#x}, stage_two.rs {code:#x}"
             ));
         }
+    }
+    // Every word at the place the facts' order gives it, and the CRC where
+    // the bootstrap computes it.
+    for (word, code) in [
+        (HeaderWord::Magic, offset_of!(Header, magic)),
+        (HeaderWord::AbiVersion, offset_of!(Header, abi_version)),
+        (HeaderWord::ImageStart, offset_of!(Header, load_address)),
+        (HeaderWord::Entry, offset_of!(Header, entry)),
+        (HeaderWord::PayloadEnd, offset_of!(Header, payload_end)),
+        (HeaderWord::BssStart, offset_of!(Header, bss_start)),
+        (HeaderWord::BssEnd, offset_of!(Header, bss_end)),
+        (HeaderWord::HeaderSize, offset_of!(Header, header_size)),
+        (HeaderWord::TextStart, offset_of!(Header, text_start)),
+        (HeaderWord::TextEnd, offset_of!(Header, text_end)),
+        (HeaderWord::UsedHarts, offset_of!(Header, harts)),
+        (HeaderWord::PayloadCrc32, offset_of!(Header, payload_crc32)),
+    ] {
+        let toml = header
+            .words
+            .iter()
+            .position(|stated| *stated == word)
+            .and_then(|index| index.checked_mul(Widths::WORD_BYTES as usize));
+        if toml != Some(code) {
+            found.push(format!(
+                "stage-two {word:?}: the facts' words {toml:?}, stage_two.rs {code:#x}"
+            ));
+        }
+    }
+    if header.crc_offset as usize != stage_two::CRC_OFFSET {
+        found.push(format!(
+            "stage-two CRC: the facts {:#x}, stage_two.rs {:#x}",
+            header.crc_offset,
+            stage_two::CRC_OFFSET
+        ));
     }
     found
 }
@@ -309,17 +323,11 @@ fn a_changed_staged_fact_on_either_side_is_reported() {
         changed(&|p| p.staged.as_mut().unwrap().stage_two.crc_offset += 4).len(),
         1
     );
+    // Two words swapped in the facts' order: each lies where the code's
+    // header holds the other.
     assert_eq!(
-        changed(&|p| p.staged.as_mut().unwrap().stage_two.magic_offset += 4).len(),
-        1
-    );
-    assert_eq!(
-        changed(&|p| p.staged.as_mut().unwrap().stage_two.abi_version_offset += 4).len(),
-        1
-    );
-    assert_eq!(
-        changed(&|p| p.staged.as_mut().unwrap().stage_two.header_size_offset += 4).len(),
-        1
+        changed(&|p| p.staged.as_mut().unwrap().stage_two.words.swap(2, 3)).len(),
+        2
     );
 }
 

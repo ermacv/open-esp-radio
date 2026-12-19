@@ -155,7 +155,8 @@ pub fn render(
         .map_err(|error| error.to_string())?;
     let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
     let stack_coverage =
-        oer_tools_chip_render::stacks::coverage(&vectors, &layout_rows.link.symbols).map_err(|error| error.to_string())?;
+        oer_tools_chip_render::stacks::coverage(&vectors, &layout_rows.link.symbols)
+            .map_err(|error| error.to_string())?;
     let (module_file, module) = oer_tools_chip_render::link::module_layer(&files)
         .map_err(|error| format!("{chip}: {error}"))?;
     let (layout, _) =
