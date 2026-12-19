@@ -4,4 +4,5 @@ pub mod brownout;
 pub mod clock;
 pub mod cores;
 pub mod entropy;
+pub mod slow_clock;
 pub mod soc;

@@ -2740,7 +2740,8 @@ description = "need_des"
 name = "REG_TIMERGRP0_TGRT_CLK_SRC_SEL"
 bits = "4:1"
 class = "plain"
-description = "need_des"
+description = "The clock timer group zero's frequency calculation counts."
+values = [{ name = "RC_SLOW", value = 8, sources = ["ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL"] }]
 
 [[registers.fields]]
 name = "REG_TIMERGRP0_TGRT_CLK_DIV_NUM"

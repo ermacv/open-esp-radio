@@ -236,3 +236,23 @@ fn the_used_harts_are_a_constant_of_the_payload() {
     let payload = image();
     assert_eq!(runtime_harts(&payload), 1);
 }
+
+#[test]
+fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
+    use oer_chips_family_boot::{
+        BootFailure, SlowClockFailure,
+        slow_clock::{Hertz, SlowClockRate},
+    };
+    let crystal = Hertz::new(40_000_000).expect("the crystal's rate");
+    let rate = SlowClockRate::counted(crystal, 1024, 301_176).expect("a count");
+    let mut bytes = Vec::new();
+    super::SlowClockRecord(rate).write(|chunk| bytes.extend_from_slice(chunk));
+    assert_eq!(
+        std::string::String::from_utf8(bytes).expect("ASCII record"),
+        "OER_BOOT rc-slow hz=136000 crystal-cycles=301176 slow-cycles=1024\r\n"
+    );
+    assert_eq!(
+        boot_failure_record(BootFailure::SlowClock(SlowClockFailure::Timeout)),
+        "OER_BOOT bootstrap=FAIL reason=slow-clock-timeout\r\n"
+    );
+}
