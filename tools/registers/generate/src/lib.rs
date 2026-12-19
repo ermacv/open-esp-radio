@@ -155,12 +155,12 @@ pub fn render(
 /// Refuse a register model that disagrees with its chip's facts: a block
 /// outside a secondary hart's windows ([`instances_in_windows`]), a reset
 /// cause the model does not name ([`reset_cause_named`]). A chip whose facts
-/// have no `[hart-entry]` or no `[reset-cause]` skips that check.
+/// have no `[pma-chain]` or no `[reset-cause]` skips that check.
 pub fn agrees_with_facts(
     model: &oer_tools_registers_model::chip_model::ChipModel,
     facts: &oer_tools_chip_facts::Facts,
 ) -> Result<()> {
-    if facts.hart_entry.is_some() {
+    if facts.pma_chain.is_some() {
         let windows =
             oer_tools_chip_facts::PmaWindow::of(facts).map_err(|error| error.to_string())?;
         instances_in_windows(model, &windows)?;
@@ -196,7 +196,7 @@ pub fn reset_cause_named(
 }
 
 /// Refuse an instance of `model` whose words do not all lie in one window of
-/// `windows` (a secondary hart's `[hart-entry] pma`) that reads and writes:
+/// `windows` (the `[pma-chain] ranges` every hart programs) that reads and writes:
 /// the hart's entry gives every address outside its windows no access, so
 /// such a block would fault on that hart.
 pub fn instances_in_windows(
@@ -212,7 +212,7 @@ pub fn instances_in_windows(
         });
         if !inside {
             return Err(format!(
-                "instance {} at {start:#010x}..{end:#010x} lies in no `[hart-entry] pma` window \
+                "instance {} at {start:#010x}..{end:#010x} lies in no `[pma-chain] ranges` window \
                  that reads and writes",
                 instance.name
             )
@@ -406,7 +406,7 @@ mod tests {
             .expect_err("the synthetic blocks lie at 0x6000_0000, in no S31 window")
             .to_string();
         assert!(
-            error.contains("lies in no `[hart-entry] pma` window"),
+            error.contains("lies in no `[pma-chain] ranges` window"),
             "{error}"
         );
     }
@@ -414,7 +414,7 @@ mod tests {
     #[test]
     fn the_generator_refuses_a_reset_cause_the_model_does_not_name() {
         let mut facts = s31();
-        facts.hart_entry = None;
+        facts.pma_chain = None;
         let error = agrees_with_facts(&model(), &facts)
             .expect_err("the synthetic model has no reset-cause field")
             .to_string();
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn a_chip_without_either_fact_skips_both_checks() {
         let mut facts = s31();
-        facts.hart_entry = None;
+        facts.pma_chain = None;
         facts.reset_cause = None;
         agrees_with_facts(&model(), &facts).expect("nothing to check");
     }

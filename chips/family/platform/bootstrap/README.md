@@ -12,6 +12,15 @@ using the chip's flash map. The bootstrap finds its payload through the flash
 MMU, validates the stage-two header and CRC, copies PSRAM code and publishes
 its caches before jumping. Peripheral owners do not cross that image boundary.
 
+The entry (`entry.rs`) sets the stack, clears BSS and enables the FPU, then
+programs the chip's PMA chain (`[pma-chain] ranges` of the chip facts, the
+chain every hart's entry programs, rendered by this package's recipe from
+the chip the port names), each write read back, without a lock: the ROM's
+entries leave PSRAM unwritable. Its outcome reaches `bootstrap_main` in the
+argument registers, and `startup::run` reports a write that did not read
+back as `pma-readback` once the console is up. The PMA is configuration the
+runtime inherits; nothing takes it down.
+
 `startup::run` owns the cold-start order over the family's boot drivers.
 The chip binding supplies a `BootProfile` (S31's `profile::S31` in `oer-chips-esp32s31-platform-bootstrap`);
 the image supplies its layout, payload, tuning reference and SRAM scratch.

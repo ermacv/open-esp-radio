@@ -964,8 +964,8 @@ words = [
     "payload-crc32",
 ]
 
-# The Espressif physical memory attribute (PMA) CSRs a secondary hart's
-# generated entry programs from the chip's `[hart-entry] pma` chain: entry n's
+# The Espressif physical memory attribute (PMA) CSRs every hart's entry
+# programs from the chip's `[pma-chain] ranges`: entry n's
 # configuration at `cfg-csr + n`, its address (the byte address >> 2) at
 # `addr-csr + n`, and the configuration encodings.
 # SOURCE: ESP-IDF fff9895c `components/riscv/include/riscv/csr.h:52-72`
