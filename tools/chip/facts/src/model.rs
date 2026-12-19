@@ -2,7 +2,6 @@
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
-
 use serde::{Deserialize, Serialize};
 
 use crate::Result;

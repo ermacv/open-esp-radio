@@ -269,8 +269,9 @@ pub(crate) fn build<H: Hold>(
     }
 
     let elf = fs.read(&bootstrap_elf)?;
-    let (application, loader_report) = encode_application(profile, &stage, &table, &elf, &bundle)
-        .map_err(|error| log.failed("encode the ESP application image", error))?;
+    let (application, loader_report) =
+        encode_application(profile, &stage, &table, &elf, &bundle)
+            .map_err(|error| log.failed("encode the ESP application image", error))?;
     if let Some(loader) = loader_report {
         let part = oer_tools_image_report::Part::BootstrapLoader { loader };
         write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
@@ -389,12 +390,12 @@ pub(crate) fn encode_boot_files(
         &bundle.bootloader(),
         encode::rom_bootloader(&rom.bootloader)?,
     )?;
+    write_new(fs, &bundle.partitions(), &table.binary()?)?;
     write_new(
         fs,
-        &bundle.partitions(),
-        &table.binary()?,
+        &bundle.path(files::OTADATA),
+        &partitions::ota_selection(0),
     )?;
-    write_new(fs, &bundle.path(files::OTADATA), &partitions::ota_selection(0))?;
     Ok(())
 }
 

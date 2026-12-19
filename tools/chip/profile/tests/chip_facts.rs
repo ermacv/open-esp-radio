@@ -38,7 +38,9 @@ fn profile(id: &str) -> Facts {
 }
 
 fn stage(id: &str) -> SecondStage {
-    oer_tools_vendor_boot_chain::tracked::second_stage(id).unwrap().0
+    oer_tools_vendor_boot_chain::tracked::second_stage(id)
+        .unwrap()
+        .0
 }
 
 fn region(region: LayoutRegion) -> Region {
@@ -186,7 +188,10 @@ fn a_changed_memory_fact_on_either_side_is_reported() {
         other.sram = LayoutRegion::new(layout.sram.origin(), layout.sram.length() + 16)
             .expect("region fits");
         other.stacks = other.sram;
-        assert!(memory_mismatches(&base, &base_stage, &other).len() >= 2, "{id}");
+        assert!(
+            memory_mismatches(&base, &base_stage, &other).len() >= 2,
+            "{id}"
+        );
     }
 }
 

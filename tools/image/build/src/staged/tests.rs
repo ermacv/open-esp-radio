@@ -214,10 +214,7 @@ fn the_application_and_the_bootloader_are_encoded_in_their_readers_modes() {
             encode::Encoding::bootloader(first, header, mib, MMU_PAGE_SIZE).unwrap(),
         )
         .unwrap();
-        assert_eq!(
-            application.application[2],
-            mode_byte(header.mode)
-        );
+        assert_eq!(application.application[2], mode_byte(header.mode));
         assert_eq!(rom.bootloader[2], mode_byte(first.first_image_mode));
     }
 }

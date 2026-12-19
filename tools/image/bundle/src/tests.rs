@@ -254,7 +254,10 @@ fn a_manifest_that_places_no_application_is_refused() {
     staged(&fs, &output, b"app").publish(&fs).unwrap();
     let path = output.join(MANIFEST);
     let mut manifest: serde_json::Value = serde_json::from_slice(&fs.read(&path).unwrap()).unwrap();
-    manifest["flash"].as_object_mut().unwrap().remove("application");
+    manifest["flash"]
+        .as_object_mut()
+        .unwrap()
+        .remove("application");
     fs.put(&path, &serde_json::to_vec(&manifest).unwrap())
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();

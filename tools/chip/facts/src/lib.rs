@@ -63,7 +63,6 @@ pub const SCHEMA: u32 = 2;
 /// table before [`Facts::from_table`].
 pub const REGISTRY: &[&str] = &["packages"];
 
-
 /// Why the facts are refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error(String);
@@ -719,16 +718,10 @@ pub(crate) mod tests {
             table.remove(*registry);
         }
         table.remove("sections");
-        let error = Facts::from_table(
-            "esp32s31",
-            "chip.toml",
-            table.clone(),
-        )
-        .unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table.clone()).unwrap_err();
         assert!(error.to_string().contains("no bounded span"), "{error}");
         table.remove("placement");
-        let error =
-            Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("`[[sections]]`"), "{error}");
     }
 
@@ -744,8 +737,7 @@ pub(crate) mod tests {
             .as_table_mut()
             .unwrap()
             .remove("boot-hart");
-        let error =
-            Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("boot-hart"), "{error}");
     }
 
@@ -864,8 +856,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom =
-            "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n\
+        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n\
              boot = { first-image = 0x2000, first-image-mode = 'dio', header = 'esp-image', \
              start-after-write = 'reset' }\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");

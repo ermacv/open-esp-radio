@@ -54,7 +54,10 @@ fn another_schema_a_short_revision_and_an_unknown_key_are_refused() {
             "full lowercase commit id",
         ),
         (
-            S31.replace("9a97f6c54ec638111ce55cd36581b3c192f15207", "9A97F6C54EC638111CE55CD36581B3C192F15207"),
+            S31.replace(
+                "9a97f6c54ec638111ce55cd36581b3c192f15207",
+                "9A97F6C54EC638111CE55CD36581B3C192F15207",
+            ),
             "full lowercase commit id",
         ),
         (format!("{S31}partitions = 'p.csv'\n"), "partitions"),
@@ -74,7 +77,10 @@ fn the_bootstrap_s_sram_ends_where_the_second_stage_keeps_the_rest() {
         bootstrap_sram(memory, rom, &s31()).unwrap(),
         Region::new(0x2f00_0000, 0x0007_afc0).unwrap()
     );
-    for end in [memory.internal_sram.origin(), memory.internal_sram.end() + 4] {
+    for end in [
+        memory.internal_sram.origin(),
+        memory.internal_sram.end() + 4,
+    ] {
         let mut stage = s31();
         stage.memory.as_mut().unwrap().application_sram_end = end;
         let error = bootstrap_sram(memory, rom, &stage).unwrap_err().to_string();
@@ -135,7 +141,10 @@ fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
     for tail in [length - 3, 0x1_0000, u32::MAX] {
         stage.memory.as_mut().unwrap().retained_reserved_tail = tail;
         let error = boot_stage_word(memory, &stage).unwrap_err().to_string();
-        assert!(error.contains("no room for the boot's stage word"), "{error}");
+        assert!(
+            error.contains("no room for the boot's stage word"),
+            "{error}"
+        );
     }
     let mut without = memory.clone();
     without.retained = None;

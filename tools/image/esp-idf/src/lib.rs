@@ -479,8 +479,8 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     let module = facts
         .module
         .ok_or_else(|| format!("{chip}'s facts name no module, whose flash a peer build needs"))?;
-    let (stage, _) =
-        oer_tools_vendor_boot_chain::tracked::second_stage(chip).map_err(|error| error.to_string())?;
+    let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage(chip)
+        .map_err(|error| error.to_string())?;
     let partitions = oer_tools_vendor_boot_chain::partitions::file(chip);
     let table = oer_tools_vendor_boot_chain::tracked::text(&partitions)
         .ok_or_else(|| format!("{partitions} is not a tracked file"))?;

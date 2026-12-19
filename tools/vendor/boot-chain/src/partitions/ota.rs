@@ -66,5 +66,4 @@ mod tests {
         assert_eq!(word(&image, 0), 2);
         assert_eq!(word(&image, 28), crc32(&2_u32.to_le_bytes()));
     }
-
 }

@@ -265,7 +265,10 @@ impl Chip {
             )
         } else {
             let text = read_text(fs, &file).map_err(|error| {
-                format!("{chip} has no chip profile and no {}: {error}", peer_file(chip))
+                format!(
+                    "{chip} has no chip profile and no {}: {error}",
+                    peer_file(chip)
+                )
             })?;
             let peer: PeerFacts =
                 toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;

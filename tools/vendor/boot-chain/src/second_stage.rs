@@ -176,8 +176,7 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
         .into());
     }
     for range in rom.map_or(&[][..], |rom| &rom.sram) {
-        if range.kept == Kept::Bootstrap && range.start < sram.end() && sram.origin() < range.end
-        {
+        if range.kept == Kept::Bootstrap && range.start < sram.end() && sram.origin() < range.end {
             return Err(format!(
                 "the ROM keeps `{}` {:#010x}..{:#010x} until stage two starts, inside the \
                  bootstrap's SRAM {:#010x}..{:#010x}",

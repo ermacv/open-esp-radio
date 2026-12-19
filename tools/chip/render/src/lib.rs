@@ -802,7 +802,10 @@ mod tests {
             assert!(layout.contains(field), "{field}\n{layout}");
         }
         // The same facts give the same text.
-        assert_eq!(layout, super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("again"));
+        assert_eq!(
+            layout,
+            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("again")
+        );
         assert!(
             super::layout(&facts, &s31_stage(), 0x40000, 0x8000)
                 .expect("bigger")
