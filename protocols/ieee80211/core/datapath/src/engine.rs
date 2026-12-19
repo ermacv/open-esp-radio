@@ -614,8 +614,11 @@ impl<'id, T> StationKey<'id, T> {
                 Some(KeyEnd::Installed)
             }
             KeyWrite::Removal => {
+                // The removal writes the empty slot in the place; the empty
+                // view it answers is the place's, read again at its next
+                // write.
                 if let KeyNow::Installed(live) = self.place.now() {
-                    let _empty = live.remove(port, |_old| {});
+                    live.remove(port, |_old| {});
                 }
                 Some(KeyEnd::Removed)
             }

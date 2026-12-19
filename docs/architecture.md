@@ -1468,9 +1468,12 @@ its model and conformance case.
 - A caller that drops an admitted request detaches only its waker; the port
   keeps the registration and buffer lease until the terminal event and
   reclaims exactly once. Event streams end with the uninstall.
-- The Wi-Fi port's stop always ends; the data's stop removes
-  its keys and ends its agreements through their places before a
-  retirement. A slot's write answers at once, through its place; the
+- The Wi-Fi port's stop always ends; the data's stop ends its
+  agreements through their places before a retirement. The radio's stop
+  is the end of what a run wrote: its keys, receive rules and values (HE,
+  EDCA, the BSS color) are as before the start, the key places rest empty
+  and no key's end is told; the roles forget theirs at their own end of
+  the run. A slot's write answers at once, through its place; the
   gate's closing is the data plane's one operation that is begun and
   polled.
 
