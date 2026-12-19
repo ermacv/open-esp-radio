@@ -13,18 +13,20 @@ tools load.
 | family | `chips/family/facts/layers/family.toml` | the boot flow, the CLIC's lines and levels, the interrupt-table layout and symbols, the placement contract, the staged boot's host contract (MMU page, image headers, probe page), the reachability report's observed functions |
 | chip | `chips/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, address map (internal SRAM, flash window, retained memory) with each region's attributes, harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
 | ROM | `chips/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, symbol script, sourced entry points (`[[rom.functions]]`), function summaries, forbidden code, what it uses of the internal SRAM (`[rom] sram`) and how it loads the first image as the first-stage loader (`[rom.boot]`: the flash offset and read mode of the first image, its header, how the chip starts an image written through its download mode) |
-| module | `chips/<id>/facts/modules/<module>.toml` | the module that carries the chip: its flash and PSRAM |
+| part | `chips/<id>/facts/parts/<part>.toml` | the part of the chip, by its ordering code (`[part] name`): what its package holds beside the SoC, its PSRAM (`[part] psram`) |
+| module | `chips/<id>/facts/modules/<module>.toml` | the module that carries the part: its flash |
 | board | `chips/<id>/facts/boards/<board>.toml` | the board that carries the module |
 
 A chip resolves from its board (at most one per chip until images name
-theirs), down through its module, the ROM of the module's chip revision and
-the chip layer to the family.
+theirs), down through its module, the module's part, the ROM of the part's
+chip revision and the chip layer to the family. A part is written when a
+module names it.
 
 ## Rules
 
 - Every layer file has `schema = 2`. `extends` names its parents, one path
-  or a list, relative to the file; the chip layer extends the family, a ROM layer its chip, a module the ROM of its chip's revision, a
-  board its module.
+  or a list, relative to the file; the chip layer extends the family, a ROM layer its chip, a part the ROM of its chip's revision, a
+  module its part, a board its module.
 - Parents share no key, and no layer is reached twice or in a cycle.
 - A layer adds keys to its parents. A key a parent already sets is an
   override, and the layer names each one with its source:
@@ -50,8 +52,9 @@ the chip layer to the family.
   stage word are functions of this memory and the vendor SDK's second
   stage, computed by
   [`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md).
-- `[memory] psram` is the module's PSRAM at the start of the chip's
-  `psram-window`, which it must fit;
+- `[memory] psram` is the part's PSRAM at the start of the chip's
+  `psram-window`, which it must fit (a part whose PSRAM does not is
+  refused);
   `runtime-psram` is the PSRAM after the family's
   `[staged] bootstrap-psram-bytes`.
 - A family `[placement]` rule with `per-hart = true` stands once for each

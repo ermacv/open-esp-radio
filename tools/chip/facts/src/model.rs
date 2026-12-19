@@ -1270,28 +1270,36 @@ pub enum Start {
     PowerOn,
 }
 
-/// The `[module]` table: the module that carries the chip, with its
-/// flash and PSRAM.
+/// The `[part]` table: the part of the chip, its ordering code, with what
+/// its package holds beside the SoC.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Part {
+    pub name: String,
+    /// The in-package PSRAM; `None` for a part without one.
+    pub psram: Option<PartPsram>,
+}
+
+/// The part's in-package PSRAM.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PartPsram {
+    pub size_mib: u32,
+}
+
+/// The `[module]` table: the module that carries the part, with its
+/// flash.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Module {
     pub name: String,
     pub flash: ModuleFlash,
-    /// `None` for a module without PSRAM.
-    pub psram: Option<ModulePsram>,
 }
 
 /// The module's flash.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ModuleFlash {
-    pub size_mib: u32,
-}
-
-/// The module's PSRAM.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ModulePsram {
     pub size_mib: u32,
 }
 

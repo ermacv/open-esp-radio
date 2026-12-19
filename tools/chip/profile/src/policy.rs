@@ -1043,6 +1043,7 @@ mod tests {
             "chips/family/facts/layers/family.toml",
             "chips/esp32s31/facts/chip.toml",
             "chips/esp32s31/facts/rom-rev0.toml",
+            "chips/esp32s31/facts/parts/esp32-s31nrv16.toml",
             "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
             "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
         ]

@@ -6,6 +6,7 @@ use super::*;
 use crate::AggregateRetry;
 use crate::model::{Running, running};
 use crate::plane::{AggregateRate, AggregateRates, HtLimits};
+use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
@@ -483,7 +484,7 @@ pub(super) fn station_flowing<'e, 'id, const POOL: usize, const P: usize, const 
 ) -> FlowingData<'e, StationEngineOn<'id, POOL, P, W>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
-        _ => panic!("the data flows"),
+        DataPlace::Stopped(_) => panic!("the data flows"),
     }
 }
 
@@ -493,7 +494,7 @@ pub(super) fn ap_flowing<'e, 'id, const PEERS: usize, const POOL: usize>(
 ) -> FlowingData<'e, ApEngine<'id, PEERS, POOL>> {
     match engine.data() {
         DataPlace::Flowing(flowing) => flowing,
-        _ => panic!("the data flows"),
+        DataPlace::Stopped(_) => panic!("the data flows"),
     }
 }
 
@@ -529,22 +530,29 @@ pub(super) fn agree<'id, const POOL: usize>(
 
 /// A station's engine flowing, its gate open, linked, aggregating at HT
 /// MCS 7.
-fn station<'id, const POOL: usize, const P: usize, const W: usize>(
+fn station<'e, 'id, const POOL: usize, const P: usize, const W: usize>(
     run: Running<'id, StationModel, P>,
-    engine: &mut StationEngineOn<'id, POOL, P, W>,
-    attempts: u8,
-    lifetime: Duration,
-) -> Around<'id, StationModel, P> {
-    station_with_radio(run, engine, attempts, lifetime).0
-}
-
-/// [`station`], with the running radio and its stop's right.
-fn station_with_radio<'id, const POOL: usize, const P: usize, const W: usize>(
-    run: Running<'id, StationModel, P>,
-    engine: &mut StationEngineOn<'id, POOL, P, W>,
+    slot: &'e mut MaybeUninit<StationEngineOn<'id, POOL, P, W>>,
+    budget: u8,
     attempts: u8,
     lifetime: Duration,
 ) -> (
+    &'e mut StationEngineOn<'id, POOL, P, W>,
+    Around<'id, StationModel, P>,
+) {
+    let (engine, around, _, _) = station_with_radio(run, slot, budget, attempts, lifetime);
+    (engine, around)
+}
+
+/// [`station`], with the running radio and its stop's right.
+fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize>(
+    run: Running<'id, StationModel, P>,
+    slot: &'e mut MaybeUninit<StationEngineOn<'id, POOL, P, W>>,
+    budget: u8,
+    attempts: u8,
+    lifetime: Duration,
+) -> (
+    &'e mut StationEngineOn<'id, POOL, P, W>,
     Around<'id, StationModel, P>,
     oer_protocols_ieee80211_contracts_port::Running<'id>,
     oer_protocols_ieee80211_contracts_port::StopRight<'id>,
@@ -558,10 +566,11 @@ fn station_with_radio<'id, const POOL: usize, const P: usize, const W: usize>(
         right,
     } = run;
     let mut around = Around::new(port);
+    let engine = StationEngineOn::place(slot, budget, POLICY, rights);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(rights, idle);
+    let mut flowing = data.flows(idle);
     let GatePlace::Shut(shut) = flowing.gate() else {
         panic!("the gate is shut");
     };
@@ -575,7 +584,7 @@ fn station_with_radio<'id, const POOL: usize, const P: usize, const W: usize>(
         max_subframes: 8,
         max_length: 65_535,
     });
-    (around, running, right)
+    (engine, around, running, right)
 }
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -611,11 +620,11 @@ fn change_key<'id, const POOL: usize>(
 /// no write waits.
 fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
     match &engine.data {
-        Data::Flowing(running) => {
-            running.keys.place.is() == KeyIs::Installed
-                && running.keys.write_is() == KeyWriteIs::Quiet
+        Data::Flowing => {
+            engine.places.keys.place.is() == KeyIs::Installed
+                && engine.places.keys.write_is() == KeyWriteIs::Quiet
         }
-        Data::Stopped | Data::Stopping(_) => false,
+        Data::Stopped(_) => false,
     }
 }
 
@@ -634,13 +643,13 @@ fn key_changing<'id, const POOL: usize>(engine: &mut StationEngine<'id, POOL>) -
 #[test]
 fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut engine, &mut around, 1);
-        assert!(key_changing(&mut engine), "the arena is on the air");
+        let _ = change_key(&mut *engine, &mut around, 1);
+        assert!(key_changing(&mut *engine), "the arena is on the air");
         around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(
@@ -654,7 +663,7 @@ fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(engine.queued(), 0);
-        assert!(transmit_key(&engine), "the key is the link's");
+        assert!(transmit_key(engine), "the key is the link's");
         assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
@@ -679,14 +688,14 @@ fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
 #[test]
 fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        let _ = change_key(&mut engine, &mut around, 1);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
         assert_eq!(key_writes(&around), [true], "the air was quiet");
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut engine, &mut around, 2);
+        let _ = change_key(&mut *engine, &mut around, 2);
         let _ = engine.round(&mut around.turn());
         assert_eq!(
             around.port.counts().keys_under_air,
@@ -694,7 +703,7 @@ fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
             "no key is written under the protected chain"
         );
         assert!(
-            key_changing(&mut engine),
+            key_changing(&mut *engine),
             "the protected chain is on the air"
         );
         assert_eq!(key_writes(&around), [true]);
@@ -713,20 +722,20 @@ fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
 #[test]
 fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         for id in 1..=2 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
         // One arena on the air with 1, the standby written with 2.
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut engine, &mut around, 1);
+        let _ = change_key(&mut *engine, &mut around, 1);
         around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = engine.round(&mut around.turn());
         // The key's write waits for the air; nothing is taken.
-        assert!(key_changing(&mut engine));
+        assert!(key_changing(&mut *engine));
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
@@ -756,9 +765,9 @@ fn first_sequence<L: Served>(around: &Around<'_, L>, index: usize) -> u16 {
 #[test]
 fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 2, &mut around);
         });
         for id in 1..=2 {
@@ -766,7 +775,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         }
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut engine, &mut around, 1);
+        let _ = change_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // Both missed and were kept for a retry; the key's end sent them
@@ -774,7 +783,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
         assert_eq!(around.net.home, [1, 2]);
         let mut owed = None;
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             owed = peer.bar_owed(WmmUserPriority::UP0)
         });
         assert_eq!(owed.map(SequenceNumber::get), Some(2));
@@ -788,9 +797,9 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
 #[test]
 fn a_key_change_owes_a_block_ack_request_to_the_number_it_set_back_and_it_ends_once_sent() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 4, &mut around);
         });
         for id in 1..=2 {
@@ -801,14 +810,14 @@ fn a_key_change_owes_a_block_ack_request_to_the_number_it_set_back_and_it_ends_o
         let _ = engine.offered(&mut around.turn());
         // 1 and 2 (numbers 0 and 1) on the air, 3 (number 2) in the standby.
         assert_eq!(around.port.published().len(), 1);
-        let _ = change_key(&mut engine, &mut around, 1);
+        let _ = change_key(&mut *engine, &mut around, 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
         let mut home = around.net.home.clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3]);
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let owed = peer.bar_owed(WmmUserPriority::UP0);
             assert_eq!(owed.map(SequenceNumber::get), Some(2));
             peer.bar_sent(WmmUserPriority::UP0);
@@ -830,9 +839,9 @@ fn a_key_change_owes_a_block_ack_request_to_the_number_it_set_back_and_it_ends_o
 #[test]
 fn a_named_tids_queue_owes_no_round() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(1, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 1, 2, HOUR);
+        linked(&mut *engine, |peer| {
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
                 panic!("no TID is named");
             };
@@ -853,9 +862,9 @@ fn a_named_tids_queue_owes_no_round() {
 #[test]
 fn a_whole_aggregates_end_puts_the_standby_on_the_air_as_it_was_written() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 3, &mut around);
         });
         for id in 1..=2 {
@@ -887,9 +896,9 @@ fn a_whole_aggregates_end_puts_the_standby_on_the_air_as_it_was_written() {
 #[test]
 fn a_named_tids_msdu_does_not_join_its_standby() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=2 {
@@ -898,7 +907,7 @@ fn a_named_tids_msdu_does_not_join_its_standby() {
         }
         // 1 on the air, 2 in the standby, which takes more of UP0; UP0 is
         // named again.
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
                 panic!("no TID is named");
             };
@@ -916,9 +925,9 @@ fn a_named_tids_msdu_does_not_join_its_standby() {
 #[test]
 fn an_arena_kept_for_a_retry_goes_before_the_standby() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
@@ -959,9 +968,9 @@ fn an_arena_kept_for_a_retry_goes_before_the_standby() {
 #[test]
 fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=2 {
@@ -970,7 +979,7 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published()[0].frames.len(), 2);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is linked");
             };
@@ -990,9 +999,9 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
 #[test]
 fn an_aggregates_retry_settles_its_missed_frames_alone() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=3 {
@@ -1021,9 +1030,9 @@ fn an_aggregates_retry_settles_its_missed_frames_alone() {
 #[test]
 fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=3 {
@@ -1049,9 +1058,9 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
 #[test]
 fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=2 {
@@ -1059,14 +1068,14 @@ fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
         }
         let _ = engine.offered(&mut around.turn());
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is linked");
             };
             let _ = peer.unlink(&mut around.turn());
         }
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is free");
             };
@@ -1086,9 +1095,9 @@ fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
 #[test]
 fn the_standbys_tid_goes_on_and_another_waits_without_taking_the_budget() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(1, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 1, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=2 {
@@ -1109,10 +1118,10 @@ fn the_standbys_tid_goes_on_and_another_waits_without_taking_the_budget() {
 #[test]
 fn a_link_without_qos_names_no_tid() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is linked");
             };
@@ -1128,13 +1137,13 @@ fn a_link_without_qos_names_no_tid() {
         .unwrap();
         link.numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is free");
             };
             let _ = free.link(link, &mut around.turn());
         }
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
                 panic!("no TID is named");
             };
@@ -1152,9 +1161,9 @@ fn a_link_without_qos_names_no_tid() {
 #[test]
 fn the_stations_own_numbers_are_taken_one_by_one_apart_from_its_tids() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             assert_eq!(peer.own_number().map(SequenceNumber::get), Some(0));
             assert_eq!(peer.own_number().map(SequenceNumber::get), Some(1));
         });
@@ -1173,9 +1182,9 @@ fn the_stations_own_numbers_are_taken_one_by_one_apart_from_its_tids() {
 #[test]
 fn a_section_takes_its_budget_and_owes_a_round_while_more_wait() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(2, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 2, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around);
         });
         for id in 1..=5 {
@@ -1196,76 +1205,68 @@ fn a_section_takes_its_budget_and_owes_a_round_while_more_wait() {
 #[test]
 fn a_rekey_removes_the_installed_key_and_installs_the_new_one() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        let _ = change_key(&mut engine, &mut around, 1);
-        let _ = change_key(&mut engine, &mut around, 2);
-        assert!(!key_changing(&mut engine));
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = change_key(&mut *engine, &mut around, 2);
+        assert!(!key_changing(&mut *engine));
         assert_eq!(key_writes(&around), [true, false, true]);
         assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
     });
 }
 
 /// A stop during a rekey's removal ends the link the new key was for: the
-/// new key is not installed, the removal is told, and the data stops.
+/// new key is not installed, the removal is told at the stop, and an end
+/// read after it installs nothing.
 #[test]
 fn a_stop_during_a_rekey_installs_no_new_key() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        let _ = change_key(&mut engine, &mut around, 1);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         // The rekey's removal waits for the arena on the air.
-        let _ = change_key(&mut engine, &mut around, 2);
-        assert!(matches!(
-            station_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Going
-        ));
+        let _ = change_key(&mut *engine, &mut around, 2);
+        let _closing = station_flowing(&mut *engine).stop(&mut around.turn());
+        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let mut answer = DataStop::Going;
-        for _ in 0..4 {
-            let DataPlace::Stopping(stopping) = engine.data() else {
-                break;
-            };
-            answer = stopping.poll(&mut around.turn());
-        }
-        assert!(matches!(answer, DataStop::Stopped(_)));
         assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(key_writes(&around), [true]);
     });
 }
 
 /// Mutant 17 of the model: a stop does not leave a key's write waiting.
-/// The change that waits for the air is the stopped link's: it is dropped,
-/// the empty slot told, the gate closed, and only then the rights given
-/// back.
+/// The change that waits for the air is the stopped link's: it is dropped
+/// and the empty slot told at the stop; the gate, open at the stop, comes
+/// back closed at the rest.
 #[test]
-fn a_stop_during_a_key_change_drops_it_and_closes_the_gate() {
+fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        let _ = change_key(&mut engine, &mut around, 1);
-        assert!(matches!(
-            station_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Going
-        ));
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
         // The change was the stopped link's: it is not installed, and the
         // empty slot is told.
         assert_eq!(around.told.keys, [KeyEnd::Removed]);
-        let mut answer = DataStop::Going;
-        for _ in 0..4 {
-            let DataPlace::Stopping(stopping) = engine.data() else {
-                break;
+        assert!(
+            around.told.gate.is_none(),
+            "the gate rests at the radio's stop"
+        );
+        let told = &mut around.told;
+        let _ = crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+            let DataPlace::Stopped(mut data) = engine.data() else {
+                panic!("the data is stopped");
             };
-            answer = stopping.poll(&mut around.turn());
-        }
-        assert!(matches!(answer, DataStop::Stopped(_)));
+            data.rest(stopped, told);
+        });
         assert_eq!(around.told.keys, [KeyEnd::Removed]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert!(around.told.gate.is_some());
@@ -1275,8 +1276,8 @@ fn a_stop_during_a_key_change_drops_it_and_closes_the_gate() {
 #[test]
 fn a_station_without_an_agreement_sends_one_mpdu_an_arena_and_delivers_in_order() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
         for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
@@ -1303,9 +1304,9 @@ fn a_station_without_an_agreement_sends_one_mpdu_an_arena_and_delivers_in_order(
 #[test]
 fn a_station_under_an_agreement_aggregates_within_its_window() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 2, &mut around);
         });
         for id in 1..=4 {
@@ -1337,12 +1338,13 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
             idle,
             ..
         } = run;
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
+        let mut slot = MaybeUninit::uninit();
+        let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights);
         let mut around = Around::new(port);
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("stopped");
         };
-        let _ = data.flows(rights, idle);
+        let _ = data.flows(idle);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home, [1]);
@@ -1353,15 +1355,15 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
 #[test]
 fn a_held_link_keeps_its_data_until_released() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
         });
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert!(around.port.published().is_empty());
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let _ = peer.release(&mut around.turn());
         });
         assert_eq!(around.port.published().len(), 1);
@@ -1375,9 +1377,9 @@ fn a_held_link_keeps_its_data_until_released() {
 #[test]
 fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        linked(&mut *engine, |peer| {
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
                 panic!("no TID is named");
             };
@@ -1391,7 +1393,7 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert!(around.port.published().is_empty());
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let NamePlace::Named(named) = peer.naming() else {
                 panic!("UP0's number was told");
             };
@@ -1414,14 +1416,14 @@ fn the_addba_starting_sequence_is_the_first_data_mpdu_numbered_after_it() {
 #[test]
 fn a_named_tid_is_told_its_number_once_its_frames_in_the_arenas_have_gone() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         for id in 1..=2 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
         // 1 (number 0) on the air, 2 (number 1) in the standby.
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let NamePlace::Unnamed(unnamed) = peer.naming() else {
                 panic!("no TID is named");
             };
@@ -1436,7 +1438,7 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_arenas_have_gone() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert!(around.told.named.is_empty(), "the standby holds UP0's 2");
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             assert!(matches!(peer.naming(), NamePlace::Draining(_)));
         });
         around.port.set_air(BEST_EFFORT, Air::Ack);
@@ -1446,7 +1448,7 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_arenas_have_gone() {
             around.told.named,
             [(WmmUserPriority::UP0, SequenceNumber::new(2).unwrap())]
         );
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let NamePlace::Named(named) = peer.naming() else {
                 panic!("UP0's number was told");
             };
@@ -1465,8 +1467,8 @@ fn a_named_tid_is_told_its_number_once_its_frames_in_the_arenas_have_gone() {
 #[test]
 fn a_voice_msdu_goes_in_the_next_arena_ahead_of_a_best_effort_backlog() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
@@ -1491,9 +1493,9 @@ fn a_voice_msdu_goes_in_the_next_arena_ahead_of_a_best_effort_backlog() {
 #[test]
 fn a_tid_held_by_its_window_lets_the_other_tid_of_its_category_go() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 1, &mut around);
         });
         for id in 1..=2 {
@@ -1523,9 +1525,9 @@ fn a_tid_held_by_its_window_lets_the_other_tid_of_its_category_go() {
 #[test]
 fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        linked(&mut engine, |peer| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        linked(&mut *engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 1, &mut around);
         });
         for id in 1..=4 {
@@ -1534,7 +1536,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Hold);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is linked");
             };
@@ -1551,62 +1553,196 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
     });
 }
 
+/// A halt with an arena on the air: the stop answers at once, what waited
+/// and what the standby held go home, the frame on the air is reported
+/// lost with its fate unknown once and stays the port's, counted in its
+/// chain at the radio's stop; every place rests, and the second run over
+/// the next opening is as the first.
 #[test]
-fn a_stop_with_an_arena_on_the_air_ends_once_it_ended_and_the_gate_closed() {
+fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_the_ports() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let (mut around, running, mut right) = station_with_radio(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 4, 2, HOUR);
         for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Hold);
-        assert!(matches!(
-            station_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Going
-        ));
+        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         // What waited and what the standby held went home at once.
         assert_eq!(around.net.home, [3, 2]);
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let DataPlace::Stopping(stopping) = engine.data() else {
-            panic!("the data is stopping");
-        };
-        let DataStop::Stopped((stopped, given)) = stopping.poll(&mut around.turn()) else {
-            panic!("the air ended and the gate closed");
-        };
-        assert_eq!(around.net.home, [3, 2, 1]);
-        assert!(around.told.gate.is_some());
-        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        // The data flows again with its rights, over the radio's next
-        // opening.
-        let (_running, idle) = crate::model::cycle(&mut around.port, running, &mut right, given);
+        assert_eq!(
+            around.seen.0,
+            [
+                Event::Lost(DataLoss::LeftBehind),
+                Event::Lost(DataLoss::LeftBehind),
+                Event::Lost(DataLoss::Indeterminate)
+            ],
+            "what went home left behind, the frame on the air unknown once"
+        );
+        let told = &mut around.told;
+        let (_running, idle) =
+            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+                let DataPlace::Stopped(mut data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, told);
+            });
+        assert_eq!(around.net.home, [3, 2], "nothing more came home");
+        assert_eq!(around.port.stopped_in_chains(), [1], "the port's");
+        assert!(around.told.gate.is_some(), "the gate rests closed");
+        assert_eq!(around.seen.0.len(), 3, "nothing reported twice");
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows(stopped, idle);
-        assert!(matches!(engine.data(), DataPlace::Flowing(_)));
+        // The second run is as the first: the same places, the gate opened
+        // again, a new link, and a frame that goes and comes home.
+        let mut flowing = data.flows(idle);
+        let gate = around.told.gate.take().unwrap();
+        let GatePlace::Shut(shut) = flowing.gate() else {
+            panic!("the gate rests shut");
+        };
+        let _ = shut.open(gate, &mut around.turn());
+        let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+            panic!("the peer rests free");
+        };
+        let _ = free.link(station_link(2, HOUR), &mut around.turn());
+        around.net.offer(4, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.net.home, [3, 2, 4], "4 went and came home");
+        assert_eq!(around.seen.0.len(), 3, "nothing lost in the second run");
+    });
+}
+
+/// The station's halt: the data's stop, then the radio's stop with every
+/// place's rest, and its start again; the opening's idle rights.
+fn halt<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    running: oer_protocols_ieee80211_contracts_port::Running<'id>,
+    right: &mut oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+) -> ByCategory<oer_protocols_ieee80211_testing_model::ModelQueueIdle> {
+    let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+    let told = &mut around.told;
+    let (_running, idle) =
+        crate::model::cycle(&mut around.port, running, right, closing, |stopped| {
+            let DataPlace::Stopped(mut data) = engine.data() else {
+                panic!("the data is stopped");
+            };
+            data.rest(stopped, told);
+        });
+    idle
+}
+
+/// The second run begins as the first: the data flows over the opening's
+/// `idle` rights, the gate the rest gave back opens, and the access point
+/// is linked again.
+fn flow_again<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    idle: ByCategory<oer_protocols_ieee80211_testing_model::ModelQueueIdle>,
+) {
+    let DataPlace::Stopped(data) = engine.data() else {
+        panic!("the data is stopped");
+    };
+    let mut flowing = data.flows(idle);
+    let gate = around
+        .told
+        .gate
+        .take()
+        .expect("the rest gave the gate back");
+    let GatePlace::Shut(shut) = flowing.gate() else {
+        panic!("the gate rests shut");
+    };
+    let _ = shut.open(gate, &mut around.turn());
+    let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+        panic!("the peer rests free");
+    };
+    let _ = free.link(station_link(2, HOUR), &mut around.turn());
+}
+
+/// A halt with the port's key installed: the stop tells its end and leaves
+/// the port's key installed, the radio's reset clears it, and the rest
+/// writes the place empty without a write. The second run installs its key
+/// into the empty place as the first did: one write, no removal.
+#[test]
+fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs_as_the_first() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = engine.round(&mut around.turn());
+        assert!(transmit_key(engine));
+        assert_eq!(key_writes(&around), [true]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        let idle = halt(&mut *engine, &mut around, running, &mut right);
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            engine.places.keys.place.is(),
+            KeyIs::Empty,
+            "the place rests empty"
+        );
+        assert_eq!(
+            key_writes(&around),
+            [] as [bool; 0],
+            "nothing is written since the radio's stop"
+        );
+        flow_again(&mut *engine, &mut around, idle);
+        let _ = change_key(&mut *engine, &mut around, 2);
+        let _ = engine.round(&mut around.turn());
+        assert!(transmit_key(engine));
+        assert_eq!(key_writes(&around), [true], "installed, no removal");
+        assert_eq!(
+            around.told.keys,
+            [KeyEnd::Installed, KeyEnd::Removed, KeyEnd::Installed]
+        );
     });
 }
 
 /// An access point's engine of `PEERS` flowing, its gate open, with two
 /// clients linked.
-fn access_point<'id, const PEERS: usize, const POOL: usize>(
+fn access_point<'e, 'id, const PEERS: usize, const POOL: usize>(
     run: Running<'id, AccessPointModel<PEERS>>,
-    engine: &mut ApEngine<'id, PEERS, POOL>,
-) -> Around<'id, AccessPointModel<PEERS>> {
+    slot: &'e mut MaybeUninit<ApEngine<'id, PEERS, POOL>>,
+    budget: u8,
+) -> (
+    &'e mut ApEngine<'id, PEERS, POOL>,
+    Around<'id, AccessPointModel<PEERS>>,
+) {
+    let (engine, around, _, _) = access_point_with_radio(run, slot, budget);
+    (engine, around)
+}
+
+/// [`access_point`], with the running radio and its stop's right.
+fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
+    run: Running<'id, AccessPointModel<PEERS>>,
+    slot: &'e mut MaybeUninit<ApEngine<'id, PEERS, POOL>>,
+    budget: u8,
+) -> (
+    &'e mut ApEngine<'id, PEERS, POOL>,
+    Around<'id, AccessPointModel<PEERS>>,
+    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+) {
     let Running {
         port,
         data: rights,
         idle,
         gate,
-        ..
+        running,
+        right,
     } = run;
     let mut around = Around::new(port);
+    let engine = ApEngine::place(slot, budget, POLICY, rights);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(rights, idle);
+    let mut flowing = data.flows(idle);
     let GatePlace::Shut(shut) = flowing.gate() else {
         panic!("the gate is shut");
     };
@@ -1617,14 +1753,14 @@ fn access_point<'id, const PEERS: usize, const POOL: usize>(
         };
         let _ = free.link(client_link(client), &mut around.turn());
     }
-    around
+    (engine, around, running, right)
 }
 
 #[test]
 fn an_access_points_msdu_goes_by_its_handle_and_its_memory_comes_home_at_its_end() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
@@ -1659,13 +1795,13 @@ fn an_access_points_msdu_goes_by_its_handle_and_its_memory_comes_home_at_its_end
 #[test]
 fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         let client = Peer::new(1).unwrap();
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut peer) = data.peer(client) else {
                 panic!("the client is linked");
             };
@@ -1686,7 +1822,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         assert_eq!(around.told.named_peers, [1], "the client's number");
         assert_eq!(engine.queued(), 1, "2 waits for the name's end");
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut peer) = data.peer(client) else {
                 panic!("the client is linked");
             };
@@ -1703,7 +1839,7 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
         // The other client's TID, with nothing on the air, is told at once,
         // under its own peer.
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut peer) = data.peer(Peer::new(0).unwrap()) else {
                 panic!("the client is linked");
             };
@@ -1719,8 +1855,8 @@ fn an_access_points_named_tid_is_told_its_number_once_its_single_ended() {
 #[test]
 fn an_access_points_queue_carries_one_single_and_the_next_waits_for_its_end() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_B);
         around.net.offer(3, WmmUserPriority::UP6, CLIENT_B);
@@ -1747,8 +1883,8 @@ fn an_access_points_queue_carries_one_single_and_the_next_waits_for_its_end() {
 #[test]
 fn an_access_point_sends_its_budget_in_a_turn_and_asks_a_round_for_the_rest() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(2, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 2);
         for (id, category) in [
             WmmAccessCategory::Voice,
             WmmAccessCategory::Video,
@@ -1782,8 +1918,8 @@ fn an_access_point_sends_its_budget_in_a_turn_and_asks_a_round_for_the_rest() {
 #[test]
 fn an_access_point_refuses_an_msdu_for_a_station_it_has_no_link_with() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home, [1]);
@@ -1796,14 +1932,14 @@ fn an_access_point_refuses_an_msdu_for_a_station_it_has_no_link_with() {
 #[test]
 fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         let queue = QueueId::new(Peer::new(0).unwrap(), WmmUserPriority::UP0);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Linked(linked) = data.peer(Peer::new(0).unwrap()) else {
                 panic!("the client is linked");
             };
@@ -1816,7 +1952,7 @@ fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
             "the end charged the ended link"
         );
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.peer(Peer::new(0).unwrap()) else {
                 panic!("the client is free");
             };
@@ -1826,30 +1962,48 @@ fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
     });
 }
 
+/// An access point's halt with a single on the air: the stop answers at
+/// once, the queued MSDU goes home, the single is reported lost with its
+/// fate unknown once and its body stays the port's, counted in its chain
+/// at the radio's stop; the places rest and the data flows again.
 #[test]
-fn an_access_points_stop_waits_for_its_singles_and_every_right_comes_home() {
+fn an_access_points_halt_reports_its_single_unknown_once_and_its_body_stays_the_ports() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around, running, mut right) = access_point_with_radio(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
-        assert!(matches!(
-            ap_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Going
-        ));
+        let closing = ap_flowing(&mut *engine).stop(&mut around.turn());
+        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         assert_eq!(around.net.home, [2], "2 was queued: the stop sends it home");
         assert!(around.port.front(1).is_some(), "1 is on the air");
-        around.port.set_air(BEST_EFFORT, Air::Ack);
-        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let DataPlace::Stopping(stopping) = engine.data() else {
-            panic!("the data is stopping");
+        assert_eq!(
+            around.seen.0,
+            [
+                Event::Lost(DataLoss::LeftBehind),
+                Event::Lost(DataLoss::Indeterminate)
+            ],
+            "2 left behind, 1 on the air unknown once"
+        );
+        let told = &mut around.told;
+        let (_running, idle) =
+            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+                let DataPlace::Stopped(mut data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, told);
+            });
+        assert_eq!(around.net.home, [2], "nothing more came home");
+        assert_eq!(around.port.stopped_in_chains(), [1], "the port's");
+        assert_eq!(around.seen.0.len(), 2, "nothing reported twice");
+        assert!(around.told.gate.is_some(), "the gate rests closed");
+        let DataPlace::Stopped(data) = engine.data() else {
+            panic!("the data is stopped");
         };
-        let DataStop::Stopped(_rights) = stopping.poll(&mut around.turn()) else {
-            panic!("the single ended and the gate closed");
-        };
-        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
+        let _ = data.flows(idle);
+        assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
 
@@ -1860,8 +2014,8 @@ fn an_access_points_stop_waits_for_its_singles_and_every_right_comes_home() {
 #[test]
 fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_right_busy() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around
@@ -1869,10 +2023,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_ri
             .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
         let _ = engine.offered(&mut around.turn());
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let lane = match &engine.data {
-            Data::Flowing(running) => running.form.lanes.at(BEST_EFFORT).now(),
-            _ => panic!("the data flows"),
-        };
+        let lane = engine.places.form.lanes.at(BEST_EFFORT).now();
         assert_eq!(lane, QueueIs::One, "the queue is on the air again");
         assert!(around.net.home.is_empty(), "nothing came home");
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -1882,17 +2033,11 @@ fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_ri
             Signal::Raised,
             "the port raised its indication"
         );
-        let _ = ap_flowing(&mut engine).stop(&mut around.turn());
-        let DataPlace::Stopping(stopping) = engine.data() else {
-            panic!("the data is stopping");
-        };
-        let DataStop::Stopped((_rights, closing)) = stopping.poll(&mut around.turn()) else {
-            panic!("the stop does not wait for the air");
-        };
+        let closing = ap_flowing(&mut *engine).stop(&mut around.turn());
         assert!(
             matches!(
                 closing.at(BEST_EFFORT),
-                oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_)
+                Some(oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_))
             ),
             "the radio's stop takes the queue's right busy"
         );
@@ -1914,12 +2059,13 @@ fn the_access_points_engine_size_at_two_and_fifteen_clients() {
 }
 
 /// The host sizes of the values built into a variant, for the audit of
-/// copies and frames (`tasks/126`): the link at an association, the plane
-/// at the data's start, the running data at its stop.
+/// copies and frames (`tasks/126`): the link at an association. The places
+/// are written once, where the engine lives; their sizes are a figure for
+/// the report.
 #[test]
 fn the_sizes_of_the_values_built_into_a_variant() {
     use core::mem::size_of;
-    type Station = super::Running<
+    type Station = super::Places<
         'static,
         Arenas,
         ModelPort<'static, StationModel>,
@@ -1930,7 +2076,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         MODEL_CHAIN_SLOTS,
         MODEL_WINDOW,
     >;
-    type Ap = super::Running<
+    type Ap = super::Places<
         'static,
         Singles,
         ModelPort<'static, AccessPointModel<2>>,
@@ -1942,8 +2088,8 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         MODEL_WINDOW,
     >;
     std::println!(
-        "copies: DataLink {}, StationLink {}, StationEntry {}, ClientLink {}, DataPlane {}, \
-         station running {}, access point running {}",
+        "copies: DataLink {}, StationLink {}, StationEntry {}, ClientLink {}; places: \
+         DataPlane {}, station {}, access point {}",
         size_of::<DataLink>(),
         size_of::<StationLink<ModelLink>>(),
         size_of::<StationEntry<ModelLink>>(),
@@ -1965,12 +2111,12 @@ fn the_sizes_of_the_values_built_into_a_variant() {
 /// together: they go as one aggregate. A miss of one frame is its end
 /// whatever its age (it went as one MPDU by its retry plan), so the cases
 /// keep two frames to retry.
-fn aggregating<'id>(
+fn aggregating<'e, 'id>(
     run: Running<'id, StationModel>,
-    engine: &mut StationEngine<'id, 8>,
+    slot: &'e mut MaybeUninit<StationEngine<'id, 8>>,
     before: impl FnOnce(&mut Around<'id, StationModel>),
-) -> Around<'id, StationModel> {
-    let mut around = station(run, engine, 3, Duration::from_millis(1));
+) -> (&'e mut StationEngine<'id, 8>, Around<'id, StationModel>) {
+    let (engine, mut around) = station(run, slot, 4, 3, Duration::from_millis(1));
     linked(engine, |peer| {
         agree(peer, WmmUserPriority::UP0, 4, &mut around);
         let _ = peer.hold(&mut around.turn());
@@ -1985,7 +2131,7 @@ fn aggregating<'id>(
     });
     assert_eq!(around.port.published().len(), 1);
     assert_eq!(around.port.published()[0].frames.len(), 3);
-    around
+    (engine, around)
 }
 
 /// The BlockAck acknowledges the first frame only.
@@ -2006,8 +2152,8 @@ fn expired(around: &Around<'_, StationModel>) -> usize {
 #[test]
 fn a_member_missed_within_its_lifetime_is_kept_and_one_missed_after_it_is_dropped_expired() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = aggregating(run, &mut engine, |_| {});
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = aggregating(run, &mut slot, |_| {});
         // Within their lifetime: the missed members are kept and go again.
         first_only(&mut around);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
@@ -2028,9 +2174,9 @@ fn a_member_missed_within_its_lifetime_is_kept_and_one_missed_after_it_is_droppe
 #[test]
 fn a_member_that_waited_in_its_queue_past_its_lifetime_still_has_its_lifetime_in_the_arena() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         // The three waited in their queue, held, longer than they live.
-        let mut around = aggregating(run, &mut engine, |around| around.pass(5_000));
+        let (engine, mut around) = aggregating(run, &mut slot, |around| around.pass(5_000));
         first_only(&mut around);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // The missed ones are kept for their retry, not dropped expired.
@@ -2046,11 +2192,11 @@ fn a_member_that_waited_in_its_queue_past_its_lifetime_still_has_its_lifetime_in
 #[test]
 fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_expires_it() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = aggregating(run, &mut engine, |_| {});
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = aggregating(run, &mut slot, |_| {});
         // The gate's closing is asked while the aggregate is on the air.
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let GatePlace::Open(open) = data.gate() else {
                 panic!("the gate is open");
             };
@@ -2065,7 +2211,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_exp
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.net.home, [1]);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let GatePlace::Shut(shut) = data.gate() else {
                 panic!("the gate is shut");
             };
@@ -2085,13 +2231,13 @@ fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_exp
 #[test]
 fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         {
-            let mut data = ap_flowing(&mut engine);
+            let mut data = ap_flowing(&mut *engine);
             let GatePlace::Open(open) = data.gate() else {
                 panic!("the gate is open");
             };
@@ -2104,10 +2250,14 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         let _ = engine.round(&mut around.turn());
         assert_eq!(around.rates.lessons, 1);
         assert!(around.told.gate.is_some());
-        assert!(matches!(
-            ap_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Stopped(_)
-        ));
+        let closing = ap_flowing(&mut *engine).stop(&mut around.turn());
+        assert!(
+            matches!(
+                closing.at(BEST_EFFORT),
+                Some(oer_protocols_ieee80211_contracts_port::QueueRight::Idle(_))
+            ),
+            "the single's queue went back idle"
+        );
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
     });
 }
@@ -2150,10 +2300,10 @@ fn an_engines_window_is_refused_exactly_at_its_bounds() {
 #[test]
 fn an_access_points_fill_with_every_queue_blocked_ends_with_each_queue_blocked() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 16>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 16>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         for peer in [0, 1] {
-            let mut flowing = ap_flowing(&mut engine);
+            let mut flowing = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut linked) = flowing.peer(Peer::new(peer).unwrap()) else {
                 panic!("the client is linked");
             };
@@ -2188,8 +2338,8 @@ fn an_access_points_fill_with_every_queue_blocked_ends_with_each_queue_blocked()
 #[test]
 fn a_turn_takes_at_most_its_pool_of_a_network_that_offers_again_what_comes_home() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.homing = Homing::OfferAgain;
         around
             .net

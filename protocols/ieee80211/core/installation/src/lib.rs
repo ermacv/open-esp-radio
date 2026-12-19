@@ -45,8 +45,10 @@
 //! answers the radio stopped, and a stop always ends.
 //!
 //! The machine is the one holder of the radio's rights and of the stop's
-//! right, and of the data's rights while the data is stopped. A position
-//! holds exactly the right its name says; a right a step carries out is
+//! right. It holds no data rights: the data's places stay with the data for
+//! the installation's life, flowing exactly while the radio is opened, and
+//! at each stop's end the machine lends them the radio's `Stopped` to rest
+//! ([`Step::PlacesRest`]). A position holds exactly the right its name says; a right a step carries out is
 //! the step's, and the machine's position is then out until the answer
 //! gives the next one. A step that is dropped leaves its right with it.
 //!
@@ -251,15 +253,6 @@ pub enum Input<'id, C> {
     NetworkStopped,
 }
 
-/// The data plane's answer to "stop the data".
-#[derive(Debug)]
-pub enum DataStop<D> {
-    /// The data is home, with its rights.
-    Stopped(D),
-    /// It is coming home; the plane's completions wake.
-    Going,
-}
-
 /// What the machine waits for: a status, never an end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waited {
@@ -274,7 +267,7 @@ pub enum Waited {
 pub enum End {
     /// The radio runs on the channel asked.
     Started,
-    /// The radio is stopped and the data home.
+    /// The radio is stopped and the data's places rest.
     Halted,
 }
 
@@ -301,14 +294,13 @@ pub enum Ended<'id> {
 
 /// A message to another party; it has no answer.
 #[derive(Debug)]
-pub enum Tell<'id, D, O> {
+pub enum Tell<'id, O> {
     /// To the controller: end your tokens of this installation.
     EndTokens(Order<'id>),
     /// To the network: stop.
     StopNetwork,
-    /// To the data plane: the data flows, with its rights and the port's
-    /// opening.
-    DataFlows(D, O),
+    /// To the data plane: the data flows, with the port's opening.
+    DataFlows(O),
     /// To the controller: its closed gate back, from a retune.
     Gate(GateClosed<'id>),
 }
@@ -363,40 +355,41 @@ pub enum StopAsk<'id, K> {
 
 /// A step of the machine: one thing asked, told or said, or its rest.
 #[must_use = "a step goes on only through its resume"]
-pub enum Step<'m, 'id, C, D, O, K> {
+pub enum Step<'m, 'id, C, O, K> {
     /// Ask the port's start.
-    Start(StartAsk<'id, C>, Resume<'m, 'id, C, D, O, K, AskStart<D>>),
+    Start(StartAsk<'id, C>, Resume<'m, 'id, C, O, K, AskStart>),
     /// Ask the port's retune.
-    Retune(
-        RetuneAsk<'id, C>,
-        Resume<'m, 'id, C, D, O, K, AskRetune<'id>>,
-    ),
+    Retune(RetuneAsk<'id, C>, Resume<'m, 'id, C, O, K, AskRetune<'id>>),
     /// Ask the port's stop, with the stop's right [`Resume::right`] lends.
-    Stop(StopAsk<'id, K>, Resume<'m, 'id, C, D, O, K, AskStop>),
-    /// Ask the data plane to stop the data.
-    StopData(Resume<'m, 'id, C, D, O, K, AskStopData>),
+    Stop(StopAsk<'id, K>, Resume<'m, 'id, C, O, K, AskStop>),
+    /// Ask the data plane to stop the data: it answers at once with what
+    /// it gave back of the port's opening, which the radio's stop then
+    /// takes in the same step.
+    StopData(Resume<'m, 'id, C, O, K, AskStopData<'id>>),
+    /// Lend the radio's `Stopped` ([`Resume::stopped`]) to the data's
+    /// places, each of which writes its rest: once at each stop's end.
+    PlacesRest(Resume<'m, 'id, C, O, K, AskRest<'id>>),
     /// Ask the port whether the network's units are home.
-    UnitsHome(Resume<'m, 'id, C, D, O, K, AskUnits>),
+    UnitsHome(Resume<'m, 'id, C, O, K, AskUnits>),
     /// Retire the installation.
     Retire(
         Stopped<'id>,
-        D,
         UnitsHome<'id>,
-        Resume<'m, 'id, C, D, O, K, AskRetire>,
+        Resume<'m, 'id, C, O, K, AskRetire>,
     ),
     /// Release the port: it takes the stop's right too.
-    Release(Retired<'id>, StopRight<'id>, Releasing<'m, 'id, C, D, O, K>),
+    Release(Retired<'id>, StopRight<'id>, Releasing<'m, 'id, C, O, K>),
     /// The release's end: the end of the port, and of the stop's right. It
     /// returns no permit, and the step rests.
     Released(Ended<'id>, Rest),
     /// Pass this on to its party, and go on.
-    Tell(Tell<'id, D, O>, Resume<'m, 'id, C, D, O, K, Told>),
+    Tell(Tell<'id, O>, Resume<'m, 'id, C, O, K, Told>),
     /// The one end of the open request: to the controller, and go on.
-    Ended(Ended<'id>, Resume<'m, 'id, C, D, O, K, Told>),
+    Ended(Ended<'id>, Resume<'m, 'id, C, O, K, Told>),
     /// To the controller: the run is interrupted, and go on.
-    Interrupted(Resume<'m, 'id, C, D, O, K, Told>),
+    Interrupted(Resume<'m, 'id, C, O, K, Told>),
     /// What is waited for changed: [`Resume::waiting`] reads it.
-    Held(Resume<'m, 'id, C, D, O, K, Said>),
+    Held(Resume<'m, 'id, C, O, K, Said>),
     /// The step is over, and what comes next.
     Rest(Rest),
 }
@@ -404,22 +397,20 @@ pub enum Step<'m, 'id, C, D, O, K> {
 /// The port that holds an installation, held until the ask `K` is answered
 /// or the message passed.
 #[must_use = "a step goes on only through its resume"]
-pub struct Resume<'m, 'id, C, D, O, K, A> {
-    port: Port<'m, 'id, C, D, O, K>,
+pub struct Resume<'m, 'id, C, O, K, A> {
+    port: Port<'m, 'id, C, O, K>,
     now: Instant,
     kind: A,
 }
 
 /// The whole machine, held while its release is asked.
 #[must_use = "a step goes on only through its resume"]
-pub struct Releasing<'m, 'id, C, D, O, K> {
-    machine: &'m mut Machine<'id, C, D, O, K>,
+pub struct Releasing<'m, 'id, C, O, K> {
+    machine: &'m mut Machine<'id, C, O, K>,
 }
 
-/// A start is asked: the data's rights wait with it.
-pub struct AskStart<D> {
-    data: D,
-}
+/// A start is asked.
+pub struct AskStart(());
 
 /// A retune is asked: the closed gate waits with it.
 pub struct AskRetune<'id> {
@@ -429,8 +420,16 @@ pub struct AskRetune<'id> {
 /// A stop is asked.
 pub struct AskStop(());
 
-/// The data's stop is asked.
-pub struct AskStopData(());
+/// The data's stop is asked: the opened radio's right waits with it, for
+/// the radio's stop the answer asks.
+pub struct AskStopData<'id> {
+    opened: Opened<'id>,
+}
+
+/// The places' rest is asked: the radio's `Stopped` waits with it, lent.
+pub struct AskRest<'id> {
+    stopped: Stopped<'id>,
+}
 
 /// Whether the network's units are home is asked.
 pub struct AskUnits(());
@@ -448,22 +447,22 @@ pub struct Said(());
 
 /// The machine of one port's installation. Built in its place, reached by
 /// `&mut`.
-pub struct Machine<'id, C, D, O, K> {
-    life: Life<'id, D, K>,
+pub struct Machine<'id, C, O, K> {
+    life: Life<'id>,
     goal: Goal<C>,
     waiting: Waited,
     /// The port's opening passes through a step to the data
-    /// ([`Tell::DataFlows`]); the machine never holds one.
-    opened: PhantomData<fn() -> O>,
+    /// ([`Tell::DataFlows`]), and what the data's stop gives back of it
+    /// through a step to the radio's stop; the machine holds neither.
+    opened: PhantomData<fn() -> (O, K)>,
 }
 
 /// The port's installation, and the stop's right while it lasts.
-enum Life<'id, D, K> {
+enum Life<'id> {
     /// The port holds the installation; the machine holds the stop's right.
     Port {
         right: StopRight<'id>,
-        at: At<'id, D>,
-        data: Data<D, K>,
+        at: At<'id>,
         tokens: Tokens,
     },
     /// A release is asked: the right is out with the retirement.
@@ -479,22 +478,11 @@ enum Opened<'id> {
     RetuneFailed(RetuneFailed<'id>, GateClosed<'id>),
 }
 
-impl<'id> Opened<'id> {
-    fn into_at<D>(self) -> At<'id, D> {
-        match self {
-            Self::Running(running) => At::Running(running),
-            Self::Retuning(retuning, gate) => At::Retuning(retuning, gate),
-            Self::RetuneFailed(failed, gate) => At::RetuneFailed(failed, gate),
-        }
-    }
-}
-
-/// The radio's position, each holding the right its name says; a start
-/// holds the data's rights `D` it gives the data when the radio runs, and
-/// a retune the closed gate its request gave.
-enum At<'id, D> {
+/// The radio's position, each holding the right its name says; a retune
+/// holds the closed gate its request gave.
+enum At<'id> {
     Stopped(Stopped<'id>),
-    Starting(Starting<'id>, D),
+    Starting(Starting<'id>),
     Running(Running<'id>),
     Retuning(Retuning<'id>, GateClosed<'id>),
     RetuneFailed(RetuneFailed<'id>, GateClosed<'id>),
@@ -516,11 +504,11 @@ enum Position {
     Retired,
 }
 
-impl<D> At<'_, D> {
+impl At<'_> {
     const fn position(&self) -> Position {
         match self {
             Self::Stopped(_) => Position::Stopped,
-            Self::Starting(..) => Position::Starting,
+            Self::Starting(_) => Position::Starting,
             Self::Running(_) => Position::Running,
             Self::Retuning(..) => Position::Retuning,
             Self::RetuneFailed(..) => Position::RetuneFailed,
@@ -528,27 +516,6 @@ impl<D> At<'_, D> {
             Self::Retired(_) => Position::Retired,
             Self::Out(position) => *position,
         }
-    }
-}
-
-/// The data plane, with the data's rights while it is stopped.
-enum Data<D, K> {
-    Flowing,
-    Stopping,
-    /// Home over an opened radio: its rights, and what its stop gave back
-    /// of the opening, which the radio's stop takes.
-    Home(D, K),
-    /// Home over a radio that is not opened.
-    Stopped(D),
-    /// The rights wait with the start ([`At::Starting`]).
-    Starting,
-    /// The installation is retired: its rights went with the retirement.
-    Retired,
-}
-
-impl<D, K> Data<D, K> {
-    const fn stopped(&self) -> bool {
-        matches!(self, Self::Stopped(_))
     }
 }
 
@@ -629,21 +596,19 @@ enum Next {
     Retirement,
 }
 
-impl<'id, C: Copy, D, O, K> Machine<'id, C, D, O, K> {
+impl<'id, C: Copy, O, K> Machine<'id, C, O, K> {
     /// The machine of the port's installation, stopped as `stopped` proves,
-    /// with the stop's right and the data's rights the install gave beside
-    /// it, written into `place`; and the controller's first permit.
+    /// with the stop's right the install gave beside it, written into
+    /// `place`; and the controller's first permit.
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
         stopped: Stopped<'id>,
         right: StopRight<'id>,
-        data: D,
     ) -> (&'p mut Self, LiveStopped<'id>) {
         let machine = place.write(Self {
             life: Life::Port {
                 right,
                 at: At::Stopped(stopped),
-                data: Data::Stopped(data),
                 tokens: Tokens::Held,
             },
             goal: Goal::None,
@@ -664,7 +629,7 @@ impl<'id, C: Copy, D, O, K> Machine<'id, C, D, O, K> {
     /// of the machine, is decided here, before the step: a release is only
     /// ever asked by a step that begins retired, and nothing is said before
     /// it in that step.
-    pub fn step<'s>(&'s mut self, input: Input<'id, C>, now: Instant) -> Step<'s, 'id, C, D, O, K> {
+    pub fn step<'s>(&'s mut self, input: Input<'id, C>, now: Instant) -> Step<'s, 'id, C, O, K> {
         if self.release_due(&input, now) {
             self.prepare_release(input);
             return self.release();
@@ -676,15 +641,9 @@ impl<'id, C: Copy, D, O, K> Machine<'id, C, D, O, K> {
             opened,
         } = self;
         match life {
-            Life::Port {
+            Life::Port { right, at, tokens } => Port {
                 right,
                 at,
-                data,
-                tokens,
-            } => Port {
-                right,
-                at,
-                data,
                 tokens,
                 goal,
                 waiting,
@@ -755,7 +714,7 @@ impl<'id, C: Copy, D, O, K> Machine<'id, C, D, O, K> {
 
     /// The release of a retired installation, which takes the right with
     /// the retirement.
-    fn release(&mut self) -> Step<'_, 'id, C, D, O, K> {
+    fn release(&mut self) -> Step<'_, 'id, C, O, K> {
         match mem::replace(&mut self.life, Life::Releasing) {
             Life::Port {
                 right,
@@ -773,18 +732,17 @@ impl<'id, C: Copy, D, O, K> Machine<'id, C, D, O, K> {
 }
 
 /// A view of a port that holds an installation.
-struct Port<'m, 'id, C, D, O, K> {
+struct Port<'m, 'id, C, O, K> {
     right: &'m mut StopRight<'id>,
-    at: &'m mut At<'id, D>,
-    data: &'m mut Data<D, K>,
+    at: &'m mut At<'id>,
     tokens: &'m mut Tokens,
     goal: &'m mut Goal<C>,
     waiting: &'m mut Waited,
-    opened: PhantomData<fn() -> O>,
+    opened: PhantomData<fn() -> (O, K)>,
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
-    fn resume<A>(self, now: Instant, kind: A) -> Resume<'m, 'id, C, D, O, K, A> {
+impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
+    fn resume<A>(self, now: Instant, kind: A) -> Resume<'m, 'id, C, O, K, A> {
         Resume {
             port: self,
             now,
@@ -792,7 +750,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         }
     }
 
-    fn wake(&self) -> Step<'m, 'id, C, D, O, K> {
+    fn wake(&self) -> Step<'m, 'id, C, O, K> {
         Step::Rest(Rest::Wake(self.goal.deadline()))
     }
 
@@ -822,7 +780,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         result: Result<End, Unreached>,
         next: Next,
         now: Instant,
-    ) -> Step<'m, 'id, C, D, O, K> {
+    ) -> Step<'m, 'id, C, O, K> {
         *self.goal = Goal::None;
         let permit = self.permit();
         Step::Ended(
@@ -831,7 +789,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         )
     }
 
-    fn go(self, next: Next, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    fn go(self, next: Next, now: Instant) -> Step<'m, 'id, C, O, K> {
         match next {
             Next::Advance => self.advance(now),
             Next::Wake => self.wake(),
@@ -840,7 +798,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         }
     }
 
-    fn step(self, input: Input<'id, C>, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    fn step(self, input: Input<'id, C>, now: Instant) -> Step<'m, 'id, C, O, K> {
         match input {
             Input::Request(request) => self.request(request, now),
             Input::Turn => match *self.goal {
@@ -872,7 +830,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         }
     }
 
-    fn request(self, request: Request<'id, C>, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    fn request(self, request: Request<'id, C>, now: Instant) -> Step<'m, 'id, C, O, K> {
         let Request {
             aim,
             deadline,
@@ -903,22 +861,14 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
     /// A retune asked of the running radio: begun in the request's step,
     /// under the gate it gave. A radio that no longer runs gives the gate
     /// back at once and goes towards the run.
-    fn retune(
-        mut self,
-        channel: C,
-        gate: GateClosed<'id>,
-        now: Instant,
-    ) -> Step<'m, 'id, C, D, O, K> {
+    fn retune(mut self, channel: C, gate: GateClosed<'id>, now: Instant) -> Step<'m, 'id, C, O, K> {
         match self.take() {
-            // A running radio whose data is stopping or home leaves by a
-            // stop: no retune is begun over it.
-            At::Running(running) if matches!(*self.data, Data::Flowing) => Step::Retune(
+            At::Running(running) => Step::Retune(
                 RetuneAsk::Begin(running, channel),
                 self.resume(now, AskRetune { gate }),
             ),
-            at @ (At::Running(_)
-            | At::Stopped(_)
-            | At::Starting(..)
+            at @ (At::Stopped(_)
+            | At::Starting(_)
             | At::Retuning(..)
             | At::RetuneFailed(..)
             | At::Stopping(_)
@@ -941,7 +891,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
     /// The port needs a stop: a start or a retune is given up and its
     /// request ends; a running radio's run is interrupted; a failed retune
     /// and a stop go on to the stop.
-    fn needs_stop(self, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    fn needs_stop(self, now: Instant) -> Step<'m, 'id, C, O, K> {
         let open = matches!(self.goal, Goal::Open { .. });
         match self.at.position() {
             // A start or a retune still asked is given up and its request
@@ -949,9 +899,10 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
             Position::Starting | Position::Retuning if open => {
                 self.end(Err(Unreached::StartInterrupted), Next::Advance, now)
             }
-            // A request already open stops a running radio (an ending, or
-            // a run whose data is stopping): its stop answers.
-            Position::Running if !open => {
+            // A running radio has no request open: an ending's stop is
+            // asked in its request's step. The run is interrupted and the
+            // controller told.
+            Position::Running => {
                 *self.goal = Goal::Service;
                 Step::Interrupted(self.resume(
                     now,
@@ -960,7 +911,7 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
                     },
                 ))
             }
-            Position::Starting | Position::Retuning | Position::Running => self.advance(now),
+            Position::Starting | Position::Retuning => self.advance(now),
             Position::RetuneFailed | Position::Stopping | Position::Stopped | Position::Retired => {
                 self.advance(now)
             }
@@ -968,46 +919,40 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
     }
 
     /// Take the position's right out for an ask.
-    fn take(&mut self) -> At<'id, D> {
+    fn take(&mut self) -> At<'id> {
         let position = self.at.position();
         mem::replace(self.at, At::Out(position))
     }
 
     /// Towards the goal, as far as the answers allow.
-    fn advance(mut self, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    fn advance(mut self, now: Instant) -> Step<'m, 'id, C, O, K> {
         let goal = *self.goal;
         match self.take() {
             At::Running(running) => {
                 // A run of the running radio is a retune, begun in its
                 // request's step (`Port::retune`); it is not asked again.
-                // Data that stops or is home over a running radio leaves
-                // it only by a stop: the opening is with the data.
-                let stays = matches!(*self.data, Data::Flowing) && !goal.ends();
-                if stays {
+                if !goal.ends() {
                     *self.at = At::Running(running);
                     self.wake()
                 } else {
                     self.opened_stop(Opened::Running(running), now)
                 }
             }
-            At::Starting(starting, data) => match goal {
-                Goal::Open { .. } => Step::Start(
-                    StartAsk::Going(starting),
-                    self.resume(now, AskStart { data }),
-                ),
-                // Nothing is opened yet: the rights come back, and the
-                // start is stopped.
+            At::Starting(starting) => match goal {
+                Goal::Open { .. } => {
+                    Step::Start(StartAsk::Going(starting), self.resume(now, AskStart(())))
+                }
+                // Nothing is opened yet: the start is stopped.
                 Goal::None | Goal::Service => {
-                    *self.data = Data::Stopped(data);
                     Step::Stop(StopAsk::Starting(starting), self.resume(now, AskStop(())))
                 }
             },
-            // A retune given up, its data stopping or home, is not taken up
-            // again: only a stop leaves it.
+            // A retune given up is not taken up again: only a stop leaves
+            // it.
             At::Retuning(retuning, gate) => match goal {
                 Goal::Open {
                     want: Want::Run(_), ..
-                } if matches!(*self.data, Data::Flowing) => Step::Retune(
+                } => Step::Retune(
                     RetuneAsk::Going(retuning),
                     self.resume(now, AskRetune { gate }),
                 ),
@@ -1039,78 +984,45 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         }
     }
 
-    /// An opened radio leaves its position: the data stops first, then
-    /// the radio's stop takes what the data's stop gave back. The data
-    /// asked again while it is coming home.
-    fn opened_stop(self, opened: Opened<'id>, now: Instant) -> Step<'m, 'id, C, D, O, K> {
-        match mem::replace(self.data, Data::Flowing) {
-            Data::Home(data, closing) => {
-                *self.data = Data::Stopped(data);
-                let ask = match opened {
-                    Opened::Running(running) => StopAsk::Running(running, closing),
-                    Opened::Retuning(retuning, gate) => StopAsk::Retuning(retuning, closing, gate),
-                    Opened::RetuneFailed(failed, gate) => {
-                        StopAsk::RetuneFailed(failed, closing, gate)
-                    }
-                };
-                Step::Stop(ask, self.resume(now, AskStop(())))
-            }
-            data @ (Data::Flowing
-            | Data::Stopping
-            | Data::Stopped(_)
-            | Data::Starting
-            | Data::Retired) => {
-                let asks = matches!(data, Data::Flowing | Data::Stopping);
-                *self.data = data;
-                // The right waits in its position while the data answers.
-                *self.at = opened.into_at();
-                if asks {
-                    Step::StopData(self.resume(now, AskStopData(())))
-                } else {
-                    // An opened radio with no data flowing, stopping or
-                    // home does not happen: its start told the data it
-                    // flows. Should it, the position stays.
-                    self.wake()
-                }
-            }
-        }
+    /// An opened radio leaves its position, its right taken out: the data
+    /// stops first and answers at once with what it gave back of the
+    /// port's opening, which the radio's stop takes in the same step.
+    fn opened_stop(self, opened: Opened<'id>, now: Instant) -> Step<'m, 'id, C, O, K> {
+        Step::StopData(self.resume(now, AskStopData { opened }))
     }
 
-    /// A stopped radio towards the goal, the data asked.
-    fn toward(mut self, now: Instant) -> Step<'m, 'id, C, D, O, K> {
+    /// A stopped radio towards the goal.
+    fn toward(mut self, now: Instant) -> Step<'m, 'id, C, O, K> {
         match *self.goal {
             Goal::None => self.wake(),
             Goal::Open {
                 want: Want::Run(channel),
                 ..
-            } => match (self.take(), mem::replace(self.data, Data::Starting)) {
-                // The rights wait with the start, given to the data when
-                // the radio runs.
-                (At::Stopped(stopped), Data::Stopped(data)) => Step::Start(
+            } => match self.take() {
+                At::Stopped(stopped) => Step::Start(
                     StartAsk::Begin(stopped, channel),
-                    self.resume(now, AskStart { data }),
+                    self.resume(now, AskStart(())),
                 ),
-                (at, data) => {
+                at @ (At::Starting(_)
+                | At::Running(_)
+                | At::Retuning(..)
+                | At::RetuneFailed(..)
+                | At::Stopping(_)
+                | At::Retired(_)
+                | At::Out(_)) => {
                     *self.at = at;
-                    *self.data = data;
                     self.wake()
                 }
             },
+            // The stop the port asked for is done; the controller, told at
+            // its beginning, says what comes next.
             Goal::Service => {
-                if self.data.stopped() {
-                    *self.goal = Goal::None;
-                }
+                *self.goal = Goal::None;
                 self.wake()
             }
             Goal::Open {
                 want: Want::Halt, ..
-            } => {
-                if self.data.stopped() {
-                    self.end(Ok(End::Halted), Next::Wake, now)
-                } else {
-                    self.wake()
-                }
-            }
+            } => self.end(Ok(End::Halted), Next::Wake, now),
             Goal::Open {
                 want: Want::Release(_),
                 ..
@@ -1133,36 +1045,30 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
         }
     }
 
-    /// The retirement of a stopped radio, asked only with the data stopped,
-    /// the tokens ended and the network's units home.
-    fn retirement(self, now: Instant) -> Step<'m, 'id, C, D, O, K> {
-        if !self.data.stopped() || *self.tokens != Tokens::Ended {
+    /// The retirement of a stopped radio, asked only with the tokens ended
+    /// and the network's units home.
+    fn retirement(self, now: Instant) -> Step<'m, 'id, C, O, K> {
+        if *self.tokens != Tokens::Ended {
             return self.wake();
         }
         Step::UnitsHome(self.resume(now, AskUnits(())))
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStart<D>> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskStart> {
     /// The port's answer to the start: a running radio's opening goes to
-    /// the data with its rights; a failed start ends the request with its
-    /// cause.
+    /// the data; a failed start ends the request with its cause.
     pub fn answer(
         self,
         answer: Result<StartPoll<'id, O>, StartFailed<'id>>,
-    ) -> Step<'m, 'id, C, D, O, K> {
-        let Self {
-            port,
-            now,
-            kind: AskStart { data },
-        } = self;
+    ) -> Step<'m, 'id, C, O, K> {
+        let Self { port, now, .. } = self;
         match answer {
             Ok(StartPoll::Running(running, opened)) => {
                 *port.at = At::Running(running);
                 *port.goal = Goal::None;
-                *port.data = Data::Flowing;
                 Step::Tell(
-                    Tell::DataFlows(data, opened),
+                    Tell::DataFlows(opened),
                     port.resume(
                         now,
                         Told {
@@ -1172,19 +1078,18 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStart<D>> {
                 )
             }
             Ok(StartPoll::Pending(starting)) => {
-                *port.at = At::Starting(starting, data);
+                *port.at = At::Starting(starting);
                 port.wake()
             }
             Err(StartFailed { stopped, cause }) => {
                 *port.at = At::Stopped(stopped);
-                *port.data = Data::Stopped(data);
                 port.end(Err(Unreached::StartRefused(cause)), Next::Wake, now)
             }
         }
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetune<'id>> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskRetune<'id>> {
     /// The closed gate the request gave, lent for the port's retune.
     pub const fn gate(&self) -> &GateClosed<'id> {
         &self.kind.gate
@@ -1196,7 +1101,7 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetune<'id>> {
     pub fn answer(
         self,
         answer: Result<RetunePoll<'id>, RetuneFailure<'id>>,
-    ) -> Step<'m, 'id, C, D, O, K> {
+    ) -> Step<'m, 'id, C, O, K> {
         let Self {
             port,
             now,
@@ -1227,14 +1132,15 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetune<'id>> {
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStop> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskStop> {
     /// The stop's right, lent for the port's stop.
     pub fn right(&mut self) -> &mut StopRight<'id> {
         &mut *self.port.right
     }
 
-    /// The port's answer to the stop.
-    pub fn answer(self, answer: StopPoll<'id>) -> Step<'m, 'id, C, D, O, K> {
+    /// The port's answer to the stop: an end lends its `Stopped` to the
+    /// data's places first.
+    pub fn answer(self, answer: StopPoll<'id>) -> Step<'m, 'id, C, O, K> {
         let Self { port, now, .. } = self;
         match answer {
             StopPoll::Pending(stopping) => {
@@ -1242,34 +1148,53 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStop> {
                 port.wake()
             }
             StopPoll::Stopped(stopped) => {
-                *port.at = At::Stopped(stopped);
-                port.toward(now)
+                *port.at = At::Out(Position::Stopped);
+                Step::PlacesRest(port.resume(now, AskRest { stopped }))
             }
         }
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStopData> {
-    /// The data plane's answer: home, its rights and what it gave back of
-    /// the opening, which the radio's stop then takes; or still going.
-    pub fn answer(self, answer: DataStop<(D, K)>) -> Step<'m, 'id, C, D, O, K> {
-        let Self { port, now, .. } = self;
-        match answer {
-            DataStop::Stopped((data, closing)) => {
-                *port.data = Data::Home(data, closing);
-                port.advance(now)
-            }
-            DataStop::Going => {
-                *port.data = Data::Stopping;
-                port.wake()
-            }
-        }
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskStopData<'id>> {
+    /// The data plane's answer, at once: what it gave back of the port's
+    /// opening, which the radio's stop takes, asked in this step; a
+    /// retune's closed gate goes back with that stop.
+    pub fn answer(self, closing: K) -> Step<'m, 'id, C, O, K> {
+        let Self {
+            port,
+            now,
+            kind: AskStopData { opened },
+        } = self;
+        let ask = match opened {
+            Opened::Running(running) => StopAsk::Running(running, closing),
+            Opened::Retuning(retuning, gate) => StopAsk::Retuning(retuning, closing, gate),
+            Opened::RetuneFailed(failed, gate) => StopAsk::RetuneFailed(failed, closing, gate),
+        };
+        Step::Stop(ask, port.resume(now, AskStop(())))
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskUnits> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskRest<'id>> {
+    /// The radio's `Stopped`, lent to the data's places for their rest.
+    pub const fn stopped(&self) -> &Stopped<'id> {
+        &self.kind.stopped
+    }
+
+    /// The places rest: the stopped radio goes on towards the goal.
+    pub fn go(self) -> Step<'m, 'id, C, O, K> {
+        let Self {
+            port,
+            now,
+            kind: AskRest { stopped },
+        } = self;
+        *port.at = At::Stopped(stopped);
+        port.toward(now)
+    }
+}
+
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskUnits> {
     /// The network's units are not all home yet; the port's facts wake.
-    pub fn pending(self) -> Step<'m, 'id, C, D, O, K> {
+    pub fn pending(self) -> Step<'m, 'id, C, O, K> {
         let Self { port, now, .. } = self;
         if *port.waiting == Waited::Units {
             port.wake()
@@ -1280,14 +1205,14 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskUnits> {
     }
 
     /// The network's units are home: the retirement is asked.
-    pub fn home(self, units: UnitsHome<'id>) -> Step<'m, 'id, C, D, O, K> {
+    pub fn home(self, units: UnitsHome<'id>) -> Step<'m, 'id, C, O, K> {
         let Self { mut port, now, .. } = self;
         if *port.waiting == Waited::Units {
             *port.waiting = Waited::Nothing;
         }
-        let stopped = match port.take() {
-            At::Stopped(stopped) => stopped,
-            other @ (At::Starting(..)
+        match port.take() {
+            At::Stopped(stopped) => Step::Retire(stopped, units, port.resume(now, AskRetire(()))),
+            other @ (At::Starting(_)
             | At::Running(_)
             | At::Retuning(..)
             | At::RetuneFailed(..)
@@ -1295,39 +1220,25 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskUnits> {
             | At::Retired(_)
             | At::Out(_)) => {
                 *port.at = other;
-                return port.wake();
-            }
-        };
-        match mem::replace(port.data, Data::Retired) {
-            Data::Stopped(rights) => {
-                Step::Retire(stopped, rights, units, port.resume(now, AskRetire(())))
-            }
-            data @ (Data::Flowing
-            | Data::Stopping
-            | Data::Home(..)
-            | Data::Starting
-            | Data::Retired) => {
-                *port.data = data;
-                *port.at = At::Stopped(stopped);
                 port.wake()
             }
         }
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetire> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskRetire> {
     /// The port's answer to the retirement: the retired installation goes
     /// on from the next step's beginning, in the next round.
-    pub fn answer(self, retired: Retired<'id>) -> Step<'m, 'id, C, D, O, K> {
+    pub fn answer(self, retired: Retired<'id>) -> Step<'m, 'id, C, O, K> {
         let Self { port, .. } = self;
         *port.at = At::Retired(retired);
         Step::Rest(Rest::Round)
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Releasing<'m, 'id, C, D, O, K> {
+impl<'m, 'id, C: Copy, O, K> Releasing<'m, 'id, C, O, K> {
     /// The port released: the end of the port, and of the stop's right.
-    pub fn answer(self) -> Step<'m, 'id, C, D, O, K> {
+    pub fn answer(self) -> Step<'m, 'id, C, O, K> {
         let Self { machine } = self;
         machine.life = Life::Released;
         machine.goal = Goal::None;
@@ -1335,9 +1246,9 @@ impl<'m, 'id, C: Copy, D, O, K> Releasing<'m, 'id, C, D, O, K> {
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, Told> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, Told> {
     /// The message is passed on: the step goes on.
-    pub fn go(self) -> Step<'m, 'id, C, D, O, K> {
+    pub fn go(self) -> Step<'m, 'id, C, O, K> {
         let Self {
             port,
             now,
@@ -1347,14 +1258,14 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, Told> {
     }
 }
 
-impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, Said> {
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, Said> {
     /// What is waited for.
     pub const fn waiting(&self) -> Waited {
         *self.port.waiting
     }
 
     /// The status is said: the step rests.
-    pub fn go(self) -> Step<'m, 'id, C, D, O, K> {
+    pub fn go(self) -> Step<'m, 'id, C, O, K> {
         self.port.wake()
     }
 }

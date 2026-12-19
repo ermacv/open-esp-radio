@@ -187,7 +187,7 @@ pub(super) struct RxPeer<const PEERS: usize> {
 
 /// Whether the data flows or stops, as a round reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Flow {
+pub enum Flow {
     /// Units are routed and delivered.
     Flowing,
     /// Nothing is delivered: what waits and what the ring stages go back.
@@ -335,12 +335,19 @@ impl<'id> Receive<'id> {
             // The stop ends the links before its round: the link is none.
             let ended = reorder.link.is_none();
             if ended && agreements.association().is_some() {
-                // The frames they retained go back first, undelivered; then
-                // each agreement ends through the port at once.
+                // The frames they retained go back first, undelivered.
                 for handle in agreements.held() {
                     round.release(handle);
                 }
-                agreements.clear(round.link(), &mut ());
+                match flow {
+                    // A link's end while the data flows ends each agreement
+                    // through the port at once.
+                    Flow::Flowing => agreements.clear(round.link(), &mut ()),
+                    // The data's stop writes no end: the radio's stop ends
+                    // the hardware's agreements, and their places rest free
+                    // by its `Stopped`, as the key's does.
+                    Flow::Stopping => {}
+                }
             } else if flow == Flow::Flowing {
                 agreements.tick(round.link(), now, &mut ());
             } else {

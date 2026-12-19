@@ -1,15 +1,21 @@
 # The module layer: the ESP32-S31 WROOM module that
-# ESP32-S31-Function-CoreBoard-1 carries, with the flash and PSRAM fitted on
-# it. Its boards (../boards/) extend it.
+# ESP32-S31-Function-CoreBoard-1 carries, with the flash fitted on it. It
+# extends the part it carries (../parts/); its boards (../boards/) extend it.
 schema = 2
-extends = "../rom-rev0.toml"
+extends = "../parts/esp32-s31nrv16.toml"
 
 # The module is the ESP32-S31-WROOM-3 (PCB antenna) in its N16R16 variant.
 # SOURCE: owner, 2026-10-25 (the stand boards carry ESP32-S31-WROOM-3-N16R16).
-# The fitted memories as every S31 image has run with them: the 16-MiB flash
-# the application image header names and the 16-MiB PSRAM the bootstrap maps
-# (chips/esp32s31/platform/board).
+# The flash as every S31 image has run with it: the 16 MiB the application
+# image header names.
+#
+# The module carries the ESP32-S31NRV16 (../parts/esp32-s31nrv16.toml).
+# SOURCE: the stand module's marking, `ESP32-S31-WROOM-3` and below it
+# `MAN16R16V` (owner, read off the module, 2026-12-20): 16 MB of PSRAM
+# (`R16`) at 1.8 V (`V`); and ESP32-S31 Series Datasheet, Pre-release v0.6
+# (2026-11-20), the feature list ("8-bit DDR PSRAM (in-package only)") and
+# section 2.6 ("PSRAM is not pinned out"): a module's PSRAM can be no other
+# than its chip's in-package one.
 [module]
 name = "ESP32-S31-WROOM-3-N16R16"
 flash = { size-mib = 16 }
-psram = { size-mib = 16 }

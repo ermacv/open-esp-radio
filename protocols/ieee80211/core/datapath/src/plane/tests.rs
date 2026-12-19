@@ -169,7 +169,8 @@ impl<'id> World<'id> {
             idle,
             gate,
         } = model;
-        let mut plane = DataPlane::new(arenas, queues, idle);
+        let (mut plane, closed) = DataPlane::new(arenas, queues);
+        plane.open(closed, idle);
         plane.link(link);
         plane.aggregate_rate(Some(AggregateRate {
             rate,
@@ -375,9 +376,9 @@ cases! {
     an_attempt_whose_end_is_unknown_is_charged_unknown => cost_unknown,
     a_prefix_the_rate_admits_goes_and_the_rest_stays_with_no_attempt_spent => prefix,
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
-    the_places_come_back_once_both_chains_are_idle => give_back,
-    a_plane_holding_frames_keeps_its_places_until_its_stop => give_back_refused,
-    a_long_chain_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_right_busy => detach_stuck,
+    the_plane_closes_at_once_and_reports_each_frame_on_the_air_once => close_at_once,
+    a_plane_closed_with_an_open_chain_sends_its_frames_home => close_open_chain,
+    a_long_chain_the_queue_does_not_let_go_stays_on_the_air_and_the_close_gives_its_right_busy => detach_stuck,
 }
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
@@ -1348,53 +1349,46 @@ fn withdrawn_numbers_rewind_the_counter_only_when_they_are_its_last_draws() {
     assert_eq!(none.rewind_to(number(6)), None);
 }
 
-/// Whether the plane's places go back follows its chains' places: not
-/// while a chain is open; on the air or idle, at once, the data's stop
-/// not waiting for the air.
-fn give_back(model: Installed<'_>) {
+/// The plane's close answers at once whatever its chains hold: a frame of
+/// an open chain goes home, left behind; a chain's frames on the air are
+/// reported lost, their fate unknown, once each, and stay the port's; each
+/// queue's right goes to the radio's stop as its place holds it.
+fn close_at_once(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
-    assert_eq!(world.plane.givable(), Ok(()), "a new plane holds nothing");
     world.agree(BE, 64);
     world.taken(0, BE);
-    assert!(
-        matches!(
-            world.plane.givable(),
-            Err(Holding {
-                first: LongIs::Open(1),
-                second: LongIs::Idle
-            })
-        ),
-        "an open chain holds its frame"
-    );
+    world.taken(1, BE);
     drop(world.publish());
-    assert_eq!(
-        world.plane.givable(),
-        Ok(()),
-        "a chain on the air does not hold the places"
-    );
-    world.answer(Air::Ack);
-    world.block_ack(positions(&[0]));
-    let _ = world.settle();
-    assert_eq!(world.plane.givable(), Ok(()), "settled, both are idle");
+    world.taken(2, BE);
     let World {
-        plane, mut port, ..
+        mut plane,
+        mut port,
+        mut returned,
+        ..
     } = world;
     let mut lost = Lost(Vec::new());
-    let Ok((_chains, queues, rights)) = plane.into_rights(&mut port, &mut lost) else {
-        panic!("both chains are idle");
-    };
+    let (rights, _closed) = plane.close(&mut port, |memory| returned.push(memory), &mut lost);
+    assert_eq!(returned.len(), 1, "the open chain's frame came home");
     assert_eq!(
-        queues.map(|_, queue| queue.category()),
-        ByCategory::from_fn(|category| category),
-        "the four queues come back, each of its category"
+        lost.0,
+        [
+            DataLoss::Indeterminate,
+            DataLoss::Indeterminate,
+            DataLoss::LeftBehind
+        ],
+        "each frame on the air unknown once, the open chain's left behind"
+    );
+    assert!(
+        matches!(rights.at(BE.access_category()), Some(QueueRight::Busy(_))),
+        "the queue on the air goes to the radio's stop busy"
     );
     assert!(
         rights
             .each()
-            .all(|(_, right)| matches!(right, QueueRight::Idle(_))),
-        "the port closes every queue's right idle"
+            .filter(|(category, _)| *category != BE.access_category())
+            .all(|(_, right)| matches!(right, Some(QueueRight::Idle(_)))),
+        "every other queue's right goes idle"
     );
-    assert_eq!(lost.0, [], "nothing was lost");
 }
 
 /// A long chain whose queue does not let it go at its settlement: the
@@ -1435,40 +1429,40 @@ fn detach_stuck(model: Installed<'_>) {
         "the port raised its indication"
     );
     let World {
-        plane, mut port, ..
+        mut plane,
+        mut port,
+        ..
     } = world;
-    let Ok((_chains, _queues, rights)) = plane.into_rights(&mut port, &mut ()) else {
-        panic!("a chain on the air does not hold the places");
-    };
+    let (rights, _closed) = plane.close(&mut port, |_| {}, &mut ());
     assert!(
         matches!(
             rights.at(BE.access_category()),
-            oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_)
+            Some(oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_))
         ),
         "the radio's stop takes the queue's right busy"
     );
 }
 
-/// A plane asked for its places while a chain holds frames gives itself
-/// back whole; once its stop returned the frames, its places go.
-fn give_back_refused(model: Installed<'_>) {
+/// A plane closed with only an open chain: its frames come home, each
+/// left behind, none unknown, and every queue's right goes idle.
+fn close_open_chain(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
     world.taken(0, BE);
     let World {
-        plane,
+        mut plane,
         mut port,
         mut returned,
         ..
     } = world;
-    let Err(mut plane) = plane.into_rights(&mut port, &mut ()) else {
-        panic!("an open chain keeps the places");
-    };
-    assert!(plane.givable().is_err(), "it still holds its frame");
-    plane.stop(&mut port, |memory| returned.push(memory), &mut ());
-    assert_eq!(returned.len(), 1, "the frame came home at the stop");
+    let mut lost = Lost(Vec::new());
+    let (rights, _closed) = plane.close(&mut port, |memory| returned.push(memory), &mut lost);
+    assert_eq!(returned.len(), 1, "the frame came home at the close");
+    assert_eq!(lost.0, [DataLoss::LeftBehind], "nothing was on the air");
     assert!(
-        plane.into_rights(&mut port, &mut ()).is_ok(),
-        "then its places go"
+        rights
+            .each()
+            .all(|(_, right)| matches!(right, Some(QueueRight::Idle(_)))),
+        "the port closes every queue's right idle"
     );
 }
