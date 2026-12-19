@@ -451,7 +451,7 @@ impl<'id> World<'id> {
             self.keying = Awaited::No;
             self.key = match end {
                 KeyEnd::Installed => KeyTold::Installed,
-                KeyEnd::Expired | KeyEnd::Removed => KeyTold::Empty,
+                KeyEnd::Removed => KeyTold::Empty,
             };
         }
         self.keys_told = self.around.told.keys.len();
@@ -794,7 +794,7 @@ impl<'id> World<'id> {
                             self.keying = Awaited::Yes;
                             Some(idle.change(key_change(1), &mut turn))
                         }
-                        _ => {
+                        KeyPlace::Changing(_) => {
                             self.problems.push(refused);
                             None
                         }
@@ -924,6 +924,12 @@ impl<'id> World<'id> {
         }
         if !self.linked() && queued != 0 {
             self.problems.push("a link ended with its MSDUs waiting");
+        }
+        // A key is written only while nothing protected is on the air: what
+        // the port's barrier held is the engine's own wait now.
+        if self.around.port.counts().keys_under_air != 0 {
+            self.problems
+                .push("a key was written under a protected chain on the air");
         }
         // Order a TID: each link's first transmissions of a TID carry
         // consecutive numbers, a number a sequence request took aside.

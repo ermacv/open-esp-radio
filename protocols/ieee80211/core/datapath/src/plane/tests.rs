@@ -8,6 +8,7 @@ use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, PortRate, Protection, QueueRight, RadioPort, RetryPlan, RetryStage, RxMeta,
+    TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
@@ -140,7 +141,7 @@ impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
 
 struct World<'id> {
     port: ModelPort<'id, StationModel>,
-    gate: GateOpen<'id>,
+    gate: TransmitGate<'id>,
     plane: DataPlane<'id, ModelPort<'id, StationModel>, MODEL_CHAIN_SLOTS>,
     single: PortRate<'id, ModelCaps>,
     aggregate: AmpduRate<'id, ModelCaps>,
@@ -252,7 +253,12 @@ impl<'id> World<'id> {
         let mut how = Self::rates(self.single, self.aggregate);
         let plan = self
             .plane
-            .publication(&mut self.port, &self.gate, now, &mut how)
+            .publication(
+                &mut self.port,
+                self.gate.open_gate().unwrap(),
+                now,
+                &mut how,
+            )
             .unwrap();
         let frames = self.port.published().last().unwrap().frames.clone();
         (plan, frames)
@@ -277,7 +283,7 @@ impl<'id> World<'id> {
             .completed(
                 &mut self.port,
                 TxFacts::DUE,
-                Some(&self.gate),
+                self.gate.open_gate(),
                 now,
                 &mut how,
                 |memory| returned.push(memory),
@@ -1214,7 +1220,12 @@ fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> 
         };
         world
             .plane
-            .publication(&mut world.port, &world.gate, now, &mut how)
+            .publication(
+                &mut world.port,
+                world.gate.open_gate().unwrap(),
+                now,
+                &mut how,
+            )
             .unwrap();
         let publication = world.port.published().last().unwrap();
         assert_eq!(
@@ -1408,7 +1419,7 @@ fn detach_stuck(model: Installed<'_>) {
     let settled = world.plane.completed(
         &mut world.port,
         TxFacts::DUE,
-        Some(&world.gate),
+        world.gate.open_gate(),
         now,
         &mut how,
         |memory| returned.push(memory),

@@ -5,8 +5,10 @@
 
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_port::VifRole;
 use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
+use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::Served;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
@@ -723,36 +725,36 @@ fn agreed<'id>(
 }
 
 /// The access point's ADDBA Request is the agreements': its agreement is
-/// added by a command of the port, and the controller is told its response
-/// is owed only once the agreement runs.
+/// written through the port in the same step, and the controller is told
+/// its response is owed at once.
 #[test]
-fn an_addba_request_adds_its_agreement_by_a_command_and_owes_its_response() {
+fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(around.told.replies, 0, "the addition runs");
-        assert!(
-            key_busy(&mut engine),
-            "the command place is the agreement's"
+        assert_eq!(around.told.replies, 1, "the response is owed at once");
+        assert_eq!(
+            agreement_writes(&around),
+            [(0, true)],
+            "the agreement is the port's"
         );
-        agreed_after(&mut engine, &mut around);
     });
 }
 
-fn key_busy<const POOL: usize>(engine: &mut StationEngine<'_, POOL>) -> bool {
-    let mut busy = false;
-    linked(engine, |peer| {
-        busy = matches!(peer.key(), KeyPlace::Agreeing(_))
-    });
-    busy
-}
-
-fn agreed_after<'id>(engine: &mut StationEngine<'id, 8>, around: &mut Around<'id, StationModel>) {
-    let _ = engine.round(&mut around.turn());
-    assert_eq!(around.told.replies, 1);
-    assert!(!key_busy(engine));
+/// The station's agreement writes the port took, in order: a slot and
+/// whether it runs.
+fn agreement_writes(around: &Around<'_, StationModel>) -> Vec<(u8, bool)> {
+    around
+        .port
+        .record()
+        .iter()
+        .filter_map(|programmed| match *programmed {
+            Programmed::Agreement(VifRole::Station, slot, running) => Some((slot, running)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The deleted actor's `a_frame_held_for_reorder_is_delivered_by_the_link_at_its_release`,
@@ -1019,16 +1021,15 @@ fn architect_a_released_unit_does_not_overtake_one_that_waits() {
     });
 }
 
-/// The peer's ADDBA Request again while its agreement's addition runs
-/// starts no second agreement of the TID.
+/// The peer's ADDBA Request again, its agreement running, starts no second
+/// agreement of the TID.
 #[test]
-fn architect_a_request_repeated_during_its_addition_adds_one_agreement() {
+fn architect_a_repeated_request_adds_one_agreement() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
-        assert!(key_busy(&mut engine), "the addition runs");
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
         let mut replies = 0;
@@ -1046,15 +1047,15 @@ fn architect_a_request_repeated_during_its_addition_adds_one_agreement() {
     });
 }
 
-/// The controller that finds the gate's closing or a key's change refused
-/// for an agreement's command is told when that command ends.
+/// The peer's DELBA ends its agreement through the port in the same step:
+/// no command runs after it, and the gate offers its closing.
 #[test]
-fn architect_the_end_of_an_agreements_command_is_told() {
+fn architect_a_peers_delba_ends_its_agreement_at_once() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
         agreed(&mut engine, &mut around, 100);
-        // The peer's DELBA ends the agreement: its removal's command runs.
+        // The peer's DELBA ends the agreement.
         let mut delba = std::vec![0xd0, 0x00, 0, 0];
         delba.extend_from_slice(&STATION);
         delba.extend_from_slice(&ACCESS_POINT_ADDRESS);
@@ -1069,35 +1070,15 @@ fn architect_the_end_of_an_agreements_command_is_told() {
         );
         around.port.land(&delba, meta());
         let _ = engine.received(&mut around.turn());
-        assert!(key_busy(&mut engine), "the removal runs");
-        {
-            let mut data = station_flowing(&mut engine);
-            assert!(
-                matches!(data.gate(), GatePlace::OpenAgreeing(_)),
-                "the gate offers no closing now, and names the agreement's command"
-            );
-        }
-        let before = (
-            around.told.agreements_ended,
-            around.told.replies,
-            around.told.keys.len(),
-            around.told.frames.len(),
-            around.told.named.len(),
+        assert_eq!(
+            agreement_writes(&around),
+            [(0, true), (0, false)],
+            "the end is the port's"
         );
-        for _ in 0..8 {
-            let _ = engine.round(&mut around.turn());
-        }
-        assert!(!key_busy(&mut engine), "the removal ended");
-        let after = (
-            around.told.agreements_ended,
-            around.told.replies,
-            around.told.keys.len(),
-            around.told.frames.len(),
-            around.told.named.len(),
-        );
-        assert_ne!(
-            before, after,
-            "the controller was told nothing of the command's end"
+        let mut data = station_flowing(&mut engine);
+        assert!(
+            matches!(data.gate(), GatePlace::Open(_)),
+            "the gate offers its closing"
         );
     });
 }

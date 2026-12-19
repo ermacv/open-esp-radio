@@ -7283,11 +7283,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: a guard held to the end of its scope: it restores the interrupt enable",
     ),
     (
-        "protocols/ieee80211/core/datapath/src/engine.rs::_begun",
-        1,
-        BY_CONTROLLER,
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/engine.rs::_number",
         1,
         BY_CONTROLLER,

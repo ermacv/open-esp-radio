@@ -6,9 +6,9 @@
 //! **A state is a sum.** The engine is built where it lives
 //! ([`Engine::new`] is `const`): the data's state is stopped, or flowing
 //! or stopping with everything the running data holds (the plane built
-//! with its arenas or the access point's lanes, the gate with the
-//! command's place, the rights); a peer's entry is free, or linked with
-//! its link. Where a large value is built into a variant (the plane at the
+//! with its arenas or the access point's lanes, the gate's and the keys'
+//! places, the receive agreements' banks, the rights); a peer's entry is
+//! free, or linked with its link. Where a large value is built into a variant (the plane at the
 //! data's start, a link at an association, the running data at its stop),
 //! the copy is marked at its site for the audit of copies and frames.
 //!
@@ -28,7 +28,12 @@
 //!   number;
 //! - [`GatePlace`]: [`ShutGate::open`]; [`OpenGate::close`]; the closing
 //!   ends in the port, and the closed gate goes to the controller
-//!   ([`Told::gate_closed`]).
+//!   ([`Told::gate_closed`]);
+//! - [`KeyPlace`]: [`IdleKey::change`]. A key, a receive agreement and
+//!   the receive rule are written through the port at once, in the
+//!   engine's step; a key only while nothing protected is on the air,
+//!   which the engine waits for itself: its intake stands until the write
+//!   ([`Told::key_ended`]).
 //!
 //! The pump calls the sections, functions of what woke it, each lent the
 //! port, the network's end, the rate policy, the events' sink and the
@@ -36,8 +41,8 @@
 //! fill, publish, again while it moved something, within one budget; a
 //! budget that ran out with more to take owes a round), [`Engine::round`]
 //! and [`Engine::transmitted`] (each chain's end, pulled, its settlement,
-//! the other arena at once when the end allows it, the command's poll, the
-//! intake). The pump makes the installation machine's
+//! the other arena at once when the end allows it, the gate's closing and
+//! the key that waits, the intake). The pump makes the installation machine's
 //! `Rest` of the answer.
 //!
 //! An interface's data goes in one of two forms ([`Form`], D1 of the
@@ -58,20 +63,18 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, Agreement, AgreementCommand, AgreementEnd, AgreementHeld,
-    AgreementSlot, ByCategory, CloseGate, CommandPlace, CommandPoll, DataPlanePort, First,
-    FreeQueue, GateClosed, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities,
-    InCommand, InstalledPairwise, InterfaceLayout, InterfaceRights, InterfaceRole, LongChain,
-    MpduLength, OneFrame, OnePpdu, PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld,
-    PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioPort,
-    RadioRights, ReceiveOff, Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd,
-    Station as StationRole, TbttEvent, TransmitPort, TxFacts, TxOutcome, UnitHandle,
+    AccessPoint as AccessPointRole, ByCategory, DataPlanePort, First, FreeQueue, GateClosed,
+    GateIs, GateNow, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities,
+    InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace as PortKeyPlace,
+    LinkCommands, LongChain, MpduLength, OneFrame, OnePpdu, PLACES, PairwiseSlot, PortRate,
+    PortSink, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioPort, RadioRights, ReceiveOff,
+    Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole,
+    TbttEvent, TransmitGate, TransmitPort, TxFacts, TxOutcome, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::{DataStop, Rest};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    BankCommand, BankTicket, RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage,
-    RxBlockAckTypes,
+    RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage, RxBlockAckTypes,
 };
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::block_ack::frame::ADDBA_ACTION_BODY_LEN;
@@ -216,16 +219,12 @@ pub trait Told<'id> {
     /// The gate's closing ended: the closed gate is the controller's again.
     fn gate_closed(&mut self, gate: GateClosed<'id>);
 
-    /// A key's command ended.
+    /// A key's write that waited for the air is written.
     fn key_ended(&mut self, end: KeyEnd);
 
     /// The receive agreements owe a reply (an ADDBA Response or a DELBA):
     /// the station's linked peer's `rx_reply` holds it.
     fn reply_owed(&mut self);
-
-    /// A receive agreement's command ended: the command place is free, and
-    /// a closing of the gate or a key's change may begin.
-    fn agreement_ended(&mut self);
 
     /// A received management frame or EAPOL of `peer` (`None`: of no linked
     /// peer), read in place inside the round: it goes back to the ring
@@ -340,7 +339,7 @@ pub trait Form: sealed::Sealed {
     type Entry<L, T>;
     /// The interface's pairwise key places as the form holds them while
     /// its data runs, a place a peer.
-    type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id, Self::Role>;
+    type Keys<'id, T, const PEERS: usize>: KeyPlaces;
     /// The rights of the form's layout, the radio's and its interface's
     /// bundle of a pairwise place a peer, which the installation machine
     /// hands over when the data flows and takes back when it stops.
@@ -481,22 +480,26 @@ impl<K, const PEERS: usize> Clone for InFlight<'_, K, PEERS> {
 }
 impl<K, const PEERS: usize> Copy for InFlight<'_, K, PEERS> {}
 
-/// The gate the controller lent.
-enum Gate<'id> {
-    /// The controller holds it, closed.
-    Shut,
-    /// Open: chains go.
-    Open(GateOpen<'id>),
+/// The station's pairwise key: the contract's place, which holds the
+/// link's transmit key of packet numbers `T` exactly while the port's key
+/// is installed, and the write that waits for the air.
+pub struct StationKey<'id, T> {
+    place: PortKeyPlace<'id, StationRole, T>,
+    write: KeyWrite<T>,
 }
 
-/// The station's pairwise key: its slot empty, or the port's key installed
-/// with the link's transmit key of packet numbers `T`, which exists exactly
-/// while the port's does.
-pub enum StationKey<'id, T> {
-    /// The slot is empty.
-    Empty(PairwiseSlot<'id, StationRole>),
-    /// The port's key is installed, the link's transmit key with it.
-    Installed(InstalledPairwise<'id, StationRole>, T),
+/// The key write the station's key waits for: the engine's own wait for
+/// the frames written under the installed key to end. A key is written
+/// only while nothing protected is on the air.
+enum KeyWrite<T> {
+    /// Nothing waits.
+    Quiet,
+    /// This key is installed once the air is quiet: the installed key's
+    /// removal first, then its installation.
+    Change(KeyChange<T>),
+    /// The data's stop: the installed key is removed once the air is
+    /// quiet, and the removal is told.
+    Removal,
 }
 
 /// An access point's pairwise key places, a place a client, all empty:
@@ -512,268 +515,121 @@ mod keys_sealed {
 impl<T> keys_sealed::Sealed for StationKey<'_, T> {}
 impl<const PEERS: usize> keys_sealed::Sealed for ApKeys<'_, PEERS> {}
 
-/// Whether a key's command began: the command, or nothing to do now, the
-/// places and the command's place back with their owner.
-pub enum KeyBegun<'id, K, C> {
-    /// The command began; the places are the port's command's.
-    Started(C),
-    /// Nothing to do: the places and the command's place stay their
-    /// owner's.
-    Idle { places: K, place: CommandPlace<'id> },
-}
-
-/// A key command's poll: in progress, or ended with the places it leaves,
-/// the command's place, how it ended and what the places become next.
-pub enum KeyPoll<'id, K, C, N> {
-    /// In progress.
-    Pending(C),
-    /// It ended.
-    Ended {
-        places: K,
-        place: CommandPlace<'id>,
-        end: KeyEnd,
-        then: N,
-    },
+/// Whether an interface's key write waits for the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyWriteIs {
+    /// No write waits.
+    Quiet,
+    /// A change or a removal waits for the air.
+    Waits,
 }
 
 /// What an interface's pairwise key places are while its data runs, as its
-/// form holds them, with the command that changes them: a closed set. An
-/// access point's command and next step are of no value, so its arms are
-/// none.
-pub trait KeyPlaces<'id, I: InterfaceRole>: keys_sealed::Sealed + Sized {
-    /// A key's command in progress, with what its end makes of the places.
-    type Command;
-    /// What the places become after a command's end.
-    type Then;
+/// form holds them, with the write that waits for the air: a closed set.
+/// An access point's places wait for nothing.
+pub trait KeyPlaces: keys_sealed::Sealed {
+    /// Whether a write waits for the air: the intake stops until it is
+    /// written.
+    fn write_is(&self) -> KeyWriteIs;
 
-    /// Begin taking the installed key down, the data's stop: the command,
-    /// or the places and the command's place back when none is installed.
-    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        place: CommandPlace<'id>,
-        port: &mut P,
-        now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command>;
-
-    /// Begin what a command's end said the places become next, or nothing
-    /// when it is nothing.
-    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        then: Self::Then,
-        place: CommandPlace<'id>,
-        port: &mut P,
-        now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command>;
-
-    /// Poll the command through `sink`.
-    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        command: Self::Command,
-        port: &mut P,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> KeyPoll<'id, Self, Self::Command, Self::Then>;
+    /// The data stops: a change that waits is dropped, and the installed
+    /// key's removal waits for the air instead.
+    fn stop(&mut self);
 
     /// The places, as the search that merges equal states names them.
     #[cfg(test)]
     fn describe(&self) -> &'static str;
-
-    /// The command, as the search names it.
-    #[cfg(test)]
-    fn describe_command(command: &Self::Command) -> &'static str;
 }
 
-/// A station's key command in progress: the port's command on its slot and
-/// where the change is.
-pub struct StationKeying<'id, T> {
-    command: InCommand<'id, PairwiseHeld<'id, StationRole>>,
-    step: KeyStep<T>,
+impl<T> KeyPlaces for StationKey<'_, T> {
+    fn write_is(&self) -> KeyWriteIs {
+        match self.write {
+            KeyWrite::Quiet => KeyWriteIs::Quiet,
+            KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
+        }
+    }
+
+    fn stop(&mut self) {
+        // A change that waits is the stopped link's: it is not installed,
+        // and the removal is told in its place.
+        let owes = self.write_is() == KeyWriteIs::Waits || self.place.is() == KeyIs::Installed;
+        self.write = if owes {
+            KeyWrite::Removal
+        } else {
+            KeyWrite::Quiet
+        };
+    }
+
+    #[cfg(test)]
+    fn describe(&self) -> &'static str {
+        match (&self.write, self.place.is()) {
+            (KeyWrite::Quiet, KeyIs::Empty) => "empty",
+            (KeyWrite::Quiet, KeyIs::Installed) => "installed",
+            (KeyWrite::Change(_), KeyIs::Empty) => "empty, installing",
+            (KeyWrite::Change(_), KeyIs::Installed) => "installed, changing",
+            (KeyWrite::Removal, KeyIs::Empty) => "empty, removal told",
+            (KeyWrite::Removal, KeyIs::Installed) => "installed, removing",
+        }
+    }
 }
 
 impl<'id, T> StationKey<'id, T> {
-    /// Begin a key's command toward `target`: the installed key's removal
-    /// (then `target`), or `target`'s installation in the empty slot.
-    fn toward<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        target: KeyTarget<T>,
-        place: CommandPlace<'id>,
-        port: &mut P,
-        now: Instant,
-    ) -> KeyBegun<'id, Self, StationKeying<'id, T>> {
-        match (self, target) {
-            (Self::Installed(installed, old), then) => KeyBegun::Started(StationKeying {
-                command: port.begin_pairwise(place, PairwiseCommand::Remove(installed), now),
-                step: KeyStep::Removing { old, then },
-            }),
-            (
-                Self::Empty(slot),
-                KeyTarget::Install(KeyChange {
-                    peer,
-                    key,
-                    spp,
-                    transmit,
-                }),
-            ) => KeyBegun::Started(StationKeying {
-                command: port.begin_pairwise(
-                    place,
-                    PairwiseCommand::Install {
-                        slot,
-                        peer,
-                        key,
-                        spp,
-                    },
-                    now,
-                ),
-                step: KeyStep::Installing { transmit },
-            }),
-            (empty @ Self::Empty(_), KeyTarget::Empty) => KeyBegun::Idle {
-                places: empty,
-                place,
-            },
-        }
-    }
-}
-
-impl<'id, T> KeyPlaces<'id, StationRole> for StationKey<'id, T> {
-    type Command = StationKeying<'id, T>;
-    type Then = KeyTarget<T>;
-
-    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        place: CommandPlace<'id>,
-        port: &mut P,
-        now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command> {
-        self.toward(KeyTarget::Empty, place, port, now)
-    }
-
-    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        then: Self::Then,
-        place: CommandPlace<'id>,
-        port: &mut P,
-        now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command> {
-        // After an end, "empty" asks for nothing: the slot is as the end
-        // left it. Only an installation follows a removal.
-        match then {
-            KeyTarget::Empty => KeyBegun::Idle {
-                places: self,
-                place,
-            },
-            install @ KeyTarget::Install(_) => self.toward(install, place, port, now),
+    /// The empty key of `slot`.
+    const fn new(slot: PairwiseSlot<'id, StationRole>) -> Self {
+        Self {
+            place: PortKeyPlace::new(slot),
+            write: KeyWrite::Quiet,
         }
     }
 
-    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        command: Self::Command,
-        port: &mut P,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> KeyPoll<'id, Self, Self::Command, Self::Then> {
-        let StationKeying { command, step } = command;
-        match port.poll_pairwise(command, now, sink) {
-            CommandPoll::Pending(command) => KeyPoll::Pending(StationKeying { command, step }),
-            CommandPoll::Ended(place, end) => {
-                let (places, end, then) = match (end, step) {
-                    (PairwiseEnd::Installed(installed), KeyStep::Installing { transmit }) => (
-                        Self::Installed(installed, transmit),
-                        KeyEnd::Installed,
-                        KeyTarget::Empty,
-                    ),
-                    (PairwiseEnd::Empty(slot), KeyStep::Installing { .. }) => {
-                        (Self::Empty(slot), KeyEnd::Expired, KeyTarget::Empty)
-                    }
-                    (PairwiseEnd::Empty(slot), KeyStep::Removing { then, .. }) => {
-                        (Self::Empty(slot), KeyEnd::Removed, then)
-                    }
-                    // A removal ends with the slot empty; a key still
-                    // installed stays so, and the controller is told it.
-                    (PairwiseEnd::Installed(installed), KeyStep::Removing { old, .. }) => (
-                        Self::Installed(installed, old),
-                        KeyEnd::Installed,
-                        KeyTarget::Empty,
-                    ),
-                };
-                KeyPoll::Ended {
-                    places,
-                    place,
-                    end,
-                    then,
+    /// Write what waits through `port`, the air being quiet: what ended,
+    /// for the controller; `None` when nothing waited.
+    fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<KeyEnd> {
+        match core::mem::replace(&mut self.write, KeyWrite::Quiet) {
+            KeyWrite::Quiet => None,
+            KeyWrite::Removal => {
+                if let KeyNow::Installed(live) = self.place.now() {
+                    live.remove(port, |_old| {});
                 }
+                Some(KeyEnd::Removed)
+            }
+            KeyWrite::Change(KeyChange {
+                peer,
+                key,
+                spp,
+                transmit,
+            }) => {
+                let empty = match self.place.now() {
+                    KeyNow::Installed(live) => live.remove(port, |_old| {}),
+                    KeyNow::Empty(empty) => empty,
+                };
+                empty.install(port, peer, &key, spp, transmit);
+                Some(KeyEnd::Installed)
             }
         }
     }
 
-    #[cfg(test)]
-    fn describe(&self) -> &'static str {
-        match self {
-            Self::Empty(_) => "empty",
-            Self::Installed(..) => "installed",
-        }
-    }
-
-    #[cfg(test)]
-    fn describe_command(command: &Self::Command) -> &'static str {
-        match command.step {
-            KeyStep::Removing {
-                then: KeyTarget::Install(_),
-                ..
-            } => "removing, then installing",
-            KeyStep::Removing {
-                then: KeyTarget::Empty,
-                ..
-            } => "removing",
-            KeyStep::Installing { .. } => "installing",
+    /// The link's transmit key, while the port's key is installed and no
+    /// write waits: a write that waits stops the intake.
+    fn transmit(&mut self) -> Option<&mut T> {
+        match self.write {
+            KeyWrite::Quiet => self.place.live_mut(),
+            KeyWrite::Change(_) | KeyWrite::Removal => None,
         }
     }
 }
 
-impl<'id, const PEERS: usize> KeyPlaces<'id, AccessPointRole> for ApKeys<'id, PEERS> {
-    /// The engine begins no command on an access point's places.
-    type Command = core::convert::Infallible;
-    /// Nor anything after one.
-    type Then = core::convert::Infallible;
+impl<const PEERS: usize> KeyPlaces for ApKeys<'_, PEERS> {
+    fn write_is(&self) -> KeyWriteIs {
+        KeyWriteIs::Quiet
+    }
 
     /// Nothing is installed: the clients' keys are the controller's.
-    fn remove<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        place: CommandPlace<'id>,
-        _port: &mut P,
-        _now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command> {
-        KeyBegun::Idle {
-            places: self,
-            place,
-        }
-    }
-
-    fn begin<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        self,
-        then: Self::Then,
-        _place: CommandPlace<'id>,
-        _port: &mut P,
-        _now: Instant,
-    ) -> KeyBegun<'id, Self, Self::Command> {
-        match then {}
-    }
-
-    fn poll<P: oer_protocols_ieee80211_contracts_port::LinkCommands<'id>>(
-        command: Self::Command,
-        _port: &mut P,
-        _now: Instant,
-        _sink: &mut impl PortSink,
-    ) -> KeyPoll<'id, Self, Self::Command, Self::Then> {
-        match command {}
-    }
+    fn stop(&mut self) {}
 
     #[cfg(test)]
     fn describe(&self) -> &'static str {
         "idle"
-    }
-
-    #[cfg(test)]
-    fn describe_command(command: &Self::Command) -> &'static str {
-        match *command {}
     }
 }
 
@@ -785,58 +641,6 @@ pub struct KeyChange<T> {
     pub key: Ccmp128Key,
     pub spp: Spp,
     pub transmit: T,
-}
-
-/// What the station's key slot is to become.
-pub enum KeyTarget<T> {
-    /// Empty: the data's stop.
-    Empty,
-    /// This key installed: a first installation, or a rekey.
-    Install(KeyChange<T>),
-}
-
-/// Where a key's command is.
-enum KeyStep<T> {
-    /// The installed key goes, and its transmit key `old` with it; then
-    /// the slot becomes `then`.
-    Removing { old: T, then: KeyTarget<T> },
-    /// A key is installed; `transmit` is the link's once it is.
-    Installing { transmit: T },
-}
-
-/// What the interface's command place is doing, each variant holding what
-/// exists beside it. A key's command and the gate's closing stop the
-/// intake; no other command runs in this half yet.
-enum Interface<'id, I: InterfaceRole, K: KeyPlaces<'id, I>> {
-    /// No command runs.
-    Idle {
-        gate: Gate<'id>,
-        place: CommandPlace<'id>,
-        key: K,
-    },
-    /// A key's command runs: the key's slot is the port's.
-    Keying {
-        gate: Gate<'id>,
-        command: K::Command,
-    },
-    /// A receive agreement's command runs (its addition or its end, for
-    /// the reorder's bank `bank`); the data goes on.
-    Agreeing {
-        gate: Gate<'id>,
-        command: InCommand<'id, AgreementHeld<'id, I>>,
-        ticket: BankTicket,
-        key: K,
-    },
-    /// The gate's closing runs: the gate is the port's.
-    Closing {
-        command: InCommand<'id, GateOpen<'id>>,
-        key: K,
-    },
-    /// Inside one method, between two of the above: the port's command
-    /// takes the place and its right by value, and no variant is without
-    /// them, so safe Rust moves them out through a value left in their
-    /// place. Never seen outside it.
-    InTransition,
 }
 
 /// The owners the receive agreements hold: the port's slots and running
@@ -863,38 +667,15 @@ pub type DataRights<'id, P, R> = (R, <P as RadioPort<'id>>::Closing);
 impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
     for EngineAgreements<'id, I, K>
 {
-    type Slot = AgreementSlot<'id, I>;
-    type Running = Agreement<'id, I>;
     type Frame = UnitHandle<'id>;
     type Caps = K;
 }
 
 /// The receive agreements of the data: `AGREEMENTS` banks, each the port's
-/// slot, and the reorder's frames (its window; the engine's count keeps a
-/// place free for the frame that closes a hole).
+/// slot's place, and the reorder's frames (its window; the engine's count
+/// keeps a place free for the frame that closes a hole).
 type Agreements<'id, I, K, const AGREEMENTS: usize, const WINDOW: usize> =
-    RxBlockAckStorage<EngineAgreements<'id, I, K>, u8, AGREEMENTS, WINDOW, WINDOW>;
-
-/// The stopping data's agreement slots, taken in place when every bank is
-/// free; `None` otherwise, and nothing moved.
-fn agreement_slots<
-    'id,
-    F: Form,
-    P: TransmitPort<'id>,
-    T,
-    const PEERS: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const SLOTS: usize,
-    const WINDOW: usize,
->(
-    data: &mut Data<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
-) -> Option<[AgreementSlot<'id, F::Role>; AGREEMENTS]> {
-    match data {
-        Data::Stopping(running) => running.agreements.slots_home().ok(),
-        Data::Stopped | Data::Flowing(_) => None,
-    }
-}
+    RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, u8, AGREEMENTS, WINDOW, WINDOW>;
 
 /// The radio's and the interface's rights and parts while the data runs.
 struct Running<
@@ -909,7 +690,13 @@ struct Running<
     const WINDOW: usize,
 > {
     form: F::Running<'id, P, PEERS, SLOTS>,
-    interface: Interface<'id, F::Role, F::Keys<'id, T, PEERS>>,
+    /// The gate the controller lends: shut, open or closing.
+    gate: TransmitGate<'id>,
+    /// The pairwise key places, with the write that waits for the air.
+    keys: F::Keys<'id, T, PEERS>,
+    /// The group key slots, empty: the engine holds them idle, its
+    /// controller installs the group keys (step 16 does it through the
+    /// engine).
     groups: [GroupSlot<'id, F::Role>; GROUPS],
     /// The receive agreements and the reorder: a station's, which phase B
     /// alone admits; an access point's banks stay free.
@@ -1081,8 +868,6 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     type Role: InterfaceRole;
     /// The link's transmit key.
     type Key;
-    /// What the interface's key places become after a command's end.
-    type Then;
 
     /// The data flows, with its rights.
     fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>);
@@ -1135,12 +920,10 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
         turn: &mut Turn<'_, P, N, R, E, C>,
     );
 
-    /// Poll the command that runs, through the form's sink: what ended.
-    fn poll_command<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C: Told<'id>>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<Ending<'id, Self::Role, Self::Then>>;
+    /// Write the key that waits, once nothing protected is on the air:
+    /// what ended, for the controller; `None` while it waits, or when
+    /// nothing waits.
+    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd>;
 
     /// The link's transmit key changed: what the form holds unpublished,
     /// written under the old one, goes home first.
@@ -1293,26 +1076,25 @@ impl<
         }
     }
 
-    /// The interface's command place, while the data runs.
-    const fn interface_mut(
+    /// The running data's parts, while the data runs or stops.
+    const fn running_mut(
         &mut self,
-    ) -> Option<&mut Interface<'id, F::Role, F::Keys<'id, T, PEERS>>> {
+    ) -> Option<&mut Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>> {
         match &mut self.data {
-            Data::Flowing(running) | Data::Stopping(running) => Some(&mut running.interface),
+            Data::Flowing(running) | Data::Stopping(running) => Some(running),
             Data::Stopped => None,
         }
     }
 
-    /// Whether the command place admits the intake: a key's command and the
-    /// gate's closing stop it.
-    const fn admits_intake(&self) -> bool {
-        matches!(
-            &self.data,
-            Data::Flowing(Running {
-                interface: Interface::Idle { .. } | Interface::Agreeing { .. },
-                ..
-            })
-        )
+    /// Whether the places admit the intake: a key's write that waits for
+    /// the air and the gate's closing stop it.
+    fn admits_intake(&self) -> bool {
+        match &self.data {
+            Data::Flowing(running) => {
+                running.keys.write_is() == KeyWriteIs::Quiet && running.gate.is() != GateIs::Closing
+            }
+            Data::Stopped | Data::Stopping(_) => false,
+        }
     }
 
     /// The receive refusals, the stopping data's included, for the crate's
@@ -1344,186 +1126,41 @@ impl<
         self.queues.count()
     }
 
-    /// Begin the gate's closing, when it is open and no command runs:
-    /// nothing new goes from now.
+    /// Begin the gate's closing, when it is open: nothing new goes from
+    /// now.
     fn close_gate<N, R, E, C>(&mut self, turn: &mut Turn<'_, P, N, R, E, C>) {
-        let Some(interface) = self.interface_mut() else {
+        let Some(running) = self.running_mut() else {
             return;
         };
-        let Interface::Idle {
-            gate: Gate::Open(_),
-            ..
-        } = interface
-        else {
-            return;
-        };
-        *interface = match core::mem::replace(interface, Interface::InTransition) {
-            Interface::Idle {
-                gate: Gate::Open(open),
-                place,
-                key,
-            } => Interface::Closing {
-                command: turn.port.begin_close(place, CloseGate(open), turn.now),
-                key,
-            },
-            // Checked open and idle above: this does not happen. Should it,
-            // the interface keeps what it was.
-            other => other,
-        };
+        if let GateNow::Open(open) = running.gate.now() {
+            open.begin_close(turn.port, turn.now);
+        }
     }
 
-    /// Begin the key places' command, when no command runs: the installed
-    /// key's removal when `then` is `None` (the data's stop), else what a
-    /// command's end said comes next; [`Begun::Busy`] while a command runs.
-    fn begin_key<N, R, E, C>(
+    /// The gate's closing polled through the port's sink: the closed gate,
+    /// once what was on the air ended.
+    fn poll_gate<N, R, E, C: Told<'id>>(
         &mut self,
-        then: Option<ThenOf<'id, F, T, PEERS>>,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Begun {
-        let Some(interface) = self.interface_mut() else {
-            return Begun::Busy;
-        };
-        let Interface::Idle { .. } = interface else {
-            return Begun::Busy;
-        };
-        let (next, begun) = match core::mem::replace(interface, Interface::InTransition) {
-            Interface::Idle { gate, place, key } => {
-                let begun = match then {
-                    None => key.remove(place, turn.port, turn.now),
-                    Some(then) => key.begin(then, place, turn.port, turn.now),
-                };
-                match begun {
-                    KeyBegun::Started(command) => {
-                        (Interface::Keying { gate, command }, Begun::Started)
-                    }
-                    KeyBegun::Idle { places, place } => (
-                        Interface::Idle {
-                            gate,
-                            place,
-                            key: places,
-                        },
-                        Begun::Nothing,
-                    ),
-                }
-            }
-            // Checked idle above: this does not happen. Should it, the
-            // interface keeps what it was.
-            other => (other, Begun::Busy),
-        };
-        *interface = next;
-        begun
-    }
-
-    /// The interface's command polled through `sink`: its end puts the
-    /// command's place back with what the end returns, and says what ended.
-    fn poll_interface(
-        interface: &mut Interface<'id, F::Role, F::Keys<'id, T, PEERS>>,
-        port: &mut P,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> Option<Ending<'id, F::Role, ThenOf<'id, F, T, PEERS>>> {
-        let (Interface::Keying { .. } | Interface::Closing { .. } | Interface::Agreeing { .. }) =
-            interface
-        else {
+    ) -> Option<GateClosed<'id>> {
+        let running = self.running_mut()?;
+        let GateNow::Closing(closing) = running.gate.now() else {
             return None;
         };
-        let (next, ending) = match core::mem::replace(interface, Interface::InTransition) {
-            Interface::Closing { command, key } => match port.poll_close(command, now, sink) {
-                CommandPoll::Pending(command) => (Interface::Closing { command, key }, None),
-                CommandPoll::Ended(place, closed) => (
-                    Interface::Idle {
-                        gate: Gate::Shut,
-                        place,
-                        key,
-                    },
-                    Some(Ending::GateClosed(closed)),
-                ),
-            },
-            Interface::Keying { gate, command } => {
-                match <F::Keys<'id, T, PEERS> as KeyPlaces<'id, F::Role>>::poll(
-                    command, port, now, sink,
-                ) {
-                    KeyPoll::Pending(command) => (Interface::Keying { gate, command }, None),
-                    KeyPoll::Ended {
-                        places,
-                        place,
-                        end,
-                        then,
-                    } => (
-                        Interface::Idle {
-                            gate,
-                            place,
-                            key: places,
-                        },
-                        Some(Ending::Key { end, then }),
-                    ),
-                }
-            }
-            Interface::Agreeing {
-                gate,
-                command,
-                ticket,
-                key,
-            } => match port.poll_agreement(command, now, sink) {
-                CommandPoll::Pending(command) => (
-                    Interface::Agreeing {
-                        gate,
-                        command,
-                        ticket,
-                        key,
-                    },
-                    None,
-                ),
-                CommandPoll::Ended(place, end) => (
-                    Interface::Idle { gate, place, key },
-                    Some(Ending::Agreement { ticket, end }),
-                ),
-            },
-            idle @ (Interface::Idle { .. } | Interface::InTransition) => (idle, None),
-        };
-        *interface = next;
-        ending
+        closing
+            .poll(turn.port, turn.now, &mut Tbtt::of(&mut *turn.told))
+            .ok()
+            .map(|(_shut, closed)| closed)
     }
 }
 
-/// Whether a command began.
-enum Begun {
-    Started,
-    /// Nothing to begin.
-    Nothing,
-    /// A command runs.
-    Busy,
-}
-
-/// What the key places of form `F` become after a command's end.
-type ThenOf<'id, F, T, const PEERS: usize> =
-    <<F as Form>::Keys<'id, T, PEERS> as KeyPlaces<'id, <F as Form>::Role>>::Then;
-
-/// What a command's end leaves for the engine to tell: made by the
-/// engine's sections alone ([`Seal`]).
-pub enum Ending<'id, I, N> {
-    GateClosed(GateClosed<'id>),
-    /// A receive agreement's command ended, for the reorder's `bank`.
-    Agreement {
-        ticket: BankTicket,
-        end: AgreementEnd<'id, I>,
-    },
-    Key {
-        end: KeyEnd,
-        /// What the places are to become now, after a removal.
-        then: N,
-    },
-}
-
-/// How a key's command ended, as the controller is told.
+/// How a key's write ended, as the controller is told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyEnd {
     /// The key is installed: protected data goes under it.
     Installed,
-    /// Its installation expired: the slot is empty, no key; nothing
-    /// protected goes, and the controller ends the link.
-    Expired,
-    /// The installed key is removed (the data's stop): the slot is empty.
+    /// The installed key is removed, or a change that waited dropped (the
+    /// data's stop): the slot is empty.
     Removed,
 }
 
@@ -1547,7 +1184,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -1575,12 +1211,12 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        self.command(turn);
+        self.advance_places(turn);
         self.intake(turn)
     }
 
     /// The port's transmit facts: each chain's end, then
-    /// the command in progress, then the intake.
+    /// the places' waits, then the intake.
     pub fn transmitted<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1593,7 +1229,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         self.ended(Seal(()), facts, tbtt, turn);
-        self.command(turn);
+        self.advance_places(turn);
         self.intake(turn)
     }
 
@@ -1608,8 +1244,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let rest = self.receive_round(Seal(()), turn);
-        // An agreement's command the round made owed begins, one at a time.
-        self.command(turn);
+        // A wait the round ended (the air quiet for a key) advances.
+        self.advance_places(turn);
         rest
     }
 
@@ -1625,8 +1261,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let rest = self.receive_round(Seal(()), turn);
-        // An agreement's command the round made owed begins, one at a time.
-        self.command(turn);
+        // A wait the round ended (the air quiet for a key) advances.
+        self.advance_places(turn);
         rest
     }
 
@@ -1642,8 +1278,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let rest = self.receive_round(Seal(()), turn);
-        // An agreement's command the round made owed begins, one at a time.
-        self.command(turn);
+        // A wait the round ended (the air quiet for a key) advances.
+        self.advance_places(turn);
         rest
     }
 
@@ -1748,9 +1384,10 @@ where
         moved
     }
 
-    /// The command that runs, polled; what ended told; a stopping data's
-    /// next command begun.
-    fn command<
+    /// The places' waits: the gate's closing polled, the key that waits
+    /// written once the air is quiet, what ended told; a stopping data's
+    /// next step begun.
+    fn advance_places<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
@@ -1759,116 +1396,28 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) {
-        if let Some(ending) = self.poll_command(Seal(()), turn) {
-            match ending {
-                Ending::GateClosed(closed) => turn.told.gate_closed(closed),
-                Ending::Agreement { ticket, end } => self.agreement_ended(ticket, end, turn),
-                Ending::Key { end, then } => {
-                    self.keyed(Seal(()), turn.port, turn.network, turn.events);
-                    // A rekey's removal is followed by its installation at
-                    // once: the intake stands between them.
-                    // A stop ended the link the rekey was for: its key is
-                    // not installed, and the removal is told.
-                    let begun = match &self.data {
-                        Data::Flowing(_) => self.begin_key(Some(then), turn),
-                        Data::Stopping(_) | Data::Stopped => Begun::Nothing,
-                    };
-                    if !matches!(begun, Begun::Started) {
-                        turn.told.key_ended(end);
-                    }
-                    self.queues.unblock();
-                }
-            }
+        if let Some(closed) = self.poll_gate(turn) {
+            turn.told.gate_closed(closed);
+        }
+        if let Some(end) = self.write_key(Seal(()), turn.port) {
+            // What the arenas hold unpublished was written under the old
+            // key: it goes home, its numbers back.
+            self.keyed(Seal(()), turn.port, turn.network, turn.events);
+            turn.told.key_ended(end);
+            self.queues.unblock();
         }
         if let Data::Stopping(_) = self.data {
             self.advance_stop(turn);
-        } else {
-            self.begin_agreement(turn);
         }
     }
 
-    /// A receive agreement's command ended: the reorder's bank is told, and
-    /// a reply it now owes is told the controller.
-    fn agreement_ended<N, R, E, C: Told<'id>>(
-        &mut self,
-        ticket: BankTicket,
-        end: AgreementEnd<'id, F::Role>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) {
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
-            return;
-        };
-        let mut agreements = running.agreements.view();
-        match end {
-            AgreementEnd::Added(agreement) => agreements.added(ticket, agreement, &mut ()),
-            AgreementEnd::Empty(slot) => agreements.emptied(ticket, slot),
-        }
-        if agreements.next_reply().is_some() {
-            turn.told.reply_owed();
-        }
-        turn.told.agreement_ended();
-    }
-
-    /// Begin the command a receive agreement's bank owes, when no command
-    /// runs: an addition, or an end.
-    fn begin_agreement<N, R, E, C>(&mut self, turn: &mut Turn<'_, P, N, R, E, C>) {
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
-            return;
-        };
-        let Running {
-            interface,
-            agreements,
-            ..
-        } = running;
-        let Interface::Idle { .. } = interface else {
-            return;
-        };
-        let Some(owed) = agreements.view().next_command() else {
-            return;
-        };
-        *interface = match core::mem::replace(interface, Interface::InTransition) {
-            Interface::Idle { gate, place, key } => {
-                let (ticket, command) = match owed {
-                    BankCommand::Add {
-                        ticket,
-                        slot,
-                        agreement,
-                    } => (ticket, AgreementCommand::Add { slot, agreement }),
-                    BankCommand::End { ticket, running } => {
-                        (ticket, AgreementCommand::End(running))
-                    }
-                };
-                Interface::Agreeing {
-                    gate,
-                    command: turn.port.begin_agreement(place, command, turn.now),
-                    ticket,
-                    key,
-                }
-            }
-            // Checked idle above: this does not happen. Should it, the
-            // interface keeps what it was, and the bank its command, which
-            // goes back to it.
-            other => {
-                match owed {
-                    BankCommand::Add { ticket, slot, .. } => {
-                        agreements.view().emptied(ticket, slot);
-                    }
-                    BankCommand::End { ticket, running } => {
-                        agreements.view().owe_end(ticket, running);
-                    }
-                }
-                other
-            }
-        };
-    }
-
-    /// The stopping data's next command, when none runs: the installed
-    /// key's removal, then the open gate's closing.
+    /// The stopping data's next step: the installed key's removal waits for
+    /// the air, then the open gate closes.
     fn advance_stop<N, R, E, C>(&mut self, turn: &mut Turn<'_, P, N, R, E, C>) {
-        // The receive agreements end first, then the installed key, then
-        // the gate.
-        self.begin_agreement(turn);
-        if let Begun::Nothing = self.begin_key(None, turn) {
+        let Some(running) = self.running_mut() else {
+            return;
+        };
+        if running.keys.write_is() == KeyWriteIs::Quiet {
             self.close_gate(turn);
         }
     }
@@ -2023,13 +1572,6 @@ pub enum GatePlace<'a, E> {
     Shut(ShutGate<'a, E>),
     /// The engine holds it open.
     Open(OpenGate<'a, E>),
-    /// Open while a key's command runs: nothing goes, and it offers no
-    /// closing until the key's end ([`Told::key_ended`]).
-    OpenKeying(KeyingGate<'a, E>),
-    /// Open while a receive agreement's command runs: the data goes on,
-    /// and it offers no closing until the command's end
-    /// ([`Told::agreement_ended`]).
-    OpenAgreeing(AgreeingGate<'a, E>),
     /// Its closing runs in the port; it ends in [`Told::gate_closed`].
     Closing(ClosingGate<'a, E>),
 }
@@ -2043,25 +1585,12 @@ pub struct OpenGate<'a, E>(&'a mut E);
 /// A closing gate's handle: it offers no transition.
 pub struct ClosingGate<'a, E>(PhantomData<&'a mut E>);
 
-/// An open gate's handle while a receive agreement's command runs: it
-/// offers no transition.
-pub struct AgreeingGate<'a, E>(PhantomData<&'a mut E>);
-
-/// An open gate's handle while a key's command runs: it offers no
-/// transition.
-pub struct KeyingGate<'a, E>(PhantomData<&'a mut E>);
-
 /// What the station's key place is now.
 pub enum KeyPlace<'a, E> {
-    /// No command runs: a key may be installed.
+    /// No write waits: a key may be installed.
     Idle(IdleKey<'a, E>),
-    /// A key's command runs; it ends in [`Told::key_ended`].
+    /// A key's write waits for the air; it ends in [`Told::key_ended`].
     Changing(ChangingKey<'a, E>),
-    /// A receive agreement's command runs; it ends in
-    /// [`Told::agreement_ended`].
-    Agreeing(AgreeingKey<'a, E>),
-    /// Another command runs (the gate's closing).
-    Busy(BusyKey<'a, E>),
 }
 
 /// The idle key place's handle.
@@ -2069,13 +1598,6 @@ pub struct IdleKey<'a, E>(&'a mut E);
 
 /// A changing key's handle: it offers no transition.
 pub struct ChangingKey<'a, E>(PhantomData<&'a mut E>);
-
-/// A key place's handle while a receive agreement's command runs: it offers
-/// no transition.
-pub struct AgreeingKey<'a, E>(PhantomData<&'a mut E>);
-
-/// A busy key place's handle: it offers no transition.
-pub struct BusyKey<'a, E>(PhantomData<&'a mut E>);
 
 impl<
     'a,
@@ -2098,7 +1620,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2124,41 +1645,21 @@ where
     /// The gate's place.
     pub fn gate(&mut self) -> GatePlace<'_, engine!()> {
         let engine = &mut *self.0;
-        match engine.interface_mut() {
-            Some(Interface::Idle {
-                gate: Gate::Open(_),
-                ..
-            }) => GatePlace::Open(OpenGate(engine)),
-            Some(Interface::Keying {
-                gate: Gate::Open(_),
-                ..
-            }) => GatePlace::OpenKeying(KeyingGate(PhantomData)),
-            Some(Interface::Agreeing {
-                gate: Gate::Open(_),
-                ..
-            }) => GatePlace::OpenAgreeing(AgreeingGate(PhantomData)),
-            Some(Interface::Closing { .. } | Interface::InTransition) => {
-                GatePlace::Closing(ClosingGate(PhantomData))
-            }
-            Some(
-                Interface::Idle {
-                    gate: Gate::Shut, ..
-                }
-                | Interface::Keying {
-                    gate: Gate::Shut, ..
-                }
-                | Interface::Agreeing {
-                    gate: Gate::Shut, ..
-                },
-            )
-            | None => GatePlace::Shut(ShutGate(engine)),
+        let is = engine
+            .running_mut()
+            .map_or(GateIs::Shut, |running| running.gate.is());
+        match is {
+            GateIs::Open => GatePlace::Open(OpenGate(engine)),
+            GateIs::Closing => GatePlace::Closing(ClosingGate(PhantomData)),
+            GateIs::Shut => GatePlace::Shut(ShutGate(engine)),
         }
     }
 
     /// Stop the data, as the installation machine asks: every link ends,
-    /// its queued and unpublished data goes home, the installed key is
-    /// removed and an open gate closes, one command after the other. The
-    /// rights come back once nothing is the port's; until
+    /// its queued and unpublished data goes home, the receive agreements
+    /// end, the installed key is removed once the air is quiet, then an
+    /// open gate closes. The rights come back once nothing is the port's;
+    /// until
     /// then the answer is [`DataStop::Going`], and the machine asks again
     /// ([`StoppingData::poll`]).
     pub fn stop<
@@ -2182,12 +1683,17 @@ where
             Data::Flowing(running) => Data::Stopping(running),
             other => other,
         };
+        // A key's change that waits is dropped; the installed key's removal
+        // waits for the air instead.
+        if let Some(running) = engine.running_mut() {
+            running.keys.stop();
+        }
         // What waited for the network, what the reorder retains and what the
         // ring holds go back. A stopping round leaves nothing waiting; what
         // the ring stages after it goes back in the round of the machine's
         // next poll.
         let _: Rest = engine.receive_round(Seal(()), turn);
-        engine.advance_stop(turn);
+        engine.advance_places(turn);
         // With no link, what the network still offers goes back, up to
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
@@ -2217,7 +1723,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2234,7 +1739,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
         let engine = self.0;
-        engine.command(turn);
+        engine.advance_places(turn);
         // The ring's next units go back unread; the machine polls again
         // until the rights come home.
         let _: Rest = engine.receive_round(Seal(()), turn);
@@ -2263,7 +1768,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2283,7 +1787,7 @@ where
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
         let received = engine.receive_round(Seal(()), turn);
-        engine.command(turn);
+        engine.advance_places(turn);
         earliest(received, engine.intake(turn))
     }
 
@@ -2307,7 +1811,7 @@ where
         }
         self.engine.queues.unblock();
         let received = self.engine.receive_round(Seal(()), turn);
-        self.engine.command(turn);
+        self.engine.advance_places(turn);
         earliest(received, self.engine.intake(turn))
     }
 
@@ -2422,7 +1926,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2472,7 +1975,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2517,7 +2019,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2577,7 +2078,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2610,7 +2110,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2627,14 +2126,10 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let engine = self.0;
-        if let Some(
-            Interface::Idle { gate: place, .. }
-            | Interface::Keying { gate: place, .. }
-            | Interface::Agreeing { gate: place, .. },
-        ) = engine.interface_mut()
-            && let Gate::Shut = place
+        if let Some(running) = engine.running_mut()
+            && let GateNow::Shut(shut) = running.gate.now()
         {
-            *place = Gate::Open(turn.port.open_gate(gate));
+            shut.open(turn.port, gate);
         }
         engine.intake(turn)
     }
@@ -2661,7 +2156,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2705,7 +2199,6 @@ where
             Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
             Key = T,
             Role = F::Role,
-            Then = ThenOf<'id, F, T, PEERS>,
         >,
     P::Ack: Copy,
     P::Denial: Copy,
@@ -2800,7 +2293,8 @@ where
     }
 }
 
-/// The station's key: its link's pairwise key, changed by a command.
+/// The station's key: its link's pairwise key, changed once the air is
+/// quiet.
 impl<
     'a,
     'id,
@@ -2821,13 +2315,11 @@ where
     /// The key's place.
     pub fn key(&mut self) -> KeyPlace<'_, station!()> {
         let engine = &mut *self.engine;
-        match engine.interface_mut() {
-            Some(Interface::Idle { .. }) => KeyPlace::Idle(IdleKey(engine)),
-            Some(Interface::Keying { .. }) => KeyPlace::Changing(ChangingKey(PhantomData)),
-            Some(Interface::Agreeing { .. }) => KeyPlace::Agreeing(AgreeingKey(PhantomData)),
-            Some(Interface::Closing { .. } | Interface::InTransition) | None => {
-                KeyPlace::Busy(BusyKey(PhantomData))
+        match engine.running_mut() {
+            Some(running) if running.keys.write_is() == KeyWriteIs::Waits => {
+                KeyPlace::Changing(ChangingKey(PhantomData))
             }
+            _ => KeyPlace::Idle(IdleKey(engine)),
         }
     }
 }
@@ -2849,10 +2341,11 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
 {
-    /// Install `change` as the link's key: the installed key's removal
-    /// first, when there is one, then its installation. The intake stands
-    /// until the installation's end; then what the arenas hold unpublished
-    /// goes home and the key is the link's ([`Told::key_ended`]).
+    /// Install `change` as the link's key: the intake stands, and once
+    /// nothing protected is on the air the installed key is removed, when
+    /// there is one, and `change` installed at once; then what the arenas
+    /// hold unpublished goes home and the key is the link's
+    /// ([`Told::key_ended`]).
     pub fn change<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -2864,8 +2357,12 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let engine = self.0;
-        // The handle is an idle place's: the key's command begins.
-        let _begun = engine.begin_key(Some(KeyTarget::Install(change)), turn);
+        // The handle is an idle place's: the change waits for the air, and
+        // is written at once when it is quiet.
+        if let Some(running) = engine.running_mut() {
+            running.keys.write = KeyWrite::Change(change);
+        }
+        engine.advance_places(turn);
         engine.intake(turn)
     }
 }
@@ -2999,15 +2496,10 @@ where
     type Rights = <Arenas as Form>::Rights<'id, 1, SLOTS, GROUPS, AGREEMENTS>;
     type Role = StationRole;
     type Key = T;
-    type Then = KeyTarget<T>;
 
     fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
         let (
-            RadioRights {
-                chains,
-                queues,
-                command,
-            },
+            RadioRights { chains, queues },
             InterfaceRights {
                 pairwise: [pairwise],
                 groups,
@@ -3021,11 +2513,8 @@ where
             form: StationRunning {
                 plane: DataPlane::new(chains, queues, idle),
             },
-            interface: Interface::Idle {
-                gate: Gate::Shut,
-                place: command,
-                key: StationKey::Empty(pairwise),
-            },
+            gate: TransmitGate::shut(),
+            keys: StationKey::new(pairwise),
             groups,
             agreements: RxBlockAckStorage::new(agreements, self.policy.gap),
             receive: Receive::new(self.policy.late),
@@ -3086,22 +2575,12 @@ where
         };
         let Running {
             form: StationRunning { plane, .. },
-            interface,
+            keys,
             ..
         } = running;
         // The link's transmit key exists while the port's key is
-        // installed; a key's command stops the intake.
-        let mut key = match interface {
-            Interface::Idle {
-                key: StationKey::Installed(_, transmit),
-                ..
-            }
-            | Interface::Agreeing {
-                key: StationKey::Installed(_, transmit),
-                ..
-            } => Some(transmit),
-            _ => None,
-        };
+        // installed; a key's write that waits stops the intake.
+        let mut key = keys.transmit();
         let hold = hold.tid().map(QueueId::of_tid);
         let mut moved: u8 = 0;
         while *taken < *budget {
@@ -3162,15 +2641,8 @@ where
             data:
                 Data::Flowing(Running {
                     form: StationRunning { plane, .. },
-                    interface:
-                        Interface::Idle {
-                            gate: Gate::Open(gate),
-                            ..
-                        }
-                        | Interface::Agreeing {
-                            gate: Gate::Open(gate),
-                            ..
-                        },
+                    gate,
+                    keys,
                     ..
                 }),
             entries:
@@ -3185,6 +2657,11 @@ where
         else {
             return None;
         };
+        // Nothing goes while a key's write waits for the air.
+        if keys.write_is() == KeyWriteIs::Waits {
+            return None;
+        }
+        let gate = gate.open_gate()?;
         let rates = &mut *turn.rates;
         plane.publication(
             turn.port,
@@ -3233,20 +2710,15 @@ where
         };
         let Running {
             form: StationRunning { plane, .. },
-            interface,
+            gate,
+            keys,
             ..
         } = running;
-        // Nothing goes while a command that stops the intake runs.
-        let gate = match interface {
-            Interface::Idle {
-                gate: Gate::Open(gate),
-                ..
-            }
-            | Interface::Agreeing {
-                gate: Gate::Open(gate),
-                ..
-            } => Some(&*gate),
-            _ => None,
+        // Nothing goes while a key's write waits for the air.
+        let gate = if keys.write_is() == KeyWriteIs::Waits {
+            None
+        } else {
+            gate.open_gate()
         };
         let network = &mut *turn.network;
         let settled = plane.completed(
@@ -3275,21 +2747,16 @@ where
             .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
 
-    fn poll_command<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C: Told<'id>>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<Ending<'id, Self::Role, Self::Then>> {
+    fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd> {
         let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
             return None;
         };
-        let Running { interface, .. } = running;
-        Self::poll_interface(
-            interface,
-            turn.port,
-            turn.now,
-            &mut Tbtt::of(&mut *turn.told),
-        )
+        // A key is written only while nothing protected is on the air: the
+        // frames written under the installed key ended first.
+        if running.form.plane.on_air() {
+            return None;
+        }
+        running.keys.write(port)
     }
 
     fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
@@ -3354,91 +2821,86 @@ where
     ) -> Option<DataRights<'id, P, Self::Rights>> {
         let Data::Stopping(Running {
             form: StationRunning { plane, .. },
-            interface:
-                Interface::Idle {
-                    gate: Gate::Shut,
-                    key: StationKey::Empty(_),
-                    ..
-                },
+            gate,
+            keys,
+            agreements,
             ..
-        }) = &self.data
+        }) = &mut self.data
         else {
             return None;
         };
-        if plane.givable().is_err() {
+        // The gate shut, the key removed and nothing it waits for, no chain
+        // open, and no frame the reorder retains: the stop's round took
+        // them back.
+        let ready = gate.is() == GateIs::Shut
+            && keys.write_is() == KeyWriteIs::Quiet
+            && keys.place.is() == KeyIs::Empty
+            && plane.givable().is_ok()
+            && agreements.view().retained() == 0;
+        if !ready {
             return None;
         }
-        let slots = agreement_slots(&mut self.data)?;
         // The running data moves out of its variant: a copy, once the
         // data's stop.
-        let running = match core::mem::replace(&mut self.data, Data::Stopped) {
-            Data::Stopping(running) => running,
-            mut other => {
-                // Checked stopping above: this does not happen. Should it,
-                // the data keeps what it was, every right with it.
-                if let Data::Flowing(running) | Data::Stopping(running) = &mut other {
-                    running.agreements.slots_back(slots);
-                }
-                self.data = other;
-                return None;
-            }
+        let Data::Stopping(running) = core::mem::replace(&mut self.data, Data::Stopped) else {
+            // Checked stopping above: this does not happen.
+            return None;
         };
         let Running {
             form: StationRunning { plane },
-            interface,
+            gate,
+            keys,
             groups,
-            mut agreements,
+            agreements,
             receive,
             rule,
         } = running;
-        match interface {
-            Interface::Idle {
-                gate: Gate::Shut,
-                place: command,
-                key: StationKey::Empty(pairwise),
-            } => match plane.into_rights(port, events) {
-                Ok((chains, queues, rights)) => Some((
+        // Checked empty above: the slot comes back.
+        let pairwise = match keys.place.into_slot() {
+            Ok(slot) => slot,
+            Err(place) => {
+                // Checked empty above: this does not happen. Should it, the
+                // data stays stopping with every part.
+                self.data = Data::Stopping(Running {
+                    form: StationRunning { plane },
+                    gate,
+                    keys: StationKey {
+                        place,
+                        write: keys.write,
+                    },
+                    groups,
+                    agreements,
+                    receive,
+                    rule,
+                });
+                return None;
+            }
+        };
+        match plane.into_rights(port, events) {
+            Ok((chains, queues, rights)) => {
+                // A running agreement ends through the port; the frames the
+                // reorder retained are none, checked above.
+                let (agreements, _retained) = agreements.into_slots(port);
+                Some((
                     (
-                        RadioRights {
-                            chains,
-                            queues,
-                            command,
-                        },
+                        RadioRights { chains, queues },
                         InterfaceRights {
                             pairwise: [pairwise],
                             groups,
-                            agreements: slots,
+                            agreements,
                             receive: rule,
                         },
                     ),
                     rights,
-                )),
-                Err(plane) => {
-                    // Checked givable above: this does not happen. Should
-                    // it, the data stays stopping with every part.
-                    agreements.slots_back(slots);
-                    self.data = Data::Stopping(Running {
-                        form: StationRunning { plane },
-                        interface: Interface::Idle {
-                            gate: Gate::Shut,
-                            place: command,
-                            key: StationKey::Empty(pairwise),
-                        },
-                        groups,
-                        agreements,
-                        receive,
-                        rule,
-                    });
-                    None
-                }
-            },
-            interface => {
-                // Checked shut and keyless above: this does not happen.
-                // Should it, the data stays stopping with every part.
-                agreements.slots_back(slots);
+                ))
+            }
+            Err(plane) => {
+                // Checked givable above: this does not happen. Should it,
+                // the data stays stopping with every part.
                 self.data = Data::Stopping(Running {
                     form: StationRunning { plane },
-                    interface,
+                    gate,
+                    keys: StationKey::new(pairwise),
                     groups,
                     agreements,
                     receive,
@@ -3574,15 +3036,10 @@ where
     type Rights = <Singles as Form>::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>;
     type Role = AccessPointRole;
     type Key = T;
-    type Then = core::convert::Infallible;
 
     fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
         let (
-            RadioRights {
-                chains,
-                queues,
-                command,
-            },
+            RadioRights { chains, queues },
             InterfaceRights {
                 pairwise,
                 groups,
@@ -3595,14 +3052,11 @@ where
                 lanes: QueuePlaces::new(queues, idle),
                 chains,
             },
+            gate: TransmitGate::shut(),
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
             // through it.
-            interface: Interface::Idle {
-                gate: Gate::Shut,
-                place: command,
-                key: ApKeys(pairwise),
-            },
+            keys: ApKeys(pairwise),
             groups,
             agreements: RxBlockAckStorage::new(agreements, self.policy.gap),
             receive: Receive::new(self.policy.late),
@@ -3664,18 +3118,13 @@ where
             } = self;
             let Data::Flowing(Running {
                 form: ApRunning { lanes, .. },
-                interface:
-                    Interface::Idle {
-                        gate: Gate::Open(gate),
-                        ..
-                    }
-                    | Interface::Agreeing {
-                        gate: Gate::Open(gate),
-                        ..
-                    },
+                gate,
                 ..
             }) = data
             else {
+                break;
+            };
+            let Some(gate) = gate.open_gate() else {
                 break;
             };
             let Some(queue) = queues.select(None) else {
@@ -3792,21 +3241,9 @@ where
             .serve(facts, tbtt, turn.now, &mut Tbtt::of(&mut *turn.told));
     }
 
-    fn poll_command<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C: Told<'id>>(
-        &mut self,
-        _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> Option<Ending<'id, Self::Role, Self::Then>> {
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
-            return None;
-        };
-        let Running { interface, .. } = running;
-        Self::poll_interface(
-            interface,
-            turn.port,
-            turn.now,
-            &mut Tbtt::of(&mut *turn.told),
-        )
+    fn write_key(&mut self, _seal: Seal, _port: &mut P) -> Option<KeyEnd> {
+        // The access point's data writes no key in this half.
+        None
     }
 
     fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
@@ -3816,7 +3253,7 @@ where
         _network: &mut N,
         _events: &mut E,
     ) {
-        // The access point's data asks no key's command in this half.
+        // The access point's data writes no key in this half.
     }
 
     fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
@@ -3839,76 +3276,51 @@ where
     ) -> Option<DataRights<'id, P, Self::Rights>> {
         let Data::Stopping(Running {
             form: ApRunning { .. },
-            interface:
-                Interface::Idle {
-                    gate: Gate::Shut,
-                    key: ApKeys(_),
-                    ..
-                },
+            gate,
+            agreements,
             ..
-        }) = &self.data
+        }) = &mut self.data
         else {
             return None;
         };
-        let slots = agreement_slots(&mut self.data)?;
+        // The gate shut, and no frame the reorder retains: an access
+        // point's banks stay free.
+        if gate.is() != GateIs::Shut || agreements.view().retained() != 0 {
+            return None;
+        }
         // The running data moves out of its variant: a copy, once the
         // data's stop.
-        let running = match core::mem::replace(&mut self.data, Data::Stopped) {
-            Data::Stopping(running) => running,
-            mut other => {
-                // Checked stopping above: this does not happen. Should it,
-                // the data keeps what it was, every right with it.
-                if let Data::Flowing(running) | Data::Stopping(running) = &mut other {
-                    running.agreements.slots_back(slots);
-                }
-                self.data = other;
-                return None;
-            }
+        let Data::Stopping(running) = core::mem::replace(&mut self.data, Data::Stopped) else {
+            // Checked stopping above: this does not happen.
+            return None;
         };
-        match running {
-            Running {
-                form: ApRunning { lanes, chains },
-                interface:
-                    Interface::Idle {
-                        gate: Gate::Shut,
-                        place: command,
-                        key: ApKeys(pairwise),
-                    },
-                groups,
-                agreements: _,
-                receive: _,
-                rule,
-            } => {
-                let (queues, closing) = lanes.close(port, |_flight| {
-                    // A client's single still on the air: its outcome is not
-                    // known, and its memory stays in the port's chain.
-                    report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
-                });
-                Some((
-                    (
-                        RadioRights {
-                            chains,
-                            queues,
-                            command,
-                        },
-                        InterfaceRights {
-                            pairwise,
-                            groups,
-                            agreements: slots,
-                            receive: rule,
-                        },
-                    ),
-                    closing,
-                ))
-            }
-            mut running => {
-                // Checked above: this does not happen. Should it, the data
-                // stays stopping with every part.
-                running.agreements.slots_back(slots);
-                self.data = Data::Stopping(running);
-                None
-            }
-        }
+        let Running {
+            form: ApRunning { lanes, chains },
+            gate: _,
+            keys: ApKeys(pairwise),
+            groups,
+            agreements,
+            receive: _,
+            rule,
+        } = running;
+        let (queues, closing) = lanes.close(port, |_flight| {
+            // A client's single still on the air: its outcome is not known,
+            // and its memory stays in the port's chain.
+            report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
+        });
+        let (agreements, _retained) = agreements.into_slots(port);
+        Some((
+            (
+                RadioRights { chains, queues },
+                InterfaceRights {
+                    pairwise,
+                    groups,
+                    agreements,
+                    receive: rule,
+                },
+            ),
+            closing,
+        ))
     }
 
     fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
@@ -4198,34 +3610,11 @@ where
             SLOTS,
             WINDOW,
         >| {
-            let gate = |gate: &Gate<'id>| match gate {
-                Gate::Shut => "shut",
-                Gate::Open(_) => "open",
-            };
-            let key = |key: &F::Keys<'id, T, PEERS>| key.describe();
             std::format!(
-                "{name}|{}|{}|{}",
+                "{name}|{}|{:?} {}|{}",
                 running.receive.key(running.agreements.deadline()),
-                match &running.interface {
-                    Interface::Idle {
-                        gate: g, key: k, ..
-                    } => std::format!("idle {} {}", gate(g), key(k)),
-                    Interface::Keying { gate: g, command } => std::format!(
-                        "keying {} {}",
-                        gate(g),
-                        <F::Keys<'id, T, PEERS> as KeyPlaces<'id, F::Role>>::describe_command(
-                            command
-                        )
-                    ),
-                    Interface::Closing { key: k, .. } => std::format!("closing {}", key(k)),
-                    Interface::Agreeing {
-                        gate: g,
-                        key: k,
-                        ticket,
-                        ..
-                    } => std::format!("agreeing {ticket:?} {} {}", gate(g), key(k)),
-                    Interface::InTransition => std::string::String::from("moving"),
-                },
+                running.gate.is(),
+                running.keys.describe(),
                 running.form.key()
             )
         };
