@@ -431,15 +431,16 @@ pub fn recipe(fs: &dyn FileSystem, root: &Path, pins: &str, project: &Project) -
     )
 }
 
-/// The configuration a tracked chip's facts give its peer builds: the
-/// module's flash size, which the bootloader the build writes must describe,
-/// and the chip's one partition table, at the flash map's offset.
+/// The configuration a tracked chip gives its peer builds: its module's
+/// flash size, which the bootloader the build writes must describe, and the
+/// vendor SDK's one partition table of the chip, at the offset its second
+/// stage reads it at (`oer-tools-vendor-boot-chain`).
 pub struct FactsDefaults {
     flash_size_mib: u32,
     partition_table_offset: u32,
     /// The table's CSV, relative to the repository root.
     partitions: String,
-    /// The CSV's text, as the facts read it.
+    /// The CSV's text, as the boot chain reads it.
     table: &'static str,
 }
 
@@ -478,11 +479,11 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     let module = facts
         .module
         .ok_or_else(|| format!("{chip}'s facts name no module, whose flash a peer build needs"))?;
-    let flash = facts.flash.ok_or_else(|| {
-        format!("{chip}'s facts name no flash map, whose table a peer build needs")
-    })?;
-    let table = oer_tools_chip_facts::tracked::text(&flash.partitions.file)
-        .ok_or_else(|| format!("{} is not a tracked file", flash.partitions.file))?;
+    let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage(chip)
+        .map_err(|error| error.to_string())?;
+    let partitions = oer_tools_vendor_boot_chain::partitions::file(chip);
+    let table = oer_tools_vendor_boot_chain::tracked::text(&partitions)
+        .ok_or_else(|| format!("{partitions} is not a tracked file"))?;
     // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
     // choice `ESPTOOLPY_FLASHSIZE`: 1, 2, 4, 8, 16, 32, 64 and 128 MB.
     if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&module.flash.size_mib) {
@@ -490,8 +491,8 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     }
     Ok(Some(FactsDefaults {
         flash_size_mib: module.flash.size_mib,
-        partition_table_offset: flash.partition_table,
-        partitions: flash.partitions.file,
+        partition_table_offset: stage.partition_table,
+        partitions,
         table,
     }))
 }
@@ -1002,7 +1003,7 @@ mod tests {
     fn the_fragment_is_the_module_s_flash_and_the_chip_s_table() {
         let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
         let module = facts.module.expect("the S31's module");
-        let flash = facts.flash.expect("the S31's flash map");
+        let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage("esp32s31").unwrap();
         let defaults = facts_defaults("esp32s31").unwrap().unwrap();
         let fragment = defaults.render(Path::new("/checkout/chips/table.csv"));
         assert!(
@@ -1011,11 +1012,14 @@ mod tests {
                  CONFIG_PARTITION_TABLE_CUSTOM=y\n\
                  CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"/checkout/chips/table.csv\"\n\
                  CONFIG_PARTITION_TABLE_OFFSET={:#x}\n",
-                module.flash.size_mib, flash.partition_table
+                module.flash.size_mib, stage.partition_table
             )),
             "{fragment}"
         );
-        assert_eq!(defaults.partitions, flash.partitions.file);
+        assert_eq!(
+            defaults.partitions,
+            oer_tools_vendor_boot_chain::partitions::file("esp32s31")
+        );
         assert!(facts_defaults("esp32c5").unwrap().is_none());
     }
 

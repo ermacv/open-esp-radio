@@ -16,7 +16,8 @@
 //! The sources are a chip's resolved facts (`oer-tools-chip-facts`: its
 //! layers from the ISA to the board), its `LAYOUT` (generated from those
 //! facts and the chip's stack policy; the linker scripts and the bootstrap
-//! read it), and the stage-two header and the zeroed sections of
+//! read it; its bootstrap SRAM is the vendor SDK's second stage's,
+//! `oer-tools-vendor-boot-chain`), and the stage-two header and the zeroed sections of
 //! `oer-chips-family-platform-layout`.
 
 use std::{collections::BTreeSet, mem::offset_of};
@@ -28,6 +29,7 @@ use oer_chips_family_platform_layout::{
 };
 use oer_tools_chip_facts::{Facts, Region, RegionName};
 use oer_tools_chip_profile::Profile;
+use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
 const CHIPS: [(&str, Layout); 1] = [("esp32s31", oer_chips_esp32s31_platform_layout::LAYOUT)];
 
@@ -35,13 +37,20 @@ fn profile(id: &str) -> Facts {
     Profile::tracked(id).unwrap().facts
 }
 
+fn stage(id: &str) -> SecondStage {
+    oer_tools_vendor_boot_chain::tracked::second_stage(id)
+        .unwrap()
+        .0
+}
+
 fn region(region: LayoutRegion) -> Region {
     Region::new(region.origin(), region.length()).expect("valid layout region")
 }
 
 /// What differs between a chip's `chip.toml [memory]`, `[placement]` and
-/// `[interrupts]` and its `LAYOUT`.
-fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
+/// `[interrupts]`, with the bootstrap SRAM its second stage leaves, and its
+/// `LAYOUT`.
+fn memory_mismatches(profile: &Facts, stage: &SecondStage, layout: &Layout) -> Vec<String> {
     let mut found = Vec::new();
     let mut check = |name: &str, toml: Option<Region>, layout: Region| {
         if toml != Some(layout) {
@@ -52,7 +61,7 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
     check("sram", Some(memory.sram), region(layout.sram));
     check(
         "bootstrap-sram",
-        Some(memory.bootstrap_sram),
+        second_stage::bootstrap_sram(memory, profile.rom.as_ref(), stage).ok(),
         region(layout.bootstrap_sram),
     );
     check(
@@ -128,7 +137,7 @@ fn memory_mismatches(profile: &Facts, layout: &Layout) -> Vec<String> {
 fn memory_map_is_the_layout() {
     for (id, layout) in CHIPS {
         assert_eq!(
-            memory_mismatches(&profile(id), &layout),
+            memory_mismatches(&profile(id), &stage(id), &layout),
             Vec::<String>::new(),
             "{id}"
         );
@@ -139,10 +148,11 @@ fn memory_map_is_the_layout() {
 fn a_changed_memory_fact_on_either_side_is_reported() {
     for (id, layout) in CHIPS {
         let base = profile(id);
+        let base_stage = stage(id);
         let moved = |mutate: &dyn Fn(&mut Facts)| {
             let mut profile = base.clone();
             mutate(&mut profile);
-            memory_mismatches(&profile, &layout)
+            memory_mismatches(&profile, &base_stage, &layout)
         };
         assert!(
             moved(&|p| {
@@ -152,14 +162,9 @@ fn a_changed_memory_fact_on_either_side_is_reported() {
             .len()
                 == 1
         );
-        assert!(
-            moved(&|p| {
-                let r = &mut p.memory.as_mut().unwrap().bootstrap_sram;
-                *r = Region::new(r.origin(), r.length() - 16).unwrap();
-            })
-            .len()
-                == 1
-        );
+        let mut shorter = base_stage.clone();
+        shorter.memory.as_mut().unwrap().application_sram_end -= 16;
+        assert!(memory_mismatches(&base, &shorter, &layout).len() == 1);
         assert!(
             moved(&|p| {
                 let r = &mut p.memory.as_mut().unwrap().flash_xip;
@@ -183,7 +188,10 @@ fn a_changed_memory_fact_on_either_side_is_reported() {
         other.sram = LayoutRegion::new(layout.sram.origin(), layout.sram.length() + 16)
             .expect("region fits");
         other.stacks = other.sram;
-        assert!(memory_mismatches(&base, &other).len() >= 2, "{id}");
+        assert!(
+            memory_mismatches(&base, &base_stage, &other).len() >= 2,
+            "{id}"
+        );
     }
 }
 

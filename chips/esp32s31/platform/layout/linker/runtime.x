@@ -315,7 +315,7 @@ ASSERT((((__runtime_hot_text_load_start % 4) == 0) && (((__runtime_hot_text_end 
 ASSERT(((LOADADDR(.hot.end) - ADDR(.hot.end)) == (LOADADDR(.hot.text) - ADDR(.hot.text))), "hot_text: its sections load as one copy");
 /* [[sections]] `retained_unsupported`: refused: the boot gives it no meaning (chips/family/facts/layers/family.toml) */
 ASSERT((SIZEOF(.retained.unsupported) == 0), "retained_unsupported: nothing is placed in .retained.unsupported");
-/* the boot's stage word, below `[boot-chain] retained-reserved-tail` (chips/esp32s31/facts/chip.toml) */
+/* the boot's stage word, below `[memory] retained-reserved-tail` (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
 ASSERT((SIZEOF(.retained.boot_stage) <= 4), "the boot's stage word is one word");
 /* the boot's stage word lies above the records (chips/esp32s31/facts/chip.toml) */
 ASSERT(((ADDR(.retained.unsupported) + SIZEOF(.retained.unsupported)) <= 0x2e007fe4), ".retained.unsupported reaches the boot's stage word");

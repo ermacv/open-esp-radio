@@ -1,0 +1,29 @@
+# What the image bundle of an ESP-IDF peer image needs from the ESP32-C5 of
+# the reference peer board: the chip has no profile and no Rust code in this
+# repository; `oer-tools-image-build` reads this file for the chip of a
+# catalog image (`tools/lab/peers/esp32c5-*`) that has no profile. The
+# second-stage bootloader and the partition table are the SDK's
+# (`chips/esp32c5/vendor/esp-idf/`).
+schema = 4
+# The bare-metal Rust target its firmware builds for; the bundle records it.
+rust-target = "riscv32imac-unknown-none-elf"
+espflash-chip = "esp32c5"
+
+# The ROM as the first-stage loader. Its values are the SDK's statements
+# about the ROM; the ROM's ELF is not read for them.
+[rom.boot]
+# SOURCE(esp32c5): ESP-IDF 4d59230d `components/esp_rom/esp32c5/esp_rom_caps.h:40`
+# (`ESP_ROM_BOOTLOADER_OFFSET_FLASH (0x2000)`, "determined by the ROM
+# bootloader").
+first-image = 0x2000
+# The read mode the ROM reads the first image in.
+first-image-mode = "dio"
+header = "esp-image"
+# How a written image starts: the writer leaves the ROM in download mode, and
+# a power-on reset (RTS without power control) starts the image; an RTS reset
+# out of download mode leaves the esp32c5's USB console silent (docs/hardware-errata.md).
+start-after-write = "power-on"
+
+# The module: the ESP32-C5-WROOM-1-N16R8's 16 MiB of flash.
+[module]
+flash = { size-mib = 16 }

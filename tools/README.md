@@ -31,7 +31,7 @@ tools/
   vendor/     the ROM and library copies, lineage, provenance and the PHY archive audit; cli/ is
               `cargo vendor-check`, run/ is `cargo vendor-run` (a vendor's functions run
               against our procedures), blobray/ is `cargo blobray` (Blobray over pinned
-              artifacts)
+              artifacts), boot-chain/ the SDK's second stage and partition table
 ```
 
 A program is one package: `main.rs` and its own modules. Code moves into a

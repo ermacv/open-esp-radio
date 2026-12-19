@@ -2,8 +2,6 @@
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
-use core::num::NonZeroU8;
-
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -147,8 +145,8 @@ pub struct PmaRegion {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MemoryPlace {
-    /// The chip's whole internal SRAM, the ROM's and the boot chain's
-    /// reserves included, with the `sram` region's attributes.
+    /// The chip's whole internal SRAM, the ROM's and the second-stage
+    /// bootloader's reserves included, with the `sram` region's attributes.
     InternalSram,
     /// A region of the memory map.
     #[serde(untagged)]
@@ -478,21 +476,17 @@ pub struct MappedRegion {
 /// The chip names its internal SRAM, its flash window, where PSRAM lies, its
 /// retained memory and the attributes of each region; the module names the
 /// PSRAM's size; `sram` is the whole internal SRAM, which the image owns;
-/// `bootstrap_sram` is its part below what the boot chain keeps
-/// (`[boot-chain] application-sram-end`); `runtime_psram` is the PSRAM after
-/// the family's bootstrap probe page.
+/// `runtime_psram` is the PSRAM after the family's bootstrap probe page.
+/// The part of the SRAM the bootstrap links in is not the chip's: the
+/// second-stage bootloader keeps the rest (`oer-tools-vendor-boot-chain`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Memory {
-    /// The chip's whole internal (HP) SRAM, the ROM's and the boot chain's
-    /// reserves included.
+    /// The chip's whole internal (HP) SRAM, the ROM's and the second-stage
+    /// bootloader's reserves included.
     pub internal_sram: Region,
     /// The internal SRAM the image owns: all of it. The image calls no ROM
     /// function, so nothing the ROM keeps in SRAM outlives the bootstrap.
     pub sram: Region,
-    /// The internal SRAM the bootstrap links in: from the internal SRAM's
-    /// origin up to the boot chain's reserve, clear of every range the ROM
-    /// keeps until stage two starts.
-    pub bootstrap_sram: Region,
     pub flash_xip: Region,
     /// The module's PSRAM in the cached external RAM aperture, on a chip
     /// that maps one apart from flash.
@@ -566,11 +560,9 @@ impl Memory {
     }
 
     /// SRAM lies below PSRAM (the trap entries tell an interrupt stack from a
-    /// task stack by address), the boot chain's loader and retained tail lie
-    /// in SRAM and the retained memory, every mapped region has its
-    /// attributes, and the ROM's SRAM ranges lie in the internal SRAM, those
-    /// it keeps while an image runs clear of the application's SRAM.
-    pub(crate) fn validate(&self, boot_chain: Option<&BootChain>, rom: Option<&Rom>) -> Result<()> {
+    /// task stack by address), every mapped region has its attributes, and
+    /// the ROM's SRAM ranges lie in the internal SRAM in address order.
+    pub(crate) fn validate(&self, rom: Option<&Rom>) -> Result<()> {
         let mut mapped: alloc::collections::BTreeSet<RegionName> =
             [RegionName::Sram, RegionName::FlashXip].into();
         if self.psram.is_some() {
@@ -600,26 +592,6 @@ impl Memory {
                 format!("`stacks` names region `{stacks}`, which the chip does not map").into(),
             );
         }
-        if let Some(chain) = boot_chain {
-            if !self.bootstrap_sram.contains_range(
-                u64::from(chain.second_stage_loader_start),
-                u64::from(self.bootstrap_sram.end()),
-            ) {
-                return Err("the second-stage loader must start in SRAM".into());
-            }
-            if self.retained.is_none_or(|retained| {
-                chain
-                    .retained_reserved_tail
-                    .saturating_add(crate::BOOT_STAGE_WORD_BYTES)
-                    > retained.length()
-            }) {
-                return Err(
-                    "the boot chain's retained tail and the boot's stage word below it need \
-                     the retained memory"
-                        .into(),
-                );
-            }
-        }
         let mut below = self.internal_sram.origin();
         for range in rom.map_or(&[][..], |rom| &rom.sram) {
             if range.start < below {
@@ -639,21 +611,6 @@ impl Memory {
                 return Err(format!(
                     "the ROM's SRAM range `{}` {:#010x}..{:#010x} must lie in the internal SRAM",
                     range.name, range.start, range.end
-                )
-                .into());
-            }
-            if range.kept == Kept::Bootstrap
-                && range.start < self.bootstrap_sram.end()
-                && self.bootstrap_sram.origin() < range.end
-            {
-                return Err(format!(
-                    "the ROM keeps `{}` {:#010x}..{:#010x} until stage two starts, inside the \
-                     bootstrap's SRAM {:#010x}..{:#010x}",
-                    range.name,
-                    range.start,
-                    range.end,
-                    self.bootstrap_sram.origin(),
-                    self.bootstrap_sram.end()
                 )
                 .into());
             }
@@ -866,28 +823,6 @@ pub struct BootstrapEntries {
     pub exception_entry_symbol: String,
 }
 
-/// The `[boot-chain]` table: what the pinned ESP-IDF second-stage
-/// bootloader reserves and requires.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct BootChain {
-    /// Number of mapped ESP application segments required by this loader.
-    /// These are image records, not MMU pages or ELF executable sections.
-    pub mapped_segments: Option<NonZeroU8>,
-    /// The end of the application memory map of the pinned ESP-IDF: the
-    /// internal SRAM from here up the boot chain keeps for itself (the
-    /// second-stage loader, the ROM's boot stacks and data), and the
-    /// application's SRAM ends here.
-    pub application_sram_end: u32,
-    /// Start of the loader's `iram_loader_seg`. The loader runs from here
-    /// while it loads the bootstrap image, so every segment of that image it
-    /// loads ends below this address.
-    pub second_stage_loader_start: u32,
-    /// Bytes at the end of the retained memory the bootloader and the RTC
-    /// timer keep.
-    pub retained_reserved_tail: u32,
-}
-
 /// The stage-two image header the image pipeline packs: little-endian
 /// words at these byte offsets.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -923,6 +858,35 @@ pub struct Rom {
     /// What the ROM uses of the internal SRAM, `start..end`, and while it
     /// keeps each range.
     pub sram: Vec<RomSram>,
+    /// The ROM as the first-stage loader.
+    pub boot: RomBoot,
+}
+
+/// The ROM as the first-stage loader (`[rom.boot]`): where it reads the
+/// first image, in which read mode, the header it parses and how the chip
+/// leaves its download mode after a write.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RomBoot {
+    /// The flash offset it reads the first image at.
+    pub first_image: u32,
+    /// The read mode it reads the first image in, which that image's header
+    /// names.
+    pub first_image_mode: FlashMode,
+    /// The header it parses.
+    pub header: ImageHeader,
+    /// How the chip starts an image a writer wrote through its download
+    /// mode.
+    pub start_after_write: Start,
+}
+
+/// The header of an image the ROM loads.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ImageHeader {
+    /// An ESP image: magic 0xe9, its segments and the chip id of its
+    /// extended header.
+    EspImage,
 }
 
 /// One ROM function exported by the generated linker script.
@@ -1168,38 +1132,6 @@ pub struct Properties {
     pub bluetooth: Vec<BluetoothMode>,
     pub ieee802154: bool,
     pub cores: u8,
-}
-
-/// The chip's flash map (`[flash]` of its `chip.toml`): where the
-/// second-stage bootloader and the partition table lie, the partition table
-/// the platform defines (whose application and OTA data partitions are where
-/// an image and its slot selection are written), and how the bootloader and
-/// the application are encoded.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct FlashMap {
-    pub bootloader: u32,
-    pub partition_table: u32,
-    /// The partition table images boot with.
-    pub partitions: crate::PartitionTable,
-    /// The flash settings in the application image's header, which the
-    /// bootloader switches to before it loads the application.
-    pub application_encoding: FlashSettings,
-    /// The mode the ROM reads the second-stage bootloader in; the
-    /// bootloader's own header keeps the application's frequency and size.
-    pub bootloader_mode: FlashMode,
-    /// How a written image starts.
-    pub start: Start,
-}
-
-/// Flash settings of an ESP image header.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct FlashSettings {
-    pub mode: FlashMode,
-    /// The SPI clock, in MHz.
-    pub frequency_mhz: u32,
-    /// The flash chip's size, in MiB: the module's.
-    pub size_mib: u32,
 }
 
 /// An SPI flash read mode of an ESP image header.

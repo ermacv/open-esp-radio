@@ -120,16 +120,12 @@ fn staged(fs: &Memory, directory: &Path) -> oer_tools_image_bundle::ImageBundle 
 /// An empty bundle of the first tracked chip with a flash map, in
 /// `directory`.
 fn bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
-    let profile = oer_tools_chip_facts::tracked::ids()
-        .into_iter()
-        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
-        .find(|profile| profile.facts.flash.is_some())
-        .unwrap();
-    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
+    let profile = crate::tests::flash_profiles().remove(0);
     oer_tools_image_bundle::ImageBundle::new(
         directory,
         &profile,
-        flash,
+        crate::tests::flash(),
+        oer_tools_image_bundle::Start::Reset,
         crate::tests::package_build(),
     )
 }
@@ -172,7 +168,9 @@ fn a_refused_publication_leaves_no_bundle_and_ends_its_lease_without_a_release()
     // A bundle that names a file its output does not hold is refused
     // before its manifest is written.
     let mut broken = staged(&fs, second.directory());
-    broken.otadata = true;
+    broken
+        .flash
+        .insert(oer_tools_image_bundle::Content::OtaSelection, 0xd000);
     assert_eq!(
         fs.kind(&broken.path(oer_tools_image_bundle::files::OTADATA))
             .unwrap(),

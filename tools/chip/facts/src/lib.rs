@@ -41,7 +41,6 @@ use toml::{Table, Value};
 mod isr_stack;
 mod layers;
 mod model;
-pub mod partitions;
 mod pma;
 mod rom;
 pub mod roots;
@@ -53,7 +52,6 @@ mod vectors;
 pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
-pub use partitions::{Partition, PartitionFlags, PartitionKind, PartitionTable};
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWindow, PmaWrite};
 pub use vectors::Vectors;
 
@@ -64,9 +62,6 @@ pub const SCHEMA: u32 = 2;
 /// (`oer-tools-chip-profile` reads them): a caller takes them out of the resolved
 /// table before [`Facts::from_table`].
 pub const REGISTRY: &[&str] = &["packages"];
-
-/// The bytes of the boot's stage word ([`Facts::boot_stage_word`]).
-const BOOT_STAGE_WORD_BYTES: u32 = 4;
 
 /// Why the facts are refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,7 +90,7 @@ impl From<&str> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// The platform data directory of chip `id`, relative to the root: its
-/// chip layer, modules, boards, stack policy, partitions and ROM function
+/// chip layer, modules, boards, stack policy and ROM function
 /// summaries.
 pub fn platform_dir(id: &str) -> String {
     format!("chips/{id}/facts")
@@ -177,10 +172,6 @@ pub struct Facts {
     pub properties: Properties,
     /// Explicit LP-fast startup policy for profiles that configure this root.
     pub lp_fast_source: Option<LpFastSource>,
-    /// Where the chip's images lie in flash: the image pipeline encodes
-    /// for it, and every flash writes there. `None` for a chip that has no
-    /// images yet.
-    pub flash: Option<FlashMap>,
     /// The address map images are checked against; `None` for a chip whose
     /// images are not checked by address.
     pub memory: Option<Memory>,
@@ -204,8 +195,6 @@ pub struct Facts {
     pub hart_entry: Option<HartEntry>,
     /// The staged boot's host contract; a chip with images names it.
     pub staged: Option<StagedBoot>,
-    /// What the pinned second-stage bootloader keeps for itself.
-    pub boot_chain: Option<BootChain>,
     /// Where the host reads why the chip last reset; `None` for a chip whose
     /// stand cannot prove a power loss.
     pub reset_cause: Option<ResetCause>,
@@ -232,7 +221,6 @@ struct Stated {
     revisions: Vec<String>,
     properties: Properties,
     lp_fast_source: Option<LpFastSource>,
-    flash: Option<StatedFlash>,
     memory: Option<StatedMemory>,
     interrupts: Option<InterruptContract>,
     interrupt_layout: Option<InterruptLayout>,
@@ -244,30 +232,10 @@ struct Stated {
     staged: Option<StagedBoot>,
     sections: Option<Vec<sections::Section>>,
     link: Option<sections::Link>,
-    boot_chain: Option<BootChain>,
     reset_cause: Option<ResetCause>,
     observed_functions: Vec<String>,
     module: Option<Module>,
     board: Option<Board>,
-}
-
-/// The chip's `[flash]`: the module states the flash's size.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct StatedFlash {
-    bootloader: u32,
-    partition_table: u32,
-    partitions: String,
-    application_encoding: StatedEncoding,
-    bootloader_mode: FlashMode,
-    start: Start,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct StatedEncoding {
-    mode: FlashMode,
-    frequency_mhz: u32,
 }
 
 /// The chip's `[memory]`: the module states the PSRAM's size.
@@ -284,30 +252,9 @@ struct StatedMemory {
 }
 
 impl Facts {
-    /// The address of the boot's stage word
-    /// (`oer_chips_family_platform_layout::boot_stage`): the last word of the
-    /// retained memory below the boot chain's reserved tail. None for a chip
-    /// without retained memory or a boot chain; [`Memory::validate`] admits
-    /// no tail that leaves no room for it.
-    pub fn boot_stage_word(&self) -> Option<u32> {
-        let retained = self.memory.as_ref()?.retained?;
-        let tail = self.boot_chain.as_ref()?.retained_reserved_tail;
-        retained
-            .end()
-            .checked_sub(tail)?
-            .checked_sub(BOOT_STAGE_WORD_BYTES)
-            .filter(|word| *word >= retained.origin())
-    }
-
     /// The facts of chip `id` from its resolved `table` (whose top layer is
-    /// `origin`, for messages): every fact key, and no other. `source` reads
-    /// the files a fact names: the flash's partition table.
-    pub fn from_table(
-        source: &mut dyn Source,
-        id: &str,
-        origin: &str,
-        mut table: Table,
-    ) -> Result<Self> {
+    /// `origin`, for messages): every fact key, and no other.
+    pub fn from_table(id: &str, origin: &str, mut table: Table) -> Result<Self> {
         let at = |error: Error| Error::from(format!("{origin}: {error}"));
         if let Some(harts) = table
             .get("interrupts")
@@ -339,35 +286,13 @@ impl Facts {
         let stated: Stated = table
             .try_into()
             .map_err(|error| at(format!("{error}").into()))?;
-        Self::derive(stated, source)
+        Self::derive(stated)
             .and_then(|facts| facts.check(id))
             .map_err(at)
     }
 
-    fn derive(stated: Stated, source: &mut dyn Source) -> Result<Self> {
+    fn derive(stated: Stated) -> Result<Self> {
         let module = stated.module;
-        let flash = stated
-            .flash
-            .map(|flash| {
-                let module = module.as_ref().ok_or(
-                    "`[flash]` encodes the module's flash size, and no layer names a `[module]`",
-                )?;
-                let text = source.read(&flash.partitions)?;
-                let flash_bytes = u64::from(module.flash.size_mib) << 20;
-                Ok::<_, Error>(FlashMap {
-                    bootloader: flash.bootloader,
-                    partition_table: flash.partition_table,
-                    partitions: PartitionTable::of(&flash.partitions, &text, flash_bytes)?,
-                    application_encoding: FlashSettings {
-                        mode: flash.application_encoding.mode,
-                        frequency_mhz: flash.application_encoding.frequency_mhz,
-                        size_mib: module.flash.size_mib,
-                    },
-                    bootloader_mode: flash.bootloader_mode,
-                    start: flash.start,
-                })
-            })
-            .transpose()?;
         let psram_bytes = module
             .as_ref()
             .and_then(|module| module.psram)
@@ -423,31 +348,9 @@ impl Facts {
                     }
                     _ => None,
                 };
-                let internal = memory.internal_sram;
-                let bootstrap_sram = match &stated.boot_chain {
-                    Some(chain) => {
-                        let end = chain.application_sram_end;
-                        if end <= internal.origin() || end > internal.end() {
-                            return Err(format!(
-                                "`[boot-chain] application-sram-end` {end:#010x} must lie in the \
-                                 internal SRAM {:#010x}..{:#010x}",
-                                internal.origin(),
-                                internal.end()
-                            )
-                            .into());
-                        }
-                        Region::new(
-                            internal.origin(),
-                            end.checked_sub(internal.origin())
-                                .ok_or("application SRAM end precedes its origin")?,
-                        )?
-                    }
-                    None => internal,
-                };
                 Ok(Memory {
-                    internal_sram: internal,
-                    sram: internal,
-                    bootstrap_sram,
+                    internal_sram: memory.internal_sram,
+                    sram: memory.internal_sram,
                     flash_xip: memory.flash_xip,
                     psram,
                     runtime_psram,
@@ -469,7 +372,6 @@ impl Facts {
             revisions: stated.revisions,
             properties: stated.properties,
             lp_fast_source: stated.lp_fast_source,
-            flash,
             memory,
             interrupts: stated.interrupts,
             interrupt_layout: stated.interrupt_layout,
@@ -508,7 +410,6 @@ impl Facts {
                     return Err("`[staged]` needs the family's `[[sections]]`".into());
                 }
             },
-            boot_chain: stated.boot_chain,
             reset_cause: stated.reset_cause,
             observed_functions: stated.observed_functions,
             module,
@@ -573,7 +474,7 @@ impl Facts {
             interrupts.validate()?;
         }
         if let Some(memory) = &self.memory {
-            memory.validate(self.boot_chain.as_ref(), self.rom.as_ref())?;
+            memory.validate(self.rom.as_ref())?;
         }
         if let Some(placement) = &self.placement {
             let memory = self
@@ -782,32 +683,12 @@ pub(crate) mod tests {
         for registry in REGISTRY {
             table.remove(*registry);
         }
-        Facts::from_table(&mut tracked::Tracked, id, layers.top(), table)
-            .expect("the tracked facts load")
-    }
-
-    /// The one file a synthetic chip's facts name: its partition table,
-    /// `p.csv`.
-    struct PartitionCsv;
-
-    impl Source for PartitionCsv {
-        fn read(&mut self, path: &str) -> Result<String> {
-            match path {
-                "p.csv" => Ok("otadata, data, ota, 0x9000, 0x2000\n\
-                               factory, app, factory, 0x10000, 0x100000\n"
-                    .into()),
-                other => Err(format!("{other} is not a synthetic file").into()),
-            }
-        }
-
-        fn files(&mut self, _: &str) -> Result<Vec<String>> {
-            Ok(Vec::new())
-        }
+        Facts::from_table(id, layers.top(), table).expect("the tracked facts load")
     }
 
     fn facts(text: &str) -> Result<Facts> {
         let table: Table = toml::from_str(text).expect("valid TOML");
-        Facts::from_table(&mut PartitionCsv, "chip-x", "chip.toml", table)
+        Facts::from_table("chip-x", "chip.toml", table)
     }
 
     const CHIP: &str = "id = 'chip-x'\nobserved-functions = []\nfamily = 'f'\nisa = 'rv32imac'\n\
@@ -837,17 +718,10 @@ pub(crate) mod tests {
             table.remove(*registry);
         }
         table.remove("sections");
-        let error = Facts::from_table(
-            &mut tracked::Tracked,
-            "esp32s31",
-            "chip.toml",
-            table.clone(),
-        )
-        .unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table.clone()).unwrap_err();
         assert!(error.to_string().contains("no bounded span"), "{error}");
         table.remove("placement");
-        let error =
-            Facts::from_table(&mut tracked::Tracked, "esp32s31", "chip.toml", table).unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("`[[sections]]`"), "{error}");
     }
 
@@ -863,8 +737,7 @@ pub(crate) mod tests {
             .as_table_mut()
             .unwrap()
             .remove("boot-hart");
-        let error =
-            Facts::from_table(&mut tracked::Tracked, "esp32s31", "chip.toml", table).unwrap_err();
+        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("boot-hart"), "{error}");
     }
 
@@ -906,21 +779,15 @@ pub(crate) mod tests {
         }
     }
 
-    /// The image owns the whole internal SRAM; the bootstrap's SRAM as the
-    /// layouts have linked it ends at the boot chain's reserve, clear of the
-    /// ROM's data.
+    /// The image owns the whole internal SRAM; the ROM keeps its data at
+    /// the top until stage two starts.
     #[test]
-    fn the_image_owns_the_internal_sram_and_the_bootstrap_ends_below_the_reserves() {
+    fn the_image_owns_the_internal_sram_and_the_rom_keeps_its_data_at_the_top() {
         {
-            let (id, bootstrap, data) = (
-                "esp32s31",
-                Region::new(0x2f00_0000, 0x0007_afc0).expect("valid region"),
-                0x2f07_e600,
-            );
+            let (id, data) = ("esp32s31", 0x2f07_e600);
             let facts = tracked(id);
             let memory = facts.memory.as_ref().expect("memory");
             assert_eq!(memory.sram, memory.internal_sram, "{id}");
-            assert_eq!(memory.bootstrap_sram, bootstrap, "{id}");
             let rom = facts.rom.as_ref().expect("rom");
             let running: Vec<_> = rom
                 .sram
@@ -937,54 +804,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_rom_range_kept_until_stage_two_is_refused_in_the_bootstrap_sram() {
+    fn the_rom_s_sram_ranges_lie_in_the_internal_sram_in_order() {
         let s31 = tracked("esp32s31");
         let memory = s31.memory.clone().expect("memory");
-        let chain = s31.boot_chain.clone().expect("boot chain");
         let rom = s31.rom.clone().expect("rom");
-        assert!(memory.validate(Some(&chain), Some(&rom)).is_ok());
-
-        let mut overlapping = rom.clone();
-        let data = overlapping
-            .sram
-            .iter_mut()
-            .find(|range| range.kept == Kept::Bootstrap)
-            .expect("the ROM's data");
-        data.start = memory.bootstrap_sram.end() - 4;
-        // Ranges stay in address order: the boot stack ends where the data
-        // now starts.
-        overlapping.sram.retain(|range| range.kept != Kept::Boot);
-        overlapping
-            .sram
-            .retain(|range| range.kept != Kept::Download);
-        let error = memory
-            .validate(Some(&chain), Some(&overlapping))
-            .expect_err("ROM data in the bootstrap's SRAM");
-        assert!(
-            error.to_string().contains("until stage two starts"),
-            "{error}"
-        );
-
-        // A boot stack or a download buffer the image reuses is no conflict.
-        let mut reused = rom.clone();
-        for range in &mut reused.sram {
-            if range.kept != Kept::Bootstrap {
-                range.start = range.start.min(memory.bootstrap_sram.end() - 0x100);
-            }
-        }
-        reused.sram.retain(|range| range.kept != Kept::Download);
-        assert!(memory.validate(Some(&chain), Some(&reused)).is_ok());
-
+        assert!(memory.validate(Some(&rom)).is_ok());
         let mut outside = rom.clone();
         outside.sram[2].end = memory.internal_sram.end() + 4;
-        assert!(memory.validate(Some(&chain), Some(&outside)).is_err());
+        assert!(memory.validate(Some(&outside)).is_err());
         let mut unordered = rom;
         unordered.sram.swap(0, 2);
-        assert!(memory.validate(Some(&chain), Some(&unordered)).is_err());
+        assert!(memory.validate(Some(&unordered)).is_err());
     }
 
     #[test]
-    fn the_bootstrap_sram_ends_at_the_boot_chain_s_reserve() {
+    fn the_image_owns_the_whole_internal_sram_and_every_region_has_its_attributes() {
         let base = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0x1000, length = 0x1000 }}\n\
              flash-xip = {{ origin = 0x10000, length = 0x1000 }}\n\
@@ -995,39 +829,36 @@ pub(crate) mod tests {
              retained = {{ access = 'rwx', kind = 'retained', cached = false }}\n\
              flash-xip = {{ access = 'rx', kind = 'mapped', cached = true }}\n"
         );
-        let chain = |end: u32| {
-            format!(
-                "{base}[boot-chain]\napplication-sram-end = {end:#x}\n\
-                 second-stage-loader-start = 0x1800\nretained-reserved-tail = 24\n"
-            )
-        };
-        let reserved = facts(&chain(0x1c00)).expect("a reserve in the internal SRAM");
-        let memory = reserved.memory.expect("memory");
+        let whole = facts(&base).expect("a memory map").memory.expect("memory");
         assert_eq!(
-            memory.bootstrap_sram,
-            Region::new(0x1000, 0xc00).expect("valid region")
+            whole.sram,
+            Region::new(0x1000, 0x1000).expect("valid region")
         );
-        assert_eq!(memory.sram, memory.internal_sram);
-        for end in [0x1000, 0x2004] {
-            let error = facts(&chain(end)).expect_err("a reserve outside the internal SRAM");
-            assert!(
-                error.to_string().contains("application-sram-end"),
-                "{error}"
-            );
-        }
-        let whole = facts(&base).expect("no boot chain").memory.expect("memory");
-        for sram in [whole.sram, whole.bootstrap_sram] {
-            assert_eq!(sram, Region::new(0x1000, 0x1000).expect("valid region"));
-        }
+        assert_eq!(whole.sram, whole.internal_sram);
         let unattributed = base.replace("flash-xip = { access", "flash = { access");
         let error = facts(&unattributed).expect_err("an unmapped region's attributes");
         assert!(error.to_string().contains("memory.attributes"), "{error}");
     }
 
     #[test]
+    fn the_rom_names_how_it_loads_the_first_image() {
+        let boot = tracked("esp32s31").rom.expect("rom").boot;
+        assert_eq!(
+            boot,
+            RomBoot {
+                first_image: 0x2000,
+                first_image_mode: FlashMode::Dio,
+                header: ImageHeader::EspImage,
+                start_after_write: Start::Reset,
+            }
+        );
+    }
+
+    #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom =
-            "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n";
+        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n\
+             boot = { first-image = 0x2000, first-image-mode = 'dio', header = 'esp-image', \
+             start-after-write = 'reset' }\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");
         assert!(error.to_string().contains("`rev1`"), "{error}");
         let named = CHIP.replace("revisions = []", "revisions = ['rev1']");
@@ -1085,12 +916,7 @@ pub(crate) mod tests {
             memory.runtime_psram,
             Some(Region::new(0x5001_0000, (16 << 20) - 0x1_0000).expect("valid region"))
         );
-        assert_eq!(
-            s31.flash
-                .as_ref()
-                .map(|flash| flash.application_encoding.size_mib),
-            Some(16)
-        );
+        assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
     }
 
     #[test]
@@ -1249,34 +1075,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_loader_lies_in_sram_and_the_retained_tail_in_the_retained_memory() {
-        let s31 = tracked("esp32s31");
-        let memory = s31.memory.clone().expect("memory");
-        assert!(memory.validate(s31.boot_chain.as_ref(), None).is_ok());
-        let mut chain = s31.boot_chain.clone().expect("boot chain");
-        chain.second_stage_loader_start = memory.bootstrap_sram.end() + 4;
-        assert!(memory.validate(Some(&chain), None).is_err());
-        let mut chain = s31.boot_chain.clone().expect("boot chain");
-        chain.retained_reserved_tail = 0x1_0000;
-        assert!(memory.validate(Some(&chain), None).is_err());
-        // The tail leaves the boot's stage word below it, or is refused.
-        let mut chain = s31.boot_chain.clone().expect("boot chain");
-        chain.retained_reserved_tail = memory.retained.expect("retained").length() - 4;
-        assert!(memory.validate(Some(&chain), None).is_ok());
-        chain.retained_reserved_tail += 1;
-        assert!(memory.validate(Some(&chain), None).is_err());
-    }
-
-    #[test]
-    fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
-        let s31 = tracked("esp32s31");
-        assert_eq!(s31.boot_stage_word(), Some(0x2e00_7fe4));
-        let mut without = s31.clone();
-        without.boot_chain = None;
-        assert_eq!(without.boot_stage_word(), None);
-    }
-
-    #[test]
     fn a_missing_key_is_refused_by_name() {
         let without_target = CHIP.replace("rust-target = 'riscv32imac-unknown-none-elf'\n", "");
         let error = facts(&without_target).expect_err("a required key is missing");
@@ -1288,30 +1086,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_flash_and_the_psram_need_the_module() {
-        let flash = format!(
-            "{CHIP}[flash]\nbootloader = 0\npartition-table = 1\n\
-             partitions = 'p.csv'\napplication-encoding = {{ mode = 'qio', frequency-mhz = 80 }}\n\
-             bootloader-mode = 'dio'\nstart = 'reset'\n"
-        );
-        let error = facts(&flash.clone()).expect_err("no module");
-        assert!(error.to_string().contains("`[module]`"), "{error}");
-        let with_module = format!("{flash}[module]\nname = 'm'\nflash = {{ size-mib = 4 }}\n");
-        let facts_with = facts(&with_module).expect("a module");
-        assert_eq!(
-            facts_with
-                .flash
-                .clone()
-                .map(|flash| flash.application_encoding.size_mib),
-            Some(4)
-        );
-        let flash_with = facts_with.flash.as_ref().expect("a flash map");
-        assert_eq!(flash_with.partitions.application().name, "factory");
-        assert_eq!(flash_with.partitions.otadata().offset, 0x9000);
-        let small = format!("{flash}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\n");
-        let error = facts(&small).expect_err("the table ends past 1 MiB");
-        assert!(error.to_string().contains("past the module's"), "{error}");
-
+    fn the_psram_needs_the_module() {
         let memory = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
              flash-xip = {{ origin = 16, length = 16 }}\npsram-origin = 64\nstacks = 'sram'\n\
@@ -1457,7 +1232,7 @@ pub(crate) mod tests {
             .unwrap()
             .insert("cores".into(), Value::Integer(3));
         assert!(
-            Facts::from_table(&mut tracked::Tracked, "esp32s31", "synthetic", mismatch)
+            Facts::from_table("esp32s31", "synthetic", mismatch)
                 .unwrap_err()
                 .to_string()
                 .contains("disagrees")
@@ -1472,7 +1247,7 @@ pub(crate) mod tests {
                 toml::toml! { 0 = 4096 }.into(),
             );
         assert!(
-            Facts::from_table(&mut tracked::Tracked, "esp32s31", "synthetic", table)
+            Facts::from_table("esp32s31", "synthetic", table)
                 .unwrap_err()
                 .to_string()
                 .contains("the stack policy's")

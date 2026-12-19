@@ -10,6 +10,7 @@ description = "The sources generated from the chip facts: layouts, linker script
 
 [dependencies]
 oer-tools-chip-facts = { path = "../facts" }
+oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
 oer-tools-link-script = { path = "../../link/script" }
 
 [dev-dependencies]

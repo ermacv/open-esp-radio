@@ -39,3 +39,21 @@ sram = [
 # The ROM entry points our code calls: none. libc and vendor radio ROM
 # scripts are not link inputs; compiler_builtins supplies memory routines.
 functions = []
+
+# The ROM as the first-stage loader: where it reads the first image, in
+# which read mode, the header it parses and how the chip leaves its download
+# mode after a write. Its values are the SDK's statements about the ROM; the
+# ROM's ELF is not read for them.
+[rom.boot]
+# SOURCE: ESP-IDF 9a97f6c5 `components/esp_rom/esp32s31/esp_rom_caps.h:32`
+# (`ESP_ROM_BOOTLOADER_OFFSET_FLASH (0x2000)`, "determined by the ROM
+# bootloader").
+first-image = 0x2000
+# The read mode the ROM reads the first image in: the first image's header
+# names it, and the ROM reads in DIO; a QIO header stops the board booting.
+first-image-mode = "dio"
+# The header it parses: an ESP image (magic 0xe9, the chip id of its
+# extended header).
+header = "esp-image"
+# How a written image starts: the writer's hard reset.
+start-after-write = "reset"

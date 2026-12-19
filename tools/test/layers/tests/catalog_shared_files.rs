@@ -225,8 +225,8 @@ fn checked(
 fn the_outside_check_follows_sources_and_sdkconfig_references() {
     let root = Path::new("/r");
     let project = Path::new("/r/tools/lab/peers/peer");
-    let table = "/r/chips/chip-a/facts/partitions/applications.csv";
-    let reference = "../../../../chips/chip-a/facts/partitions/applications.csv";
+    let table = "/r/chips/chip-a/vendor/esp-idf/partitions/applications.csv";
+    let reference = "../../../../chips/chip-a/vendor/esp-idf/partitions/applications.csv";
     let check = |shared: &[&str], cmake: &str, main: &str, extra: &[(&str, &str)]| {
         let files = [
             (

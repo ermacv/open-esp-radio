@@ -503,10 +503,6 @@ pub(crate) fn repository() -> oer_tools_os_durable::Memory {
             "chips/esp32s31/vendor/facts/provenance.toml",
             include_str!("../../../../chips/esp32s31/vendor/facts/provenance.toml"),
         ),
-        (
-            "chips/esp32s31/facts/partitions/applications.csv",
-            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-        ),
     ]) {
         fs.put(&Path::new(ROOT).join(path), text.as_bytes())
             .unwrap();

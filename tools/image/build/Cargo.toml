@@ -19,6 +19,8 @@ oer-tools-image-checks = { path = "../checks" }
 oer-tools-image-esp-idf = { path = "../esp-idf" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-facts = { path = "../../chip/facts" }
+# The vendor SDK's second stage and partition table the bundle places.
+oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
 # The link of a chip's runtime the image linker gets for an image on the
 # application entry.
 oer-tools-chip-render = { path = "../../chip/render" }
@@ -27,10 +29,8 @@ oer-chips-family-platform-layout = { path = "../../../chips/family/platform/layo
 oer-tools-repository-toolchain = { path = "../../repository/toolchain" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
-oer-portable-wire = { path = "../../../portable/wire" }
 oer-portable-riscv-isa = { path = "../../../portable/riscv-isa" }
 espflash = { version = "4.7.0", default-features = false }
-md-5 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

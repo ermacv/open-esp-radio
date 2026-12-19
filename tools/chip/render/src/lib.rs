@@ -33,6 +33,7 @@ use alloc::{
 
 use oer_tools_chip_facts::stacks::{analysis_isr_stack_bytes, analysis_stack_bytes};
 use oer_tools_chip_facts::{Facts, Region, Result};
+use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
 /// Add formatted text to a `String`, which cannot refuse it.
 macro_rules! add {
@@ -180,10 +181,12 @@ fn after(region: Region, bytes: u32) -> Option<Region> {
 }
 
 impl StagedLayout {
-    /// The layout of `facts` with the stack policy's task- and
-    /// interrupt-stack placeholders of the analysis-only link.
+    /// The layout of `facts` booted through `stage`, with the stack
+    /// policy's task- and interrupt-stack placeholders of the analysis-only
+    /// link.
     pub fn of(
         facts: &Facts,
+        stage: &SecondStage,
         analysis_stack_bytes: u32,
         analysis_isr_stack_bytes: u32,
     ) -> Result<Self> {
@@ -193,10 +196,7 @@ impl StagedLayout {
         let retained = memory
             .retained
             .ok_or_else(|| missing("`[memory] retained`"))?;
-        let chain = facts
-            .boot_chain
-            .as_ref()
-            .ok_or_else(|| missing("`[boot-chain]`"))?;
+        let kept = stage.memory()?;
         let staged = facts.staged.as_ref().ok_or_else(|| missing("`[staged]`"))?;
         let interrupts = facts
             .interrupts
@@ -213,18 +213,16 @@ impl StagedLayout {
                 .as_ref()
                 .map_or_else(|| "its module".to_string(), |board| board.name.clone()),
             sram: memory.sram,
-            bootstrap_sram: memory.bootstrap_sram,
-            second_stage_loader_start: chain.second_stage_loader_start,
+            bootstrap_sram: second_stage::bootstrap_sram(memory, facts.rom.as_ref(), stage)?,
+            second_stage_loader_start: kept.loader_start,
             flash_xip: memory.flash_xip,
             psram,
             bootstrap_psram_bytes: staged.bootstrap_psram_bytes,
             mmu_page_bytes: staged.mmu_page_bytes,
             image_segment_header_bytes: staged.image_segment_header_bytes,
             retained,
-            retained_reserved_tail: chain.retained_reserved_tail,
-            boot_stage_word: facts
-                .boot_stage_word()
-                .ok_or_else(|| missing("room for the boot's stage word below the retained tail"))?,
+            retained_reserved_tail: kept.retained_reserved_tail,
+            boot_stage_word: second_stage::boot_stage_word(memory, stage)?,
             analysis_stack_bytes,
             stacks,
             analysis_isr_stack_bytes,
@@ -249,15 +247,19 @@ impl StagedLayout {
         })
     }
 
-    /// The layout of the tracked chip `id`, from its facts and its stack
-    /// policy's analysis placeholders, and the files it reads.
+    /// The layout of the tracked chip `id`, from its facts, its second
+    /// stage and its stack policy's analysis placeholders, and the files it
+    /// reads.
     pub fn tracked(id: &str) -> Result<(Self, Vec<String>)> {
         let (facts, mut files) = oer_tools_chip_facts::tracked::facts(id)?;
+        let (stage, stage_file) = oer_tools_vendor_boot_chain::tracked::second_stage(id)?;
+        files.push(stage_file);
         let policy = format!("{}/stack.toml", oer_tools_chip_facts::platform_dir(id));
         let text = oer_tools_chip_facts::tracked::text(&policy)
             .ok_or_else(|| format!("{policy} is not tracked"))?;
         let layout = Self::of(
             &facts,
+            &stage,
             analysis_stack_bytes(text)?,
             analysis_isr_stack_bytes(text)?,
         )?;
@@ -267,15 +269,18 @@ impl StagedLayout {
 }
 
 /// The Rust source of a chip's `LAYOUT` (`oer_chips_family_platform_layout::Layout`)
-/// with its compile-time check, from its facts and the stack policy's task-
-/// and interrupt-stack placeholders of the analysis-only link.
+/// with its compile-time check, from its facts, its second stage and the
+/// stack policy's task- and interrupt-stack placeholders of the analysis-only
+/// link.
 pub fn layout(
     facts: &Facts,
+    stage: &SecondStage,
     analysis_stack_bytes: u32,
     analysis_isr_stack_bytes: u32,
 ) -> Result<String> {
     Ok(layout_source(&StagedLayout::of(
         facts,
+        stage,
         analysis_stack_bytes,
         analysis_isr_stack_bytes,
     )?))
@@ -474,6 +479,13 @@ mod tests {
             .0
     }
 
+    /// The S31's tracked second stage.
+    fn s31_stage() -> SecondStage {
+        oer_tools_vendor_boot_chain::tracked::second_stage("esp32s31")
+            .expect("the tracked second stage")
+            .0
+    }
+
     #[test]
     fn lp_fast_selection_is_generated_from_the_profile_and_requires_a_policy() {
         let mut facts = tracked("esp32s31");
@@ -519,7 +531,8 @@ mod tests {
                 tables.contains(&format!("#[repr(C, align({table}))]")),
                 "{tables}"
             );
-            let staged = StagedLayout::of(&facts, 0x8000, 0x8000).expect("staged layout");
+            let staged =
+                StagedLayout::of(&facts, &s31_stage(), 0x8000, 0x8000).expect("staged layout");
             assert_eq!(staged.alignments.vector_table_bytes, table);
             assert!(
                 layout_source(&staged).contains(&format!("vector_table_bytes: {table},")),
@@ -761,7 +774,7 @@ mod tests {
     fn the_layout_is_the_facts_and_the_stack_policy_s_placeholders() {
         let facts = tracked("esp32s31");
         let tasks = 0x4000;
-        let layout = layout(&facts, tasks, 0x8000).expect("a staged layout");
+        let layout = layout(&facts, &s31_stage(), tasks, 0x8000).expect("a staged layout");
         for field in [
             "sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x00080000).expect(\"region end fits u32\") },",
             "bootstrap_sram: const { oer_chips_family_platform_layout::Region::new(0x2f000000, 0x0007afc0).expect(\"region end fits u32\") },",
@@ -789,20 +802,26 @@ mod tests {
             assert!(layout.contains(field), "{field}\n{layout}");
         }
         // The same facts give the same text.
-        assert_eq!(layout, super::layout(&facts, tasks, 0x8000).expect("again"));
+        assert_eq!(
+            layout,
+            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("again")
+        );
         assert!(
-            super::layout(&facts, 0x40000, 0x8000)
+            super::layout(&facts, &s31_stage(), 0x40000, 0x8000)
                 .expect("bigger")
                 .contains("analysis_stack_bytes: 0x40000,")
         );
 
-        let mut bare = facts.clone();
-        bare.boot_chain = None;
+        let peer = SecondStage::of(
+            "c5.toml",
+            include_str!("../../../../chips/esp32c5/vendor/esp-idf/second-stage.toml"),
+        )
+        .expect("the peer's second stage");
         assert!(
-            super::layout(&bare, tasks, 0x8000)
-                .expect_err("no boot chain")
+            super::layout(&facts, &peer, tasks, 0x8000)
+                .expect_err("no memory of the second stage")
                 .to_string()
-                .contains("`[boot-chain]`")
+                .contains("states no `[memory]`")
         );
     }
 
@@ -844,7 +863,7 @@ mod tests {
         };
         let admitted = compile(
             "admitted",
-            super::layout(&facts, tasks, 0x8000).expect("layout"),
+            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("layout"),
         );
         assert!(
             admitted.status.success(),
@@ -858,7 +877,7 @@ mod tests {
             .boot_hart = other;
         let refused = compile(
             "refused",
-            super::layout(&facts, tasks, 0x8000).expect("layout"),
+            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("layout"),
         );
         let stderr = String::from_utf8_lossy(&refused.stderr);
         assert!(!refused.status.success(), "{stderr}");

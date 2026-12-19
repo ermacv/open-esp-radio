@@ -88,6 +88,12 @@ mod tests {
                 source: "SOURCE: ESP-IDF pin components/esp_rom/chip/ld/chip.rom.ld:1".to_string(),
             }],
             sram: vec![],
+            boot: crate::RomBoot {
+                first_image: 0x2000,
+                first_image_mode: crate::FlashMode::Dio,
+                header: crate::ImageHeader::EspImage,
+                start_after_write: crate::Start::Reset,
+            },
         }
     }
 

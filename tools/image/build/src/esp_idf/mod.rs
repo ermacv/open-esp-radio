@@ -1,27 +1,34 @@
 //! The firmware catalog's ESP-IDF images: vendor references and peers whose
 //! own ESP-IDF bootloader loads them ([`catalog`]). A catalog build's
 //! `flasher_args.json` must place its bootloader, partition table and
-//! application at the chip's flash map offsets ([`flash_files`]).
+//! application where the chip's boot chain reads them ([`flash_files`]).
 
 pub mod catalog;
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
+use oer_tools_image_bundle::Content;
 use oer_tools_os_durable::FileSystem;
 
-use crate::{FlashMap, Result};
+use crate::Result;
 
 /// The bootloader and partition table the ESP-IDF build at `build` in `fs`
 /// flashes, refused unless its `flasher_args.json` places them and the
-/// application at `flash`'s offsets.
+/// application where `flash` places them.
 pub fn flash_files(
     fs: &dyn FileSystem,
     build: &Path,
-    flash: &FlashMap,
+    flash: &BTreeMap<Content, u32>,
 ) -> Result<(PathBuf, PathBuf)> {
     let arguments: serde_json::Value =
         serde_json::from_slice(&fs.read(&build.join("flasher_args.json"))?)?;
-    let entry = |name: &str, expected: u32| -> Result<PathBuf> {
+    let entry = |name: &str, content: Content| -> Result<PathBuf> {
+        let expected = *flash
+            .get(&content)
+            .ok_or_else(|| format!("the chip places no {}", content.description()))?;
         let offset = arguments[name]["offset"]
             .as_str()
             .and_then(|offset| u32::from_str_radix(offset.trim_start_matches("0x"), 16).ok())
@@ -39,10 +46,10 @@ pub fn flash_files(
                 .ok_or_else(|| format!("flasher_args.json names no {name} file"))?,
         ))
     };
-    entry("app", flash.partitions.application().offset)?;
+    entry("app", Content::Application)?;
     Ok((
-        entry("bootloader", flash.bootloader)?,
-        entry("partition-table", flash.partition_table)?,
+        entry("bootloader", Content::Bootloader)?,
+        entry("partition-table", Content::PartitionTable)?,
     ))
 }
 
@@ -50,24 +57,12 @@ pub fn flash_files(
 mod tests {
     use super::*;
 
-    fn layout() -> FlashMap {
-        FlashMap {
-            bootloader: 0x2000,
-            partition_table: 0x8000,
-            partitions: oer_tools_chip_facts::PartitionTable::of(
-                "platform/chip-a/partitions/applications.csv",
-                "otadata, data, ota, 0xd000, 0x2000\nota_0, app, ota_0, 0x10000, 0x100000\n",
-                16 << 20,
-            )
-            .unwrap(),
-            application_encoding: oer_tools_chip_facts::FlashSettings {
-                mode: oer_tools_chip_facts::FlashMode::Qio,
-                frequency_mhz: 80,
-                size_mib: 16,
-            },
-            bootloader_mode: oer_tools_chip_facts::FlashMode::Dio,
-            start: oer_tools_chip_facts::Start::PowerOn,
-        }
+    fn layout() -> BTreeMap<Content, u32> {
+        BTreeMap::from([
+            (Content::Bootloader, 0x2000),
+            (Content::PartitionTable, 0x8000),
+            (Content::Application, 0x10000),
+        ])
     }
 
     /// A file system holding the build `/build` whose `flasher_args.json`

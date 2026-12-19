@@ -6,8 +6,8 @@ CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
 CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
 # The flash size is the module's (chips/esp32s31/facts/modules/) and the
-# partition table and its offset the chip's (`[flash]` of
-# chips/esp32s31/facts/chip.toml), which the build renders into its own
+# partition table and its offset the vendor SDK's
+# (chips/esp32s31/vendor/esp-idf/), which the build renders into its own
 # fragment: the bootloader this image writes must describe them, or the HIL
 # images the other owners flash do not boot. The application occupies the
 # table's one application partition.

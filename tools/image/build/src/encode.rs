@@ -1,12 +1,14 @@
 //! The flash contents of an image, encoded at build time with the `espflash`
-//! library: the ESP application image, the ROM-readable second-stage
-//! bootloader, the partition table of the facts' rows and the OTA selection.
+//! library: the ESP application image and the ROM-readable second-stage
+//! bootloader. The partition table and the OTA selection are the vendor
+//! SDK's (`oer-tools-vendor-boot-chain`).
 //!
-//! The ROM reads the bootloader in DIO; ESP-IDF enables QIO for the
-//! application. The application is therefore encoded with the chip's
-//! application flash settings and the bootloader separately with the ROM's,
-//! from the same `espflash` bootloader resources; a single encoding in QIO
-//! would also change the ROM image header and stop the board booting.
+//! The ROM reads the bootloader in its first image's mode (DIO); the second
+//! stage enables the application header's (QIO). The application is
+//! therefore encoded with the second stage's application header and the
+//! bootloader separately in the ROM's mode, from the same `espflash`
+//! bootloader resources; a single encoding in QIO would also change the ROM
+//! image header and stop the board booting.
 
 #![forbid(unsafe_code)]
 
@@ -19,7 +21,6 @@ use espflash::{
 };
 use sha2::{Digest as _, Sha256};
 
-mod partition_table;
 pub mod stage_two;
 
 /// The flash settings an [`Encoding`] names.
@@ -27,8 +28,6 @@ pub use espflash::flasher::{FlashFrequency, FlashMode, FlashSize};
 
 use crate::Result;
 
-/// Size of the OTA data partition's image.
-pub const OTA_DATA_SIZE: usize = 0x2000;
 /// Share of the application partition from which encoding warns that the
 /// partition is nearly full, before an image stops fitting.
 pub const PARTITION_WARNING_PERCENT: u64 = 90;
@@ -52,24 +51,33 @@ impl Encoding {
         mmu_page_size: None,
     };
 
-    /// The application image's encoding of the chip flash map `flash`, with
-    /// MMU pages of `mmu_page_size` bytes.
-    pub fn application(flash: &oer_tools_chip_facts::FlashMap, mmu_page_size: u32) -> Result<Self> {
-        let settings = &flash.application_encoding;
+    /// The application image's encoding: the second stage's application
+    /// `header` on a flash of `flash_mib` MiB, with MMU pages of
+    /// `mmu_page_size` bytes.
+    pub fn application(
+        header: &oer_tools_vendor_boot_chain::second_stage::ApplicationHeader,
+        flash_mib: u32,
+        mmu_page_size: u32,
+    ) -> Result<Self> {
         Ok(Self {
-            mode: Some(mode(settings.mode)),
-            frequency: Some(frequency(settings.frequency_mhz)?),
-            size: Some(size(settings.size_mib)?),
+            mode: Some(mode(header.mode)),
+            frequency: Some(frequency(header.frequency_mhz)?),
+            size: Some(size(flash_mib)?),
             mmu_page_size: Some(mmu_page_size),
         })
     }
 
     /// The encoding the ROM reads the bootloader in: the application's, in
-    /// the flash map's bootloader mode.
-    pub fn bootloader(flash: &oer_tools_chip_facts::FlashMap, mmu_page_size: u32) -> Result<Self> {
+    /// the mode `rom` reads its first image in.
+    pub fn bootloader(
+        rom: &oer_tools_chip_facts::RomBoot,
+        header: &oer_tools_vendor_boot_chain::second_stage::ApplicationHeader,
+        flash_mib: u32,
+        mmu_page_size: u32,
+    ) -> Result<Self> {
         Ok(Self {
-            mode: Some(mode(flash.bootloader_mode)),
-            ..Self::application(flash, mmu_page_size)?
+            mode: Some(mode(rom.first_image_mode)),
+            ..Self::application(header, flash_mib, mmu_page_size)?
         })
     }
 }
@@ -132,8 +140,8 @@ pub fn chip(name: &str) -> Result<Chip> {
 
 /// Encode the ELF `elf` for `chip` as `espflash save-image` does: the
 /// application image and the chip's bundled bootloader. The partition
-/// table is not espflash's to read: the image pipeline writes it from the
-/// facts' rows ([`partition_table`]), so espflash encodes with its default
+/// table is not espflash's to read: the image pipeline writes the vendor
+/// SDK's (`oer-tools-vendor-boot-chain`), so espflash encodes with its default
 /// table, whose rows reach neither output (the application image's bytes do
 /// not depend on its partition), and the pipeline audits the application
 /// against the facts' application partition.
@@ -167,12 +175,6 @@ pub fn encode(elf: &[u8], chip: Chip, encoding: Encoding) -> Result<Encoded> {
         application,
         bootloader,
     })
-}
-
-/// The binary form of the facts' partition table `table`: its records in
-/// the table's order and their MD5 record.
-pub fn partition_table(table: &oer_tools_chip_facts::PartitionTable) -> Result<Vec<u8>> {
-    Ok(partition_table::Table::of(table)?.to_binary()?)
 }
 
 /// A warning when an application image of `bytes` fills at least
@@ -283,29 +285,6 @@ pub(crate) fn mapped_segment_count(
     Ok(mapped)
 }
 
-/// The OTA data that makes the ESP-IDF bootloader boot application slot
-/// `slot` (0 for `ota_0`, 1 for `ota_1`): its sequence number modulo the
-/// number of slots, plus one.
-pub fn ota_selector_image(slot: u32) -> [u8; OTA_DATA_SIZE] {
-    let sequence = slot + 1;
-    let mut image = [0xff; OTA_DATA_SIZE];
-    image[0..4].copy_from_slice(&sequence.to_le_bytes());
-    image[24..28].copy_from_slice(&2_u32.to_le_bytes());
-    image[28..32].copy_from_slice(&crc32_idf(&sequence.to_le_bytes()).to_le_bytes());
-    image
-}
-
-fn crc32_idf(bytes: &[u8]) -> u32 {
-    let mut crc = 0_u32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-        }
-    }
-    crc ^ u32::MAX
-}
-
 /// Fails unless `bytes` begin an ESP image built for `chip`: the image magic,
 /// at least one segment and the chip id of its extended header. A given
 /// bootloader or application of another chip, or no ESP image at all, is
@@ -320,12 +299,6 @@ pub fn require_chip_image(bytes: &[u8], chip: Chip) -> Result<()> {
     if id != chip.id() {
         return Err(format!("an ESP image of chip id {id}, not {chip}'s ({})", chip.id()).into());
     }
-    Ok(())
-}
-
-/// Fails unless `bytes` are a binary ESP-IDF partition table.
-pub fn require_partition_table(bytes: &[u8]) -> Result<()> {
-    partition_table::Table::from_binary(bytes)?;
     Ok(())
 }
 

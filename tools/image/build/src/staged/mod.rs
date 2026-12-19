@@ -4,18 +4,22 @@
 //! The runtime is compiled and checked as the caller requests; it is
 //! flattened and packed with its checksum, embedded in the bootstrap, whose
 //! own stack is checked with the runtime's; the bootstrap ELF is then encoded
-//! as the application of the chip's partition table with the flash map's
-//! application settings, and the bootloader in the mode the ROM reads it in,
-//! the partition tables and the OTA selection of the first slot are encoded
-//! beside it.
+//! as the application of the vendor SDK's partition table with its second
+//! stage's application header, and the bootloader in the mode the ROM reads
+//! it in, the partition table and the OTA selection of the first slot are
+//! encoded beside it ([`crate::boot`]).
 
 use std::path::{Path, PathBuf};
 
 use crate::encode;
 use crate::encode::Encoding;
 use oer_tools_chip_profile::policy::StackPolicy;
-use oer_tools_image_bundle::{ImageBundle, Staged, files};
+use oer_tools_image_bundle::{Content, ImageBundle, Staged, files};
 use oer_tools_os_durable::FileSystem;
+use oer_tools_vendor_boot_chain::{
+    partitions::{self, PartitionTable},
+    second_stage::SecondStage,
+};
 
 use crate::{
     ImageSpec, Result,
@@ -131,7 +135,16 @@ pub(crate) fn build<H: Hold>(
     let Environment { fs, clock } = environment;
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
-    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
+    let rom = crate::boot::rom(&profile.facts)?;
+    let stage = crate::boot::second_stage(fs, root, &profile.facts.id)?;
+    let table = crate::boot::partitions(
+        fs,
+        root,
+        &profile.facts.id,
+        crate::boot::flash_mib(&profile.facts)?,
+    )?;
+    let mut flash = crate::boot::placement(rom, &stage, &table);
+    flash.insert(Content::OtaSelection, table.otadata().offset);
     // The last build's runtime link is read before its output is emptied:
     // a link Cargo reports Fresh is validated against it. Every file then
     // goes into the emptied output; the manifest is written only once the
@@ -147,12 +160,7 @@ pub(crate) fn build<H: Hold>(
             .map(|class| class.name().to_owned())
             .collect(),
     });
-    let mut bundle = ImageBundle::new(
-        &output,
-        profile,
-        oer_tools_image_bundle::FlashOffsets::of(flash),
-        build,
-    );
+    let mut bundle = ImageBundle::new(&output, profile, flash, rom.start_after_write, build);
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
     let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
@@ -261,8 +269,9 @@ pub(crate) fn build<H: Hold>(
     }
 
     let elf = fs.read(&bootstrap_elf)?;
-    let (application, loader_report) = encode_application(profile, &elf, &bundle)
-        .map_err(|error| log.failed("encode the ESP application image", error))?;
+    let (application, loader_report) =
+        encode_application(profile, &stage, &table, &elf, &bundle)
+            .map_err(|error| log.failed("encode the ESP application image", error))?;
     if let Some(loader) = loader_report {
         let part = oer_tools_image_report::Part::BootstrapLoader { loader };
         write_new(fs, &output.join(part.file()), part.render().as_bytes())?;
@@ -271,7 +280,7 @@ pub(crate) fn build<H: Hold>(
     }
     write_new(fs, &bundle.application(), &application)?;
     laps.lap("the application's encoding");
-    encode_boot_files(fs, profile, &elf, &mut bundle)
+    encode_boot_files(fs, profile, &stage, &table, &elf, &bundle)
         .map_err(|error| log.failed("encode the boot files", error))?;
     laps.lap("the boot files' encoding");
     // The record's own writing is its last step and is not in it.
@@ -304,6 +313,8 @@ pub(crate) fn build<H: Hold>(
 /// with the pinned linker (`tests/toolchain.rs`).
 pub fn encode_application(
     profile: &oer_tools_chip_profile::Profile,
+    stage: &SecondStage,
+    table: &PartitionTable,
     elf: &[u8],
     bundle: &ImageBundle,
 ) -> Result<(
@@ -316,37 +327,34 @@ pub fn encode_application(
             bundle.directory.display()
         )
     })?;
-    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
-    let partition = flash.partitions.application();
     let encoded = encode::encode(
         elf,
         encode::chip(&profile.facts.espflash_chip)?,
-        Encoding::application(flash, MMU_PAGE_SIZE)?,
+        Encoding::application(
+            &stage.application_header,
+            crate::boot::flash_mib(&profile.facts)?,
+            MMU_PAGE_SIZE,
+        )?,
     )?;
-    audit_application_image(&encoded.application, partition.size)?;
-    let report = audit_loader_mappings(profile, &encoded.application)?;
+    audit_application_image(&encoded.application, table.application().size)?;
+    let report = audit_loader_mappings(profile, stage, &encoded.application)?;
     Ok((encoded.application, report))
 }
 
-/// A loader's segment-count contract is independent of ELF permissions and
-/// cannot be downgraded by a diagnostic gate. Check the actual encoded image.
+/// The second stage's segment-count contract is independent of ELF
+/// permissions and cannot be downgraded by a diagnostic gate. Check the
+/// actual encoded image.
 fn audit_loader_mappings(
     profile: &oer_tools_chip_profile::Profile,
+    stage: &SecondStage,
     bytes: &[u8],
 ) -> Result<Option<oer_tools_image_report::placement::BootstrapLoader>> {
-    let Some(expected) = profile
-        .facts
-        .boot_chain
-        .as_ref()
-        .and_then(|chain| chain.mapped_segments)
-    else {
-        return Ok(None);
-    };
+    let expected = stage.memory()?.mapped_segments;
     let memory = profile
         .facts
         .memory
         .as_ref()
-        .ok_or("mapped loader segments need the flash map")?;
+        .ok_or("mapped loader segments need the chip's flash window")?;
     let found = encode::mapped_segment_count(bytes, memory.flash_xip)?;
     if found != usize::from(expected.get()) {
         return Err(format!("bootstrap loader requires {expected} mapped ESP segments, found {found}; flash code is forbidden").into());
@@ -357,37 +365,37 @@ fn audit_loader_mappings(
 }
 
 /// Encode the staged boot's bootloader (in the mode the ROM reads it in,
-/// from any ELF of the application), the partition table and the OTA
-/// selection of the first slot into `bundle`, with the chip's partition
-/// table.
+/// from any ELF of the application), the partition `table` and the OTA
+/// selection of the first slot into `bundle`.
 pub(crate) fn encode_boot_files(
     fs: &dyn FileSystem,
     profile: &oer_tools_chip_profile::Profile,
+    stage: &SecondStage,
+    table: &PartitionTable,
     elf: &[u8],
-    bundle: &mut ImageBundle,
+    bundle: &ImageBundle,
 ) -> Result<()> {
-    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
     let rom = encode::encode(
         elf,
         encode::chip(&profile.facts.espflash_chip)?,
-        Encoding::bootloader(flash, MMU_PAGE_SIZE)?,
+        Encoding::bootloader(
+            crate::boot::rom(&profile.facts)?,
+            &stage.application_header,
+            crate::boot::flash_mib(&profile.facts)?,
+            MMU_PAGE_SIZE,
+        )?,
     )?;
     write_new(
         fs,
         &bundle.bootloader(),
         encode::rom_bootloader(&rom.bootloader)?,
     )?;
-    write_new(
-        fs,
-        &bundle.partitions(),
-        &encode::partition_table(&flash.partitions)?,
-    )?;
+    write_new(fs, &bundle.partitions(), &table.binary()?)?;
     write_new(
         fs,
         &bundle.path(files::OTADATA),
-        &encode::ota_selector_image(0),
+        &partitions::ota_selection(0),
     )?;
-    bundle.otadata = true;
     Ok(())
 }
 

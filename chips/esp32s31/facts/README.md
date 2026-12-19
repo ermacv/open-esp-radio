@@ -2,13 +2,16 @@
 
 | File | Holds | Read by |
 | --- | --- | --- |
-| `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, flash map, address map with its attributes, boot chain, harts, revisions, reset cause, the interrupt layout | `oer-tools-chip-facts`, `oer-tools-chip-profile` and everything that loads a profile |
-| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, symbol script, summaries, forbidden code) and what it uses of the internal SRAM | `oer-tools-chip-facts` |
+| `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-tools-chip-facts`, `oer-tools-chip-profile` and everything that loads a profile |
+| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, symbol script, summaries, forbidden code), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the flash and PSRAM fitted with the chip | `oer-tools-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-tools-chip-facts` |
 | `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-tools-chip-profile` (`policy`), the image stack check |
-| `partitions/applications.csv` | the one partition table: one application partition, one OTA data partition | `oer-tools-chip-facts` (`chip.toml` `[flash]` names it), whose rows the image pipeline and the ESP-IDF peers' builds (`sdkconfig.facts`) take |
 | `rom-functions.toml` | reviewed summaries of the ROM functions the images call | the stack analysis (`rom-rev0.toml` `[rom]`), the provenance check |
+
+The second-stage bootloader and the partition table are the vendor SDK's,
+not the chip's: [`chips/esp32s31/vendor/esp-idf/`](../vendor/esp-idf)
+([`oer-tools-vendor-boot-chain`](../../../tools/vendor/boot-chain/README.md)).
 
 The linker scripts are in `chips/esp32s31/platform/layout/linker` and
 `chips/family/platform/layout/linker`; the boot is described in

@@ -21,7 +21,16 @@ fn boot_files() -> (Vec<u8>, Vec<u8>) {
     bootloader[0] = 0xe9;
     bootloader[1] = 1;
     bootloader[12..14].copy_from_slice(&chip.id().to_le_bytes());
-    let table = crate::encode::partition_table(&profile.facts.flash.unwrap().partitions).unwrap();
+    let fs = crate::tests::memory_repository();
+    let table = crate::boot::partitions(
+        &fs,
+        Path::new(crate::tests::ROOT),
+        &profile.facts.id,
+        crate::boot::flash_mib(&profile.facts).unwrap(),
+    )
+    .unwrap()
+    .binary()
+    .unwrap();
     (bootloader, table)
 }
 
@@ -47,7 +56,7 @@ pub(crate) fn given(
     bootloader: &Path,
     partition_table: &Path,
 ) -> Result<ImageBundle> {
-    let flash = profile.facts.flash.clone().unwrap();
+    let flash = crate::tests::flash();
     esp_idf(
         fs,
         lease(output),
@@ -56,6 +65,7 @@ pub(crate) fn given(
             rust_target: &profile.facts.rust_target,
             espflash_chip: &profile.facts.espflash_chip,
             flash: &flash,
+            start: crate::boot::rom(&profile.facts).unwrap().start_after_write,
         },
         application,
         bootloader,

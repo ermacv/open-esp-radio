@@ -27,11 +27,13 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |
 | `build.log` | Every step's standard error |
 
-The manifest uses schema 11 and records `purpose: Flash` or `Analysis`, the
-chip, the boot kind, the flash offsets resolved from the chip's flash map
-(`FlashOffsets`: the bootloader, the partition table, the table's
-application and OTA data partitions, and how a written image starts; not the
-map, so a reader needs no chip facts), the reports by file name and what
+The manifest uses schema 12 and records `purpose: Flash` or `Analysis`, the
+chip, the boot kind, the offset of each flash file it places (`flash`: a
+`Content` to its offset, the bootloader, the partition table and the
+application always, the OTA selection where the chip selects slots by OTA
+data), resolved from the ROM, the second stage and the partition table when
+the bundle is built, so a reader needs none of them, how a written image
+starts (`start`, the ROM's), the reports by file name and what
 the application was built from (`build`): a package of the workspace with its
 choice (`Build::Package(BuildChoice)`: the features asked for, whether the
 defaults were on, the instrumentation classes they compiled), or an ESP-IDF

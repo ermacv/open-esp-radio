@@ -27,8 +27,9 @@ cargo fw power-cycle --board <id|MAC>
 `build` runs the image pipeline (`build(ImageSpec)`, [README.md](README.md))
 on the image's package: the stage-two runtime for
 `riscv32imafc-unknown-none-elf` with the `firmware` profile, packed and
-embedded in the bootstrap, and the flash contents encoded for the `[flash]`
-map of `chips/esp32s31/facts/chip.toml`. The bundle lands in
+embedded in the bootstrap, and the flash contents encoded for the chip's
+boot chain: its ROM, the vendor SDK's second stage and partition table
+(`chips/esp32s31/vendor/esp-idf/`). The bundle lands in
 `target/fw/<image>/`, described by its `bundle.json`; `flash` and `run`
 write its flash files in `ImageBundle::segments` order, checked against the
 digests the manifest records.

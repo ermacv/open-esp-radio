@@ -108,7 +108,8 @@ pub enum OutputPlace {
     Follows,
     /// Its region's origin.
     Origin,
-    /// The chip's boot stage word ([`crate::Facts::boot_stage_word`]).
+    /// The chip's boot stage word, below the second stage's retained tail
+    /// (`oer_tools_vendor_boot_chain::second_stage::boot_stage_word`).
     BootStageWord,
     /// The next page of the image segment, after the segment's header
     /// (`[staged] mmu-page-bytes`, `image-segment-header-bytes`).

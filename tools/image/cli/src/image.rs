@@ -198,6 +198,17 @@ mod tests {
         assert_eq!(binary.application.binary, "other");
     }
 
+    /// Where a test's bundle places its files: a fixture, as no test here
+    /// reads the offsets.
+    fn flash() -> std::collections::BTreeMap<oer_tools_image_bundle::Content, u32> {
+        use oer_tools_image_bundle::Content;
+        std::collections::BTreeMap::from([
+            (Content::Bootloader, 0x2000),
+            (Content::PartitionTable, 0x8000),
+            (Content::Application, 0x10000),
+        ])
+    }
+
     /// The build of a test's bundle: a package with its defaults.
     fn package_build() -> oer_tools_image_bundle::Build {
         oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
@@ -214,7 +225,8 @@ mod tests {
         let mut bundle = ImageBundle::new(
             Path::new("/bundle"),
             &profile,
-            oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
+            flash(),
+            oer_tools_image_bundle::Start::Reset,
             package_build(),
         );
         for (name, text) in [
@@ -265,7 +277,8 @@ mod tests {
         let built = ImageBundle::new(
             &output,
             &profile,
-            oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
+            flash(),
+            oer_tools_image_bundle::Start::Reset,
             package_build(),
         );
         for segment in built.segments() {
@@ -295,7 +308,8 @@ mod tests {
             let mut built = ImageBundle::new(
                 &output,
                 &profile,
-                oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
+                flash(),
+                oer_tools_image_bundle::Start::Reset,
                 package_build(),
             );
             built.purpose = purpose;

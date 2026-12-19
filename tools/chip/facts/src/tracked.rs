@@ -11,8 +11,8 @@ use alloc::{
 
 use crate::{Facts, Result, Source};
 
-/// Every tracked layer file (the ROM's of each revision included), the
-/// partition table each chip's `[flash]` names and each chip's stack policy
+/// Every tracked layer file (the ROM's of each revision included) and each
+/// chip's stack policy
 /// (`chips/<id>/facts/stack.toml`, whose default task stack the layout
 /// takes): its path relative to the root and its text.
 pub const FILES: &[(&str, &str)] = &[
@@ -27,10 +27,6 @@ pub const FILES: &[(&str, &str)] = &[
     (
         "chips/esp32s31/facts/rom-rev0.toml",
         include_str!("../../../../chips/esp32s31/facts/rom-rev0.toml"),
-    ),
-    (
-        "chips/esp32s31/facts/partitions/applications.csv",
-        include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
     ),
     (
         "chips/esp32s31/facts/stack.toml",
@@ -98,12 +94,8 @@ pub fn facts(id: &str) -> Result<(Facts, Vec<String>)> {
     for registry in crate::REGISTRY {
         table.remove(*registry);
     }
-    let facts = Facts::from_table(&mut Tracked, id, &top, table)?;
-    let mut files = layers.files;
-    if let Some(flash) = &facts.flash {
-        files.push(flash.partitions.file.clone());
-    }
-    Ok((facts, files))
+    let facts = Facts::from_table(id, &top, table)?;
+    Ok((facts, layers.files))
 }
 
 #[cfg(test)]
@@ -130,7 +122,7 @@ mod tests {
 
     /// The layer files of the tree this crate is built from: the family's
     /// and, for every tracked chip, its chip layer, the ROM layer of each of
-    /// its revisions that has one, its partition table, stack policy,
+    /// its revisions that has one, its stack policy,
     /// modules and boards.
     #[test]
     fn the_tracked_files_are_every_layer_of_the_tree() {
@@ -153,9 +145,6 @@ mod tests {
                     if rom.is_file() {
                         found.push(rom);
                     }
-                }
-                if let Some(table) = chip.get("flash").and_then(|flash| flash.get("partitions")) {
-                    found.push(root.join(table.as_str().expect("a partition table path")));
                 }
                 found.push(facts.join("chip.toml"));
                 found.push(facts.join("stack.toml"));

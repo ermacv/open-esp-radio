@@ -10,6 +10,7 @@ description = "ESP-IDF projects built against a chip's pinned ESP-IDF in the hos
 
 [dependencies]
 oer-tools-chip-facts = { path = "../../chip/facts" }
+oer-tools-vendor-boot-chain = { path = "../../vendor/boot-chain" }
 hex = { workspace = true }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }

@@ -12,8 +12,8 @@
 //! `oer-tools-image-checks`: stacks, interrupts, placement), and encode
 //! the complete flash contents at build time with the `espflash` library:
 //! the application, the bootloader, the partition table and the OTA
-//! selection, at the offsets of the chip's [`FlashMap`]. A flash only writes
-//! a bundle's files (`ImageBundle::segments`).
+//! selection, where the chip's boot chain reads them ([`boot`]). A flash
+//! only writes a bundle's files (`ImageBundle::segments`).
 #![expect(
     clippy::use_debug,
     reason = "host tool: the rule covers the code an image reaches"
@@ -62,6 +62,7 @@
 )]
 
 mod around;
+pub mod boot;
 pub mod build_log;
 pub mod cargo;
 pub mod compiler;
@@ -95,7 +96,7 @@ use std::{
 pub use build_log::{BuildLog, BuildStepFailed};
 
 pub use cargo::LAYOUT_SEED_ENV;
-pub use oer_tools_chip_facts::{Boot, FlashMap};
+pub use oer_tools_chip_facts::Boot;
 use oer_tools_chip_profile::policy::StackPolicy;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -299,18 +300,17 @@ pub fn check(
     Ok(())
 }
 
-/// The profile of `chip` at `root` in `fs`, which must name its flash map.
+/// The profile of `chip` at `root` in `fs`, which must name its ROM, the
+/// first-stage loader of its images, and its module, whose flash holds
+/// them.
 pub fn profile(
     fs: &dyn oer_tools_os_durable::FileSystem,
     root: &Path,
     chip: &str,
 ) -> Result<oer_tools_chip_profile::Profile> {
     let profile = oer_tools_chip_profile::Profile::load(fs, root, chip)?;
-    if profile.facts.flash.is_none() {
-        return Err(
-            format!("chips/{chip}/facts/chip.toml names no [flash] map for its images").into(),
-        );
-    }
+    boot::rom(&profile.facts)?;
+    boot::flash_mib(&profile.facts)?;
     Ok(profile)
 }
 

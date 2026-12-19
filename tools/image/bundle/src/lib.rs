@@ -15,7 +15,8 @@
 //! A bundle holds the runtime ELF, the encoded flash contents (application,
 //! bootloader, partition table and, where the chip selects slots by OTA
 //! data, the OTA selection) and the gate reports. [`ImageBundle::segments`] is what a flash writes:
-//! the files at the chip's flash map offsets, the OTA selection last.
+//! each file at the offset its manifest records for it ([`ImageBundle::flash`]),
+//! the OTA selection last.
 //!
 //! A bundle is written plainly in its output directory: a builder empties
 //! the directory and writes its files there, and [`ImageBundle::publish`]
@@ -37,7 +38,7 @@
 //! (`oer-tools-lab-board`) reads a bundle without either.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     num::NonZeroU32,
     path::{Path, PathBuf},
 };
@@ -45,15 +46,14 @@ use std::{
 use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
-pub use oer_tools_chip_facts::Boot;
-use oer_tools_chip_facts::{FlashMap, Start};
+pub use oer_tools_chip_facts::{Boot, Start};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// The bundle's description, beside its files.
 pub const MANIFEST: &str = "bundle.json";
 /// Format of [`MANIFEST`].
-pub const SCHEMA: u32 = 11;
+pub const SCHEMA: u32 = 12;
 
 /// Whether a bundle may be written to a board.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -132,13 +132,17 @@ pub struct ImageBundle {
     pub chip: String,
     pub rust_target: String,
     pub boot: Boot,
-    /// Where the flash contents go.
-    pub flash: FlashOffsets,
+    /// Where each flash file goes: its offset, resolved from the ROM, the
+    /// second stage and the partition table when the bundle is built, so a
+    /// reader of a bundle needs none of them. A content is placed once;
+    /// [`Content::OtaSelection`] only where the chip selects slots by OTA
+    /// data.
+    pub flash: BTreeMap<Content, u32>,
+    /// How a written image starts: the chip's ROM's.
+    pub start: Start,
     /// The staged boot's packed runtime and bootstrap ELF.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<Staged>,
-    /// Whether the bundle holds the OTA selection (`otadata.bin`).
-    pub otadata: bool,
     /// The gate reports, by file name.
     pub reports: Vec<String>,
     /// The seed the runtime's link order was shuffled by.
@@ -155,31 +159,37 @@ pub struct ImageBundle {
     pub build: Build,
 }
 
-/// Where a bundle's flash files go, resolved from the chip's flash map
-/// when the bundle is built, and how a written image starts: the manifest
-/// holds these offsets, not the flash map, so a reader of a bundle needs no
-/// chip facts and no partition table.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct FlashOffsets {
-    pub bootloader: u32,
-    pub partition_table: u32,
-    /// The partition table's application partition.
-    pub application: u32,
-    /// The partition table's OTA data partition.
-    pub otadata: u32,
-    pub start: Start,
+/// A flash file of a bundle, in write order: the bootloader, the partition
+/// table, the application, and the OTA selection last, so an interrupted
+/// write leaves the previous selection pointing at an image whose checksum
+/// no longer validates instead of a half-written one.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Content {
+    Bootloader,
+    PartitionTable,
+    Application,
+    OtaSelection,
 }
 
-impl FlashOffsets {
-    /// The offsets of the flash map `flash`.
-    pub fn of(flash: &FlashMap) -> Self {
-        Self {
-            bootloader: flash.bootloader,
-            partition_table: flash.partition_table,
-            application: flash.partitions.application().offset,
-            otadata: flash.partitions.otadata().offset,
-            start: flash.start,
+impl Content {
+    /// Its file name in the bundle.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Bootloader => files::BOOTLOADER,
+            Self::PartitionTable => files::PARTITIONS,
+            Self::Application => files::APPLICATION,
+            Self::OtaSelection => files::OTADATA,
+        }
+    }
+
+    /// What it is, for messages.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Bootloader => "bootloader",
+            Self::PartitionTable => "partition table",
+            Self::Application => "application",
+            Self::OtaSelection => "OTA selection",
         }
     }
 }
@@ -239,7 +249,7 @@ pub struct Snapshot {
     /// The chip the bundle is for.
     pub chip: String,
     /// How a written image starts.
-    pub start: oer_tools_chip_facts::Start,
+    pub start: Start,
     /// Every segment in write order.
     pub segments: Vec<SnapshotSegment>,
 }
@@ -265,11 +275,13 @@ pub struct Segment {
 
 impl ImageBundle {
     /// An empty bundle of `profile`'s chip in `directory` of an application
-    /// built as `build`, which a pipeline fills: no files yet, no gate run.
+    /// built as `build`, its files placed at `flash` and started by `start`,
+    /// which a pipeline fills: no files yet, no gate run.
     pub fn new(
         directory: &Path,
         profile: &oer_tools_chip_profile::Profile,
-        flash: FlashOffsets,
+        flash: BTreeMap<Content, u32>,
+        start: Start,
         build: Build,
     ) -> Self {
         Self::from_parts(
@@ -278,6 +290,7 @@ impl ImageBundle {
             &profile.facts.rust_target,
             profile.facts.boot,
             flash,
+            start,
             build,
         )
     }
@@ -289,7 +302,8 @@ impl ImageBundle {
         chip: &str,
         rust_target: &str,
         boot: Boot,
-        flash: FlashOffsets,
+        flash: BTreeMap<Content, u32>,
+        start: Start,
         build: Build,
     ) -> Self {
         Self {
@@ -300,8 +314,8 @@ impl ImageBundle {
             rust_target: rust_target.to_owned(),
             boot,
             flash,
+            start,
             staged: None,
-            otadata: false,
             reports: Vec::new(),
             layout_seed: None,
             rom_summaries: BTreeSet::new(),
@@ -336,6 +350,20 @@ impl ImageBundle {
         let mut bundle: Self = serde_json::from_value(value)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         bundle.directory = directory.to_owned();
+        for content in [
+            Content::Bootloader,
+            Content::PartitionTable,
+            Content::Application,
+        ] {
+            if !bundle.flash.contains_key(&content) {
+                return Err(format!(
+                    "the manifest in {} places no {}",
+                    directory.display(),
+                    content.description()
+                )
+                .into());
+            }
+        }
         for segment in bundle.segments() {
             if fs.kind(&segment.file).ok().flatten() != Some(Kind::File) {
                 return Err(format!(
@@ -415,7 +443,7 @@ impl ImageBundle {
             .collect::<Result<Vec<_>>>()?;
         Ok(Snapshot {
             chip: self.chip.clone(),
-            start: self.flash.start,
+            start: self.start,
             segments,
         })
     }
@@ -478,7 +506,9 @@ impl ImageBundle {
     /// The OTA selection of the first application slot, when the chip's
     /// bootloader selects slots by OTA data.
     pub fn otadata(&self) -> Option<PathBuf> {
-        self.otadata.then(|| self.path(files::OTADATA))
+        self.flash
+            .contains_key(&Content::OtaSelection)
+            .then(|| self.path(files::OTADATA))
     }
 
     /// The staged boot's packed runtime.
@@ -493,36 +523,17 @@ impl ImageBundle {
             .map(|_| self.path(files::BOOTSTRAP_ELF))
     }
 
-    /// What a flash writes, in order: the bootloader, the partition table,
-    /// the application, and the OTA selection last, so an interrupted write
-    /// leaves the previous selection pointing at an image whose checksum no
-    /// longer validates instead of a half-written one.
+    /// What a flash writes, in [`Content`]'s order, each file at its
+    /// offset.
     pub fn segments(&self) -> Vec<Segment> {
-        let mut segments = vec![
-            Segment {
-                offset: self.flash.bootloader,
-                file: self.bootloader(),
-                description: "bootloader",
-            },
-            Segment {
-                offset: self.flash.partition_table,
-                file: self.partitions(),
-                description: "partition table",
-            },
-            Segment {
-                offset: self.flash.application,
-                file: self.application(),
-                description: "application",
-            },
-        ];
-        if let Some(file) = self.otadata() {
-            segments.push(Segment {
-                offset: self.flash.otadata,
-                file,
-                description: "OTA selection",
-            });
-        }
-        segments
+        self.flash
+            .iter()
+            .map(|(content, offset)| Segment {
+                offset: *offset,
+                file: self.path(content.file()),
+                description: content.description(),
+            })
+            .collect()
     }
 }
 
