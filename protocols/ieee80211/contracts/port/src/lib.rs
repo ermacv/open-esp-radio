@@ -179,9 +179,9 @@ pub use data::{
     ValueCommand, ValueEnd, ValueKind, tx_slot,
 };
 pub use life::{
-    Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed, RetunePoll,
-    Retuning, Running, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, UnitsHome,
+    Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
+    RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting,
+    StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };
 pub use receive::{
     EthernetAddresses, Lendable, OutsideTheUnit, PLACES, ReceivePort, Received, Rest, Round,

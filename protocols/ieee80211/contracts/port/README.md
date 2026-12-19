@@ -59,7 +59,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | --- | --- | --- | --- |
 | `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
-| `RetuneFailed` | a failed retune (`RetunePoll::Untuned`) | the machine | `stop` |
+| `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
@@ -138,13 +138,16 @@ agreements ended, its address and receive rule cleared.
 ## The radio's life
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
-`poll_start`, `retune(running, channel, gate_lent, now)` and
+`poll_start`, `retune(running, channel, &gate, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, data, units)` and
-`release(retired, right)`. A start or a retune that fails answers the radio
-stopped with its `StartFailure`; a stop always ends in `Stopped`. A retune
-is begun under the installation's closed gate, which the request lends to
-the step where the port's retune begins. There is no restart and no
+`release(retired, right)`. The two polls answer `Result`: a start that
+fails is its error, `StartFailed` (the radio stopped and its
+`StartFailure`); a retune that fails is its error, `RetuneFailure` (the
+radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
+leaves. A stop always ends in `Stopped`. A retune is begun under the
+installation's closed gate, which the machine holds from the request and
+lends by reference to the port's retune. There is no restart and no
 reinstall: a port is installed once.
 
 ## The data path

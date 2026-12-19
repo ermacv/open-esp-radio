@@ -49,7 +49,7 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
         let mut port = ModelPort::new(install.key, install.issuer, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let StartPoll::Running(_running, opened) =
+        let Ok(StartPoll::Running(_running, opened)) =
             port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");
@@ -104,7 +104,8 @@ pub(crate) fn cycle<'id, L: Served, const P: usize>(
         }
     };
     let starting = port.start(stopped, channel(6), Instant::EPOCH);
-    let StartPoll::Running(running, opened) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+    let Ok(StartPoll::Running(running, opened)) =
+        port.poll_start(starting, &mut cx, Instant::EPOCH)
     else {
         panic!("the model starts at once");
     };
@@ -126,7 +127,7 @@ pub(crate) fn running_on<L: Served, const P: usize, R>(
         let mut port = ModelPort::<'_, L, P>::new(install.key, install.issuer, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let StartPoll::Running(running, opened) =
+        let Ok(StartPoll::Running(running, opened)) =
             port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");

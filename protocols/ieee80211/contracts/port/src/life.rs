@@ -202,8 +202,7 @@ pub const fn forge<'id>() -> (PortKey<'id>, Stopped<'id>, StopRight<'id>) {
     )
 }
 
-/// Why a start or a retune did not make the radio run. The port stopped
-/// what it began before it answered.
+/// Why a start or a retune did not make the radio run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StartFailure {
     /// The PHY's step failed: the channel was not tuned.
@@ -221,8 +220,16 @@ pub enum StartPoll<'id, O> {
     Pending(Starting<'id>),
     /// The radio runs, and its opening, which the data's start takes.
     Running(Running<'id>, O),
-    /// The start failed and the radio is stopped.
-    Stopped(Stopped<'id>, StartFailure),
+}
+
+/// A start that failed: the port stopped what it began before it
+/// answered, and the radio is stopped.
+#[derive(Debug)]
+pub struct StartFailed<'id> {
+    /// The radio's position: stopped.
+    pub stopped: Stopped<'id>,
+    /// Why the start failed.
+    pub cause: StartFailure,
 }
 
 /// A retune's poll.
@@ -232,9 +239,16 @@ pub enum RetunePoll<'id> {
     Pending(Retuning<'id>),
     /// The radio runs on the new channel.
     Running(Running<'id>),
-    /// The radio is opened and no longer tuned, the retune having failed
-    /// for the cause beside it: only a stop leaves it.
-    Untuned(RetuneFailed<'id>, StartFailure),
+}
+
+/// A retune that failed: the radio is opened and no longer tuned, and only
+/// a stop leaves it.
+#[derive(Debug)]
+pub struct RetuneFailure<'id> {
+    /// The radio's position: a failed retune.
+    pub failed: RetuneFailed<'id>,
+    /// Why the retune failed.
+    pub cause: StartFailure,
 }
 
 /// A stop's poll. A stop always ends.
@@ -329,12 +343,16 @@ pub trait RadioPort<'id>: PortBase<'id> {
     ) -> Starting<'id>;
 
     /// Poll a start.
+    ///
+    /// # Errors
+    ///
+    /// The start failed: the radio stopped, and the cause.
     fn poll_start(
         &mut self,
         starting: Starting<'id>,
         cx: &mut core::task::Context<'_>,
         now: oer_portable_time::Instant,
-    ) -> StartPoll<'id, Self::Opened>;
+    ) -> Result<StartPoll<'id, Self::Opened>, StartFailed<'id>>;
 
     /// Begin a retune of the running radio to `channel`, under the
     /// installation's closed gate.
@@ -347,12 +365,16 @@ pub trait RadioPort<'id>: PortBase<'id> {
     ) -> Retuning<'id>;
 
     /// Poll a retune.
+    ///
+    /// # Errors
+    ///
+    /// The retune failed: the radio opened and untuned, and the cause.
     fn poll_retune(
         &mut self,
         retuning: Retuning<'id>,
         cx: &mut core::task::Context<'_>,
         now: oer_portable_time::Instant,
-    ) -> RetunePoll<'id>;
+    ) -> Result<RetunePoll<'id>, RetuneFailure<'id>>;
 
     /// Begin the radio's stop from a start in progress or an opened radio.
     fn stop(

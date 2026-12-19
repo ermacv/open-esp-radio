@@ -230,8 +230,8 @@ where
     let stopped = rights.stopped.take().expect("the radio is stopped");
     let starting = harness.port().start(stopped, channel, NOW);
     match harness.port().poll_start(starting, &mut cx(), NOW) {
-        StartPoll::Running(running, opened) => (running, harness.port().lend(opened)),
-        StartPoll::Pending(_) | StartPoll::Stopped(..) => panic!("the start runs the radio"),
+        Ok(StartPoll::Running(running, opened)) => (running, harness.port().lend(opened)),
+        Ok(StartPoll::Pending(_)) | Err(_) => panic!("the start runs the radio"),
     }
 }
 

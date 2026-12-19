@@ -81,10 +81,11 @@ use oer_protocols_ieee80211_contracts_port::{
     LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd,
     PairwiseHeld, PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight,
     RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort,
-    Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
-    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll, Starting,
-    Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TransmitPort,
-    TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
+    Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal,
+    SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure,
+    StartPoll, Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand,
+    ValueEnd, ValueKind, VifRole,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -1546,18 +1547,21 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         starting: Starting<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> StartPoll<'id, ByCategory<ModelQueueIdle>> {
+    ) -> Result<StartPoll<'id, ByCategory<ModelQueueIdle>>, StartFailed<'id>> {
         self.call();
-        if let Some(failure) = self.start_failure.take() {
+        if let Some(cause) = self.start_failure.take() {
             self.take_down();
             self.phase = Phase::Stopped;
-            return StartPoll::Stopped(self.key.start_failed(starting), failure);
+            return Err(StartFailed {
+                stopped: self.key.start_failed(starting),
+                cause,
+            });
         }
         self.phase = Phase::Running;
-        StartPoll::Running(
+        Ok(StartPoll::Running(
             self.key.started(starting),
             ByCategory::from_fn(ModelQueueIdle),
-        )
+        ))
     }
 
     fn retune(
@@ -1579,15 +1583,18 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         retuning: Retuning<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> RetunePoll<'id> {
+    ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
         self.call();
-        if let Some(failure) = self.start_failure.take() {
+        if let Some(cause) = self.start_failure.take() {
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
-            return RetunePoll::Untuned(self.key.retune_failed(retuning), failure);
+            return Err(RetuneFailure {
+                failed: self.key.retune_failed(retuning),
+                cause,
+            });
         }
         self.phase = Phase::Running;
-        RetunePoll::Running(self.key.retuned(retuning))
+        Ok(RetunePoll::Running(self.key.retuned(retuning)))
     }
 
     fn stop(

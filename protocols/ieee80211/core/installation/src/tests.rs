@@ -475,21 +475,27 @@ fn run_branded(
 }
 
 /// The port's answer to a start's poll the search names.
-fn start_poll<'id>(answer: &str) -> StartPoll<'id, ()> {
+fn start_poll<'id>(answer: &str) -> Result<StartPoll<'id, ()>, StartFailed<'id>> {
     match answer {
-        "started" => StartPoll::Running(running(), ()),
-        "pending" => StartPoll::Pending(key().0.start(key().1)),
-        _ => StartPoll::Stopped(key().1, StartFailure::Phy),
+        "started" => Ok(StartPoll::Running(running(), ())),
+        "pending" => Ok(StartPoll::Pending(key().0.start(key().1))),
+        _ => Err(StartFailed {
+            stopped: key().1,
+            cause: StartFailure::Phy,
+        }),
     }
 }
 
 /// The port's answer to a retune's poll the search names.
-fn retune_poll<'id>(answer: &str) -> RetunePoll<'id> {
+fn retune_poll<'id>(answer: &str) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
     let (key, _, _) = key();
     match answer {
-        "retuned" => RetunePoll::Running(running()),
-        "pending" => RetunePoll::Pending(key.retune(running())),
-        _ => RetunePoll::Untuned(key.retune_failed(key.retune(running())), StartFailure::Phy),
+        "retuned" => Ok(RetunePoll::Running(running())),
+        "pending" => Ok(RetunePoll::Pending(key.retune(running()))),
+        _ => Err(RetuneFailure {
+            failed: key.retune_failed(key.retune(running())),
+            cause: StartFailure::Phy,
+        }),
     }
 }
 
@@ -1244,7 +1250,7 @@ fn a_started_radio_hands_the_data_its_rights_the_opening_and_a_running_permit() 
         panic!("a run of a stopped radio asks its start");
     };
     let Step::Tell(Tell::DataFlows(7, 3), resume) =
-        resume.answer(StartPoll::Running(key.started(key.start(stopped)), 3))
+        resume.answer(Ok(StartPoll::Running(key.started(key.start(stopped)), 3)))
     else {
         panic!("the data is told it flows, with its rights and the opening");
     };
@@ -1282,7 +1288,7 @@ fn a_retune_rests_until_its_deadline_while_the_port_retunes() {
         };
         let (key, _, _) = key();
         assert!(matches!(
-            resume.answer(RetunePoll::Pending(key.retune(running))),
+            resume.answer(Ok(RetunePoll::Pending(key.retune(running)))),
             Step::Rest(Rest::Wake(Some(deadline))) if deadline == DEADLINE
         ));
     });

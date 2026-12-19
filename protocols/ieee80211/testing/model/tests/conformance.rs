@@ -528,12 +528,12 @@ fn port_of<const PLACES: usize>(
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         let starting = port.start(install.stopped, channel(1), suite::NOW);
         match port.poll_start(starting, &mut cx, suite::NOW) {
-            StartPoll::Running(_running, opened) => {
+            Ok(StartPoll::Running(_running, opened)) => {
                 let idle = port.lend(opened);
                 body(port, install.data, install.gate, idle);
                 true
             }
-            StartPoll::Pending(_) | StartPoll::Stopped(..) => false,
+            Ok(StartPoll::Pending(_)) | Err(_) => false,
         }
     }));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
