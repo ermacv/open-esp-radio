@@ -381,7 +381,10 @@ pub trait RadioPort<'id>: PortBase<'id> {
         from: StopFrom<'id, Self::Closing>,
     ) -> Stopping<'id>;
 
-    /// Poll a stop. It always ends in [`Stopped`].
+    /// Poll a stop. It always ends in [`Stopped`], with what the hardware
+    /// held of every interface ended: its pairwise and group keys, its
+    /// receive agreements and its receive rule cleared, the gate shut and
+    /// what was on the air ended.
     fn poll_stop(
         &mut self,
         stopping: Stopping<'id>,

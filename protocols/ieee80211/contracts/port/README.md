@@ -150,7 +150,11 @@ shut. A place at rest writes only its own state.
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
 radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
-leaves. A stop always ends in `Stopped`. A retune is begun under the
+leaves. A stop always ends in `Stopped`, with what the hardware held of
+every interface ended: its pairwise and group keys, its receive agreements
+and its receive rule cleared, the gate shut and what was on the air ended.
+The data's stop writes none of these ends: each place writes its rest by
+the radio's `Stopped`. A retune is begun under the
 installation's closed gate, which the machine holds from the request and
 lends by reference to the port's retune. There is no restart and no
 reinstall: a port is installed once.

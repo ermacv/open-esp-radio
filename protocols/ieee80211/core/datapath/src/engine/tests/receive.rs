@@ -959,7 +959,8 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
     });
 }
 
-/// A halt with a receive agreement running: the radio's reset ends it in
+/// A halt with a receive agreement running: the data's stop writes no end
+/// and the place still holds the agreement; the radio's reset ends it in
 /// the hardware, and the rest writes its place a free slot without a write.
 /// The second run adds its agreement as the first did: one write, no end.
 #[test]
@@ -971,7 +972,24 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
         assert!(!engine.places.agreements.is_free(), "the agreement runs");
-        let idle = super::halt(&mut *engine, &mut around, running, &mut right);
+        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+        assert_eq!(
+            agreement_writes(&around),
+            [(0, true)],
+            "the data's stop writes no end"
+        );
+        assert!(
+            !engine.places.agreements.is_free(),
+            "the place holds the agreement until the rest"
+        );
+        let told = &mut around.told;
+        let (_running, idle) =
+            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+                let DataPlace::Stopped(mut data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, told);
+            });
         assert!(
             engine.places.agreements.is_free(),
             "every agreement's place rests free"

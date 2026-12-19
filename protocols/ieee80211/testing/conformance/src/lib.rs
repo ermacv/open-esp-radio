@@ -435,7 +435,8 @@ fn disagree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
 
 /// The data path's settings over the port, each taken down by its own
 /// write before the data's stop: a pairwise key and a group key installed,
-/// then removed, values written, the gate opened, then closed.
+/// then removed, a receive agreement added, then ended, values written, the
+/// gate opened, then closed.
 fn data_run<'id, H, const N: usize, const G: usize, const A: usize>(
     harness: &mut H,
     rights: &mut Rights<'id, StationLayout<N, G, A>>,
@@ -483,6 +484,21 @@ fn data_run<'id, H, const N: usize, const G: usize, const A: usize>(
         group.into_slot().expect("the group key's place is empty"),
     );
     let groups = home(groups, "every group slot is back");
+    // A receive agreement's add and end give its slot back.
+    let mut agreements = Vec::from(agreements);
+    if !agreements.is_empty() {
+        let mut agreement = AgreementPlace::new(agreements.remove(0), ());
+        agree(harness.port(), &mut agreement, peer);
+        assert_eq!(
+            agreement.is(),
+            AgreementIs::Running,
+            "the place holds the agreement"
+        );
+        disagree(harness.port(), &mut agreement);
+        let (slot, ()) = agreement.into_slot(harness.port(), |()| ());
+        agreements.insert(0, slot);
+    }
+    let agreements = home(agreements, "every agreement's slot is back");
     harness.port().set_values(ValueCommand::SetBssColor(
         oer_protocols_ieee80211_wire::he::BssColor::ZERO,
     ));
