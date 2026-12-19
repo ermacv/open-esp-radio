@@ -214,6 +214,22 @@ fn xip_and_scratch_failures_keep_their_typed_reason_and_full_width_bounds() {
 }
 
 #[test]
+fn a_pma_readback_failure_keeps_the_write_and_both_values() {
+    use oer_chips_family_boot::PmaReadback;
+    assert_eq!(
+        boot_failure_record(
+            PmaReadback {
+                index: 0x103,
+                written: 0x0b80_0000,
+                read: 0,
+            }
+            .into()
+        ),
+        "OER_BOOT bootstrap=FAIL reason=pma-readback index=259 written=192937984 read=0\r\n",
+    );
+}
+
+#[test]
 fn the_used_harts_are_a_constant_of_the_payload() {
     const SHORT: u32 = runtime_harts(&[0; 4]);
     assert_eq!(SHORT, 0, "a stand-in payload opens no secondary");

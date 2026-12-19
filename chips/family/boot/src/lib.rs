@@ -124,6 +124,24 @@ pub enum BootFailure {
     Psram(PsramFailure),
     /// The slow clock's measurement ended without its rate.
     SlowClock(SlowClockFailure),
+    /// A PMA write of the entry's chain did not read back.
+    Pma(PmaReadback),
+}
+
+/// A PMA CSR write of the entry's chain that read back another value: the
+/// write's reported index (the entry, plus 0x100 for its address CSR), the
+/// value written and the value read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PmaReadback {
+    pub index: u32,
+    pub written: u32,
+    pub read: u32,
+}
+
+impl From<PmaReadback> for BootFailure {
+    fn from(failure: PmaReadback) -> Self {
+        Self::Pma(failure)
+    }
 }
 
 impl BootFailure {
@@ -137,6 +155,7 @@ impl BootFailure {
             Self::Flash(failure) => failure.reason(),
             Self::Psram(failure) => failure.reason(),
             Self::SlowClock(failure) => failure.reason(),
+            Self::Pma(_) => "pma-readback",
         }
     }
 

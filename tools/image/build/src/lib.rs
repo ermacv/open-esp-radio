@@ -578,7 +578,6 @@ pub(crate) fn apply_outcome(
     bundle
         .reports
         .extend(outcome.parts.iter().map(|part| part.file().to_owned()));
-    bundle.rom_summaries.extend(outcome.rom_summaries);
     bundle.coverage_reviews.extend(outcome.coverage_reviews);
     record.analyzed.warnings.extend(outcome.warnings);
     for part in outcome.parts {

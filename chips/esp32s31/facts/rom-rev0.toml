@@ -5,14 +5,13 @@ schema = 2
 extends = "chip.toml"
 
 # The mask ROM the stack analyses read: the pinned ROM ELF
-# (chips/esp32s31/vendor/artifacts.toml), the reviewed function summaries,
-# the vendor radio ROM no image may call into (the stack and interrupt checks
+# (chips/esp32s31/vendor/artifacts.toml), the vendor radio ROM no image may
+# call into (the stack and interrupt checks
 # fail when a root's walk reaches it) and what the ROM uses of the internal
 # SRAM.
 [rom]
 revision = "rev0"
 elf = "rom"
-summaries = "chips/esp32s31/facts/rom-functions.toml"
 forbidden = [
     { name = "eco0-radio-api", start = 0x2f800bf0, end = 0x2f8016bc },
     { name = "eco0-radio-body", start = 0x2f823c12, end = 0x2f83e6d0 },
@@ -36,10 +35,6 @@ sram = [
     { name = "data", start = 0x2f07e600, end = 0x2f080000, kept = "bootstrap" },
 ]
 
-# The ROM entry points our code calls: none. libc and vendor radio ROM
-# scripts are not link inputs; compiler_builtins supplies memory routines.
-functions = []
-
 # The ROM as the first-stage loader: where it reads the first image, in
 # which read mode, the header it parses and how the chip leaves its download
 # mode after a write. Its values are the SDK's statements about the ROM; the
@@ -61,7 +56,7 @@ start-after-write = "reset"
 # How the ROM starts a secondary hart: a boot word with bit 31 set sends the
 # hart straight to the word's address with the bit cleared, past the ROM's
 # `main` path; with the bit clear, `main` runs first (and hands the hart its
-# PMA entries, `[hart-entry]`). Read from the ROM, not the SDK.
+# PMA entries, `[pma-chain]`). Read from the ROM, not the SDK.
 #
 # SOURCE: pinned rev0 ROM `0x2f8017d8-0x2f8017ee` (Blobray, `cargo blobray`
 # over `pin:esp32s31/rom`; oer-notes research/multi-hart-claude.md:47).

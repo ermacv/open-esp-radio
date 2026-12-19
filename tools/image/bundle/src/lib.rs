@@ -53,7 +53,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// The bundle's description, beside its files.
 pub const MANIFEST: &str = "bundle.json";
 /// Format of [`MANIFEST`].
-pub const SCHEMA: u32 = 12;
+pub const SCHEMA: u32 = 13;
 
 /// Whether a bundle may be written to a board.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -148,8 +148,6 @@ pub struct ImageBundle {
     /// The seed the runtime's link order was shuffled by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_seed: Option<NonZeroU32>,
-    /// The reviewed ROM summaries the stack analysis applied.
-    pub rom_summaries: BTreeSet<String>,
     /// The frame coverage reviews the stack checks applied.
     pub coverage_reviews: BTreeSet<String>,
     /// Every flash file's digest, in [`ImageBundle::segments`] order, as
@@ -318,7 +316,6 @@ impl ImageBundle {
             staged: None,
             reports: Vec::new(),
             layout_seed: None,
-            rom_summaries: BTreeSet::new(),
             coverage_reviews: BTreeSet::new(),
             flash_files: Vec::new(),
             build,

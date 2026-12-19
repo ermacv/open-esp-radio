@@ -18,8 +18,8 @@ them:
   (`marker`, `is_marker_line`, `blocks_in`, chip attribution);
 - `registry`: the chip's registry (`chips/<chip>/vendor/facts/provenance.toml`),
   the survey of every citation — production `SOURCE` blocks, the register
-  model's descriptions (read through `oer_tools_registers_model::descriptions`),
-  ROM summaries and vendor documents — and `check`, `violations`,
+  model's descriptions (read through `oer_tools_registers_model::descriptions`)
+  and vendor documents — and `check`, `violations`,
   `registered` and `update`;
 - `diff`: function-by-function classification of two archive revisions,
   paired by the correspondence of `oer-tools-analysis-function-identity`
