@@ -379565,12 +379565,16 @@ pub mod layouts {
         type Window = DmaWindow;
     }
 
+    /// The address bits above a BLE word index: the start of the region
+    /// the layouts that hold BLE pointers are placed in.
+    pub const BLE_POINTER_PREFIX: u32 = 0x2f000000;
+
     /// The nonzero BLE word index of `address`, if it is encodable.
     pub const fn ble_word_index(address: u32) -> Option<u32> {
         let index = oer_portable_bounded::bits::U32::<20>::field::<2>(address).get();
         let window = oer_portable_bounded::bits::U32::<20>::ZERO.place::<2>(address);
         let lanes = oer_portable_bounded::bits::U32::<2>::ZERO.place::<0>(window);
-        if lanes != 0x2f00_0000
+        if lanes != BLE_POINTER_PREFIX
             || oer_portable_bounded::bits::U32::<2>::field::<0>(address).get() != 0
             || index == 0
         {
@@ -383628,7 +383632,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -383710,7 +383714,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -383794,7 +383798,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -385576,7 +385580,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -385816,7 +385820,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -385933,7 +385937,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -388159,7 +388163,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -388322,7 +388326,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -388464,7 +388468,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -389308,7 +389312,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
@@ -390355,7 +390359,7 @@ pub mod layouts {
             } else {
                 Some(
                     oer_portable_bounded::bits::U32::<20>::field::<0>(index)
-                        .place::<2>(0x2f00_0000),
+                        .place::<2>(BLE_POINTER_PREFIX),
                 )
             }
         }
