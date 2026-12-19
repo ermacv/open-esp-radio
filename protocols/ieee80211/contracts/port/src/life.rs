@@ -32,7 +32,7 @@ use core::marker::PhantomData;
 
 use oer_protocols_radio_port::{PoolBuilder, PoolPath, PoolSet, Root};
 
-use crate::{AmpduRate, GateClosed, GateIssuer, GatePool, PortRate};
+use crate::{AmpduRate, GateClosed, PortRate};
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
@@ -262,8 +262,9 @@ pub enum StopPoll<'id> {
 
 /// What an installation's mint gives: the port's key, the radio stopped,
 /// the stop's right, the rights of its layout (the radio's and its
-/// interfaces') and the closed gate with its issuer. The port keeps the key and the issuer; the machine takes the
-/// rest, and the gate goes to the radio's controller.
+/// interfaces') and the closed gate. The port keeps the key; the machine
+/// takes the radio's life, the data's holder the layout's rights, and the
+/// gate goes to the radio's controller.
 #[must_use = "an installation's rights each have one holder"]
 pub struct Install<'id, D, Path: PoolPath = Root<oer_protocols_radio_port::LocalId<'id>>> {
     /// The port's key.
@@ -276,8 +277,6 @@ pub struct Install<'id, D, Path: PoolPath = Root<oer_protocols_radio_port::Local
     pub data: D,
     /// The gate, closed: the data is stopped.
     pub gate: GateClosed<'id, Path>,
-    /// The port's authority over the gate.
-    pub issuer: GateIssuer<'id, Path>,
 }
 
 /// The pool set of an installation of the layout `D`.
@@ -297,14 +296,13 @@ impl<D: crate::Layout> PoolSet for PortPools<D> {
     type Pools<'id, Path: PoolPath> = Install<'id, D::Rights<'id>, Path>;
 
     fn build<'id, Path: PoolPath>(builder: PoolBuilder<'id, Path>) -> Self::Pools<'id, Path> {
-        let (gate, issuer) = builder.into_pools::<GatePool>();
+        let gate = crate::types::closed_gate(builder);
         Install {
             key: PortKey { brand: PhantomData },
             stopped: Stopped { brand: PhantomData },
             right: StopRight { brand: PhantomData },
             data: D::mint(MintSeal(())),
             gate,
-            issuer,
         }
     }
 }

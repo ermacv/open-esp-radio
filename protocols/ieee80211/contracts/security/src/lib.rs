@@ -10,8 +10,9 @@
 
 /// The affine CCMP-128 temporal-key owner shared by RSN and lower-MAC.
 ///
-/// Installation moves this owner into the port with its key command
-/// (`PairwiseCommand::Install` of the port's contract).
+/// Installation lends this owner to the port's key write through the
+/// key's place (`EmptyKey::install` of the port's contract); its holder
+/// keeps it.
 /// Hardware programming borrows its bytes and software CCMP its AES-128
 /// key (`oer_portable_crypto::Aes128Key`, held inside); there is no
 /// cloning or owned byte-extraction API, and `Debug` redacts the material.

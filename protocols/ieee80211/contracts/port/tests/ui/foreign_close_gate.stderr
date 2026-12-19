@@ -1,33 +1,33 @@
 error: lifetime may not live long enough
-  --> tests/ui/foreign_close_gate.rs:17:16
+  --> tests/ui/foreign_close_gate.rs:13:16
    |
- 8 | pub fn close<'a, 'b, P: TransmitPort<'a>>(
-   |              --  -- lifetime `'b` defined here
-   |              |
-   |              lifetime `'a` defined here
+ 5 | pub fn open<'a, 'b, P: TransmitPort<'a>>(
+   |             --  -- lifetime `'b` defined here
+   |             |
+   |             lifetime `'a` defined here
 ...
-17 |     let gate = foreign; // ui-error: lifetime may not live long enough
+13 |     let gate = foreign; // ui-error: lifetime may not live long enough
    |                ^^^^^^^ assignment requires that `'a` must outlive `'b`
    |
    = help: consider adding the following bound: `'a: 'b`
-   = note: requirement occurs because of the type `GateOpen<'_, oer_protocols_radio_port::pool::path::Root<oer_protocols_radio_port::identity::LocalId<'_>>>`, which makes the generic argument `'_` invariant
-   = note: the struct `GateOpen<'id, Path>` is invariant over the parameter `'id`
+   = note: requirement occurs because of the type `oer_protocols_ieee80211_contracts_port::GateClosed<'_, oer_protocols_radio_port::pool::path::Root<oer_protocols_radio_port::identity::LocalId<'_>>>`, which makes the generic argument `'_` invariant
+   = note: the struct `oer_protocols_ieee80211_contracts_port::GateClosed<'id, Path>` is invariant over the parameter `'id`
    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
 
 error: lifetime may not live long enough
-  --> tests/ui/foreign_close_gate.rs:20:5
+  --> tests/ui/foreign_close_gate.rs:17:17
    |
- 8 | pub fn close<'a, 'b, P: TransmitPort<'a>>(
-   |              --  -- lifetime `'b` defined here
-   |              |
-   |              lifetime `'a` defined here
+ 5 | pub fn open<'a, 'b, P: TransmitPort<'a>>(
+   |             --  -- lifetime `'b` defined here
+   |             |
+   |             lifetime `'a` defined here
 ...
-20 |     port.begin_close(place, CloseGate(gate), now) // ui-error: lifetime may not live long enough
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ argument requires that `'b` must outlive `'a`
+17 |         let _ = shut.open(port, gate); // ui-error: lifetime may not live long enough
+   |                 ^^^^^^^^^^^^^^^^^^^^^ argument requires that `'b` must outlive `'a`
    |
    = help: consider adding the following bound: `'b: 'a`
-   = note: requirement occurs because of the type `CloseGate<'_>`, which makes the generic argument `'_` invariant
-   = note: the struct `CloseGate<'id>` is invariant over the parameter `'id`
+   = note: requirement occurs because of the type `oer_protocols_ieee80211_contracts_port::GateClosed<'_>`, which makes the generic argument `'_` invariant
+   = note: the struct `oer_protocols_ieee80211_contracts_port::GateClosed<'id, Path>` is invariant over the parameter `'id`
    = help: see <https://doc.rust-lang.org/nomicon/subtyping.html> for more information about variance
 
 help: `'a` and `'b` must be the same: replace one with the other
