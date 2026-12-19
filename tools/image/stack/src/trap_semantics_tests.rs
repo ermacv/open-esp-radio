@@ -148,7 +148,7 @@ pub(crate) fn fixture(handlers: &[&[u32]], valid: bool) -> (Vec<u8>, Vec<(u32, O
 fn proof(handlers: &[&[u32]], valid: bool) -> TrapFact {
     let (elf, entries) = fixture(handlers, valid);
     with_facts(&elf, |image| {
-        let unknown = analyze(&elf, &[], &[])?;
+        let unknown = analyze(&elf, &[])?;
         crate::prove_traps(
             image,
             &unknown,
@@ -247,7 +247,7 @@ fn the_handlers_own_noreturn_flag_cannot_hide_a_return_or_trap() {
     for words in [&[RET][..], &[0][..]] {
         let (elf, entries) = fixture(&[words], true);
         with_facts(&elf, |image| {
-            let unknown = analyze(&elf, &[], &[])?;
+            let unknown = analyze(&elf, &[])?;
             let fact = crate::prove_traps(
                 image,
                 &unknown,
@@ -267,7 +267,7 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
     let (elf, mut entries) = fixture(&[&[0x0000_006f]], true);
     entries.push((1, None));
     with_facts(&elf, |image| {
-        let mut unknown = analyze(&elf, &[], &[])?;
+        let mut unknown = analyze(&elf, &[])?;
         let fact = crate::prove_traps(
             image,
             &unknown,
@@ -301,7 +301,7 @@ fn missing_hart_entries_and_terminal_input_never_establish_the_fact() {
 fn trap_proof_preserves_cancellation() {
     let (elf, entries) = fixture(&[&[0x0000_006f]], true);
     with_facts(&elf, |image| {
-        let unknown = analyze(&elf, &[], &[])?;
+        let unknown = analyze(&elf, &[])?;
         let mut cancelled = crate::exhausted();
         let error = crate::prove_traps(
             image,

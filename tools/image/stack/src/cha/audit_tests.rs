@@ -32,13 +32,7 @@ fn a_pointer_parameter_names_its_function_field_at_the_load() {
     // The image's own queries ask only at stores; this asks at the load.
     let (_, types) = every_pc_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let mut locations = Locations::default();
         locations.read_aliases(image, &mut Work::new(u64::MAX))?;
         let start = named(&analysis, "_start");
@@ -82,13 +76,7 @@ fn a_load_point_keeps_a_pointer_value_at_the_load_alone() {
         .expect("pointer parameter type")
         .0;
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let start = named(&analysis, "_start");
         let load = analysis.functions[&at(start)]
             .transfers
@@ -210,7 +198,7 @@ fn reading_locations_respects_the_work_budget() {
 fn check_global(elf: &[u8], expected: bool, reason: Option<UnknownUse>) {
     let (_, types) = typed_debug(elf);
     with_facts(elf, |image| {
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         let different = named(&analysis, "different");
         let uses = audit.uses().find(|(function, _)| *function == at(different)).unwrap().1;
@@ -286,13 +274,7 @@ fn type_facts_from_another_elf_are_rejected_even_with_matching_die_offsets() {
     let other = fixture("audit-global-marker-8");
     let (_, types) = typed_debug(&other);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let error = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))
             .err()
             .expect("different ELF");
@@ -307,13 +289,7 @@ fn no_address_evidence_and_empty_sets_never_prove_unreachability() {
     let elf = fixture("audit-global");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let mut audit =
             audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         // Remove the evidence, retaining the address-taken universe.
@@ -363,13 +339,7 @@ fn missing_dwarf_supplies_no_exclusion_or_unreachable_call_proof() {
     let (_, types) = typed_debug(&elf);
     assert!(types.globals.is_empty());
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         assert!(
             audit
@@ -396,13 +366,7 @@ fn merged_symbols_share_every_known_and_unknown_address_use() {
     // number, and `target` is exported.
     let elf = fixture("audit-merged-symbols");
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let target = named(&analysis, "target");
         assert_eq!(
             target,
@@ -441,13 +405,7 @@ fn the_common_audit_obeys_the_work_budget() {
     let elf = fixture("audit-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let error = audit_function_addresses(image, &analysis, &types, &mut crate::exhausted())
             .err()
             .expect("work budget");
@@ -532,7 +490,7 @@ fn a_missing_parameter_type_does_not_exclude_a_candidate() {
     assert_eq!(types.signatures[&stored].parameters, [None]);
     assert_eq!(types.signatures[&called].parameters, [Some(word as usize)]);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(image, &[], &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))?;
         let function = named(&analysis, "different");
         let uses = audit.uses().find(|(entry, _)| *entry == at(function)).unwrap().1;

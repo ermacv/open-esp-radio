@@ -683,7 +683,7 @@ fn relocated() -> Vec<u8> {
 #[test]
 fn the_view_counts_only_the_uses_that_make_a_functions_address() {
     let elf = relocated();
-    let analysis = crate::tests::analyze(&elf, &[], &[]).expect("the fixture is analysed");
+    let analysis = crate::tests::analyze(&elf, &[]).expect("the fixture is analysed");
     let (view, _) = crate::tests::with_facts(&elf, |facts| {
         Ok(super::view(facts, &analysis, BTreeSet::new(), Vec::new()))
     })

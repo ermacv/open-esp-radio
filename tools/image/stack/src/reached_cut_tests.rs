@@ -40,7 +40,6 @@ fn fixture() -> Analysis {
             },
         ),
         &[],
-        &[],
     )
     .unwrap()
 }

@@ -18,7 +18,7 @@ fn an_external_long_call_does_not_obscure_the_local_frame() {
         },
         leaf(None),
     ]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let facts = &analysis.functions[&at(TEXT)];
     assert_eq!(
         (facts.frame, facts.source),
@@ -45,7 +45,7 @@ fn local_frame_admission_refuses_fall_off_the_function_end() {
             },
             leaf(None),
         ]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         // A fall-through would reach 16 + 32 bytes. Proving only the first
         // function's 16-byte frame must not produce a complete 16-byte bound.
         assert_eq!(
@@ -71,7 +71,7 @@ fn local_frame_admission_refuses_a_conflicting_instruction_boundary() {
         ],
         frame: None,
     }]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert_eq!(analysis.functions[&at(TEXT)].frame, None);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
@@ -85,7 +85,7 @@ fn local_frame_admission_refuses_a_stop_edge() {
         words: vec![SP_DOWN_16, 0x0010_0073 /* ebreak */],
         frame: None,
     }]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert_eq!(analysis.functions[&at(TEXT)].frame, None);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
@@ -99,7 +99,7 @@ fn a_local_frame_does_not_resolve_an_unknown_callee() {
         words: vec![SP_DOWN_16, SAVE_RA, CALL_A5, LOAD_RA, SP_UP_16, RET],
         frame: None,
     }]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert_eq!(analysis.functions[&at(TEXT)].frame, Some(Offset::new(16)));
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
@@ -117,7 +117,7 @@ fn local_frame_admission_still_refuses_decode_gaps_and_dynamic_sp() {
             words: vec![SP_DOWN_16, instruction, CALL_A5, SP_UP_16, RET],
             frame: None,
         }]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         assert_eq!(analysis.functions[&at(TEXT)].frame, None);
         assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
     }
@@ -170,7 +170,7 @@ fn a_saved_indexed_address_uses_the_existing_read_only_target_proof() {
     let (symbols, arms) = saved_indexed_address(false);
     let image = labelled(&symbols, &arms);
     assert!(swept(&image).unwrap().jumps.is_empty());
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert_eq!(analysis.functions[&at(TEXT)].frame, Some(Offset::new(16)));
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(16)));
@@ -196,7 +196,7 @@ fn a_saved_indexed_address_does_not_admit_unknown_mutable_or_foreign_tables() {
     .into_iter()
     .enumerate()
     {
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "case {case}");
         assert!(

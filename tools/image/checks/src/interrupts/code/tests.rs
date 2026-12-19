@@ -62,7 +62,6 @@ pub(in crate::interrupts) fn fixture(
             (Address::new(task), task_facts),
         ]),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
     let mut resolutions = Resolutions::new();
     resolutions.add_task_poll(Address::new(dequeue));
@@ -322,7 +321,6 @@ impl MultipleHandlers {
                     facts(Address::new(exception), Offset::new(4)),
                 )]),
                 code: Vec::new(),
-                summaries: BTreeSet::new(),
             },
             resolutions: Resolutions::new(),
             exception,
@@ -575,7 +573,6 @@ fn panic_code_behind_an_alias_that_sorts_first_is_still_panic_code() {
             ),
         ]),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
     let names: crate::stack::Names = [
         (Address::new(caller), "sample::handler".to_owned()),
