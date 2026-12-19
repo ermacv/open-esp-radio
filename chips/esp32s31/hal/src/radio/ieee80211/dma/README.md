@@ -42,7 +42,7 @@ DMA address, and the host models' `HostDma` (test support), where it is
 (`RxTable::place`), its buffers are an arena over a placed static, and a TX
 storage takes its space when its placed binding is built (`pin::<S>`). The
 link keeps every placed static in the DMA window and off an address with zero
-low DMA address bits (`dma-window.x`), so no published address is checked
+low DMA address bits (the rendered `runtime.x`), so no published address is checked
 against the window at run time; what the walker reports back (NEXT, LAST) is
 resolved against the ring. Test support supplies models of the hardware (the
 host space, the ring's model walker, the MAC's reading of a published chain,

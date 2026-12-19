@@ -233,14 +233,14 @@ plus the image's rounded-up margin must fit the actual allocation minus its
 guard, without another link. Without the specification the linker
 fails with the bin name and instructions to use `cargo fw build`,
 `cargo fw probe` or `cargo hil`. Links using another script ignore a supplied
-specification and produce no analysis fragment or placement record.
-`strict-text.x` is included inside `.isr.text`, `strict-rodata.x` inside
-`.critical.rodata`, `strict-data.x` inside
-`.critical.data` and `strict-bss.x` inside `.critical.bss`; empty fragments preserve the first image. A cached runtime link is reused only when the SHA-256 fingerprint
+specification and produce no analysis part or placement record.
+The link's part `link.x` selects the strict sections after `.isr.text`,
+`.critical.rodata`, `.critical.data` and `.critical.bss`; with none
+selected the second link is the first. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
-and analysis inputs, and each fragment matches
-the placement record. A link Cargo reports Fresh runs no linker: the record
-and fragments the last build left in the output, read before the build
+and analysis inputs, and `link.x` selects exactly
+the placement record's sections. A link Cargo reports Fresh runs no linker: the record
+and parts (`image.x`, `link.x`) the last build left in the output, read before the build
 empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
@@ -249,7 +249,7 @@ always runs before encoding. The existing interrupt check remains final.
 
 `cargo fw probe <package>` supplies the same specification, with the harts
 the probe declares, and uses the same fingerprint check and single rebuild. It keeps `image-linker.toml`,
-the four fragments and `strict-placement.toml` in
+the two parts (`image.x`, `link.x`) and `strict-placement.toml` in
 `target/fw/probes/<package>/`; compilation stays in the separate
 `target/fw-probe/` cache with `cfg(oer_probe)`. Cargo's executable artifacts,
 including Fresh binaries, identify which linked ELFs carry the runtime

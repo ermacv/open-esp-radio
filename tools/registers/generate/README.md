@@ -22,7 +22,7 @@ outside its windows no access.
 | Output | What it holds |
 | --- | --- |
 | `chips/<chip>/pac/src/generated.rs` | The thin PAC (`chip_render::render`): typed blocks, field accessors, value domains, typed pointers, interrupt sources, instances, ownership parts and partitions, the irreducible policy items, memory layouts and the analog-I2C dictionary |
-| `chips/<chip>/platform/layout/linker/dma-window.x` | The DMA window and the low address bits its pointers keep (`chip_render::dma_window`), which the images' link checks DMA storage against |
+| `chips/<chip>/platform/layout/linker/runtime.x`, `bootstrap.x`, `modules/<module>/module.x` | Each stage's entry script and the module's part (`oer_tools_chip_render::script::scripts`), from the chip's facts, the family's link rows and the low address bits the model's DMA pointers keep (`ChipModel::dma_low_bits`) |
 | `chips/family/platform/layout/src/generated/zeroed-regions.rs` | The runtime's zeroed and refused regions, from the family's `[[sections]]` (`oer_tools_chip_render::sections::zeroed_regions`): every chip's run writes the same |
 | `chips/family/platform/bootstrap/src/generated/entry.s` | The bootstrap entry's stack top and clear, from the same table (`oer_tools_chip_render::sections::bootstrap_entry`) |
 | `chips/family/platform/layout/stack-coverage.toml` | The stack analysis's coverage reviews (`Vectors::stack_coverage`): the chip's vector entries and secondary entries from its facts, the bootstrap's text labels from the family's `[[sections]]`, the rest from `stack-coverage-reviews.toml`. The file the S31's stack policy names (`coverage_policy`), the one chip with a register model |

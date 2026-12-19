@@ -1,10 +1,11 @@
 //! Statics placed in the DMA window (`docs/hardware-memory.md`).
 //!
 //! [`dma_static!`](crate::dma_static!) declares a zero-initialised static in
-//! a `.dma.bss.<block>` section. The runtime's linker script gathers every
-//! such section into its `.dma.bss` output and asserts that the whole DMA
-//! range lies inside the DMA window and holds no address whose low DMA
-//! address bits are zero (`dma-window.x`, generated from the register model).
+//! a `.dma.bss.<block>` section. The runtime's linker script (`runtime.x`,
+//! rendered from the facts) gathers every such section into its `.dma.bss`
+//! output, which lies in the region with the DMA property (the render
+//! refuses it elsewhere), and asserts that it holds no address whose low DMA
+//! address bits are zero (the register model's low-bits pointers).
 //! A placed static is claimed once as a [`Placed`]: the proof a storage needs
 //! before it publishes its own addresses to DMA hardware.
 
@@ -76,8 +77,9 @@ type ClaimSpace = crate::radio::ieee80211::dma::space::HostDma;
 // (`ZeroedStatic::try_take`); a second claim is `None`. A `DmaStatic` is made
 // only by `dma_static!` (`DmaStatic::placed` is `unsafe`), which puts it in a
 // `.dma.bss.<block>` section; the runtime linker script places that section
-// in `.dma.bss`, and its ASSERTs over the DMA window (the generated
-// `dma-window.x`) prove that every address in it lies in the window. A
+// in `.dma.bss`, in the region the facts give the DMA property (the
+// rendered `runtime.x`, whose render refuses it elsewhere), which proves
+// that every address in it lies in the window. A
 // static lives for the whole image, so the address stays the value's.
 unsafe impl<T> oer_portable_memory::arena::PlacedStatic<T> for DmaStatic<T>
 where

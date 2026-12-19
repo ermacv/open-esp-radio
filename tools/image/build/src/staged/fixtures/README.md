@@ -1,18 +1,17 @@
 # Staged build fixtures
 
-`bootstrap-loader.elf` is a bootstrap linked through the shared bootstrap
-script, the input of the staged encoder's test
+`bootstrap-loader.elf` is a bootstrap linked through the chip's rendered
+bootstrap script, the input of the staged encoder's test
 (`a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header`
 in `../tests.rs`, read with `include_bytes!`).
 
 It is the pinned toolchain's `ld.lld` output for the esp32s31 profile:
 `loader_object` in `../../../tests/toolchain.rs` (an entry, the ESP-IDF
 application descriptor, a 64-byte runtime payload and the flash tuning
-reference), linked by a script of the esp32s31 memory map of the chip facts
-(`chips/esp32s31/facts/chip.toml`), with the read-only window after the
-image segment header, and the product's
-`chips/family/platform/layout/linker/bootstrap/sections.x` with its
-`flash-sections.x`, which the test takes by `include_str!`.
+reference), linked by the committed
+`chips/esp32s31/platform/layout/linker/bootstrap.x` and its module's
+`modules/esp32-s31-wroom/module.x`, which the test takes by
+`include_str!`.
 
 `the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one`
 in `../../../tests/toolchain.rs` makes that link and compares it with
@@ -25,7 +24,7 @@ toolchain's when the test runs under Cargo, and only then. Its build,
 target directory, `target` unless `CARGO_TARGET_DIR` moves it), holds
 lld's output alone, `split-true/loader.elf` and `split-false/loader.elf`.
 A passing run removes it; a failing one keeps it. A change to
-`loader_object`, the shared script, the memory map or the profile's values
+`loader_object`, the rendered scripts or the profile's values
 fails that test.
 
 To renew the fixture, run the test, and once it has failed on the
@@ -39,4 +38,6 @@ cp <target>/tmp/toolchain-loader-mappings-<pid>/split-true/loader.elf \
 ```
 
 The failing assertion names the output's path. The staged encoder's test
-then holds the digests of the new ELF.
+then holds the digests of the new ELF: the application image's digest
+changes with any byte of the ELF, as the descriptor carries the ELF's own
+SHA-256.

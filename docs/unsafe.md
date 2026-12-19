@@ -588,9 +588,9 @@ release path.
 
 Its `memory::dma_static` module holds the placement constructor:
 `DmaStatic::placed`, `unsafe` and called only by the `dma_static!` macro,
-whose section is checked to be `.dma.bss.<block>`; the runtime linker
-script's ASSERTs over the DMA range (from the generated `dma-window.x`) are
-the proof.
+whose section is checked to be `.dma.bss.<block>`; the rendered runtime
+script's placement of `.dma.bss` in the region with the DMA property and
+its ASSERTs over the low DMA address bits are the proof.
 
 The PHY's registers are lent from the radio domain by borrow and add no
 unsafe code: `RadioDomain::phy_hardware` and `phy_loan` give `PhyHardware`
