@@ -3759,8 +3759,13 @@ where
             };
             let outcome = end.outcome;
             let network = &mut *turn.network;
-            let Ok((_free, flight)) = ended.settle(turn.port, &mut |memory| network.home(memory))
-            else {
+            let Ok((_free, flight)) = ended.settle(
+                turn.port,
+                &mut |memory| network.home(memory),
+                // What the lane kept of its single, read for its cost and
+                // its rate's lesson: three words, copied.
+                |flight| *flight,
+            ) else {
                 // The queue did not let the single go: the port raised its
                 // indication, the single stays on the air with its memory,
                 // and the stop takes it as it is.

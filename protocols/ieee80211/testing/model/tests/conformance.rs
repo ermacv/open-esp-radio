@@ -737,7 +737,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
             port.poll_facts(&mut cx).tx.is_some(),
             "an end not yet settled stays raised"
         );
-        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}) else {
+        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}, |note| *note) else {
             panic!("the queue lets the frame go");
         };
         assert_eq!(note, 7);

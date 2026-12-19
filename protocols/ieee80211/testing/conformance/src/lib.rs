@@ -1115,7 +1115,7 @@ pub fn one_stops_while_the_other_runs<
             "it ends as it asked: acknowledged"
         );
         let _settled = ended
-            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .settle(harness.port(), &mut |_memory| went_home += 1, |()| ())
             .expect("the queue lets its frame go");
     }
     assert_eq!(went_home, 1, "its memory came home");
@@ -1502,7 +1502,7 @@ where
             .expect("the chain of one ended");
         *answers.at_mut(category) = answer(&end.outcome);
         let _settled = ended
-            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .settle(harness.port(), &mut |_memory| went_home += 1, |()| ())
             .expect("the queue lets its frame go");
         assert_eq!(
             queues.at(category).now(),
@@ -1612,7 +1612,7 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
             panic!("the frame ended");
         };
         let _settled = ended
-            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .settle(harness.port(), &mut |_memory| went_home += 1, |()| ())
             .expect("the queue lets its frame go");
     }
     assert_eq!(went_home, 1, "the role's frame came home at its end");
@@ -1933,7 +1933,7 @@ where
                 panic!("the chain of one ended");
             };
             let _settled = ended
-                .settle(harness.port(), &mut |_memory| went_home += 1)
+                .settle(harness.port(), &mut |_memory| went_home += 1, |()| ())
                 .expect("the queue lets its frame go");
         }
         let settled = ended.settle(
@@ -2325,7 +2325,7 @@ pub fn a_transmit_core_needs_the_transmit_part_alone<
     };
     let mut went_home = 0;
     let _settled = ended
-        .settle(port, &mut |_memory| went_home += 1)
+        .settle(port, &mut |_memory| went_home += 1, |()| ())
         .expect("the queue lets its frame go");
     assert_eq!(went_home, 1, "the frame's memory came home once");
     assert_eq!(
