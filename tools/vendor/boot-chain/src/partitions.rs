@@ -568,6 +568,14 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("not the SDK's 0x2000"), "{error}");
+        // Larger than the SDK's is refused too.
+        let large = "otadata,  data, ota,      0xd000,   16k,\n\
+            phy_init, data, phy,      0x11000,  0x1000,\n\
+            ota_0,    app,  ota_0,    0x20000,  0xfe0000,\n";
+        let error = PartitionTable::of("t.csv", large, FLASH, FORMAT)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not the SDK's 0x2000"), "{error}");
         let tiny = PartitionFormat {
             ota_data_bytes: 16,
             ..FORMAT
