@@ -729,7 +729,9 @@ pub trait TransmitPort<'id>: PortBase<'id> {
     /// its key, and names the interface the chain's frames go as.
     type Link<I: InterfaceRole>;
 
-    /// The MSDU's memory, by its handle.
+    /// The MSDU's memory, by its handle. The port gives every body it was
+    /// lent up itself, on its end of the memory's circulation: at a
+    /// settlement, at a withdrawal, at the radio's stop and by [`Self::home`].
     type Memory;
 
     /// Octets the port's transmit memory needs in front of the
@@ -853,14 +855,14 @@ pub trait TransmitPort<'id>: PortBase<'id> {
 
     /// Settle the ended `chain`, whose first `sent` frames went: the frames
     /// of `keep` and those that did not go stay in their places, every other
-    /// body goes home. Lent the queue's ended right: how many stay, and
+    /// body goes up. Lent the queue's ended right: how many stay, and
     /// the queue's idle right, its successor.
     ///
     /// # Errors
     ///
     /// The busy right, its successor: the queue did not let the chain go, which the
-    /// hardware must not do. The port raised its indication; nothing came
-    /// home, and the chain stays on the air until the stop.
+    /// hardware must not do. The port raised its indication; nothing went
+    /// up, and the chain stays on the air until the stop.
     fn settle_chain<C: ChainOf<'id, Self::Layout>>(
         &mut self,
         token: Sealed,
@@ -868,33 +870,31 @@ pub trait TransmitPort<'id>: PortBase<'id> {
         ended: &Self::QueueEnded,
         sent: u8,
         keep: FrameSet,
-        home: &mut impl FnMut(Self::Memory),
     ) -> Result<(u8, Self::QueueIdle), Self::QueueBusy>;
 
     /// Settle the ended chain of one of `queue`: its one frame went, and
-    /// its body goes home. Lent the queue's ended right: the idle one, its
+    /// its body goes up. Lent the queue's ended right: the idle one, its
     /// successor.
     ///
     /// # Errors
     ///
     /// The busy right, its successor: the queue did not let the chain go, which the
-    /// hardware must not do. The port raised its indication; nothing came
-    /// home, and the chain stays on the air until the stop.
+    /// hardware must not do. The port raised its indication; nothing went
+    /// up, and the chain stays on the air until the stop.
     fn settle_one(
         &mut self,
         token: Sealed,
         queue: &Queue<'id>,
         ended: &Self::QueueEnded,
-        home: &mut impl FnMut(Self::Memory),
     ) -> Result<Self::QueueIdle, Self::QueueBusy>;
 
-    /// Withdraw the frames of the open `chain`: each body goes home.
-    fn withdraw_chain<C: ChainOf<'id, Self::Layout>>(
-        &mut self,
-        token: Sealed,
-        chain: &C,
-        home: &mut impl FnMut(Self::Memory),
-    );
+    /// Withdraw the frames of the open `chain`: each body goes up.
+    fn withdraw_chain<C: ChainOf<'id, Self::Layout>>(&mut self, token: Sealed, chain: &C);
+
+    /// Give `body` up: a body never written into a place (refused, dropped
+    /// with its link, copied out). It cannot refuse: the circulation has a
+    /// bit for every body.
+    fn home(&mut self, body: Self::Memory);
 
     /// Serve the transmit facts: the queues' next, the TBTT.
     fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
@@ -1004,7 +1004,9 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// the hardware.
     fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
 
-    /// Write values.
+    /// Write values. A value written holds until the radio's stop, which
+    /// leaves every value as it was before the start: the next run starts
+    /// from none of the last one's.
     fn set_values(&mut self, values: ValueCommand<Self::Caps>);
 }
 

@@ -36,7 +36,7 @@
 //! - [`GatePlace`]: [`ShutGate::open`]; [`OpenGate::close`]; the closing
 //!   ends in the port, and the closed gate goes to the controller
 //!   ([`Told::gate_closed`]);
-//! - [`KeyPlace`]: [`IdleKey::change`]. A key, a receive agreement and
+//! - [`KeyPlace`]: [`IdleKey::change`], [`IdleKey::remove`]. A key, a receive agreement and
 //!   the receive rule are written through the port at once, in the
 //!   engine's step; a key only while nothing protected is on the air,
 //!   which the engine waits for itself: its intake stands until the write
@@ -70,10 +70,12 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
+#[cfg(test)]
+use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, AgreementSlot, ByCategory, DataPlanePort, First, FreeQueue,
     GateClosed, GateIs, GateNow, GateOpen, GroupPlace, GroupSlot, HEADROOM, HeaderLen,
-    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs, KeyNow,
+    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyNow,
     KeyPlace as PortKeyPlace, LinkCommands, LongPlace, MpduLength, OneFrame, OnePpdu, PLACES,
     PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, QueuesClosed, RadioLayout,
     RadioPort, RadioRights, ReceiveOff, Received, RetryPlan, RulePlace, RxHeader, RxMetadata,
@@ -125,11 +127,6 @@ pub trait Network<M, L> {
     /// The Ethernet frame of `memory`, `length` octets: its header, then its
     /// payload. Read for a copy.
     fn frame<'m>(&'m self, memory: &'m M, length: usize) -> &'m [u8];
-
-    /// The memory comes home: the MSDU was delivered, lost, refused or
-    /// copied out. The engine does not rely on what the network does with
-    /// it: a turn takes at most `POOL` MSDUs, whatever the network offers.
-    fn home(&mut self, memory: M);
 
     /// What the network takes of received frames now. The value is read
     /// once a round and spent a delivery at a time; while the network holds
@@ -508,6 +505,8 @@ enum KeyWrite<T> {
     /// This key is installed once the air is quiet: the installed key's
     /// removal first, then its installation.
     Change(KeyChange<T>),
+    /// The installed key is removed once the air is quiet.
+    Removal,
 }
 
 /// An access point's pairwise key places, a place a client, all empty:
@@ -528,7 +527,7 @@ impl<const PEERS: usize> keys_sealed::Sealed for ApKeys<'_, PEERS> {}
 pub enum KeyWriteIs {
     /// No write waits.
     Quiet,
-    /// A change waits for the air.
+    /// A change or a removal waits for the air.
     Waits,
 }
 
@@ -540,12 +539,12 @@ pub trait KeyPlaces<'id>: keys_sealed::Sealed {
     /// written.
     fn write_is(&self) -> KeyWriteIs;
 
-    /// The data stops, at once: a change that waits is dropped, and no key
-    /// goes for the data from now. The end the controller is told, when a
-    /// key was installed or waited: [`KeyEnd::Removed`]. The port's key
-    /// stays installed until the radio's stop; its place rests then
-    /// ([`KeyPlaces::rest`]).
-    fn stop(&mut self) -> Option<KeyEnd>;
+    /// The data stops, at once: a write that waits is dropped, and no key
+    /// goes for the data from now. No end is told: the stop is the end of
+    /// every key of the stopped run, which the controller forgets at its
+    /// own end of the run. The port's key stays installed until the radio's
+    /// stop; its place rests then ([`KeyPlaces::rest`]).
+    fn stop(&mut self);
 
     /// The radio stopped: each place rests empty, the link's transmit key
     /// with its installed key.
@@ -560,16 +559,13 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
     fn write_is(&self) -> KeyWriteIs {
         match self.write {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
-            KeyWrite::Change(_) => KeyWriteIs::Waits,
+            KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
         }
     }
 
-    fn stop(&mut self) -> Option<KeyEnd> {
-        // A change that waits is the stopped link's: it is not installed,
-        // and the removal is told in its place.
-        let owes = self.write_is() == KeyWriteIs::Waits || self.place.is() == KeyIs::Installed;
+    fn stop(&mut self) {
+        // A write that waits is the stopped link's: it is not written.
         self.write = KeyWrite::Quiet;
-        owes.then_some(KeyEnd::Removed)
     }
 
     fn rest(&mut self, stopped: &Stopped<'id>) {
@@ -584,6 +580,8 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
             (KeyWrite::Quiet, KeyIs::Installed) => "installed",
             (KeyWrite::Change(_), KeyIs::Empty) => "empty, installing",
             (KeyWrite::Change(_), KeyIs::Installed) => "installed, changing",
+            (KeyWrite::Removal, KeyIs::Empty) => "empty, removing",
+            (KeyWrite::Removal, KeyIs::Installed) => "installed, removing",
         }
     }
 }
@@ -615,6 +613,15 @@ impl<'id, T> StationKey<'id, T> {
                 empty.install(port, peer, &key, spp, transmit);
                 Some(KeyEnd::Installed)
             }
+            KeyWrite::Removal => {
+                // The removal writes the empty slot in the place; the empty
+                // view it answers is the place's, read again at its next
+                // write.
+                if let KeyNow::Installed(live) = self.place.now() {
+                    live.remove(port, |_old| {});
+                }
+                Some(KeyEnd::Removed)
+            }
         }
     }
 
@@ -623,7 +630,7 @@ impl<'id, T> StationKey<'id, T> {
     fn transmit(&mut self) -> Option<&mut T> {
         match self.write {
             KeyWrite::Quiet => self.place.live_mut(),
-            KeyWrite::Change(_) => None,
+            KeyWrite::Change(_) | KeyWrite::Removal => None,
         }
     }
 }
@@ -634,9 +641,7 @@ impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
     }
 
     /// Nothing is installed: the clients' keys are the controller's.
-    fn stop(&mut self) -> Option<KeyEnd> {
-        None
-    }
+    fn stop(&mut self) {}
 
     /// Nothing is installed: the places are empty.
     fn rest(&mut self, _stopped: &Stopped<'id>) {}
@@ -912,11 +917,10 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// what it has on the air is lost to the data, told to `events`, and
     /// each queue's right goes to the port's close; the queues' places are
     /// closed, with the proof. It cannot refuse.
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>);
 
@@ -978,21 +982,14 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
 
     /// The link's transmit key changed: what the form holds unpublished,
     /// written under the old one, goes home first.
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    );
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
 
     /// End the link of `peer`: what the form holds of it goes home.
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         peer: Peer<PEERS>,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     );
 
@@ -1199,8 +1196,8 @@ impl<
 pub enum KeyEnd {
     /// The key is installed: protected data goes under it.
     Installed,
-    /// The installed key is removed, or a change that waited dropped (the
-    /// data's stop): the slot is empty.
+    /// The installed key is removed ([`IdleKey::remove`]): the slot is
+    /// empty.
     Removed,
 }
 
@@ -1324,20 +1321,14 @@ where
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
-    fn unlink<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        peer: Peer<PEERS>,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    ) {
+    fn unlink<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
         while let Some(msdu) = self.queues.pop_peer(peer) {
             report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            network.home(msdu.memory);
+            port.home(msdu.memory);
         }
         // Its accounts start anew at its next link (`link`): what is still
         // on the air charges them after this.
-        self.unlink_form(Seal(()), peer, port, network, events);
+        self.unlink_form(Seal(()), peer, port, events);
         *peer.slot(&mut self.entries) = Entry::Free;
     }
 
@@ -1393,12 +1384,12 @@ where
                     if let Err(memory) = self.queues.push_parts(queue, memory, length, priority) {
                         // The pool had room: this does not happen.
                         report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.network.home(memory);
+                        turn.port.home(memory);
                     }
                 }
                 Err(reason) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.network.home(memory);
+                    turn.port.home(memory);
                 }
             }
         }
@@ -1434,7 +1425,7 @@ where
         if let Some(end) = self.write_key(Seal(()), turn.port) {
             // What the arenas hold unpublished was written under the old
             // key: it goes home, its numbers back.
-            self.keyed(Seal(()), turn.port, turn.network, turn.events);
+            self.keyed(Seal(()), turn.port, turn.events);
             turn.told.key_ended(end);
             self.queues.unblock();
         }
@@ -1603,7 +1594,8 @@ pub struct ClosingGate<'a, E>(PhantomData<&'a mut E>);
 pub enum KeyPlace<'a, E> {
     /// No write waits: a key may be installed.
     Idle(IdleKey<'a, E>),
-    /// A key's write waits for the air; it ends in [`Told::key_ended`].
+    /// A key's write (a change or a removal) waits for the air; it ends in
+    /// [`Told::key_ended`].
     Changing(ChangingKey<'a, E>),
 }
 
@@ -1688,12 +1680,10 @@ where
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
-                engine.unlink(peer, turn.port, turn.network, turn.events);
+                engine.unlink(peer, turn.port, turn.events);
             }
         }
-        if let Some(end) = engine.places.keys.stop() {
-            turn.told.key_ended(end);
-        }
+        engine.places.keys.stop();
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
         let _: Rest = engine.receive_round(Seal(()), Flow::Stopping, turn);
@@ -1701,7 +1691,7 @@ where
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
         engine.drain(turn, &mut drawn);
-        let (closing, closed) = engine.close(Seal(()), turn.port, turn.network, turn.events);
+        let (closing, closed) = engine.close(Seal(()), turn.port, turn.events);
         engine.data = Data::Stopped(closed);
         closing
     }
@@ -1743,7 +1733,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        engine.unlink(peer, turn.port, turn.network, turn.events);
+        engine.unlink(peer, turn.port, turn.events);
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
         let received = engine.receive_flowing(turn);
@@ -2347,6 +2337,28 @@ where
         engine.advance_places(turn);
         engine.intake(turn)
     }
+
+    /// Remove the link's key: the intake stands, and once nothing protected
+    /// is on the air the installed key is removed, when there is one; then
+    /// what the arenas hold unpublished goes home and the slot is empty
+    /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). Protected data finds
+    /// no key from then on and is refused, never sent open.
+    pub fn remove<
+        N: Network<P::Memory, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+    >(
+        self,
+        turn: &mut Turn<'_, P, N, R, E, C>,
+    ) -> Rest {
+        let engine = self.0;
+        if let Some(running) = engine.running_mut() {
+            running.keys.write = KeyWrite::Removal;
+        }
+        engine.advance_places(turn);
+        engine.intake(turn)
+    }
 }
 
 /// A station's named TID begins its transmit agreement: the arenas' form
@@ -2516,17 +2528,13 @@ where
         self.places.form.plane.open(closed, idle);
     }
 
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
-        self.places
-            .form
-            .plane
-            .close(port, |memory| network.home(memory), events)
+        self.places.form.plane.close(port, events)
     }
 
     fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
@@ -2625,7 +2633,7 @@ where
                 Intake::Wait(msdu, why) => {
                     if let Err(msdu) = queues.push_front(queue, msdu) {
                         report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.network.home(msdu.memory);
+                        turn.port.home(msdu.memory);
                     }
                     match why {
                         // Only this TID waits for its window.
@@ -2636,7 +2644,7 @@ where
                 Intake::Refused { memory, reason } => {
                     moved = moved.saturating_add(1);
                     report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.network.home(memory);
+                    turn.port.home(memory);
                 }
             }
         }
@@ -2734,7 +2742,6 @@ where
         } else {
             gate.open_gate()
         };
-        let network = &mut *turn.network;
         let settled = plane.completed(
             turn.port,
             facts,
@@ -2744,7 +2751,6 @@ where
                 rates: &mut *turn.rates,
                 peer: ACCESS_POINT,
             },
-            |memory| network.home(memory),
             turn.events,
         );
         if let Some(settled) = settled {
@@ -2774,17 +2780,11 @@ where
         running.keys.write(port)
     }
 
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    ) {
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
         // What the arenas hold unpublished was written under the old key:
         // it goes home; the arena on the air settles at its end.
         let plane = &mut self.places.form.plane;
-        let withdrawn = plane.withdraw_unpublished(port, |memory| network.home(memory), events);
+        let withdrawn = plane.withdraw_unpublished(port, events);
         let [Entry::Linked(linked)] = &mut self.entries else {
             return;
         };
@@ -2808,21 +2808,17 @@ where
         }
     }
 
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         _peer: Peer<1>,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) {
         // The arena on the air settles at its end, its frames released.
         {
             let running = &mut self.places;
-            running
-                .form
-                .plane
-                .stop(port, |memory| network.home(memory), events);
+            running.form.plane.stop(port, events);
         }
     }
 
@@ -2951,11 +2947,10 @@ where
         self.places.form.lanes.open(closed, idle);
     }
 
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        _network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
         self.places.form.lanes.close(port, |_flight| {
@@ -3123,10 +3118,8 @@ where
                 continue;
             };
             let outcome = end.outcome;
-            let network = &mut *turn.network;
             let Ok((_free, flight)) = ended.settle(
                 turn.port,
-                &mut |memory| network.home(memory),
                 // What the lane kept of its single, read for its cost and
                 // its rate's lesson: three words, copied.
                 |flight| *flight,
@@ -3162,22 +3155,15 @@ where
         None
     }
 
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        _port: &mut P,
-        _network: &mut N,
-        _events: &mut E,
-    ) {
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, _port: &mut P, _events: &mut E) {
         // The access point's data writes no key in this half.
     }
 
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         _peer: Peer<PEERS>,
         _port: &mut P,
-        _network: &mut N,
         _events: &mut E,
     ) {
         // A client's single in flight holds its memory until its end: it
@@ -3351,13 +3337,13 @@ where
         let tid = queue.tid();
         let refuse = |turn: &mut Turn<'_, P, N, R, E, C>, memory, reason| {
             report(turn.events, || DataEvent::MsduRefused(reason));
-            turn.network.home(memory);
+            turn.port.home(memory);
         };
         let Some(plan) = turn.rates.single(queue.peer(), tid) else {
             // It waits at its queue's head until an end unblocks it.
             if let Err(msdu) = queues.push_front(queue, msdu) {
                 report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                turn.network.home(msdu.memory);
+                turn.port.home(msdu.memory);
             }
             queues.block(queue);
             return;

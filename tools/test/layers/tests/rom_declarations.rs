@@ -11,8 +11,9 @@
     clippy::panic,
     reason = "test code: a test may panic"
 )]
-//! The ROM exports are exactly the foreign functions declared by our S31
-//! code: none, as stage two owns the whole internal SRAM. Generated PACs and vendor
+//! Our code declares no foreign function our own assembly does not define:
+//! the link provides no ROM symbol, and no image calls into the ROM.
+//! Generated PACs and vendor
 //! research facts are not ABI consumers, and a declaration of a symbol our
 //! own `global_asm!` defines (a probe's thunk) names no ROM function.
 
@@ -118,51 +119,17 @@ fn scan(directory: &Path, declarations: &mut Declarations) {
 }
 
 #[test]
-fn every_declared_rom_function_and_only_those_functions_has_a_fact() {
+fn our_code_declares_no_rom_function() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut declarations = Declarations::default();
     for directory in ["chips/esp32s31", "chips/family", "oer", "examples", "hil"] {
         scan(&root.join(directory), &mut declarations);
     }
-    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
-    let rom = facts.rom.expect("S31 ROM");
-    let exports: BTreeSet<_> = rom
-        .functions
-        .iter()
-        .map(|function| function.name.clone())
-        .collect();
     assert_eq!(
         declarations.rom(),
-        exports,
-        "missing or unconsumed ROM facts"
+        BTreeSet::new(),
+        "a foreign function no assembly of ours defines: the link provides no ROM symbol"
     );
-}
-
-#[test]
-fn s31_exports_no_rom_function() {
-    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
-    let rom = facts.rom.expect("S31 ROM");
-    assert!(rom.functions.is_empty(), "{:?}", rom.functions);
-    // The module's part, which declares the ROM's symbols for both links.
-    let script = include_str!(
-        "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
-    );
-    for name in [
-        "ets_delay_us",
-        "ets_update_cpu_frequency",
-        "software_reset",
-        "ets_set_appcpu_boot_addr",
-        "ets_install_putc1",
-        "ets_install_putc2",
-    ] {
-        assert!(!rom.functions.iter().any(|function| function.name == name));
-        assert!(
-            !script
-                .lines()
-                .any(|line| line.starts_with(&format!("{name} = ")))
-        );
-    }
-    assert!(!script.contains("s_ticks_per_us"));
 }
 
 #[test]

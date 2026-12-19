@@ -75,6 +75,8 @@ enum Ask {
     StopData,
     /// The link's key changes (its installation, or a rekey).
     ChangeKey,
+    /// The link's installed key is removed (a leave).
+    RemoveKey,
 }
 
 /// The named TID's place as its view shows it.
@@ -165,8 +167,7 @@ struct World<'w, 'id> {
     stop: Stop,
     /// A close asked (or a stop with the gate lent), no `gate_closed` yet.
     closing: Awaited,
-    /// A key change asked (or a stop with a key installed), no `key_ended`
-    /// yet.
+    /// A key change or removal asked, no `key_ended` yet.
     keying: Awaited,
     key: KeyTold,
     /// The keys' ends read so far.
@@ -204,6 +205,8 @@ impl<'w, 'id> World<'w, 'id> {
     ) -> Self {
         let Running {
             port,
+            network,
+            down,
             data: rights,
             idle,
             gate,
@@ -212,7 +215,7 @@ impl<'w, 'id> World<'w, 'id> {
         } = run;
         Self {
             engine: StationEngine::place(slot, BUDGET, POLICY, rights),
-            around: Around::new(port),
+            around: Around::new(port, Net::new(network, down)),
             idle: Some(idle),
             running: Some(running),
             right,
@@ -372,6 +375,9 @@ impl<'w, 'id> World<'w, 'id> {
         }
         if linked && self.key_idle() {
             asks.push(Ask::ChangeKey);
+            if self.key == KeyTold::Installed {
+                asks.push(Ask::RemoveKey);
+            }
         }
         if matches!(naming, Some(Naming::Draining(_) | Naming::Named(_))) {
             asks.push(Ask::Named);
@@ -641,14 +647,8 @@ impl<'w, 'id> World<'w, 'id> {
         {
             return;
         }
-        let home = &self.around.net.home;
-        let waiting: Vec<u32> = self
-            .around
-            .net
-            .offered
-            .iter()
-            .map(|memory| memory.id)
-            .collect();
+        let home = &self.around.net.home();
+        let waiting: Vec<u32> = self.around.net.offered();
         for tid in 0..TIDS.len() {
             let mut ids = (1..=self.offered).filter(|id| self.tids[*id as usize - 1] == tid);
             let queued = ids
@@ -716,7 +716,7 @@ impl<'w, 'id> World<'w, 'id> {
                 self.carried = [None; 2];
                 self.link_from = (
                     self.around.port.published().len(),
-                    self.around.net.home.len(),
+                    self.around.net.home().len(),
                 );
                 self.generation += 1;
                 Some(owed)
@@ -790,6 +790,16 @@ impl<'w, 'id> World<'w, 'id> {
                             None
                         }
                     },
+                    Ask::RemoveKey => match linked.key() {
+                        KeyPlace::Idle(idle) => {
+                            self.keying = Awaited::Yes;
+                            Some(idle.remove(&mut turn))
+                        }
+                        KeyPlace::Changing(_) => {
+                            self.problems.push(refused);
+                            None
+                        }
+                    },
                     _ => None,
                 }
             }
@@ -813,28 +823,24 @@ impl<'w, 'id> World<'w, 'id> {
     /// The installation's halt: the data's stop, at once, then the
     /// radio's stop with the places' rest, and its start again.
     fn stop_data(&mut self) {
-        let keyed = self.key == KeyTold::Installed || self.keying == Awaited::Yes;
         let keys = self.around.told.keys.len();
         let lost = self.lost();
-        let kept = self.around.port.stopped_in_chains().len();
         let DataPlace::Flowing(flowing) = self.engine.data() else {
             self.problems.push("a stop of stopped data was asked");
             return;
         };
         let closing = flowing.stop(&mut self.around.turn());
+        let home = self.around.net.home().len();
         if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
             self.problems.push("the data's stop did not answer at once");
         }
-        // The data's key ends at the stop: its removal told once, where a
-        // key was installed or its write waited.
-        let told = &self.around.told.keys[keys..];
-        if keyed && told != [KeyEnd::Removed] {
-            self.problems
-                .push("a stop with a key did not tell its removal once");
+        // The stop is the end of the run's keys: it tells none, and a
+        // write that waited is not written.
+        if self.around.told.keys.len() != keys {
+            self.problems.push("a stop told a key's end");
         }
-        if !keyed && !told.is_empty() {
-            self.problems.push("a stop without a key told a key's end");
-        }
+        self.keying = Awaited::No;
+        self.key = KeyTold::Empty;
         let Some(running) = self.running.take() else {
             self.problems
                 .push("the radio did not run at the data's stop");
@@ -856,18 +862,13 @@ impl<'w, 'id> World<'w, 'id> {
         self.running = Some(running);
         self.idle = Some(idle);
         self.stop = Stop::Stopped;
-        // Each frame the port kept in its chains at the stop was reported
-        // lost once, and nothing else was.
+        // Each frame the port's chains held at the stop came up inside the
+        // radio's stop and was reported lost once, and nothing else was.
         let reported = self.lost().saturating_sub(lost);
-        let kept = self
-            .around
-            .port
-            .stopped_in_chains()
-            .len()
-            .saturating_sub(kept);
-        if reported != kept {
+        let came_up = self.around.net.home().len().saturating_sub(home);
+        if reported != came_up {
             self.problems
-                .push("a frame kept by the port at the stop was not reported unknown once");
+                .push("a frame the chains held at the stop was not reported unknown once");
         }
     }
 
@@ -882,24 +883,15 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     /// The MSDUs in each place.
-    fn places(&self) -> (Vec<u32>, Vec<u32>, usize) {
-        // What the port kept in its chains at a stop is the port's, as on
-        // the air.
-        let mut arenas = self.around.port.long_memories();
-        arenas.extend(self.around.port.stopped_in_chains());
-        let waiting = self
-            .around
-            .net
-            .offered
-            .iter()
-            .map(|memory| memory.id)
-            .collect();
+    fn places(&mut self) -> (Vec<u32>, Vec<u32>, usize) {
+        let arenas = self.around.port.long_memories();
+        let waiting = self.around.net.offered();
         (arenas, waiting, self.engine.queued())
     }
 
     fn check(&mut self, rest: Option<Rest>) {
         let (arenas, waiting, queued) = self.places();
-        let home = &self.around.net.home;
+        let home = &self.around.net.home();
         // Memory comes home once: every offered MSDU is in exactly one place.
         let mut sorted = home.clone();
         sorted.sort_unstable();
@@ -941,13 +933,13 @@ impl<'w, 'id> World<'w, 'id> {
         // Nothing waits for a call nobody makes.
         if rest == Some(Rest::Wake(None)) && !self.awaits_an_end() && self.flowing() {
             let before = (
-                self.around.net.home.len(),
+                self.around.net.home().len(),
                 self.around.port.published().len(),
                 self.places(),
             );
             let again = self.engine.round(&mut self.around.turn());
             let after = (
-                self.around.net.home.len(),
+                self.around.net.home().len(),
                 self.around.port.published().len(),
                 self.places(),
             );
@@ -958,6 +950,7 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn check_order(&mut self) {
+        let home = self.around.net.home();
         let published = self.around.port.published();
         for went in published.iter().skip(self.checked) {
             for front in &went.frames {
@@ -976,7 +969,7 @@ impl<'w, 'id> World<'w, 'id> {
                     continue;
                 };
                 let mut expected = self.next[tid].unwrap_or(0);
-                while self.withdrawn_below_a_named_number(tid, expected) {
+                while self.withdrawn_below_a_named_number(&home, tid, expected) {
                     expected += 1;
                 }
                 if sequence != expected {
@@ -998,8 +991,8 @@ impl<'w, 'id> World<'w, 'id> {
     /// Whether `sequence` of `tid` is a number this link drew for an MSDU
     /// that went home before any transmission, below a number told for a
     /// named TID: it named nothing to anyone, and the peer counts from the named
-    /// one.
-    fn withdrawn_below_a_named_number(&self, tid: usize, sequence: u16) -> bool {
+    /// one. `home` is what came up so far.
+    fn withdrawn_below_a_named_number(&self, home: &[u32], tid: usize, sequence: u16) -> bool {
         let named_above = self
             .named
             .iter()
@@ -1022,7 +1015,7 @@ impl<'w, 'id> World<'w, 'id> {
             .iter()
             .flat_map(|went| &went.frames)
             .any(|front| numbered(front) == wanted);
-        let withdrawn = self.around.net.home[home_from..]
+        let withdrawn = home[home_from..]
             .iter()
             .filter_map(|id| self.around.port.front(*id))
             .any(|front| numbered(front) == wanted);
@@ -1032,15 +1025,9 @@ impl<'w, 'id> World<'w, 'id> {
     /// The whole state: the world's, the engine's private fields and the
     /// model port's. Equal keys behave alike.
     fn key(&mut self) -> String {
-        let mut home = self.around.net.home.clone();
+        let mut home = self.around.net.home().clone();
         home.sort_unstable();
-        let waiting: Vec<u32> = self
-            .around
-            .net
-            .offered
-            .iter()
-            .map(|memory| memory.id)
-            .collect();
+        let waiting: Vec<u32> = self.around.net.offered();
         std::format!(
             "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
             (self.left.offers, self.left.losses, self.left.requests),

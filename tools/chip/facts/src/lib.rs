@@ -45,7 +45,6 @@ mod isr_stack;
 mod layers;
 mod model;
 mod pma;
-mod rom;
 pub mod roots;
 pub mod sections;
 pub mod stacks;
@@ -93,8 +92,7 @@ impl From<&str> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// The platform data directory of chip `id`, relative to the root: its
-/// chip layer, modules, boards, stack policy and ROM function
-/// summaries.
+/// chip layer, modules, boards and stack policy.
 pub fn platform_dir(id: &str) -> String {
     format!("chips/{id}/facts")
 }
@@ -194,11 +192,11 @@ pub struct Facts {
     /// How code reaches a core other than core 0; a chip with more than one
     /// core names it.
     pub core_start: Option<CoreStart>,
-    /// The family's PMA CSRs a secondary hart's entry programs.
+    /// The family's PMA CSRs every hart's entry programs.
     pub pma: Option<PmaCsrs>,
-    /// What a secondary hart's generated entry sets up; a chip with more
-    /// than one core names it.
-    pub hart_entry: Option<HartEntry>,
+    /// The PMA chain every hart's entry programs; a chip whose family has
+    /// the PMA CSRs names it.
+    pub pma_chain: Option<PmaChain>,
     /// The staged boot's host contract; a chip with images names it.
     pub staged: Option<StagedBoot>,
     /// Where the host reads why the chip last reset; `None` for a chip whose
@@ -267,7 +265,7 @@ struct Stated {
     placement: Option<Placement>,
     core_start: Option<CoreStart>,
     pma: Option<PmaCsrs>,
-    hart_entry: Option<HartEntry>,
+    pma_chain: Option<PmaChain>,
     staged: Option<StagedBoot>,
     sections: Option<Vec<sections::Section>>,
     link: Option<sections::Link>,
@@ -427,7 +425,7 @@ impl Facts {
             placement: stated.placement,
             core_start: stated.core_start,
             pma: stated.pma,
-            hart_entry: stated.hart_entry,
+            pma_chain: stated.pma_chain,
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
                 (Some(staged), Some(sections)) => {
@@ -522,9 +520,6 @@ impl Facts {
                 .ok_or("`[placement]` names regions of a `[memory]` map the chip lacks")?;
             placement.validate(memory)?;
         }
-        if let Some(rom) = &self.rom {
-            rom.validate_functions()?;
-        }
         if let Some(rom) = &self.rom
             && !self.revisions.contains(&rom.revision)
         {
@@ -539,12 +534,12 @@ impl Facts {
                 "`[core-start]` is named by exactly the chips with more than one core".into(),
             );
         }
-        if (self.properties.cores > 1) != self.hart_entry.is_some() {
+        if self.pma.is_some() != self.pma_chain.is_some() {
             return Err(
-                "`[hart-entry]` is named by exactly the chips with more than one core".into(),
+                "`[pma-chain]` is named by exactly the chips whose family has `[pma]`".into(),
             );
         }
-        if self.hart_entry.is_some() {
+        if self.pma_chain.is_some() {
             Pma::of(&self)?;
         }
         let mut observed = alloc::collections::BTreeSet::new();
@@ -765,6 +760,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_pma_chain_comes_with_the_family_s_pma_csrs_and_without_them_not() {
+        let mut table = load(&mut tracked::Tracked, "esp32s31").unwrap().table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        let mut without_chain = table.clone();
+        without_chain.remove("pma-chain");
+        let error = Facts::from_table("esp32s31", "chip.toml", without_chain).unwrap_err();
+        assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
+        let mut without_csrs = table;
+        without_csrs.remove("pma");
+        let error = Facts::from_table("esp32s31", "chip.toml", without_csrs).unwrap_err();
+        assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
+    }
+
+    #[test]
     fn interrupt_contract_requires_an_explicit_boot_hart() {
         let mut table = load(&mut tracked::Tracked, "esp32s31").unwrap().table;
         for registry in REGISTRY {
@@ -902,7 +913,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n\
+        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nsram = []\n\
              boot = { first-image = 0x2000, first-image-mode = 'dio', header = 'esp-image', \
              start-after-write = 'reset' }\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");

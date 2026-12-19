@@ -375,6 +375,16 @@ impl BootFailureRecord {
                 output(b" words=");
                 decimal(words, &mut output);
             }
+            BootFailure::Pma(failure) => {
+                for (name, value) in [
+                    (&b" index="[..], failure.index),
+                    (b" written=", failure.written),
+                    (b" read=", failure.read),
+                ] {
+                    output(name);
+                    decimal(value as usize, &mut output);
+                }
+            }
             _ => {}
         }
         if let Some(wait) = self.0.wait() {

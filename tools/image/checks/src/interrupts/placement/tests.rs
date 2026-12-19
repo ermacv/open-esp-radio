@@ -49,7 +49,6 @@ fn inventory() -> (InterruptStacks, Analysis) {
             ),
         ]),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
     stacks.frames = analysis
         .functions
@@ -559,7 +558,6 @@ mod terminal {
                 })
                 .collect(),
             code: Vec::new(),
-            summaries: BTreeSet::new(),
         };
         let names: crate::stack::Names = functions
             .iter()

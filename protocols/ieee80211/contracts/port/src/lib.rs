@@ -179,7 +179,7 @@ pub use data::{
     TransmitGate, TransmitPort, TxFacts, TxSlot, TxSlotOf, TxSlotRefused, ValueCommand, tx_slot,
 };
 pub use life::{
-    Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
+    Install, MemoryWhole, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
     RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting,
     StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };

@@ -20,7 +20,7 @@ fn a_dynamic_frame_has_no_record_and_stays_unframed() {
     // LLVM IR whose `dynamic` allocates `n` bytes on its stack, compiled by
     // the pinned `llc` with frame records.
     let elf = fixture("dynamic-frame");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (dynamic, sink) = (address(&analysis, "dynamic"), address(&analysis, "sink"));
     // LLVM records the fixed frame and leaves the dynamic one out: never a
     // record of its fixed part alone.
@@ -78,7 +78,7 @@ fn sp_writes(code: &[u8]) -> Vec<SpWrite> {
 fn a_realigned_frame_counts_its_realignment_slack() {
     // A function whose local is aligned above the stack's alignment.
     let elf = fixture("realigned-frame");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let realigned = address(&analysis, "realigned");
     let code = with_facts(&elf, |image| {
         let function = &analysis.functions[&at(realigned)].function;

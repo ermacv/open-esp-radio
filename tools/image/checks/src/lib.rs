@@ -163,8 +163,6 @@ pub struct CheckOutcome {
     pub sizes: Option<oer_tools_image_report::memory::Measurements>,
     /// Every requested check, by name, with its result.
     pub results: Vec<(String, CheckResult)>,
-    /// The reviewed ROM summaries an analysis applied.
-    pub rom_summaries: BTreeSet<String>,
     /// The frame coverage reviews (their symbols) a stack check applied.
     pub coverage_reviews: BTreeSet<String>,
     /// Partial or conditional results they passed with.
@@ -185,7 +183,7 @@ impl CheckOutcome {
     }
 
     /// Take `piece`'s findings after this outcome's own: its results,
-    /// summaries, reviews and warnings in their order, its parts each at
+    /// reviews and warnings in their order, its parts each at
     /// its place, and its measurements added to these (a piece's stacks
     /// are its own keys).
     fn absorb(&mut self, piece: CheckOutcome) {
@@ -193,7 +191,6 @@ impl CheckOutcome {
         for part in piece.parts {
             self.add(part);
         }
-        self.rom_summaries.extend(piece.rom_summaries);
         self.coverage_reviews.extend(piece.coverage_reviews);
         self.warnings.extend(piece.warnings);
         self.steps.extend(piece.steps);
@@ -869,9 +866,6 @@ impl Gates {
             threads.push(scope.spawn(|| {
                 context.timed("runtime: sizes", |context, piece| {
                     piece.sizes = Some(sizes::measure(context.image, context.profile)?);
-                    piece
-                        .rom_summaries
-                        .extend(context.image.analysis.summaries.iter().cloned());
                     Ok(())
                 })
             }));
@@ -1096,7 +1090,6 @@ impl Gates {
     ) -> Result<CheckOutcome> {
         let mut outcome = CheckOutcome {
             sizes: Some(sizes::measure(&image, input.profile)?),
-            rom_summaries: image.analysis.summaries.iter().cloned().collect(),
             ..CheckOutcome::default()
         };
         outcome

@@ -23,9 +23,8 @@ it.
   rendered from it, and the links read it;
 - `script`: a chip's committed linker scripts, each stage's entry
   (`chips/<chip>/platform/layout/linker/runtime.x`, `bootstrap.x`) and its
-  module's part (`modules/<module>/module.x`: the module's PSRAM and the
-  ROM functions of its revision, `[[rom.functions]]`, each with its pinned
-  `SOURCE:`), from the facts' regions and the family's link rows (`[link]`
+  module's part (`modules/<module>/module.x`: the module's PSRAM, and no
+  ROM symbol), from the facts' regions and the family's link rows (`[link]`
   of `chips/family/facts/layers/family.toml`), rendered by the engine
   (`oer-tools-link-script`). Every line names the fact and the file it
   comes from; what follows from the rows (a span's bounds, a copy's step,
@@ -56,7 +55,7 @@ it.
   entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
   every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
-  `[hart-entry] pma` program `pma::assembly` renders from the model's `Pma`) and its minted `SecondaryEntry` (the root it tail-calls is the
+  `[pma-chain] ranges` program `pma::assembly` renders from the model's `Pma`) and its minted `SecondaryEntry` (the root it tail-calls is the
   image's, `secondary_entry!`), every line's default handler (the linker
   fragment `oer-staged-runtime-vectors.x`, which the runtime's build writes
   and its entry script includes) and the interrupt table's
@@ -68,11 +67,10 @@ it.
   `platform/layout/stack-coverage-reviews.toml`. Every name of a hart's
   runtime stacks and of their sizes is the model's `stacks`: this crate, the
   runtime's entry, the chip profile and the image checks take it from there.
-- ROM functions: a host test scans our S31, shared chip and firmware
-  foreign function declarations and requires exactly the export set of
-  `[[rom.functions]]`, which the module's part declares. Radio ROM and
-  vendor libc/compiler-intrinsic script provenance and forbidden ROM
-  addresses are refused before rendering. The pinned compiler_builtins
+- No ROM function: a host test (`oer-tools-test-layers`) scans our S31,
+  shared chip and firmware foreign function declarations and requires none
+  that our own assembly does not define, as the link provides no ROM
+  symbol. The pinned compiler_builtins
   enables its `mem` routines for bare-metal `-none` targets, including
   S31's `riscv32imafc-unknown-none-elf`.
 - `sections`: from the family's `[[sections]]`, the runtime's declarations

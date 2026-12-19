@@ -69,7 +69,6 @@ pub(crate) fn partial(partial: u32) -> InterruptStacks {
             bytes: None,
             partial,
         }],
-        summaries: BTreeSet::new(),
         handlers: Vec::new(),
         names: BTreeMap::new(),
         image_refusals: Vec::new(),
@@ -142,7 +141,6 @@ pub(crate) fn same_level_handler_placement(handlers: [Function; 2]) -> CodePlace
         traps: Default::default(),
         functions,
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
     let resolutions = Resolutions::new();
     let mut level = stacks.harts[0].exception.clone();

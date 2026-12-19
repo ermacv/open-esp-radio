@@ -80,9 +80,30 @@ right!(
     Stopping
 );
 right!(
-    /// The units the network held are home: what a retirement takes.
+    /// The units the network held are home: the receive half of
+    /// [`MemoryWhole`].
     UnitsHome
 );
+
+/// The port's memory is whole, both directions: every receive unit the
+/// network held is home, and the transmit memory's circulation is reunited
+/// (every buffer back, its four ends given up). What a retirement takes.
+#[must_use = "a retirement takes it"]
+#[derive(Debug)]
+pub struct MemoryWhole<'id> {
+    units: UnitsHome<'id>,
+    _transmit: oer_portable_hand_over::Whole<'id>,
+}
+
+impl<'id> MemoryWhole<'id> {
+    /// The two halves, each its own proof: it cannot refuse.
+    pub const fn new(units: UnitsHome<'id>, transmit: oer_portable_hand_over::Whole<'id>) -> Self {
+        Self {
+            units,
+            _transmit: transmit,
+        }
+    }
+}
 right!(
     /// The installation is retired: what a release takes.
     Retired
@@ -175,10 +196,13 @@ impl<'id> PortKey<'id> {
         UnitsHome { brand: PhantomData }
     }
 
-    /// The installation is retired.
-    pub const fn retire(&self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
+    /// The installation is retired, its memory whole.
+    pub fn retire(&self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id> {
         let Stopped { brand } = stopped;
-        let UnitsHome { brand: _ } = units;
+        let MemoryWhole {
+            units: UnitsHome { brand: _ },
+            _transmit: _,
+        } = memory;
         Retired { brand }
     }
 
@@ -384,7 +408,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
     /// Poll a stop. It always ends in [`Stopped`], with what the hardware
     /// held of every interface ended: its pairwise and group keys, its
     /// receive agreements and its receive rule cleared, the gate shut and
-    /// what was on the air ended.
+    /// what was on the air ended, every body its chains held given up.
     fn poll_stop(
         &mut self,
         stopping: Stopping<'id>,
@@ -398,10 +422,10 @@ pub trait RadioPort<'id>: PortBase<'id> {
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<UnitsHome<'id>>;
 
-    /// Retire the stopped installation, its units home. It cannot refuse.
-    /// Its stop took every interface down; the data's places stay with
-    /// their owner and rest.
-    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id>;
+    /// Retire the stopped installation, its memory whole. It cannot
+    /// refuse. Its stop took every interface down and gave every body it
+    /// held up; the data's places stay with their owner and rest.
+    fn retire(&mut self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id>;
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;

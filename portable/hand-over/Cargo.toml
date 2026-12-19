@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The hand-over between two contexts: a place in a static split once into two ends, no lock and no waker inside; the queue, the latch and the question"
+description = "The hand-over between two contexts: a place in a static split once into two ends, no lock and no waker inside; the queue, the latch, the question and the circulation"
 readme = "README.md"
 
 [dependencies]

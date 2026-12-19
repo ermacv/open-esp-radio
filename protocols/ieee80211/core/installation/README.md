@@ -13,7 +13,7 @@ no restart and no reinstall: a port is installed once.
 `Machine::step(input, now)` returns a `Step` that borrows the machine. A
 step that asks carries the right the call takes and a `Resume`, whose one
 method takes the port contract's own answer (the start's and the retune's
-poll results, `StopPoll`, the data's closing, `UnitsHome`, `Retired`) and returns
+poll results, `StopPoll`, the data's closing, `MemoryWhole`, `Retired`) and returns
 the next step,
 until the step rests (`Step::Rest`: a wake, with the instant of a
 deadline, or the next round). A poll's error is an answer too: a start
@@ -36,16 +36,26 @@ exactly the right its name says; a right a step carries out is the step's,
 and the machine's position is then out until the answer gives the next one.
 A stop lends the stop's right from the step (`Resume::right`); a pump has
 no other way to it (`tests/ui/stop_without_step.rs`, E0599). A retirement
-takes the data's rights and the units home; the release takes the stop's
-right with the retirement, and after it no stop can be written.
+takes the memory whole (`MemoryWhole`: the network's units home and the
+transmit memory's circulation reunited, asked as one, `Step::MemoryHome`);
+the release takes the stop's right with the retirement, and after it no
+stop can be written. A release's request tells this port's binding to end
+(`Tell::EndBinding`), after the network's stop when the release stops it
+(`Tell::StopNetwork`): the binding sends nothing down from then on and
+takes up every transmit buffer and gives its receive units back; a
+retired installation's binding ended at the release that retired it.
 
 A controller asks from its permit, which only the machine makes, typed by
 the radio's position: `LiveStopped` runs the radio, `LiveRunning` retunes
 it under the installation's closed gate, which the request gives the
 machine by value and the machine gives back (`Tell::Gate`, or with the
-stop's ask of a retune) when the retune ends or is stopped; any permit halts
-or releases. So a run of a running radio, a retune without the closed gate,
-a second open request and a request after a release cannot be written; the
+stop's ask of a retune) when the retune ends or is stopped; a live permit
+halts or releases. After a release's request every permit an end returns
+is `Spent`, which asks a release alone: the installation's one future is
+its release, also when the release's deadline passed. So a run of a
+running radio, a retune without the closed gate, a second open request, a
+run, a retune or a halt after a release's request and a request after a
+release cannot be written; the
 machine refuses nothing, and each request is closed by exactly one
 `Ended`. What is waited for is said (`Step::Held`), never an end; only a
 deadline ends a request that waits.
@@ -61,6 +71,6 @@ The crate's test is the model's search over the real machine
 machine built from each state of the model over forged rights
 (`life::forge`, the contract's `test-support` feature) and read back into
 one. The table it finds equals `tests/model-table.txt`, the output of
-`python3 -I design/installation-machine-model-pr2a1.py --table` of the
+`python3 -I design/installation-machine-model-release-only.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.

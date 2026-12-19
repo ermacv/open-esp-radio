@@ -19,9 +19,10 @@ its own: every instant and every arena is its caller's. It holds today:
   `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits. `StoppedData::flows`
   lends the opening's idle queue rights; `FlowingData::stop` answers at
-  once with the port's closing: every link ends, what waits goes home,
-  what the reorder retains goes back, the data's key ends (its removal
-  told, the port's key installed until the rest), and each frame on the
+  once with the port's closing: every link ends, what waits goes up,
+  what the reorder retains goes back, the data's key ends (no end is
+  told: the stop is the end of the run's keys, a write that waited is
+  dropped, and the port's key stays installed until the rest), and each frame on the
   air is reported lost with its fate unknown (`DataLoss::Indeterminate`)
   and stays the port's. Stopped data reads no receive unit: what lands is
   the port's until its stop. `StoppedData::rest` rests every place at
@@ -34,7 +35,9 @@ its own: every instant and every arena is its caller's. It holds today:
   the port's key is installed, with the engine's own wait for the air
   (`KeyWriteIs::{Quiet, Waits}`): a key is written only while nothing
   written under the installed key is on the air, and a write that waits
-  stops the intake. An access point's places are `ApKeys`, a pairwise
+  stops the intake. A write is a change (`IdleKey::change`: the installed
+  key removed, the new one installed) or a removal in a running link
+  (`IdleKey::remove`, a leave's); each ends in `Told::key_ended`. An access point's places are `ApKeys`, a pairwise
   place a client held idle (its clients' keys are its controller's until
   step 16 installs them through the engine); the interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
@@ -102,7 +105,7 @@ by reason (`FlowingData::refusals`): no place to wait and late each have
 their own count. After the data's stop nothing is delivered: what waited
 and what the ring stages go back unread, and the rights come home once
 nothing waits; the units the network holds are the installation machine's
-to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
+to wait for (`UnitsHome`, half of `MemoryWhole`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
 
@@ -137,9 +140,9 @@ queue, whose place it leaves carried; while that queue carries a chain, the
 chain waits. A settlement frees the queue's place. The places are the plane's own
 state, as its books are: no transition takes them out. The data's stop
 calls `DataPlane::close`, which answers at once: what an arena holds
-unpublished goes home (`DataLoss::LeftBehind`), each frame a chain sent is
+unpublished goes up (`DataLoss::LeftBehind`), each frame a chain sent is
 reported lost with its fate unknown (`DataLoss::Indeterminate`) and stays
-in the port's chain, and the queues' places close, giving their rights to
+in the port's chain, whose stop sends its body up, and the queues' places close, giving their rights to
 the port's closing. `DataPlane::rest` rests both long chains' places and
 empties both books at the radio's stop. The rate selection
 answers the kind the plane asks in its own type (`PlanRates::single`, a

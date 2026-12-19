@@ -67,12 +67,7 @@ pub(crate) fn every_pc_debug(elf: &[u8]) -> (Dwarf, TypeFacts) {
 }
 
 /// [`crate::analyze`] of `elf` and its `companions` under `memory` and `control`.
-fn analyze_within(
-    elf: &[u8],
-    companions: &[&[u8]],
-    summaries: &[Summary],
-    control: &mut Work,
-) -> Result<Analysis> {
+fn analyze_within(elf: &[u8], companions: &[&[u8]], control: &mut Work) -> Result<Analysis> {
     let image = ImageFacts::new(elf, &[], control)?;
     let companions = companions
         .iter()
@@ -80,7 +75,7 @@ fn analyze_within(
         .collect::<Result<Vec<_>>>()?;
     let companions: Vec<&ImageFacts<'_>> = companions.iter().collect();
     let (dwarf, _) = crate::read_debug(&std::sync::Arc::from(elf), control)?;
-    crate::analyze(&image, &companions, summaries, &dwarf, control)
+    crate::analyze(&image, &companions, &dwarf, control)
 }
 
 /// [`crate::analyze`] of `elf`, its facts and its debug information read
@@ -89,7 +84,7 @@ fn analyze_within(
 /// analysis through this alone.
 pub(crate) fn analyze_limited(elf: &[u8], limit: u64) -> (Result<Analysis>, u64) {
     let mut control = Work::new(limit);
-    let analysis = analyze_within(elf, &[], &[], &mut control);
+    let analysis = analyze_within(elf, &[], &mut control);
     (analysis, control.spent())
 }
 
@@ -109,22 +104,21 @@ pub(crate) fn prove_and_analyze_limited(
         let control = &mut control;
         let image = ImageFacts::new(elf, &[], control)?;
         let (dwarf, _) = crate::read_debug(&std::sync::Arc::from(elf), control)?;
-        let unknown = crate::analyze(&image, &[], &[], &dwarf, control)?;
+        let unknown = crate::analyze(&image, &[], &dwarf, control)?;
         let entries: Vec<(u32, Option<Address<Image>>)> = entries
             .iter()
             .map(|&(hart, entry)| (hart, entry.map(at)))
             .collect();
         let fact = crate::prove_traps(&image, &unknown, &entries, &dwarf, control)?;
-        let analysis =
-            crate::analyze_with_traps(&image, &[], &[], &dwarf, fact.semantics, control)?;
+        let analysis = crate::analyze_with_traps(&image, &[], &dwarf, fact.semantics, control)?;
         Ok((fact, analysis))
     })();
     (proved, control.spent())
 }
 
 /// [`crate::analyze`] without a work budget.
-pub(crate) fn analyze(elf: &[u8], companions: &[&[u8]], summaries: &[Summary]) -> Result<Analysis> {
-    analyze_within(elf, companions, summaries, &mut Work::new(u64::MAX))
+pub(crate) fn analyze(elf: &[u8], companions: &[&[u8]]) -> Result<Analysis> {
+    analyze_within(elf, companions, &mut Work::new(u64::MAX))
 }
 
 fn functions(elf: &[u8]) -> Result<Vec<Function>> {
@@ -602,7 +596,7 @@ fn a_callee_runs_below_its_call_site_depth() {
         },
         leaf(Some(32)),
     ]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let root = &analysis.functions[&at(TEXT)];
     assert_eq!(root.frame, Some(Offset::new(16)));
     assert_eq!(root.source, Some(FrameSource::StackSizes));
@@ -651,7 +645,7 @@ fn transfers_and_bound(elf: &[u8]) -> (Vec<(u32, Option<u32>, TransferKind)>, Bo
         .collect();
     (
         transfers,
-        analyze(elf, &[], &[]).unwrap().bound(at(TEXT)).unwrap(),
+        analyze(elf, &[]).unwrap().bound(at(TEXT)).unwrap(),
     )
 }
 
@@ -708,7 +702,7 @@ fn an_unresolved_call_leaves_the_bound_unknown_with_its_reason() {
         ],
         frame: Some(16),
     }]);
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(
         bound.unresolved,
@@ -734,7 +728,6 @@ fn every_reason_names_the_proof_it_needs_and_promises_no_stage() {
         Reason::Recursion,
         Reason::NoCandidate,
         Reason::Undecoded,
-        Reason::SummaryOmits,
         Reason::UnpreservedCall,
     ];
     let hints: BTreeSet<&str> = reasons.iter().map(|reason| reason.needs()).collect();
@@ -757,7 +750,7 @@ fn a_declared_exit_ends_the_path_of_a_resolved_transfer_and_any_other_target_sta
         ],
         frame: Some(16),
     };
-    let analysis = analyze(&executable(&[root]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[root]), &[]).unwrap();
     let site = TEXT + 12;
     let exit = 0x5000_0000;
     let bound = |resolutions: &Resolutions| analysis.bound_with(at(TEXT), resolutions).unwrap();
@@ -805,7 +798,7 @@ fn a_resolution_gives_an_unresolved_site_each_of_its_targets() {
         frame: Some(32),
     };
     let elf = executable(&[root, small, large]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let site = TEXT + 12;
     let small = TEXT + 7 * 4;
     let large = small + 3 * 4;
@@ -847,7 +840,7 @@ fn an_empty_candidate_set_is_a_hole() {
         frame: Some(16),
     };
     let elf = executable(&[root]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let site = TEXT + 12;
     let mut found = Resolutions::new();
     found.add(at(site), Fact::FieldType, []);
@@ -885,7 +878,7 @@ fn a_refusal_is_a_hole_of_every_bound_its_scope_reaches() {
         words: vec![SP_DOWN_16, SP_UP_16, RET],
         frame: Some(16),
     };
-    let analysis = analyze(&executable(&[root, small, alone]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[root, small, alone]), &[]).unwrap();
     let site = TEXT + 12;
     let small = TEXT + 7 * 4;
     let alone = small + 3 * 4;
@@ -965,7 +958,6 @@ fn a_trap_return_closes_the_local_graph_as_a_return() {
                 frame: None,
             }]),
             &[],
-            &[],
         )
         .unwrap();
         let facts = &analysis.functions[&at(TEXT)];
@@ -995,7 +987,6 @@ fn a_load_of_sp_followed_only_by_an_exit_hands_the_stack_back() {
                 words,
                 frame: None,
             }]),
-            &[],
             &[],
         )
         .unwrap();
@@ -1061,7 +1052,7 @@ fn an_installed_trap_entrys_depth_joins_every_bound() {
         words: vec![SP_DOWN_32, SP_UP_32, RET],
         frame: Some(32),
     };
-    let analysis = analyze(&executable(&[root, entry]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[root, entry]), &[]).unwrap();
     let entry = TEXT + 3 * 4;
     let mut resolutions = Resolutions::new();
     assert_eq!(
@@ -1104,7 +1095,7 @@ fn installed_bound(entry_words: Vec<u32>, callee_words: Option<Vec<u32>>) -> Res
             frame: None,
         });
     }
-    let analysis = analyze(&executable(&symbols), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&symbols), &[]).unwrap();
     let mut resolutions = Resolutions::new();
     resolutions.add_installed_entry(at(TEXT + 3 * 4));
     analysis.bound_with(at(TEXT), &resolutions)
@@ -1179,7 +1170,7 @@ fn recursion_leaves_the_bound_unknown() {
         ],
         frame: Some(16),
     }]);
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(bound.reasons(), BTreeMap::from([(Reason::Recursion, 1)]));
 }
@@ -1187,13 +1178,13 @@ fn recursion_leaves_the_bound_unknown() {
 #[test]
 fn an_observed_depth_beyond_the_frame_record_fails() {
     let image = executable(&[leaf(Some(16))]);
-    let error = analyze(&image, &[], &[]).unwrap_err();
+    let error = analyze(&image, &[]).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity);
 }
 
 #[test]
 fn a_complete_graph_without_a_record_gives_the_observed_frame() {
-    let analysis = analyze(&executable(&[leaf(None)]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[leaf(None)]), &[]).unwrap();
     let facts = &analysis.functions[&at(TEXT)];
     assert_eq!(
         (facts.frame, facts.source),
@@ -1215,7 +1206,7 @@ fn a_resolved_external_tail_closes_an_unframed_trampoline() {
         },
         leaf(None),
     ]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let facts = &analysis.functions[&at(TEXT)];
     assert_eq!(
         (facts.frame, facts.source),
@@ -1245,7 +1236,7 @@ fn an_external_tail_does_not_hide_unknown_targets_stack_writes_or_decode_gaps() 
             },
             leaf(None),
         ]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         assert_eq!(analysis.functions[&at(TEXT)].frame, None);
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None);
@@ -1278,7 +1269,7 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
     // read, and its hole stands for the rest.
     const LONGER_THAN_32_BITS: u32 = 0x0000_001f;
     for word in [CUSTOM_0, LONGER_THAN_32_BITS] {
-        let analysis = analyze(&holding(word), &[], &[]).unwrap();
+        let analysis = analyze(&holding(word), &[]).unwrap();
         assert_eq!(analysis.functions[&at(TEXT)].frame, Some(Offset::new(16)));
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{word:#010x}");
@@ -1291,7 +1282,7 @@ fn an_undecoded_encoding_leaves_a_recorded_function_s_bound_partial() {
     // Decoded words that transfer no control keep the number: `wfi` is the
     // decoder's, as `fence.i` and `mret` are.
     for word in [WFI, FENCE_I, MRET] {
-        let bound = analyze(&holding(word), &[], &[])
+        let bound = analyze(&holding(word), &[])
             .unwrap()
             .bound(at(TEXT))
             .unwrap();
@@ -1315,7 +1306,7 @@ fn a_frame_set_by_a_shift_add_of_a_constant_is_observed() {
             words: vec![LI_DOWN, shift_add, LI_UP, shift_add, RET],
             frame: None,
         }]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         let facts = &analysis.functions[&at(TEXT)];
         assert!(facts.complete, "{shift_add:#x}");
         assert_eq!(facts.observed, Some(Offset::new(frame)), "{shift_add:#x}");
@@ -1335,7 +1326,7 @@ fn a_frame_is_observed_across_fence_i_without_a_record() {
         words: vec![SP_DOWN_16, SAVE_RA, FENCE_I, LOAD_RA, SP_UP_16, RET],
         frame: None,
     }]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert_eq!(
         analysis.functions[&at(TEXT)].observed,
         Some(Offset::new(16))
@@ -1348,7 +1339,7 @@ fn a_frame_is_observed_across_fence_i_without_a_record() {
 #[test]
 fn a_table_jump_in_a_function_s_code_refuses_the_analysis() {
     for (word, name) in [(CM_JALT_NOP, "cm.jalt 32"), (CM_JT_NOP, "cm.jt 5")] {
-        let error = analyze(&holding(word), &[], &[]).unwrap_err();
+        let error = analyze(&holding(word), &[]).unwrap_err();
         assert_eq!(error.code, ErrorCode::Incompatible, "{name}");
         assert!(
             error
@@ -1365,11 +1356,7 @@ fn a_table_jump_s_bytes_in_a_data_object_refuse_nothing() {
     // The same bytes as words of a sized address table: not code.
     let elf = image(&[leaf(Some(32))], &[CM_JALT_NOP, CM_JT_NOP], true);
     assert_eq!(
-        analyze(&elf, &[], &[])
-            .unwrap()
-            .bound(at(TEXT))
-            .unwrap()
-            .bytes,
+        analyze(&elf, &[]).unwrap().bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(32))
     );
 }
@@ -1465,11 +1452,7 @@ fn a_bounded_jump_table_reads_exactly_its_entries() {
     let image = image(&[dispatch(true)], &[TEXT + 32, TEXT + 36, 0x5000], false);
     assert_eq!(swept(&image).unwrap().transfers, []);
     assert_eq!(
-        analyze(&image, &[], &[])
-            .unwrap()
-            .bound(at(TEXT))
-            .unwrap()
-            .bytes,
+        analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(0))
     );
 }
@@ -1487,7 +1470,7 @@ fn a_bounded_table_entry_out_of_the_function_is_a_jump() {
         transfers,
         [(at(TEXT + 28), Some(at(0x5000)), TransferKind::Tail)]
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.reasons(), BTreeMap::from([(Reason::OutsideImage, 1)]));
 }
 
@@ -1525,7 +1508,7 @@ fn a_table_base_set_before_an_exit_is_found_by_its_dispatch_record() {
         false,
     );
     assert!(swept(&image).unwrap().jumps.is_empty());
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].complete);
     assert_eq!(
         analysis.bound(at(TEXT)).unwrap().bytes,
@@ -1546,7 +1529,7 @@ fn a_shift_add_jump_table_reads_exactly_its_entries() {
         swept.jumps,
         [(at(TEXT + 28), vec![at(TEXT + 32), at(TEXT + 36)])]
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(0)));
 }
 
@@ -1557,7 +1540,7 @@ fn a_shift_add_jump_table_without_a_bound_stays_unknown() {
         &[TEXT + 24, TEXT + 28],
         false,
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(
         bound.unresolved,
@@ -1579,7 +1562,7 @@ fn a_labelled_table_indexed_by_shift_add_is_read_from_its_relocations() {
         swept.jumps,
         [(at(TEXT + 20), vec![at(TEXT + 24), at(TEXT + 28)])]
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(0)));
 }
 
@@ -1627,7 +1610,7 @@ fn a_byte_zero_extension_bounds_a_table_by_256_entries() {
         let swept = swept(&image).unwrap();
         assert_eq!(swept.jumps.len(), 1, "{bound:#010x}");
         assert_eq!(swept.jumps[0].1.len(), 256, "{bound:#010x}");
-        let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+        let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, Some(Offset::new(0)));
     }
 }
@@ -1637,7 +1620,7 @@ fn an_unbounded_jump_table_stays_unknown() {
     // Without a bound or a sized table object, entries past the readable
     // ones could leave the function.
     let image = image(&[dispatch(false)], &[TEXT + 24, TEXT + 28], false);
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(
         bound.unresolved,
@@ -1648,7 +1631,7 @@ fn an_unbounded_jump_table_stays_unknown() {
 #[test]
 fn a_jump_through_a_sized_table_object_keeps_only_entries_out_of_the_function() {
     let image = image(&[dispatch(false)], &[TEXT + 24, 0x5000], true);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let jumps: Vec<_> = analysis.functions[&at(TEXT)]
         .transfers
         .iter()
@@ -1698,7 +1681,7 @@ fn a_call_through_a_constant_table_object_reaches_every_entry() {
         &[small, large, small],
         true,
     );
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let calls: Vec<_> = analysis.functions[&at(TEXT)]
         .transfers
         .iter()
@@ -1752,7 +1735,7 @@ fn a_table_base_rewritten_before_the_call_stays_unresolved() {
         &[TEXT, TEXT],
         true,
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(bound.reasons(), BTreeMap::from([(Reason::LoadedCall, 1)]));
 }
@@ -1787,7 +1770,7 @@ fn analysed_jump_targets_inside_the_function_are_not_transfers() {
         &[TEXT + 36, leaf_address],
         false,
     );
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let jumps: Vec<_> = analysis.functions[&at(TEXT)]
         .transfers
         .iter()
@@ -1825,9 +1808,9 @@ fn a_call_into_a_companion_runs_below_its_site() {
         false,
     );
     let companion = placed(rom, &[leaf(None)], &[], false, false);
-    let alone = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let alone = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(alone.reasons(), BTreeMap::from([(Reason::OutsideImage, 1)]));
-    let with_rom = analyze(&image, &[&companion], &[]).unwrap();
+    let with_rom = analyze(&image, &[&companion]).unwrap();
     assert_eq!(
         with_rom.functions[&at(rom)].source,
         Some(FrameSource::Observed)
@@ -1843,7 +1826,7 @@ fn a_call_into_a_companion_runs_below_its_site() {
 #[test]
 fn companions_may_not_overlap() {
     let image = executable(&[leaf(Some(32))]);
-    let error = analyze(&image, &[&image], &[]).unwrap_err();
+    let error = analyze(&image, &[&image]).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity);
 }
 
@@ -1877,7 +1860,7 @@ fn a_zero_table_entry_is_an_empty_slot_not_a_call() {
         &[leaf_address, 0],
         true,
     );
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let calls: Vec<_> = analysis.functions[&at(TEXT)]
         .transfers
         .iter()
@@ -1924,7 +1907,7 @@ fn a_labelled_jump_table_is_read_from_its_relocations() {
         swept.jumps,
         [(at(TEXT + 20), vec![at(TEXT + 24), at(TEXT + 28)])]
     );
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(0)));
 }
 
@@ -1939,7 +1922,7 @@ fn a_labelled_dispatch_at_a_constant_names_its_table() {
     };
     let labelled = labelled(&[dispatch(false)], &table);
     assert_eq!(swept(&labelled).unwrap().compiler_tables, [dispatch_of]);
-    let analysis = analyze(&labelled, &[], &[]).unwrap();
+    let analysis = analyze(&labelled, &[]).unwrap();
     assert_eq!(analysis.functions[&at(TEXT)].jump_tables, [dispatch_of]);
     // An unlabelled table of known length is no compiler's jump table.
     let bounded = image(&[dispatch(true)], &[TEXT + 32, TEXT + 36], false);
@@ -1973,7 +1956,7 @@ fn spilled_dispatch() -> Symbol {
 #[test]
 fn a_table_dispatched_through_a_stack_slot_is_its_unresolved_jump_s_hole_alone() {
     let image = labelled(&[spilled_dispatch()], &[TEXT + 40, TEXT + 44]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     // Neither the sweep nor the value analysis knows the base: the jump
     // stays unresolved, through the word it loaded.
     let unresolved: Vec<_> = analysis.functions[&at(TEXT)]
@@ -2008,7 +1991,7 @@ fn a_relocation_that_disagrees_with_its_word_fails() {
         .position(|w| w == entry)
         .expect("the first entry's relocation");
     image[at + 8..at + 12].copy_from_slice(&(TEXT + 20).to_le_bytes());
-    let error = analyze(&image, &[], &[]).unwrap_err();
+    let error = analyze(&image, &[]).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity);
 }
 
@@ -2017,9 +2000,9 @@ fn a_labelled_table_completes_the_control_flow_graph() {
     // The table's entries become edges of the value analysis's graph, so its
     // arms are analysed; without them the graph stops at the jump.
     let table = [TEXT + 24, TEXT + 28];
-    let known = analyze(&labelled(&[dispatch(false)], &table), &[], &[]).unwrap();
+    let known = analyze(&labelled(&[dispatch(false)], &table), &[]).unwrap();
     assert!(known.functions[&at(TEXT)].complete);
-    let unknown = analyze(&image(&[dispatch(false)], &table, false), &[], &[]).unwrap();
+    let unknown = analyze(&image(&[dispatch(false)], &table, false), &[]).unwrap();
     assert!(!unknown.functions[&at(TEXT)].complete);
 }
 
@@ -2044,86 +2027,6 @@ fn calls_rom() -> Vec<u8> {
         &[],
         false,
     )
-}
-
-fn summary(name: &str, address: u32, frame: u64) -> Summary {
-    Summary {
-        name: name.into(),
-        address: at(address),
-        frame,
-        calls: Vec::new(),
-    }
-}
-
-#[test]
-fn a_summary_stands_for_a_companion_function_the_code_does_not_bound() {
-    let rom = placed(ROM, &[dispatch(false)], &[], false, false);
-    let image = calls_rom();
-    let alone = analyze(&image, &[&rom], &[])
-        .unwrap()
-        .bound(at(TEXT))
-        .unwrap();
-    assert_eq!(alone.bytes, None);
-    let analysis = analyze(&image, &[&rom], &[summary("dispatch", ROM, 0)]).unwrap();
-    assert_eq!(
-        analysis.functions[&at(ROM)].source,
-        Some(FrameSource::Summary)
-    );
-    assert_eq!(analysis.summaries, BTreeSet::from(["dispatch".to_owned()]));
-    assert_eq!(
-        analysis.bound(at(TEXT)).unwrap().bytes,
-        Some(Offset::new(16))
-    );
-}
-
-/// A companion at `ROM` whose `dispatch` calls `leaf` (at `ROM + 32`) and
-/// its own `ret` at `ROM + 28`, then jumps through `a0`, which nothing
-/// resolves.
-fn rom_calling_leaf() -> Vec<u8> {
-    let dispatch = Symbol {
-        name: "dispatch",
-        words: vec![
-            SP_DOWN_16,
-            SAVE_RA,
-            call(ROM + 8, ROM + 32),
-            call(ROM + 12, ROM + 28),
-            LOAD_RA,
-            SP_UP_16,
-            0x0005_0067, // jalr zero, 0(a0)
-            RET,
-        ],
-        frame: None,
-    };
-    placed(ROM, &[dispatch, leaf(None)], &[], false, false)
-}
-
-#[test]
-fn a_summary_that_leaves_out_a_resolved_callee_is_refused() {
-    let rom = rom_calling_leaf();
-    let image = calls_rom();
-    let refused = analyze(&image, &[&rom], &[summary("dispatch", ROM, 16)]).unwrap();
-    assert!(refused.summaries.is_empty());
-    let facts = &refused.functions[&at(ROM)];
-    assert_ne!(facts.source, Some(FrameSource::Summary));
-    // The call of `leaf` is the hole; the call of the function's own code
-    // is not.
-    assert_eq!(facts.holes, [(at(ROM + 8), Reason::SummaryOmits)]);
-    let bound = refused.bound(at(TEXT)).unwrap();
-    assert_eq!(bound.bytes, None);
-    assert!(
-        bound
-            .unresolved
-            .contains(&(Place::Site(at(ROM + 8)), Reason::SummaryOmits))
-    );
-    // Naming the callee admits the summary: root's 16 bytes, the summary's
-    // 16, then `leaf`'s 32 below the summary's frame.
-    let mut naming = summary("dispatch", ROM, 16);
-    naming.calls = vec!["leaf".into()];
-    let applied = analyze(&image, &[&rom], &[naming]).unwrap();
-    assert_eq!(applied.summaries, BTreeSet::from(["dispatch".to_owned()]));
-    assert!(applied.functions[&at(ROM)].holes.is_empty());
-    let bound = applied.bound(at(TEXT)).unwrap();
-    assert_eq!(bound.bytes, Some(Offset::new(64)));
 }
 
 /// `jal t0, target` at `site`: a call linking the alternate link register.
@@ -2167,7 +2070,7 @@ fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
         words: vec![SP_DOWN_16, RETURN_T0],
         frame: None,
     };
-    let analysis = analyze(&calls_through_t0(save), &[], &[]).unwrap();
+    let analysis = analyze(&calls_through_t0(save), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT + 28)].keeps_sp);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
@@ -2181,7 +2084,7 @@ fn a_call_through_t0_is_unresolved_unless_its_callee_keeps_sp() {
         words: vec![0x0006_8793, RETURN_T0], // mv a5, a3
         frame: None,
     };
-    let analysis = analyze(&calls_through_t0(outlined), &[], &[]).unwrap();
+    let analysis = analyze(&calls_through_t0(outlined), &[]).unwrap();
     assert!(analysis.functions[&at(TEXT + 28)].keeps_sp);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(48)));
@@ -2201,24 +2104,14 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
         frame: None,
     };
     // Every condition holds: the jump returns, the bound stands.
-    let analysis = analyze(
-        &calls_through_t0(outlined(vec![MV_A5_A3, RETURN_T0])),
-        &[],
-        &[],
-    )
-    .unwrap();
+    let analysis = analyze(&calls_through_t0(outlined(vec![MV_A5_A3, RETURN_T0])), &[]).unwrap();
     assert!(analysis.functions[&at(callee)].holes.is_empty());
     assert_eq!(
         analysis.bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(48))
     );
     // It writes `t0`.
-    let analysis = analyze(
-        &calls_through_t0(outlined(vec![LI_T0_1, RETURN_T0])),
-        &[],
-        &[],
-    )
-    .unwrap();
+    let analysis = analyze(&calls_through_t0(outlined(vec![LI_T0_1, RETURN_T0])), &[]).unwrap();
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert!(
@@ -2228,7 +2121,7 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
         "{bound:?}"
     );
     // It has another way out.
-    let analysis = analyze(&calls_through_t0(outlined(vec![RETURN_T0, RET])), &[], &[]).unwrap();
+    let analysis = analyze(&calls_through_t0(outlined(vec![RETURN_T0, RET])), &[]).unwrap();
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert!(
         bound
@@ -2257,7 +2150,7 @@ fn a_jump_through_t0_is_a_return_only_by_rule_3() {
             },
             outlined(vec![MV_A5_A3, RETURN_T0]),
         ]);
-        let analysis = analyze(&elf, &[], &[]).unwrap();
+        let analysis = analyze(&elf, &[]).unwrap();
         assert_eq!(
             analysis.functions[&at(callee)].holes,
             [(at(callee + 4), Reason::IndirectJump)],
@@ -2299,7 +2192,7 @@ fn a_jump_through_t0_of_a_function_whose_address_is_made_is_no_return() {
             objects: &[("holder", 0, 4)],
         },
     );
-    let analysis = analyze(&held, &[], &[]).unwrap();
+    let analysis = analyze(&held, &[]).unwrap();
     assert_eq!(
         analysis.functions[&at(callee)].holes,
         [(at(callee + 4), Reason::IndirectJump)]
@@ -2314,7 +2207,7 @@ fn a_jump_through_t0_of_a_function_whose_address_is_made_is_no_return() {
             objects: &[("holder", 0, 4)],
         },
     );
-    let analysis = analyze(&unheld, &[], &[]).unwrap();
+    let analysis = analyze(&unheld, &[]).unwrap();
     assert!(analysis.functions[&at(callee)].holes.is_empty());
 }
 
@@ -2346,12 +2239,12 @@ fn rom_saving() -> Vec<u8> {
 }
 
 #[test]
-fn a_summary_s_calls_run_below_its_frame_whatever_depth_its_entry_measured() {
+fn a_companion_s_millicode_call_is_outside_the_preserved_register_contract() {
     let rom = rom_saving();
     let image = calls_rom();
-    let alone = analyze(&image, &[&rom], &[]).unwrap();
-    // The value analysis measures 0 at the entry's `jal t0`, the summary's
-    // site, and keeps `sp` there across it.
+    let alone = analyze(&image, &[&rom]).unwrap();
+    // The value analysis measures 0 at the entry's `jal t0` and keeps `sp`
+    // there across it.
     assert_eq!(
         alone.functions[&at(ROM)].site_depths.get(&at(ROM)),
         Some(&Offset::new(0))
@@ -2362,86 +2255,6 @@ fn a_summary_s_calls_run_below_its_frame_whatever_depth_its_entry_measured() {
             .unresolved
             .contains(&(Place::Site(at(ROM)), Reason::UnpreservedCall))
     );
-    let mut reviewed = summary("saving", ROM, 16);
-    reviewed.calls = vec!["save".into(), "leaf".into()];
-    let analysis = analyze(&image, &[&rom], &[reviewed]).unwrap();
-    assert_eq!(
-        analysis.functions[&at(ROM)].source,
-        Some(FrameSource::Summary)
-    );
-    // root's 16 bytes, the summary's 16, then `leaf`'s 32 below them.
-    let bound = analysis.bound(at(TEXT)).unwrap();
-    assert_eq!(bound.bytes, Some(Offset::new(64)));
-}
-
-#[test]
-fn a_summary_stands_for_an_undecoded_encoding() {
-    let rom = placed(
-        ROM,
-        &[Symbol {
-            name: "opaque",
-            words: vec![CUSTOM_0, RET],
-            // A record bounds the frame, yet the hole keeps the machine
-            // code from bounding the function.
-            frame: Some(8),
-        }],
-        &[],
-        false,
-        false,
-    );
-    let analysis = analyze(&calls_rom(), &[&rom], &[summary("opaque", ROM, 8)]).unwrap();
-    assert!(analysis.functions[&at(ROM)].holes.is_empty());
-    let bound = analysis.bound(at(TEXT)).unwrap();
-    assert_eq!(bound.bytes, Some(Offset::new(24)));
-}
-
-#[test]
-fn a_summary_must_agree_with_code_the_analysis_bounds() {
-    let rom = placed(ROM, &[leaf(None)], &[], false, false);
-    let image = calls_rom();
-    assert!(analyze(&image, &[&rom], &[summary("leaf", ROM, 32)]).is_ok());
-    let error = analyze(&image, &[&rom], &[summary("leaf", ROM, 16)]).unwrap_err();
-    assert_eq!(error.code, ErrorCode::Integrity);
-}
-
-#[test]
-fn a_summary_must_name_its_function_s_address() {
-    let rom = placed(ROM, &[leaf(None)], &[], false, false);
-    let image = calls_rom();
-    for wrong in [summary("leaf", ROM + 4, 32), summary("other", ROM, 32)] {
-        let error = analyze(&image, &[&rom], &[wrong]).unwrap_err();
-        assert_eq!(error.code, ErrorCode::Integrity);
-    }
-}
-
-#[test]
-fn a_summary_the_image_does_not_reach_is_unused() {
-    // Another image of the platform may reach it; the platform's audit
-    // fails on a summary no image uses.
-    let rom = placed(ROM, &[leaf(None)], &[], false, false);
-    let image = executable(&[leaf(Some(32))]);
-    let analysis = analyze(&image, &[&rom], &[summary("leaf", ROM, 32)]).unwrap();
-    assert!(analysis.summaries.is_empty());
-    assert_eq!(
-        analysis.functions[&at(ROM)].source,
-        Some(FrameSource::Observed)
-    );
-}
-
-#[test]
-fn the_platform_rom_summaries_parse() {
-    let sources = [include_str!(
-        "../../../../chips/esp32s31/facts/rom-functions.toml"
-    )];
-    assert!(!sources.is_empty());
-    for text in sources {
-        assert!(
-            parse_summaries(text)
-                .unwrap()
-                .iter()
-                .any(|s| s.name == "memset")
-        );
-    }
 }
 
 #[test]
@@ -2906,7 +2719,7 @@ fn constant_arguments_collect_a_register_at_every_direct_call() {
             frame: Some(0),
         },
     ]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     assert_eq!(
         analysis.constant_arguments(at(callee), 1).unwrap(),
         BTreeSet::from([0x1234, 0x5678])
@@ -2951,7 +2764,7 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
 #[test]
 fn a_type_named_in_another_crate_or_unit_still_matches() {
     let elf = fixture("shared-library");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
         functions(&elf)
@@ -2994,7 +2807,7 @@ fn a_type_named_in_another_crate_or_unit_still_matches() {
 #[test]
 fn a_merged_function_of_another_type_stays_a_candidate() {
     let elf = fixture("merged");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
         functions(&elf)
@@ -3037,7 +2850,7 @@ fn a_merged_function_of_another_type_stays_a_candidate() {
 #[test]
 fn a_function_of_a_unit_without_types_stays_a_candidate() {
     let elf = fixture("limited-library");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
         functions(&elf)
@@ -3076,7 +2889,7 @@ fn a_function_of_a_unit_without_types_stays_a_candidate() {
 #[test]
 fn the_census_finds_the_one_waker_vtable_and_charges_its_reads() {
     let elf = fixture("waker");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     census(&elf, &dwarf, &types, &analysis)
         .unwrap()
@@ -3107,7 +2920,7 @@ fn census(
 /// The census of the fixture `name`.
 fn census_of(name: &str) -> Result<Option<[u32; 4]>> {
     let elf = fixture(name);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     census(&elf, &dwarf, &types, &analysis)
 }
@@ -3130,7 +2943,7 @@ fn a_second_waker_vtable_fails_the_image() {
 fn a_waker_vtable_in_writable_data_is_counted() {
     // `VTABLE` is `static mut`.
     let elf = fixture("writable-vtable");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let vtable = census(&elf, &dwarf, &types, &analysis)
         .unwrap()
@@ -3193,7 +3006,7 @@ fn a_typed_waker_vtable_without_its_layout_fails_the_census() {
 /// clone function untyped.
 fn untyped_census(name: &str) -> (Result<Option<[u32; 4]>>, bool) {
     let elf = fixture(name);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (dwarf, types) = debug(&elf);
     let census = census(&elf, &dwarf, &types, &analysis);
     let untyped =
@@ -3251,7 +3064,7 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
         frame: Some(32),
     };
     let elf = executable(&[small, large]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (small, large) = (TEXT, TEXT + 12);
     let entry = |line, level, core, handler| TableEntry {
         kind: Kind::Routed {
@@ -3380,7 +3193,7 @@ fn a_hart_stacks_one_interrupt_per_level_and_an_exception() {
 #[test]
 fn a_call_through_a_static_preserves_functions_with_unknown_stores() {
     let elf = fixture("hook");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |name: &str| {
         functions(&elf)
@@ -3482,7 +3295,7 @@ fn only_an_instruction_that_lowers_the_level_breaks_the_nesting_rule() {
         frame: Some(16),
     };
     let elf = executable(&[benign, returns, next, caller]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let drops = |root| analysis.bound(at(root)).unwrap().level_drops;
     assert_eq!(drops(benign_at), []);
     assert_eq!(drops(returns_at), [(at(returns_at), LevelDrop::Return)]);
@@ -3554,7 +3367,7 @@ fn a_bound_assumes_what_the_resolutions_it_takes_assume() {
         frame: Some(0),
     };
     let elf = executable(&[caller, callee]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (caller, callee, site) = (TEXT, TEXT + 24, TEXT + 8);
     let assumed = |fact| {
         let mut resolutions = Resolutions::new();
@@ -3620,7 +3433,7 @@ fn a_bound_names_what_it_reaches_and_each_function_its_floating_point() {
         frame: Some(16),
     };
     let elf = executable(&[float, caller]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     assert_eq!(
         analysis.functions[&at(TEXT)].float_sites,
         [at(TEXT), at(TEXT + 4)]
@@ -3636,19 +3449,9 @@ fn a_bound_names_what_it_reaches_and_each_function_its_floating_point() {
 fn the_work_budget_bounds_the_analysis() {
     let image = executable(&[leaf(None)]);
     let facts = ImageFacts::new(&image, &[], &mut Work::new(u64::MAX)).unwrap();
-    let error =
-        crate::analyze(&facts, &[], &[], &UnknownCallBehavior, &mut Work::new(1)).unwrap_err();
+    let error = crate::analyze(&facts, &[], &UnknownCallBehavior, &mut Work::new(1)).unwrap_err();
     assert_eq!(error.code, ErrorCode::ResourceLimited, "{error:?}");
-    assert!(
-        crate::analyze(
-            &facts,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX)
-        )
-        .is_ok()
-    );
+    assert!(crate::analyze(&facts, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX)).is_ok());
 }
 
 #[test]
@@ -3952,7 +3755,7 @@ fn the_typed_storage_audit_takes_the_source_symbol_of_either_kind() {
             // typed-storage audit prefers this source identity over f+4.
             bytes[symbol_at + 12] = 0x10;
         }
-        let analysis = analyze(&bytes, &[], &[]).unwrap();
+        let analysis = analyze(&bytes, &[]).unwrap();
         with_facts(&bytes, |image| {
             let use_ = &image.address_uses()[0];
             let typed = function_use(use_, &analysis)?.unwrap();
@@ -3992,7 +3795,7 @@ fn main_and_companion_address_uses_keep_independent_elf_identities() {
         .unwrap()
         .file_offset as usize;
     companion[symtab + 16 + 14..symtab + 16 + 16].copy_from_slice(&2_u16.to_le_bytes());
-    let analysis = analyze(&main, &[&companion], &[]).unwrap();
+    let analysis = analyze(&main, &[&companion]).unwrap();
     with_facts(&main, |main| {
         with_facts(&companion, |companion| {
             use crate::relocations::function_use;
@@ -4037,7 +3840,7 @@ fn removing_unproven_declaration_exclusion_exposes_an_unresolved_callee() {
     // The hook program with `deep` exported, and calling a function
     // pointer it makes from its argument.
     let elf = fixture("hook-exposed-callee");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let (_, types) = debug(&elf);
     let named = |needle: &str| {
         analysis
@@ -4190,7 +3993,7 @@ fn a_jump_through_another_register_without_a_known_table_leaves_its_site_open() 
         words: vec![JUMP_A1],
         frame: Some(0),
     }]);
-    let bound = analyze(&image, &[], &[]).unwrap().bound(at(TEXT)).unwrap();
+    let bound = analyze(&image, &[]).unwrap().bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(
         bound.unresolved,
@@ -4208,7 +4011,7 @@ fn an_image_that_declares_no_set_is_refused() {
             frame: Some(16),
         }],
     );
-    let refused = analyze(&image, &[], &[]).expect_err("no set to decode it by");
+    let refused = analyze(&image, &[]).expect_err("no set to decode it by");
     assert_eq!(refused.code, ErrorCode::Incompatible);
     assert_eq!(
         refused.message,
@@ -4226,7 +4029,7 @@ fn an_encoding_outside_the_declared_set_is_a_hole_of_its_own_with_what_it_needs(
         words: vec![SP_DOWN_16, SAVE_RA, MUL_A0_A0_A1, LOAD_RA, SP_UP_16, RET],
         frame: Some(16),
     };
-    let analysis = analyze(&declaring(Some("rv32i"), &[root()]), &[], &[]).unwrap();
+    let analysis = analyze(&declaring(Some("rv32i"), &[root()]), &[]).unwrap();
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
     assert_eq!(
@@ -4239,7 +4042,7 @@ fn an_encoding_outside_the_declared_set_is_a_hole_of_its_own_with_what_it_needs(
         )]
     );
     // Declared, the same code is no finding.
-    let declared = analyze(&declaring(Some("rv32im"), &[root()]), &[], &[]).unwrap();
+    let declared = analyze(&declaring(Some("rv32im"), &[root()]), &[]).unwrap();
     assert_eq!(
         declared.bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(16))

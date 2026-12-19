@@ -24,7 +24,7 @@ use core::task::{Context, Poll};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, DataPlanePort, RadioPort, StopFrom, Stopped, TransmitPort,
+    ByCategory, DataPlanePort, MemoryWhole, RadioPort, StopFrom, Stopped, TransmitPort, UnitsHome,
 };
 use oer_protocols_ieee80211_core_installation::{
     Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
@@ -50,13 +50,24 @@ pub trait Parties<'id, P: DataPlanePort<'id>> {
     fn stop_data(&mut self) -> <P as RadioPort<'id>>::Closing;
     /// The data plane: each place writes its rest by the radio's
     /// `Stopped`, lent; a gate open or closing at the stop comes back
-    /// closed to the controller. What the port's chains held stays the
-    /// port's.
+    /// closed to the controller. What the port's chains held came up
+    /// inside the radio's stop.
     fn rest(&mut self, stopped: &Stopped<'id>);
     /// A message to its party: the controller's tokens' end or its closed
-    /// gate back, the network's stop, or the data plane's flow with its
-    /// idle queue rights.
+    /// gate back, the network's stop, the binding's end, or the data
+    /// plane's flow with its idle queue rights.
     fn tell(&mut self, tell: Tell<'id, IdleOf<'id, P>>);
+    /// The binding, after its end, asked with the port's proof that the
+    /// network's units are home: the memory whole, its transmit buffers all
+    /// up and their circulation reunited. Pending, with the binding's wake,
+    /// while a buffer is still out; the units' proof is the port's to give
+    /// again. The binding's reunion is made only into its answer, so no
+    /// half of the memory is left in the pump's hands.
+    fn memory_whole(
+        &mut self,
+        units: UnitsHome<'id>,
+        cx: &mut Context<'_>,
+    ) -> Poll<MemoryWhole<'id>>;
     /// The controller: the one end of its open request, or the release's.
     fn ended(&mut self, ended: Ended<'id>);
     /// The controller: the run was interrupted, since the port needs a stop.
@@ -122,11 +133,16 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                 parties.rest(resume.stopped());
                 resume.go()
             }
-            Step::UnitsHome(resume) => match port.poll_units_home(cx) {
-                Poll::Ready(units) => resume.home(units),
+            // The binding is asked only with the units home: its answer is
+            // the whole memory or nothing.
+            Step::MemoryHome(resume) => match port.poll_units_home(cx) {
+                Poll::Ready(units) => match parties.memory_whole(units, cx) {
+                    Poll::Ready(memory) => resume.home(memory),
+                    Poll::Pending => resume.pending(),
+                },
                 Poll::Pending => resume.pending(),
             },
-            Step::Retire(stopped, units, resume) => resume.answer(port.retire(stopped, units)),
+            Step::Retire(stopped, memory, resume) => resume.answer(port.retire(stopped, memory)),
             Step::Release(retired, right, releasing) => {
                 // What the binding needs to give the radio up is the port's:
                 // the binding holds the port and reaches it there.
@@ -142,6 +158,7 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                     Tell::DataFlows(opened) => Tell::DataFlows(port.lend(opened)),
                     Tell::EndTokens(order) => Tell::EndTokens(order),
                     Tell::StopNetwork => Tell::StopNetwork,
+                    Tell::EndBinding => Tell::EndBinding,
                     Tell::Gate(gate) => Tell::Gate(gate),
                 });
                 resume.go()

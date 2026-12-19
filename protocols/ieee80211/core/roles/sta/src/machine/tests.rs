@@ -31,7 +31,7 @@ type TestConfigurationPath<'id> =
     oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 1>;
 
 fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, TestPools>) -> R) -> R {
-    let future = core::pin::pin!(branded(async |mint| body(mint)));
+    let future = core::pin::pin!(branded(async |mint, _grant| body(mint)));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     match core::future::Future::poll(future, &mut cx) {
         core::task::Poll::Ready(value) => value,
@@ -389,10 +389,6 @@ struct World<'id, const G: usize = 2> {
     /// The transmissions in flight, which the port ends in order.
     submitted: Vec<StaTxTag>,
     pending_installs: Vec<StaInput<'id, Types<'id>, Caps>>,
-    /// The port's ends of key installations, replacements and selections.
-    install_outcome: StaKeyOutcome,
-    /// The port's ends of key removals.
-    removal_outcome: StaKeyOutcome,
     pending_removals: Vec<StaInput<'id, Types<'id>, Caps>>,
     /// The outcomes of the next transmissions; delivered once none is
     /// queued.
@@ -559,8 +555,6 @@ impl<'id> World<'id> {
             completed: Vec::new(),
             submitted: Vec::new(),
             pending_installs: Vec::new(),
-            install_outcome: StaKeyOutcome::Done,
-            removal_outcome: StaKeyOutcome::Done,
             switches: Switches::default(),
             pending_removals: Vec::new(),
             outcomes: std::collections::VecDeque::new(),
@@ -887,21 +881,21 @@ impl<'id, const G: usize> World<'id, G> {
                         self.seen.push(Seen::InstallPairwise(*key.as_bytes()));
                         self.pairwise_spp = Some(spp);
                         self.pairwise = Some(engine_key());
-                        self.installed(now, StaInput::PairwiseKeyEnded(self.install_outcome));
+                        self.installed(now, StaInput::PairwiseKeyEnded);
                     }
                     StaAction::InstallGroupKey { place, key_id, .. } => {
                         self.seen.push(Seen::InstallGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::RemovePairwiseKey => {
                         self.seen.push(Seen::RemoveKey);
                         self.pairwise = None;
                         self.station
-                            .input(now, StaInput::PairwiseKeyEnded(self.removal_outcome), &mut self.losses);
+                            .input(now, StaInput::PairwiseKeyEnded, &mut self.losses);
                     }
                     StaAction::RemoveGroupKey { place } => {
                         self.seen.push(Seen::RemoveKey);
-                        let removed = StaInput::GroupKeyEnded { place, outcome: self.removal_outcome };
+                        let removed = StaInput::GroupKeyEnded { place };
                         if self.switches.has(Switch::HoldGroupRemovals) {
                             self.pending_removals.push(removed);
                         } else {
@@ -910,11 +904,11 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     StaAction::SelectGroupKey { place, .. } => {
                         self.seen.push(Seen::SelectGroup);
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::ReplaceGroupKey { place, key_id, .. } => {
                         self.seen.push(Seen::ReplaceGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::ExchangeLease(old) => {
                         let new = self.arbiter.exchange(old);
@@ -1006,6 +1000,14 @@ impl<'id, const G: usize> World<'id, G> {
     /// The key-data unwraps the station ran, in its steps.
     fn unwraps(&self) -> usize {
         self.station.config.callbacks.blocks.loads
+    }
+
+    /// The port stops: the key operations and the configuration out end
+    /// with it, and no end of theirs comes.
+    fn port_stopped(&mut self) {
+        self.pending_installs.clear();
+        self.pending_removals.clear();
+        let _ = self.switches.take(Switch::Configuring);
     }
 
     fn installed(&mut self, now: Instant, input: StaInput<'id, Types<'id>, Caps>) {
@@ -2921,7 +2923,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             DataLink, DataPlane, Intake, OutboundMsdu,
         };
         use oer_protocols_ieee80211_testing_model::{
-            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemory, ModelPort, StationModel,
+            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemories, ModelMsdu, ModelPort,
+            StationModel, model_memory,
         };
         use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -2942,87 +2945,89 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             oer_protocols_ieee80211_wire::security::LinkProtection::Open,
         )
         .unwrap();
-        let model = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
-            let install = mint.into_pools();
-            let (radio, _station) = install.data;
-            let mut port = ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1));
-            // The radio runs: its opening lends the queues' idle rights.
-            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
-            let Ok(StartPoll::Running(_running, opened)) =
-                port.poll_start(starting, &mut cx, Instant::EPOCH)
-            else {
-                panic!("the model starts at once");
-            };
-            let idle = port.lend(opened);
-            let (mut plane, closed) =
-                DataPlane::<'_, ModelPort<'_, StationModel>, MODEL_CHAIN_SLOTS>::new(
-                    radio.chains,
-                    radio.queues,
-                );
-            plane.open(closed, idle);
-            plane.link(DataLink {
-                header,
-                admission: AcAdmission::default(),
-                retry: None,
-                ht: None,
-                windows: [None; 8],
-                protection: Default::default(),
-            });
-            let mut tag = 0;
-            let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
-                // The link's holder numbers the data from the link's
-                // spaces, as it numbers the station's own frames.
-                let link = world.link.as_mut().expect("the link is up");
-                let mut front = [0xab; HEADROOM];
-                let ethernet = &mut front[HEADROOM - 14..];
-                ethernet[..6].copy_from_slice(&BSSID);
-                ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                tag += 1;
-                let msdu = OutboundMsdu {
-                    memory: ModelMemory {
-                        id: tag,
-                        len: 20,
-                        front,
-                    },
-                    length: 14 + 20,
-                    priority: WmmUserPriority::new(priority).unwrap(),
+        let model = core::pin::pin!(branded(
+            async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+                let install = mint.into_pools();
+                let (radio, _station) = install.data;
+                let ModelMemories {
+                    mut network, up, ..
+                } = model_memory(grant);
+                let mut port =
+                    ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1), up);
+                // The radio runs: its opening lends the queues' idle rights.
+                let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+                let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
+                let Ok(StartPoll::Running(_running, opened)) =
+                    port.poll_start(starting, &mut cx, Instant::EPOCH)
+                else {
+                    panic!("the model starts at once");
                 };
-                let (numbers, key) = link.numbers_and_key();
-                let taken = plane.intake(
-                    &mut port,
-                    &ModelLink { protected: false },
-                    msdu,
-                    numbers,
-                    key,
-                    Instant::from_micros(0),
-                );
-                assert!(matches!(taken, Intake::Taken(_)));
-                // The MPDU's front went into the headroom; withdrawn, its
-                // memory names it.
-                let mut written = None;
-                plane.withdraw_unpublished(
-                    &mut port,
-                    |memory: ModelMemory| written = Some(memory.id),
-                    &mut (),
-                );
-                let id = written.expect("the arena held the MPDU");
-                tid_and_sequence(port.front(id).expect("its front was written"))
-            };
-            assert_eq!(send(&mut world, 7), (7, 0));
-            assert_eq!(send(&mut world, 0), (0, 0));
-            // A rekey: Group Message 2 is QoS Data on TID 7, numbered in its space.
-            let before = world.frames.len();
-            world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-            let group_message2 = world.frames[before..]
-                .iter()
-                .find(|frame| frame[0] & 0xfc == 0x88)
-                .expect("Group Message 2 went as QoS Data");
-            assert_eq!(tid_and_sequence(group_message2), (7, 1));
-            // TID 7 goes on after the EAPOL's number; TID 0 never lost one.
-            assert_eq!(send(&mut world, 7), (7, 2));
-            assert_eq!(send(&mut world, 0), (0, 1));
-        }));
+                let idle = port.lend(opened);
+                let (mut plane, closed) = DataPlane::<
+                    '_,
+                    ModelPort<'_, StationModel>,
+                    MODEL_CHAIN_SLOTS,
+                >::new(radio.chains, radio.queues);
+                plane.open(closed, idle);
+                plane.link(DataLink {
+                    header,
+                    admission: AcAdmission::default(),
+                    retry: None,
+                    ht: None,
+                    windows: [None; 8],
+                    protection: Default::default(),
+                });
+                let mut tag = 0;
+                let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
+                    // The link's holder numbers the data from the link's
+                    // spaces, as it numbers the station's own frames.
+                    let link = world.link.as_mut().expect("the link is up");
+                    let mut front = [0xab; HEADROOM];
+                    let ethernet = &mut front[HEADROOM - 14..];
+                    ethernet[..6].copy_from_slice(&BSSID);
+                    ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+                    tag += 1;
+                    let msdu = OutboundMsdu {
+                        memory: network
+                            .memory(tag, ModelMsdu { len: 20, front })
+                            .expect("the buffer is free"),
+                        length: 14 + 20,
+                        priority: WmmUserPriority::new(priority).unwrap(),
+                    };
+                    let (numbers, key) = link.numbers_and_key();
+                    let taken = plane.intake(
+                        &mut port,
+                        &ModelLink { protected: false },
+                        msdu,
+                        numbers,
+                        key,
+                        Instant::from_micros(0),
+                    );
+                    assert!(matches!(taken, Intake::Taken(_)));
+                    // The MPDU's front went into the headroom; withdrawn, its
+                    // memory names it.
+                    let before = network.came_up().len();
+                    plane.withdraw_unpublished(&mut port, &mut ());
+                    let id = *network.came_up()[before..]
+                        .first()
+                        .expect("the arena held the MPDU");
+                    tid_and_sequence(port.front(id).expect("its front was written"))
+                };
+                assert_eq!(send(&mut world, 7), (7, 0));
+                assert_eq!(send(&mut world, 0), (0, 0));
+                // A rekey: Group Message 2 is QoS Data on TID 7, numbered in its space.
+                let before = world.frames.len();
+                world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
+                let group_message2 = world.frames[before..]
+                    .iter()
+                    .find(|frame| frame[0] & 0xfc == 0x88)
+                    .expect("Group Message 2 went as QoS Data");
+                assert_eq!(tid_and_sequence(group_message2), (7, 1));
+                // TID 7 goes on after the EAPOL's number; TID 0 never lost one.
+                assert_eq!(send(&mut world, 7), (7, 2));
+                assert_eq!(send(&mut world, 0), (0, 1));
+            }
+        ));
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert!(core::future::Future::poll(model, &mut cx).is_ready());
     });
@@ -3950,9 +3955,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                     panic!("PTK")
                 };
                 world.pairwise = Some(engine_key());
-                world
-                    .pending_installs
-                    .push(StaInput::PairwiseKeyEnded(StaKeyOutcome::Done));
+                world.pending_installs.push(StaInput::PairwiseKeyEnded);
             }
             if point >= 6 {
                 let pairwise = world.pending_installs.pop().unwrap();
@@ -3960,10 +3963,9 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 let Some(StaAction::InstallGroupKey { place, .. }) = poll!(world, at(33)) else {
                     panic!("GTK")
                 };
-                world.pending_installs.push(StaInput::GroupKeyEnded {
-                    place,
-                    outcome: StaKeyOutcome::Done,
-                });
+                world
+                    .pending_installs
+                    .push(StaInput::GroupKeyEnded { place });
             }
             if point >= 7 {
                 for installed in core::mem::take(&mut world.pending_installs) {
@@ -4837,6 +4839,7 @@ fn repeated_m3_selects_retained_material_and_restores_each_live_replay_frontier(
 fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     use oer_protocols_ieee80211_core_arbiter::{ArbiterEnd, ArbiterNotice, RetiredArbiter};
     world.return_link();
+    world.port_stopped();
     let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);
     let mut places = world.station.finish(StaDisconnectReason::Requested);
     while let Some(notice) = arbiter.poll_notice() {
@@ -4885,106 +4888,6 @@ fn the_pairwise_key_is_removed_only_after_the_link_came_back() {
         assert!(!world.station.keys.keyed());
         assert!(world.station.keys.clear());
         assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn a_group_installation_that_expired_switches_no_lane_in_the_link() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldLinkReturn);
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        world.run(at(50));
-        assert!(!world.station.is_connected());
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        let header = |id, pn| {
-            oer_protocols_ieee80211_wire::ccmp::CcmpHeader::new(
-                oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber::new(pn).unwrap(),
-                GroupKeyId::new(id).unwrap().key_id(),
-            )
-        };
-        // Key 2 never took: the link has no lane for it.
-        assert!(
-            replay
-                .check(
-                    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                    None,
-                    header(2, 1),
-                )
-                .is_err()
-        );
-    });
-}
-
-#[test]
-fn a_pairwise_installation_that_expired_ends_the_attempt_as_a_failed_handshake() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_associated::<2>(mint);
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
-        world.run(at(33));
-        assert!(!world.station.is_connected());
-        assert!(world.seen.contains(&Seen::Notify(StaNotice::Disconnected(
-            StaDisconnectReason::HandshakeFailed
-        ))));
-        assert!(world.completed.iter().any(|terminal| matches!(
-            terminal.outcome,
-            StaCommandOutcome::ConnectFailed(StaDisconnectReason::HandshakeFailed)
-        )));
-        // Message 2 was the only EAPOL: no Message 4.
-        assert_eq!(world.eapol.len(), 1);
-        // The station holds no key to remove.
-        assert!(!world.seen.contains(&Seen::RemoveKey));
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn a_group_installation_that_expired_ends_the_connection_as_a_failed_handshake() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let eapol = world.eapol.len();
-        world.take();
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        world.run(at(50));
-        assert!(!world.station.is_connected());
-        let seen = world.take();
-        assert!(seen.contains(&Seen::Notify(StaNotice::Disconnected(
-            StaDisconnectReason::HandshakeFailed
-        ))));
-        assert_eq!(world.eapol.len(), eapol, "no group Message 2");
-        // The old group key and the pairwise key go; the new one never was.
-        assert_eq!(
-            seen.iter().filter(|seen| **seen == Seen::RemoveKey).count(),
-            2
-        );
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn removals_that_expired_end_the_leave_as_done_ones_do() {
-    installed(|mint| {
-        let (mut world, _) = wpa2_connected::<2>(mint);
-        world.take();
-        world.removal_outcome = StaKeyOutcome::Expired;
-        world.command(at(50), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(50));
-        let seen = world.take();
-        assert_eq!(
-            seen.iter().filter(|seen| **seen == Seen::RemoveKey).count(),
-            2
-        );
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-        assert!(world.completed.iter().any(|terminal| matches!(
-            terminal.outcome,
-            StaCommandOutcome::Disconnected(StaDisconnectReason::Requested)
-        )));
     });
 }
 
@@ -5288,10 +5191,7 @@ fn the_pairwise_installation_names_the_associations_spp() {
             world.receive(at(33), &eapol_frame(message3.as_bytes()));
             assert_eq!(world.pending_installs.len(), 1, "GTK waits for the PTK");
             let installed = world.pending_installs.pop().unwrap();
-            assert!(matches!(
-                installed,
-                StaInput::PairwiseKeyEnded(StaKeyOutcome::Done)
-            ));
+            assert!(matches!(installed, StaInput::PairwiseKeyEnded));
             assert_eq!(world.pairwise_spp, Some(expected));
             world.switches.off(Switch::HoldKeyInstalls);
             world.input(at(33), installed);

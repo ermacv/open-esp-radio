@@ -2,7 +2,7 @@ use super::*;
 use oer_protocols_ieee80211_core_arbiter::{ArbiterEnd, ArbiterNotice, RetiredArbiter};
 
 #[test]
-fn a_finished_station_restarts_in_place_reclaims_old_keys_then_connects() {
+fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
         let nonce_calls = world.station.config.callbacks.nonce_calls;
@@ -11,6 +11,7 @@ fn a_finished_station_restarts_in_place_reclaims_old_keys_then_connects() {
         let previous_lease = world.station.lease.id();
         // The service takes the link back before the station finishes.
         world.return_link();
+        world.port_stopped();
         let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);
         let mut places = world.station.finish(StaDisconnectReason::Requested);
         while let Some(notice) = arbiter.poll_notice() {
@@ -33,28 +34,15 @@ fn a_finished_station_restarts_in_place_reclaims_old_keys_then_connects() {
         assert!(notice.is_none());
         world.arbiter = arbiter;
         world.take();
-        world.switches.on(Switch::HoldGroupRemovals);
+        // The port's stop was the end of the last run's keys, its receive
+        // rule and its HE association: the restarted station owes nothing
+        // of them.
         world.run(at(50));
-        assert!(world.station.is_reclaiming());
+        assert_eq!(world.take(), []);
         assert!(world.link.is_none());
-        assert_eq!(world.pending_removals.len(), 1);
-        assert!(matches!(
-            world.command(at(51), 999, StaCommand::Connect),
-            Err(ObservedCommandRefused {
-                reason: CommandRefusal::Transitioning,
-                ..
-            })
-        ));
-        let input = world.pending_removals.pop().unwrap();
-        world.input(at(52), input);
-        world.switches.off(Switch::HoldGroupRemovals);
-        world.run(at(52));
-        assert!(!world.station.is_reclaiming());
         assert!(world.station.keys.clear());
-        assert_eq!(
-            world.take(),
-            [Seen::RemoveKey, Seen::RemoveKey, Seen::Configure("off")]
-        );
+        assert!(!world.station.he);
+        assert!(matches!(world.station.state, State::Idle));
         world.command(at(53), 1000, StaCommand::Connect).unwrap();
         world.run(at(53));
         assert_ne!(world.station.epoch, previous_epoch);
@@ -109,7 +97,7 @@ fn a_frame_out_at_a_finish_holds_its_place_across_the_restart_until_its_end() {
         // The old probe is still the port's: its place stays taken.
         assert!(world.station.out.holds(TxPurpose::Probe));
         world.run(at(50));
-        assert!(!world.station.is_reclaiming());
+        assert!(matches!(world.station.state, State::Idle));
         assert!(world.station.out.holds(TxPurpose::Probe));
         assert_eq!(world.losses.built, 1, "no probe over the one out");
         // The new run's scan closes the gate, which ends the old probe; only
@@ -128,26 +116,31 @@ fn a_frame_out_at_a_finish_holds_its_place_across_the_restart_until_its_end() {
     });
 }
 
+/// A key removal out at the port's stop has no end: the restarted
+/// station holds no key and waits for none.
 #[test]
-fn a_restart_reclaims_through_removals_that_expired() {
+fn a_removal_out_at_the_stop_has_no_end_and_the_restart_waits_for_none() {
     installed(|mint| {
-        let (world, _) = wpa2_connected::<2>(mint);
-        let mut world = restarted(world);
-        world.take();
-        world.removal_outcome = StaKeyOutcome::Expired;
+        let (mut world, _) = wpa2_connected::<2>(mint);
+        world.switches.on(Switch::HoldGroupRemovals);
+        world.command(at(50), 2, StaCommand::Disconnect).unwrap();
         world.run(at(50));
-        assert!(!world.station.is_reclaiming());
+        assert_eq!(world.pending_removals.len(), 1, "the group removal is out");
+        let mut world = restarted(world);
+        world.switches.off(Switch::HoldGroupRemovals);
+        world.take();
+        world.run(at(51));
+        assert_eq!(world.take(), []);
         assert!(world.station.keys.clear());
-        assert_eq!(
-            world.take(),
-            [Seen::RemoveKey, Seen::RemoveKey, Seen::Configure("off")]
-        );
-        world.command(at(51), 1000, StaCommand::Connect).unwrap();
+        assert!(matches!(world.station.state, State::Idle));
+        world.command(at(52), 1000, StaCommand::Connect).unwrap();
     });
 }
 
+/// A configuration out at the port's stop has no end: the restarted
+/// station is idle at once, and its Connect owes its own configuration.
 #[test]
-fn a_restart_sets_receive_off_only_after_the_last_runs_configuration_ended() {
+fn a_configuration_out_at_the_stop_has_no_end_and_the_next_run_configures_its_own() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.switches.on(Switch::HoldConfigured);
@@ -159,13 +152,12 @@ fn a_restart_sets_receive_off_only_after_the_last_runs_configuration_ended() {
         );
         let mut world = restarted(world);
         world.take();
-        // The world refuses a second configuration while one is out.
         world.run(at(50));
-        assert!(world.station.is_reclaiming());
         assert_eq!(world.take(), []);
+        assert!(matches!(world.station.state, State::Idle));
         world.switches.off(Switch::HoldConfigured);
+        world.command(at(51), 2, StaCommand::Connect).unwrap();
         world.run(at(51));
-        assert_eq!(world.take(), [Seen::Configure("off")]);
-        assert!(!world.station.is_reclaiming());
+        assert!(world.take().contains(&Seen::Configure("scan")));
     });
 }

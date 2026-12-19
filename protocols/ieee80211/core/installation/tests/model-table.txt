@@ -1,4 +1,4 @@
-environment states visited: 644; machine states: 35; ways of a step: 197; the longest step asks 4
+environment states visited: 656; machine states: 37; ways of a step: 197; the longest step asks 4
 dead ends: 0
 | released | - | network_stopped | — | released | — | wake |
 | released | - | turn | — | released | — | wake |
@@ -33,14 +33,14 @@ dead ends: 0
 | running | - | needs_stop | stopped, ok | stopped | interrupted, stop_data, stop, rest | wake |
 | running | - | needs_stop | stopped, pending | stopping | interrupted, stop_data, stop | wake |
 | running | - | network_stopped | — | running | — | wake |
-| running | - | release_stays | stopped, ok | stopped | stop_data, stop, rest, end_tokens | wake |
-| running | - | release_stays | stopped, ok, home, ok | retired | stop_data, stop, rest, units_home, retire | round |
-| running | - | release_stays | stopped, ok, pending | stopped | stop_data, stop, rest, units_home, held/units | wake |
-| running | - | release_stays | stopped, pending | stopping | stop_data, stop | wake |
-| running | - | release_stops | stopped, ok | stopped | stop_network, stop_data, stop, rest, end_tokens | wake |
-| running | - | release_stops | stopped, ok, home, ok | retired | stop_network, stop_data, stop, rest, units_home, retire | round |
-| running | - | release_stops | stopped, ok, pending | stopped | stop_network, stop_data, stop, rest, units_home, held/units | wake |
-| running | - | release_stops | stopped, pending | stopping | stop_network, stop_data, stop | wake |
+| running | - | release_stays | stopped, ok | stopped | end_binding, stop_data, stop, rest, end_tokens | wake |
+| running | - | release_stays | stopped, ok, home, ok | retired | end_binding, stop_data, stop, rest, memory_home, retire | round |
+| running | - | release_stays | stopped, ok, pending | stopped | end_binding, stop_data, stop, rest, memory_home, held/memory | wake |
+| running | - | release_stays | stopped, pending | stopping | end_binding, stop_data, stop | wake |
+| running | - | release_stops | stopped, ok | stopped | stop_network, end_binding, stop_data, stop, rest, end_tokens | wake |
+| running | - | release_stops | stopped, ok, home, ok | retired | stop_network, end_binding, stop_data, stop, rest, memory_home, retire | round |
+| running | - | release_stops | stopped, ok, pending | stopped | stop_network, end_binding, stop_data, stop, rest, memory_home, held/memory | wake |
+| running | - | release_stops | stopped, pending | stopping | stop_network, end_binding, stop_data, stop | wake |
 | running | - | run | failed, stopped, ok | stopped | retune, err/start_refused, stop_data, gate, stop, rest | wake |
 | running | - | run | failed, stopped, pending | stopping | retune, err/start_refused, stop_data, gate, stop | wake |
 | running | - | run | pending | retuning | retune | wake |
@@ -62,16 +62,16 @@ dead ends: 0
 | starting | run | turn | started | running | start, data_flows, ok/started | wake |
 | stopped | - | halt | — | stopped | ok/halted | wake |
 | stopped | - | network_stopped | — | stopped | — | wake |
-| stopped | - | release_stays | — | stopped | — | wake |
-| stopped | - | release_stays | — | stopped | end_tokens | wake |
-| stopped | - | release_stays | home, ok | retired | units_home, retire | round |
-| stopped | - | release_stays | pending | stopped | units_home | wake |
-| stopped | - | release_stays | pending | stopped | units_home, held/units | wake |
-| stopped | - | release_stops | — | stopped | stop_network | wake |
-| stopped | - | release_stops | — | stopped | stop_network, end_tokens | wake |
-| stopped | - | release_stops | home, ok | retired | stop_network, units_home, retire | round |
-| stopped | - | release_stops | pending | stopped | stop_network, units_home | wake |
-| stopped | - | release_stops | pending | stopped | stop_network, units_home, held/units | wake |
+| stopped | - | release_stays | — | stopped | end_binding | wake |
+| stopped | - | release_stays | — | stopped | end_binding, end_tokens | wake |
+| stopped | - | release_stays | home, ok | retired | end_binding, memory_home, retire | round |
+| stopped | - | release_stays | pending | stopped | end_binding, memory_home | wake |
+| stopped | - | release_stays | pending | stopped | end_binding, memory_home, held/memory | wake |
+| stopped | - | release_stops | — | stopped | stop_network, end_binding | wake |
+| stopped | - | release_stops | — | stopped | stop_network, end_binding, end_tokens | wake |
+| stopped | - | release_stops | home, ok | retired | stop_network, end_binding, memory_home, retire | round |
+| stopped | - | release_stops | pending | stopped | stop_network, end_binding, memory_home | wake |
+| stopped | - | release_stops | pending | stopped | stop_network, end_binding, memory_home, held/memory | wake |
 | stopped | - | run | pending | starting | start | wake |
 | stopped | - | run | refused | stopped | start, err/start_refused | wake |
 | stopped | - | run | started | running | start, data_flows, ok/started | wake |
@@ -79,36 +79,36 @@ dead ends: 0
 | stopped | - | turn | — | stopped | — | wake |
 | stopped | release_stays | deadline | — | stopped | err/deadline | wake |
 | stopped | release_stays | network_stopped | — | stopped | — | wake |
-| stopped | release_stays | network_stopped | home, ok | retired | units_home, retire | round |
-| stopped | release_stays | network_stopped | pending | stopped | units_home | wake |
-| stopped | release_stays | tokens_ended | home, ok | retired | units_home, retire | round |
-| stopped | release_stays | tokens_ended | pending | stopped | units_home, held/units | wake |
+| stopped | release_stays | network_stopped | home, ok | retired | memory_home, retire | round |
+| stopped | release_stays | network_stopped | pending | stopped | memory_home | wake |
+| stopped | release_stays | tokens_ended | home, ok | retired | memory_home, retire | round |
+| stopped | release_stays | tokens_ended | pending | stopped | memory_home, held/memory | wake |
 | stopped | release_stays | turn | — | stopped | — | wake |
-| stopped | release_stays | turn | home, ok | retired | units_home, retire | round |
-| stopped | release_stays | turn | pending | stopped | units_home | wake |
+| stopped | release_stays | turn | home, ok | retired | memory_home, retire | round |
+| stopped | release_stays | turn | pending | stopped | memory_home | wake |
 | stopped | release_stops | deadline | — | stopped | err/deadline | wake |
 | stopped | release_stops | network_stopped | — | stopped | — | wake |
-| stopped | release_stops | network_stopped | home, ok | retired | units_home, retire | round |
-| stopped | release_stops | network_stopped | pending | stopped | units_home | wake |
-| stopped | release_stops | tokens_ended | home, ok | retired | units_home, retire | round |
-| stopped | release_stops | tokens_ended | pending | stopped | units_home, held/units | wake |
+| stopped | release_stops | network_stopped | home, ok | retired | memory_home, retire | round |
+| stopped | release_stops | network_stopped | pending | stopped | memory_home | wake |
+| stopped | release_stops | tokens_ended | home, ok | retired | memory_home, retire | round |
+| stopped | release_stops | tokens_ended | pending | stopped | memory_home, held/memory | wake |
 | stopped | release_stops | turn | — | stopped | — | wake |
-| stopped | release_stops | turn | home, ok | retired | units_home, retire | round |
-| stopped | release_stops | turn | pending | stopped | units_home | wake |
+| stopped | release_stops | turn | home, ok | retired | memory_home, retire | round |
+| stopped | release_stops | turn | pending | stopped | memory_home | wake |
 | stopping | - | halt | ok | stopped | stop, rest, ok/halted | wake |
 | stopping | - | halt | pending | stopping | stop | wake |
 | stopping | - | needs_stop | ok | stopped | stop, rest | wake |
 | stopping | - | needs_stop | pending | stopping | stop | wake |
 | stopping | - | network_stopped | ok | stopped | stop, rest | wake |
 | stopping | - | network_stopped | pending | stopping | stop | wake |
-| stopping | - | release_stays | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | - | release_stays | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | - | release_stays | ok, pending | stopped | stop, rest, units_home, held/units | wake |
-| stopping | - | release_stays | pending | stopping | stop | wake |
-| stopping | - | release_stops | ok | stopped | stop_network, stop, rest, end_tokens | wake |
-| stopping | - | release_stops | ok, home, ok | retired | stop_network, stop, rest, units_home, retire | round |
-| stopping | - | release_stops | ok, pending | stopped | stop_network, stop, rest, units_home, held/units | wake |
-| stopping | - | release_stops | pending | stopping | stop_network, stop | wake |
+| stopping | - | release_stays | ok | stopped | end_binding, stop, rest, end_tokens | wake |
+| stopping | - | release_stays | ok, home, ok | retired | end_binding, stop, rest, memory_home, retire | round |
+| stopping | - | release_stays | ok, pending | stopped | end_binding, stop, rest, memory_home, held/memory | wake |
+| stopping | - | release_stays | pending | stopping | end_binding, stop | wake |
+| stopping | - | release_stops | ok | stopped | stop_network, end_binding, stop, rest, end_tokens | wake |
+| stopping | - | release_stops | ok, home, ok | retired | stop_network, end_binding, stop, rest, memory_home, retire | round |
+| stopping | - | release_stops | ok, pending | stopped | stop_network, end_binding, stop, rest, memory_home, held/memory | wake |
+| stopping | - | release_stops | pending | stopping | stop_network, end_binding, stop | wake |
 | stopping | - | run | ok, pending | starting | stop, rest, start | wake |
 | stopping | - | run | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
 | stopping | - | run | ok, started | running | stop, rest, start, data_flows, ok/started | wake |
@@ -130,34 +130,34 @@ dead ends: 0
 | stopping | release_stays | deadline | ok | stopped | err/deadline, stop, rest | wake |
 | stopping | release_stays | deadline | pending | stopping | err/deadline, stop | wake |
 | stopping | release_stays | needs_stop | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | release_stays | needs_stop | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stays | needs_stop | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stays | needs_stop | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stays | needs_stop | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stays | needs_stop | pending | stopping | stop | wake |
 | stopping | release_stays | network_stopped | ok | stopped | stop, rest, end_tokens | wake |
 | stopping | release_stays | network_stopped | pending | stopping | stop | wake |
-| stopping | release_stays | tokens_ended | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stays | tokens_ended | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stays | tokens_ended | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stays | tokens_ended | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stays | tokens_ended | pending | stopping | stop | wake |
 | stopping | release_stays | turn | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | release_stays | turn | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stays | turn | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stays | turn | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stays | turn | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stays | turn | pending | stopping | stop | wake |
 | stopping | release_stops | deadline | ok | stopped | err/deadline, stop, rest | wake |
 | stopping | release_stops | deadline | pending | stopping | err/deadline, stop | wake |
 | stopping | release_stops | needs_stop | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | release_stops | needs_stop | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stops | needs_stop | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stops | needs_stop | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stops | needs_stop | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stops | needs_stop | pending | stopping | stop | wake |
 | stopping | release_stops | network_stopped | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | release_stops | network_stopped | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stops | network_stopped | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stops | network_stopped | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stops | network_stopped | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stops | network_stopped | pending | stopping | stop | wake |
-| stopping | release_stops | tokens_ended | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stops | tokens_ended | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stops | tokens_ended | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stops | tokens_ended | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stops | tokens_ended | pending | stopping | stop | wake |
 | stopping | release_stops | turn | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | release_stops | turn | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | release_stops | turn | ok, pending | stopped | stop, rest, units_home, held/units | wake |
+| stopping | release_stops | turn | ok, home, ok | retired | stop, rest, memory_home, retire | round |
+| stopping | release_stops | turn | ok, pending | stopped | stop, rest, memory_home, held/memory | wake |
 | stopping | release_stops | turn | pending | stopping | stop | wake |
 | stopping | run | deadline | ok | stopped | err/deadline, stop, rest | wake |
 | stopping | run | deadline | pending | stopping | err/deadline, stop | wake |
@@ -181,14 +181,14 @@ dead ends: 0
 | stopping | service | halt | pending | stopping | stop | wake |
 | stopping | service | network_stopped | ok | stopped | stop, rest | wake |
 | stopping | service | network_stopped | pending | stopping | stop | wake |
-| stopping | service | release_stays | ok | stopped | stop, rest, end_tokens | wake |
-| stopping | service | release_stays | ok, home, ok | retired | stop, rest, units_home, retire | round |
-| stopping | service | release_stays | ok, pending | stopped | stop, rest, units_home, held/units | wake |
-| stopping | service | release_stays | pending | stopping | stop | wake |
-| stopping | service | release_stops | ok | stopped | stop_network, stop, rest, end_tokens | wake |
-| stopping | service | release_stops | ok, home, ok | retired | stop_network, stop, rest, units_home, retire | round |
-| stopping | service | release_stops | ok, pending | stopped | stop_network, stop, rest, units_home, held/units | wake |
-| stopping | service | release_stops | pending | stopping | stop_network, stop | wake |
+| stopping | service | release_stays | ok | stopped | end_binding, stop, rest, end_tokens | wake |
+| stopping | service | release_stays | ok, home, ok | retired | end_binding, stop, rest, memory_home, retire | round |
+| stopping | service | release_stays | ok, pending | stopped | end_binding, stop, rest, memory_home, held/memory | wake |
+| stopping | service | release_stays | pending | stopping | end_binding, stop | wake |
+| stopping | service | release_stops | ok | stopped | stop_network, end_binding, stop, rest, end_tokens | wake |
+| stopping | service | release_stops | ok, home, ok | retired | stop_network, end_binding, stop, rest, memory_home, retire | round |
+| stopping | service | release_stops | ok, pending | stopped | stop_network, end_binding, stop, rest, memory_home, held/memory | wake |
+| stopping | service | release_stops | pending | stopping | stop_network, end_binding, stop | wake |
 | stopping | service | run | ok, pending | starting | stop, rest, start | wake |
 | stopping | service | run | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
 | stopping | service | run | ok, started | running | stop, rest, start, data_flows, ok/started | wake |

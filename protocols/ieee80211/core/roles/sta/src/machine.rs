@@ -319,31 +319,16 @@ pub enum StaInput<'id, T: StaTypes, K> {
     Configured,
     /// The pairwise key operation the station asked for
     /// ([`StaAction::InstallPairwiseKey`], [`StaAction::RemovePairwiseKey`])
-    /// ended with its outcome.
-    PairwiseKeyEnded(StaKeyOutcome),
-    /// The group key operation the station asked for at `place` ended:
-    /// an installation, a replacement, a selection or a removal.
+    /// took effect. Every operation asked in a running link ends so; one
+    /// out at the port's stop has no end: the stop is the end of the run's
+    /// keys ([`Station::finish`]).
+    PairwiseKeyEnded,
+    /// The group key operation the station asked for at `place` took
+    /// effect: an installation, a replacement, a selection or a removal.
     GroupKeyEnded {
         /// The group table's place the operation named.
         place: StaGroupPlace,
-        /// How it ended.
-        outcome: StaKeyOutcome,
     },
-}
-
-/// How a key operation the station asked for ended.
-///
-/// An installation, replacement or selection that expired ends the
-/// connection attempt it belongs to as a failed handshake
-/// ([`StaDisconnectReason::HandshakeFailed`]); the station then holds no key
-/// it asked for there. A removal that expired ends the same way as one done:
-/// the station holds that key no longer and does not wait for it again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaKeyOutcome {
-    /// The operation took effect.
-    Done,
-    /// The operation did not take effect within its bound.
-    Expired,
 }
 
 /// What a connect's scan covered: every channel, or it ended early after
@@ -428,8 +413,8 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// stages: before authentication, an HE20 join's HE BSS (the color the
     /// scan heard) or `Off` for any other join; after the Association
     /// Response and before the link's data, the HE20 association. `Off`
-    /// again at the leave of an HE BSS and before a restart's reclaim
-    /// finds one left. No input follows.
+    /// again at the leave of an HE BSS; the port's stop ends the
+    /// association without it. No input follows.
     SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
     /// Install the pairwise key ([`StaInput::PairwiseKeyEnded`]).
     InstallPairwiseKey {
@@ -1349,6 +1334,14 @@ impl Keys {
         matches!(self.pairwise, PairwiseKey::None) && self.groups_empty()
     }
 
+    /// The port stopped: every key place rests empty, an operation out
+    /// included, which has no end.
+    fn rest(&mut self) {
+        self.pairwise = PairwiseKey::None;
+        self.group = GroupOperation::Idle;
+        self.groups.rest();
+    }
+
     /// The group table's places the station may still fill.
     #[cfg(test)]
     fn free_group_places(&self) -> usize {
@@ -1364,7 +1357,6 @@ impl Keys {
 enum Change<T: StaTypes, K> {
     Keep,
     Idle,
-    Reclaiming(Reclaim),
     Scan(Scan<K>),
     Join(Join<T, K>),
     Handshake(NewHandshake<T, K>),
@@ -1442,7 +1434,6 @@ impl<T: StaTypes, K> State<T, K> {
         match change {
             Change::Keep => {}
             Change::Idle => *self = Self::Idle,
-            Change::Reclaiming(reclaim) => *self = Self::Reclaiming(reclaim),
             Change::Scan(scan) => *self = Self::Scan(scan),
             Change::Join(join) => *self = Self::Join(join),
             Change::Handshake(new) => {
@@ -1519,7 +1510,7 @@ fn current_epoch<T: StaTypes, K>(
     epoch: Option<LinkEpoch>,
 ) -> Option<LinkEpoch> {
     match state {
-        State::Idle | State::Reclaiming(_) | State::Leave(_) | State::Report(_) => None,
+        State::Idle | State::Leave(_) | State::Report(_) => None,
         _ => epoch,
     }
 }
@@ -1533,8 +1524,6 @@ fn current_epoch<T: StaTypes, K>(
 enum State<T: StaTypes, K> {
     /// Not connected and not trying.
     Idle,
-    /// A restarted service returns old key/configuration owners before Connect.
-    Reclaiming(Reclaim),
     /// Visiting the scan list.
     Scan(Scan<K>),
     /// Joining the chosen access point.
@@ -1550,13 +1539,6 @@ enum State<T: StaTypes, K> {
     /// The port stopped: the run ended ([`Station::finish`]) and the
     /// station waits for its restart.
     Finished(Finished),
-}
-
-#[derive(Clone, Copy)]
-enum Reclaim {
-    Keys,
-    Configure,
-    AwaitConfigured,
 }
 
 /// A visit of one scan channel.
@@ -2571,10 +2553,13 @@ impl<const GROUPS: usize> GroupCapacity<GROUPS> {
 
 impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T, K, C> {
     /// End this run after the port's stop: every accepted command ends and
-    /// the station's places go back to the arbiter. The station owes no
-    /// configuration, key removal or frame to a port which stopped; it keeps
-    /// its profile, its configuration and its keys' progress for
-    /// [`Self::restart`], and its terminal outputs for [`Self::poll_output`].
+    /// the station's places go back to the arbiter. The port's stop is the
+    /// end of the run's keys, its receive rule and its values: the station
+    /// owes no configuration, key removal or frame to a port which stopped,
+    /// and forgets its keys, an operation out included, its configuration
+    /// and its HE association, so that the next run starts as the first.
+    /// It keeps its profile for [`Self::restart`] and its terminal outputs
+    /// for [`Self::poll_output`].
     pub fn finish(&mut self, reason: StaDisconnectReason) -> StationPlaceReturns<'id, T::GatePath> {
         let notice = match self.finish_commands(reason) {
             Some(notice) => FinalNotice::Owed(notice),
@@ -2585,6 +2570,11 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         self.lease = Held::None;
         self.absence = None;
         self.epoch = None;
+        // The stop rested every key place and the receive rule, and left
+        // the values as before the start.
+        self.keys.rest();
+        self.configuration = Configuration::Idle;
+        self.he = false;
         // A frame out is still the port's: only its end frees its place.
         self.link = LinkCustody::Station;
         StationPlaceReturns::new(self.place.take(), self.absence_place.take())
@@ -2637,10 +2627,10 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     }
 
     /// Start the next run of a finished station in place, with the places
-    /// the arbiter gave back. It first removes the keys and the receive
-    /// configuration the last run left, then takes a Connect; it gives back
-    /// the frames its RSN deferred and a notice its last run did not hand
-    /// out. A station that is not finished stays as it is.
+    /// the arbiter gave back: idle, as the first run, with nothing of the
+    /// last run's keys or configuration to undo. It gives back the frames
+    /// its RSN deferred and a notice its last run did not hand out. A
+    /// station that is not finished stays as it is.
     pub fn restart(
         &mut self,
         places: StationPlaces<'id, T::GatePath>,
@@ -2648,14 +2638,10 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
         let (place, absence_place) = places.into_parts();
         self.place = Some(place);
         self.absence_place = Some(absence_place);
-        let State::Finished(finished) =
-            core::mem::replace(&mut self.state, State::Reclaiming(Reclaim::Keys))
-        else {
+        let State::Finished(finished) = core::mem::replace(&mut self.state, State::Idle) else {
             return (DeferredEapol::Empty, None);
         };
         self.scan.clear();
-        // The next run's MAC starts without an HE association.
-        self.he = false;
         let mut notice = finished.notice;
         (finished.deferred, notice.give())
     }
@@ -2781,12 +2767,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             State::Connected(connected) => connected.confirmation.is_none(),
             _ => false,
         }
-    }
-
-    /// Startup is blocked on explicit cleanup actions and their port terminals.
-    /// A service leaves application requests queued until this phase completes.
-    pub const fn is_reclaiming(&self) -> bool {
-        matches!(self.state, State::Reclaiming(_))
     }
 
     /// The access point of the associated station, as its association made
@@ -3569,11 +3549,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             ),
             State::Handshake(_) => (ConnectStep::Handshake, None),
             State::Connected(_) => (ConnectStep::Connected, None),
-            State::Idle
-            | State::Reclaiming(_)
-            | State::Leave(_)
-            | State::Report(_)
-            | State::Finished(_) => (ConnectStep::Rest, None),
+            State::Idle | State::Leave(_) | State::Report(_) | State::Finished(_) => {
+                (ConnectStep::Rest, None)
+            }
         }
     }
 
@@ -3653,9 +3631,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 }
                 return;
             }
-            StaInput::PairwiseKeyEnded(outcome) => {
-                match (self.keys.pairwise, outcome) {
-                    (PairwiseKey::Installing(epoch), StaKeyOutcome::Done) => {
+            StaInput::PairwiseKeyEnded => {
+                match self.keys.pairwise {
+                    PairwiseKey::Installing(epoch) => {
                         self.keys.pairwise = PairwiseKey::Installed;
                         // Leave waits for every outstanding key installation
                         // to end; an old one's key is removed there.
@@ -3663,60 +3641,12 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                             self.keys_changed(state);
                         }
                     }
-                    (PairwiseKey::Installing(epoch), StaKeyOutcome::Expired) => {
-                        self.keys.pairwise = PairwiseKey::None;
-                        if current_epoch(state, *self.epoch) == Some(epoch) {
-                            self.key_expired(state);
-                        }
-                    }
-                    (PairwiseKey::Removing, _) => self.keys.pairwise = PairwiseKey::None,
-                    (PairwiseKey::None | PairwiseKey::Installed, _) => {}
+                    PairwiseKey::Removing => self.keys.pairwise = PairwiseKey::None,
+                    PairwiseKey::None | PairwiseKey::Installed => {}
                 }
                 return;
             }
-            StaInput::GroupKeyEnded {
-                place,
-                outcome: StaKeyOutcome::Expired,
-            } => {
-                if self.keys.group.place() != Some(place) {
-                    return;
-                }
-                let epoch = match core::mem::replace(&mut self.keys.group, GroupOperation::Idle) {
-                    GroupOperation::Idle => return,
-                    GroupOperation::Install(pending) => {
-                        self.keys.groups.release(pending.place, events);
-                        pending.epoch
-                    }
-                    GroupOperation::Replace(pending) => {
-                        // The replaced key went with the place.
-                        self.keys.groups.release(pending.install.place, events);
-                        pending.install.epoch
-                    }
-                    GroupOperation::Select(pending) => {
-                        // The selected installation stays, not current.
-                        let epoch = pending.install.epoch;
-                        (*self.keys).group_installed(
-                            pending.install,
-                            GroupRole::Other,
-                            None,
-                            GroupArrival::Selected,
-                        );
-                        epoch
-                    }
-                    GroupOperation::Remove(pending) => {
-                        self.group_removed(state, pending, events);
-                        return;
-                    }
-                };
-                if current_epoch(state, *self.epoch) == Some(epoch) {
-                    self.key_expired(state);
-                }
-                return;
-            }
-            StaInput::GroupKeyEnded {
-                place,
-                outcome: StaKeyOutcome::Done,
-            } => {
+            StaInput::GroupKeyEnded { place } => {
                 if self.keys.group.place() != Some(place) {
                     return;
                 }
@@ -3797,7 +3727,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         state.apply(change);
     }
 
-    /// A group key's removal ended, done or expired: the station holds the
+    /// A group key's removal ended: the station holds the
     /// key no longer.
     fn group_removed(
         &mut self,
@@ -3811,31 +3741,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             replay.remove_group(pending.key_id);
         }
         self.keys.groups.release(pending.place, events);
-    }
-
-    /// A key installation of the current connection attempt did not take:
-    /// the attempt ends as a failed handshake.
-    #[inline(never)]
-    fn key_expired(&mut self, state: &mut State<T, K>) {
-        let change = match state {
-            State::Handshake(handshake) => leave_keyed(
-                StaDisconnectReason::HandshakeFailed,
-                Some(Deauthentication {
-                    bssid: handshake.bssid,
-                    reason_code: ReasonCode::UNSPECIFIED,
-                    // A protected frame needs the pairwise key the station
-                    // still holds.
-                    protected: handshake.management.is_some() && self.keys.keyed(),
-                }),
-            ),
-            State::Connected(connected) => leave_connected(
-                connected,
-                StaDisconnectReason::HandshakeFailed,
-                Some(ReasonCode::UNSPECIFIED),
-            ),
-            _ => Change::Keep,
-        };
-        state.apply(change);
     }
 
     #[inline(never)]
@@ -4117,7 +4022,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             return self.unsent(state, now, purpose, reason);
         }
         match (state, done) {
-            (State::Reclaiming(Reclaim::AwaitConfigured), Done::Configured) => Change::Idle,
             (State::Idle | State::Report(_), Done::Command(StaCommand::Connect)) => {
                 (*self.epoch) = Some(self.epochs.begin());
                 self.scan.clear();
@@ -5208,7 +5112,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         events: &mut impl EventSink<StaEvent>,
     ) -> ActionStep<'id, T, K> {
         match state {
-            State::Reclaiming(reclaim) => self.owe_reclaim(*reclaim),
             State::Report(reason) => {
                 (*self.epoch) = None;
                 (
@@ -5307,50 +5210,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             }
             State::Leave(leave) => self.owe_leave(leave),
             _ => (Change::Keep, ActionProgress::Wait),
-        }
-    }
-
-    /// A restarted installation reclaims old keys before its receive-off
-    /// terminal opens admission for a new connection.
-    fn owe_reclaim(&mut self, reclaim: Reclaim) -> ActionStep<'id, T, K> {
-        match reclaim {
-            Reclaim::Keys => {
-                if let Some(removal) = self.group_removal() {
-                    (
-                        Change::Reclaiming(Reclaim::Keys),
-                        ActionProgress::Action(removal),
-                    )
-                } else if let Some(owed) = self.pairwise_removal() {
-                    (
-                        Change::Reclaiming(Reclaim::Keys),
-                        ActionProgress::Action(owed),
-                    )
-                } else if self.keys.clear() {
-                    (
-                        Change::Reclaiming(Reclaim::Configure),
-                        ActionProgress::Transition,
-                    )
-                } else {
-                    (Change::Reclaiming(Reclaim::Keys), ActionProgress::Wait)
-                }
-            }
-            Reclaim::Configure if *self.he => {
-                *self.he = false;
-                (
-                    Change::Reclaiming(Reclaim::Configure),
-                    ActionProgress::Action(Owed::SetHe(
-                        oer_protocols_ieee80211_contracts_port::StationHe::Off,
-                    )),
-                )
-            }
-            Reclaim::Configure => match self.configure(StaReceive::Off) {
-                Some(owed) => (
-                    Change::Reclaiming(Reclaim::AwaitConfigured),
-                    ActionProgress::Action(owed),
-                ),
-                None => (Change::Reclaiming(Reclaim::Configure), ActionProgress::Wait),
-            },
-            Reclaim::AwaitConfigured => (Change::Reclaiming(reclaim), ActionProgress::Wait),
         }
     }
 

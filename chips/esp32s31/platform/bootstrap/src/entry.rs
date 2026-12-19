@@ -60,15 +60,17 @@ static FLASH_TUNING_SCRATCH: ConstStaticCell<[u32; flash::TUNING_SCRATCH_WORDS]>
     ConstStaticCell::new([0; flash::TUNING_SCRATCH_WORDS]);
 
 // The export is sound: the reset entry calls this symbol after stack/BSS
-// initialization, and no other definition has its name.
+// initialization and its PMA program, with that program's outcome in its
+// four argument registers, and no other definition has its name.
 #[unsafe(no_mangle)]
-extern "C" fn bootstrap_main() -> ! {
+extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
     startup::run::<profile::S31, RUNTIME_ENTRY, RUNTIME_HARTS>(startup::Resources {
         layout: &LAYOUT,
         payload: &RUNTIME_PAYLOAD,
         tuning_reference: &FLASH_TUNING_REFERENCE,
         flash_capacity: FLASH_CAPACITY_BYTES,
         flash_image: FLASH_IMAGE,
+        pma: startup::pma_outcome(pma, index, written, read),
         scratch: || FLASH_TUNING_SCRATCH.try_take().map(|words| words.as_mut_slice()),
     })
 }

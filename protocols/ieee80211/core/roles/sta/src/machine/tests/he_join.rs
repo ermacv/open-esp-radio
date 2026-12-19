@@ -773,7 +773,9 @@ fn a_restarted_station_sets_no_he_off_for_an_association_of_its_last_run() {
         world.run(at(50));
         let seen = world.take();
         assert!(he_settings(&seen).is_empty(), "{seen:?}");
-        assert!(seen.contains(&Seen::Configure("off")));
+        // The port's stop ended the receive rule too: nothing is owed.
+        assert_eq!(seen, []);
+        assert!(!world.station.he);
     });
 }
 

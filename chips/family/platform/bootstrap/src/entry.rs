@@ -4,6 +4,7 @@
 //! the stack placement are supplied by the bootstrap linker script.
 core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/entry.s")),
+    include_str!(concat!(env!("OUT_DIR"), "/pma.s")),
     r#"
     .section .init, "ax", @progbits
     .balign 4
@@ -23,6 +24,16 @@ _start:
     csrw mtvec, t0
     BOOTSTRAP_CLEAR
     call _bootstrap_enable_fpu
+    // The chip's PMA chain, each write read back, before the first PSRAM
+    // access: the ROM's entries leave PSRAM unwritable. Its outcome goes to
+    // `bootstrap_main` (`a0` zero, or the failed kind with `a1` the write's
+    // index, `a2` the value written, `a3` the value read), which reports it
+    // once the console is up.
+    PMA_PROGRAM 8f, {pma_failed}
+    li a0, 0
+8:
+    mv a2, t0
+    mv a3, t1
     fence.i
     tail bootstrap_main
 9:
@@ -43,6 +54,7 @@ _bootstrap_trap:
 "#,
     mie = const oer_portable_riscv::machine::status::MIE,
     boot_hart = const oer_chips_family_platform_layout::boot::BOOT_HART,
+    pma_failed = const crate::startup::PMA_FAILED,
 );
 
 #[cfg(target_feature = "f")]

@@ -103,7 +103,6 @@ mod relocations;
 mod resolutions;
 pub mod set;
 pub mod stretch;
-mod summaries;
 mod sweep;
 pub mod taken;
 mod tasks;
@@ -139,7 +138,6 @@ use oer_tools_analysis_riscv_analysis::{
 };
 pub use relocations::taken_addresses;
 pub use resolutions::{Assumption, Fact, Place, Refused, Resolution, Resolutions, task_poll_sites};
-pub use summaries::{Summary, parse as parse_summaries};
 pub use sweep::{LevelDrop, Load, TableBase, TableDispatch, TargetSource, Transfer, TransferKind};
 pub use tasks::{TASK_POLL_MARK, task_poll_resolutions};
 pub use trap::{ENTRY_RECORD, TrapEntry, interrupt_entry, trap_entry, vector_table};
@@ -188,9 +186,6 @@ pub enum FrameSource {
     StackSizes,
     /// The deepest observed `sp` of a complete control-flow graph.
     Observed,
-    /// A reviewed summary of a companion function the machine code alone
-    /// does not bound.
-    Summary,
 }
 
 /// What the analysis established about one function.
@@ -240,8 +235,7 @@ pub struct FunctionFacts {
     pub float_sites: Vec<Address<Image>>,
     /// What the analysis could not follow in the function's own code, by
     /// site, besides its unresolved transfers: an encoding the decoder
-    /// refuses ([`Reason::Undecoded`]), a resolved target a refused summary
-    /// leaves out ([`Reason::SummaryOmits`]), or a jump through `t0` that is
+    /// refuses ([`Reason::Undecoded`]) or a jump through `t0` that is
     /// no return by rule 3 ([`Reason::IndirectJump`]). Each leaves every
     /// bound that reaches the function partial.
     pub holes: Vec<(Address<Image>, Reason)>,
@@ -368,10 +362,6 @@ pub enum Reason {
     OutsideSet {
         needs: oer_tools_analysis_riscv_decode::Extensions,
     },
-    /// A transfer whose target the machine code resolves, which the
-    /// reviewed summary of its function does not name: the summary is
-    /// refused and the function keeps its machine code's facts.
-    SummaryOmits,
     /// A call outside the psABI's preserved-register contract: one that
     /// links `t0` (x5), as millicode does (`__riscv_save_N` returns with
     /// `sp` lowered by its frame), to a callee whose own code does not
@@ -471,18 +461,12 @@ impl Reason {
             Reason::NoCandidate => {
                 "a fact that names at least one target, or a proof that the site reaches none"
             }
-            Reason::Undecoded => {
-                "the encoding decoded, or a summary of the function that names every callee"
-            }
+            Reason::Undecoded => "the encoding decoded",
             Reason::OutsideSet { .. } => {
                 "the image's code within the set it declares, or the image declaring what its \
                  code holds"
             }
-            Reason::SummaryOmits => "the target among the calls of the function's summary",
-            Reason::UnpreservedCall => {
-                "a callee whose complete graph never moves `sp`, or a summary of the calling \
-                 function"
-            }
+            Reason::UnpreservedCall => "a callee whose complete graph never moves `sp`",
         }
     }
 }
@@ -508,7 +492,6 @@ impl fmt::Display for Reason {
             Reason::NoCandidate => "indirect site whose facts found no target",
             Reason::Undecoded => "encoding the decoder does not know",
             Reason::OutsideSet { .. } => "encoding outside the image's declared set",
-            Reason::SummaryOmits => "resolved target its function's summary leaves out",
             Reason::UnpreservedCall => "call outside the psABI's preserved-register contract",
             Reason::NoClassMember => "indirect site whose classes have no member in the image",
             Reason::ClassBeyondWaker => {
@@ -606,15 +589,12 @@ pub struct Analysis {
     pub functions: BTreeMap<Address<Image>, FunctionFacts>,
     /// Address ranges of the executable sections of every analysed ELF.
     pub code: Vec<(Address<Image>, Address<Image>)>,
-    /// The summaries this image used: those of the functions it reaches.
-    pub summaries: BTreeSet<String>,
 }
 
 /// Analyze every function of the static RV32 executable `image` and of the
 /// `companions` it calls into, such as the chip's ROM ELF: a transfer from
 /// one into another reaches the callee's frame like any other call. No two
-/// ELFs may place code at the same address. `summaries` stand for companion
-/// functions the machine code alone does not bound ([`Summary`]). The
+/// ELFs may place code at the same address. The
 /// facts it keeps are admitted in `keep`, which the caller holds while it
 /// keeps them; what it builds on the way, the value analysis included, is
 /// admitted in the same working memory and released with its function. It
@@ -626,14 +606,12 @@ pub struct Analysis {
 pub fn analyze(
     image: &ImageFacts<'_>,
     companions: &[&ImageFacts<'_>],
-    summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
     control: &mut Work,
 ) -> Result<Analysis> {
     analyze_with_traps(
         image,
         companions,
-        summaries,
         call_behavior,
         TrapSemantics::Unknown,
         control,
@@ -652,7 +630,6 @@ pub(crate) fn outside_profile(outside: oer_tools_analysis_riscv_model::OutsidePr
 pub fn analyze_with_traps(
     image: &ImageFacts<'_>,
     companions: &[&ImageFacts<'_>],
-    summaries: &[Summary],
     call_behavior: &dyn CallBehavior,
     traps: TrapSemantics,
     control: &mut Work,
@@ -661,10 +638,7 @@ pub fn analyze_with_traps(
         traps,
         functions: BTreeMap::new(),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
-    // The image's own functions, for the summaries; released with the call.
-    let mut own = None;
     for elf in std::iter::once(image).chain(companions.iter().copied()) {
         let Analysis {
             functions, code, ..
@@ -684,18 +658,9 @@ pub fn analyze_with_traps(
         for range in code {
             analysis.code.push(range);
         }
-        if own.is_none() {
-            let mut addresses = BTreeSet::new();
-            for &address in functions.keys() {
-                addresses.insert(address);
-            }
-            own = Some(addresses);
-        }
         analysis.functions.extend(functions);
     }
     alternate_returns(&mut analysis, image, control)?;
-    analysis.summaries =
-        summaries::apply(&mut analysis, &own.unwrap_or_default(), summaries, control)?;
     Ok(analysis)
 }
 
@@ -723,7 +688,6 @@ fn analyze_one(
         traps,
         functions,
         code,
-        summaries: BTreeSet::new(),
     })
 }
 

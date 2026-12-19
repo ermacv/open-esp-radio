@@ -24,8 +24,8 @@ use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::Served;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{
-    Air, MODEL_AGREEMENTS, MODEL_CHAIN_SLOTS, MODEL_GROUPS, MODEL_PLACES, ModelCaps, ModelLent,
-    ModelLink, ModelMemory, ModelPort,
+    Air, MODEL_AGREEMENTS, MODEL_CHAIN_SLOTS, MODEL_GROUPS, MODEL_PLACES, ModelCaps, ModelDown,
+    ModelLent, ModelLink, ModelMemory, ModelMsdu, ModelNetwork, ModelPort,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::phy::{
@@ -103,13 +103,17 @@ pub(super) type ApEngine<'id, const PEERS: usize, const POOL: usize> = Engine<
     MODEL_WINDOW,
 >;
 
-/// The network's end: what it offers, each MSDU's Ethernet frame, and what
-/// came home, in order; what it received, lent or copied, in order; its
-/// lend limit and its room for copies.
-pub(super) struct Net {
-    pub offered: VecDeque<ModelMemory>,
+/// The network's end over the model's transmit memory: an offered MSDU is
+/// a buffer of it sent down, written with its Ethernet header; what came up
+/// is read by the buffers' names, in order. It keeps each MSDU's Ethernet
+/// frame; what it received, lent or copied, in order; its lend limit and
+/// its room for copies.
+pub(super) struct Net<'id> {
+    /// The network's side of the memory.
+    pub memory: ModelNetwork<'id>,
+    /// The data plane's end: `take` receives from it.
+    pub down: ModelDown<'id>,
     pub frames: Vec<(u32, WmmUserPriority, Vec<u8>)>,
-    pub home: Vec<u32>,
     /// The units it holds, with the Ethernet frame of each.
     pub lent: Vec<(ModelLent, EthernetSpan)>,
     /// Every Ethernet frame it received, in order: a lent unit's place, or
@@ -120,11 +124,16 @@ pub(super) struct Net {
     /// The frames its storage takes now: a copy takes one, and the test
     /// gives room back as the network would when it consumes a copy.
     pub copy_room: u8,
-    /// What it does with memory handed home.
+    /// What it does with memory that came up.
     pub homing: Homing,
+    /// The buffers that came up and were offered again, counted in what
+    /// came up.
+    again: usize,
+    /// The names of the MSDUs sent down and not yet taken, in order.
+    waiting: VecDeque<u32>,
 }
 
-/// What the model network does with memory handed home.
+/// What the model network does with memory that came up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Homing {
     /// It keeps it.
@@ -142,69 +151,104 @@ pub(super) enum Got {
     Copied(Vec<u8>),
 }
 
-impl Default for Net {
-    fn default() -> Self {
+impl<'id> Net<'id> {
+    /// The network over a fresh memory's network side and down end.
+    pub fn new(memory: ModelNetwork<'id>, down: ModelDown<'id>) -> Self {
         Self {
-            offered: VecDeque::new(),
+            memory,
+            down,
             frames: Vec::new(),
-            home: Vec::new(),
             lent: Vec::new(),
             received: Vec::new(),
             lend_limit: 4,
             copy_room: 4,
             homing: Homing::Keep,
+            again: 0,
+            waiting: VecDeque::new(),
         }
     }
-}
 
-impl Net {
-    /// Offer MSDU `id` of `priority` to `destination`.
-    pub fn offer(&mut self, id: u32, priority: WmmUserPriority, destination: [u8; 6]) {
-        let mut ethernet = Vec::new();
-        ethernet.extend_from_slice(&destination);
-        ethernet.extend_from_slice(&STATION);
-        ethernet.extend_from_slice(&0x0800_u16.to_be_bytes());
+    /// The MSDU description of `id`: its Ethernet header in front.
+    fn msdu(&self, id: u32) -> ModelMsdu {
         let mut front = [0; HEADROOM];
-        front[crate::MSDU_ETHERNET_OFFSET..].copy_from_slice(&ethernet);
-        let mut frame = ethernet;
-        frame.extend((0..PAYLOAD).map(|octet| octet as u8 ^ id as u8));
-        self.frames.push((id, priority, frame));
-        self.offered.push_back(ModelMemory {
-            id,
+        if let Some((_, _, frame)) = self.frames.iter().rev().find(|(of, _, _)| *of == id) {
+            front[crate::MSDU_ETHERNET_OFFSET..].copy_from_slice(&frame[..14]);
+        }
+        ModelMsdu {
             len: PAYLOAD as u16,
             front,
-        });
+        }
     }
 
-    fn of(&self, memory: &ModelMemory) -> Option<&(u32, WmmUserPriority, Vec<u8>)> {
-        self.frames.iter().find(|(id, _, _)| *id == memory.id)
+    /// Offer MSDU `id` of `priority` to `destination`: buffer `id` goes
+    /// down.
+    pub fn offer(&mut self, id: u32, priority: WmmUserPriority, destination: [u8; 6]) {
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&destination);
+        frame.extend_from_slice(&STATION);
+        frame.extend_from_slice(&0x0800_u16.to_be_bytes());
+        frame.extend((0..PAYLOAD).map(|octet| octet as u8 ^ id as u8));
+        self.frames.push((id, priority, frame));
+        let msdu = self.msdu(id);
+        let memory = self.memory.memory(id, msdu).expect("the buffer is free");
+        self.memory.send(memory);
+        self.waiting.push_back(id);
+    }
+
+    /// The names of what it offers now: the MSDUs sent down and not taken,
+    /// then, offering again, those that came up and wait to go down again.
+    pub fn offered(&mut self) -> Vec<u32> {
+        let mut offered: Vec<u32> = self.waiting.iter().copied().collect();
+        if self.homing == Homing::OfferAgain {
+            offered.extend(self.memory.came_up().get(self.again..).unwrap_or_default());
+        }
+        offered
+    }
+
+    /// The names of the buffers that came up, in order.
+    pub fn home(&mut self) -> Vec<u32> {
+        self.memory.came_up()
+    }
+
+    fn of(&self, memory: &ModelMemory<'id>) -> Option<&(u32, WmmUserPriority, Vec<u8>)> {
+        self.frames
+            .iter()
+            .rev()
+            .find(|(id, _, _)| *id == memory.id())
     }
 }
 
-impl Network<ModelMemory, ModelLent> for Net {
-    fn take(&mut self) -> Option<ModelMemory> {
-        self.offered.pop_front()
+impl<'id> Network<ModelMemory<'id>, ModelLent> for Net<'id> {
+    fn take(&mut self) -> Option<ModelMemory<'id>> {
+        if self.homing == Homing::OfferAgain {
+            let up = self.memory.came_up();
+            for id in up.get(self.again..).unwrap_or_default().to_vec() {
+                let msdu = self.msdu(id);
+                let Some(memory) = self.memory.memory(id, msdu) else {
+                    panic!("the buffer {id} came up and is free");
+                };
+                self.memory.send(memory);
+                self.waiting.push_back(id);
+            }
+            self.again = up.len();
+        }
+        let (ticket, msdu) = self.down.receive()?;
+        self.waiting.pop_front();
+        Some(ModelMemory::new(ticket, msdu))
     }
 
-    fn length(&self, memory: &ModelMemory) -> usize {
+    fn length(&self, memory: &ModelMemory<'id>) -> usize {
         self.of(memory).map_or(0, |(_, _, frame)| frame.len())
     }
 
-    fn priority(&self, memory: &ModelMemory) -> WmmUserPriority {
+    fn priority(&self, memory: &ModelMemory<'id>) -> WmmUserPriority {
         self.of(memory)
             .map_or(WmmUserPriority::UP0, |(_, priority, _)| *priority)
     }
 
-    fn frame<'m>(&'m self, memory: &'m ModelMemory, length: usize) -> &'m [u8] {
+    fn frame<'m>(&'m self, memory: &'m ModelMemory<'id>, length: usize) -> &'m [u8] {
         self.of(memory)
             .map_or(&[], |(_, _, frame)| &frame[..length.min(frame.len())])
-    }
-
-    fn home(&mut self, memory: ModelMemory) {
-        self.home.push(memory.id);
-        if self.homing == Homing::OfferAgain {
-            self.offered.push_back(memory);
-        }
     }
 
     fn room(&self) -> Room {
@@ -429,7 +473,7 @@ pub(super) fn client_link(client: [u8; 6]) -> ClientLink<ModelLink> {
 /// What a section is lent, held apart from the engine.
 pub(super) struct Around<'id, L: Served, const P: usize = MODEL_PLACES> {
     pub port: ModelPort<'id, L, P>,
-    pub net: Net,
+    pub net: Net<'id>,
     pub rates: Fixed<'id>,
     pub seen: Seen,
     pub told: Controller<'id>,
@@ -437,11 +481,11 @@ pub(super) struct Around<'id, L: Served, const P: usize = MODEL_PLACES> {
 }
 
 impl<'id, L: Served, const P: usize> Around<'id, L, P> {
-    pub fn new(port: ModelPort<'id, L, P>) -> Self {
+    pub fn new(port: ModelPort<'id, L, P>, net: Net<'id>) -> Self {
         let rates = fixed(&port);
         Self {
             port,
-            net: Net::default(),
+            net,
             rates,
             seen: Seen::default(),
             told: Controller {
@@ -465,7 +509,7 @@ impl<'id, L: Served, const P: usize> Around<'id, L, P> {
     /// One section's turn, a microsecond after the last.
     pub fn turn(
         &mut self,
-    ) -> Turn<'_, ModelPort<'id, L, P>, Net, Fixed<'id>, Seen, Controller<'id>> {
+    ) -> Turn<'_, ModelPort<'id, L, P>, Net<'id>, Fixed<'id>, Seen, Controller<'id>> {
         self.micros += 1;
         Turn {
             port: &mut self.port,
@@ -559,13 +603,15 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
 ) {
     let Running {
         port,
+        network,
+        down,
         data: rights,
         idle,
         gate,
         running,
         right,
     } = run;
-    let mut around = Around::new(port);
+    let mut around = Around::new(port, Net::new(network, down));
     let engine = StationEngineOn::place(slot, budget, POLICY, rights);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
@@ -614,6 +660,21 @@ fn change_key<'id, const POOL: usize>(
         panic!("no key write waits");
     };
     idle.change(key_change(byte), &mut around.turn())
+}
+
+/// Ask the linked access point's key removed.
+fn remove_key<'id, const POOL: usize>(
+    engine: &mut StationEngine<'id, POOL>,
+    around: &mut Around<'id, StationModel>,
+) -> Rest {
+    let mut data = station_flowing(engine);
+    let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
+        panic!("the access point is linked");
+    };
+    let KeyPlace::Idle(idle) = linked.key() else {
+        panic!("no key write waits");
+    };
+    idle.remove(&mut around.turn())
 }
 
 /// Whether the station holds a transmit key: its port key is installed, and
@@ -742,7 +803,7 @@ fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
         // 1 delivered, 2 written under the old key went home, 3 goes under
         // the new one.
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
-        assert_eq!(around.net.home, [1, 2]);
+        assert_eq!(around.net.home(), [1, 2]);
         assert_eq!(around.port.published().len(), 2);
         assert_eq!(engine.queued(), 0);
         // 2's number was never transmitted: 3 takes it.
@@ -781,7 +842,7 @@ fn a_key_change_owes_a_block_ack_request_for_a_transmitted_frame_it_sent_home() 
         // Both missed and were kept for a retry; the key's end sent them
         // home.
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
-        assert_eq!(around.net.home, [1, 2]);
+        assert_eq!(around.net.home(), [1, 2]);
         let mut owed = None;
         linked(&mut *engine, |peer| {
             owed = peer.bar_owed(WmmUserPriority::UP0)
@@ -814,7 +875,7 @@ fn a_key_change_owes_a_block_ack_request_to_the_number_it_set_back_and_it_ends_o
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
-        let mut home = around.net.home.clone();
+        let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3]);
         linked(&mut *engine, |peer| {
@@ -959,7 +1020,7 @@ fn an_arena_kept_for_a_retry_goes_before_the_standby() {
         // The retry's answer is 3's: it goes home.
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert!(around.net.home.contains(&3));
+        assert!(around.net.home().contains(&3));
     });
 }
 
@@ -987,7 +1048,7 @@ fn an_aggregate_of_an_ended_link_sends_what_it_missed_home() {
         }
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let mut home = around.net.home.clone();
+        let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2]);
         assert_eq!(around.port.published().len(), 1);
@@ -1012,11 +1073,11 @@ fn an_aggregates_retry_settles_its_missed_frames_alone() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around.port.acknowledge(FrameSet::prefix(1));
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         assert_eq!(around.port.published()[1].frames.len(), 2, "2 and 3 again");
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [1, 2, 3]);
+        assert_eq!(around.net.home(), [1, 2, 3]);
         assert!(around.seen.0.iter().any(|event| matches!(
             event,
             Event::Settled(settled) if settled.members == 2 && settled.acknowledged == 2
@@ -1046,7 +1107,7 @@ fn an_aggregates_retry_spends_the_attempts_of_its_missed_frames() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         around.port.acknowledge(FrameSet::from_bits(0));
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let mut home = around.net.home.clone();
+        let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3]);
         assert_eq!(around.port.published().len(), 2, "no third attempt");
@@ -1083,7 +1144,7 @@ fn an_aggregate_of_an_ended_link_keeps_nothing_for_the_next_link() {
         }
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let mut home = around.net.home.clone();
+        let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2]);
         assert_eq!(around.port.published().len(), 1);
@@ -1215,9 +1276,46 @@ fn a_rekey_removes_the_installed_key_and_installs_the_new_one() {
     });
 }
 
+/// A removal asked in a running link waits for the frame written under the
+/// key to end, as a change does: then the key is removed, the slot told
+/// empty, and the link holds no transmit key.
+#[test]
+fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = engine.round(&mut around.turn());
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = remove_key(&mut *engine, &mut around);
+        assert!(key_changing(&mut *engine), "the removal waits for the air");
+        assert_eq!(key_writes(&around), [true]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(key_writes(&around), [true, false], "the key is removed");
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert!(!transmit_key(engine), "no transmit key after the removal");
+    });
+}
+
+/// A removal of an empty place writes nothing and is told at once.
+#[test]
+fn a_removal_of_no_key_writes_nothing_and_is_told() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = remove_key(&mut *engine, &mut around);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(key_writes(&around), [] as [bool; 0]);
+        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+    });
+}
+
 /// A stop during a rekey's removal ends the link the new key was for: the
-/// new key is not installed, the removal is told at the stop, and an end
-/// read after it installs nothing.
+/// new key is not installed, the stop tells no key's end (it is the end of
+/// the run's keys), and an end read after it installs nothing.
 #[test]
 fn a_stop_during_a_rekey_installs_no_new_key() {
     running::<StationModel, _>(|run| {
@@ -1231,18 +1329,18 @@ fn a_stop_during_a_rekey_installs_no_new_key() {
         let _ = change_key(&mut *engine, &mut around, 2);
         let _closing = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
         assert_eq!(key_writes(&around), [true]);
     });
 }
 
 /// Mutant 17 of the model: a stop does not leave a key's write waiting.
 /// The change that waits for the air is the stopped link's: it is dropped
-/// and the empty slot told at the stop; the gate, open at the stop, comes
-/// back closed at the rest.
+/// and no end is told; the gate, open at the stop, comes back closed at the
+/// rest.
 #[test]
 fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
     running::<StationModel, _>(|run| {
@@ -1253,9 +1351,9 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
         let _ = engine.offered(&mut around.turn());
         let _ = change_key(&mut *engine, &mut around, 1);
         let closing = station_flowing(&mut *engine).stop(&mut around.turn());
-        // The change was the stopped link's: it is not installed, and the
-        // empty slot is told.
-        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+        // The change was the stopped link's: it is not installed, and
+        // nothing is told.
+        assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
         assert!(
             around.told.gate.is_none(),
             "the gate rests at the radio's stop"
@@ -1267,7 +1365,7 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_closes_the_gate() {
             };
             data.rest(stopped, told);
         });
-        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [] as [KeyEnd; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert!(around.told.gate.is_some());
     });
@@ -1289,7 +1387,7 @@ fn a_station_without_an_agreement_sends_one_mpdu_an_arena_and_delivers_in_order(
             around.port.set_air(BEST_EFFORT, Air::Ack);
             let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         }
-        assert_eq!(around.net.home, [1, 2, 3]);
+        assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(around.rates.lessons, 3);
         assert!(
             around
@@ -1325,7 +1423,7 @@ fn a_station_under_an_agreement_aggregates_within_its_window() {
                 .iter()
                 .all(|went| went.frames.len() <= 2)
         );
-        assert_eq!(around.net.home, [1, 2, 3, 4]);
+        assert_eq!(around.net.home(), [1, 2, 3, 4]);
     });
 }
 
@@ -1334,20 +1432,22 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
     running::<StationModel, _>(|run| {
         let Running {
             port,
+            network,
+            down,
             data: rights,
             idle,
             ..
         } = run;
         let mut slot = MaybeUninit::uninit();
         let engine = StationEngine::<'_, 8>::place(&mut slot, 4, POLICY, rights);
-        let mut around = Around::new(port);
+        let mut around = Around::new(port, Net::new(network, down));
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("stopped");
         };
         let _ = data.flows(idle);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         assert_eq!(around.seen.0, [Event::Refused(IntakeRefusal::NoLink)]);
     });
 }
@@ -1514,8 +1614,14 @@ fn a_tid_held_by_its_window_lets_the_other_tid_of_its_category_go() {
             around.port.set_air(BEST_EFFORT, Air::Ack);
             let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         }
-        // UP0's window moved at 1's end: 2 went last.
-        assert_eq!(around.net.home, [1, 3, 2]);
+        // UP0's window moved at 1's end: 2 went last. The up end gives a
+        // take's buffers by their names, not in their order.
+        assert_eq!(around.net.home(), [1, 2, 3]);
+        let tids: Vec<u8> = around.port.published()[1..]
+            .iter()
+            .map(|went| went.frames[0][24] & 0x07)
+            .collect();
+        assert_eq!(tids, [3, 0], "the other TID went, then UP0's 2");
     });
 }
 
@@ -1546,7 +1652,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
         // its end.
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        let mut home = around.net.home.clone();
+        let mut home = around.net.home().clone();
         home.sort_unstable();
         assert_eq!(home, [1, 2, 3, 4]);
         assert_eq!(engine.queued(), 0);
@@ -1554,12 +1660,12 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
 }
 
 /// A halt with an arena on the air: the stop answers at once, what waited
-/// and what the standby held go home, the frame on the air is reported
-/// lost with its fate unknown once and stays the port's, counted in its
-/// chain at the radio's stop; every place rests, and the second run over
+/// and what the standby held go up, the frame on the air is reported
+/// lost with its fate unknown once and comes up inside the radio's stop;
+/// every place rests, and the second run over
 /// the next opening is as the first.
 #[test]
-fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_the_ports() {
+fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_comes_up_at_the_stop() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
         let (engine, mut around, running, mut right) =
@@ -1571,8 +1677,8 @@ fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_th
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let closing = station_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        // What waited and what the standby held went home at once.
-        assert_eq!(around.net.home, [3, 2]);
+        // What waited and what the standby held went up at once.
+        assert_eq!(around.net.home(), [2, 3]);
         assert_eq!(
             around.seen.0,
             [
@@ -1590,8 +1696,11 @@ fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_th
                 };
                 data.rest(stopped, told);
             });
-        assert_eq!(around.net.home, [3, 2], "nothing more came home");
-        assert_eq!(around.port.stopped_in_chains(), [1], "the port's");
+        assert_eq!(
+            around.net.home(),
+            [2, 3, 1],
+            "the frame on the air came up inside the radio's stop"
+        );
         assert!(around.told.gate.is_some(), "the gate rests closed");
         assert_eq!(around.seen.0.len(), 3, "nothing reported twice");
         let DataPlace::Stopped(data) = engine.data() else {
@@ -1613,7 +1722,7 @@ fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_th
         let _ = engine.offered(&mut around.turn());
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [3, 2, 4], "4 went and came home");
+        assert_eq!(around.net.home(), [2, 3, 1, 4], "4 went and came up");
         assert_eq!(around.seen.0.len(), 3, "nothing lost in the second run");
     });
 }
@@ -1665,7 +1774,7 @@ fn flow_again<'id>(
     let _ = free.link(station_link(2, HOUR), &mut around.turn());
 }
 
-/// A halt with the port's key installed: the stop tells its end and leaves
+/// A halt with the port's key installed: the stop tells no end and leaves
 /// the port's key installed, the radio's reset clears it, and the rest
 /// writes the place empty without a write. The second run installs its key
 /// into the empty place as the first did: one write, no removal.
@@ -1681,7 +1790,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         assert_eq!(key_writes(&around), [true]);
         assert_eq!(around.told.keys, [KeyEnd::Installed]);
         let idle = halt(&mut *engine, &mut around, running, &mut right);
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
         assert_eq!(
             engine.places.keys.place.is(),
             KeyIs::Empty,
@@ -1697,10 +1806,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true], "installed, no removal");
-        assert_eq!(
-            around.told.keys,
-            [KeyEnd::Installed, KeyEnd::Removed, KeyEnd::Installed]
-        );
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
     });
 }
 
@@ -1731,13 +1837,15 @@ fn access_point_with_radio<'e, 'id, const PEERS: usize, const POOL: usize>(
 ) {
     let Running {
         port,
+        network,
+        down,
         data: rights,
         idle,
         gate,
         running,
         right,
     } = run;
-    let mut around = Around::new(port);
+    let mut around = Around::new(port, Net::new(network, down));
     let engine = ApEngine::place(slot, budget, POLICY, rights);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
@@ -1765,7 +1873,7 @@ fn an_access_points_msdu_goes_by_its_handle_and_its_memory_comes_home_at_its_end
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
         // On the air by its handle: its memory is the port's until its end.
-        assert!(around.net.home.is_empty());
+        assert!(around.net.home().is_empty());
         let front = around.port.front(7).unwrap().to_vec();
         // A QoS data frame from the DS: Address 1 the client, 2 the access
         // point, 3 the source; then LLC/SNAP, in front of the body.
@@ -1777,7 +1885,7 @@ fn an_access_points_msdu_goes_by_its_handle_and_its_memory_comes_home_at_its_end
         assert_eq!(front[16..22], STATION);
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [7], "home at its end");
+        assert_eq!(around.net.home(), [7], "home at its end");
         assert_eq!(around.rates.lessons, 1);
         assert!(
             !around
@@ -1863,14 +1971,14 @@ fn an_access_points_queue_carries_one_single_and_the_next_waits_for_its_end() {
         let _ = engine.offered(&mut around.turn());
         // Voice and best effort each carry one, by its handle; the second
         // best effort waits in its queue.
-        assert!(around.net.home.is_empty());
+        assert!(around.net.home().is_empty());
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        // Each end sends its memory home, in the queues' order (voice
-        // first); 2 goes on the freed queue at once.
-        assert_eq!(around.net.home, [3, 1]);
+        // Each end sends its memory up (one take gives them by name); 2
+        // goes on the freed queue at once.
+        assert_eq!(around.net.home(), [1, 3]);
         assert!(around.port.front(2).is_some(), "2 is on the air");
         assert_eq!(engine.queued(), 0);
         assert!(around.seen.0.contains(&Event::Lost(DataLoss::RetryLimit)));
@@ -1922,7 +2030,7 @@ fn an_access_point_refuses_an_msdu_for_a_station_it_has_no_link_with() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         assert_eq!(around.seen.0, [Event::Refused(IntakeRefusal::NoLink)]);
     });
 }
@@ -1963,11 +2071,11 @@ fn a_second_link_of_a_peer_starts_without_the_first_links_account() {
 }
 
 /// An access point's halt with a single on the air: the stop answers at
-/// once, the queued MSDU goes home, the single is reported lost with its
-/// fate unknown once and its body stays the port's, counted in its chain
-/// at the radio's stop; the places rest and the data flows again.
+/// once, the queued MSDU goes up, the single is reported lost with its
+/// fate unknown once and its body comes up inside the radio's stop; the
+/// places rest and the data flows again.
 #[test]
-fn an_access_points_halt_reports_its_single_unknown_once_and_its_body_stays_the_ports() {
+fn an_access_points_halt_reports_its_single_unknown_once_and_its_body_comes_up_at_the_stop() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
         let (engine, mut around, running, mut right) = access_point_with_radio(run, &mut slot, 4);
@@ -1977,7 +2085,11 @@ fn an_access_points_halt_reports_its_single_unknown_once_and_its_body_stays_the_
         let _ = engine.offered(&mut around.turn());
         let closing = ap_flowing(&mut *engine).stop(&mut around.turn());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        assert_eq!(around.net.home, [2], "2 was queued: the stop sends it home");
+        assert_eq!(
+            around.net.home(),
+            [2],
+            "2 was queued: the stop sends it home"
+        );
         assert!(around.port.front(1).is_some(), "1 is on the air");
         assert_eq!(
             around.seen.0,
@@ -1995,8 +2107,11 @@ fn an_access_points_halt_reports_its_single_unknown_once_and_its_body_stays_the_
                 };
                 data.rest(stopped, told);
             });
-        assert_eq!(around.net.home, [2], "nothing more came home");
-        assert_eq!(around.port.stopped_in_chains(), [1], "the port's");
+        assert_eq!(
+            around.net.home(),
+            [2, 1],
+            "the single on the air came up inside the radio's stop"
+        );
         assert_eq!(around.seen.0.len(), 2, "nothing reported twice");
         assert!(around.told.gate.is_some(), "the gate rests closed");
         let DataPlace::Stopped(data) = engine.data() else {
@@ -2025,7 +2140,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_ri
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         let lane = engine.places.form.lanes.at(BEST_EFFORT).now();
         assert_eq!(lane, QueueIs::One, "the queue is on the air again");
-        assert!(around.net.home.is_empty(), "nothing came home");
+        assert!(around.net.home().is_empty(), "nothing came home");
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
             oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut around.port, &mut cx)
@@ -2041,7 +2156,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_ri
             ),
             "the radio's stop takes the queue's right busy"
         );
-        assert!(around.net.home.is_empty(), "the single stays the port's");
+        assert!(around.net.home().is_empty(), "the single stays the port's");
     });
 }
 
@@ -2157,13 +2272,13 @@ fn a_member_missed_within_its_lifetime_is_kept_and_one_missed_after_it_is_droppe
         // Within their lifetime: the missed members are kept and go again.
         first_only(&mut around);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         assert_eq!(around.port.published().len(), 2);
         // Missed again after their lifetime: dropped, expired, home.
         around.pass(2_000);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [1, 2, 3]);
+        assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(expired(&around), 2);
         assert_eq!(around.port.published().len(), 2);
     });
@@ -2180,7 +2295,7 @@ fn a_member_that_waited_in_its_queue_past_its_lifetime_still_has_its_lifetime_in
         first_only(&mut around);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         // The missed ones are kept for their retry, not dropped expired.
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         assert_eq!(expired(&around), 0);
         assert_eq!(around.port.published().len(), 2);
     });
@@ -2206,10 +2321,10 @@ fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_exp
         // Its end settles; the closing's poll ends with the air quiet.
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         let gate = around.told.gate.take().unwrap();
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         around.pass(5_000);
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.net.home, [1]);
+        assert_eq!(around.net.home(), [1]);
         {
             let mut data = station_flowing(&mut *engine);
             let GatePlace::Shut(shut) = data.gate() else {
@@ -2220,7 +2335,7 @@ fn a_kept_member_that_ages_while_the_gate_closes_goes_once_more_and_its_miss_exp
         assert_eq!(around.port.published().len(), 2);
         around.port.set_air(BEST_EFFORT, Air::NoAck);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.net.home, [1, 2, 3]);
+        assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(expired(&around), 2);
     });
 }
@@ -2349,8 +2464,8 @@ fn a_turn_takes_at_most_its_pool_of_a_network_that_offers_again_what_comes_home(
             Rest::Round,
             "a round is owed"
         );
-        assert_eq!(around.net.home, [1; 8], "eight takes, each refused home");
-        assert_eq!(around.net.offered.len(), 1, "the rest stays offered");
+        assert_eq!(around.net.home(), [1; 8], "eight takes, each refused home");
+        assert_eq!(around.net.offered(), [1], "the rest stays offered");
         assert_eq!(engine.queued(), 0);
     });
 }

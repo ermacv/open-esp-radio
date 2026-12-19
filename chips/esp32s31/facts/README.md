@@ -3,12 +3,23 @@
 | File | Holds | Read by |
 | --- | --- | --- |
 | `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-tools-chip-facts`, `oer-tools-chip-profile` and everything that loads a profile |
-| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, symbol script, summaries, forbidden code), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
+| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, forbidden code), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
 | `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-tools-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`) and the flash fitted on it | `oer-tools-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-tools-chip-facts` |
 | `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-tools-chip-profile` (`policy`), the image stack check |
-| `rom-functions.toml` | reviewed summaries of the ROM functions the images call | the stack analysis (`rom-rev0.toml` `[rom]`), the provenance check |
+
+No image calls into the ROM: the part script declares no ROM symbol, and
+the ROM layer names no entry point and no function summary. What the ROM
+layer keeps, and why:
+
+- `elf`: the pinned ROM ELF, the stack analysis's companion, so that a
+  walk that would enter the ROM is seen.
+- `forbidden`: the vendor radio ROM; a root's walk that reaches it fails
+  the image's stack and interrupt checks.
+- `sram`: what the ROM uses of the internal SRAM, which the link and the
+  bootstrap keep clear of.
+- `[rom.boot]`: how the ROM loads the first image.
 
 The second-stage bootloader and the partition table are the vendor SDK's,
 not the chip's: [`chips/esp32s31/vendor/esp-idf/`](../vendor/esp-idf)
@@ -59,7 +70,7 @@ order with the boot word last. The ROM `main` path enters the generated
 interrupts first, installs a stack-free fault stub, reports ENTERED and waits
 for the boot hart's ACK, which follows the boot word's retirement and its
 read-back of zero. It refuses any PMP entry, disables every PMA entry and
-programs `[hart-entry] pma` as an ascending top-of-range chain with a
+programs `[pma-chain] ranges` as an ascending top-of-range chain with a
 read-back of each write, then installs `gp`, its PSRAM task stack and the FPU
 and calls `runtime_secondary_main_h1`, the image's root (`secondary_entry!`).
 Before its ACK the boot hart moves hart 1's grant and the image's parts into

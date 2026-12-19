@@ -1,5 +1,5 @@
 //! The stack gate of an image build. One analysis of each ELF
-//! (`oer-tools-image-stack`, with the pinned ROM ELF and its reviewed summaries)
+//! (`oer-tools-image-stack`, with the pinned ROM ELF)
 //! bounds every stack the image runs on:
 //!
 //! - the runtime's interrupt stacks ([`crate::interrupts`]);
@@ -45,8 +45,8 @@ pub struct Link<'a> {
     pub installed: &'a [crate::roots::InstalledTrap],
 }
 use oer_tools_image_stack::{
-    Analysis, Bound, Dwarf, Function, Reason, Resolutions, Summary, analyze, image_resolutions,
-    location_queries, parse_summaries, read_debug, read_locations, stack_sizes,
+    Analysis, Bound, Dwarf, Function, Reason, Resolutions, analyze, image_resolutions,
+    location_queries, read_debug, read_locations, stack_sizes,
 };
 use oer_tools_os_process::Parent;
 
@@ -312,8 +312,8 @@ impl Image {
         })
     }
 
-    /// The analysis of `elf` with the chip's pinned ROM ELF and its
-    /// reviewed summaries (`[rom]` of the chip profile).
+    /// The analysis of `elf` with the chip's pinned ROM ELF (`[rom]` of the
+    /// chip profile).
     /// A missing ROM ELF is fetched by programs started under `parent`.
     /// `stage` names the roots the image is checked to hold.
     pub fn read(
@@ -410,10 +410,6 @@ impl Image {
             inputs,
         )?;
         let rom_elf = inputs.read(fs, &rom_path)?;
-        let summaries = match &rom.summaries {
-            Some(path) => parse_summaries(&inputs.read_to_string(fs, &root.join(path))?)?,
-            None => Vec::new(),
-        };
         let contract = match (&profile.facts.memory, &profile.facts.interrupts) {
             (Some(_), Some(_)) => {
                 let policy = oer_tools_chip_profile::policy::StackPolicy::load_with_inputs(
@@ -425,24 +421,16 @@ impl Image {
             }
             _ => None,
         };
-        let mut image = Self::new(
-            elf,
-            &[&rom_elf],
-            &summaries,
-            contract,
-            link.taken,
-            link.installed,
-        )?;
+        let mut image = Self::new(elf, &[&rom_elf], contract, link.taken, link.installed)?;
         image.observed_functions = profile.facts.observed_functions.clone();
         Ok(image)
     }
 
-    /// The analysis of `elf` with its `companions` and their `summaries`,
+    /// The analysis of `elf` with its `companions`,
     /// within the [`budget`] of one image analysis.
     fn new(
         elf: Vec<u8>,
         companions: &[&[u8]],
-        summaries: &[Summary],
         contract: Option<Contract>,
         taken: &Taken,
         installed: &[crate::roots::InstalledTrap],
@@ -510,7 +498,7 @@ impl Image {
                 control.checkpoint(1)?;
                 entries.push((hart, entry));
             }
-            let unknown = analyze(&facts, &companions, summaries, &dwarf, &mut control)?;
+            let unknown = analyze(&facts, &companions, &dwarf, &mut control)?;
             for (&address, function) in &unknown.functions {
                 if function.limit_events != [0; 2] {
                     preliminary.insert(address, function.limit_events);
@@ -529,7 +517,6 @@ impl Image {
         let analysis = oer_tools_image_stack::analyze_with_traps(
             &facts,
             &companions,
-            summaries,
             &dwarf,
             traps.semantics,
             &mut control,

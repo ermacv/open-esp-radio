@@ -233,10 +233,11 @@ with the port contract's own answer; `drive` answers each ask at once,
 passes each message and end on to its party and returns the step's rest,
 which names what comes next (a wake, with the instant of a deadline or of
 the retry time, or the next round). A controller asks from its permit
-(live: anything; spent: a restart or a release), which only the machine
-makes, one at its placement and one at each end but a release's: a request
-while another is open, a run of an installation without tokens and a
-request after a release cannot be written, and each request is closed by
+(live: anything; spent: a release alone), which only the machine makes,
+one at its placement and one at each end but a release's: a request while
+another is open, a run, a retune or a halt after a release's request (the
+installation's one future is then its release) and a request after a
+release cannot be written, and each request is closed by
 exactly one end. The machine is the one holder of the port's proofs and of
 the stop's right, so `drive` is the only caller of the port's transitions,
 by type.
@@ -1467,9 +1468,12 @@ its model and conformance case.
 - A caller that drops an admitted request detaches only its waker; the port
   keeps the registration and buffer lease until the terminal event and
   reclaims exactly once. Event streams end with the uninstall.
-- The Wi-Fi port's stop always ends; the data's stop removes
-  its keys and ends its agreements through their places before a
-  retirement. A slot's write answers at once, through its place; the
+- The Wi-Fi port's stop always ends; the data's stop ends its
+  agreements through their places before a retirement. The radio's stop
+  is the end of what a run wrote: its keys, receive rules and values (HE,
+  EDCA, the BSS color) are as before the start, the key places rest empty
+  and no key's end is told; the roles forget theirs at their own end of
+  the run. A slot's write answers at once, through its place; the
   gate's closing is the data plane's one operation that is begun and
   polled.
 

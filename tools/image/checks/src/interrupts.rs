@@ -12,7 +12,7 @@ use std::path::Path;
 
 use oer_tools_image_stack::{
     Analysis, Class, Dwarf, Field, HartStack, Stacks, TableEntry, TableLayout, TaskLayout, Vector,
-    interrupt_entry, interrupt_table, level_task_table, parse_summaries, trap_entry, vector_table,
+    interrupt_entry, interrupt_table, level_task_table, trap_entry, vector_table,
 };
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -48,9 +48,6 @@ pub struct InterruptStacks {
     pub expression_limited_functions: usize,
     pub traps: oer_tools_image_stack::TrapFact,
     pub harts: Vec<HartStack>,
-    /// The ROM summaries the image's analysis applied: those of the ROM
-    /// functions it reaches.
-    pub summaries: BTreeSet<String>,
     /// Each table entry's vector-slot symbol and the functions it calls
     /// itself (the handler, unless inlined into it).
     pub handlers: Vec<(Address<Space>, Vec<Address<Space>>)>,
@@ -683,24 +680,6 @@ fn report_names(image: &Image, harts: &[HartStack]) -> Result<BTreeMap<Address<S
     Ok(names)
 }
 
-/// The names of the reviewed ROM summaries of `profile`'s chip; none for a
-/// chip that reviews none.
-pub fn rom_summaries(
-    root: &Path,
-    profile: &oer_tools_chip_profile::Profile,
-) -> Result<Vec<String>> {
-    let Some(path) = profile
-        .facts
-        .rom
-        .as_ref()
-        .and_then(|rom| rom.summaries.as_ref())
-    else {
-        return Ok(Vec::new());
-    };
-    let summaries = parse_summaries(&std::fs::read_to_string(root.join(path))?)?;
-    Ok(summaries.into_iter().map(|summary| summary.name).collect())
-}
-
 /// A core without an interrupt stack takes no interrupt: an entry that routes
 /// a source to it would run a handler on a stack nobody bounded. An entry the
 /// build left out (no handler) routes nothing, as the router binds only
@@ -967,7 +946,6 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         image_refusals: image_refusals(resolutions),
         harts,
         handlers,
-        summaries: analysis.summaries.clone(),
         frames: analysis
             .functions
             .iter()
@@ -1406,7 +1384,6 @@ pub(crate) mod tests {
             expression_limited_functions: 0,
             traps: Default::default(),
             harts: Vec::new(),
-            summaries: BTreeSet::new(),
             handlers: handlers
                 .into_iter()
                 .map(|(handler, called)| {
@@ -1595,7 +1572,6 @@ pub(crate) mod tests {
                         ),
                     ]),
                     code: Vec::new(),
-                    summaries: BTreeSet::new(),
                 };
                 let names = BTreeMap::from([
                     (Address::new(root), entry.to_owned()),

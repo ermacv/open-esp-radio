@@ -45,7 +45,6 @@ fn fixture() -> crate::Analysis {
             },
         ]),
         &[],
-        &[],
     )
     .unwrap()
 }

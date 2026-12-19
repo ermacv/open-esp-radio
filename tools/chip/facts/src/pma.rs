@@ -1,6 +1,6 @@
-//! A secondary hart's PMA chain: the chip's `[hart-entry] pma` ranges as an
+//! Every hart's PMA chain: the chip's `[pma-chain] ranges` as an
 //! ascending top-of-range chain over the family's `[pma]` CSRs, and the
-//! writes its generated entry makes (its assembly is
+//! writes a hart's entry makes (its assembly is
 //! `oer-tools-chip-render`'s).
 
 use alloc::{format, string::String, vec::Vec};
@@ -35,8 +35,8 @@ pub struct PmaWrite {
     pub value: u32,
 }
 
-/// A named range of the chain with its bounds and access: what a secondary
-/// hart reaches through its entry, and nothing outside the windows.
+/// A named range of the chain with its bounds and access: what a hart
+/// reaches through its entry, and nothing outside the windows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PmaWindow {
     pub name: String,
@@ -46,15 +46,15 @@ pub struct PmaWindow {
 }
 
 impl PmaWindow {
-    /// The windows of `facts`' `[hart-entry] pma`, in its order, each
+    /// The windows of `facts`' `[pma-chain] ranges`, in its order, each
     /// region's bounds and access taken from `[memory]`.
     pub fn of(facts: &Facts) -> Result<Vec<Self>> {
-        let missing = |what: &str| format!("{}: a secondary hart's PMA needs {what}", facts.id);
+        let missing = |what: &str| format!("{}: the PMA chain needs {what}", facts.id);
         let ranges = &facts
-            .hart_entry
+            .pma_chain
             .as_ref()
-            .ok_or_else(|| missing("`[hart-entry]`"))?
-            .pma;
+            .ok_or_else(|| missing("`[pma-chain]`"))?
+            .ranges;
         let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
         ranges
             .iter()
@@ -79,13 +79,13 @@ impl Pma {
     /// a gap between two ranges an enabled entry without access, every bound
     /// a multiple of the address granule, and at most the family's entries.
     pub fn of(facts: &Facts) -> Result<Self> {
-        let missing = |what: &str| format!("{}: a secondary hart's PMA needs {what}", facts.id);
+        let missing = |what: &str| format!("{}: the PMA chain needs {what}", facts.id);
         let csrs = facts.pma.ok_or_else(|| missing("the family's `[pma]`"))?;
         let ranges = &facts
-            .hart_entry
+            .pma_chain
             .as_ref()
-            .ok_or_else(|| missing("`[hart-entry]`"))?
-            .pma;
+            .ok_or_else(|| missing("`[pma-chain]`"))?
+            .ranges;
         let memory = facts.memory.as_ref().ok_or_else(|| missing("`[memory]`"))?;
         let granule = 1_u32
             .checked_shl(u32::from(csrs.address_shift))
@@ -229,7 +229,12 @@ mod tests {
         assert_eq!(peripherals.access, PmaAccess::Rw);
         assert_eq!(
             windows.len(),
-            facts.hart_entry.as_ref().expect("the hart entry").pma.len()
+            facts
+                .pma_chain
+                .as_ref()
+                .expect("the PMA chain")
+                .ranges
+                .len()
         );
     }
 
@@ -299,7 +304,7 @@ mod tests {
         let base = tracked("esp32s31");
         let edit = |change: &dyn Fn(&mut Vec<PmaRange>)| {
             let mut facts = base.clone();
-            change(&mut facts.hart_entry.as_mut().unwrap().pma);
+            change(&mut facts.pma_chain.as_mut().unwrap().ranges);
             Pma::of(&facts)
         };
         assert!(edit(&|ranges| ranges.reverse()).is_err());

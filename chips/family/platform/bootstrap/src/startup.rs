@@ -101,6 +101,29 @@ pub struct Owners<B: BootProfile> {
     pub watchdogs: B::WatchdogParts,
 }
 
+/// The kind the entry passes `bootstrap_main` when a PMA write did not read
+/// back; zero is the chain programmed.
+pub const PMA_FAILED: u32 = 1;
+
+/// The entry's PMA outcome from the registers it passes `bootstrap_main`:
+/// `kind` zero, or [`PMA_FAILED`] with the write's reported `index`, the
+/// value `written` and the value `read`.
+pub const fn pma_outcome(
+    kind: u32,
+    index: u32,
+    written: u32,
+    read: u32,
+) -> Result<(), oer_chips_family_boot::PmaReadback> {
+    match kind {
+        0 => Ok(()),
+        _ => Err(oer_chips_family_boot::PmaReadback {
+            index,
+            written,
+            read,
+        }),
+    }
+}
+
 /// Image-owned flash payload, cold reference and fallibly claimed SRAM scratch.
 ///
 /// The payload and the tuning reference lie in one span of the flash XIP
@@ -114,6 +137,9 @@ pub struct Resources<'a, S> {
     /// place in flash, which the image pipeline places linearly.
     pub flash_image: u32,
     pub flash_capacity: u32,
+    /// What the entry's PMA program left: the chain, or the write that did
+    /// not read back.
+    pub pma: Result<(), oer_chips_family_boot::PmaReadback>,
     pub scratch: S,
 }
 
@@ -154,6 +180,7 @@ where
         fail::<B::Port>("\r\n")
     });
     crate::started::<B::Port>(previous);
+    checked::<B, _>(resources.pma.map_err(Into::into));
     let monotonic = B::start_timer(timer).unwrap_or_else(|_| {
         print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
         print::<B::Port>("monotonic");
@@ -299,6 +326,19 @@ impl flash::XipWindow for Reference<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_entry_s_pma_outcome_is_the_chain_or_the_failed_write() {
+        assert_eq!(pma_outcome(0, 7, 8, 9), Ok(()));
+        assert_eq!(
+            pma_outcome(PMA_FAILED, 0x103, 0x0b80_0000, 0),
+            Err(oer_chips_family_boot::PmaReadback {
+                index: 0x103,
+                written: 0x0b80_0000,
+                read: 0,
+            })
+        );
+    }
     #[test]
     fn xip_reads_return_the_exact_rejected_index_and_region_length() {
         use oer_chips_family_boot::flash::XipWindow;

@@ -35,13 +35,7 @@ fn with_audit_of(
     check: impl FnOnce(&ImageFacts<'_>, &Analysis, &FunctionPointerAudit<'_, '_>) -> Result<()>,
 ) {
     with_facts(elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let audit = audit_function_addresses(image, &analysis, types, &mut Work::new(u64::MAX))?;
         check(image, &analysis, &audit)
     })
@@ -484,13 +478,7 @@ fn equal_numeric_addresses_in_distinct_elfs_cannot_share_pair_or_type_facts() {
     assert_eq!(pair_bytes(&first).high_site, pair_bytes(&second).high_site);
     let (_, types) = typed_debug(&first);
     with_facts(&second, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let error = audit_function_addresses(image, &analysis, &types, &mut Work::new(u64::MAX))
             .err()
             .expect("foreign ELF");
@@ -520,13 +508,7 @@ fn normalization_and_proof_obey_the_work_limit() {
     let elf = fixture("pcrel-program");
     let (_, types) = typed_debug(&elf);
     with_facts(&elf, |image| {
-        let analysis = crate::analyze(
-            image,
-            &[],
-            &[],
-            &UnknownCallBehavior,
-            &mut Work::new(u64::MAX),
-        )?;
+        let analysis = crate::analyze(image, &[], &UnknownCallBehavior, &mut Work::new(u64::MAX))?;
         let mut measured = Work::new(u64::MAX);
         {
             let audit = audit_function_addresses(image, &analysis, &types, &mut measured)?;
