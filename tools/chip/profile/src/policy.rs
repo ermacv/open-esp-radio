@@ -1060,6 +1060,8 @@ mod tests {
             "chips/esp32s31/facts/rom-rev0.toml",
             "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
             "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
+            // The partition table the flash map names.
+            "chips/esp32s31/facts/partitions/applications.csv",
         ]
         .map(|path| root.join(path));
         assert_eq!(digests.len(), layers.len() + 2);
