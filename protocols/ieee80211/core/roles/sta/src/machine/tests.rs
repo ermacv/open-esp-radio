@@ -2921,7 +2921,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             DataLink, DataPlane, Intake, OutboundMsdu,
         };
         use oer_protocols_ieee80211_testing_model::{
-            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemory, ModelPort, StationModel,
+            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemories, ModelMsdu, ModelPort,
+            StationModel, model_memory,
         };
         use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -2943,11 +2944,14 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
         )
         .unwrap();
         let model = core::pin::pin!(branded(
-            async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            async |mint: Mint<'_, PortPools<StationModel>>, grant| {
                 let install = mint.into_pools();
                 let (radio, _station) = install.data;
+                let ModelMemories {
+                    mut network, up, ..
+                } = model_memory(grant);
                 let mut port =
-                    ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1));
+                    ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1), up);
                 // The radio runs: its opening lends the queues' idle rights.
                 let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
                 let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
@@ -2982,11 +2986,9 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
                     tag += 1;
                     let msdu = OutboundMsdu {
-                        memory: ModelMemory {
-                            id: tag,
-                            len: 20,
-                            front,
-                        },
+                        memory: network
+                            .memory(tag, ModelMsdu { len: 20, front })
+                            .expect("the buffer is free"),
                         length: 14 + 20,
                         priority: WmmUserPriority::new(priority).unwrap(),
                     };
@@ -3002,13 +3004,11 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                     assert!(matches!(taken, Intake::Taken(_)));
                     // The MPDU's front went into the headroom; withdrawn, its
                     // memory names it.
-                    let mut written = None;
-                    plane.withdraw_unpublished(
-                        &mut port,
-                        |memory: ModelMemory| written = Some(memory.id),
-                        &mut (),
-                    );
-                    let id = written.expect("the arena held the MPDU");
+                    let before = network.came_up().len();
+                    plane.withdraw_unpublished(&mut port, &mut ());
+                    let id = *network.came_up()[before..]
+                        .first()
+                        .expect("the arena held the MPDU");
                     tid_and_sequence(port.front(id).expect("its front was written"))
                 };
                 assert_eq!(send(&mut world, 7), (7, 0));

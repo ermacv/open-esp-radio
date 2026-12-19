@@ -388,7 +388,7 @@ impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
         self.place.category
     }
 
-    /// Settle the ended frame: its body goes home and the queue is free
+    /// Settle the ended frame: its body goes up and the queue is free
     /// again. What the holder kept of it is read by `kept` once the
     /// settlement is accepted, before the place is free, and ends with
     /// that state; `kept`'s answer comes back.
@@ -402,7 +402,6 @@ impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
     pub fn settle<R>(
         self,
         port: &mut P,
-        home: &mut impl FnMut(P::Memory),
         kept: impl FnOnce(&T) -> R,
     ) -> Result<(FreeQueue<'p, 'id, P, T>, R), OneOnAir<'p, 'id, P, T>> {
         let place = self.place;
@@ -416,7 +415,7 @@ impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
         let Flight::Ended(ended) = flight else {
             return Err(OneOnAir { place });
         };
-        match port.settle_one(Sealed::new(), &queue, ended, home) {
+        match port.settle_one(Sealed::new(), &queue, ended) {
             Ok(idle) => {
                 let read = kept(data);
                 place.state = QueueState::Free(idle);
@@ -742,16 +741,12 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
         Ok(FramePlace { port, open: self })
     }
 
-    /// Withdraw its frames: each body goes home, and the chain is idle.
-    pub fn withdraw<P: TransmitPort<'id>>(
-        self,
-        port: &mut P,
-        home: &mut impl FnMut(P::Memory),
-    ) -> IdleLong<'p, 'id, M, SLOTS>
+    /// Withdraw its frames: each body goes up, and the chain is idle.
+    pub fn withdraw<P: TransmitPort<'id>>(self, port: &mut P) -> IdleLong<'p, 'id, M, SLOTS>
     where
         M: LongIn<<P::Layout as Layout>::Longs>,
     {
-        port.withdraw_chain(Sealed::new(), &self.place.chain(), home);
+        port.withdraw_chain(Sealed::new(), &self.place.chain());
         self.place.state = LongState::Idle;
         IdleLong { place: self.place }
     }
@@ -899,13 +894,12 @@ impl<'p, 'id, M, const SLOTS: usize> EndedLong<'p, 'id, M, SLOTS> {
     }
 
     /// Settle the ended chain: the frames of `keep` stay in their places
-    /// for a retry, every other body goes home, and its queue's place is
+    /// for a retry, every other body goes up, and its queue's place is
     /// free again with its idle right.
     pub fn settle<T, P: TransmitPort<'id>>(
         self,
         port: &mut P,
         keep: FrameSet,
-        home: &mut impl FnMut(P::Memory),
         queues: &mut QueuePlaces<'id, P, T>,
     ) -> LongSettled<'p, 'id, M, SLOTS>
     where
@@ -924,7 +918,7 @@ impl<'p, 'id, M, const SLOTS: usize> EndedLong<'p, 'id, M, SLOTS> {
         let settled = match &mut queue.state {
             QueueState::Carried(flight) => match flight {
                 Flight::Ended(ended) => {
-                    match port.settle_chain(Sealed::new(), &chain, ended, sent, keep, home) {
+                    match port.settle_chain(Sealed::new(), &chain, ended, sent, keep) {
                         Ok((kept, idle)) => {
                             queue.state = QueueState::Free(idle);
                             Some(kept)

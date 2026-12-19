@@ -62,7 +62,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
-| `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
+| `Retired` | `retire`, with `Stopped` and `MemoryWhole` (`UnitsHome` and the transmit memory's `Whole`) | the machine | `release` |
 | `GateClosed` | the install; the gate's closing (`ClosingGate::poll`); the gate's rest (`TransmitGate::rest`) | the radio's controller; the machine from a retune's request to the retune's end or stop | `ShutGate::open`; a retune's request |
 | `GateOpen` | `ShutGate::open` | the gate's place (`TransmitGate`), open or closing; lent to a publication | the gate's closing |
 | `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; the places' reunions (`QueuePlaces::into_queues`, `LongPlace::into_chain`), for a test | the engine in their places (`QueuePlaces`, `LongPlace`), built once for the installation's life | `QueuePlaces::closed`, `LongPlace::new` |
@@ -145,7 +145,7 @@ shut. A place at rest writes only its own state.
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
 `poll_start`, `retune(running, channel, &gate, now)` and
 `poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
-`poll_units_home`, `retire(stopped, data, units)` and
+`poll_units_home`, `retire(stopped, memory)` and
 `release(retired, right)`. The two polls answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
@@ -244,7 +244,7 @@ End}`). A queue's chain of one goes as one MPDU of a kind (`OnePpdu`:
 follows from), and its end is a single's outcome. `FreeQueue::send` writes
 its one frame (`OneFrame`) and publishes it: a free chain of one takes its
 one frame, so nothing is refused; `OneOnAir::ended` reads the end in place,
-pulled, and `OneOnAir::settle` sends its body home and frees the queue. A
+pulled, and `OneOnAir::settle` sends its body up and frees the queue. A
 long chain goes as one MPDU or an aggregate (`LongPpdu::Single(plan)` its
 first frame; `LongPpdu::Aggregate` the longest prefix of its frames the
 rate admits, the per-rate length and the TXOP's airtime, as an A-MPDU at
@@ -254,9 +254,9 @@ by its `alone`), and its end is an `ArenaOutcome`, `Single` or `Aggregate`.
 and leaves its place carried; `LongOnAir::ended` reads the end in place,
 pulled (`Ended`: the outcome, the frames sent and those acknowledged), and
 `LongOnAir::settle(…, &mut QueuePlaces)` keeps the frames the engine names
-for a retry, sends every other body home and writes the queue's place free
+for a retry, sends every other body up and writes the queue's place free
 (`LongSettled::Kept` or `Idle`); `OpenLong::withdraw` sends a chain's bodies
-home. Nothing is refused; the frames that did not go stay in their places
+up. Nothing is refused; the frames that did not go stay in their places
 with no attempt spent. **A queue carries one chain:** a publication needs
 the queue's proof that it is free, which borrows its place, so two at once
 cannot be written (`tests/ui/publish_on_a_busy_queue.rs`, E0499). The
@@ -268,8 +268,21 @@ TBTT (`PortSink`).
 BlockAckReq) lies in a block of the role's above the port, of the same
 geometry as the network's (`TxSlot`): it goes in a queue's chain of one by
 its memory's handle (`FreeQueue::send`), its header written into the
-headroom, and comes home at its settlement, as a body does. The port holds descriptors and no
+headroom, and comes up at its settlement, as a body does. The port holds descriptors and no
 frame's memory.
+
+**The transmit memory circulates.** Its buffers are an installation's,
+one circulation a brand (`oer_portable_hand_over::Circulation`): the
+network holds the free ones by their tickets and sends each down with its
+body, the data plane receives it, and the port sends a body up by the
+latch's raiser it was given, by the body's handle: at a settlement, at a
+withdrawal, inside the radio's stop for every body its chains held, and
+by `TransmitPort::home` for a body never written into a place. No call
+above the port gives a body up. A release tells the binding to end (the
+installation machine's `Tell::EndBinding`): it sends nothing down from
+then on and takes up every buffer; once all are back it reunites the
+circulation, and the retirement takes `MemoryWhole`, the network's units
+home and the circulation's `Whole`.
 
 **A slot's write answers at once.** A slot's right lies in its place
 (module `data::slots`) for the place's life: a pairwise key's

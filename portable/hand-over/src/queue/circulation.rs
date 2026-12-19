@@ -223,9 +223,12 @@ impl<T, const DEPTH: usize> Circulation<T, DEPTH> {
         }
     }
 
-    /// The reunion of [`Self::split`]: every end and every ticket, so the
-    /// queue and the latch hold nothing. It cannot refuse. The tickets
-    /// cross by value: their count is the type.
+    /// The reunion of [`Self::split`]: the down queue's two ends, the up
+    /// latch's reader and every ticket, so the queue and the latch hold
+    /// nothing. It cannot refuse. The tickets cross by value: their count
+    /// is the type. The up latch's raiser stays with the port it was given
+    /// to, which ends it with its own take-down: no ticket is left for it
+    /// to raise, and the place is not split again while it lives.
     pub fn reunite<'place, 'id>(
         ends: Ends<'place, 'id, T, DEPTH>,
         tickets: [Ticket<'id, DEPTH>; DEPTH],
@@ -233,12 +236,10 @@ impl<T, const DEPTH: usize> Circulation<T, DEPTH> {
         let Ends {
             send,
             receive,
-            raise,
             take,
         } = ends;
         let CirculationSend { .. } = send;
         let CirculationReceive { .. } = receive;
-        let CirculationRaise { .. } = raise;
         let CirculationTake { .. } = take;
         for Ticket {
             index: _,
@@ -265,14 +266,12 @@ pub struct Circulating<'place, 'id, T, const DEPTH: usize> {
     pub tickets: [Ticket<'id, DEPTH>; DEPTH],
 }
 
-/// The four ends, as the reunion takes them.
+/// The ends the reunion takes: all but the up latch's raiser, the port's.
 pub struct Ends<'place, 'id, T, const DEPTH: usize> {
     /// The down queue's sender.
     pub send: CirculationSend<'place, 'id, T, DEPTH>,
     /// The down queue's receiver.
     pub receive: CirculationReceive<'place, 'id, T, DEPTH>,
-    /// The up latch's raiser.
-    pub raise: CirculationRaise<'place, 'id, T, DEPTH>,
     /// The up latch's reader.
     pub take: CirculationTake<'place, 'id, T, DEPTH>,
 }

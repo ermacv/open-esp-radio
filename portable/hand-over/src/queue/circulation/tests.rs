@@ -30,7 +30,7 @@ fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
         let Circulating {
             mut send,
             mut receive,
-            raise,
+            raise: _,
             take,
             tickets,
         } = place.split(grant);
@@ -49,7 +49,6 @@ fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
             Ends {
                 send,
                 receive,
-                raise,
                 take,
             },
             tickets,
@@ -67,7 +66,7 @@ fn the_receiver_waits_first_and_the_cells_are_reused_round_after_round() {
         let Circulating {
             mut send,
             mut receive,
-            raise,
+            raise: _,
             take,
             mut tickets,
         } = place.split(grant);
@@ -89,7 +88,6 @@ fn the_receiver_waits_first_and_the_cells_are_reused_round_after_round() {
             Ends {
                 send,
                 receive,
-                raise,
                 take,
             },
             tickets,
@@ -127,7 +125,6 @@ fn a_raise_and_a_take_give_back_the_tickets_raised() {
             Ends {
                 send,
                 receive,
-                raise,
                 take,
             },
             all.try_into().unwrap(),
