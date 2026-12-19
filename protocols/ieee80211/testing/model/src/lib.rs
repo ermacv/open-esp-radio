@@ -1524,7 +1524,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
 
     type Opened = ByCategory<ModelQueueIdle>;
 
-    type Closing = ByCategory<ModelQueueRight>;
+    type Closing = ByCategory<Option<ModelQueueRight>>;
 
     fn start(
         &mut self,
@@ -1600,14 +1600,14 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
     fn stop(
         &mut self,
         _right: &mut StopRight<'id>,
-        from: StopFrom<'id, ByCategory<ModelQueueRight>>,
+        from: StopFrom<'id, ByCategory<Option<ModelQueueRight>>>,
     ) -> Stopping<'id> {
         self.call();
         self.phase = Phase::Stopping;
         let (stopping, closing) = self.key.stop(from);
         if let Some(closing) = closing {
             for (_, right) in closing.each() {
-                if !matches!(right, QueueRight::Idle(_)) {
+                if matches!(right, Some(QueueRight::Busy(_) | QueueRight::Ended(_))) {
                     self.counts.closed_busy = self.counts.closed_busy.saturating_add(1);
                 }
             }
@@ -1654,14 +1654,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         }
     }
 
-    fn retire(
-        &mut self,
-        stopped: Stopped<'id>,
-        data: LayoutRights<'id, L>,
-        units: UnitsHome<'id>,
-    ) -> Retired<'id> {
+    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
         self.call();
-        drop(data);
         // After a retirement the state is the state after the install.
         self.places.iter_mut().for_each(|place| *place = None);
         self.ring.clear();
@@ -2053,8 +2047,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPlanePort<'
     fn close(
         &mut self,
         _token: Sealed,
-        rights: ByCategory<ModelQueueRight>,
-    ) -> ByCategory<ModelQueueRight> {
+        rights: ByCategory<Option<ModelQueueRight>>,
+    ) -> ByCategory<Option<ModelQueueRight>> {
         self.call();
         rights
     }

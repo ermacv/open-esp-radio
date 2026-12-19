@@ -382,9 +382,9 @@ pub use slots::{
 };
 mod places;
 pub use places::{
-    EndedLong, FramePlace, FreeQueue, IdleLong, LongAtStop, LongIs, LongNow, LongOnAir, LongPlace,
-    LongPpdu, LongSettled, OneEnded, OneFrame, OneOnAir, OnePpdu, OpenLong, QueueIs, QueueNow,
-    QueuePlace, QueuePlaces,
+    EndedLong, FramePlace, FreeQueue, IdleLong, LongIs, LongNow, LongOnAir, LongPlace, LongPpdu,
+    LongSettled, OneEnded, OneFrame, OneOnAir, OnePpdu, OpenLong, QueueIs, QueueNow, QueuePlace,
+    QueuePlaces, QueuesClosed,
 };
 
 /// A queue's right as its place gives it to the port's close at the
@@ -1027,13 +1027,13 @@ pub trait DataPlanePort<'id>:
     /// The data's start: the opening's queue rights, each idle.
     fn lend(&mut self, opened: Self::Opened) -> ByCategory<Self::QueueIdle>;
 
-    /// The data's stop: each queue's right as its place holds it, which
-    /// the radio's stop takes. Only the queues' places call it
-    /// ([`QueuePlaces::close`]); it cannot refuse.
+    /// The data's stop: each queue's right as its place holds it (none
+    /// for a place already closed), which the radio's stop takes. Only the
+    /// queues' places call it ([`QueuePlaces::close`]); it cannot refuse.
     fn close(
         &mut self,
         token: Sealed,
-        rights: ByCategory<QueueRightOf<'id, Self>>,
+        rights: ByCategory<Option<QueueRightOf<'id, Self>>>,
     ) -> Self::Closing;
 }
 
@@ -1180,23 +1180,23 @@ mod tests {
         assert!(printed.contains("Idle"));
     }
 
-    /// A new long chain's place is idle and gives its chain back at the
-    /// data's stop. The queues' places hold the port's rights: their tests
+    /// A new long chain's place is idle, rests idle and gives its chain
+    /// back once the radio is stopped. The queues' places hold the port's rights: their tests
     /// run over the model (`testing/model/tests/conformance.rs`).
     #[test]
-    fn a_new_long_place_is_idle_and_gives_its_chain_back() {
+    fn a_new_long_place_is_idle_and_gives_its_chain_back_at_rest() {
         let (radio, _) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
         let RadioRights {
             chains: (first, _second),
             ..
         } = radio;
+        let (_, stopped, _) = crate::life::forge::<'static>();
         let mut place = LongPlace::new(first);
         assert_eq!(place.now(), LongIs::Idle);
         assert!(matches!(place.state(), LongNow::Idle(_)));
-        let Ok(at_stop) = place.at_stop() else {
-            panic!("an idle place is not open");
-        };
-        let _first: LongChain<'static, First, 16> = at_stop.into_chain();
+        place.rest(&stopped);
+        assert_eq!(place.now(), LongIs::Idle, "a place at rest is idle");
+        let _first: LongChain<'static, First, 16> = place.into_chain(&stopped);
     }
 
     #[test]

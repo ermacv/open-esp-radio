@@ -10451,12 +10451,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/datapath/src/plane.rs",
-        "clippy::result_large_err",
-        1,
-        "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt",
-    ),
-    (
-        "protocols/ieee80211/core/datapath/src/plane.rs",
         "clippy::too_many_arguments",
         1,
         "the port, its facts, its gate and instant, the next plan, the network's return and the events",

@@ -53,10 +53,10 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, ByCategory,
-    DataPlanePort, First, FrameSet, GateOpen, HEADROOM, HeaderLen, Layout, LongAtStop, LongChain,
-    LongIn, LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate,
-    Queue, QueueNow, QueuePlaces, RadioPort, RetryPlan, RxMetadata, Second, SingleEnd,
-    SingleOutcome, SingleResponse, TransmitPort, TxEstimate, TxFacts, TxOutcome,
+    DataPlanePort, First, FrameSet, GateOpen, HEADROOM, HeaderLen, Layout, LongChain, LongIn,
+    LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue,
+    QueueNow, QueuePlaces, QueuesClosed, RadioPort, RetryPlan, RxMetadata, Second, SingleEnd,
+    SingleOutcome, SingleResponse, Stopped, TransmitPort, TxEstimate, TxFacts, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::{
     qos::AcAdmission,
@@ -633,14 +633,6 @@ const fn subframe(psdu: u16) -> u32 {
     ((psdu as u32).saturating_add(3) & !3).saturating_add(DELIMITER)
 }
 
-/// What the data's stop gives back: the long chains, the queues' handles
-/// and what the port's close gave of their rights.
-pub type PlaneHome<'id, P, const SLOTS: usize> = (
-    LongPair<'id, SLOTS>,
-    ByCategory<Queue<'id>>,
-    <P as RadioPort<'id>>::Closing,
-);
-
 /// The connected station's data plane over a port's two chains of `SLOTS`,
 /// with the four transmit queues' rights.
 pub struct DataPlane<'id, P: TransmitPort<'id>, const SLOTS: usize> {
@@ -658,16 +650,6 @@ pub struct DataPlane<'id, P: TransmitPort<'id>, const SLOTS: usize> {
     second: ArenaBook<'id, P::Caps>,
     /// The two long chains' places, each beside its book, and the queues'.
     places: Places<'id, P, SLOTS>,
-}
-
-/// Where the plane's two long chains are while one is not idle: what the
-/// data's stop waits for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Holding {
-    /// The first long chain.
-    pub first: LongIs,
-    /// The second.
-    pub second: LongIs,
 }
 
 /// The radio's two long chains, idle, as its bundle names them.
@@ -718,28 +700,38 @@ macro_rules! on_side {
 }
 
 impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
-    /// The plane of flowing data, with the installation's two idle long
-    /// chains, each beside its book, and the four queues; it holds no link.
+    /// The plane of the installation's two idle long chains, each beside
+    /// its book, and the four queues, closed, with the proof: built once,
+    /// for the installation's life. It holds no link.
     pub fn new(
         chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
         queues: ByCategory<Queue<'id>>,
-        rights: ByCategory<P::QueueIdle>,
-    ) -> Self {
+    ) -> (Self, QueuesClosed<'id>) {
         let (first, second) = chains;
-        Self {
-            linkage: Linkage::Unlinked,
-            epoch: 0,
-            rate: None,
-            limits: [None; 8],
-            next: [None; 8],
-            first: ArenaBook::new(),
-            second: ArenaBook::new(),
-            places: Places {
-                first: LongPlace::new(first),
-                second: LongPlace::new(second),
-                queues: QueuePlaces::new(queues, rights),
+        let (queues, closed) = QueuePlaces::closed(queues);
+        (
+            Self {
+                linkage: Linkage::Unlinked,
+                epoch: 0,
+                rate: None,
+                limits: [None; 8],
+                next: [None; 8],
+                first: ArenaBook::new(),
+                second: ArenaBook::new(),
+                places: Places {
+                    first: LongPlace::new(first),
+                    second: LongPlace::new(second),
+                    queues,
+                },
             },
-        }
+            closed,
+        )
+    }
+
+    /// The data flows: the closed queues' places, as the proof says, take
+    /// the idle rights of the port's opening.
+    pub fn open(&mut self, closed: QueuesClosed<'id>, rights: ByCategory<P::QueueIdle>) {
+        self.places.queues.open(closed, rights);
     }
 
     /// Where the long chain of `side` is: its place answers.
@@ -829,85 +821,31 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         )
     }
 
-    /// Whether the plane may give its places back: no long chain open, so
-    /// that each is idle or on the air, as the data's stop gives it. `Err`
-    /// names where each chain is.
-    pub const fn givable(&self) -> Result<(), Holding> {
-        match (self.places.first.now(), self.places.second.now()) {
-            (LongIs::Open(_), _) | (_, LongIs::Open(_)) => Err(Holding {
-                first: self.places.first.now(),
-                second: self.places.second.now(),
-            }),
-            (_, _) => Ok(()),
-        }
-    }
-
-    /// The two long chains, the four queues and the port's closing of each
-    /// queue's right as it is, when no chain is open: the data stops, and the plane with it. It
-    /// does not wait for the air: a chain on the air keeps its frames in
-    /// the port's chain, its queue's right busy; each of its frames is
-    /// lost to the data, the prefix that went as
-    /// [`DataLoss::Indeterminate`], the rest as [`DataLoss::LeftBehind`].
-    /// `Err` gives the plane back whole while a chain is open; its caller
-    /// asks [`DataPlane::givable`] first, so that a "not yet" moves nothing.
-    #[expect(
-        clippy::result_large_err,
-        reason = "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt"
-    )]
-    pub fn into_rights(
-        self,
+    /// The data's stop, at once: what a long chain holds unpublished goes
+    /// home through `returned`; each queue's right, as its place holds it,
+    /// goes to the port's close, whose closing the radio's stop takes, and
+    /// the queues' places are closed, with the proof. It does not wait for
+    /// the air: a chain on the air keeps its frames in the port's chain,
+    /// its queue's right busy; each of its frames is lost to the data, the
+    /// prefix that went as [`DataLoss::Indeterminate`], the rest as
+    /// [`DataLoss::LeftBehind`]. It cannot refuse.
+    pub fn close(
+        &mut self,
         port: &mut P,
+        mut returned: impl FnMut(P::Memory),
         events: &mut impl EventSink<DataEvent>,
-    ) -> Result<PlaneHome<'id, P, SLOTS>, Self>
+    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>)
     where
         P: DataPlanePort<'id>,
+        P::Layout: Layout<Longs = (First, Second)>,
     {
-        let Self {
-            linkage,
-            epoch,
-            rate,
-            limits,
-            next,
-            first: first_book,
-            second: second_book,
-            places,
-        } = self;
-        let Places {
-            first,
-            second,
-            queues,
-        } = places;
-        let counts = [first_book.count(), second_book.count()];
-        let back = |first, second, queues| Self {
-            linkage,
-            epoch,
-            rate,
-            limits,
-            next,
-            first: first_book,
-            second: second_book,
-            places: Places {
-                first,
-                second,
-                queues,
-            },
-        };
-        let (first, second) = match (first.at_stop(), second.at_stop()) {
-            (Ok(first), Ok(second)) => (first, second),
-            (first, second) => {
-                return Err(back(
-                    first.map_or_else(|place| place, LongAtStop::into_place),
-                    second.map_or_else(|place| place, LongAtStop::into_place),
-                    queues,
-                ));
-            }
-        };
-        let (queues, closing) = queues.close(port, |()| {});
-        for (now, count) in [first.now(), second.now()].into_iter().zip(counts) {
-            let went = match now {
+        for side in [ArenaSide::First, ArenaSide::Second] {
+            self.withdraw(port, side, &mut returned, events);
+            let went = match self.now(side) {
                 LongIs::OnAir(sent, _) | LongIs::Ended(sent, _) => sent,
                 LongIs::Idle | LongIs::Open(_) => continue,
             };
+            let count = self.book(side).count();
             for _ in 0..went {
                 report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
             }
@@ -915,7 +853,17 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
                 report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
             }
         }
-        Ok(((first.into_chain(), second.into_chain()), queues, closing))
+        self.places.queues.close(port, |()| {})
+    }
+
+    /// The radio stopped: each long chain's place rests idle and its book
+    /// holds nothing. What a chain held on the air is the port's, ended by
+    /// the stop's reset. Nothing is refused.
+    pub fn rest(&mut self, stopped: &Stopped<'id>) {
+        self.places.first.rest(stopped);
+        self.places.second.rest(stopped);
+        self.first = ArenaBook::new();
+        self.second = ArenaBook::new();
     }
 
     /// The book of the arena of `side`: each book is its own arena's.

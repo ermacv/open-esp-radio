@@ -65,7 +65,8 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
 | `GateClosed` | the install; the gate's closing (`ClosingGate::poll`); the gate's rest (`TransmitGate::rest`) | the radio's controller; the machine from a retune's request to the retune's end or stop | `ShutGate::open`; a retune's request |
 | `GateOpen` | `ShutGate::open` | the gate's place (`TransmitGate`), open or closing; lent to a publication | the gate's closing |
-| `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; `QueuePlaces::close`, `LongAtStop::into_chain` at the data's stop | the machine; the engine in their places (`QueuePlaces`, `LongPlace`) | `QueuePlaces::new`, `LongPlace::new` |
+| `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; the places' reunions (`QueuePlaces::into_queues`, `LongPlace::into_chain`), for a test | the engine in their places (`QueuePlaces`, `LongPlace`), built once for the installation's life | `QueuePlaces::closed`, `LongPlace::new` |
+| `QueuesClosed<'id>` (the queues' places closed) | `QueuePlaces::closed`, `QueuePlaces::close` | the engine, while its data is stopped | `QueuePlaces::open`, `QueuePlaces::into_queues` |
 | a queue's idle, busy and ended rights (`TransmitPort::QueueIdle`, `QueueBusy`, `QueueEnded`: the port's) | the opening (`DataPlanePort::lend`) and each queue primitive, the successor of the right it was lent | a queue's place | lent by `&` to the next primitive; `DataPlanePort::close`, which answers the port's `Closing` |
 | `QueuePlace`, `LongPlace` (the places) | the engine builds them from the rights | the engine, lending them by `&mut` | their proofs' transitions |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
@@ -124,21 +125,20 @@ expires ends off, the hardware as before it; a change that expires ends off,
 the port having cleared the address and the rule. Receiving nothing is the
 right off, no value of a rule.
 
-**Who holds what.** The machine holds every bundle while the data is
-stopped (the radio stopped, or running with the data stopped); the engine
-holds them while the data flows. An engine has one interface: its form
-builds the places from the radio's bundle and its interface's at the
-data's start, and gives both back from the places at its stop, which the
-machine asks again until nothing is the port's (`DataStop::Going`). An
-interface's bundle, whole, is the proof that the interface is taken down
-in the hardware: its keys removed, its agreements ended, its address and
-receive rule cleared. `retire` takes every bundle.
-
-This trip of the rights, the data's stop that waits for the air and the
-queues' places closed by value (`QueuePlaces::close`) are the next
-change's (tasks/701, PR 2a-3): the places are built once and stay for the
-installation's life, the data's stop answers at once, and every place
-rests at the radio's stop (`rest(&Stopped)`, which each place has).
+**Who holds what.** An engine has one interface: its form builds every
+place from the radio's bundle and its interface's once, where the engine
+lives, and holds them for the installation's life. The data's start lends
+the opening's idle queue rights to the queues' places
+(`QueuePlaces::open`, which takes the proof `QueuesClosed`); the data's
+stop answers at once: each queue's place closes in place and gives its
+right, as it holds it, to `DataPlanePort::close` (a closed place gives
+none: `ByCategory<Option<QueueRightOf>>`), and answers `QueuesClosed`
+again. A frame still on the air at the stop is the port's: its body stays
+in the port's chain, for the radio's stop. At the radio's stop each place
+writes its rest in place by the radio's `Stopped`, lent
+(`rest(&Stopped)`, which each place has): a long chain's place idle, a
+key's, a group's, an agreement's and the rule's places empty, the gate
+shut. A place at rest writes only its own state.
 
 ## The radio's life
 
@@ -150,7 +150,11 @@ rests at the radio's stop (`rest(&Stopped)`, which each place has).
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
 radio opened and untuned, `RetuneFailed`, and its cause), which only a stop
-leaves. A stop always ends in `Stopped`. A retune is begun under the
+leaves. A stop always ends in `Stopped`, with what the hardware held of
+every interface ended: its pairwise and group keys, its receive agreements
+and its receive rule cleared, the gate shut and what was on the air ended.
+The data's stop writes none of these ends: each place writes its rest by
+the radio's `Stopped`. A retune is begun under the
 installation's closed gate, which the machine holds from the request and
 lends by reference to the port's retune. There is no restart and no
 reinstall: a port is installed once.
@@ -198,8 +202,10 @@ places from the radio's bundle and the opening's idle rights
 (`DataPlanePort::lend`) at the data's start and gives the rights back at its
 stop: `QueuePlaces::close` gives every queue's right, as its place holds
 it, to `DataPlanePort::close`, which cannot refuse and answers what the
-radio's stop takes (`RadioPort::Closing`); `LongPlace::at_stop` is a final
-refusal returning its owner while a long chain is open.
+radio's stop takes (`RadioPort::Closing`). A queue's place is free, busy,
+ended or closed (`QueueIs::Closed`): closed from the data's stop to its
+next start. A long chain's place rests idle at the radio's stop
+(`LongPlace::rest`).
 
 `IdleLong::open::<I>` opens an idle long chain for the link of the
 interface `I` (which carries its key) and a TID; `OpenLong::place` gives the

@@ -3,21 +3,28 @@
 //! one sans-IO core an interface, between the port, the network's
 //! transport and the interface's controller.
 //!
-//! **A state is a sum.** The engine is built where it lives
-//! ([`Engine::new`] is `const`): the data's state is stopped, or flowing
-//! or stopping with everything the running data holds (the plane built
-//! with its arenas or the access point's lanes, the gate's and the keys'
-//! places, the receive agreements' banks, the rights); a peer's entry is
-//! free, or linked with its link. Where a large value is built into a variant (the plane at the
-//! data's start, a link at an association, the running data at its stop),
-//! the copy is marked at its site for the audit of copies and frames.
+//! **A state is a sum.** The engine is written where it lives, once, of
+//! its layout's rights (each form's `place`), and holds every place of the
+//! contract for the installation's life: the plane with its arenas or the
+//! access point's lanes, the gate's, the keys', the groups', the receive
+//! agreements' and the rule's places. The data's state is stopped, with
+//! the proof that its queues are closed, or flowing; a peer's entry is
+//! free, or linked with its link. Where a large value is built into a
+//! variant (a link at an association), the copy is marked at its site for
+//! the audit of copies and frames.
+//!
+//! The data's stop answers at once: the intake closes, the queues close in
+//! their places, each frame still on the air is reported lost with an
+//! outcome not known, and its memory stays counted in the port's chain for
+//! the radio's stop. At the radio's stop each place writes its rest in
+//! place ([`StoppedData::rest`]).
 //!
 //! A controller lent the engine in its step reads a **view of a place** and
 //! acts on its variant: a transition is a method of the variant's handle,
 //! so it exists only where it may happen, and nothing outlives the step:
 //!
 //! - [`DataPlace`]: [`StoppedData::flows`]; [`FlowingData::peer`],
-//!   [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppingData::poll`];
+//!   [`FlowingData::gate`], [`FlowingData::stop`]; [`StoppedData::rest`];
 //! - [`PeerPlace`]: `FreePeer::link`; [`LinkedPeer::unlink`],
 //!   [`LinkedPeer::hold`], [`LinkedPeer::release`],
 //!   [`LinkedPeer::own_number`], [`LinkedPeer::naming`], and on the
@@ -57,22 +64,24 @@
 //! both back at the data's stop.
 
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use oer_portable_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, ByCategory, DataPlanePort, First, FreeQueue, GateClosed,
-    GateIs, GateNow, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities,
-    InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace as PortKeyPlace,
-    LinkCommands, LongChain, MpduLength, OneFrame, OnePpdu, PLACES, PairwiseSlot, PortRate,
-    PortSink, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioPort, RadioRights, ReceiveOff,
-    Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole,
-    TbttEvent, TransmitGate, TransmitPort, TxFacts, TxOutcome, UnitHandle,
+    AccessPoint as AccessPointRole, AgreementSlot, ByCategory, DataPlanePort, First, FreeQueue,
+    GateClosed, GateIs, GateNow, GateOpen, GroupPlace, GroupSlot, HEADROOM, HeaderLen,
+    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs, KeyNow,
+    KeyPlace as PortKeyPlace, LinkCommands, LongPlace, MpduLength, OneFrame, OnePpdu, PLACES,
+    PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, QueuesClosed, RadioLayout,
+    RadioPort, RadioRights, ReceiveOff, Received, RetryPlan, RulePlace, RxHeader, RxMetadata,
+    Second, Signal, SingleEnd, Station as StationRole, Stopped, TbttEvent, TransmitGate,
+    TransmitPort, TxFacts, TxOutcome, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_installation::{DataStop, Rest};
+use oer_protocols_ieee80211_core_installation::Rest;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     RX_BLOCK_ACK_WINDOW, ReplyPlace, RxAgreements, RxBlockAckStorage, RxBlockAckTypes,
 };
@@ -333,16 +342,17 @@ pub type AccessPointLayout<
 pub trait Form: sealed::Sealed {
     /// The role of the interface whose data goes so.
     type Role: InterfaceRole;
-    /// What the form holds while its data runs.
-    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize>;
+    /// The form's places of the radio, built once for the installation's
+    /// life.
+    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
-    /// The interface's pairwise key places as the form holds them while
-    /// its data runs, a place a peer.
-    type Keys<'id, T, const PEERS: usize>: KeyPlaces;
+    /// The interface's pairwise key places as the form holds them, a place
+    /// a peer, built once for the installation's life.
+    type Keys<'id, T, const PEERS: usize>: KeyPlaces<'id>;
     /// The rights of the form's layout, the radio's and its interface's
-    /// bundle of a pairwise place a peer, which the installation machine
-    /// hands over when the data flows and takes back when it stops.
+    /// bundle of a pairwise place a peer, which the engine's places are
+    /// built of ([`Engine::place`]).
     type Rights<
         'id,
         const PEERS: usize,
@@ -372,8 +382,8 @@ impl sealed::Sealed for Singles {}
 
 impl Form for Arenas {
     type Role = StationRole;
-    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
-        StationRunning<'id, P, SLOTS>;
+    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
+        StationPlaces<'id, P, SLOTS>;
     type Entry<L, T> = StationEntry<L>;
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<
@@ -396,8 +406,8 @@ impl Form for Arenas {
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
-        ApRunning<'id, P, PEERS, SLOTS>;
+    type Places<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
+        ApPlaces<'id, P, PEERS, SLOTS>;
     type Entry<L, T> = ClientLink<L>;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
     type Rights<
@@ -450,20 +460,21 @@ pub struct ClientLink<L> {
     pub numbers: TxNumbers,
 }
 
-/// What a station's data holds while it runs: the plane, built with the
-/// two long chains and the four queues.
-pub struct StationRunning<'id, P: TransmitPort<'id>, const SLOTS: usize> {
+/// A station's places of the radio: the plane, built once with the two
+/// long chains and the four queues.
+pub struct StationPlaces<'id, P: TransmitPort<'id>, const SLOTS: usize> {
     plane: DataPlane<'id, P, SLOTS>,
 }
 
-/// What an access point's data holds while it runs: a lane a transmit
-/// queue, by its category, and the long chains,
-/// which its data does not use until its aggregation.
-pub struct ApRunning<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> {
-    /// The queues' places, a lane each: free, or its chain of one on the
-    /// air with what the engine keeps of its single.
+/// An access point's places of the radio: a lane a transmit queue, by its
+/// category, and the long chains, which its data does not use until its
+/// aggregation.
+pub struct ApPlaces<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> {
+    /// The queues' places, a lane each: closed while the data is stopped,
+    /// free, or its chain of one on the air with what the engine keeps of
+    /// its single.
     lanes: QueuePlaces<'id, P, InFlight<'id, P::Caps, PEERS>>,
-    chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
+    chains: (LongPlace<'id, First, SLOTS>, LongPlace<'id, Second, SLOTS>),
 }
 
 /// What the engine keeps of a single in flight, for its end.
@@ -497,9 +508,6 @@ enum KeyWrite<T> {
     /// This key is installed once the air is quiet: the installed key's
     /// removal first, then its installation.
     Change(KeyChange<T>),
-    /// The data's stop: the installed key is removed once the air is
-    /// quiet, and the removal is told.
-    Removal,
 }
 
 /// An access point's pairwise key places, a place a client, all empty:
@@ -520,44 +528,53 @@ impl<const PEERS: usize> keys_sealed::Sealed for ApKeys<'_, PEERS> {}
 pub enum KeyWriteIs {
     /// No write waits.
     Quiet,
-    /// A change or a removal waits for the air.
+    /// A change waits for the air.
     Waits,
 }
 
-/// What an interface's pairwise key places are while its data runs, as its
-/// form holds them, with the write that waits for the air: a closed set.
-/// An access point's places wait for nothing.
-pub trait KeyPlaces: keys_sealed::Sealed {
+/// What an interface's pairwise key places are, as its form holds them,
+/// with the write that waits for the air: a closed set. An access point's
+/// places wait for nothing.
+pub trait KeyPlaces<'id>: keys_sealed::Sealed {
     /// Whether a write waits for the air: the intake stops until it is
     /// written.
     fn write_is(&self) -> KeyWriteIs;
 
-    /// The data stops: a change that waits is dropped, and the installed
-    /// key's removal waits for the air instead.
-    fn stop(&mut self);
+    /// The data stops, at once: a change that waits is dropped, and no key
+    /// goes for the data from now. The end the controller is told, when a
+    /// key was installed or waited: [`KeyEnd::Removed`]. The port's key
+    /// stays installed until the radio's stop; its place rests then
+    /// ([`KeyPlaces::rest`]).
+    fn stop(&mut self) -> Option<KeyEnd>;
+
+    /// The radio stopped: each place rests empty, the link's transmit key
+    /// with its installed key.
+    fn rest(&mut self, stopped: &Stopped<'id>);
 
     /// The places, as the search that merges equal states names them.
     #[cfg(test)]
     fn describe(&self) -> &'static str;
 }
 
-impl<T> KeyPlaces for StationKey<'_, T> {
+impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
     fn write_is(&self) -> KeyWriteIs {
         match self.write {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
-            KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
+            KeyWrite::Change(_) => KeyWriteIs::Waits,
         }
     }
 
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Option<KeyEnd> {
         // A change that waits is the stopped link's: it is not installed,
         // and the removal is told in its place.
         let owes = self.write_is() == KeyWriteIs::Waits || self.place.is() == KeyIs::Installed;
-        self.write = if owes {
-            KeyWrite::Removal
-        } else {
-            KeyWrite::Quiet
-        };
+        self.write = KeyWrite::Quiet;
+        owes.then_some(KeyEnd::Removed)
+    }
+
+    fn rest(&mut self, stopped: &Stopped<'id>) {
+        self.write = KeyWrite::Quiet;
+        self.place.rest(stopped, |_transmit| {});
     }
 
     #[cfg(test)]
@@ -567,8 +584,6 @@ impl<T> KeyPlaces for StationKey<'_, T> {
             (KeyWrite::Quiet, KeyIs::Installed) => "installed",
             (KeyWrite::Change(_), KeyIs::Empty) => "empty, installing",
             (KeyWrite::Change(_), KeyIs::Installed) => "installed, changing",
-            (KeyWrite::Removal, KeyIs::Empty) => "empty, removal told",
-            (KeyWrite::Removal, KeyIs::Installed) => "installed, removing",
         }
     }
 }
@@ -587,12 +602,6 @@ impl<'id, T> StationKey<'id, T> {
     fn write<P: LinkCommands<'id>>(&mut self, port: &mut P) -> Option<KeyEnd> {
         match core::mem::replace(&mut self.write, KeyWrite::Quiet) {
             KeyWrite::Quiet => None,
-            KeyWrite::Removal => {
-                if let KeyNow::Installed(live) = self.place.now() {
-                    live.remove(port, |_old| {});
-                }
-                Some(KeyEnd::Removed)
-            }
             KeyWrite::Change(KeyChange {
                 peer,
                 key,
@@ -614,18 +623,23 @@ impl<'id, T> StationKey<'id, T> {
     fn transmit(&mut self) -> Option<&mut T> {
         match self.write {
             KeyWrite::Quiet => self.place.live_mut(),
-            KeyWrite::Change(_) | KeyWrite::Removal => None,
+            KeyWrite::Change(_) => None,
         }
     }
 }
 
-impl<const PEERS: usize> KeyPlaces for ApKeys<'_, PEERS> {
+impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
     fn write_is(&self) -> KeyWriteIs {
         KeyWriteIs::Quiet
     }
 
     /// Nothing is installed: the clients' keys are the controller's.
-    fn stop(&mut self) {}
+    fn stop(&mut self) -> Option<KeyEnd> {
+        None
+    }
+
+    /// Nothing is installed: the places are empty.
+    fn rest(&mut self, _stopped: &Stopped<'id>) {}
 
     #[cfg(test)]
     fn describe(&self) -> &'static str {
@@ -659,11 +673,6 @@ type EntryOf<'id, P, F, T> = <F as Form>::Entry<
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = fn(&'id ()) -> &'id ();
 
-/// The rights the data's stop gives back: its layout's `R`, and the port
-/// `P`'s closing, each queue's right as it was, which the radio's stop
-/// takes.
-pub type DataRights<'id, P, R> = (R, <P as RadioPort<'id>>::Closing);
-
 impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
     for EngineAgreements<'id, I, K>
 {
@@ -677,8 +686,10 @@ impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
 type Agreements<'id, I, K, const AGREEMENTS: usize, const WINDOW: usize> =
     RxBlockAckStorage<'id, I, EngineAgreements<'id, I, K>, u8, AGREEMENTS, WINDOW, WINDOW>;
 
-/// The radio's and the interface's rights and parts while the data runs.
-struct Running<
+/// The radio's and the interface's places and parts, built once for the
+/// installation's life: they stay while the data flows and while it is
+/// stopped, and rest at each radio's stop.
+struct Places<
     'id,
     F: Form,
     P: TransmitPort<'id>,
@@ -689,27 +700,27 @@ struct Running<
     const SLOTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Running<'id, P, PEERS, SLOTS>,
+    form: F::Places<'id, P, PEERS, SLOTS>,
     /// The gate the controller lends: shut, open or closing.
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
     keys: F::Keys<'id, T, PEERS>,
-    /// The group key slots, empty: the engine holds them idle, its
+    /// The group key places, empty: the engine holds them idle, its
     /// controller installs the group keys (step 16 does it through the
     /// engine).
-    groups: [GroupSlot<'id, F::Role>; GROUPS],
+    groups: [GroupPlace<'id, F::Role>; GROUPS],
     /// The receive agreements and the reorder: a station's, which phase B
     /// alone admits; an access point's banks stay free.
     agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
     /// The received units the engine holds for the network.
     receive: Receive<'id>,
-    /// The interface's receive rule, off: the engine holds it idle, its
-    /// controller asks for its rule (step 16 sets it through the engine).
-    rule: ReceiveOff<'id, F::Role>,
+    /// The interface's receive rule's place, off: the engine holds it idle,
+    /// its controller asks for its rule (step 16 sets it through the
+    /// engine).
+    rule: RulePlace<'id, F::Role>,
 }
 
-/// The data's state.
-enum Data<
+impl<
     'id,
     F: Form,
     P: TransmitPort<'id>,
@@ -719,14 +730,38 @@ enum Data<
     const AGREEMENTS: usize,
     const SLOTS: usize,
     const WINDOW: usize,
-> {
-    /// The installation machine holds the rights.
-    Stopped,
+> Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>
+{
+    /// The places of the form's `form`, the pairwise key places `keys`,
+    /// the group slots, the receive agreements' slots and the receive
+    /// rule, the gate shut, the receive half under `policy`.
+    fn new(
+        form: F::Places<'id, P, PEERS, SLOTS>,
+        keys: F::Keys<'id, T, PEERS>,
+        groups: [GroupSlot<'id, F::Role>; GROUPS],
+        agreements: [AgreementSlot<'id, F::Role>; AGREEMENTS],
+        rule: ReceiveOff<'id, F::Role>,
+        policy: ReceivePolicy,
+    ) -> Self {
+        Self {
+            form,
+            gate: TransmitGate::shut(),
+            keys,
+            groups: groups.map(GroupPlace::new),
+            agreements: RxBlockAckStorage::new(agreements, policy.gap),
+            receive: Receive::new(policy.late),
+            rule: RulePlace::new(rule),
+        }
+    }
+}
+
+/// The data's state.
+enum Data<'id> {
+    /// The data is stopped: the queues' places are closed, as the proof
+    /// says, and nothing goes.
+    Stopped(QueuesClosed<'id>),
     /// The data flows.
-    Flowing(Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
-    /// Asked to stop: every link ended; what is on the air or in the gate's
-    /// closing ends first.
-    Stopping(Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
+    Flowing,
 }
 
 /// A link's state.
@@ -836,12 +871,12 @@ pub struct Engine<
 > {
     /// The MSDUs a section takes at most.
     budget: u8,
-    /// The receive half's policy values.
-    policy: ReceivePolicy,
     /// The links made: a link's generation, which its receive agreements
     /// belong to.
     links: u8,
-    data: Data<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
+    /// The places, built once.
+    places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
+    data: Data<'id>,
     /// Linked only while the data flows: a stop ends every link.
     entries: [Entry<EntryOf<'id, P, F, T>>; PEERS],
     queues: TxQueues<P::Memory, POOL, PEERS>,
@@ -869,8 +904,24 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// The link's transmit key.
     type Key;
 
-    /// The data flows, with its rights.
-    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>);
+    /// The data flows: the form's closed queues' places, as the proof says,
+    /// take the idle rights of the port's opening.
+    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>);
+
+    /// The data's stop, at once: what the form holds unpublished goes home,
+    /// what it has on the air is lost to the data, told to `events`, and
+    /// each queue's right goes to the port's close; the queues' places are
+    /// closed, with the proof. It cannot refuse.
+    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        network: &mut N,
+        events: &mut E,
+    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>);
+
+    /// The radio stopped: the form's places rest.
+    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>);
 
     /// The queue an MSDU goes into, or why it is refused.
     fn route<N: Network<P::Memory, P::Lent>>(
@@ -945,22 +996,13 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
         events: &mut E,
     );
 
-    /// The rights back, each queue's right closed as it is, and the data
-    /// stopped, when it is stopping, its gate shut and no chain open; else
-    /// nothing changes. It does not wait for the air: what is on it is
-    /// lost to the data, told to `events`.
-    fn stopped(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
-    ) -> Option<DataRights<'id, P, Self::Rights>>;
-
     /// One receive round over the port, the form's links naming a frame's
-    /// peer.
+    /// peer, as `flow` says: a stopping round takes nothing and sends back
+    /// what waits.
     fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
+        flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest;
 
@@ -1031,28 +1073,32 @@ impl<
         EngineFits(())
     };
 
-    /// The engine of stopped data, taking at most `budget` MSDUs a section
-    /// (at least one), its receive half under `policy`: the composition's
-    /// policy values. Built in its place, a `const` item or a placed
-    /// initializer.
-    pub const fn new(budget: u8, policy: ReceivePolicy) -> Self {
-        Self {
+    /// The engine of stopped data written into `slot`, taking at most
+    /// `budget` MSDUs a section (at least one), with its `places` and the
+    /// proof that their queues are closed. Each form's `place` builds them
+    /// of its layout's rights.
+    fn assemble<'s>(
+        slot: &'s mut MaybeUninit<Self>,
+        budget: u8,
+        places: Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
+        closed: QueuesClosed<'id>,
+    ) -> &'s mut Self {
+        slot.write(Self {
             budget: if budget == 0 { 1 } else { budget },
-            policy,
             links: 0,
-            data: Data::Stopped,
+            places,
+            data: Data::Stopped(closed),
             entries: [const { Entry::Free }; PEERS],
             queues: TxQueues::new(),
             _fits: Self::GEOMETRY,
-        }
+        })
     }
 
     /// The data's place: what it is now, and the transitions it offers.
     pub fn data(&mut self) -> DataPlace<'_, Self> {
         match self.data {
-            Data::Stopped => DataPlace::Stopped(StoppedData(self)),
-            Data::Flowing(_) => DataPlace::Flowing(FlowingData(self)),
-            Data::Stopping(_) => DataPlace::Stopping(StoppingData(self)),
+            Data::Stopped(_) => DataPlace::Stopped(StoppedData(self)),
+            Data::Flowing => DataPlace::Flowing(FlowingData(self)),
         }
     }
 
@@ -1076,48 +1122,42 @@ impl<
         }
     }
 
-    /// The running data's parts, while the data runs or stops.
+    /// The places, while the data flows.
     const fn running_mut(
         &mut self,
-    ) -> Option<&mut Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>> {
-        match &mut self.data {
-            Data::Flowing(running) | Data::Stopping(running) => Some(running),
-            Data::Stopped => None,
+    ) -> Option<&mut Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>> {
+        match self.data {
+            Data::Flowing => Some(&mut self.places),
+            Data::Stopped(_) => None,
         }
     }
 
     /// Whether the places admit the intake: a key's write that waits for
     /// the air and the gate's closing stop it.
     fn admits_intake(&self) -> bool {
-        match &self.data {
-            Data::Flowing(running) => {
-                running.keys.write_is() == KeyWriteIs::Quiet && running.gate.is() != GateIs::Closing
+        match self.data {
+            Data::Flowing => {
+                self.places.keys.write_is() == KeyWriteIs::Quiet
+                    && self.places.gate.is() != GateIs::Closing
             }
-            Data::Stopped | Data::Stopping(_) => false,
+            Data::Stopped(_) => false,
         }
     }
 
-    /// The receive refusals, the stopping data's included, for the crate's
-    /// search.
+    /// The receive refusals counted so far, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_refusals(&self) -> RxRefusals {
-        match &self.data {
-            Data::Flowing(running) | Data::Stopping(running) => running.receive.refusals(),
-            Data::Stopped => RxRefusals::default(),
-        }
+        self.places.receive.refusals()
     }
 
     /// The received units the engine holds: waiting for the network, and
     /// retained by the reorder, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_held(&mut self) -> (usize, usize) {
-        match &mut self.data {
-            Data::Flowing(running) | Data::Stopping(running) => (
-                running.receive.waiting(),
-                running.agreements.view().retained(),
-            ),
-            Data::Stopped => (0, 0),
-        }
+        (
+            self.places.receive.waiting(),
+            self.places.agreements.view().retained(),
+        )
     }
 
     /// The MSDUs the queues hold.
@@ -1243,7 +1283,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        let rest = self.receive_round(Seal(()), turn);
+        let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
         self.advance_places(turn);
         rest
@@ -1260,7 +1300,7 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        let rest = self.receive_round(Seal(()), turn);
+        let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
         self.advance_places(turn);
         rest
@@ -1277,29 +1317,10 @@ where
         &mut self,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        let rest = self.receive_round(Seal(()), turn);
+        let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
         self.advance_places(turn);
         rest
-    }
-
-    /// The rights back, when the data is stopping, the gate shut and
-    /// nothing the port's.
-    fn finish(
-        &mut self,
-        port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
-    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
-        // The engine's own places are quiet: the stop's round sent back
-        // every unit that waited for the network, and a stopping round takes
-        // none. The units the network holds are the installation machine's
-        // to wait for (`UnitsHome`).
-        // `stopped` does not wait for the air: what is on it goes to the
-        // radio's stop with its queue's right.
-        match self.stopped(Seal(()), port, events) {
-            Some(rights) => DataStop::Stopped(rights),
-            None => DataStop::Going,
-        }
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
@@ -1384,9 +1405,20 @@ where
         moved
     }
 
+    /// A receive round of flowing data; stopped data reads nothing, the
+    /// ring's units being the port's until its stop.
+    fn receive_flowing<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
+        &mut self,
+        turn: &mut Turn<'_, P, N, R, E, C>,
+    ) -> Rest {
+        match self.data {
+            Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn),
+            Data::Stopped(_) => Rest::Wake(None),
+        }
+    }
+
     /// The places' waits: the gate's closing polled, the key that waits
-    /// written once the air is quiet, what ended told; a stopping data's
-    /// next step begun.
+    /// written once the air is quiet, what ended told.
     fn advance_places<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1405,20 +1437,6 @@ where
             self.keyed(Seal(()), turn.port, turn.network, turn.events);
             turn.told.key_ended(end);
             self.queues.unblock();
-        }
-        if let Data::Stopping(_) = self.data {
-            self.advance_stop(turn);
-        }
-    }
-
-    /// The stopping data's next step: the installed key's removal waits for
-    /// the air, then the open gate closes.
-    fn advance_stop<N, R, E, C>(&mut self, turn: &mut Turn<'_, P, N, R, E, C>) {
-        let Some(running) = self.running_mut() else {
-            return;
-        };
-        if running.keys.write_is() == KeyWriteIs::Quiet {
-            self.close_gate(turn);
         }
     }
 
@@ -1462,13 +1480,11 @@ where
 /// What the data is now: a view of the engine's own place, lent for the
 /// step.
 pub enum DataPlace<'a, E> {
-    /// The installation machine holds the rights: the data flows when it
-    /// hands them over.
+    /// The data is stopped: it flows when the port's opening is lent, and
+    /// its places rest at each radio's stop.
     Stopped(StoppedData<'a, E>),
     /// The data flows: its peers and its gate.
     Flowing(FlowingData<'a, E>),
-    /// The data's stop runs: what is still the port's ends first.
-    Stopping(StoppingData<'a, E>),
 }
 
 /// The stopped data's handle.
@@ -1476,9 +1492,6 @@ pub struct StoppedData<'a, E>(&'a mut E);
 
 /// The flowing data's handle.
 pub struct FlowingData<'a, E>(&'a mut E);
-
-/// The stopping data's handle.
-pub struct StoppingData<'a, E>(&'a mut E);
 
 /// What a peer's place is now.
 pub enum PeerPlace<'a, E, const PEERS: usize> {
@@ -1560,7 +1573,8 @@ impl<
 
     /// The reply went: it is owed no more.
     pub fn sent(self) {
-        if let Data::Flowing(running) | Data::Stopping(running) = &mut self.engine.data {
+        {
+            let running = &mut self.engine.places;
             running.agreements.view().sent(self.place);
         }
     }
@@ -1626,10 +1640,7 @@ where
 {
     /// The receive refusals counted so far, by reason.
     pub fn refusals(&self) -> RxRefusals {
-        match &self.0.data {
-            Data::Flowing(running) | Data::Stopping(running) => running.receive.refusals(),
-            Data::Stopped => RxRefusals::default(),
-        }
+        self.0.places.receive.refusals()
     }
 
     /// `peer`'s place.
@@ -1655,13 +1666,16 @@ where
         }
     }
 
-    /// Stop the data, as the installation machine asks: every link ends,
-    /// its queued and unpublished data goes home, the receive agreements
-    /// end, the installed key is removed once the air is quiet, then an
-    /// open gate closes. The rights come back once nothing is the port's;
-    /// until
-    /// then the answer is [`DataStop::Going`], and the machine asks again
-    /// ([`StoppingData::poll`]).
+    /// Stop the data, as the installation machine asks, at once: every
+    /// link ends, its queued and unpublished data goes home, a key's change
+    /// that waits is dropped and the end of the data's key told, what waits
+    /// for the network and what the reorder retains go back, and each
+    /// queue's right, as its place holds it, goes to the port's closing,
+    /// which comes back for the radio's stop. Nothing waits for the air:
+    /// each frame on it is lost to the data, its fate unknown
+    /// ([`DataLoss::Indeterminate`]), and stays in the port's chain; the
+    /// gate stays as it is. The places rest at the radio's stop
+    /// ([`StoppedData::rest`]).
     pub fn stop<
         N: Network<P::Memory, P::Lent>,
         R: Rates<'id, P::Caps>,
@@ -1670,80 +1684,26 @@ where
     >(
         self,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
+    ) -> <P as RadioPort<'id>>::Closing {
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
                 engine.unlink(peer, turn.port, turn.network, turn.events);
             }
         }
-        engine.data = match core::mem::replace(&mut engine.data, Data::Stopped) {
-            // The data's parts move into the stopping variant: a copy of
-            // the running data, once a stop.
-            Data::Flowing(running) => Data::Stopping(running),
-            other => other,
-        };
-        // A key's change that waits is dropped; the installed key's removal
-        // waits for the air instead.
-        if let Some(running) = engine.running_mut() {
-            running.keys.stop();
+        if let Some(end) = engine.places.keys.stop() {
+            turn.told.key_ended(end);
         }
-        // What waited for the network, what the reorder retains and what the
-        // ring holds go back. A stopping round leaves nothing waiting; what
-        // the ring stages after it goes back in the round of the machine's
-        // next poll.
-        let _: Rest = engine.receive_round(Seal(()), turn);
-        engine.advance_places(turn);
+        // What waited for the network and what the reorder retains go back;
+        // the ring's units stay the port's, for its stop.
+        let _: Rest = engine.receive_round(Seal(()), Flow::Stopping, turn);
         // With no link, what the network still offers goes back, up to
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
         engine.drain(turn, &mut drawn);
-        engine.finish(turn.port, turn.events)
-    }
-}
-
-impl<
-    'a,
-    'id,
-    P: DataPlanePort<'id>,
-    F: Form,
-    T,
-    const PEERS: usize,
-    const POOL: usize,
-    const GROUPS: usize,
-    const AGREEMENTS: usize,
-    const SLOTS: usize,
-    const WINDOW: usize,
-> StoppingData<'a, engine!()>
-where
-    engine!(): Sections<
-            'id,
-            P,
-            PEERS,
-            Rights = F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
-            Key = T,
-            Role = F::Role,
-        >,
-    P::Ack: Copy,
-    P::Denial: Copy,
-{
-    /// The machine asks the data's stop again: the gate's closing is
-    /// polled, and the rights come back once nothing is the port's.
-    pub fn poll<
-        N: Network<P::Memory, P::Lent>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id>,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
-        let engine = self.0;
-        engine.advance_places(turn);
-        // The ring's next units go back unread; the machine polls again
-        // until the rights come home.
-        let _: Rest = engine.receive_round(Seal(()), turn);
-        engine.finish(turn.port, turn.events)
+        let (closing, closed) = engine.close(Seal(()), turn.port, turn.network, turn.events);
+        engine.data = Data::Stopped(closed);
+        closing
     }
 }
 
@@ -1786,7 +1746,7 @@ where
         engine.unlink(peer, turn.port, turn.network, turn.events);
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
-        let received = engine.receive_round(Seal(()), turn);
+        let received = engine.receive_flowing(turn);
         engine.advance_places(turn);
         earliest(received, engine.intake(turn))
     }
@@ -1810,7 +1770,7 @@ where
             change(linked);
         }
         self.engine.queues.unblock();
-        let received = self.engine.receive_round(Seal(()), turn);
+        let received = self.engine.receive_flowing(turn);
         self.engine.advance_places(turn);
         earliest(received, self.engine.intake(turn))
     }
@@ -1885,9 +1845,7 @@ where
     /// or a DELBA body), when they owe one: the controller sends it, then
     /// says so ([`RxReply::sent`]).
     pub fn rx_reply(&mut self) -> Option<RxReply<'_, engine!()>> {
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.engine.data else {
-            return None;
-        };
+        let running = &mut self.engine.places;
         let reply = running.agreements.view().next_reply()?;
         Some(RxReply {
             engine: &mut *self.engine,
@@ -2203,15 +2161,38 @@ where
     P::Ack: Copy,
     P::Denial: Copy,
 {
-    /// The data flows: the installation machine hands its rights over.
-    pub fn flows(
-        self,
-        rights: F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
-        idle: ByCategory<P::QueueIdle>,
-    ) -> FlowingData<'a, engine!()> {
+    /// The data flows: the queues' places take the idle rights of the
+    /// port's opening.
+    pub fn flows(self, idle: ByCategory<P::QueueIdle>) -> FlowingData<'a, engine!()> {
         let engine = self.0;
-        engine.start(Seal(()), rights, idle);
+        // RIGHTS: a stopped view is made of stopped data only
+        // ([`Engine::data`]), and the engine is lent to it whole: the data
+        // is stopped here, its queues' places closed as the proof says.
+        if let Data::Stopped(closed) = core::mem::replace(&mut engine.data, Data::Flowing) {
+            engine.open(Seal(()), closed, idle);
+        }
         FlowingData(engine)
+    }
+
+    /// The radio stopped: every place rests by the radio's `Stopped`,
+    /// lent, in place. A long chain's place is idle, its frames the port's,
+    /// ended by the stop's reset; a key's, a receive agreement's and the
+    /// gate's places rest; the gate, open or closing at the stop, comes
+    /// back closed to the controller. Nothing is refused, and nothing is
+    /// written to the port.
+    pub fn rest<C: Told<'id>>(&mut self, stopped: &Stopped<'id>, told: &mut C) {
+        let engine = &mut *self.0;
+        engine.rest_form(Seal(()), stopped);
+        let places = &mut engine.places;
+        places.keys.rest(stopped);
+        for group in &mut places.groups {
+            group.rest(stopped);
+        }
+        places.agreements.rest(stopped);
+        places.rule.rest(stopped);
+        if let Some(gate) = places.gate.rest(stopped) {
+            told.gate_closed(gate);
+        }
     }
 }
 
@@ -2251,7 +2232,8 @@ where
             port,
             numbers,
         } = link;
-        if let Data::Flowing(running) = &mut engine.data {
+        {
+            let running = &mut engine.places;
             // The link's data state into the plane's variant: a copy, once
             // an association.
             running.form.plane.link(data);
@@ -2406,7 +2388,8 @@ where
             tid,
             number,
         } = self;
-        if let Data::Flowing(running) = &mut engine.data {
+        {
+            let running = &mut engine.places;
             running
                 .form
                 .plane
@@ -2446,7 +2429,8 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let engine = &mut *self.engine;
-        if let Data::Flowing(running) = &mut engine.data {
+        {
+            let running = &mut engine.places;
             running.form.plane.agreement(tid, None);
         }
         engine.queues.unblock();
@@ -2467,12 +2451,43 @@ impl<
 where
     P: DataPlanePort<'id, Layout = StationLayout<SLOTS, GROUPS, AGREEMENTS>>,
 {
+    /// The station's engine of stopped data, written into `slot` and built
+    /// once of its layout's `rights`, which it holds for the installation's
+    /// life: the plane with the two long chains and the four queues, its
+    /// pairwise key place, its group slots, its receive agreements and its
+    /// rule. It takes at most `budget` MSDUs a section (at least one), its
+    /// receive half under `policy`, the composition's.
+    pub fn place<'s>(
+        slot: &'s mut MaybeUninit<Self>,
+        budget: u8,
+        policy: ReceivePolicy,
+        rights: <Arenas as Form>::Rights<'id, 1, SLOTS, GROUPS, AGREEMENTS>,
+    ) -> &'s mut Self {
+        let (
+            RadioRights { chains, queues },
+            InterfaceRights {
+                pairwise: [pairwise],
+                groups,
+                agreements,
+                receive: rule,
+            },
+        ) = rights;
+        let (plane, closed) = DataPlane::new(chains, queues);
+        let places = Places::new(
+            StationPlaces { plane },
+            StationKey::new(pairwise),
+            groups,
+            agreements,
+            rule,
+            policy,
+        );
+        Self::assemble(slot, budget, places, closed)
+    }
+
     /// The port's A-MPDU limits at the rate the aggregate rate selection
     /// gives now: the arenas' fill follows them.
     pub fn aggregate_rate(&mut self, rate: &crate::plane::AggregateRate) {
-        if let Data::Flowing(running) | Data::Stopping(running) = &mut self.data {
-            running.form.plane.aggregate_rate(Some(*rate));
-        }
+        self.places.form.plane.aggregate_rate(Some(*rate));
     }
 }
 
@@ -2497,29 +2512,25 @@ where
     type Role = StationRole;
     type Key = T;
 
-    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
-        let (
-            RadioRights { chains, queues },
-            InterfaceRights {
-                pairwise: [pairwise],
-                groups,
-                agreements,
-                receive: rule,
-            },
-        ) = rights;
-        // The plane is built with the arenas into the flowing variant: a
-        // copy, once the data's start.
-        self.data = Data::Flowing(Running {
-            form: StationRunning {
-                plane: DataPlane::new(chains, queues, idle),
-            },
-            gate: TransmitGate::shut(),
-            keys: StationKey::new(pairwise),
-            groups,
-            agreements: RxBlockAckStorage::new(agreements, self.policy.gap),
-            receive: Receive::new(self.policy.late),
-            rule,
-        });
+    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>) {
+        self.places.form.plane.open(closed, idle);
+    }
+
+    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        network: &mut N,
+        events: &mut E,
+    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
+        self.places
+            .form
+            .plane
+            .close(port, |memory| network.home(memory), events)
+    }
+
+    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
+        self.places.form.plane.rest(stopped);
     }
 
     fn route<N: Network<P::Memory, P::Lent>>(
@@ -2528,10 +2539,10 @@ where
         network: &N,
         memory: &P::Memory,
     ) -> Result<QueueId<1>, IntakeRefusal> {
-        let (Data::Flowing(running), [Entry::Linked(_)]) = (&self.data, &self.entries) else {
+        let (Data::Flowing, [Entry::Linked(_)]) = (&self.data, &self.entries) else {
             return Err(IntakeRefusal::NoLink);
         };
-        running
+        self.places
             .form
             .plane
             .tid(network.priority(memory))
@@ -2554,7 +2565,13 @@ where
             return 0;
         }
         let Self {
-            data: Data::Flowing(running),
+            data: Data::Flowing,
+            places:
+                Places {
+                    form: StationPlaces { plane, .. },
+                    keys,
+                    ..
+                },
             entries:
                 [
                     Entry::Linked(Linked {
@@ -2566,18 +2583,12 @@ where
                 ],
             queues,
             budget,
-            policy: _,
             links: _,
             _fits: _,
         } = self
         else {
             return 0;
         };
-        let Running {
-            form: StationRunning { plane, .. },
-            keys,
-            ..
-        } = running;
         // The link's transmit key exists while the port's key is
         // installed; a key's write that waits stops the intake.
         let mut key = keys.transmit();
@@ -2638,13 +2649,14 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Option<PpduPlan> {
         let Self {
-            data:
-                Data::Flowing(Running {
-                    form: StationRunning { plane, .. },
+            data: Data::Flowing,
+            places:
+                Places {
+                    form: StationPlaces { plane, .. },
                     gate,
                     keys,
                     ..
-                }),
+                },
             entries:
                 [
                     Entry::Linked(Linked {
@@ -2680,9 +2692,9 @@ where
             [Entry::Linked(linked)] => linked.hold.tid().map(QueueId::of_tid),
             [Entry::Free] => None,
         };
-        match &self.data {
-            Data::Flowing(_) => self.queues.select(hold),
-            _ => None,
+        match self.data {
+            Data::Flowing => self.queues.select(hold),
+            Data::Stopped(_) => None,
         }
     }
 
@@ -2699,21 +2711,23 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) {
         let Self {
-            data: Data::Flowing(running) | Data::Stopping(running),
+            data: Data::Flowing,
+            places:
+                Places {
+                    form: StationPlaces { plane, .. },
+                    gate,
+                    keys,
+                    ..
+                },
             entries,
             queues,
             ..
         } = self
         else {
-            // Stopped data has nothing of the port's.
+            // Stopped data reads no end: what was on the air at its stop is
+            // the port's, for the radio's stop.
             return;
         };
-        let Running {
-            form: StationRunning { plane, .. },
-            gate,
-            keys,
-            ..
-        } = running;
         // Nothing goes while a key's write waits for the air.
         let gate = if keys.write_is() == KeyWriteIs::Waits {
             None
@@ -2748,9 +2762,10 @@ where
     }
 
     fn write_key(&mut self, _seal: Seal, port: &mut P) -> Option<KeyEnd> {
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
+        let Data::Flowing = self.data else {
             return None;
         };
+        let running = &mut self.places;
         // A key is written only while nothing protected is on the air: the
         // frames written under the installed key ended first.
         if running.form.plane.on_air() {
@@ -2768,10 +2783,7 @@ where
     ) {
         // What the arenas hold unpublished was written under the old key:
         // it goes home; the arena on the air settles at its end.
-        let (Data::Flowing(running) | Data::Stopping(running)) = &mut self.data else {
-            return;
-        };
-        let plane = &mut running.form.plane;
+        let plane = &mut self.places.form.plane;
         let withdrawn = plane.withdraw_unpublished(port, |memory| network.home(memory), events);
         let [Entry::Linked(linked)] = &mut self.entries else {
             return;
@@ -2805,7 +2817,8 @@ where
         events: &mut E,
     ) {
         // The arena on the air settles at its end, its frames released.
-        if let Data::Flowing(running) | Data::Stopping(running) = &mut self.data {
+        {
+            let running = &mut self.places;
             running
                 .form
                 .plane
@@ -2813,120 +2826,18 @@ where
         }
     }
 
-    fn stopped(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
-    ) -> Option<DataRights<'id, P, Self::Rights>> {
-        let Data::Stopping(Running {
-            form: StationRunning { plane, .. },
-            gate,
-            keys,
-            agreements,
-            ..
-        }) = &mut self.data
-        else {
-            return None;
-        };
-        // The gate shut, the key removed and nothing it waits for, no chain
-        // open, and no frame the reorder retains: the stop's round took
-        // them back.
-        let ready = gate.is() == GateIs::Shut
-            && keys.write_is() == KeyWriteIs::Quiet
-            && keys.place.is() == KeyIs::Empty
-            && plane.givable().is_ok()
-            && agreements.view().retained() == 0;
-        if !ready {
-            return None;
-        }
-        // The running data moves out of its variant: a copy, once the
-        // data's stop.
-        let Data::Stopping(running) = core::mem::replace(&mut self.data, Data::Stopped) else {
-            // Checked stopping above: this does not happen.
-            return None;
-        };
-        let Running {
-            form: StationRunning { plane },
-            gate,
-            keys,
-            groups,
-            agreements,
-            receive,
-            rule,
-        } = running;
-        // Checked empty above: the slot comes back.
-        let pairwise = match keys.place.into_slot() {
-            Ok(slot) => slot,
-            Err(place) => {
-                // Checked empty above: this does not happen. Should it, the
-                // data stays stopping with every part.
-                self.data = Data::Stopping(Running {
-                    form: StationRunning { plane },
-                    gate,
-                    keys: StationKey {
-                        place,
-                        write: keys.write,
-                    },
-                    groups,
-                    agreements,
-                    receive,
-                    rule,
-                });
-                return None;
-            }
-        };
-        match plane.into_rights(port, events) {
-            Ok((chains, queues, rights)) => {
-                // A running agreement ends through the port; the frames the
-                // reorder retained are none, checked above.
-                let (agreements, _retained) = agreements.into_slots(port);
-                Some((
-                    (
-                        RadioRights { chains, queues },
-                        InterfaceRights {
-                            pairwise: [pairwise],
-                            groups,
-                            agreements,
-                            receive: rule,
-                        },
-                    ),
-                    rights,
-                ))
-            }
-            Err(plane) => {
-                // Checked givable above: this does not happen. Should it,
-                // the data stays stopping with every part.
-                self.data = Data::Stopping(Running {
-                    form: StationRunning { plane },
-                    gate,
-                    keys: StationKey::new(pairwise),
-                    groups,
-                    agreements,
-                    receive,
-                    rule,
-                });
-                None
-            }
-        }
-    }
-
     fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
+        flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        let (flow, running) = match &mut self.data {
-            Data::Flowing(running) => (Flow::Flowing, running),
-            Data::Stopping(running) => (Flow::Stopping, running),
-            Data::Stopped => return Rest::Wake(None),
-        };
-        let Running {
-            form: StationRunning { plane, .. },
+        let Places {
+            form: StationPlaces { plane, .. },
             receive,
             agreements,
             ..
-        } = running;
+        } = &mut self.places;
         // The access point's frames to the station or to a group, while it
         // is linked.
         let link = plane.current().map(|link| {
@@ -2999,14 +2910,13 @@ where
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, told: &mut C) {
-        let (Data::Flowing(running), [Entry::Linked(linked)]) = (&self.data, &mut self.entries)
-        else {
+        let (Data::Flowing, [Entry::Linked(linked)]) = (&self.data, &mut self.entries) else {
             return;
         };
         let Hold::Draining(tid) = linked.hold else {
             return;
         };
-        if running.form.plane.oldest_held(tid).is_some() {
+        if self.places.form.plane.oldest_held(tid).is_some() {
             return;
         }
         let number = linked.link.numbers.next(tid);
@@ -3037,31 +2947,29 @@ where
     type Role = AccessPointRole;
     type Key = T;
 
-    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
-        let (
-            RadioRights { chains, queues },
-            InterfaceRights {
-                pairwise,
-                groups,
-                agreements,
-                receive: rule,
-            },
-        ) = rights;
-        self.data = Data::Flowing(Running {
-            form: ApRunning {
-                lanes: QueuePlaces::new(queues, idle),
-                chains,
-            },
-            gate: TransmitGate::shut(),
-            // The access point's clients' keys are its controller's: the
-            // engine holds their places idle until step 16 installs them
-            // through it.
-            keys: ApKeys(pairwise),
-            groups,
-            agreements: RxBlockAckStorage::new(agreements, self.policy.gap),
-            receive: Receive::new(self.policy.late),
-            rule,
-        });
+    fn open(&mut self, _seal: Seal, closed: QueuesClosed<'id>, idle: ByCategory<P::QueueIdle>) {
+        self.places.form.lanes.open(closed, idle);
+    }
+
+    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        _network: &mut N,
+        events: &mut E,
+    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
+        self.places.form.lanes.close(port, |_flight| {
+            // A client's single still on the air: its outcome is not known,
+            // and its memory stays in the port's chain.
+            report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
+        })
+    }
+
+    /// The lanes are closed; the long chains, never used, rest idle.
+    fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
+        let (first, second) = &mut self.places.form.chains;
+        first.rest(stopped);
+        second.rest(stopped);
     }
 
     fn route<N: Network<P::Memory, P::Lent>>(
@@ -3070,7 +2978,7 @@ where
         network: &N,
         memory: &P::Memory,
     ) -> Result<QueueId<PEERS>, IntakeRefusal> {
-        let Data::Flowing(_) = self.data else {
+        let Data::Flowing = self.data else {
             return Err(IntakeRefusal::NoLink);
         };
         let frame = network.frame(memory, network.length(memory));
@@ -3111,16 +3019,17 @@ where
         let mut blocks: usize = 0;
         while *taken < budget && blocks < QueueId::<PEERS>::COUNT {
             let Self {
-                data,
+                data: Data::Flowing,
+                places:
+                    Places {
+                        form: ApPlaces { lanes, .. },
+                        gate,
+                        ..
+                    },
                 entries,
                 queues,
                 ..
-            } = self;
-            let Data::Flowing(Running {
-                form: ApRunning { lanes, .. },
-                gate,
-                ..
-            }) = data
+            } = self
             else {
                 break;
             };
@@ -3168,11 +3077,16 @@ where
     }
 
     fn next_queue(&self, _seal: Seal) -> Option<QueueId<PEERS>> {
-        let Data::Flowing(running) = &self.data else {
+        let Data::Flowing = self.data else {
             return None;
         };
         self.queues.select(None).filter(|queue| {
-            running.form.lanes.at(queue.tid().access_category()).now() == QueueIs::Free
+            self.places
+                .form
+                .lanes
+                .at(queue.tid().access_category())
+                .now()
+                == QueueIs::Free
         })
     }
 
@@ -3189,12 +3103,14 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) {
         let Self {
-            data: Data::Flowing(running) | Data::Stopping(running),
+            data: Data::Flowing,
+            places: running,
             queues,
             ..
         } = self
         else {
-            // Stopped data has nothing of the port's.
+            // Stopped data reads no end: what was on the air at its stop is
+            // the port's, for the radio's stop.
             return;
         };
         // Each lane's single, its end pulled: its memory home at its
@@ -3268,71 +3184,13 @@ where
         // comes home at its settlement.
     }
 
-    fn stopped(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
-    ) -> Option<DataRights<'id, P, Self::Rights>> {
-        let Data::Stopping(Running {
-            form: ApRunning { .. },
-            gate,
-            agreements,
-            ..
-        }) = &mut self.data
-        else {
-            return None;
-        };
-        // The gate shut, and no frame the reorder retains: an access
-        // point's banks stay free.
-        if gate.is() != GateIs::Shut || agreements.view().retained() != 0 {
-            return None;
-        }
-        // The running data moves out of its variant: a copy, once the
-        // data's stop.
-        let Data::Stopping(running) = core::mem::replace(&mut self.data, Data::Stopped) else {
-            // Checked stopping above: this does not happen.
-            return None;
-        };
-        let Running {
-            form: ApRunning { lanes, chains },
-            gate: _,
-            keys: ApKeys(pairwise),
-            groups,
-            agreements,
-            receive: _,
-            rule,
-        } = running;
-        let (queues, closing) = lanes.close(port, |_flight| {
-            // A client's single still on the air: its outcome is not known,
-            // and its memory stays in the port's chain.
-            report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
-        });
-        let (agreements, _retained) = agreements.into_slots(port);
-        Some((
-            (
-                RadioRights { chains, queues },
-                InterfaceRights {
-                    pairwise,
-                    groups,
-                    agreements,
-                    receive: rule,
-                },
-            ),
-            closing,
-        ))
-    }
-
     fn receive_round<N: Network<P::Memory, P::Lent>, R, E, C: Told<'id>>(
         &mut self,
         _seal: Seal,
+        flow: Flow,
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
-        let (flow, running) = match &mut self.data {
-            Data::Flowing(running) => (Flow::Flowing, running),
-            Data::Stopping(running) => (Flow::Stopping, running),
-            Data::Stopped => return Rest::Wake(None),
-        };
+        let running = &mut self.places;
         let entries = &self.entries;
         // A client's frames to the access point.
         running.receive.round(
@@ -3385,9 +3243,10 @@ where
     }
 
     fn tell_drained<C: Told<'id>>(&mut self, _seal: Seal, told: &mut C) {
-        let Data::Flowing(running) = &self.data else {
+        let Data::Flowing = self.data else {
             return;
         };
+        let running = &self.places;
         for peer in Peer::<PEERS>::every() {
             let entry = peer.slot(&mut self.entries);
             let Entry::Linked(linked) = entry else {
@@ -3425,6 +3284,47 @@ impl<
 where
     P: DataPlanePort<'id, Layout = AccessPointLayout<PEERS, SLOTS, GROUPS, AGREEMENTS>>,
 {
+    /// The access point's engine of stopped data, written into `slot` and
+    /// built once of its layout's `rights`, which it holds for the
+    /// installation's life: a lane a queue, the long chains its data does
+    /// not use until its aggregation, its clients' pairwise key places, its
+    /// group slots, its receive agreements and its rule. It takes at most
+    /// `budget` MSDUs a section (at least one), its receive half under
+    /// `policy`, the composition's.
+    pub fn place<'s>(
+        slot: &'s mut MaybeUninit<Self>,
+        budget: u8,
+        policy: ReceivePolicy,
+        rights: <Singles as Form>::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+    ) -> &'s mut Self {
+        let (
+            RadioRights { chains, queues },
+            InterfaceRights {
+                pairwise,
+                groups,
+                agreements,
+                receive: rule,
+            },
+        ) = rights;
+        let (first, second) = chains;
+        let (lanes, closed) = QueuePlaces::closed(queues);
+        let places = Places::new(
+            ApPlaces {
+                lanes,
+                chains: (LongPlace::new(first), LongPlace::new(second)),
+            },
+            // The access point's clients' keys are its controller's: the
+            // engine holds their places idle until step 16 installs them
+            // through it.
+            ApKeys(pairwise),
+            groups,
+            agreements,
+            rule,
+            policy,
+        );
+        Self::assemble(slot, budget, places, closed)
+    }
+
     /// Write `msdu` of `queue` by copy into its queue's data place and
     /// publish it; its memory goes home at the write. An MSDU that cannot
     /// go now (no rate) waits at its queue's head, the queue blocked until
@@ -3532,7 +3432,7 @@ pub trait Keyed {
 }
 
 #[cfg(test)]
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> Keyed for StationRunning<'id, P, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> Keyed for StationPlaces<'id, P, SLOTS> {
     fn key(&self) -> std::string::String {
         self.plane.key()
     }
@@ -3540,7 +3440,7 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> Keyed for StationRunning<'id
 
 #[cfg(test)]
 impl<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> Keyed
-    for ApRunning<'id, P, PEERS, SLOTS>
+    for ApPlaces<'id, P, PEERS, SLOTS>
 {
     fn key(&self) -> std::string::String {
         self.lanes
@@ -3590,7 +3490,7 @@ impl<
     const WINDOW: usize,
 > engine!()
 where
-    F::Running<'id, P, PEERS, SLOTS>: Keyed,
+    F::Places<'id, P, PEERS, SLOTS>: Keyed,
     EntryOf<'id, P, F, T>: Keyed,
     P::Memory: core::fmt::Debug,
 {
@@ -3598,34 +3498,27 @@ where
     /// search that merges equal states.
     pub(crate) fn key(&self) -> std::string::String {
         use core::fmt::Write;
-        let running = |name: &str,
-                       running: &Running<
-            'id,
-            F,
-            P,
-            T,
-            PEERS,
-            GROUPS,
-            AGREEMENTS,
-            SLOTS,
-            WINDOW,
-        >| {
-            std::format!(
-                "{name}|{}|{:?} {}|{}",
-                running.receive.key(running.agreements.deadline()),
-                running.gate.is(),
-                running.keys.describe(),
-                running.form.key()
-            )
-        };
+        let running =
+            |name: &str,
+             running: &Places<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>| {
+                std::format!(
+                    "{name}|{}|{:?} {}|{}",
+                    running.receive.key(running.agreements.deadline()),
+                    running.gate.is(),
+                    running.keys.describe(),
+                    running.form.key()
+                )
+            };
         let mut key = std::format!(
             "{}|{}|",
             self.budget,
-            match &self.data {
-                Data::Stopped => std::string::String::from("stopped"),
-                Data::Flowing(flowing) => running("flowing", flowing),
-                Data::Stopping(stopping) => running("stopping", stopping),
-            }
+            running(
+                match self.data {
+                    Data::Stopped(_) => "stopped",
+                    Data::Flowing => "flowing",
+                },
+                &self.places
+            )
         );
         for entry in &self.entries {
             let _ = match entry {

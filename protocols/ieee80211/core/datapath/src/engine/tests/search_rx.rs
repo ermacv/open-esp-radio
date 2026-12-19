@@ -130,8 +130,8 @@ enum Link {
 
 /// The world over a model port of `P` staging places, the receive window
 /// `W`.
-struct World<'id, const P: usize, const W: usize> {
-    engine: StationEngineOn<'id, 2, P, W>,
+struct World<'w, 'id, const P: usize, const W: usize> {
+    engine: &'w mut StationEngineOn<'id, 2, P, W>,
     around: Around<'id, StationModel, P>,
     left: Bounds,
     agreement: Agreement,
@@ -164,10 +164,14 @@ struct World<'id, const P: usize, const W: usize> {
     problems: Vec<&'static str>,
 }
 
-impl<'id, const P: usize, const W: usize> World<'id, P, W> {
-    fn new(run: Running<'id, StationModel, P>, bounds: Bounds, agreement: Agreement) -> Self {
-        let mut engine = StationEngineOn::<'_, 2, P, W>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
+    fn new(
+        run: Running<'id, StationModel, P>,
+        slot: &'w mut MaybeUninit<StationEngineOn<'id, 2, P, W>>,
+        bounds: Bounds,
+        agreement: Agreement,
+    ) -> Self {
+        let (engine, mut around) = station(run, slot, 4, 2, HOUR);
         around.net.lend_limit = bounds.loans;
         around.net.copy_room = 0;
         // Two units a service, as the model's frontier.
@@ -176,7 +180,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
             around.port.land(&receive::addba(0), receive::meta());
             let _ = engine.received(&mut around.turn());
             let _ = engine.round(&mut around.turn());
-            linked(&mut engine, |peer| {
+            linked(&mut *engine, |peer| {
                 if let Some(reply) = peer.rx_reply() {
                     reply.sent();
                 }
@@ -402,6 +406,16 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
                 self.left.returns -= 1;
                 self.returned += 1;
                 self.around.net.lent.remove(index);
+                if self.stopped {
+                    // Stopped data takes nothing back: the unit's place is
+                    // the port's, which the machine asks home after the
+                    // radio's stop.
+                    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+                    let _home = oer_protocols_ieee80211_contracts_port::RadioPort::poll_units_home(
+                        &mut self.around.port,
+                        &mut cx,
+                    );
+                }
                 Some(self.engine.returned(&mut self.around.turn()))
             }
             Move::Frees => {
@@ -443,7 +457,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
                 self.link = Link::Held;
                 let around = &mut self.around;
                 let mut rest = Rest::Wake(None);
-                linked(&mut self.engine, |peer| {
+                linked(&mut *self.engine, |peer| {
                     rest = peer.hold(&mut around.turn())
                 });
                 Some(rest)
@@ -452,7 +466,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
                 self.link = Link::Carrying;
                 let around = &mut self.around;
                 let mut rest = Rest::Wake(None);
-                linked(&mut self.engine, |peer| {
+                linked(&mut *self.engine, |peer| {
                     rest = peer.release(&mut around.turn())
                 });
                 Some(rest)
@@ -460,7 +474,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
             Move::Stop => {
                 self.left.stops -= 1;
                 self.stopped = true;
-                let _ = station_flowing(&mut self.engine).stop(&mut self.around.turn());
+                let _ = station_flowing(&mut *self.engine).stop(&mut self.around.turn());
                 None
             }
             Move::Round => Some(self.engine.received(&mut self.around.turn())),
@@ -562,7 +576,7 @@ impl<'id, const P: usize, const W: usize> World<'id, P, W> {
     fn refusals(&mut self) -> RxRefusals {
         match self.engine.data() {
             DataPlace::Flowing(flowing) => flowing.refusals(),
-            _ => RxRefusals::default(),
+            DataPlace::Stopped(_) => RxRefusals::default(),
         }
     }
 
@@ -963,7 +977,8 @@ fn replay<const P: usize, const W: usize>(
     agreement: Agreement,
 ) -> Visit {
     crate::model::running_on::<StationModel, P, _>(|run| {
-        let mut world = World::<P, W>::new(run, bounds, agreement);
+        let mut slot = MaybeUninit::uninit();
+        let mut world = World::<P, W>::new(run, &mut slot, bounds, agreement);
         for (index, action) in path.iter().enumerate() {
             if index + 1 == path.len() {
                 world.problems.clear();

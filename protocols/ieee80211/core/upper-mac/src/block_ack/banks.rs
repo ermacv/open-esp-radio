@@ -29,7 +29,7 @@ use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     Aggregation, AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace,
     AgreementSlot, Ieee80211Capabilities, InterfaceRole, LinkCommands, RxCryptoStatus, RxEvidence,
-    RxHead, RxHeader, RxMetadata, SupportedBlockAck,
+    RxHead, RxHeader, RxMetadata, Stopped, SupportedBlockAck,
 };
 use oer_protocols_ieee80211_wire::{
     address::Bssid,
@@ -308,9 +308,11 @@ impl<
         self.banks.iter().all(|bank| bank.is() == AgreementIs::Slot)
     }
 
-    /// The data's stop: every slot back, each running agreement ended
-    /// through `port` first, and the frames the agreements still retained.
-    /// It cannot refuse.
+    /// The reunion of [`Self::new`]: every slot back, each running
+    /// agreement ended through `port` first, and the frames the agreements
+    /// still retained. It cannot refuse. The engine holds its storage for
+    /// the installation's life and rests it at the radio's stop
+    /// ([`Self::rest`]).
     pub fn into_slots(
         self,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
@@ -324,6 +326,24 @@ impl<
             slot
         });
         (slots, self.frames)
+    }
+
+    /// The radio stopped: every bank rests free, its running agreement
+    /// ended with the radio's stop, and the association is forgotten. The
+    /// data's stop gave the retained frames back first
+    /// ([`RxBlockAckView::held`]); it cannot refuse.
+    pub fn rest(&mut self, stopped: &Stopped<'id>) {
+        for bank in &mut self.banks {
+            bank.rest(stopped, |active| {
+                // Its retained frames lie in `frames`, given back by the
+                // data's stop: their release is not needed.
+                active.session.stop();
+            });
+        }
+        self.header.association = None;
+        self.header.pending.clear();
+        self.header.ready_len = 0;
+        self.header.failed = false;
     }
 
     /// The earliest inactivity or reorder-gap deadline of the running

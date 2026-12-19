@@ -1215,10 +1215,10 @@ fn a_full_room_gives_back_what_would_be_retained_and_takes_the_holes_frame() {
     assert_eq!(delivered(full(&mut view, 100)), Some(qos_data(0, 100).0));
 }
 
-/// The data's stop takes every slot back: a running agreement is ended
-/// through the port first, and the frames it retained come with them.
+/// The storage's reunion takes every slot back: a running agreement is
+/// ended through the port first, and the frames it retained come with them.
 #[test]
-fn the_data_stop_ends_each_running_agreement_and_takes_every_slot() {
+fn the_reunion_ends_each_running_agreement_and_takes_every_slot() {
     let mut storage = storage::<2, 8, 8>();
     let mut port = Recording::default();
     let mut view = storage.view();
@@ -1257,6 +1257,48 @@ fn the_data_stop_ends_each_running_agreement_and_takes_every_slot() {
             },
             Call::Remove(0),
         ]
+    );
+}
+
+/// At the radio's stop every bank rests free in place: a running
+/// agreement ends with the radio, nothing is written through the port, the
+/// association is forgotten, and the storage takes a new agreement after.
+#[test]
+fn the_rest_frees_every_bank_in_place_without_a_write() {
+    let mut storage = storage::<2, 8, 8>();
+    let mut port = Recording::default();
+    let mut view = storage.view();
+    view.offered(
+        now(1),
+        7,
+        bssid(),
+        addba(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+        RxAgreements::Admitted,
+        &mut port,
+        &mut (),
+    )
+    .unwrap();
+    assert!(!storage.is_free(), "an agreement runs");
+    let writes = port.0.len();
+    let (_, stopped, _) = oer_protocols_ieee80211_contracts_port::life::forge::<'static>();
+    storage.rest(&stopped);
+    assert!(storage.is_free(), "every bank rests free");
+    assert_eq!(port.0.len(), writes, "nothing is written at rest");
+    let mut view = storage.view();
+    assert!(view.association().is_none(), "the association is forgotten");
+    view.offered(
+        now(2),
+        8,
+        bssid(),
+        addba(0, oer_protocols_ieee80211_wire::tsf::TimeUnits::new(0)),
+        RxAgreements::Admitted,
+        &mut port,
+        &mut (),
+    )
+    .unwrap();
+    assert!(
+        !storage.is_free(),
+        "a second run takes an agreement as the first"
     );
 }
 
