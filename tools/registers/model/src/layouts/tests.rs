@@ -1019,7 +1019,20 @@ fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
         "Some(Self(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<12>(self.0)))",
         // A copy takes the other image's bits 31:12 into the same bits.
         "Self(oer_portable_bounded::bits::U32::<20>::field::<12>(image.0).place::<12>(self.0))",
+        // The prefix is the start of the region the layout is placed in.
+        "pub const BLE_POINTER_PREFIX: u32 = 0x30000000;",
+        "if lanes != BLE_POINTER_PREFIX",
+        ".place::<2>(BLE_POINTER_PREFIX)",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }
+    assert!(!rust.contains("0x2f00_0000"), "{rust}");
+    // A region off the index's reach, or longer than it, holds addresses
+    // no index names.
+    for (start, end) in [(0x3010_0000, 0x3018_0000), (0x3000_0000, 0x3040_0001)] {
+        let regions = BTreeMap::from([("dma-window".to_owned(), (start, end))]);
+        assert!(super::render(model.layouts(), &regions).is_err());
+    }
+    let whole = BTreeMap::from([("dma-window".to_owned(), (0x3000_0000, 0x3040_0000))]);
+    assert!(super::render(model.layouts(), &whole).is_ok());
 }
