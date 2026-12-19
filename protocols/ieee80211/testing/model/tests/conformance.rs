@@ -126,6 +126,13 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn interface_state<I: InterfaceRole>(&self) -> InterfaceState {
         self.port.interface_state::<I>()
     }
+    fn closed_gate_use(&self) -> suite::GateUse {
+        if self.port.counts().gates_used_open == 0 {
+            suite::GateUse::WhileShut
+        } else {
+            suite::GateUse::WhileOpen
+        }
+    }
     fn port_octets(&self) -> suite::PortOctets {
         if self.port.counts().overwritten == 0 {
             suite::PortOctets::Whole
@@ -251,6 +258,16 @@ fn an_unclassifiable_frame_goes_back_at_its_staging() {
             model.port.counts().dropped
         });
     });
+}
+
+#[test]
+fn the_gates_closing_waits_for_the_air() {
+    installed(|mut model, rights| suite::the_gates_closing_waits_for_the_air(&mut model, rights));
+}
+
+#[test]
+fn a_retune_takes_a_gate_the_port_shut() {
+    installed(|mut model, rights| suite::a_retune_takes_a_gate_the_port_shut(&mut model, rights));
 }
 
 #[test]

@@ -436,6 +436,10 @@ pub struct Counts {
     /// the air: what the port's barrier held before the engine's order
     /// did. A test asserts none.
     pub keys_under_air: u32,
+    /// The closed gate used (a retune begun with it, or an opening) while
+    /// the modelled gate was open: a closing that gave the gate before
+    /// what was on the air ended. A test asserts none.
+    pub gates_used_open: u32,
 }
 
 /// A part of the modelled hardware that is on or off, or one of the
@@ -838,6 +842,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
 
     fn call(&mut self) {
         self.counts.calls = self.counts.calls.saturating_add(1);
+    }
+
+    /// The closed gate is used: counted while the modelled gate is open.
+    const fn gate_used(&mut self) {
+        if self.parts.has(Part::Gate) {
+            self.counts.gates_used_open = self.counts.gates_used_open.saturating_add(1);
+        }
     }
 
     fn program(&mut self, programmed: Programmed) {
@@ -1560,6 +1571,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         _now: Instant,
     ) -> Retuning<'id> {
         self.call();
+        self.gate_used();
         self.phase = Phase::Retuning;
         self.channel = channel;
         self.program(Programmed::Channel(channel.channel()));
@@ -2002,6 +2014,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
 
     fn gate_opened(&mut self, _token: Sealed, _gate: &GateOpen<'id>) {
         self.call();
+        self.gate_used();
         self.parts.on(Part::Gate);
         self.program(Programmed::Gate(true));
     }

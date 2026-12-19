@@ -36,12 +36,12 @@ use core::num::NonZeroU8;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AgreementIs, AgreementNow, AgreementPlace, AmpduRate, ArenaOutcome, ByCategory,
-    ControlCommands, DataPlanePort, FrameSet, GateClosed, GateNow, GateOpen, GroupIs, GroupNow,
-    GroupPlace, HEADROOM, HeaderLen, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs,
-    KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, MpduLength, PhyRate, PortBase, PortRate,
-    PortSink, PortWake, Queue, RadioLayout, RadioPort, RadioRights, Round, RuleIs, RuleNow,
-    RulePlace, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
-    TbttEvent, TransmitGate, TransmitPort, TxFacts, TxOutcome, ValueCommand,
+    ControlCommands, DataPlanePort, FrameSet, GateClosed, GateIs, GateNow, GateOpen, GroupIs,
+    GroupNow, GroupPlace, HEADROOM, HeaderLen, InterfaceLayout, InterfaceRights, InterfaceRole,
+    KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, MpduLength, PhyRate, PortBase,
+    PortRate, PortSink, PortWake, Queue, RadioLayout, RadioPort, RadioRights, RetunePoll, Round,
+    RuleIs, RuleNow, RulePlace, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
+    Stopped, TbttEvent, TransmitGate, TransmitPort, TxFacts, TxOutcome, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongIs, LongNow, LongPlace, LongPpdu,
@@ -109,6 +109,19 @@ pub trait Harness<'id, L: Layout> {
     /// headroom, behind a body and its MIC's room), as the port checked
     /// them after each write and at each publication.
     fn port_octets(&self) -> PortOctets;
+    /// How the closed gates the port was given were used: a retune begun
+    /// with one, or an opening, while the port's own gate was open, is a
+    /// closing that gave the gate before what was on the air ended.
+    fn closed_gate_use(&self) -> GateUse;
+}
+
+/// How the port's closed gates were used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GateUse {
+    /// Each while the port's gate was shut.
+    WhileShut,
+    /// One at least while the port's gate was still open.
+    WhileOpen,
 }
 
 /// The port's own octets of its transmit slots, as the port finds them.
@@ -527,6 +540,11 @@ where
         gate,
     } = rights;
     assert!(gate.is_some(), "the gate is closed at the stop's end");
+    assert_eq!(
+        harness.closed_gate_use(),
+        GateUse::WhileShut,
+        "no closed gate is used while the port's gate is open"
+    );
     let retired = harness.port().retire(
         stopped.expect("the radio is stopped"),
         data.expect("every data right is home"),
@@ -1043,6 +1061,197 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize,
         "the open gate comes back closed at rest"
     );
     rights.data = Some((RadioRights { queues, ..radio }, station));
+    retire_whole(harness, rights);
+}
+
+/// A long chain of one frame published on best effort and kept on the
+/// air: the gate's closing has something to wait for.
+fn long_on_the_air<'id, H, const N: usize, const G: usize, const A: usize>(
+    harness: &mut H,
+    place: &mut LongPlace<'id, First, N>,
+    queues: &mut QueuePlaces<'id, H::Port>,
+    open: &GateOpen<'id>,
+) where
+    H: Harness<'id, StationLayout<N, G, A>>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
+{
+    use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
+    let length = MpduLength::new(100 + QOS_DATA.len()).expect("an MPDU's length");
+    let mut chain = opened(harness, place);
+    let memory = harness.memory(100);
+    chain
+        .place(harness.port(), length)
+        .expect("the chain has descriptors")
+        .write(memory, header);
+    harness.hold_air();
+    let how = LongPpdu::Single(alone(harness.port()));
+    let QueueNow::Free(free) = queues.at_mut(Ac::BestEffort).state() else {
+        panic!("best effort is free");
+    };
+    let _on_air = chain.publish(free, harness.port(), how, open, NOW);
+}
+
+/// The long chain on the air ends: the air lets it go, its end is read
+/// and it settles, its frame home and its place idle.
+fn long_ends<'id, H, const N: usize, const G: usize, const A: usize>(
+    harness: &mut H,
+    place: &mut LongPlace<'id, First, N>,
+    queues: &mut QueuePlaces<'id, H::Port>,
+) where
+    H: Harness<'id, StationLayout<N, G, A>>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
+{
+    harness.release_air();
+    let LongNow::OnAir(long) = place.state() else {
+        panic!("the long chain is on the air");
+    };
+    let Ok((ended, _)) = long.ended(harness.port(), queues, TxFacts::DUE, NOW) else {
+        panic!("the long chain ended");
+    };
+    let mut went_home = 0;
+    let settled = ended.settle(
+        harness.port(),
+        FrameSet::EMPTY,
+        &mut |_memory| went_home += 1,
+        queues,
+    );
+    assert!(
+        matches!(settled, LongSettled::Idle(_)),
+        "a chain of one sent frame settles idle"
+    );
+    assert_eq!(went_home, 1, "its frame went home");
+}
+
+/// **The gate's closing waits for the air**: while a long chain is on the
+/// air, a poll of the closing gate leaves its place closing and gives no
+/// closed gate, however often it is asked; once the chain ended, the poll
+/// shuts the place and gives the closed gate to its controller.
+pub fn the_gates_closing_waits_for_the_air<'id, H, const N: usize, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<N, G, A>>,
+) where
+    H: Harness<'id, StationLayout<N, G, A>>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
+{
+    let (running, lent) = run(harness, &mut rights);
+    let mut gate = TransmitGate::shut();
+    open_gate(
+        harness,
+        &mut gate,
+        rights.gate.take().expect("the gate is closed"),
+    );
+    let (radio, station) = rights.data.take().expect("the data's rights are home");
+    let (first, second) = radio.chains;
+    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut place = LongPlace::new(first);
+    let open = gate.open_gate().expect("the gate is open");
+    long_on_the_air(harness, &mut place, &mut queues, open);
+    let GateNow::Open(open) = gate.now() else {
+        panic!("the gate is open");
+    };
+    let mut closing = open.begin_close(harness.port(), NOW);
+    let mut ends = Ends;
+    for _ in 0..4 {
+        closing = match closing.poll(harness.port(), NOW, &mut ends) {
+            Ok(_) => panic!("a poll while the chain is on the air gives no closed gate"),
+            Err(again) => again,
+        };
+    }
+    assert_eq!(
+        gate.is(),
+        GateIs::Closing,
+        "a pending poll leaves the place closing"
+    );
+    assert!(
+        gate.open_gate().is_none(),
+        "a closing gate lends no publication"
+    );
+    long_ends(harness, &mut place, &mut queues);
+    let GateNow::Closing(closing) = gate.now() else {
+        panic!("the gate is closing");
+    };
+    let Ok((_, closed)) = closing.poll(harness.port(), NOW, &mut ends) else {
+        panic!("the gate closes once the air is quiet");
+    };
+    assert_eq!(
+        gate.is(),
+        GateIs::Shut,
+        "the closed gate leaves the place shut"
+    );
+    let (queues, given) = back(harness.port(), queues);
+    stop(harness, &mut rights, running, given);
+    rights.gate = Some(closed);
+    rights.data = Some((
+        RadioRights {
+            chains: (idle(place), second),
+            queues,
+        },
+        station,
+    ));
+    retire_whole(harness, rights);
+}
+
+/// **A retune begins with a closed gate the port shut**: the gate's
+/// closing is polled with a long chain on the air until it gives the
+/// closed gate, and the retune begun with that gate finds the port's own
+/// gate shut ([`Harness::closed_gate_use`], read at the retirement).
+pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const N: usize, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<N, G, A>>,
+) where
+    H: Harness<'id, StationLayout<N, G, A>>,
+    H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
+{
+    let (running, lent) = run(harness, &mut rights);
+    let mut gate = TransmitGate::shut();
+    open_gate(
+        harness,
+        &mut gate,
+        rights.gate.take().expect("the gate is closed"),
+    );
+    let (radio, station) = rights.data.take().expect("the data's rights are home");
+    let (first, second) = radio.chains;
+    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut place = LongPlace::new(first);
+    let open = gate.open_gate().expect("the gate is open");
+    long_on_the_air(harness, &mut place, &mut queues, open);
+    let GateNow::Open(open) = gate.now() else {
+        panic!("the gate is open");
+    };
+    let mut closing = open.begin_close(harness.port(), NOW);
+    let mut ends = Ends;
+    // The closing is polled until it answers; the chain ends between two
+    // polls. Which poll answers is the place's to say, not this case's.
+    let closed = loop {
+        match closing.poll(harness.port(), NOW, &mut ends) {
+            Ok((_, closed)) => break closed,
+            Err(again) => closing = again,
+        }
+        if let LongIs::OnAir(..) = place.now() {
+            long_ends(harness, &mut place, &mut queues);
+        } else {
+            panic!("the gate closes once the air is quiet");
+        }
+    };
+    let channel = harness.channel();
+    let retuning = harness.port().retune(running, channel, &closed, NOW);
+    let running = match harness.port().poll_retune(retuning, &mut cx(), NOW) {
+        Ok(RetunePoll::Running(running)) => running,
+        Ok(RetunePoll::Pending(_)) | Err(_) => panic!("the retune runs the radio"),
+    };
+    if let LongIs::OnAir(..) = place.now() {
+        long_ends(harness, &mut place, &mut queues);
+    }
+    let (queues, given) = back(harness.port(), queues);
+    stop(harness, &mut rights, running, given);
+    rights.gate = Some(closed);
+    rights.data = Some((
+        RadioRights {
+            chains: (idle(place), second),
+            queues,
+        },
+        station,
+    ));
     retire_whole(harness, rights);
 }
 
