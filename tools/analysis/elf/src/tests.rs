@@ -906,3 +906,22 @@ fn a_symbol_of_a_missing_section_or_a_wrong_table_stride_is_refused() {
         }
     }
 }
+
+#[test]
+fn a_linked_section_reads_its_own_alignment() {
+    let mut writer = Writer::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    for (name, align) in [(".one", 1), (".four", 4), (".sixty_four", 64)] {
+        let section = writer.add_section(
+            Vec::new(),
+            name.as_bytes().to_vec(),
+            object::SectionKind::ReadOnlyData,
+        );
+        writer.append_section_data(section, &[0; 8], align);
+    }
+    let bytes = linked(writer.write().unwrap(), 0x1000, false);
+    let elf = Executable::read(&bytes).unwrap();
+    for (name, align) in [(".one", 1), (".four", 4), (".sixty_four", 64)] {
+        let section = elf.sections().find(|s| s.name == name).unwrap();
+        assert_eq!(section.align, align, "{name}");
+    }
+}

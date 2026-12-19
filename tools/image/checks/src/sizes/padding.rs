@@ -282,6 +282,85 @@ mod tests {
     }
 
     #[test]
+    fn each_page_is_read_from_its_own_fact() {
+        let mut staged = oer_tools_chip_facts::tracked::facts("esp32s31")
+            .unwrap()
+            .0
+            .staged
+            .unwrap();
+        staged.mmu_page_bytes = 0x2_0000;
+        staged.flash_tuning_page_bytes = 0x400;
+        let pages = Pages::of(&staged);
+        assert_eq!((pages.mmu, pages.flash_tuning), (0x2_0000, 0x400));
+    }
+
+    /// A payload tail of `align` placed at 0x40, the initialized data ending
+    /// at 0x21 and the payload at one MMU page from the image's start.
+    fn aligned_tail(align: u64) -> Vec<u8> {
+        let mut writer = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let section = writer.add_section(
+            vec![],
+            b".runtime.payload_end".to_vec(),
+            SectionKind::ReadOnlyData,
+        );
+        writer.append_section_data(section, &vec![0; 0x1_0000 - 0x40], align);
+        for (name, value) in [
+            ("__runtime_image_start", 0),
+            ("__runtime_data_load_end", 0x21),
+            ("__runtime_payload_end", 0x1_0000),
+        ] {
+            writer.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value,
+                size: 0,
+                kind: SymbolKind::Data,
+                scope: SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Absolute,
+                flags: SymbolFlags::None,
+            });
+        }
+        let mut bytes = image(writer.write().unwrap());
+        // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_addr at 0x0c.
+        let elf = Executable::read(&bytes).unwrap();
+        let index = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap()
+            .index
+            .get();
+        let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+        let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
+        let at = table + index * entry + 0x0c;
+        bytes[at..at + 4].copy_from_slice(&0x40u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn the_tail_is_found_at_its_section_s_own_alignment() {
+        // Aligned to 64, the tail starts at 0x40, where the link put it.
+        let bytes = aligned_tail(64);
+        let elf = Executable::read(&bytes).unwrap();
+        let section = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap();
+        assert_eq!((section.address, section.align), (0x40, 64));
+        let found = ranges(&elf, &section, PAGES);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].address, found[0].bytes), (0x40, 0x1_0000 - 0x40));
+        // Aligned to 16, the tail would start at 0x30: the section at 0x40
+        // is not it.
+        let bytes = aligned_tail(16);
+        let elf = Executable::read(&bytes).unwrap();
+        let section = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap();
+        assert!(ranges(&elf, &section, PAGES).is_empty());
+    }
+
+    #[test]
     fn the_pages_are_the_facts() {
         // The tail fills one MMU page from the image's start: another page
         // is another contract.
