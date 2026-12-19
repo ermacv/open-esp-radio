@@ -509,6 +509,15 @@ enum KeyWrite<T> {
     Removal,
 }
 
+/// The station key's air, as the intake reads it.
+enum KeyAir<'a, T> {
+    /// No write waits: the intake goes, protected with the link's transmit
+    /// key while the port's key is installed.
+    Quiet(Option<&'a mut T>),
+    /// A change or a removal waits for the air: nothing goes.
+    Waits,
+}
+
 /// An access point's pairwise key places, a place a client, all empty:
 /// the engine holds them idle, the clients' keys being its controller's
 /// (step 16 of the plan installs them through the engine).
@@ -539,15 +548,12 @@ pub trait KeyPlaces<'id>: keys_sealed::Sealed {
     /// written.
     fn write_is(&self) -> KeyWriteIs;
 
-    /// The data stops, at once: a write that waits is dropped, and no key
-    /// goes for the data from now. No end is told: the stop is the end of
-    /// every key of the stopped run, which the controller forgets at its
-    /// own end of the run. The port's key stays installed until the radio's
-    /// stop; its place rests then ([`KeyPlaces::rest`]).
-    fn stop(&mut self);
-
     /// The radio stopped: each place rests empty, the link's transmit key
-    /// with its installed key.
+    /// with its installed key, and a write that waited is dropped. The
+    /// data's stop writes nothing here: stopped data writes no key and
+    /// tells no key's end, the stop being the end of every key of the run,
+    /// which the controller forgets at its own end of it; the port's key
+    /// stays installed until the radio's stop.
     fn rest(&mut self, stopped: &Stopped<'id>);
 
     /// The places, as the search that merges equal states names them.
@@ -561,11 +567,6 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
             KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
         }
-    }
-
-    fn stop(&mut self) {
-        // A write that waits is the stopped link's: it is not written.
-        self.write = KeyWrite::Quiet;
     }
 
     fn rest(&mut self, stopped: &Stopped<'id>) {
@@ -625,12 +626,12 @@ impl<'id, T> StationKey<'id, T> {
         }
     }
 
-    /// The link's transmit key, while the port's key is installed and no
-    /// write waits: a write that waits stops the intake.
-    fn transmit(&mut self) -> Option<&mut T> {
+    /// The key's air, read: quiet, with the link's transmit key while the
+    /// port's key is installed, or a write waits, which stops the intake.
+    fn air(&mut self) -> KeyAir<'_, T> {
         match self.write {
-            KeyWrite::Quiet => self.place.live_mut(),
-            KeyWrite::Change(_) | KeyWrite::Removal => None,
+            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut()),
+            KeyWrite::Change(_) | KeyWrite::Removal => KeyAir::Waits,
         }
     }
 }
@@ -639,9 +640,6 @@ impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
     fn write_is(&self) -> KeyWriteIs {
         KeyWriteIs::Quiet
     }
-
-    /// Nothing is installed: the clients' keys are the controller's.
-    fn stop(&mut self) {}
 
     /// Nothing is installed: the places are empty.
     fn rest(&mut self, _stopped: &Stopped<'id>) {}
@@ -1126,18 +1124,6 @@ impl<
         match self.data {
             Data::Flowing => Some(&mut self.places),
             Data::Stopped(_) => None,
-        }
-    }
-
-    /// Whether the places admit the intake: a key's write that waits for
-    /// the air and the gate's closing stop it.
-    fn admits_intake(&self) -> bool {
-        match self.data {
-            Data::Flowing => {
-                self.places.keys.write_is() == KeyWriteIs::Quiet
-                    && self.places.gate.is() != GateIs::Closing
-            }
-            Data::Stopped(_) => false,
         }
     }
 
@@ -1683,7 +1669,6 @@ where
                 engine.unlink(peer, turn.port, turn.events);
             }
         }
-        engine.places.keys.stop();
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
         let _: Rest = engine.receive_round(Seal(()), Flow::Stopping, turn);
@@ -2569,15 +2554,13 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
         taken: &mut u8,
     ) -> u8 {
-        if !self.admits_intake() {
-            return 0;
-        }
         let Self {
             data: Data::Flowing,
             places:
                 Places {
                     form: StationPlaces { plane, .. },
                     keys,
+                    gate,
                     ..
                 },
             entries:
@@ -2597,9 +2580,15 @@ where
         else {
             return 0;
         };
-        // The link's transmit key exists while the port's key is
-        // installed; a key's write that waits stops the intake.
-        let mut key = keys.transmit();
+        // The gate's closing and a key's write that waits for the air stop
+        // the intake; the link's transmit key exists while the port's key
+        // is installed.
+        if gate.is() == GateIs::Closing {
+            return 0;
+        }
+        let KeyAir::Quiet(mut key) = keys.air() else {
+            return 0;
+        };
         let hold = hold.tid().map(QueueId::of_tid);
         let mut moved: u8 = 0;
         while *taken < *budget {

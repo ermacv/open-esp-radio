@@ -1300,6 +1300,55 @@ fn a_removal_waits_for_the_air_then_removes_the_key_and_tells_it() {
     });
 }
 
+/// While a removal waits for the air, the intake stops: an MSDU offered
+/// then waits in its queue, written under no key, until the removal is
+/// written.
+#[test]
+fn an_msdu_offered_while_a_removal_waits_is_not_written() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = engine.round(&mut around.turn());
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = remove_key(&mut *engine, &mut around);
+        around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert!(
+            !around.port.long_memories().contains(&2),
+            "the MSDU is not written"
+        );
+        assert_eq!(engine.queued(), 1, "it waits in its queue");
+    });
+}
+
+/// While the gate closes, the intake stops: an MSDU offered then waits in
+/// its queue.
+#[test]
+fn an_msdu_offered_while_the_gate_closes_is_not_written() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        {
+            let mut data = station_flowing(&mut *engine);
+            let GatePlace::Open(open) = data.gate() else {
+                panic!("the gate is open");
+            };
+            let _ = open.close(&mut around.turn());
+        }
+        around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert!(
+            !around.port.long_memories().contains(&2),
+            "the MSDU is not written"
+        );
+        assert_eq!(engine.queued(), 1, "it waits in its queue");
+    });
+}
+
 /// A removal of an empty place writes nothing and is told at once.
 #[test]
 fn a_removal_of_no_key_writes_nothing_and_is_told() {
