@@ -228,6 +228,16 @@ fn a_second_run_is_as_the_first() {
     installed(|mut model, rights| suite::a_second_run_is_as_the_first(&mut model, rights));
 }
 
+/// The case fails on a model whose stop leaves the values the run wrote.
+#[test]
+#[should_panic(expected = "a stop leaves the state before its start")]
+fn a_second_run_is_as_the_first_fails_when_a_stop_leaves_the_values() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::StopLeavesValues);
+        suite::a_second_run_is_as_the_first(&mut model, rights);
+    });
+}
+
 #[test]
 fn the_indication_holds_until_the_stop() {
     installed(|mut model, rights| suite::the_indication_holds_until_the_stop(&mut model, rights));
