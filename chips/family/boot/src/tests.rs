@@ -11,6 +11,7 @@ mod clock;
 mod flash;
 mod mmu;
 mod psram;
+mod slow_clock;
 mod soc_drivers;
 mod wait;
 mod watchdog;

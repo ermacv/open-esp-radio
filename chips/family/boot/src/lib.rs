@@ -74,6 +74,7 @@ pub mod drivers;
 pub mod flash;
 pub mod mmu;
 pub mod psram;
+pub mod slow_clock;
 pub mod wait;
 pub mod watchdog;
 
@@ -85,6 +86,7 @@ pub use clock::ClockFailure;
 pub use flash::FlashFailure;
 pub use mmu::MmuFailure;
 pub use psram::PsramFailure;
+pub use slow_clock::SlowClockFailure;
 pub use wait::WaitFailure;
 
 /// Proof that a register call comes from this crate's sequences.
@@ -120,6 +122,8 @@ pub enum BootFailure {
     Flash(FlashFailure),
     /// The PSRAM did not come up.
     Psram(PsramFailure),
+    /// The slow clock's measurement ended without its rate.
+    SlowClock(SlowClockFailure),
 }
 
 impl BootFailure {
@@ -132,6 +136,7 @@ impl BootFailure {
             Self::Mmu(failure) => failure.reason(),
             Self::Flash(failure) => failure.reason(),
             Self::Psram(failure) => failure.reason(),
+            Self::SlowClock(failure) => failure.reason(),
         }
     }
 
@@ -141,6 +146,12 @@ impl BootFailure {
             Self::Wait(failure) => Some(failure.wait()),
             _ => None,
         }
+    }
+}
+
+impl From<SlowClockFailure> for BootFailure {
+    fn from(failure: SlowClockFailure) -> Self {
+        Self::SlowClock(failure)
     }
 }
 
