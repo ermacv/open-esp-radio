@@ -368,6 +368,9 @@ pub struct LinkedSection<'data> {
     pub name: &'data str,
     pub address: u64,
     pub size: u64,
+    /// `sh_addralign`: the alignment the link gave the section's address;
+    /// 0 and 1 mean none.
+    pub align: u64,
     /// `SHF_ALLOC`: occupies memory at run time.
     pub allocated: bool,
     /// `SHF_WRITE`.
@@ -1588,6 +1591,7 @@ fn section<'data>(
         name: header.name().unwrap_or_default(),
         address: header.address(),
         size: header.size(),
+        align: header.align(),
         allocated: flags.allocated(),
         writable: flags.writable(),
         executable: flags.executable(),

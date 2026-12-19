@@ -17,6 +17,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             + &oer_tools_chip_render::vectors::clic_bits(&geometry),
     )?;
     std::fs::write(out.join("pending.rs"), pending_banks(geometry.harts)?)?;
+    std::fs::write(
+        out.join("memory.rs"),
+        oer_tools_chip_render::memory_map(&facts)?,
+    )?;
     Ok(())
 }
 

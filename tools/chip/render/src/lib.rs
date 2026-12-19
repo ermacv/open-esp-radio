@@ -111,6 +111,50 @@ pub fn lp_fast_source(facts: &Facts) -> Result<String> {
     ))
 }
 
+/// The module's flash capacity in bytes (`[module] flash` `size-mib`), as
+/// the bootstrap's `include!` reads it: a `u32` literal.
+pub fn flash_capacity(facts: &Facts) -> Result<String> {
+    let module = facts
+        .module
+        .as_ref()
+        .ok_or_else(|| format!("{}: the flash capacity needs `[module]`", facts.id))?;
+    let bytes = module
+        .flash
+        .size_mib
+        .checked_mul(1 << 20)
+        .ok_or("the module's flash capacity fits u32")?;
+    Ok(format!("{bytes}u32\n"))
+}
+
+/// The memory map's windows the HAL maps and checks addresses against, and
+/// the MMU's page: `[memory] flash-xip`, `[memory] psram-window` and
+/// `[staged] mmu-page-bytes`.
+pub fn memory_map(facts: &Facts) -> Result<String> {
+    let memory = facts
+        .memory
+        .as_ref()
+        .ok_or_else(|| format!("{}: the memory map needs `[memory]`", facts.id))?;
+    let window = memory
+        .psram_window
+        .ok_or_else(|| format!("{}: the memory map needs `[memory] psram-window`", facts.id))?;
+    let staged = facts
+        .staged
+        .as_ref()
+        .ok_or_else(|| format!("{}: the MMU's page is `[staged] mmu-page-bytes`", facts.id))?;
+    Ok(format!(
+        "// Generated from the chip facts; edit the facts.\n\
+         /// `[memory] flash-xip`: the flash MMU's window.\n\
+         pub const FLASH_XIP: oer_chips_family_platform_layout::Region = {};\n\
+         /// `[memory] psram-window`: the PSRAM MMU's window.\n\
+         pub const PSRAM_WINDOW: oer_chips_family_platform_layout::Region = {};\n\
+         /// `[staged] mmu-page-bytes`: the page of the MMU that maps both.\n\
+         pub const MMU_PAGE_BYTES: u32 = {:#x};\n",
+        region(memory.flash_xip),
+        region(window),
+        staged.mmu_page_bytes,
+    ))
+}
+
 fn region(region: Region) -> String {
     format!(
         "const {{ oer_chips_family_platform_layout::Region::new({:#010x}, {:#010x}).expect(\"region end fits u32\") }}",
@@ -167,11 +211,12 @@ pub struct StagedLayout {
     /// as the model computes it (`Memory::runtime_psram`).
     pub runtime_psram: Region,
     pub alignments: LinkAlignments,
-    /// The stage-two header's magic, ABI version and size
-    /// (`[staged.stage-two]`).
-    pub stage_two_magic: u32,
-    pub stage_two_abi_version: u32,
-    pub stage_two_header_bytes: u32,
+    /// The stage-two header: its magic, ABI version, words in order and
+    /// what follows from them (`[staged.stage-two]`).
+    pub stage_two: oer_tools_chip_facts::StageTwo,
+    /// Derived: each word of the stage-two header at its offset, in the
+    /// facts' order.
+    pub stage_two_offsets: Vec<(oer_tools_chip_facts::HeaderWord, u32)>,
 }
 
 /// `region` after its first `bytes`, or none when they do not fit.
@@ -241,9 +286,16 @@ impl StagedLayout {
                 vector_table_bytes: interrupts.vector_table_alignment_bytes,
                 flash_tuning_page_bytes: staged.flash_tuning_page_bytes,
             },
-            stage_two_magic: staged.stage_two.magic,
-            stage_two_abi_version: staged.stage_two.abi_version,
-            stage_two_header_bytes: staged.stage_two.header_bytes,
+            stage_two: staged.stage_two.clone(),
+            stage_two_offsets: (0u32..)
+                .zip(&staged.stage_two.words)
+                .map(|(index, word)| {
+                    index
+                        .checked_mul(oer_tools_chip_facts::Widths::WORD_BYTES)
+                        .map(|offset| (*word, offset))
+                        .ok_or_else(|| missing("a stage-two header whose offsets fit u32"))
+                })
+                .collect::<core::result::Result<_, _>>()?,
         })
     }
 
@@ -355,7 +407,48 @@ pub fn layout_source(staged: &StagedLayout) -> String {
         stack = staged.alignments.stack_bytes,
         table = staged.alignments.vector_table_bytes,
     );
+    stage_two_source(&mut text, staged);
     text
+}
+
+/// The stage-two header as the facts state it, for the chip's layout to
+/// compare with the family's `stage_two` at compile time.
+fn stage_two_source(text: &mut String, staged: &StagedLayout) {
+    let stage_two = &staged.stage_two;
+    add!(
+        text,
+        "\n/// The stage-two header as the facts state it (`[staged.stage-two]`):\n\
+         /// the chip's layout compares the family's `stage_two` with it at\n\
+         /// compile time.\n\
+         pub mod stage_two {{\n\
+         \x20   pub const MAGIC: u32 = {magic:#010x};\n\
+         \x20   pub const ABI_VERSION: u32 = {abi};\n\
+         \x20   pub const HEADER_BYTES: usize = {bytes};\n",
+        magic = stage_two.magic,
+        abi = stage_two.abi_version,
+        bytes = stage_two.header_bytes,
+    );
+    for (word, offset) in &staged.stage_two_offsets {
+        add!(
+            text,
+            "    /// Where the header's `{word:?}` word lies.\n\
+             \x20   pub const {name}_OFFSET: usize = {offset};\n",
+            name = screaming(&format!("{word:?}")),
+        );
+    }
+    text.push_str("}\n");
+}
+
+/// `UpperCamel` as `UPPER_SNAKE`.
+fn screaming(name: &str) -> String {
+    let mut out = String::new();
+    for (index, letter) in name.chars().enumerate() {
+        if letter.is_ascii_uppercase() && index > 0 {
+            out.push('_');
+        }
+        out.push(letter.to_ascii_uppercase());
+    }
+    out
 }
 
 /// The debug triggers of each hart, from the interrupt contract: the
@@ -500,6 +593,84 @@ mod tests {
         );
         facts.lp_fast_source = None;
         assert!(lp_fast_source(&facts).is_err());
+    }
+
+    #[test]
+    fn the_stage_two_header_renders_each_word_where_the_facts_order_puts_it() {
+        let mut facts = tracked("esp32s31");
+        let render = |facts: &Facts| {
+            layout_source(
+                &StagedLayout::of(facts, &s31_stage(), 0x8000, 0x8000).expect("staged layout"),
+            )
+        };
+        let text = render(&facts);
+        assert!(
+            text.contains("pub const MAGIC: u32 = 0x32475453;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("pub const HEADER_BYTES: usize = 48;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("pub const MAGIC_OFFSET: usize = 0;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("pub const USED_HARTS_OFFSET: usize = 40;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("pub const PAYLOAD_CRC32_OFFSET: usize = 44;"),
+            "{text}"
+        );
+        // The facts' order moves the words, not the render.
+        facts
+            .staged
+            .as_mut()
+            .expect("staged")
+            .stage_two
+            .words
+            .swap(0, 1);
+        let swapped = render(&facts);
+        assert!(
+            swapped.contains("pub const MAGIC_OFFSET: usize = 4;"),
+            "{swapped}"
+        );
+        assert!(
+            swapped.contains("pub const ABI_VERSION_OFFSET: usize = 0;"),
+            "{swapped}"
+        );
+    }
+
+    #[test]
+    fn the_memory_map_is_the_facts_windows_and_page() {
+        let mut facts = tracked("esp32s31");
+        let memory = facts.memory.as_mut().unwrap();
+        memory.flash_xip = Region::new(0x1000_0000, 0x0100_0000).unwrap();
+        memory.psram_window = Some(Region::new(0x2000_0000, 0x0200_0000).unwrap());
+        facts.staged.as_mut().unwrap().mmu_page_bytes = 0x8000;
+        let rust = memory_map(&facts).unwrap();
+        for wanted in [
+            "pub const FLASH_XIP: oer_chips_family_platform_layout::Region = const { oer_chips_family_platform_layout::Region::new(0x10000000, 0x01000000)",
+            "pub const PSRAM_WINDOW: oer_chips_family_platform_layout::Region = const { oer_chips_family_platform_layout::Region::new(0x20000000, 0x02000000)",
+            "pub const MMU_PAGE_BYTES: u32 = 0x8000;",
+        ] {
+            assert!(rust.contains(wanted), "{wanted}\n{rust}");
+        }
+        facts.memory.as_mut().unwrap().psram_window = None;
+        assert!(memory_map(&facts).is_err());
+    }
+
+    #[test]
+    fn the_flash_capacity_is_the_module_s_mebibytes() {
+        let mut facts = tracked("esp32s31");
+        facts.module.as_mut().unwrap().flash.size_mib = 4;
+        assert_eq!(flash_capacity(&facts).unwrap(), "4194304u32\n");
+        facts.module.as_mut().unwrap().flash.size_mib = 4096;
+        assert!(flash_capacity(&facts).is_err());
+        facts.module = None;
+        assert!(flash_capacity(&facts).is_err());
     }
 
     /// The two alignments of the CLIC are two facts: each render takes its

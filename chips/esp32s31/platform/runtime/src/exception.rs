@@ -37,8 +37,10 @@ use oer_portable_diagnostics::fault::Record;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_diagnostics::fault::{Class, Domain};
 
-/// The interrupt matrix's sources, in 32-bit words.
-pub const SOURCE_WORDS: usize = 6;
+pub use oer_chips_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
+const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
+    panic!("every source number the words hold fits a u16");
+};
 
 #[cfg(any(test, target_arch = "riscv32"))]
 /// The record's reason in its domain.
@@ -274,7 +276,8 @@ fn observe(
     // no other hart's bank for this diagnostic sample.
     let hart = oer_chips_esp32s31_hal::system::platform::Hart::new(registers.hart as u32);
     for source in 0..SOURCE_WORDS * 32 {
-        // At most 192 sources: the count fits a source number.
+        // `SOURCE_WORDS * 32` numbers at most, each a u16 (checked where
+        // `SOURCE_WORDS` is defined).
         if hart.is_ok_and(|hart| interrupt_controller::is_pending(hart, source as u16)) {
             set(&mut pending, source);
         }

@@ -2,10 +2,33 @@
 //! by output section names: the runtime minimum payload tail and bootstrap
 //! alignment between its embedded payload and cold-reference pages.
 use oer_tools_analysis_elf::{Executable, LinkedSection as Section};
+use oer_tools_chip_facts::StagedBoot;
 
-pub(super) fn ranges(file: &Executable<'_>, section: &Section<'_>) -> Vec<super::Filler> {
+/// The pages the staged boot's contracts align to, from `[staged]`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pages {
+    /// `[staged] mmu-page-bytes`: stage two's payload fills at least one.
+    pub(super) mmu: u64,
+    /// `[staged] flash-tuning-page-bytes`: the cold reference starts on one.
+    pub(super) flash_tuning: u64,
+}
+
+impl Pages {
+    pub(super) fn of(staged: &StagedBoot) -> Self {
+        Self {
+            mmu: u64::from(staged.mmu_page_bytes),
+            flash_tuning: u64::from(staged.flash_tuning_page_bytes),
+        }
+    }
+}
+
+pub(super) fn ranges(
+    file: &Executable<'_>,
+    section: &Section<'_>,
+    pages: Pages,
+) -> Vec<super::Filler> {
     let mut ranges = Vec::new();
-    if let Some((start, end)) = payload_tail(file)
+    if let Some((start, end)) = payload_tail(file, section, pages)
         && section.address == start
         && section.address.checked_add(section.size) == Some(end)
         && input_free_zeroes(file, section, start, end)
@@ -19,7 +42,7 @@ pub(super) fn ranges(file: &Executable<'_>, section: &Section<'_>) -> Vec<super:
     if let (Some(start), Some(end)) = (
         file.address("__bootstrap_payload_end"),
         file.address("__bootstrap_flash_tuning_reference_start"),
-    ) && start.checked_add(4095).map(|n| n & !4095) == Some(end)
+    ) && start.checked_next_multiple_of(pages.flash_tuning) == Some(end)
         && start < end
         && input_free_zeroes(file, section, start, end)
     {
@@ -65,20 +88,32 @@ fn input_free_zeroes(file: &Executable<'_>, section: &Section<'_>, start: u64, e
             .is_ok_and(|mut r| !r.any(|rel| rel.at >= start && rel.at < end))
 }
 
-fn payload_tail(file: &Executable<'_>) -> Option<(u64, u64)> {
-    let initialized_end = file.address("__runtime_data_load_end")?;
-    let start = initialized_end.checked_add(15)? & !15;
+/// Where the payload's last section starts: the end of the initialized
+/// data, raised to the alignment the link gave that section (the script
+/// places it at `ALIGN(end of .data, ALIGNOF(section))`).
+fn tail_start(initialized_end: u64, align: u64) -> Option<u64> {
+    initialized_end.checked_next_multiple_of(align.max(1))
+}
+
+fn payload_tail(file: &Executable<'_>, section: &Section<'_>, pages: Pages) -> Option<(u64, u64)> {
+    let start = tail_start(file.address("__runtime_data_load_end")?, section.align)?;
     let image_start = file.address("__runtime_image_start")?;
     let end = file.address("__runtime_payload_end")?;
     (end == start
         .checked_add(1)?
-        .max(image_start.checked_add(0x1_0000)?))
+        .max(image_start.checked_add(pages.mmu)?))
     .then_some((start, end))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The S31's pages, as test data.
+    const PAGES: Pages = Pages {
+        mmu: 0x1_0000,
+        flash_tuning: 0x1000,
+    };
     use object::{
         Architecture, BinaryFormat, Endianness, SectionKind, SymbolFlags, SymbolKind, SymbolScope,
         write::{Object, Symbol, SymbolSection},
@@ -155,7 +190,7 @@ mod tests {
             let elf = Executable::read(&linked).unwrap();
             let section = elf.sections().find(|s| s.name == name).unwrap();
             assert_eq!(section.writable, writable);
-            assert_eq!(ranges(&elf, &section).len(), 1);
+            assert_eq!(ranges(&elf, &section, PAGES).len(), 1);
         }
         for (markers, input, nonzero) in [
             (false, false, false),
@@ -169,7 +204,7 @@ mod tests {
                 .sections()
                 .find(|s| s.name == ".runtime.payload_end")
                 .unwrap();
-            assert!(ranges(&elf, &section).is_empty());
+            assert!(ranges(&elf, &section, PAGES).is_empty());
         }
     }
 
@@ -230,11 +265,144 @@ mod tests {
                 .sections()
                 .find(|s| s.name == ".arbitrary.constants")
                 .unwrap();
-            let found = ranges(&elf, &section);
+            let found = ranges(&elf, &section, PAGES);
             assert_eq!(found.len(), usize::from(!conflict));
             if !conflict {
                 assert_eq!((found[0].address, found[0].bytes), (128, 3968));
             }
         }
+    }
+
+    #[test]
+    fn the_tail_starts_at_its_section_s_alignment() {
+        assert_eq!(tail_start(0x5001_0042, 0), Some(0x5001_0042));
+        assert_eq!(tail_start(0x5001_0042, 1), Some(0x5001_0042));
+        assert_eq!(tail_start(0x5001_0042, 16), Some(0x5001_0050));
+        assert_eq!(tail_start(u64::MAX, 16), None);
+    }
+
+    #[test]
+    fn each_page_is_read_from_its_own_fact() {
+        let mut staged = oer_tools_chip_facts::tracked::facts("esp32s31")
+            .unwrap()
+            .0
+            .staged
+            .unwrap();
+        staged.mmu_page_bytes = 0x2_0000;
+        staged.flash_tuning_page_bytes = 0x400;
+        let pages = Pages::of(&staged);
+        assert_eq!((pages.mmu, pages.flash_tuning), (0x2_0000, 0x400));
+    }
+
+    /// A payload tail of `align` placed at 0x40, the initialized data ending
+    /// at 0x21 and the payload at one MMU page from the image's start.
+    fn aligned_tail(align: u64) -> Vec<u8> {
+        let mut writer = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let section = writer.add_section(
+            vec![],
+            b".runtime.payload_end".to_vec(),
+            SectionKind::ReadOnlyData,
+        );
+        writer.append_section_data(section, &vec![0; 0x1_0000 - 0x40], align);
+        for (name, value) in [
+            ("__runtime_image_start", 0),
+            ("__runtime_data_load_end", 0x21),
+            ("__runtime_payload_end", 0x1_0000),
+        ] {
+            writer.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value,
+                size: 0,
+                kind: SymbolKind::Data,
+                scope: SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Absolute,
+                flags: SymbolFlags::None,
+            });
+        }
+        let mut bytes = image(writer.write().unwrap());
+        // ELF32: e_shoff at 0x20, e_shentsize at 0x2e; sh_addr at 0x0c.
+        let elf = Executable::read(&bytes).unwrap();
+        let index = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap()
+            .index
+            .get();
+        let table = u32::from_le_bytes(bytes[0x20..0x24].try_into().unwrap()) as usize;
+        let entry = u16::from_le_bytes(bytes[0x2e..0x30].try_into().unwrap()) as usize;
+        let at = table + index * entry + 0x0c;
+        bytes[at..at + 4].copy_from_slice(&0x40u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn the_tail_is_found_at_its_section_s_own_alignment() {
+        // Aligned to 64, the tail starts at 0x40, where the link put it.
+        let bytes = aligned_tail(64);
+        let elf = Executable::read(&bytes).unwrap();
+        let section = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap();
+        assert_eq!((section.address, section.align), (0x40, 64));
+        let found = ranges(&elf, &section, PAGES);
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].address, found[0].bytes), (0x40, 0x1_0000 - 0x40));
+        // Aligned to 16, the tail would start at 0x30: the section at 0x40
+        // is not it.
+        let bytes = aligned_tail(16);
+        let elf = Executable::read(&bytes).unwrap();
+        let section = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap();
+        assert!(ranges(&elf, &section, PAGES).is_empty());
+    }
+
+    #[test]
+    fn the_pages_are_the_facts() {
+        // The tail fills one MMU page from the image's start: another page
+        // is another contract.
+        let elf = image(object(".runtime.payload_end", true, false, false, false));
+        let elf = Executable::read(&elf).unwrap();
+        let section = elf
+            .sections()
+            .find(|s| s.name == ".runtime.payload_end")
+            .unwrap();
+        let half = Pages {
+            mmu: 0x8000,
+            ..PAGES
+        };
+        assert!(ranges(&elf, &section, half).is_empty());
+        // The cold reference starts on the flash tuning page.
+        let mut writer = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+        let constants =
+            writer.add_section(vec![], b".constants".to_vec(), SectionKind::ReadOnlyData);
+        writer.append_section_data(constants, &[0; 8192], 16);
+        for (name, value) in [
+            ("__bootstrap_payload_end", 128),
+            ("__bootstrap_flash_tuning_reference_start", 2048),
+        ] {
+            writer.add_symbol(Symbol {
+                name: name.as_bytes().to_vec(),
+                value,
+                size: 0,
+                kind: SymbolKind::Data,
+                scope: SymbolScope::Linkage,
+                weak: false,
+                section: SymbolSection::Absolute,
+                flags: SymbolFlags::None,
+            });
+        }
+        let linked = image(writer.write().unwrap());
+        let elf = Executable::read(&linked).unwrap();
+        let section = elf.sections().find(|s| s.name == ".constants").unwrap();
+        assert!(ranges(&elf, &section, PAGES).is_empty());
+        let small = Pages {
+            flash_tuning: 0x800,
+            ..PAGES
+        };
+        assert_eq!(ranges(&elf, &section, small).len(), 1);
     }
 }

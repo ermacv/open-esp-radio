@@ -804,7 +804,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
         }
         if row.body == Some(Body::StageTwoHeader) {
             items.push(assert(
-                Expr::size(&row.name).eq(number(chip.layout.stage_two_header_bytes)),
+                Expr::size(&row.name).eq(number(chip.layout.stage_two.header_bytes)),
                 "the stage-two header has its size",
                 family("`[staged.stage-two] words`, a word each"),
             ));
@@ -1154,7 +1154,7 @@ fn module(chip: &Chip<'_>) -> Result<Script> {
             &chip.rows.link.regions.psram,
             layout.psram,
             RegionName::Psram,
-            chip.module_source("`[module] psram` at `[memory] psram-origin`"),
+            chip.module_source("`[module] psram` at `[memory] psram-window`'s origin"),
         )?,
         chip.region(
             &chip.rows.link.regions.runtime_psram,
