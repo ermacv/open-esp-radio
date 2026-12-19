@@ -75,6 +75,8 @@ enum Ask {
     StopData,
     /// The link's key changes (its installation, or a rekey).
     ChangeKey,
+    /// The link's installed key is removed (a leave).
+    RemoveKey,
 }
 
 /// The named TID's place as its view shows it.
@@ -165,8 +167,7 @@ struct World<'w, 'id> {
     stop: Stop,
     /// A close asked (or a stop with the gate lent), no `gate_closed` yet.
     closing: Awaited,
-    /// A key change asked (or a stop with a key installed), no `key_ended`
-    /// yet.
+    /// A key change or removal asked, no `key_ended` yet.
     keying: Awaited,
     key: KeyTold,
     /// The keys' ends read so far.
@@ -374,6 +375,9 @@ impl<'w, 'id> World<'w, 'id> {
         }
         if linked && self.key_idle() {
             asks.push(Ask::ChangeKey);
+            if self.key == KeyTold::Installed {
+                asks.push(Ask::RemoveKey);
+            }
         }
         if matches!(naming, Some(Naming::Draining(_) | Naming::Named(_))) {
             asks.push(Ask::Named);
@@ -786,6 +790,16 @@ impl<'w, 'id> World<'w, 'id> {
                             None
                         }
                     },
+                    Ask::RemoveKey => match linked.key() {
+                        KeyPlace::Idle(idle) => {
+                            self.keying = Awaited::Yes;
+                            Some(idle.remove(&mut turn))
+                        }
+                        KeyPlace::Changing(_) => {
+                            self.problems.push(refused);
+                            None
+                        }
+                    },
                     _ => None,
                 }
             }
@@ -809,7 +823,6 @@ impl<'w, 'id> World<'w, 'id> {
     /// The installation's halt: the data's stop, at once, then the
     /// radio's stop with the places' rest, and its start again.
     fn stop_data(&mut self) {
-        let keyed = self.key == KeyTold::Installed || self.keying == Awaited::Yes;
         let keys = self.around.told.keys.len();
         let lost = self.lost();
         let DataPlace::Flowing(flowing) = self.engine.data() else {
@@ -821,16 +834,13 @@ impl<'w, 'id> World<'w, 'id> {
         if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
             self.problems.push("the data's stop did not answer at once");
         }
-        // The data's key ends at the stop: its removal told once, where a
-        // key was installed or its write waited.
-        let told = &self.around.told.keys[keys..];
-        if keyed && told != [KeyEnd::Removed] {
-            self.problems
-                .push("a stop with a key did not tell its removal once");
+        // The stop is the end of the run's keys: it tells none, and a
+        // write that waited is not written.
+        if self.around.told.keys.len() != keys {
+            self.problems.push("a stop told a key's end");
         }
-        if !keyed && !told.is_empty() {
-            self.problems.push("a stop without a key told a key's end");
-        }
+        self.keying = Awaited::No;
+        self.key = KeyTold::Empty;
         let Some(running) = self.running.take() else {
             self.problems
                 .push("the radio did not run at the data's stop");

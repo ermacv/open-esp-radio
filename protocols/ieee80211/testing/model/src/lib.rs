@@ -73,21 +73,22 @@ use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, Agreement, AgreementSlot, Air as OnAirAir,
     AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers, ByCategory,
-    ChainOf, Channel, Complete, ControlCommands, DataPlanePort, Ended, EthernetAddresses, Facts,
-    First, FrameSet, GateClosed, GateOpen, GroupSlot, HEADROOM, HardwareService, HeaderLen,
-    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
-    InterfaceLayout, InterfaceRole, Layout, LayoutRights, Lendable, LinkCommands, LongChain,
-    LongIn, LongPpdu, LowerMacCapabilities, MemoryWhole, MpduLength, OnePpdu, OutsideTheUnit,
-    PairwiseSlot, PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight,
-    RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired,
-    RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
-    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
-    Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand,
-    VifRole,
+    ChainOf, Channel, Complete, ControlCommands, DataPlanePort, EdcaParameterSet, Ended,
+    EthernetAddresses, Facts, First, FrameSet, GateClosed, GateOpen, GroupSlot, HEADROOM,
+    HardwareService, HeaderLen, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause,
+    InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRole, Layout, LayoutRights,
+    Lendable, LinkCommands, LongChain, LongIn, LongPpdu, LowerMacCapabilities, MemoryWhole,
+    MpduLength, OnePpdu, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortSink, PortWake,
+    Protection, Queue, QueueRight, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort,
+    Receiving, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Second,
+    Signal, SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed,
+    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
+    Stopping, SupportedBlockAck, SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot,
+    TxSlotOf, UnitsHome, ValueCommand, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -523,6 +524,21 @@ pub struct HardwareState {
     pub on_air: bool,
     /// Units the network holds.
     pub lent: usize,
+    /// The values written since the start.
+    pub values: Values,
+}
+
+/// The values the hardware holds ([`ValueCommand`]): each the last written
+/// since the start, or none, as before it. The stop's reset takes them
+/// back.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Values {
+    /// The EDCA parameters.
+    pub edca: Option<EdcaParameterSet>,
+    /// The BSS color.
+    pub color: Option<BssColor>,
+    /// The station's HE state.
+    pub he: Option<StationHe>,
 }
 
 /// What the hardware holds of one interface: what its take-down clears.
@@ -673,6 +689,9 @@ pub enum Fault {
     /// port raises its anomaly and keeps the queue busy, nothing comes
     /// home.
     DetachStuck,
+    /// A stop leaves the values (EDCA, the BSS color, HE) as the run wrote
+    /// them: the next run starts from the last one's.
+    StopLeavesValues,
 }
 
 /// What an arena's publication put on the air.
@@ -732,6 +751,8 @@ pub struct ModelPort<
     station: InterfaceState,
     /// What the hardware holds of the access point.
     access_point: InterfaceState,
+    /// The values written since the start.
+    values: Values,
     anomaly: Option<Anomaly>,
     /// Each chain's buffer, reached by the chain's type.
     arenas: Buffers<ArenaBuffer<'id>, L::Longs>,
@@ -820,6 +841,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             parts: Parts(0),
             station: InterfaceState::empty(L::STATION_PAIRWISE),
             access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
+            values: Values::default(),
             anomaly: None,
             arenas: Buffers::new(ArenaBuffer::default),
             fault: None,
@@ -989,6 +1011,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
                 .flatten()
                 .filter(|unit| unit.lent)
                 .count(),
+            values: self.values,
         }
     }
 
@@ -998,12 +1021,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     /// and are left out.
     pub fn state_key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
             self.phase,
             self.parts,
             self.station,
             self.access_point,
+            self.values,
             self.anomaly,
             self.arenas.each().collect::<Vec<_>>(),
             self.airs,
@@ -1093,6 +1117,11 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         self.station = InterfaceState::empty(L::STATION_PAIRWISE);
         self.access_point = InterfaceState::empty(L::ACCESS_POINT_PAIRWISE);
         self.parts.off(Part::Gate);
+        // The reset takes the values back to what they were before the
+        // start.
+        if self.fault != Some(Fault::StopLeavesValues) {
+            self.values = Values::default();
+        }
     }
 
     /// End what is on the air, as a stop's reset does: the bodies the
@@ -1127,7 +1156,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
                 | Fault::RemovalClearsOtherKeys
                 | Fault::EndLeavesReceive
                 | Fault::EndClearsOtherAgreements
-                | Fault::DetachStuck,
+                | Fault::DetachStuck
+                | Fault::StopLeavesValues,
             ) => category,
         }
     }
@@ -1397,7 +1427,8 @@ const fn answered_kind(buffer: &ArenaBuffer<'_>, fault: Option<Fault>) -> Kind {
             | Fault::RemovalClearsOtherKeys
             | Fault::EndLeavesReceive
             | Fault::EndClearsOtherAgreements
-            | Fault::DetachStuck,
+            | Fault::DetachStuck
+            | Fault::StopLeavesValues,
         ) => buffer.kind,
     }
 }
@@ -2175,11 +2206,21 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ControlCommands
 
     fn set_values(&mut self, values: ValueCommand<Self::Caps>) {
         self.call();
-        self.program(match values {
-            ValueCommand::SetEdca(_) => Programmed::Edca,
-            ValueCommand::SetBssColor(_) => Programmed::Color,
-            ValueCommand::SetHe(_) => Programmed::He,
-        });
+        let programmed = match values {
+            ValueCommand::SetEdca(edca) => {
+                self.values.edca = Some(edca.get());
+                Programmed::Edca
+            }
+            ValueCommand::SetBssColor(color) => {
+                self.values.color = Some(color);
+                Programmed::Color
+            }
+            ValueCommand::SetHe(he) => {
+                self.values.he = Some(he);
+                Programmed::He
+            }
+        };
+        self.program(programmed);
     }
 }
 

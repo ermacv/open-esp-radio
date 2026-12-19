@@ -44,9 +44,10 @@ use oer_protocols_ieee80211_contracts_port::{
     StopRight, Stopped, TbttEvent, TransmitGate, TransmitPort, TxFacts, TxOutcome, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_port::{
-    AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongIs, LongNow, LongPlace, LongPpdu,
-    LongSettled, NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection, QueueIs, QueueNow,
-    QueuePlace, QueuePlaces, RetryPlan, RetryStage, Second, SizedFrame,
+    AggregatePpdu, EdcaParameterSet, First, HeaderSpec, LongChain, LongIn, LongIs, LongNow,
+    LongPlace, LongPpdu, LongSettled, NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection,
+    QueueIs, QueueNow, QueuePlace, QueuePlaces, RetryPlan, RetryStage, Second, SizedFrame,
+    StationHe, SupportedEdca,
 };
 use oer_protocols_ieee80211_wire::frame::MacHeader;
 use oer_protocols_ieee80211_wire::phy::{
@@ -511,9 +512,17 @@ fn data_run<'id, H, const N: usize, const G: usize, const A: usize>(
         agreements.insert(0, slot);
     }
     let agreements = home(agreements, "every agreement's slot is back");
-    harness.port().set_values(ValueCommand::SetBssColor(
-        oer_protocols_ieee80211_wire::he::BssColor::ZERO,
+    // The values the run writes are its own: the stop takes them back to
+    // what they were before the start.
+    harness.port().set_values(ValueCommand::SetEdca(
+        SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT).expect("the standard EDCA fits"),
     ));
+    harness.port().set_values(ValueCommand::SetBssColor(
+        oer_protocols_ieee80211_wire::he::BssColor::new(5).expect("a BSS color"),
+    ));
+    harness
+        .port()
+        .set_values(ValueCommand::SetHe(StationHe::Off));
     rights.gate = Some(close_gate(harness, &mut gate));
     rights.data = Some((
         radio,

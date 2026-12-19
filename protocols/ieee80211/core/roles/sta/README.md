@@ -29,15 +29,17 @@ link-ending reason. Correlation is caller data and confers no authority.
 After the port's stop, `Station::finish` ends the run in place: every
 accepted request ends, the station's channel places go back to the arbiter
 (`StationPlaceReturns`) and the station owes no configuration, key removal or
-frame to the stopped port. A frame out at the finish keeps its place until
+frame to the stopped port. The port's stop is the end of the run's keys,
+its receive rule and its values (HE, EDCA, BSS colour back as before the
+start): the station forgets its keys, an operation out included, which
+has no end, its configuration and its HE association. A frame out at the finish keeps its place until
 its end arrives, across a restart. `Station::poll_output` then gives the requests'
 ends and the one lifecycle notice, and `Station::take_deferred` the frames
 its RSN deferred. The stopped arbiter consumes the places and the cancelled
 lease returns, then hands out the complete `StationPlaces`;
-`Station::restart` takes them, keeps the profile, the configuration and the
-keys' progress, and resets the rest in place. The restarted station removes
-the keys and the receive configuration its last run left before it takes a
-Connect.
+`Station::restart` takes them, keeps the profile and resets the rest in
+place: the restarted station is idle, as the first run, and takes a Connect
+at once.
 
 The station keeps no diagnostic counters and holds no sink. The calls that
 can lose or drop something (`Station::input`, `receive`, `poll_action` and
@@ -143,8 +145,8 @@ with the color the scan heard and any other join sets `StationHe::Off`;
 after the Association Response, its EDCA parameters and before the link
 starts (the 4-way handshake's frames included) an HE20 association sets
 `StationHe::He`. The leave of an HE BSS sets `Off` before its receive-off
-configuration. A restart runs on the next installation, whose MAC starts
-without an HE association.
+configuration. The port's stop ends the HE association; a restart runs on
+the next installation, whose MAC starts without one.
 Authentication frame tags also retain the attempt ordinal beside their link
 epoch. A retry waits for the earlier attempt's frame to end; that end, or its
 refusal, cannot end the retry or arm the retry's response timer. RX may still
@@ -542,19 +544,15 @@ Material comparison borrows those bytes; this makes no claim about
 arbitrary compiler temporaries or copies made inside hardware adapters.
 
 One group operation in progress excludes another mutation without blocking
-RX. Its end comes back with its place and its outcome
-(`StaInput::GroupKeyEnded`); the station keeps the operation's record (key
+RX. Its end comes back with its place (`StaInput::GroupKeyEnded`); the
+station keeps the operation's record (key
 ID, material, replay lane) and matches the end against it. Until that end RX
 updates the old epoch.
 
-A key operation's end carries `StaKeyOutcome`: done, or expired at its
-bound. An installation, replacement or selection that expired ends its
-connection attempt as a failed handshake (`HandshakeFailed`): the station
-holds no key it asked for there (a selected installation stays, not
-current), the link's replay lanes stay as they were, and the leave removes
-what remains. A removal that expired ends as a done one: the station holds
-the key no longer, so a leave or a restart's reclaim never waits for it
-again. New material starts at KeyRSC
+A key operation asked in a running link ends once, done: the engine
+writes a key only while the air under the old one is quiet, and the port's
+key write answers at once. An operation out at the port's stop has no end:
+the stop is the end of every key of the run. New material starts at KeyRSC
 there, even below the old frontier. Selecting retained identical material
 consumes its concrete installed owner and restores that record's live replay
 frontiers; it performs no material write or counter initialization. Repeating

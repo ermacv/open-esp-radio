@@ -1004,7 +1004,9 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// the hardware.
     fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
 
-    /// Write values.
+    /// Write values. A value written holds until the radio's stop, which
+    /// leaves every value as it was before the start: the next run starts
+    /// from none of the last one's.
     fn set_values(&mut self, values: ValueCommand<Self::Caps>);
 }
 
