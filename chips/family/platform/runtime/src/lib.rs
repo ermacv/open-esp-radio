@@ -310,11 +310,13 @@ pub struct Adopted<
     admission: PreAdmission<H>,
 }
 
-/// The hart of an [`Adopted`] context that names none: the boot hart.
+/// The hart of an [`Adopted`] context that names none: the boot hart. A
+/// build without chip vectors takes the layout's, which every facts-generated
+/// layout compares with its boot-hart fact.
 #[cfg(chip_vectors)]
 const DEFAULT_HART: u8 = BOOT_HART;
 #[cfg(not(chip_vectors))]
-const DEFAULT_HART: u8 = 0;
+const DEFAULT_HART: u8 = oer_chips_family_platform_layout::boot::BOOT_HART as u8;
 
 impl<
     C: oer_chips_family_platform_interrupt_table::Controller,

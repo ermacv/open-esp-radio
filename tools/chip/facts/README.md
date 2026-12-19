@@ -50,7 +50,8 @@ the chip layer to the family.
   stage word are functions of this memory and the vendor SDK's second
   stage, computed by
   [`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md).
-- `[memory] psram` is the module's PSRAM at the chip's `psram-origin`;
+- `[memory] psram` is the module's PSRAM at the start of the chip's
+  `psram-window`, which it must fit;
   `runtime-psram` is the PSRAM after the family's
   `[staged] bootstrap-psram-bytes`.
 - A family `[placement]` rule with `per-hart = true` stands once for each

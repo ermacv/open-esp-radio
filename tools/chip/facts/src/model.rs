@@ -488,8 +488,11 @@ pub struct Memory {
     /// function, so nothing the ROM keeps in SRAM outlives the bootstrap.
     pub sram: Region,
     pub flash_xip: Region,
-    /// The module's PSRAM in the cached external RAM aperture, on a chip
-    /// that maps one apart from flash.
+    /// The cached external RAM aperture the MMU maps PSRAM into, on a chip
+    /// that maps one apart from flash: the whole window, whatever the
+    /// module fits.
+    pub psram_window: Option<Region>,
+    /// The module's PSRAM at the start of [`Self::psram_window`].
     pub psram: Option<Region>,
     /// Where a staged boot's runtime is linked.
     pub runtime_psram: Option<Region>,

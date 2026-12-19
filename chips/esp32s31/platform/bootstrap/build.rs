@@ -23,14 +23,11 @@ fn main() {
         std::env::var_os("PSRAM_RUNTIME_BIN").is_some(),
         "PSRAM_RUNTIME_BIN must name the packed stage-two runtime"
     );
-    let module = facts.module.as_ref().expect("the board names its module");
-    let bytes = module
-        .flash
-        .size_mib
-        .checked_mul(1024 * 1024)
-        .expect("flash capacity fits u32");
-    std::fs::write(out.join("flash-capacity.rs"), format!("{bytes}u32\n"))
-        .expect("write flash capacity from module facts");
+    std::fs::write(
+        out.join("flash-capacity.rs"),
+        oer_tools_chip_render::flash_capacity(&facts).expect("the module's flash capacity"),
+    )
+    .expect("write flash capacity from module facts");
     oer_tools_chip_render::link::configure_bootstrap(
         "esp32s31",
         "oer-chips-esp32s31-platform-bootstrap",

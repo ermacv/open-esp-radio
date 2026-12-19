@@ -80,8 +80,12 @@ internal-sram = { origin = 0x2f000000, length = 0x00080000 }
 # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:138-141`
 # (`SOC_IROM_LOW`..`SOC_IROM_HIGH`, 64 MiB, DROM the same).
 flash-xip = { origin = 0x40000000, length = 0x04000000 }
-# Where the module's PSRAM lies: the start of the cached external RAM aperture.
-psram-origin = 0x50000000
+# The unified 64-MiB cached external RAM window the MMU maps PSRAM into;
+# the module's PSRAM lies at its start.
+#
+# SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:143-144`
+# (`SOC_EXTRAM_LOW 0x50000000`, `SOC_EXTRAM_HIGH 0x54000000`).
+psram-window = { origin = 0x50000000, length = 0x04000000 }
 # LP RAM (RTC fast memory), which no reset entry initializes.
 #
 # SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/memory.ld.in`
