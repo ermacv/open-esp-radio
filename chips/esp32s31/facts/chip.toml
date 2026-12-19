@@ -1,7 +1,7 @@
 # The chip layer of the ESP32-S31's facts: what host tools cannot derive from
 # the chip id. It extends the Espressif family; its
-# ROM layer (rom-<revision>.toml), module and board (modules/, boards/)
-# extend it. Paths follow the id by
+# ROM layer (rom-<revision>.toml), part, module and board (parts/,
+# modules/, boards/) extend it. Paths follow the id by
 # convention, such as registers/<id>.
 schema = 2
 id = "esp32s31"
@@ -81,10 +81,12 @@ internal-sram = { origin = 0x2f000000, length = 0x00080000 }
 # (`SOC_IROM_LOW`..`SOC_IROM_HIGH`, 64 MiB, DROM the same).
 flash-xip = { origin = 0x40000000, length = 0x04000000 }
 # The unified 64-MiB cached external RAM window the MMU maps PSRAM into;
-# the module's PSRAM lies at its start.
+# the part's in-package PSRAM (parts/) lies at its start.
 #
 # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:143-144`
-# (`SOC_EXTRAM_LOW 0x50000000`, `SOC_EXTRAM_HIGH 0x54000000`).
+# (`SOC_EXTRAM_LOW 0x50000000`, `SOC_EXTRAM_HIGH 0x54000000`); ESP32-S31
+# Series Datasheet, Pre-release v0.6 (2026-11-20), section 4.1.3.2 ("PSRAM
+# supports up to 64 MB").
 psram-window = { origin = 0x50000000, length = 0x04000000 }
 # LP RAM (RTC fast memory), which no reset entry initializes.
 #
