@@ -71,22 +71,24 @@ use std::vec::Vec;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AggregateEnd, AggregateOutcome, AgreementCommand, AgreementEnd, AgreementHeld,
-    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
-    ByCategory, ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, ControlCommands,
-    DataPlanePort, Ended, EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer,
-    GateOpen, GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen,
-    Ieee80211Capabilities, Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout,
-    InterfaceRole, Layout, LayoutRights, Lendable, LinkCommands, LongChain, LongIn, LongPpdu,
-    LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd,
-    PairwiseHeld, PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight,
-    RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort,
-    Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
-    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll, Starting,
-    Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TransmitPort,
-    TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
+    AccessPoint, AggregateEnd, AggregateOutcome, Agreement, AgreementSlot, Air as OnAirAir,
+    AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers, ByCategory,
+    ChainOf, Channel, Complete, ControlCommands, DataPlanePort, Ended, EthernetAddresses, Facts,
+    First, FrameSet, GateClosed, GateOpen, GroupSlot, HEADROOM, HardwareService, HeaderLen,
+    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceLayout, InterfaceRole, Layout, LayoutRights, Lendable, LinkCommands, LongChain,
+    LongIn, LongPpdu, LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseSlot,
+    PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight, RadioLayout, RadioPort,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll,
+    Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd, SingleOutcome, SingleResponse,
+    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TransmitPort,
+    TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, VifRole,
 };
+use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
+use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_port::ClockError;
 
@@ -429,6 +431,15 @@ pub struct Counts {
     /// The queue rights a stop took busy or ended: what was on the air
     /// when the data stopped.
     pub closed_busy: u32,
+    /// The pairwise key writes (an installation or a removal) of an
+    /// interface while a chain published under its protected links was on
+    /// the air: what the port's barrier held before the engine's order
+    /// did. A test asserts none.
+    pub keys_under_air: u32,
+    /// The closed gate used (a retune begun with it, or an opening) while
+    /// the modelled gate was open: a closing that gave the gate before
+    /// what was on the air ended. A test asserts none.
+    pub gates_used_open: u32,
 }
 
 /// A part of the modelled hardware that is on or off, or one of the
@@ -449,8 +460,6 @@ pub enum Part {
     NeedsStop,
     /// The lever: the next stop's busy bits hold, so its last resort runs.
     Busy,
-    /// The lever: the next command expires.
-    Expire,
 }
 
 /// A key or agreement slot of the modelled hardware.
@@ -465,7 +474,7 @@ enum Slot {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::Expire);
+    const LEVERS: u16 = Self::bit(Part::Busy);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -603,6 +612,9 @@ impl Frame {
 #[derive(Debug, Default)]
 struct ArenaBuffer {
     frames: Vec<Frame>,
+    /// The interface whose protected link the chain was opened for: its
+    /// frames go under that interface's pairwise key.
+    under: Option<VifRole>,
     sent: u8,
     went: Went,
     /// The queue the chain went on.
@@ -652,7 +664,7 @@ pub enum Fault {
     /// A pairwise key's removal clears every other pairwise key place, of
     /// each interface: one interface's take-down takes another's keys.
     RemovalClearsOtherKeys,
-    /// A receive rule's end, or an expired change, leaves the rule and its
+    /// A receive rule's end leaves the rule and its
     /// address set: a taken-down interface still receives.
     EndLeavesReceive,
     /// An agreement's end clears every agreement of the other interface:
@@ -680,17 +692,6 @@ struct Unit {
     staged: Staged<RxMeta>,
     bytes: Vec<u8>,
     lent: bool,
-}
-
-/// Whether a command runs on the model's one command place: a pairwise
-/// key's installation keeps its peer, a receive rule's setting its
-/// address, across their polls, as a port keeps a command's values.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Commanding {
-    Idle,
-    Running,
-    InstallingPairwise(IndividualAddress),
-    SettingReceive(IndividualAddress),
 }
 
 /// A unit lent to the network: its drop returns it to the model's ring.
@@ -724,7 +725,6 @@ pub struct ModelPort<
     const TX_FRONT: usize = MODEL_TX_FRONT,
 > {
     key: PortKey<'id>,
-    issuer: GateIssuer<'id>,
     phase: Phase,
     channel: SupportedChannel<ModelCaps>,
     start_failure: Option<StartFailure>,
@@ -756,7 +756,6 @@ pub struct ModelPort<
     /// The bodies the chains held when a stop's reset ended the air: the
     /// port's still, never home (tasks/701 PR 2a; PR 2a-m sends them up).
     stopped_in_chains: Vec<ModelMemory>,
-    commanding: Commanding,
     record: Vec<Programmed>,
     counts: Counts,
     /// The transmit slots' geometry, checked at build.
@@ -812,14 +811,9 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
 {
     /// The model of one installation, from what its mint gave the port, on
     /// `channel` before its first start.
-    pub fn new(
-        key: PortKey<'id>,
-        issuer: GateIssuer<'id>,
-        channel: SupportedChannel<ModelCaps>,
-    ) -> Self {
+    pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
         Self {
             key,
-            issuer,
             phase: Phase::Stopped,
             channel,
             start_failure: None,
@@ -839,7 +833,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             published: Vec::new(),
             fronts: Vec::new(),
             stopped_in_chains: Vec::new(),
-            commanding: Commanding::Idle,
             record: Vec::new(),
             counts: Counts::default(),
             tx: TxSlotOf::<'id, Self, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT,
@@ -849,6 +842,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
 
     fn call(&mut self) {
         self.counts.calls = self.counts.calls.saturating_add(1);
+    }
+
+    /// The closed gate is used: counted while the modelled gate is open.
+    const fn gate_used(&mut self) {
+        if self.parts.has(Part::Gate) {
+            self.counts.gates_used_open = self.counts.gates_used_open.saturating_add(1);
+        }
     }
 
     fn program(&mut self, programmed: Programmed) {
@@ -912,11 +912,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     /// Keep the MAC busy: the next stop's last resort runs.
     pub const fn hold_busy(&mut self) {
         self.parts.on(Part::Busy);
-    }
-
-    /// Make the next key or agreement command expire at its bound.
-    pub const fn expire_next(&mut self) {
-        self.parts.on(Part::Expire);
     }
 
     /// The hardware sees `anomaly`: the port needs a stop.
@@ -997,12 +992,12 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     }
 
     /// The modelled hardware's whole state, for a search that merges equal
-    /// states: its phase, parts, slots, chains, queues' airs,
-    /// command and levers. Its records and counts are history, not state,
+    /// states: its phase, parts, slots, chains, queues' airs and
+    /// levers. Its records and counts are history, not state,
     /// and are left out.
     pub fn state_key(&self) -> std::string::String {
         std::format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
             self.phase,
             self.parts,
@@ -1011,7 +1006,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             self.anomaly,
             self.arenas.each().collect::<Vec<_>>(),
             self.airs,
-            self.commanding,
             self.acknowledge,
             self.prefix,
         )
@@ -1101,6 +1095,12 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         self.program(Programmed::Queues(false));
         self.parts.off(Part::Interrupts);
         self.program(Programmed::Interrupts(false));
+        // The reset clears what the hardware holds of each interface (its
+        // keys, agreements and receive rule) and shuts the gate: what the
+        // contract's places write at rest.
+        self.station = InterfaceState::empty(L::STATION_PAIRWISE);
+        self.access_point = InterfaceState::empty(L::ACCESS_POINT_PAIRWISE);
+        self.parts.off(Part::Gate);
     }
 
     /// End what is on the air, as a stop's reset does: the bodies the
@@ -1546,18 +1546,21 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         starting: Starting<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> StartPoll<'id, ByCategory<ModelQueueIdle>> {
+    ) -> Result<StartPoll<'id, ByCategory<ModelQueueIdle>>, StartFailed<'id>> {
         self.call();
-        if let Some(failure) = self.start_failure.take() {
+        if let Some(cause) = self.start_failure.take() {
             self.take_down();
             self.phase = Phase::Stopped;
-            return StartPoll::Stopped(self.key.start_failed(starting), failure);
+            return Err(StartFailed {
+                stopped: self.key.start_failed(starting),
+                cause,
+            });
         }
         self.phase = Phase::Running;
-        StartPoll::Running(
+        Ok(StartPoll::Running(
             self.key.started(starting),
             ByCategory::from_fn(ModelQueueIdle),
-        )
+        ))
     }
 
     fn retune(
@@ -1568,6 +1571,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         _now: Instant,
     ) -> Retuning<'id> {
         self.call();
+        self.gate_used();
         self.phase = Phase::Retuning;
         self.channel = channel;
         self.program(Programmed::Channel(channel.channel()));
@@ -1579,15 +1583,18 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         retuning: Retuning<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> RetunePoll<'id> {
+    ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
         self.call();
-        if let Some(failure) = self.start_failure.take() {
+        if let Some(cause) = self.start_failure.take() {
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
-            return RetunePoll::Untuned(self.key.retune_failed(retuning), failure);
+            return Err(RetuneFailure {
+                failed: self.key.retune_failed(retuning),
+                cause,
+            });
         }
         self.phase = Phase::Running;
-        RetunePoll::Running(self.key.retuned(retuning))
+        Ok(RetunePoll::Running(self.key.retuned(retuning)))
     }
 
     fn stop(
@@ -1740,13 +1747,14 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
     fn open_chain<I: InterfaceRole, C: ChainOf<'id, L>>(
         &mut self,
         _token: Sealed,
-        _chain: &C,
-        _link: &Self::Link<I>,
+        chain: &C,
+        link: &Self::Link<I>,
         _tid: Tid,
     ) {
         // A chain's buffer is empty from its settlement or withdrawal on:
         // its opening finds it so.
         self.call();
+        chain.buffer(&mut self.arenas).under = link.protected.then_some(I::ROLE);
     }
 
     fn place_frame<C: ChainOf<'id, L>>(
@@ -2004,38 +2012,33 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
         self.call();
     }
 
-    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id> {
+    fn gate_opened(&mut self, _token: Sealed, _gate: &GateOpen<'id>) {
         self.call();
+        self.gate_used();
         self.parts.on(Part::Gate);
         self.program(Programmed::Gate(true));
-        self.issuer.open(gate)
     }
 
-    fn begin_close(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: CloseGate<'id>,
-        _now: Instant,
-    ) -> InCommand<'id, GateOpen<'id>> {
-        let CloseGate(open) = command;
-        self.begin(place, open)
+    fn begin_close(&mut self, _token: Sealed, _gate: &GateOpen<'id>, _now: Instant) {
+        self.call();
     }
 
     fn poll_close(
         &mut self,
-        command: InCommand<'id, GateOpen<'id>>,
+        _token: Sealed,
+        _gate: &GateOpen<'id>,
         now: Instant,
         sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, GateOpen<'id>, GateClosed<'id>> {
-        self.polled(now, sink);
+    ) -> Poll<()> {
+        let (_, _) = (now, sink);
+        self.call();
         if self.arenas.each().any(|arena| arena.air.is_some()) {
             // The barrier waits for what is on the air.
-            return CommandPoll::Pending(command);
+            return Poll::Pending;
         }
-        let (place, open) = self.ended(command);
         self.parts.off(Part::Gate);
         self.program(Programmed::Gate(false));
-        CommandPoll::Ended(place, self.issuer.close(open))
+        Poll::Ready(())
     }
 }
 
@@ -2060,102 +2063,43 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPlanePort<'
 impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> LinkCommands<'id>
     for ModelPort<'id, L, PLACES, TX_FRONT>
 {
-    fn begin_pairwise<I: InterfaceRole>(
+    fn install_pairwise<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: PairwiseCommand<'id, I>,
-        _now: Instant,
-    ) -> InCommand<'id, PairwiseHeld<'id, I>> {
-        // The model programs none of the key's values: they end here.
-        let (held, peer) = match command {
-            PairwiseCommand::Install { slot, peer, .. } => {
-                (PairwiseHeld::Installing(slot), Some(peer))
-            }
-            PairwiseCommand::Remove(installed) => (PairwiseHeld::Removing(installed), None),
-        };
-        let command = self.begin(place, held);
-        if let Some(peer) = peer {
-            self.commanding = Commanding::InstallingPairwise(peer);
-        }
-        command
+        _token: Sealed,
+        slot: &PairwiseSlot<'id, I>,
+        peer: IndividualAddress,
+        _key: &Ccmp128Key,
+        _spp: Spp,
+    ) {
+        // The model programs none of the key's values but its peer.
+        self.call();
+        self.key_written::<I>();
+        self.set_pairwise::<I>(slot.index(), Some(peer));
     }
 
-    fn poll_pairwise<I: InterfaceRole>(
+    fn remove_pairwise<I: InterfaceRole>(
         &mut self,
-        command: InCommand<'id, PairwiseHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, PairwiseHeld<'id, I>, PairwiseEnd<'id, I>> {
-        self.polled(now, sink);
-        // A key's command waits, as the gate's closing does, for the arena
-        // on the air: what it misses would be retried under another key.
-        if self.arenas.each().any(|arena| arena.air.is_some()) {
-            return CommandPoll::Pending(command);
-        }
-        let expire = self.parts.take(Part::Expire);
-        let peer = match self.commanding {
-            Commanding::InstallingPairwise(peer) => Some(peer),
-            Commanding::Idle | Commanding::Running | Commanding::SettingReceive(_) => None,
-        };
-        let (place, running) = self.ended(command);
-        let end = match running {
-            PairwiseHeld::Installing(slot) => {
-                let index = slot.index();
-                if expire {
-                    self.set_pairwise::<I>(index, None);
-                    PairwiseEnd::Empty(slot)
-                } else {
-                    self.set_pairwise::<I>(index, peer);
-                    PairwiseEnd::Installed(self.key.pairwise_installed(slot))
-                }
-            }
-            PairwiseHeld::Removing(key) => {
-                self.set_pairwise::<I>(key.index(), None);
-                PairwiseEnd::Empty(self.key.pairwise_removed(key))
-            }
-        };
-        CommandPoll::Ended(place, end)
+        _token: Sealed,
+        key: &InstalledPairwise<'id, I>,
+    ) {
+        self.call();
+        self.key_written::<I>();
+        self.set_pairwise::<I>(key.index(), None);
     }
 
-    fn begin_agreement<I: InterfaceRole>(
+    fn add_agreement<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: AgreementCommand<'id, I, Self::Caps>,
-        _now: Instant,
-    ) -> InCommand<'id, AgreementHeld<'id, I>> {
-        let held = match command {
-            AgreementCommand::Add { slot, .. } => AgreementHeld::Adding(slot),
-            AgreementCommand::End(agreement) => AgreementHeld::Ending(agreement),
-        };
-        self.begin(place, held)
+        _token: Sealed,
+        slot: &AgreementSlot<'id, I>,
+        _agreement: &SupportedBlockAck<Self::Caps>,
+    ) {
+        self.call();
+        self.set_agreement::<I>(slot.index(), Slot::Held);
     }
 
-    fn poll_agreement<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, AgreementHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, AgreementHeld<'id, I>, AgreementEnd<'id, I>> {
-        self.polled(now, sink);
-        let expire = self.parts.take(Part::Expire);
-        let (place, running) = self.ended(command);
-        let end = match running {
-            AgreementHeld::Adding(slot) => {
-                let index = slot.index();
-                if expire {
-                    AgreementEnd::Empty(slot)
-                } else {
-                    self.set_agreement::<I>(index, Slot::Held);
-                    AgreementEnd::Added(self.key.agreement_added(slot))
-                }
-            }
-            AgreementHeld::Ending(agreement) => {
-                let index = agreement.index();
-                self.set_agreement::<I>(index, Slot::Empty);
-                AgreementEnd::Empty(self.key.agreement_ended(agreement))
-            }
-        };
-        CommandPoll::Ended(place, end)
+    fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
+        self.call();
+        self.set_agreement::<I>(agreement.index(), Slot::Empty);
     }
 }
 
@@ -2167,151 +2111,83 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ControlCommands
         Ok(Ieee80211Instant::from_micros(0))
     }
 
-    fn begin_group<I: InterfaceRole>(
+    fn install_group<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: GroupCommand<'id, I>,
-        _now: Instant,
-    ) -> InCommand<'id, GroupHeld<'id, I>> {
-        let held = match command {
-            GroupCommand::Install { slot, .. } => GroupHeld::Installing(slot),
-            GroupCommand::Replace { installed, .. } => GroupHeld::Replacing(installed),
-            GroupCommand::Select(installed) => GroupHeld::Selecting(installed),
-            GroupCommand::Remove(installed) => GroupHeld::Removing(installed),
-        };
-        self.begin(place, held)
+        _token: Sealed,
+        slot: &GroupSlot<'id, I>,
+        _key_id: GroupKeyId,
+        _key: &Ccmp128Key,
+    ) {
+        self.call();
+        self.set_group::<I>(slot.index(), Slot::Held);
     }
 
-    fn poll_group<I: InterfaceRole>(
+    fn replace_group<I: InterfaceRole>(
         &mut self,
-        command: InCommand<'id, GroupHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, GroupHeld<'id, I>, GroupEnd<'id, I>> {
-        self.polled(now, sink);
-        let expire = self.parts.take(Part::Expire);
-        let (place, running) = self.ended(command);
-        let end = match running {
-            GroupHeld::Installing(slot) => {
-                let index = slot.index();
-                if expire {
-                    self.set_group::<I>(index, Slot::Empty);
-                    GroupEnd::Empty(slot)
-                } else {
-                    self.set_group::<I>(index, Slot::Held);
-                    GroupEnd::Installed(self.key.group_installed(slot))
-                }
-            }
-            GroupHeld::Replacing(installed) | GroupHeld::Selecting(installed) => {
-                let index = installed.index();
-                if expire {
-                    self.set_group::<I>(index, Slot::Empty);
-                    GroupEnd::Empty(self.key.group_removed(installed))
-                } else {
-                    self.set_group::<I>(index, Slot::Held);
-                    GroupEnd::Installed(installed)
-                }
-            }
-            GroupHeld::Removing(installed) => {
-                let index = installed.index();
-                self.set_group::<I>(index, Slot::Empty);
-                GroupEnd::Empty(self.key.group_removed(installed))
-            }
-        };
-        CommandPoll::Ended(place, end)
+        _token: Sealed,
+        installed: &InstalledGroup<'id, I>,
+        _key_id: GroupKeyId,
+        _key: &Ccmp128Key,
+    ) {
+        self.call();
+        self.set_group::<I>(installed.index(), Slot::Held);
     }
 
-    fn begin_receive<I: InterfaceRole>(
+    fn select_group<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: ReceiveCommand<'id, I, Self::Caps>,
-        _now: Instant,
-    ) -> InCommand<'id, ReceiveHeld<'id, I>> {
+        _token: Sealed,
+        installed: &InstalledGroup<'id, I>,
+    ) {
+        self.call();
+        self.set_group::<I>(installed.index(), Slot::Held);
+    }
+
+    fn remove_group<I: InterfaceRole>(
+        &mut self,
+        _token: Sealed,
+        installed: &InstalledGroup<'id, I>,
+    ) {
+        self.call();
+        self.set_group::<I>(installed.index(), Slot::Empty);
+    }
+
+    fn set_receive<I: InterfaceRole>(
+        &mut self,
+        _token: Sealed,
+        _off: &ReceiveOff<'id, I>,
+        address: IndividualAddress,
+        _rule: &I::Receive<Self::Caps>,
+    ) {
         // The model programs the rule as a whole; only the address is kept.
-        let (held, address) = match command {
-            ReceiveCommand::Set { off, address, .. } => (ReceiveHeld::Setting(off), Some(address)),
-            ReceiveCommand::Change { receiving, .. } => (ReceiveHeld::Changing(receiving), None),
-            ReceiveCommand::End(receiving) => (ReceiveHeld::Ending(receiving), None),
-        };
-        let command = self.begin(place, held);
-        if let Some(address) = address {
-            self.commanding = Commanding::SettingReceive(address);
+        self.call();
+        self.set_receive::<I>(Some(address));
+    }
+
+    fn change_receive<I: InterfaceRole>(
+        &mut self,
+        _token: Sealed,
+        _receiving: &Receiving<'id, I>,
+        _rule: &I::Receive<Self::Caps>,
+    ) {
+        self.call();
+        let address = self.of::<I>().receive;
+        self.set_receive::<I>(address);
+    }
+
+    fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
+        self.call();
+        if self.fault != Some(Fault::EndLeavesReceive) {
+            self.set_receive::<I>(None);
         }
-        command
     }
 
-    fn poll_receive<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, ReceiveHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, ReceiveHeld<'id, I>, ReceiveEnd<'id, I>> {
-        self.polled(now, sink);
-        let expire = self.parts.take(Part::Expire);
-        let address = match self.commanding {
-            Commanding::SettingReceive(address) => Some(address),
-            Commanding::Idle | Commanding::Running | Commanding::InstallingPairwise(_) => None,
-        };
-        let (place, running) = self.ended(command);
-        let end = match running {
-            ReceiveHeld::Setting(off) if !expire => {
-                self.set_receive::<I>(address);
-                ReceiveEnd::Receiving(self.key.receive_set(off))
-            }
-            // An expired setting leaves the hardware as before it.
-            ReceiveHeld::Setting(off) => ReceiveEnd::Off(off),
-            ReceiveHeld::Changing(receiving) if !expire => {
-                let address = self.of::<I>().receive;
-                self.set_receive::<I>(address);
-                ReceiveEnd::Receiving(receiving)
-            }
-            // An end, or an expired change: the port cleared the address
-            // and the rule.
-            ReceiveHeld::Changing(receiving) | ReceiveHeld::Ending(receiving) => {
-                if self.fault != Some(Fault::EndLeavesReceive) {
-                    self.set_receive::<I>(None);
-                }
-                ReceiveEnd::Off(self.key.receive_ended(receiving))
-            }
-        };
-        CommandPoll::Ended(place, end)
-    }
-
-    fn begin_value(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: ValueCommand<Self::Caps>,
-        _now: Instant,
-    ) -> InCommand<'id, ValueKind> {
-        let kind = match command {
-            ValueCommand::SetEdca(_) => ValueKind::SetEdca,
-            ValueCommand::SetBssColor(_) => ValueKind::SetBssColor,
-            ValueCommand::SetHe(_) => ValueKind::SetHe,
-        };
-        self.begin(place, kind)
-    }
-
-    fn poll_value(
-        &mut self,
-        command: InCommand<'id, ValueKind>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, ValueKind, ValueEnd> {
-        self.polled(now, sink);
-        let end = if self.parts.take(Part::Expire) {
-            ValueEnd::Expired
-        } else {
-            ValueEnd::Done
-        };
-        let (place, running) = self.ended(command);
-        if end == ValueEnd::Done {
-            self.program(match running {
-                ValueKind::SetEdca => Programmed::Edca,
-                ValueKind::SetBssColor => Programmed::Color,
-                ValueKind::SetHe => Programmed::He,
-            });
-        }
-        CommandPoll::Ended(place, end)
+    fn set_values(&mut self, values: ValueCommand<Self::Caps>) {
+        self.call();
+        self.program(match values {
+            ValueCommand::SetEdca(_) => Programmed::Edca,
+            ValueCommand::SetBssColor(_) => Programmed::Color,
+            ValueCommand::SetHe(_) => Programmed::He,
+        });
     }
 }
 
@@ -2371,22 +2247,16 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         }
     }
 
-    /// A command began on the one place.
-    fn begin<H>(&mut self, place: CommandPlace<'id>, held: H) -> InCommand<'id, H> {
-        self.call();
-        self.commanding = Commanding::Running;
-        self.key.began(place, held)
-    }
-
-    /// A command's poll.
-    fn polled(&mut self, _now: Instant, _sink: &mut impl PortSink) {
-        self.call();
-    }
-
-    /// A command ended: its place back with what it held.
-    fn ended<H>(&mut self, command: InCommand<'id, H>) -> (CommandPlace<'id>, H) {
-        self.commanding = Commanding::Idle;
-        self.key.command_ended(command)
+    /// A pairwise key of `I` is written: a chain under its protected
+    /// links still on the air is counted.
+    fn key_written<I: InterfaceRole>(&mut self) {
+        let under = self
+            .arenas
+            .each()
+            .any(|arena| arena.air.is_some() && arena.under == Some(I::ROLE));
+        if under {
+            self.counts.keys_under_air = self.counts.keys_under_air.saturating_add(1);
+        }
     }
 }
 

@@ -16,7 +16,7 @@ pub type Station<const WINDOW: usize> = Engine<
     WINDOW,
 >;
 pub type Agreements<const FRAMES: usize, const WINDOW: usize> =
-    RxBlockAckStorage<EngineAgreements<'static, oer_protocols_ieee80211_contracts_port::Station, ModelCaps>, u8, 1, FRAMES, WINDOW>;
+    RxBlockAckStorage<'static, oer_protocols_ieee80211_contracts_port::Station, EngineAgreements<'static, oer_protocols_ieee80211_contracts_port::Station, ModelCaps>, u8, 1, FRAMES, WINDOW>;
 
 // The model's capabilities name a window of at most 64.
 #[cfg(not(ui_reject))]

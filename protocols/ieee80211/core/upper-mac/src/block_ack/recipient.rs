@@ -270,9 +270,9 @@ pub enum RxBlockAckError {
     ZeroGapTimeout,
 }
 
-/// One affine hardware agreement beside its software sequence space.
-pub struct RxBlockAckSession<A, const WINDOW: usize, const SLOTS: usize> {
-    agreement: A,
+/// One receive agreement's software sequence space; the agreement itself
+/// lies in its bank's place, beside it.
+pub struct RxBlockAckSession<const WINDOW: usize, const SLOTS: usize> {
     reorder: RxReorderBuffer<WINDOW, SLOTS>,
     inactivity: Inactivity,
     gap: GapWait,
@@ -285,15 +285,15 @@ pub struct RxBlockAckSession<A, const WINDOW: usize, const SLOTS: usize> {
     amsdu: bool,
 }
 
-impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SLOTS> {
-    /// An invalid geometry returns the unchanged bank owner.
-    pub fn activate(
-        negotiation: RxBlockAckNegotiation,
-        agreement: A,
-    ) -> Result<Self, (A, RxReorderError)> {
+impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
+    /// The session of `negotiation`, before its agreement is added.
+    ///
+    /// # Errors
+    ///
+    /// The negotiated geometry the reorder refuses.
+    pub fn activate(negotiation: RxBlockAckNegotiation) -> Result<Self, RxReorderError> {
         match RxReorderBuffer::new(negotiation.starting_sequence, negotiation.window) {
             Ok(reorder) => Ok(Self {
-                agreement,
                 reorder,
                 inactivity: negotiation.inactivity,
                 gap: GapWait::Idle,
@@ -305,7 +305,7 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
                 dialog_token: negotiation.dialog_token,
                 amsdu: negotiation.amsdu,
             }),
-            Err(reason) => Err((agreement, reason)),
+            Err(reason) => Err(reason),
         }
     }
 
@@ -481,9 +481,10 @@ impl<A, const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<A, WINDOW, SL
         Ok(released)
     }
 
-    /// Return every retained frame in order and the same bank token once.
-    pub fn stop(mut self) -> (A, RxReorderRelease<WINDOW>) {
-        (self.agreement, self.reorder.stop())
+    /// Return every retained frame in order: the session holds none after
+    /// it.
+    pub fn stop(&mut self) -> RxReorderRelease<WINDOW> {
+        self.reorder.stop()
     }
 
     fn next_inactivity(&self, now: Instant) -> Result<Inactivity, RxBlockAckError> {

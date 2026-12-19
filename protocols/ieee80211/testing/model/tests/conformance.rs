@@ -21,9 +21,9 @@
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, Channel, ChannelWidth, EthernetAddresses, InterfaceRole, MpduLength, PortPools,
-    RadioPort, RegulatedChannel, Round, RxMeta, Station, StationReceive, SupportedChannel,
-    SupportedFilter,
+    ByCategory, Channel, ChannelWidth, EthernetAddresses, GateNow, InterfaceRole, MpduLength,
+    PortPools, RadioPort, RegulatedChannel, Round, RxMeta, Station, StationReceive,
+    SupportedChannel, SupportedFilter, TransmitGate,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -93,9 +93,6 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn hold_busy(&mut self) {
         self.port.hold_busy();
     }
-    fn expire_next(&mut self) {
-        self.port.expire_next();
-    }
     fn chains_on(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> usize {
         self.port.chains_on(category)
     }
@@ -129,6 +126,13 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn interface_state<I: InterfaceRole>(&self) -> InterfaceState {
         self.port.interface_state::<I>()
     }
+    fn closed_gate_use(&self) -> suite::GateUse {
+        if self.port.counts().gates_used_open == 0 {
+            suite::GateUse::WhileShut
+        } else {
+            suite::GateUse::WhileOpen
+        }
+    }
     fn port_octets(&self) -> suite::PortOctets {
         if self.port.counts().overwritten == 0 {
             suite::PortOctets::Whole
@@ -148,7 +152,7 @@ fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Righ
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>| {
         let install = mint.into_pools();
         let model = Model {
-            port: ModelPort::new(install.key, install.issuer, channel(1)),
+            port: ModelPort::new(install.key, channel(1)),
             memory: 0,
         };
         body(
@@ -257,6 +261,16 @@ fn an_unclassifiable_frame_goes_back_at_its_staging() {
 }
 
 #[test]
+fn the_gates_closing_waits_for_the_air() {
+    installed(|mut model, rights| suite::the_gates_closing_waits_for_the_air(&mut model, rights));
+}
+
+#[test]
+fn a_retune_takes_a_gate_the_port_shut() {
+    installed(|mut model, rights| suite::a_retune_takes_a_gate_the_port_shut(&mut model, rights));
+}
+
+#[test]
 fn a_stop_ends_everything_on_the_air() {
     installed(|mut model, rights| suite::a_stop_ends_everything_on_the_air(&mut model, rights));
 }
@@ -304,8 +318,7 @@ fn a_clients_key_goes_alone() {
     });
 }
 
-/// The station's receive rule, set, changed and ended, and a setting that
-/// expires.
+/// The station's receive rule, set, changed and ended.
 #[test]
 fn the_receive_rule_is_a_right() {
     installed(|mut model, rights| {
@@ -320,6 +333,21 @@ fn the_receive_rule_is_a_right() {
                 .unwrap(),
             StationReceive::OtherBssManagement,
             StationReceive::Bss { bssid: bss, filter },
+        );
+    });
+}
+
+/// Each place written, an anomaly indicated or none, and a stop: every
+/// place comes to rest from the stopped radio, the hardware as before.
+#[test]
+fn a_stop_takes_every_place_in_any_state() {
+    installed(|mut model, rights| {
+        suite::a_stop_takes_every_place_in_any_state(
+            &mut model,
+            rights,
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
+                .unwrap(),
+            StationReceive::OtherBssManagement,
         );
     });
 }
@@ -524,16 +552,16 @@ fn port_of<const PLACES: usize>(
     use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StartPoll};
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
         let install = mint.into_pools();
-        let mut port = ModelPort::new(install.key, install.issuer, channel(1));
+        let mut port = ModelPort::new(install.key, channel(1));
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         let starting = port.start(install.stopped, channel(1), suite::NOW);
         match port.poll_start(starting, &mut cx, suite::NOW) {
-            StartPoll::Running(_running, opened) => {
+            Ok(StartPoll::Running(_running, opened)) => {
                 let idle = port.lend(opened);
                 body(port, install.data, install.gate, idle);
                 true
             }
-            StartPoll::Pending(_) | StartPoll::Stopped(..) => false,
+            Ok(StartPoll::Pending(_)) | Err(_) => false,
         }
     }));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -626,14 +654,19 @@ fn new_queue_places_are_free_and_close_idle() {
 fn a_transmit_core_needs_the_transmit_part_alone() {
     use oer_protocols_ieee80211_contracts_port::{
         HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, QueuePlaces, RadioPort,
-        RetryPlan, RetryStage, TransmitPort,
+        RetryPlan, RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
         HeaderLen::new(24).unwrap()
     }
     port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
-        let open = port.open_gate(gate);
+        let mut place = TransmitGate::shut();
+        let GateNow::Shut(shut) = place.now() else {
+            panic!("the gate's place is shut");
+        };
+        let _ = shut.open(&mut port, gate);
+        let open = place.open_gate().expect("the gate is open");
         let mut queues = QueuePlaces::new(radio.queues, idle);
         let rate = port
             .rate(PhyRate::Legacy(
@@ -659,7 +692,7 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
                 transmissions: core::num::NonZeroU8::MIN,
                 protection: Protection::None,
             })),
-            &open,
+            open,
         );
     });
 }
@@ -672,12 +705,17 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
 fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
     use oer_protocols_ieee80211_contracts_port::{
         HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, PortWake, Protection, QueueNow,
-        QueuePlaces, RadioPort, RetryPlan, RetryStage, TransmitPort,
+        QueuePlaces, RadioPort, RetryPlan, RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
-        let open = port.open_gate(gate);
+        let mut place = TransmitGate::shut();
+        let GateNow::Shut(shut) = place.now() else {
+            panic!("the gate's place is shut");
+        };
+        let _ = shut.open(&mut port, gate);
+        let open = place.open_gate().expect("the gate is open");
         let mut queues = QueuePlaces::<'_, _, u8>::new(radio.queues, idle);
         assert_eq!(port.poll_facts(&mut cx).tx, None, "nothing is on the air");
         port.set_air(Ac::Voice, Air::Hold);
@@ -707,7 +745,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
                 header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
             },
             OnePpdu::Acked(plan),
-            &open,
+            open,
             suite::NOW,
             7,
         );
@@ -737,7 +775,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
             port.poll_facts(&mut cx).tx.is_some(),
             "an end not yet settled stays raised"
         );
-        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}) else {
+        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}, |note| *note) else {
             panic!("the queue lets the frame go");
         };
         assert_eq!(note, 7);
@@ -785,7 +823,7 @@ fn a_full_long_chain_takes_no_more_frames() {
         async |mint: Mint<'_, PortPools<StationModelOf<1>>>| {
             let install = mint.into_pools();
             let mut port: ModelPort<'_, StationModelOf<1>> =
-                ModelPort::new(install.key, install.issuer, channel(1));
+                ModelPort::new(install.key, channel(1));
             let (radio, _): LayoutRights<'_, StationModelOf<1>> = install.data;
             let (first, _) = radio.chains;
             let mut place = LongPlace::new(first);
@@ -815,4 +853,96 @@ fn a_full_long_chain_takes_no_more_frames() {
     ));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     assert!(core::future::Future::poll(future, &mut cx).is_ready());
+}
+
+/// A pairwise key of the station written while a chain under the
+/// station's protected link is on the air is counted, its installation and
+/// its removal each; a key written once the chain ended is not.
+#[test]
+fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
+    use oer_protocols_ieee80211_contracts_port::{
+        HEADROOM, HeaderLen, KeyNow, KeyPlace, OneFrame, OnePpdu, PhyRate, Protection, QueueNow,
+        QueuePlaces, RetryPlan, RetryStage,
+    };
+    use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
+    port_of::<MODEL_PLACES>(|mut port, (radio, station), gate, idle| {
+        let mut place = TransmitGate::shut();
+        let GateNow::Shut(shut) = place.now() else {
+            panic!("the gate's place is shut");
+        };
+        let _ = shut.open(&mut port, gate);
+        let open = place.open_gate().expect("the gate is open");
+        let mut queues = QueuePlaces::new(radio.queues, idle);
+        let rate = port
+            .rate(PhyRate::Legacy(
+                oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
+            ))
+            .unwrap();
+        port.set_air(Ac::Voice, Air::Hold);
+        let QueueNow::Free(free) = queues.at_mut(Ac::Voice).state() else {
+            panic!("voice is free");
+        };
+        let _ = free.send::<Station, _>(
+            &mut port,
+            OneFrame {
+                link: &ModelLink { protected: true },
+                tid: Tid::constant::<0>(),
+                body: ModelMemory {
+                    id: 1,
+                    len: 4,
+                    front: [0; HEADROOM],
+                },
+                header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
+            },
+            OnePpdu::Acked(RetryPlan::new(RetryStage {
+                rate,
+                transmissions: core::num::NonZeroU8::MIN,
+                protection: Protection::None,
+            })),
+            open,
+            suite::NOW,
+            (),
+        );
+        let [pairwise] = station.pairwise;
+        let mut key = KeyPlace::new(pairwise);
+        let peer =
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2]))
+                .unwrap();
+        let spp = oer_protocols_ieee80211_wire::security::Spp::NotNegotiated;
+        let secret = oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[1; 16]);
+        let KeyNow::Empty(empty) = key.now() else {
+            panic!("the key's place is empty");
+        };
+        let live = empty.install(&mut port, peer, &secret, spp, ());
+        assert_eq!(
+            port.counts().keys_under_air,
+            1,
+            "the installation is counted"
+        );
+        let _ = live.remove(&mut port, |()| {});
+        assert_eq!(port.counts().keys_under_air, 2, "the removal is counted");
+        port.set_air(Ac::Voice, Air::Ack);
+        let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
+            panic!("the frame is on the air");
+        };
+        let Ok((ended, _)) = one.ended(
+            &mut port,
+            oer_protocols_ieee80211_contracts_port::TxFacts::DUE,
+            suite::NOW,
+        ) else {
+            panic!("the frame ended");
+        };
+        let Ok(_) = ended.settle(&mut port, &mut |_memory| {}, |()| ()) else {
+            panic!("the queue lets the frame go");
+        };
+        let KeyNow::Empty(empty) = key.now() else {
+            panic!("the key's place is empty");
+        };
+        let _ = empty.install(&mut port, peer, &secret, spp, ());
+        assert_eq!(
+            port.counts().keys_under_air,
+            2,
+            "a key written with nothing on the air is not counted"
+        );
+    });
 }

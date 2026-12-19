@@ -10,14 +10,14 @@ use core::marker::PhantomData;
 use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
-use super::{AgreementSlot, CommandPlace, GroupSlot, LongChain, PairwiseSlot, Queue, ReceiveOff};
+use super::{AgreementSlot, GroupSlot, LongChain, PairwiseSlot, Queue, ReceiveOff};
 use crate::ByCategory;
 use crate::life::{MintSeal, sealed};
 use crate::{InterfaceRole, VifRole};
 
 /// The radio's rights, once an installation: its long chains of `SLOTS`
-/// descriptors for aggregates, the set `S` names, four queues, each with
-/// its chain of one descriptor, and the command's place. The machine holds
+/// descriptors for aggregates, the set `S` names, and four queues, each
+/// with its chain of one descriptor. The machine holds
 /// them while the data is stopped, the engine while it flows; a retirement
 /// takes them.
 #[must_use = "the radio's rights each have one holder"]
@@ -26,8 +26,6 @@ pub struct RadioRights<'id, S: LongChains, const SLOTS: usize> {
     pub chains: S::Rights<'id, SLOTS>,
     /// The queues, one a category, each with its chain of one.
     pub queues: ByCategory<Queue<'id>>,
-    /// The command's place.
-    pub command: CommandPlace<'id>,
 }
 
 impl<S: LongChains, const SLOTS: usize> core::fmt::Debug for RadioRights<'_, S, SLOTS>
@@ -39,7 +37,6 @@ where
             .debug_struct("RadioRights")
             .field("chains", &self.chains)
             .field("queues", &self.queues)
-            .field("command", &self.command)
             .finish()
     }
 }
@@ -405,7 +402,6 @@ fn radio<'id, S: LongChains, const SLOTS: usize>(seal: MintSeal) -> RadioRights<
             category,
             brand: PhantomData,
         }),
-        command: CommandPlace { brand: PhantomData },
     }
 }
 

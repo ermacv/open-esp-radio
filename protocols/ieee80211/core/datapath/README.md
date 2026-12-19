@@ -9,21 +9,28 @@ its own: every instant and every arena is its caller's. It holds today:
   (`Told`): its transmit half and its receive half (below). Its state is a sum: the data is `Stopped`, or flowing or
   stopping with what it holds while it runs (a station's plane built with
   its long chains' and queues' places, or an access point's queues'
-  places, a lane each, the gate with the command's
-  place, the rights), and a peer is free or linked with its link. A
+  places, a lane each, the gate's place, the key places, the agreements'
+  places, the rights), and a peer is free or linked with its link. A
   controller acts through views of these places (`DataPlace`, `PeerPlace`,
   `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits; the rights come in by
-  value at `flows` and go back with `DataStop::Stopped`. The command place
-  is one sum (`Interface`: idle, a key's command, the gate's closing); the
+  value at `flows` and go back with `DataStop::Stopped`, the machine asking
+  again while the answer is `DataStop::Going`. The gate is the contract's
+  place (`TransmitGate`: shut, open, closing), its closing the one
+  operation that is polled; every write of a slot answers at once. The
   key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key
-  is `StationKey { Empty, Installed(port key, transmit key) }`, an access
-  point's places are `ApKeys`, a pairwise place a client held idle (its
-  clients' keys are its controller's until step 16 installs them through
-  the engine; its command type is empty, so the engine begins none);
-  the interface's receive rule's right is held off (`ReceiveOff`), its
-  controller asking for its rule until step 16 sets it through the engine;
-  a key's command and the gate's closing stop the intake;
+  is the contract's `KeyPlace`, which holds the link's transmit key while
+  the port's key is installed, with the engine's own wait for the air
+  (`KeyWriteIs::{Quiet, Waits}`): a key is written only while nothing
+  written under the installed key is on the air, and a write that waits
+  stops the intake. An access point's places are `ApKeys`, a pairwise
+  place a client held idle (its clients' keys are its controller's until
+  step 16 installs them through the engine); the interface's receive
+  rule's right is held off (`ReceiveOff`), its controller asking for its
+  rule until step 16 sets it through the engine. The waited stop, the
+  rights' trip through `flows` and the stop, and the queues' places closed
+  by value go with tasks/701's PR 2a-3, where the places are built once and
+  rest at the radio's stop;
 - `plane`: the station's data transmission over the port's two long chains;
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
@@ -94,9 +101,10 @@ A station's receive agreements and their reorder are `upper-mac`'s owner
 (`RxBlockAckStorage`), held in the running data in the place of the
 agreements' slots, its frames the units' handles. An ADDBA Request or a
 DELBA of the access point is the agreements', read in the round; an
-agreement is added and ended by a command of the port, begun when no
-other command runs (`Interface::Agreeing`; the data goes on), and its
-response is told owed only once it runs (`Told::reply_owed`): the
+agreement is added and ended through its place's write, which answers at
+once (the data goes on); a request with other parameters ends the old
+agreement and adds the new one in one step, with no DELBA. Its
+response is told owed once it runs (`Told::reply_owed`): the
 controller sends what the linked peer's `rx_reply` holds and says
 `sent`. A data unit under an agreement goes through the reorder: a frame
 of a hole is retained while a place stays free beyond it (the retained,
@@ -106,7 +114,7 @@ waits, and is refused while the controller holds the link. A
 BlockAckReq moves the window; the gap's timer (`ReceivePolicy::gap`)
 gives a hole up at `due`. A link's end and the data's stop end its
 agreements: what the reorder retains goes back undelivered, and the stop
-ends the agreements by their commands before the key and the gate. An
+ends the agreements by their places' writes before the key and the gate. An
 access point's receive agreements are phase D's: its banks stay free.
 
 The station's data transmission over the port's two long chains (its

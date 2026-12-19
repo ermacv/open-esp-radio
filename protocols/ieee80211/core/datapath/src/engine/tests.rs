@@ -9,16 +9,17 @@ use crate::plane::{AggregateRate, AggregateRates, HtLimits};
 use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::RadioPort;
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, FrameSet, HEADROOM, Protection, RetryStage,
 };
+use oer_protocols_ieee80211_contracts_port::{RadioPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
 };
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
+use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::Served;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{
@@ -311,8 +312,6 @@ pub(super) struct Controller<'id> {
     pub frames: Vec<(Option<u8>, Vec<u8>)>,
     /// The times a reply of the receive agreements was told owed.
     pub replies: u32,
-    /// The receive agreements' commands told ended.
-    pub agreements_ended: u32,
 }
 
 impl<'id> Told<'id> for Controller<'id> {
@@ -340,10 +339,6 @@ impl<'id> Told<'id> for Controller<'id> {
 
     fn reply_owed(&mut self) {
         self.replies += 1;
-    }
-
-    fn agreement_ended(&mut self) {
-        self.agreements_ended += 1;
     }
 
     fn frame<M: RxMetadata, const PEERS: usize>(
@@ -404,7 +399,9 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
             windows: [None; 8],
             protection: Default::default(),
         },
-        port: ModelLink { protected: false },
+        // Protected: the model counts a key written while its chain is on
+        // the air.
+        port: ModelLink { protected: true },
         numbers: fresh_numbers(),
     }
 }
@@ -454,7 +451,6 @@ impl<'id, L: Served, const P: usize> Around<'id, L, P> {
                 named_peers: Vec::new(),
                 frames: Vec::new(),
                 replies: 0,
-                agreements_ended: 0,
             },
             micros: 1,
         }
@@ -606,26 +602,24 @@ fn change_key<'id, const POOL: usize>(
         panic!("the access point is linked");
     };
     let KeyPlace::Idle(idle) = linked.key() else {
-        panic!("no command runs");
+        panic!("no key write waits");
     };
     idle.change(key_change(byte), &mut around.turn())
 }
 
-/// Whether the station holds a transmit key: its port key is installed.
+/// Whether the station holds a transmit key: its port key is installed, and
+/// no write waits.
 fn transmit_key<const POOL: usize>(engine: &StationEngine<'_, POOL>) -> bool {
-    matches!(
-        &engine.data,
-        Data::Flowing(super::Running {
-            interface: Interface::Idle {
-                key: StationKey::Installed(..),
-                ..
-            },
-            ..
-        })
-    )
+    match &engine.data {
+        Data::Flowing(running) => {
+            running.keys.place.is() == KeyIs::Installed
+                && running.keys.write_is() == KeyWriteIs::Quiet
+        }
+        Data::Stopped | Data::Stopping(_) => false,
+    }
 }
 
-/// Whether a key's command runs, as the key's view says.
+/// Whether a key's write waits for the air, as the key's view says.
 fn key_changing<'id, const POOL: usize>(engine: &mut StationEngine<'id, POOL>) -> bool {
     let mut data = station_flowing(engine);
     let PeerPlace::Linked(mut linked) = data.peer(ACCESS_POINT) else {
@@ -634,34 +628,87 @@ fn key_changing<'id, const POOL: usize>(engine: &mut StationEngine<'id, POOL>) -
     matches!(linked.key(), KeyPlace::Changing(_))
 }
 
-/// Mutant 5 of the model: a key change done runs the intake. What the
-/// network offered while the key changed waits in its queue, and goes once
-/// the installation ended.
+/// Mutant 5 of the model: a key's write runs the intake. The change waits
+/// for the arena on the air; what the network offered meanwhile waits in
+/// its queue, and goes once the key is written.
 #[test]
-fn a_key_changes_behind_its_command_and_its_end_runs_the_intake() {
+fn a_key_change_waits_for_the_air_and_its_write_runs_the_intake() {
+    running::<StationModel, _>(|run| {
+        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
+        let mut around = station(run, &mut engine, 2, HOUR);
+        around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(around.port.published().len(), 1);
+        let _ = change_key(&mut engine, &mut around, 1);
+        assert!(key_changing(&mut engine), "the arena is on the air");
+        around.net.offer(2, WmmUserPriority::UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(
+            around.port.published().len(),
+            1,
+            "nothing goes while the key's write waits"
+        );
+        assert_eq!(engine.queued(), 1);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        assert_eq!(around.port.published().len(), 2);
+        assert_eq!(engine.queued(), 0);
+        assert!(transmit_key(&engine), "the key is the link's");
+        assert_eq!(around.port.counts().keys_under_air, 0);
+    });
+}
+
+/// The station's pairwise key writes the port took, in order: whether each
+/// left a key installed.
+fn key_writes(around: &Around<'_, StationModel>) -> Vec<bool> {
+    around
+        .port
+        .record()
+        .iter()
+        .filter_map(|programmed| match *programmed {
+            Programmed::Pairwise(VifRole::Station, 0, installed) => Some(installed),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The engine's order of a key's write: a rekey while a chain written under
+/// the installed key is on the air waits for its end, and no key is written
+/// under it. Without the wait the model counts the write.
+#[test]
+fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
         let _ = change_key(&mut engine, &mut around, 1);
-        assert!(key_changing(&mut engine));
+        assert_eq!(key_writes(&around), [true], "the air was quiet");
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
-        assert!(
-            around.port.published().is_empty(),
-            "nothing goes while the key changes"
-        );
-        assert_eq!(engine.queued(), 1);
-        let _ = engine.round(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
         assert_eq!(around.port.published().len(), 1);
-        assert_eq!(engine.queued(), 0);
-        assert!(transmit_key(&engine), "the key is the link's");
+        let _ = change_key(&mut engine, &mut around, 2);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(
+            around.port.counts().keys_under_air,
+            0,
+            "no key is written under the protected chain"
+        );
+        assert!(
+            key_changing(&mut engine),
+            "the protected chain is on the air"
+        );
+        assert_eq!(key_writes(&around), [true]);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        assert_eq!(key_writes(&around), [true, false, true]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
+        assert_eq!(around.port.counts().keys_under_air, 0);
     });
 }
 
 /// Mutants 6 and 19 of the model: no MSDU is taken under a key about to go,
 /// and what the arenas hold unpublished when the key changes goes home. The
-/// key's command waits for the arena on the air, and the arena settles at
+/// key's write waits for the arena on the air, and the arena settles at
 /// its end.
 #[test]
 fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
@@ -678,7 +725,7 @@ fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
         around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        // The key's command waits at the port's barrier; nothing is taken.
+        // The key's write waits for the air; nothing is taken.
         assert!(key_changing(&mut engine));
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);
@@ -1143,21 +1190,18 @@ fn a_section_takes_its_budget_and_owes_a_round_while_more_wait() {
     });
 }
 
-/// A rekey is the installed key's removal and the new one's installation:
-/// the controller is told the installation's end once.
+/// A rekey is the installed key's removal and the new one's installation,
+/// written at once while the air is quiet: the controller is told the
+/// installation's end once.
 #[test]
 fn a_rekey_removes_the_installed_key_and_installs_the_new_one() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
         let _ = change_key(&mut engine, &mut around, 1);
-        let _ = engine.round(&mut around.turn());
         let _ = change_key(&mut engine, &mut around, 2);
-        let _ = engine.round(&mut around.turn());
-        // The removal ended; the installation runs.
-        assert!(key_changing(&mut engine));
-        let _ = engine.round(&mut around.turn());
         assert!(!key_changing(&mut engine));
+        assert_eq!(key_writes(&around), [true, false, true]);
         assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Installed]);
     });
 }
@@ -1193,26 +1237,12 @@ fn a_stop_during_a_rekey_installs_no_new_key() {
     });
 }
 
-/// An installation that expired leaves no key: nothing protected goes, and
-/// the controller is told.
+/// Mutant 17 of the model: a stop does not leave a key's write waiting.
+/// The change that waits for the air is the stopped link's: it is dropped,
+/// the empty slot told, the gate closed, and only then the rights given
+/// back.
 #[test]
-fn an_expired_installation_leaves_the_link_without_a_key() {
-    running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        around.port.expire_next();
-        let _ = change_key(&mut engine, &mut around, 1);
-        let _ = engine.round(&mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Expired]);
-        assert!(!transmit_key(&engine));
-    });
-}
-
-/// Mutant 17 of the model: a stop does not leave a key's command waiting.
-/// The stop waits for the key's end, removes the key, closes the gate, and
-/// only then gives the rights back.
-#[test]
-fn a_stop_during_a_key_change_waits_for_it_removes_the_key_and_closes_the_gate() {
+fn a_stop_during_a_key_change_drops_it_and_closes_the_gate() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
         let mut around = station(run, &mut engine, 2, HOUR);
@@ -1225,7 +1255,9 @@ fn a_stop_during_a_key_change_waits_for_it_removes_the_key_and_closes_the_gate()
         ));
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
-        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        // The change was the stopped link's: it is not installed, and the
+        // empty slot is told.
+        assert_eq!(around.told.keys, [KeyEnd::Removed]);
         let mut answer = DataStop::Going;
         for _ in 0..4 {
             let DataPlace::Stopping(stopping) = engine.data() else {
@@ -1234,7 +1266,8 @@ fn a_stop_during_a_key_change_waits_for_it_removes_the_key_and_closes_the_gate()
             answer = stopping.poll(&mut around.turn());
         }
         assert!(matches!(answer, DataStop::Stopped(_)));
-        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(around.told.keys, [KeyEnd::Removed]);
+        assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert!(around.told.gate.is_some());
     });
 }

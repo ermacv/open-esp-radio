@@ -1,9 +1,9 @@
 //! The transmit gate's proofs and the arbiter's construction authority.
 //!
 //! The gate is closed whenever the data is stopped: an installation's mint
-//! gives it closed ([`GatePool`]), the port opens it on a running radio
-//! ([`TransmitPort::open_gate`](crate::TransmitPort::open_gate)) and the close-gate
-//! command's end gives it closed again.
+//! gives it closed ([`GatePool`]), its place opens it on a running radio
+//! ([`ShutGate::open`](crate::ShutGate::open)) and the gate's closing gives
+//! it closed again ([`ClosingGate::poll`](crate::ClosingGate::poll)).
 
 use oer_protocols_radio_port::{PoolPath, Root, Slot};
 
@@ -122,6 +122,31 @@ impl<'id, Path: PoolPath> GateIssuer<'id, Path> {
     pub fn open(&self, gate: GateClosed<'id, Path>) -> GateOpen<'id, Path> {
         GateOpen { place: gate.place }
     }
+}
+
+/// An installation's gate, closed, minted for its place, which alone opens
+/// and closes it: no issuer.
+pub(crate) fn closed_gate<'id, Path: PoolPath>(
+    builder: oer_protocols_radio_port::PoolBuilder<'id, Path>,
+) -> GateClosed<'id, Path> {
+    let [slot] = builder.into_pools::<oer_protocols_radio_port::Slots<GateKind, 1>>();
+    GateClosed {
+        place: GatePlace { slot },
+    }
+}
+
+/// The gate opened by its place, which alone holds it open
+/// ([`TransmitGate`](crate::TransmitGate)).
+pub(crate) const fn open<'id>(gate: GateClosed<'id>) -> GateOpen<'id> {
+    let GateClosed { place } = gate;
+    GateOpen { place }
+}
+
+/// The gate closed by its place, at its closing's end or at
+/// rest.
+pub(crate) const fn close<'id>(gate: GateOpen<'id>) -> GateClosed<'id> {
+    let GateOpen { place } = gate;
+    GateClosed { place }
 }
 
 /// One gate and its arbiter's unique construction authority.

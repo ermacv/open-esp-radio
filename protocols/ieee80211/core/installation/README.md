@@ -12,12 +12,14 @@ no restart and no reinstall: a port is installed once.
 **A step yields one thing at a time and is resumed with its answer.**
 `Machine::step(input, now)` returns a `Step` that borrows the machine. A
 step that asks carries the right the call takes and a `Resume`, whose one
-method takes the port contract's own answer (`StartPoll`, `RetunePoll`,
-`StopPoll`, `DataStop`, `UnitsHome`, `Retired`) and returns the next step,
+method takes the port contract's own answer (the start's and the retune's
+poll results, `StopPoll`, `DataStop`, `UnitsHome`, `Retired`) and returns
+the next step,
 until the step rests (`Step::Rest`: a wake, with the instant of a
-deadline, or the next round). No answer is an error: a start that failed
-answers the radio stopped, a retune that failed answers the radio opened
-and untuned (`RetunePoll::Untuned`), and a stop always ends. While a step
+deadline, or the next round). A poll's error is an answer too: a start
+that failed (`StartFailed`) leaves the radio stopped and ends the request
+with its cause, a retune that failed (`RetuneFailure`) leaves the radio
+opened and untuned until its stop, and a stop always ends. While a step
 is out the machine cannot be stepped (`tests/ui/second_step.rs`, E0499).
 `drive` in `oer-protocols-ieee80211-runtime` carries a step out for every
 role.

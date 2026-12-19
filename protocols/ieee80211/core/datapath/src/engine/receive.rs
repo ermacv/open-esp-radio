@@ -310,7 +310,7 @@ impl<'id> Receive<'id> {
         links: Links<'_, 'id, F, K, BANKS, WINDOW>,
     ) -> Rest
     where
-        P: DataPlanePort<'id>,
+        P: DataPlanePort<'id, Caps = K>,
         N: Network<P::Memory, P::Lent>,
         C: Told<'id>,
         F: Fn(&RxHeader) -> Option<RxPeer<PEERS>>,
@@ -335,9 +335,14 @@ impl<'id> Receive<'id> {
             // The stop ends the links before its round: the link is none.
             let ended = reorder.link.is_none();
             if ended && agreements.association().is_some() {
-                agreements.clear(&mut (), |handle| round.release(handle));
+                // The frames they retained go back first, undelivered; then
+                // each agreement ends through the port at once.
+                for handle in agreements.held() {
+                    round.release(handle);
+                }
+                agreements.clear(round.link(), &mut ());
             } else if flow == Flow::Flowing {
-                agreements.tick(now, &mut ());
+                agreements.tick(round.link(), now, &mut ());
             } else {
                 // Neither ended nor flowing: the agreements stay as they are.
             }
@@ -384,14 +389,22 @@ impl<'id> Receive<'id> {
                             && let (Some(bssid), Some(association)) = (reorder.bssid, reorder.link)
                         {
                             let mut agreements = reorder.agreements.view();
+                            // A new association ends the agreements of the
+                            // last: the frames they retained go back first,
+                            // undelivered.
+                            if agreements.association() != Some(association) {
+                                for handle in agreements.held() {
+                                    round.release(handle);
+                                }
+                            }
                             let answer = agreements.offer(
+                                round.link(),
                                 now,
                                 association,
                                 bssid,
                                 action,
                                 reorder.admitted,
                                 &mut (),
-                                |handle| round.release(handle),
                             );
                             // Unanswered (no reply place or bank yet): the
                             // peer asks again.

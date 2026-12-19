@@ -71,8 +71,8 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::GateClosed;
 use oer_protocols_ieee80211_contracts_port::life::{
-    Retired, RetuneFailed, RetunePoll, Retuning, Running, StartFailure, StartPoll, Starting,
-    StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure,
+    StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -1145,15 +1145,19 @@ impl<'m, 'id, C: Copy, D, O, K> Port<'m, 'id, C, D, O, K> {
 
 impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStart<D>> {
     /// The port's answer to the start: a running radio's opening goes to
-    /// the data with its rights.
-    pub fn answer(self, answer: StartPoll<'id, O>) -> Step<'m, 'id, C, D, O, K> {
+    /// the data with its rights; a failed start ends the request with its
+    /// cause.
+    pub fn answer(
+        self,
+        answer: Result<StartPoll<'id, O>, StartFailed<'id>>,
+    ) -> Step<'m, 'id, C, D, O, K> {
         let Self {
             port,
             now,
             kind: AskStart { data },
         } = self;
         match answer {
-            StartPoll::Running(running, opened) => {
+            Ok(StartPoll::Running(running, opened)) => {
                 *port.at = At::Running(running);
                 *port.goal = Goal::None;
                 *port.data = Data::Flowing;
@@ -1167,14 +1171,14 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskStart<D>> {
                     ),
                 )
             }
-            StartPoll::Pending(starting) => {
+            Ok(StartPoll::Pending(starting)) => {
                 *port.at = At::Starting(starting, data);
                 port.wake()
             }
-            StartPoll::Stopped(stopped, failure) => {
+            Err(StartFailed { stopped, cause }) => {
                 *port.at = At::Stopped(stopped);
                 *port.data = Data::Stopped(data);
-                port.end(Err(Unreached::StartRefused(failure)), Next::Wake, now)
+                port.end(Err(Unreached::StartRefused(cause)), Next::Wake, now)
             }
         }
     }
@@ -1189,14 +1193,17 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetune<'id>> {
     /// The port's answer to the retune: the data stays as it is. A
     /// confirmed retune gives the gate back, then ends the request; a
     /// failed one waits for the stop, which gives it back.
-    pub fn answer(self, answer: RetunePoll<'id>) -> Step<'m, 'id, C, D, O, K> {
+    pub fn answer(
+        self,
+        answer: Result<RetunePoll<'id>, RetuneFailure<'id>>,
+    ) -> Step<'m, 'id, C, D, O, K> {
         let Self {
             port,
             now,
             kind: AskRetune { gate },
         } = self;
         match answer {
-            RetunePoll::Running(running) => {
+            Ok(RetunePoll::Running(running)) => {
                 *port.at = At::Running(running);
                 Step::Tell(
                     Tell::Gate(gate),
@@ -1208,13 +1215,13 @@ impl<'m, 'id, C: Copy, D, O, K> Resume<'m, 'id, C, D, O, K, AskRetune<'id>> {
                     ),
                 )
             }
-            RetunePoll::Pending(retuning) => {
+            Ok(RetunePoll::Pending(retuning)) => {
                 *port.at = At::Retuning(retuning, gate);
                 port.wake()
             }
-            RetunePoll::Untuned(failed, failure) => {
+            Err(RetuneFailure { failed, cause }) => {
                 *port.at = At::RetuneFailed(failed, gate);
-                port.end(Err(Unreached::StartRefused(failure)), Next::Advance, now)
+                port.end(Err(Unreached::StartRefused(cause)), Next::Advance, now)
             }
         }
     }

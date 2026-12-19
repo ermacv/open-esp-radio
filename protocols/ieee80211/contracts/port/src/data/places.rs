@@ -368,21 +368,22 @@ impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
     }
 
     /// Settle the ended frame: its body goes home and the queue is free
-    /// again. What the holder kept of it comes back.
+    /// again. What the holder kept of it is read by `kept` once the
+    /// settlement is accepted, before the place is free, and ends with
+    /// that state; `kept`'s answer comes back.
     ///
     /// # Errors
     ///
     /// The place, on the air again with the queue's busy right: the queue
     /// did not let the chain go, which the hardware must not do. The port
-    /// raised its indication; the stop takes the right.
-    pub fn settle(
+    /// raised its indication; the stop takes the right. `kept` is not
+    /// called.
+    pub fn settle<R>(
         self,
         port: &mut P,
         home: &mut impl FnMut(P::Memory),
-    ) -> Result<(FreeQueue<'p, 'id, P, T>, T), OneOnAir<'p, 'id, P, T>>
-    where
-        T: Copy,
-    {
+        kept: impl FnOnce(&T) -> R,
+    ) -> Result<(FreeQueue<'p, 'id, P, T>, R), OneOnAir<'p, 'id, P, T>> {
         let place = self.place;
         let queue = place.queue();
         // RIGHTS: an ended view is made of a place whose chain of one
@@ -396,9 +397,9 @@ impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
         };
         match port.settle_one(Sealed::new(), &queue, ended, home) {
             Ok(idle) => {
-                let kept = *data;
+                let read = kept(data);
                 place.state = QueueState::Free(idle);
-                Ok((FreeQueue { place }, kept))
+                Ok((FreeQueue { place }, read))
             }
             Err(busy) => {
                 *flight = Flight::Busy(busy);

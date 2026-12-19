@@ -270,6 +270,16 @@ pub struct Round<'p, 'id, P: ReceivePort<'id>> {
     brand: Brand<'id>,
 }
 
+impl<'id, P: ReceivePort<'id> + crate::LinkCommands<'id>> Round<'_, 'id, P> {
+    /// The round's port lent to the link's writes alone (a receive
+    /// agreement's addition or end, a pairwise key's write), for a step that
+    /// a received frame asks inside the round: the view reaches none of the
+    /// round's own primitives.
+    pub fn link(&mut self) -> &mut impl crate::LinkCommands<'id, Caps = P::Caps> {
+        &mut *self.port
+    }
+}
+
 impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// Open a round over `port`: the per-round work, once.
     pub fn open(port: &'p mut P, now: Instant) -> Self {

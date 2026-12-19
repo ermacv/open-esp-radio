@@ -2,13 +2,14 @@
 //! chains of frames filled and published once on a queue, commands, and
 //! the facts that wake their caller.
 //!
-//! No call returns an error. A call that needs a state takes its right,
+//! No call returns an error. A call that needs a state is lent its right,
 //! each a value of at most two words branded with the installation, built
-//! by this crate alone: the port makes the next right with its
-//! [`PortKey`](crate::life::PortKey).
+//! by this crate alone and kept in its place: a queue's
+//! ([`QueuePlace`]), a slot's ([`KeyPlace`], [`GroupPlace`],
+//! [`AgreementPlace`], [`RulePlace`]) and the gate's ([`TransmitGate`]).
 
 use core::marker::PhantomData;
-use core::task::Context;
+use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_portable_bounded::Index;
@@ -20,12 +21,11 @@ use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_radio_port::ClockError;
 
 use crate::ByCategory;
-use crate::life::{PortBase, PortKey, RadioPort};
+use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
-    AggregateOutcome, AmpduRate, GateClosed, GateOpen, Ieee80211Instant, InterfaceRole, MpduLength,
-    PortRate, Protection, RetryPlan, SingleOutcome, StationHe, SupportedBlockAck, SupportedEdca,
-    TbttEvent,
+    AggregateOutcome, AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, MpduLength, PortRate,
+    Protection, RetryPlan, SingleOutcome, StationHe, SupportedBlockAck, SupportedEdca, TbttEvent,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -290,10 +290,6 @@ impl<'id, L: Layout, M: LongIn<L::Longs>, const SLOTS: usize> ChainOf<'id, L>
     }
 }
 
-right!(
-    /// The one place of a command: the radio's.
-    CommandPlace {}
-);
 interface_right!(
     /// One of the interface's pairwise key places, empty.
     PairwiseSlot { index: u8 }
@@ -355,10 +351,34 @@ indexed!(
     Agreement
 );
 
+/// An interface's receive agreement slots, indexed from zero, made without
+/// an installation's mint: for the tests of a core that holds them, never a
+/// product build.
+#[cfg(feature = "test-support")]
+pub fn forge_agreement_slots<'id, I, const N: usize>() -> [AgreementSlot<'id, I>; N] {
+    const {
+        if N > 256 {
+            panic!("an interface's agreement slots are indexed by one octet");
+        }
+    }
+    core::array::from_fn(|at| AgreementSlot {
+        index: u8::try_from(at).unwrap_or(u8::MAX),
+        brand: PhantomData,
+        interface: PhantomData,
+    })
+}
+
 mod layout;
 pub use layout::{
     Buffers, First, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, LongChains,
     LongIn, LongMarker, Member, RadioLayout, RadioRights, Second,
+};
+mod slots;
+pub use slots::{
+    AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace, ClosingGate,
+    EmptyGroup, EmptyKey, FreeAgreement, GateIs, GateNow, GroupIs, GroupNow, GroupPlace, KeyIs,
+    KeyNow, KeyPlace, LiveAgreement, LiveGroup, LiveKey, OpenGate, RuleIs, RuleNow, RuleOff,
+    RulePlace, RuleSet, ShutGate, TransmitGate,
 };
 mod places;
 pub use places::{
@@ -683,201 +703,7 @@ pub struct Ended<E> {
 /// A long chain's end: its [`ArenaOutcome`] with the frames that went.
 pub(crate) type LongEnded<A, B, D> = Ended<ArenaOutcome<A, B, D>>;
 
-/// A command in progress: its kind and the rights its end returns, `H`
-/// (the gate, a slot, an installed key or agreement), the port's until its
-/// end, which is its kind's ([`CommandPoll`]). The command's values (a key,
-/// a peer, parameters) are consumed when it begins: a port that needs one
-/// across polls keeps it itself. Only a port's key makes one
-/// (`PortKey::began`).
-#[must_use = "a right is the only way to the call that takes it"]
-#[derive(Debug)]
-pub struct InCommand<'id, H> {
-    held: H,
-    brand: Brand<'id>,
-}
-
-/// A command's poll: in progress, or ended with the command's place and its
-/// kind's end.
-#[derive(Debug)]
-pub enum CommandPoll<'id, H, E> {
-    /// In progress; the port's facts wake.
-    Pending(InCommand<'id, H>),
-    /// It ended, with the command's place.
-    Ended(CommandPlace<'id>, E),
-}
-
-/// Close the gate, once what is on the air ended. Its end is the closed
-/// gate; it has no expired end.
-#[derive(Debug)]
-pub struct CloseGate<'id>(pub GateOpen<'id>);
-
-/// A command on a pairwise key place of the interface `I`.
-#[derive(Debug)]
-pub enum PairwiseCommand<'id, I> {
-    /// Install a pairwise key in the empty place.
-    Install {
-        /// The empty slot.
-        slot: PairwiseSlot<'id, I>,
-        /// The peer.
-        peer: IndividualAddress,
-        /// The key.
-        key: Ccmp128Key,
-        /// The association's SPP A-MSDU decision.
-        spp: Spp,
-    },
-    /// Remove the pairwise key.
-    Remove(InstalledPairwise<'id, I>),
-}
-
-/// What a pairwise key command in progress holds: the slot it installs
-/// in, or the key it removes.
-#[derive(Debug)]
-pub enum PairwiseHeld<'id, I> {
-    /// An installation's empty slot.
-    Installing(PairwiseSlot<'id, I>),
-    /// A removal's installed key.
-    Removing(InstalledPairwise<'id, I>),
-}
-
-/// A pairwise key command's end: the slot always comes back.
-#[derive(Debug)]
-pub enum PairwiseEnd<'id, I> {
-    /// The key is installed.
-    Installed(InstalledPairwise<'id, I>),
-    /// The slot is empty: an installation that expired (the port cleared
-    /// the entry) or a removal.
-    Empty(PairwiseSlot<'id, I>),
-}
-
-/// A command on a group key slot of the interface `I`.
-#[derive(Debug)]
-pub enum GroupCommand<'id, I> {
-    /// Install a group key in an empty slot.
-    Install {
-        /// The empty slot.
-        slot: GroupSlot<'id, I>,
-        /// The key's ID.
-        key_id: GroupKeyId,
-        /// The key.
-        key: Ccmp128Key,
-    },
-    /// Replace an installed group key.
-    Replace {
-        /// The installed key.
-        installed: InstalledGroup<'id, I>,
-        /// The new key's ID.
-        key_id: GroupKeyId,
-        /// The new key.
-        key: Ccmp128Key,
-    },
-    /// Make an installed group key the one received under its ID.
-    Select(InstalledGroup<'id, I>),
-    /// Remove a group key.
-    Remove(InstalledGroup<'id, I>),
-}
-
-/// What a group key command in progress holds: its kind and its slot.
-#[derive(Debug)]
-pub enum GroupHeld<'id, I> {
-    /// An installation's empty slot.
-    Installing(GroupSlot<'id, I>),
-    /// A replacement's installed key.
-    Replacing(InstalledGroup<'id, I>),
-    /// A selection's installed key.
-    Selecting(InstalledGroup<'id, I>),
-    /// A removal's installed key.
-    Removing(InstalledGroup<'id, I>),
-}
-
-/// A group key command's end: the slot always comes back.
-#[derive(Debug)]
-pub enum GroupEnd<'id, I> {
-    /// A group key is installed, replaced or selected.
-    Installed(InstalledGroup<'id, I>),
-    /// The slot is empty: an installation, replacement or selection that
-    /// expired (the port cleared the entry), or a removal.
-    Empty(GroupSlot<'id, I>),
-}
-
-/// A command on a receive Block Ack agreement's slot of the interface `I`.
-#[derive(Debug)]
-pub enum AgreementCommand<'id, I, K> {
-    /// Begin a receive Block Ack agreement.
-    Add {
-        /// The empty slot.
-        slot: AgreementSlot<'id, I>,
-        /// The agreement.
-        agreement: SupportedBlockAck<K>,
-    },
-    /// End a receive Block Ack agreement.
-    End(Agreement<'id, I>),
-}
-
-/// What an agreement command in progress holds: the slot it adds in, or
-/// the agreement it ends.
-#[derive(Debug)]
-pub enum AgreementHeld<'id, I> {
-    /// An addition's empty slot.
-    Adding(AgreementSlot<'id, I>),
-    /// An end's running agreement.
-    Ending(Agreement<'id, I>),
-}
-
-/// An agreement command's end: the slot always comes back.
-#[derive(Debug)]
-pub enum AgreementEnd<'id, I> {
-    /// An agreement runs.
-    Added(Agreement<'id, I>),
-    /// The slot is empty: an addition that expired, or an end.
-    Empty(AgreementSlot<'id, I>),
-}
-
-/// A command on the interface `I`'s receive rule.
-pub enum ReceiveCommand<'id, I: InterfaceRole, K> {
-    /// Set the interface's own address and its rule.
-    Set {
-        /// The rule, off.
-        off: ReceiveOff<'id, I>,
-        /// The interface's own address.
-        address: IndividualAddress,
-        /// The rule.
-        rule: I::Receive<K>,
-    },
-    /// Change the rule of the set interface.
-    Change {
-        /// The rule, set.
-        receiving: Receiving<'id, I>,
-        /// The new rule.
-        rule: I::Receive<K>,
-    },
-    /// End the rule: the address and the rule leave the hardware.
-    End(Receiving<'id, I>),
-}
-
-/// What a receive command in progress holds: its kind and the rule's
-/// right.
-#[derive(Debug)]
-pub enum ReceiveHeld<'id, I> {
-    /// A setting's rule, off.
-    Setting(ReceiveOff<'id, I>),
-    /// A change's rule, set.
-    Changing(Receiving<'id, I>),
-    /// An end's rule, set.
-    Ending(Receiving<'id, I>),
-}
-
-/// A receive command's end: the right always comes back, set or off.
-#[derive(Debug)]
-pub enum ReceiveEnd<'id, I> {
-    /// The rule is set: a setting or a change took effect.
-    Receiving(Receiving<'id, I>),
-    /// The rule is off: an end, or a setting or a change that expired (the
-    /// port cleared the address and the rule, the hardware as before the
-    /// setting).
-    Off(ReceiveOff<'id, I>),
-}
-
-/// A command of values: it carries no right.
+/// A write of values: it carries no right.
 pub enum ValueCommand<K> {
     /// Set the station's EDCA parameters.
     SetEdca(SupportedEdca<K>),
@@ -885,26 +711,6 @@ pub enum ValueCommand<K> {
     SetBssColor(oer_protocols_ieee80211_wire::he::BssColor),
     /// Set the station's HE state.
     SetHe(StationHe),
-}
-
-/// What a command of values in progress holds: its kind alone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ValueKind {
-    /// The station's EDCA parameters set.
-    SetEdca,
-    /// The BSS color set.
-    SetBssColor,
-    /// The station's HE state set.
-    SetHe,
-}
-
-/// A command of values' end.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ValueEnd {
-    /// It took effect.
-    Done,
-    /// It did not take effect within its bound.
-    Expired,
 }
 
 /// What receives what a port's service tells: the TBTT. Every chain's end
@@ -1093,64 +899,58 @@ pub trait TransmitPort<'id>: PortBase<'id> {
     /// Serve the transmit facts: the queues' next, the TBTT.
     fn serve(&mut self, facts: TxFacts, tbtt: Signal, now: Instant, sink: &mut impl PortSink);
 
-    /// Open the closed gate.
-    fn open_gate(&mut self, gate: GateClosed<'id>) -> GateOpen<'id>;
+    /// The gate the radio's controller lent was opened: from now chains
+    /// go. The gate's place calls it ([`TransmitGate`]).
+    fn gate_opened(&mut self, token: Sealed, gate: &GateOpen<'id>);
 
-    /// Begin closing the gate.
-    fn begin_close(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: CloseGate<'id>,
-        now: Instant,
-    ) -> InCommand<'id, GateOpen<'id>>;
+    /// Begin closing the gate: nothing new goes from now.
+    fn begin_close(&mut self, token: Sealed, gate: &GateOpen<'id>, now: Instant);
 
-    /// Poll the gate's closing.
+    /// Poll the gate's closing: ready once what is on the air ended.
     fn poll_close(
         &mut self,
-        command: InCommand<'id, GateOpen<'id>>,
+        token: Sealed,
+        gate: &GateOpen<'id>,
         now: Instant,
         sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, GateOpen<'id>, GateClosed<'id>>;
+    ) -> Poll<()>;
 }
 
-/// The commands ordered against a link's frames: its pairwise key and
-/// its agreements. The data engine issues them in its turn.
+/// The writes ordered against a link's frames: its pairwise key and its
+/// agreements. Each answers at once, lent its slot's right by the slot's
+/// place ([`KeyPlace`], [`AgreementPlace`]); the engine orders them
+/// against what is on the air.
 pub trait LinkCommands<'id>: PortBase<'id> {
-    /// Begin a pairwise key command.
-    fn begin_pairwise<I: InterfaceRole>(
+    /// Install `key` for `peer` in the empty `slot`, with the association's
+    /// SPP A-MSDU decision `spp`.
+    fn install_pairwise<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: PairwiseCommand<'id, I>,
-        now: Instant,
-    ) -> InCommand<'id, PairwiseHeld<'id, I>>;
+        token: Sealed,
+        slot: &PairwiseSlot<'id, I>,
+        peer: IndividualAddress,
+        key: &Ccmp128Key,
+        spp: Spp,
+    );
 
-    /// Poll a pairwise key command.
-    fn poll_pairwise<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, PairwiseHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, PairwiseHeld<'id, I>, PairwiseEnd<'id, I>>;
+    /// Remove the installed pairwise `key`.
+    fn remove_pairwise<I: InterfaceRole>(&mut self, token: Sealed, key: &InstalledPairwise<'id, I>);
 
-    /// Begin an agreement command.
-    fn begin_agreement<I: InterfaceRole>(
+    /// Add the receive Block Ack `agreement` in the empty `slot`.
+    fn add_agreement<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: AgreementCommand<'id, I, Self::Caps>,
-        now: Instant,
-    ) -> InCommand<'id, AgreementHeld<'id, I>>;
+        token: Sealed,
+        slot: &AgreementSlot<'id, I>,
+        agreement: &SupportedBlockAck<Self::Caps>,
+    );
 
-    /// Poll an agreement command.
-    fn poll_agreement<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, AgreementHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, AgreementHeld<'id, I>, AgreementEnd<'id, I>>;
+    /// End the running receive Block Ack `agreement`.
+    fn end_agreement<I: InterfaceRole>(&mut self, token: Sealed, agreement: &Agreement<'id, I>);
 }
 
-/// The commands the radio's controller issues: group keys, an
-/// interface's receive rule, values, and the radio clock's reading.
+/// The writes the radio's controller asks for: group keys, an interface's
+/// receive rule, values, and the radio clock's reading. Each answers at
+/// once, lent its slot's right by the slot's place ([`GroupPlace`],
+/// [`RulePlace`]).
 pub trait ControlCommands<'id>: PortBase<'id> {
     /// A reading of the port's radio clock.
     ///
@@ -1159,53 +959,53 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// The clock cannot be read now.
     fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError>;
 
-    /// Begin a group key command.
-    fn begin_group<I: InterfaceRole>(
+    /// Install `key` under `key_id` in the empty group `slot`.
+    fn install_group<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: GroupCommand<'id, I>,
-        now: Instant,
-    ) -> InCommand<'id, GroupHeld<'id, I>>;
+        token: Sealed,
+        slot: &GroupSlot<'id, I>,
+        key_id: GroupKeyId,
+        key: &Ccmp128Key,
+    );
 
-    /// Poll a group key command.
-    fn poll_group<I: InterfaceRole>(
+    /// Replace the installed group key by `key` under `key_id`.
+    fn replace_group<I: InterfaceRole>(
         &mut self,
-        command: InCommand<'id, GroupHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, GroupHeld<'id, I>, GroupEnd<'id, I>>;
+        token: Sealed,
+        installed: &InstalledGroup<'id, I>,
+        key_id: GroupKeyId,
+        key: &Ccmp128Key,
+    );
 
-    /// Begin a command on an interface's receive rule.
-    fn begin_receive<I: InterfaceRole>(
-        &mut self,
-        place: CommandPlace<'id>,
-        command: ReceiveCommand<'id, I, Self::Caps>,
-        now: Instant,
-    ) -> InCommand<'id, ReceiveHeld<'id, I>>;
+    /// Make the installed group key the one received under its ID.
+    fn select_group<I: InterfaceRole>(&mut self, token: Sealed, installed: &InstalledGroup<'id, I>);
 
-    /// Poll a receive command.
-    fn poll_receive<I: InterfaceRole>(
-        &mut self,
-        command: InCommand<'id, ReceiveHeld<'id, I>>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, ReceiveHeld<'id, I>, ReceiveEnd<'id, I>>;
+    /// Remove the installed group key.
+    fn remove_group<I: InterfaceRole>(&mut self, token: Sealed, installed: &InstalledGroup<'id, I>);
 
-    /// Begin a command of values.
-    fn begin_value(
+    /// Set the interface's own `address` and its receive `rule`.
+    fn set_receive<I: InterfaceRole>(
         &mut self,
-        place: CommandPlace<'id>,
-        command: ValueCommand<Self::Caps>,
-        now: Instant,
-    ) -> InCommand<'id, ValueKind>;
+        token: Sealed,
+        off: &ReceiveOff<'id, I>,
+        address: IndividualAddress,
+        rule: &I::Receive<Self::Caps>,
+    );
 
-    /// Poll a command of values.
-    fn poll_value(
+    /// Change the set interface's receive rule.
+    fn change_receive<I: InterfaceRole>(
         &mut self,
-        command: InCommand<'id, ValueKind>,
-        now: Instant,
-        sink: &mut impl PortSink,
-    ) -> CommandPoll<'id, ValueKind, ValueEnd>;
+        token: Sealed,
+        receiving: &Receiving<'id, I>,
+        rule: &I::Receive<Self::Caps>,
+    );
+
+    /// End the interface's receive rule: its address and its rule leave
+    /// the hardware.
+    fn end_receive<I: InterfaceRole>(&mut self, token: Sealed, receiving: &Receiving<'id, I>);
+
+    /// Write values.
+    fn set_values(&mut self, values: ValueCommand<Self::Caps>);
 }
 
 /// What wakes the radio's level task: the port's facts and the instant
@@ -1271,147 +1071,8 @@ impl Sealed {
     }
 }
 
-impl<'id> PortKey<'id> {
-    /// A command began: the place and what it holds are the port's.
-    pub fn began<H>(&self, place: CommandPlace<'id>, held: H) -> InCommand<'id, H> {
-        let CommandPlace { brand } = place;
-        InCommand { held, brand }
-    }
-
-    /// What the command in progress holds, read.
-    pub const fn held<'c, H>(&self, command: &'c InCommand<'id, H>) -> &'c H {
-        &command.held
-    }
-
-    /// A command ended: its place back, and what it held, which its end
-    /// returns.
-    pub fn command_ended<H>(&self, command: InCommand<'id, H>) -> (CommandPlace<'id>, H) {
-        let InCommand { held, brand } = command;
-        (CommandPlace { brand }, held)
-    }
-
-    /// The pairwise key installed.
-    pub const fn pairwise_installed<I>(
-        &self,
-        slot: PairwiseSlot<'id, I>,
-    ) -> InstalledPairwise<'id, I> {
-        let PairwiseSlot {
-            index,
-            brand,
-            interface,
-        } = slot;
-        InstalledPairwise {
-            index,
-            brand,
-            interface,
-        }
-    }
-
-    /// The pairwise key removed.
-    pub const fn pairwise_removed<I>(
-        &self,
-        key: InstalledPairwise<'id, I>,
-    ) -> PairwiseSlot<'id, I> {
-        let InstalledPairwise {
-            index,
-            brand,
-            interface,
-        } = key;
-        PairwiseSlot {
-            index,
-            brand,
-            interface,
-        }
-    }
-
-    /// A group key installed.
-    pub const fn group_installed<I>(&self, slot: GroupSlot<'id, I>) -> InstalledGroup<'id, I> {
-        let GroupSlot {
-            index,
-            brand,
-            interface,
-        } = slot;
-        InstalledGroup {
-            index,
-            brand,
-            interface,
-        }
-    }
-
-    /// A group key removed, or a change of it that expired.
-    pub const fn group_removed<I>(&self, key: InstalledGroup<'id, I>) -> GroupSlot<'id, I> {
-        let InstalledGroup {
-            index,
-            brand,
-            interface,
-        } = key;
-        GroupSlot {
-            index,
-            brand,
-            interface,
-        }
-    }
-
-    /// An agreement added.
-    pub const fn agreement_added<I>(&self, slot: AgreementSlot<'id, I>) -> Agreement<'id, I> {
-        let AgreementSlot {
-            index,
-            brand,
-            interface,
-        } = slot;
-        Agreement {
-            index,
-            brand,
-            interface,
-        }
-    }
-
-    /// The receive rule set.
-    pub const fn receive_set<I>(&self, off: ReceiveOff<'id, I>) -> Receiving<'id, I> {
-        let ReceiveOff { brand, interface } = off;
-        Receiving { brand, interface }
-    }
-
-    /// The receive rule off: an end, or a setting or a change that expired.
-    pub const fn receive_ended<I>(&self, receiving: Receiving<'id, I>) -> ReceiveOff<'id, I> {
-        let Receiving { brand, interface } = receiving;
-        ReceiveOff { brand, interface }
-    }
-
-    /// An agreement ended.
-    pub const fn agreement_ended<I>(&self, agreement: Agreement<'id, I>) -> AgreementSlot<'id, I> {
-        let Agreement {
-            index,
-            brand,
-            interface,
-        } = agreement;
-        AgreementSlot {
-            index,
-            brand,
-            interface,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    /// A command in progress holds its kind and the rights its end
-    /// returns, no value: each token is at most a byte or two.
-    #[test]
-    fn a_command_in_progress_holds_its_kind_and_rights_alone() {
-        use core::mem::size_of;
-        let sizes = [
-            size_of::<InCommand<'static, GateOpen<'static>>>(),
-            size_of::<InCommand<'static, PairwiseHeld<'static, crate::Station>>>(),
-            size_of::<InCommand<'static, GroupHeld<'static, crate::Station>>>(),
-            size_of::<InCommand<'static, AgreementHeld<'static, crate::Station>>>(),
-            size_of::<InCommand<'static, ValueKind>>(),
-        ];
-        std::println!("tokens: close, pairwise, group, agreement, value: {sizes:?}");
-        assert!(sizes.iter().all(|size| *size <= 2));
-        assert!(size_of::<PairwiseHeld<'static, crate::Station>>() < size_of::<Ccmp128Key>());
-    }
-
     use super::*;
     use crate::ByCategory;
     extern crate std;

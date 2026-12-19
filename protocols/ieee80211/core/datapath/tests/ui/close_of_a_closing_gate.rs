@@ -6,11 +6,10 @@ use oer_protocols_ieee80211_testing_model::{MODEL_CHAIN_SLOTS, MODEL_AGREEMENTS,
 pub type Station<'id, T> =
     Engine<'id, ModelPort<'id, StationModel>, Arenas, T, 1, 8, MODEL_GROUPS, MODEL_AGREEMENTS, MODEL_CHAIN_SLOTS, 7>;
 
-// An open gate offers no closing while a receive agreement's command runs:
-// the controller asks again after the agreement's end.
+// A closing gate offers no second closing: it ends in the port.
 pub fn close<T: TxKey>(engine: &mut Station<'_, T>) {
     if let DataPlace::Flowing(mut data) = engine.data()
-        && let GatePlace::OpenAgreeing(gate) = data.gate()
+        && let GatePlace::Closing(gate) = data.gate()
     {
         let _ = &gate;
         #[cfg(ui_reject)]
