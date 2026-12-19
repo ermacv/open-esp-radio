@@ -539,16 +539,33 @@ fn station<'id, const POOL: usize, const P: usize, const W: usize>(
     attempts: u8,
     lifetime: Duration,
 ) -> Around<'id, StationModel, P> {
+    station_with_radio(run, engine, attempts, lifetime).0
+}
+
+/// [`station`], with the running radio and its stop's right.
+fn station_with_radio<'id, const POOL: usize, const P: usize, const W: usize>(
+    run: Running<'id, StationModel, P>,
+    engine: &mut StationEngineOn<'id, POOL, P, W>,
+    attempts: u8,
+    lifetime: Duration,
+) -> (
+    Around<'id, StationModel, P>,
+    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+) {
     let Running {
         port,
         data: rights,
+        idle,
         gate,
+        running,
+        right,
     } = run;
     let mut around = Around::new(port);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(rights);
+    let mut flowing = data.flows(rights, idle);
     let GatePlace::Shut(shut) = flowing.gate() else {
         panic!("the gate is shut");
     };
@@ -562,7 +579,7 @@ fn station<'id, const POOL: usize, const P: usize, const W: usize>(
         max_subframes: 8,
         max_length: 65_535,
     });
-    around
+    (around, running, right)
 }
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -1282,14 +1299,17 @@ fn a_station_under_an_agreement_aggregates_within_its_window() {
 fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
     running::<StationModel, _>(|run| {
         let Running {
-            port, data: rights, ..
+            port,
+            data: rights,
+            idle,
+            ..
         } = run;
         let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
         let mut around = Around::new(port);
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("stopped");
         };
-        let _ = data.flows(rights);
+        let _ = data.flows(rights, idle);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.net.home, [1]);
@@ -1502,7 +1522,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
 fn a_stop_with_an_arena_on_the_air_ends_once_it_ended_and_the_gate_closed() {
     running::<StationModel, _>(|run| {
         let mut engine = StationEngine::<'_, 8>::new(4, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let (mut around, running, mut right) = station_with_radio(run, &mut engine, 2, HOUR);
         for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
@@ -1519,17 +1539,19 @@ fn a_stop_with_an_arena_on_the_air_ends_once_it_ended_and_the_gate_closed() {
         let DataPlace::Stopping(stopping) = engine.data() else {
             panic!("the data is stopping");
         };
-        let DataStop::Stopped(stopped) = stopping.poll(&mut around.turn()) else {
+        let DataStop::Stopped((stopped, given)) = stopping.poll(&mut around.turn()) else {
             panic!("the air ended and the gate closed");
         };
         assert_eq!(around.net.home, [3, 2, 1]);
         assert!(around.told.gate.is_some());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
-        // The data flows again with its rights.
+        // The data flows again with its rights, over the radio's next
+        // opening.
+        let (_running, idle) = crate::model::cycle(&mut around.port, running, &mut right, given);
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows(stopped);
+        let _ = data.flows(stopped, idle);
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
@@ -1543,13 +1565,15 @@ fn access_point<'id, const PEERS: usize, const POOL: usize>(
     let Running {
         port,
         data: rights,
+        idle,
         gate,
+        ..
     } = run;
     let mut around = Around::new(port);
     let DataPlace::Stopped(data) = engine.data() else {
         panic!("a new engine's data is stopped");
     };
-    let mut flowing = data.flows(rights);
+    let mut flowing = data.flows(rights, idle);
     let GatePlace::Shut(shut) = flowing.gate() else {
         panic!("the gate is shut");
     };
@@ -1796,6 +1820,53 @@ fn an_access_points_stop_waits_for_its_singles_and_every_right_comes_home() {
     });
 }
 
+/// A single whose queue does not let it go at its settlement: the port
+/// raises its indication, the queue is on the air again, nothing comes
+/// home, and the data's stop gives the queue's right to the radio's stop
+/// busy, as the port answered it.
+#[test]
+fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_right_busy() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
+        let mut around = access_point(run, &mut engine);
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        around
+            .port
+            .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let lane = match &engine.data {
+            Data::Flowing(running) => running.form.lanes.at(BEST_EFFORT).now(),
+            _ => panic!("the data flows"),
+        };
+        assert_eq!(lane, QueueIs::One, "the queue is on the air again");
+        assert!(around.net.home.is_empty(), "nothing came home");
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        assert_eq!(
+            oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut around.port, &mut cx)
+                .needs_stop,
+            Signal::Raised,
+            "the port raised its indication"
+        );
+        let _ = ap_flowing(&mut engine).stop(&mut around.turn());
+        let DataPlace::Stopping(stopping) = engine.data() else {
+            panic!("the data is stopping");
+        };
+        let DataStop::Stopped((_rights, closing)) = stopping.poll(&mut around.turn()) else {
+            panic!("the stop does not wait for the air");
+        };
+        assert!(
+            matches!(
+                closing.at(BEST_EFFORT),
+                oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_)
+            ),
+            "the radio's stop takes the queue's right busy"
+        );
+        assert!(around.net.home.is_empty(), "the single stays the port's");
+    });
+}
+
 /// The engine's host size for an access point's clients: a figure for the
 /// report, not a gate (`tasks/114`, O8).
 #[test]
@@ -1818,7 +1889,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     type Station = super::Running<
         'static,
         Arenas,
-        ModelCaps,
+        ModelPort<'static, StationModel>,
         Key,
         1,
         MODEL_GROUPS,
@@ -1829,7 +1900,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     type Ap = super::Running<
         'static,
         Singles,
-        ModelCaps,
+        ModelPort<'static, AccessPointModel<2>>,
         Key,
         2,
         MODEL_GROUPS,
@@ -1844,11 +1915,14 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         size_of::<StationLink<ModelLink>>(),
         size_of::<StationEntry<ModelLink>>(),
         size_of::<ClientLink<ModelLink>>(),
-        size_of::<DataPlane<'static, ModelCaps, MODEL_CHAIN_SLOTS>>(),
+        size_of::<DataPlane<'static, ModelPort<'static, StationModel>, MODEL_CHAIN_SLOTS>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(size_of::<DataPlane<'static, ModelCaps, MODEL_CHAIN_SLOTS>>() <= size_of::<Station>());
+    assert!(
+        size_of::<DataPlane<'static, ModelPort<'static, StationModel>, MODEL_CHAIN_SLOTS>>()
+            <= size_of::<Station>()
+    );
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the

@@ -52,11 +52,11 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, First, FrameSet,
-    GateOpen, HEADROOM, HeaderLen, Ieee80211Capabilities, Layout, LongChain, LongIn, LongIs,
-    LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue, QueueNow,
-    QueuePlaces, RetryPlan, RxMetadata, Second, SingleEnd, SingleOutcome, SingleResponse,
-    TransmitPort, TxEstimate, TxFacts, TxOutcome,
+    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, ByCategory,
+    DataPlanePort, First, FrameSet, GateOpen, HEADROOM, HeaderLen, Layout, LongAtStop, LongChain,
+    LongIn, LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate,
+    Queue, QueueNow, QueuePlaces, RadioPort, RetryPlan, RxMetadata, Second, SingleEnd,
+    SingleOutcome, SingleResponse, TransmitPort, TxEstimate, TxFacts, TxOutcome,
 };
 use oer_protocols_ieee80211_core_upper_mac::{
     qos::AcAdmission,
@@ -633,9 +633,17 @@ const fn subframe(psdu: u16) -> u32 {
     ((psdu as u32).saturating_add(3) & !3).saturating_add(DELIMITER)
 }
 
+/// What the data's stop gives back: the long chains, the queues' handles
+/// and what the port's close gave of their rights.
+pub type PlaneHome<'id, P, const SLOTS: usize> = (
+    LongPair<'id, SLOTS>,
+    ByCategory<Queue<'id>>,
+    <P as RadioPort<'id>>::Closing,
+);
+
 /// The connected station's data plane over a port's two chains of `SLOTS`,
 /// with the four transmit queues' rights.
-pub struct DataPlane<'id, K, const SLOTS: usize> {
+pub struct DataPlane<'id, P: TransmitPort<'id>, const SLOTS: usize> {
     linkage: Linkage,
     /// The generation of the current link, which each book records.
     epoch: u32,
@@ -646,10 +654,10 @@ pub struct DataPlane<'id, K, const SLOTS: usize> {
     limits: [Option<PpduLimit>; 8],
     /// Each TID's sequence number after the last MPDU the link's data drew.
     next: [Option<SequenceNumber>; 8],
-    first: ArenaBook<'id, K>,
-    second: ArenaBook<'id, K>,
+    first: ArenaBook<'id, P::Caps>,
+    second: ArenaBook<'id, P::Caps>,
     /// The two long chains' places, each beside its book, and the queues'.
-    places: Places<'id, SLOTS>,
+    places: Places<'id, P, SLOTS>,
 }
 
 /// Where the plane's two long chains are while one is not idle: what the
@@ -680,10 +688,10 @@ type EndOf<'id, P> = (
 
 /// The plane's places: its two long chains', each of its marker's type,
 /// and the four queues'.
-struct Places<'id, const SLOTS: usize> {
+struct Places<'id, P: TransmitPort<'id>, const SLOTS: usize> {
     first: LongPlace<'id, First, SLOTS>,
     second: LongPlace<'id, Second, SLOTS>,
-    queues: QueuePlaces<'id>,
+    queues: QueuePlaces<'id, P>,
 }
 
 /// The place of the long chain of `side`, lent as `$right`, and the
@@ -709,12 +717,13 @@ macro_rules! on_side {
     }};
 }
 
-impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// The plane of flowing data, with the installation's two idle long
     /// chains, each beside its book, and the four queues; it holds no link.
     pub fn new(
         chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
-        queues: [Queue<'id>; 4],
+        queues: ByCategory<Queue<'id>>,
+        rights: ByCategory<P::QueueIdle>,
     ) -> Self {
         let (first, second) = chains;
         Self {
@@ -728,7 +737,7 @@ impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
             places: Places {
                 first: LongPlace::new(first),
                 second: LongPlace::new(second),
-                queues: QueuePlaces::new(queues),
+                queues: QueuePlaces::new(queues, rights),
             },
         }
     }
@@ -741,9 +750,10 @@ impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
         }
     }
 
-    /// Whether the chain of `side` is on the air.
+    /// Whether the chain of `side` is on the air, or ended and not yet
+    /// settled.
     const fn side_on_air(&self, side: ArenaSide) -> bool {
-        matches!(self.now(side), LongIs::OnAir(..))
+        matches!(self.now(side), LongIs::OnAir(..) | LongIs::Ended(..))
     }
 
     /// The chain of `side` is the standby: it is not on the air and takes
@@ -759,7 +769,7 @@ impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
     }
 
     /// The book of the chain of `side`.
-    const fn side_book(&self, side: ArenaSide) -> &ArenaBook<'id, K> {
+    const fn side_book(&self, side: ArenaSide) -> &ArenaBook<'id, P::Caps> {
         match side {
             ArenaSide::First => &self.first,
             ArenaSide::Second => &self.second,
@@ -767,7 +777,7 @@ impl<'id, K, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
     }
 }
 
-impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// The link, when the plane holds one.
     pub(crate) const fn current(&self) -> Option<&DataLink> {
         match &self.linkage {
@@ -788,7 +798,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// engine's search: no lifetime expires within its bounds.
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
-        let book = |book: &ArenaBook<'id, K>, right: std::string::String| {
+        let book = |book: &ArenaBook<'id, P::Caps>, right: std::string::String| {
             let frames: std::vec::Vec<(u8, u16, u8)> = book
                 .held()
                 .map(|(position, frame)| (position.0, frame.psdu, frame.attempts))
@@ -819,24 +829,39 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         )
     }
 
-    /// Whether the plane may give its places back: both long chains idle,
-    /// so that no queue is carried. `Err` names where each chain is.
+    /// Whether the plane may give its places back: no long chain open, so
+    /// that each is idle or on the air, as the data's stop gives it. `Err`
+    /// names where each chain is.
     pub const fn givable(&self) -> Result<(), Holding> {
         match (self.places.first.now(), self.places.second.now()) {
-            (LongIs::Idle, LongIs::Idle) => Ok(()),
-            (first, second) => Err(Holding { first, second }),
+            (LongIs::Open(_), _) | (_, LongIs::Open(_)) => Err(Holding {
+                first: self.places.first.now(),
+                second: self.places.second.now(),
+            }),
+            (_, _) => Ok(()),
         }
     }
 
-    /// The two long chains and the four queues back, when both chains are
-    /// idle: the data stops, and the plane with it. `Err` gives the plane
-    /// back whole while a chain holds frames or is on the air; its caller
+    /// The two long chains, the four queues and the port's closing of each
+    /// queue's right as it is, when no chain is open: the data stops, and the plane with it. It
+    /// does not wait for the air: a chain on the air keeps its frames in
+    /// the port's chain, its queue's right busy; each of its frames is
+    /// lost to the data, the prefix that went as
+    /// [`DataLoss::Indeterminate`], the rest as [`DataLoss::LeftBehind`].
+    /// `Err` gives the plane back whole while a chain is open; its caller
     /// asks [`DataPlane::givable`] first, so that a "not yet" moves nothing.
     #[expect(
         clippy::result_large_err,
         reason = "the refusal gives the plane back by value: a move of state the rule \"State stays in its place\" counts as debt"
     )]
-    pub fn into_rights(self) -> Result<(LongPair<'id, SLOTS>, [Queue<'id>; 4]), Self> {
+    pub fn into_rights(
+        self,
+        port: &mut P,
+        events: &mut impl EventSink<DataEvent>,
+    ) -> Result<PlaneHome<'id, P, SLOTS>, Self>
+    where
+        P: DataPlanePort<'id>,
+    {
         let Self {
             linkage,
             epoch,
@@ -852,34 +877,56 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
             second,
             queues,
         } = places;
-        match (first.into_idle(), second.into_idle(), queues.into_queues()) {
-            (Ok(first), Ok(second), Ok(queues)) => Ok(((first, second), queues)),
-            (first, second, queues) => Err(Self {
-                linkage,
-                epoch,
-                rate,
-                limits,
-                next,
-                first: first_book,
-                second: second_book,
-                places: Places {
-                    first: first.map_or_else(|place| place, LongPlace::new),
-                    second: second.map_or_else(|place| place, LongPlace::new),
-                    queues: queues.map_or_else(|queues| queues, QueuePlaces::new),
-                },
-            }),
+        let counts = [first_book.count(), second_book.count()];
+        let back = |first, second, queues| Self {
+            linkage,
+            epoch,
+            rate,
+            limits,
+            next,
+            first: first_book,
+            second: second_book,
+            places: Places {
+                first,
+                second,
+                queues,
+            },
+        };
+        let (first, second) = match (first.at_stop(), second.at_stop()) {
+            (Ok(first), Ok(second)) => (first, second),
+            (first, second) => {
+                return Err(back(
+                    first.map_or_else(|place| place, LongAtStop::into_place),
+                    second.map_or_else(|place| place, LongAtStop::into_place),
+                    queues,
+                ));
+            }
+        };
+        let (queues, closing) = queues.close(port, |()| {});
+        for (now, count) in [first.now(), second.now()].into_iter().zip(counts) {
+            let went = match now {
+                LongIs::OnAir(sent, _) | LongIs::Ended(sent, _) => sent,
+                LongIs::Idle | LongIs::Open(_) => continue,
+            };
+            for _ in 0..went {
+                report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
+            }
+            for _ in went..count {
+                report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+            }
         }
+        Ok(((first.into_chain(), second.into_chain()), queues, closing))
     }
 
     /// The book of the arena of `side`: each book is its own arena's.
-    const fn book(&self, side: ArenaSide) -> &ArenaBook<'id, K> {
+    const fn book(&self, side: ArenaSide) -> &ArenaBook<'id, P::Caps> {
         match side {
             ArenaSide::First => &self.first,
             ArenaSide::Second => &self.second,
         }
     }
 
-    const fn book_mut(&mut self, side: ArenaSide) -> &mut ArenaBook<'id, K> {
+    const fn book_mut(&mut self, side: ArenaSide) -> &mut ArenaBook<'id, P::Caps> {
         match side {
             ArenaSide::First => &mut self.first,
             ArenaSide::Second => &mut self.second,
@@ -924,7 +971,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// network through `returned`, counted, and the link's place, its
     /// agreements' windows with it, is free again. The arena on the air
     /// settles at its end, its frames released.
-    pub fn stop<P: TransmitPort<'id, Caps = K>>(
+    pub fn stop(
         &mut self,
         port: &mut P,
         mut returned: impl FnMut(P::Memory),
@@ -945,7 +992,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// the frames written under the link's key before a new one replaces it
     /// carry that key's packet numbers. What went home, a TID each, in
     /// [`WmmUserPriority::select`]'s order.
-    pub fn withdraw_unpublished<P: TransmitPort<'id, Caps = K>>(
+    pub fn withdraw_unpublished(
         &mut self,
         port: &mut P,
         mut returned: impl FnMut(P::Memory),
@@ -1020,7 +1067,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
 
     /// Return every frame the arena of `side` holds while it is not on the
     /// air; its right goes back to idle.
-    fn withdraw<P: TransmitPort<'id, Caps = K>>(
+    fn withdraw(
         &mut self,
         port: &mut P,
         side: ArenaSide,
@@ -1106,14 +1153,14 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     }
 }
 
-impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// Take `msdu`, admitted at `now`, into the standby arena of `port` as
     /// one MPDU of the port's `link`: its body stays in place and its front
     /// is written into the headroom from the link's template, with the next
     /// sequence number of its TID in `numbers` and, on a protected link,
     /// the CCMP header of `key`'s next packet number. No sequence number
     /// is drawn for an MSDU that waits or is refused.
-    pub fn intake<P: TransmitPort<'id, Caps = K>, T: TxKey>(
+    pub fn intake<T: TxKey>(
         &mut self,
         port: &mut P,
         link: &P::Link<oer_protocols_ieee80211_contracts_port::Station>,
@@ -1162,7 +1209,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         };
         let mpdu = header.prefix_len().checked_add(payload);
         let (Some(length), Some(octets), Some(psdu)) = (
-            mpdu.and_then(MpduLength::<K>::new),
+            mpdu.and_then(MpduLength::<P::Caps>::new),
             mpdu.and_then(|mpdu| aggregate::subframe_octets(mpdu, protection)),
             mpdu.and_then(|mpdu| mpdu.checked_add(mic)?.checked_add(FCS_LEN))
                 .and_then(|psdu| u16::try_from(psdu).ok()),
@@ -1267,12 +1314,12 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
     /// A-MPDU under the TID's agreement, else a single MPDU of its first
     /// frame. The plan that went; `None` while an arena is on the air, none
     /// holds a frame, or `how` gives nothing of the plan's kind.
-    pub fn publication<P: TransmitPort<'id, Caps = K>>(
+    pub fn publication(
         &mut self,
         port: &mut P,
         gate: &GateOpen<'id>,
         now: Instant,
-        how: &mut impl PlanRates<'id, K>,
+        how: &mut impl PlanRates<'id, P::Caps>,
     ) -> Option<PpduPlan>
     where
         P::Layout: Layout<Longs = (First, Second)>,
@@ -1283,13 +1330,13 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
 
     /// The publication of the arena of `side`, which holds a frame and is
     /// open.
-    fn publication_of<P: TransmitPort<'id, Caps = K>>(
+    fn publication_of(
         &mut self,
         port: &mut P,
         gate: &GateOpen<'id>,
         now: Instant,
         side: ArenaSide,
-        how: &mut impl PlanRates<'id, K>,
+        how: &mut impl PlanRates<'id, P::Caps>,
     ) -> Option<PpduPlan>
     where
         P::Layout: Layout<Longs = (First, Second)>,
@@ -1318,7 +1365,7 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
             oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
         );
         policy.install_bss(link.protection);
-        let protect = |rate: &oer_protocols_ieee80211_contracts_port::PortRate<'id, K>| {
+        let protect = |rate: &oer_protocols_ieee80211_contracts_port::PortRate<'id, P::Caps>| {
             policy.every_he_txop_protection(rate.get())
         };
         // The rate selection answers the kind the plan asks, in its own
@@ -1449,7 +1496,7 @@ pub(crate) const fn single_loss<A, D>(outcome: &SingleOutcome<A, D>) -> DataLoss
     }
 }
 
-impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// Read the end of the arena on the air at `now` and settle it: the
     /// end, the settlement, which gives the queue's right back, then, when
     /// its BlockAck acknowledged every frame the arena held and `gate` is
@@ -1465,28 +1512,33 @@ impl<'id, K: Ieee80211Capabilities, const SLOTS: usize> DataPlane<'id, K, SLOTS>
         clippy::too_many_arguments,
         reason = "the port, its facts, its gate and instant, the next plan, the network's return and the events"
     )]
-    pub fn completed<P>(
+    pub fn completed(
         &mut self,
         port: &mut P,
         facts: TxFacts,
         gate: Option<&GateOpen<'id>>,
         now: Instant,
-        how: &mut impl PlanRates<'id, K>,
+        how: &mut impl PlanRates<'id, P::Caps>,
         mut returned: impl FnMut(P::Memory),
         events: &mut impl EventSink<DataEvent>,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
     where
-        P: TransmitPort<'id, Caps = K, Ack: Copy, BlockAck: Copy, Denial: Copy>,
+        P::Ack: Copy,
+        P::BlockAck: Copy,
+        P::Denial: Copy,
         P::Layout: Layout<Longs = (First, Second)>,
     {
         let side = [ArenaSide::First, ArenaSide::Second]
             .into_iter()
             .find(|side| self.side_on_air(*side))?;
-        let (outcome, sent, acknowledged) = on_side!(self, side, |right, _queues| ended_held(
-            right, port, facts, now
+        // A chain on the air whose book holds no publication is one whose
+        // settlement the queue refused: its end is not read again, and the
+        // stop takes it as it is.
+        let published = self.book(side).published?;
+        let (outcome, sent, acknowledged) = on_side!(self, side, |right, queues| ended_held(
+            right, queues, port, facts, now
         ))?;
         let book = self.book(side);
-        let published = book.published?;
         let tid = book.tid;
         let count = book.count();
         let current = self.is_connected() && book.epoch == self.epoch;
@@ -1748,6 +1800,7 @@ fn held_key<M, const SLOTS: usize>(place: &LongPlace<'_, M, SLOTS>) -> std::stri
         LongIs::Idle => std::string::String::from("idle"),
         LongIs::Open(frames) => std::format!("open{frames}"),
         LongIs::OnAir(sent, _) => std::format!("air{}", FrameSet::prefix(sent).bits()),
+        LongIs::Ended(sent, _) => std::format!("ended{}", FrameSet::prefix(sent).bits()),
     }
 }
 
@@ -1767,7 +1820,7 @@ where
             open.withdraw(port, leave);
             true
         }
-        LongNow::Idle(_) | LongNow::OnAir(_) => false,
+        LongNow::Idle(_) | LongNow::OnAir(_) | LongNow::Ended(_) => false,
     }
 }
 
@@ -1785,7 +1838,7 @@ fn reopen<'id, P, M, const SLOTS: usize>(
     let idle = match place.state() {
         LongNow::Open(open) => open.withdraw(port, &mut |_memory| {}),
         LongNow::Idle(idle) => idle,
-        LongNow::OnAir(_) => return,
+        LongNow::OnAir(_) | LongNow::Ended(_) => return,
     };
     idle.open(port, link, tid.tid());
 }
@@ -1833,7 +1886,7 @@ where
 /// when that queue is free: how many frames went.
 fn publish_held<'id, P, M, const SLOTS: usize>(
     place: &mut LongPlace<'id, M, SLOTS>,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, P>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     port: &mut P,
     ppdu: LongPpdu<'id, P::Caps>,
@@ -1856,6 +1909,7 @@ where
 /// the frames that went and those acknowledged.
 fn ended_held<'id, P, M, const SLOTS: usize>(
     place: &mut LongPlace<'id, M, SLOTS>,
+    queues: &mut QueuePlaces<'id, P>,
     port: &mut P,
     facts: TxFacts,
     now: Instant,
@@ -1867,17 +1921,19 @@ where
     let LongNow::OnAir(on_air) = place.state() else {
         return None;
     };
-    let ended = on_air.ended(port, facts, now)?;
-    Some((ended.outcome, ended.sent, ended.acknowledged))
+    let (_ended, end) = on_air.ended(port, queues, facts, now).ok()?;
+    Some((end.outcome, end.sent, end.acknowledged))
 }
 
 /// Settle the ended chain of `place`, the frames of `keep` kept: its
 /// queue's place is free again. A chain that keeps frames stays open with
-/// them, or, for an ended link's, withdraws them too. Whether it was on the
-/// air.
+/// them, or, for an ended link's, withdraws them too. `None` when it had
+/// not ended, or when its queue did not let it go: the port raised its
+/// indication, the chain stays on the air with its frames, and the stop
+/// takes it as it is.
 fn settle_held<'id, P, M, const SLOTS: usize>(
     place: &mut LongPlace<'id, M, SLOTS>,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, P>,
     port: &mut P,
     keep: FrameSet,
     returned: &mut impl FnMut(P::Memory),
@@ -1887,16 +1943,17 @@ where
     P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
-    let LongNow::OnAir(on_air) = place.state() else {
+    let LongNow::Ended(ended) = place.state() else {
         return None;
     };
-    match (on_air.settle(port, keep, returned, queues), afterward) {
+    match (ended.settle(port, keep, returned, queues), afterward) {
         (LongSettled::Kept(open), Afterward::Withdraw) => {
             open.withdraw(port, returned);
+            Some(())
         }
-        (LongSettled::Kept(_) | LongSettled::Idle(_), _) => {}
+        (LongSettled::Kept(_) | LongSettled::Idle(_), _) => Some(()),
+        (LongSettled::OnAir(_), _) => None,
     }
-    Some(())
 }
 
 #[cfg(test)]
