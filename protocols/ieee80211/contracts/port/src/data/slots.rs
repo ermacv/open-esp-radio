@@ -574,17 +574,26 @@ impl<'id, I, S, A> AgreementPlace<'id, I, S, A> {
             self.state = AgreementState::Slot(agreement_slot(at), slot);
         }
     }
+}
 
+impl<'id, I: InterfaceRole, S, A> AgreementPlace<'id, I, S, A> {
     /// The empty slot and its data, for the data's stop that gives its
-    /// rights back.
-    ///
-    /// # Errors
-    ///
-    /// The place, as it is: an agreement runs.
-    pub fn into_slot(self) -> Result<(AgreementSlot<'id, I>, S), Self> {
+    /// rights back: a running agreement is ended first, its data becoming
+    /// its slot's by `ended`. It cannot refuse.
+    pub fn into_slot<P: LinkCommands<'id>>(
+        self,
+        port: &mut P,
+        ended: impl FnOnce(&mut A) -> S,
+    ) -> (AgreementSlot<'id, I>, S) {
         match self.state {
-            AgreementState::Slot(slot, data) => Ok((slot, data)),
-            running @ AgreementState::Running(..) => Err(Self { state: running }),
+            AgreementState::Slot(slot, data) => (slot, data),
+            AgreementState::Running(agreement, mut data) => {
+                // RIGHTS: the running agreement is lent to its end and the
+                // empty slot, its successor, made from its index.
+                port.end_agreement(Sealed::new(), &agreement);
+                let at = agreement.index;
+                (agreement_slot(at), ended(&mut data))
+            }
         }
     }
 }

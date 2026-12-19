@@ -880,9 +880,7 @@ pub fn one_stops_while_the_other_runs<
     disagree(harness.port(), &mut ap_agreement);
     end_rule(harness.port(), &mut ap_rule);
     ap_slots.insert(0, ap_key.into_slot().expect("the client's place is empty"));
-    let (ap_agreement, ()) = ap_agreement
-        .into_slot()
-        .expect("the agreement's slot is free");
+    let (ap_agreement, ()) = ap_agreement.into_slot(harness.port(), |()| ());
     ap_agreements.insert(0, ap_agreement);
     groups.insert(
         0,
@@ -891,10 +889,7 @@ pub fn one_stops_while_the_other_runs<
             .into_slot()
             .expect("the group key's place is empty"),
     );
-    let (agreement, ()) = places
-        .agreement
-        .into_slot()
-        .expect("the agreement's slot is free");
+    let (agreement, ()) = places.agreement.into_slot(harness.port(), |()| ());
     agreements.insert(0, agreement);
     rights.gate = Some(close_gate(harness, &mut gate));
     let (queues, given) = back(harness.port(), queues);
@@ -1140,9 +1135,7 @@ pub fn a_stop_takes_every_place_in_any_state<
             0,
             group.into_slot().expect("the group key's place is at rest"),
         );
-        let (agreement, ()) = agreement
-            .into_slot()
-            .expect("the agreement's slot is at rest");
+        let (agreement, ()) = agreement.into_slot(harness.port(), |()| ());
         agreements.insert(0, agreement);
         rights.data = Some((
             RadioRights { queues, ..radio },

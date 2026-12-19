@@ -351,6 +351,23 @@ indexed!(
     Agreement
 );
 
+/// An interface's receive agreement slots, indexed from zero, made without
+/// an installation's mint: for the tests of a core that holds them, never a
+/// product build.
+#[cfg(feature = "test-support")]
+pub fn forge_agreement_slots<'id, I, const N: usize>() -> [AgreementSlot<'id, I>; N] {
+    const {
+        if N > 256 {
+            panic!("an interface's agreement slots are indexed by one octet");
+        }
+    }
+    core::array::from_fn(|at| AgreementSlot {
+        index: u8::try_from(at).unwrap_or(u8::MAX),
+        brand: PhantomData,
+        interface: PhantomData,
+    })
+}
+
 mod layout;
 pub use layout::{
     Buffers, First, InterfaceLayout, InterfaceRights, Interfaces, Layout, LayoutRights, LongChains,

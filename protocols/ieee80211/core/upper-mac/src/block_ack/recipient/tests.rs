@@ -19,10 +19,7 @@ fn request(tid: u8, timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Rx
     .unwrap()
 }
 
-#[derive(Debug, Eq, PartialEq)]
-struct Bank(u8);
-
-fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<Bank, 8, 8> {
+fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<8, 8> {
     let negotiation = RxBlockAckNegotiation::request(
         request(
             0,
@@ -35,7 +32,7 @@ fn session(clock: &VirtualClock, timeout: u16) -> RxBlockAckSession<Bank, 8, 8> 
         clock.now(),
     )
     .unwrap();
-    RxBlockAckSession::activate(negotiation, Bank(3)).unwrap()
+    RxBlockAckSession::activate(negotiation).unwrap()
 }
 
 fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
@@ -124,8 +121,7 @@ fn amsdus_are_granted_only_when_requested_and_the_backend_delivers_them() {
         ));
         // A retried identical request repeats the same grant; the session
         // compares what was requested, not what was granted.
-        let receiver: RxBlockAckSession<Bank, 8, 8> =
-            RxBlockAckSession::activate(negotiation, Bank(3)).unwrap();
+        let receiver: RxBlockAckSession<8, 8> = RxBlockAckSession::activate(negotiation).unwrap();
         let repeated = receiver.repeated_request(request).unwrap();
         assert_eq!(repeated.status, AddbaStatus::Success);
         assert_eq!(repeated.amsdu, granted);
@@ -236,8 +232,7 @@ fn reorder_wraparound_duplicate_and_delba_return_each_owner_once() {
         reason: oer_protocols_ieee80211_wire::status::ReasonCode::new(37),
     }));
     receiver.ingest(clock.now(), frame(3, 4), gap).unwrap();
-    let (bank, release) = receiver.stop();
-    assert_eq!(bank, Bank(3));
+    let release = receiver.stop();
     assert_eq!(released(&release), [4]);
 }
 
@@ -281,8 +276,7 @@ fn inactivity_refreshes_on_rx_and_expiry_releases_the_bank_and_frames() {
     assert!(!receiver.expired(clock.now()));
     clock.advance_to(receiver.deadline().unwrap());
     assert!(receiver.expired(clock.now()));
-    let (bank, release) = receiver.stop();
-    assert_eq!(bank, Bank(3));
+    let release = receiver.stop();
     assert_eq!(released(&release), [2]);
 }
 
@@ -315,8 +309,7 @@ fn invalid_timer_inputs_leave_the_reorder_owner_unchanged() {
         receiver.ingest(clock.now(), frame(4095, 1), Duration::from_micros(1)),
         Err(RxBlockAckError::DeadlineOverflow)
     );
-    let (bank, release) = receiver.stop();
-    assert_eq!(bank, Bank(3));
+    let release = receiver.stop();
     assert!(released(&release).is_empty());
 }
 

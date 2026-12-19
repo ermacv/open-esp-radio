@@ -7294,7 +7294,7 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/upper-mac/src/block_ack/banks.rs::_queued",
-        2,
+        1,
         BY_CONTROLLER,
     ),
     (

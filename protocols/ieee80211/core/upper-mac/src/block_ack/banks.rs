@@ -1,11 +1,14 @@
 //! The receive Block Ack agreements of one association: ADDBA negotiation,
 //! reorder, BlockAckReq, inactivity, DELBA and the replies they owe.
 //!
-//! The owner holds the integration's affine bank slots and the handles of
-//! the frames it retains, and decides every agreement edge. It never
-//! touches a port itself: an agreement's addition and its end are commands
-//! its caller begins ([`RxBlockAckView::next_command`]) and reports by the
-//! bank's ticket ([`RxBlockAckView::added`], [`RxBlockAckView::emptied`]).
+//! Each bank is a place of the port's contract ([`AgreementPlace`]): it
+//! holds the agreement's slot or the running agreement, and beside it what
+//! the owner keeps of the agreement (its session and its owed reply). The
+//! owner decides every agreement edge and writes it at once in the step
+//! that decides it, lent the port's link writes ([`LinkCommands`]): as the
+//! vendor programs an agreement in the ADDBA Request's handler. It keeps
+//! the handles of the frames it retains; a caller that ends the agreements
+//! takes them first ([`RxBlockAckView::held`]).
 //! A received frame is read in place for the length of a call (its view and
 //! its metadata by reference); the owner keeps its handle alone, never its
 //! bytes. A frame it would retain is taken only while the caller has room
@@ -24,8 +27,9 @@ use super::{
 };
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
-    Aggregation, Ieee80211Capabilities, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMetadata,
-    SupportedBlockAck,
+    Aggregation, AgreementData, AgreementDataMut, AgreementIs, AgreementNow, AgreementPlace,
+    AgreementSlot, Ieee80211Capabilities, InterfaceRole, LinkCommands, RxCryptoStatus, RxEvidence,
+    RxHead, RxHeader, RxMetadata, SupportedBlockAck,
 };
 use oer_protocols_ieee80211_wire::{
     address::Bssid,
@@ -153,12 +157,8 @@ pub(crate) const fn window_refusal(
 /// Encoded replies waiting for a control transmit credit.
 const PENDING: usize = 8;
 
-/// The owners an integration lends the receive agreements.
+/// The types an integration gives the receive agreements.
 pub trait RxBlockAckTypes {
-    /// A free receive agreement slot of the port.
-    type Slot;
-    /// An agreement installed in a slot.
-    type Running;
     /// A received MPDU's owner, a handle the reorder names: the agreements
     /// know nothing of it, and decide from its view ([`RxView`]).
     type Frame;
@@ -176,8 +176,7 @@ pub struct RxView<'a> {
     pub bytes: &'a [u8],
 }
 
-type Session<T, const WINDOW: usize> =
-    RxBlockAckSession<<T as RxBlockAckTypes>::Running, WINDOW, WINDOW>;
+type Session<const WINDOW: usize> = RxBlockAckSession<WINDOW, WINDOW>;
 
 /// Whether an agreement's success response is owed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,90 +185,32 @@ enum Reply {
     Sent,
 }
 
-/// One agreement bank, a sum of where its slot is.
-enum Bank<T: RxBlockAckTypes, const WINDOW: usize> {
-    /// Free: its slot.
-    Free(T::Slot),
-    /// A request accepted: its slot and agreement wait for the command
-    /// place ([`RxBlockAckView::next_command`]).
-    Adding {
-        slot: T::Slot,
-        agreement: SupportedBlockAck<T::Caps>,
-        negotiation: RxBlockAckNegotiation,
-    },
-    /// Its addition runs in the port.
-    AddCommand { negotiation: RxBlockAckNegotiation },
-    /// The agreement runs.
-    Active {
-        session: Session<T, WINDOW>,
-        reply: Reply,
-    },
-    /// Ended: the agreement of `tid` waits for the command place to be
-    /// removed.
-    Ending { running: T::Running, tid: Tid },
-    /// The removal of `tid`'s agreement runs in the port.
-    EndCommand { tid: Tid },
-    /// The slot went home with the data's stop ([`RxBlockAckStorage::slots_home`]);
-    /// the storage serves nothing until it is built again or the slots come
-    /// back ([`RxBlockAckStorage::slots_back`]).
-    Away,
-    /// Inside one method, between two of the above: the slot or the
-    /// agreement moves by value. Never seen outside it.
-    InTransition,
+/// What the owner keeps of a running agreement, in its bank's place.
+struct Active<const WINDOW: usize> {
+    session: Session<WINDOW>,
+    reply: Reply,
 }
 
-impl<T: RxBlockAckTypes, const WINDOW: usize> Bank<T, WINDOW> {
-    /// The TID the bank is not free for: its agreement's, added, running or
-    /// ending.
-    fn tid(&self) -> Option<Tid> {
-        match self {
-            Self::Adding { negotiation, .. } | Self::AddCommand { negotiation } => {
-                Some(negotiation.response().tid)
-            }
-            Self::Active { session, .. } => Some(session.tid()),
-            Self::Ending { tid, .. } | Self::EndCommand { tid } => Some(*tid),
-            Self::Free(_) | Self::Away | Self::InTransition => None,
-        }
-    }
+/// One bank: the contract's place of an agreement's slot, the owner's data
+/// of a running agreement beside it.
+type Bank<'id, I, const WINDOW: usize> = AgreementPlace<'id, I, (), Active<WINDOW>>;
 
-    const fn active(&self) -> Option<&Session<T, WINDOW>> {
-        match self {
-            Self::Active { session, .. } => Some(session),
-            _ => None,
-        }
-    }
-
-    const fn active_mut(&mut self) -> Option<&mut Session<T, WINDOW>> {
-        match self {
-            Self::Active { session, .. } => Some(session),
-            _ => None,
-        }
+/// The running agreement's data of `bank`, if one runs.
+fn active<'b, I, const WINDOW: usize>(bank: &'b Bank<'_, I, WINDOW>) -> Option<&'b Active<WINDOW>> {
+    match bank.data() {
+        AgreementData::Running(active) => Some(active),
+        AgreementData::Slot(()) => None,
     }
 }
 
-/// A command an agreement bank owes the port: its addition or its end, with
-/// the ticket its end is reported by.
-pub enum BankCommand<T: RxBlockAckTypes> {
-    /// Add `agreement` in `slot` for the bank.
-    Add {
-        ticket: BankTicket,
-        slot: T::Slot,
-        agreement: SupportedBlockAck<T::Caps>,
-    },
-    /// End the bank's agreement.
-    End {
-        ticket: BankTicket,
-        running: T::Running,
-    },
-}
-
-/// The bank whose command runs and the TID it serves: made only by
-/// [`RxBlockAckView::next_command`] and consumed by the command's end, so an
-/// end names the bank that began it and the agreement's TID.
-#[derive(Debug, Eq, PartialEq)]
-pub struct BankTicket {
-    bank: u8,
-    tid: Tid,
+/// The same, lent.
+fn active_mut<'b, I, const WINDOW: usize>(
+    bank: &'b mut Bank<'_, I, WINDOW>,
+) -> Option<&'b mut Active<WINDOW>> {
+    match bank.data_mut() {
+        AgreementDataMut::Running(active) => Some(active),
+        AgreementDataMut::Slot(()) => None,
+    }
 }
 
 /// Whether the caller has a place for one more retained frame: the reorder
@@ -297,6 +238,8 @@ struct Header<E, const WINDOW: usize> {
 /// retained frames of association identity `E` and the receive window
 /// `WINDOW`. Frame storage holds the frames' handles, never their bytes.
 pub struct RxBlockAckStorage<
+    'id,
+    I,
     T: RxBlockAckTypes,
     E,
     const BANKS: usize,
@@ -304,7 +247,7 @@ pub struct RxBlockAckStorage<
     const WINDOW: usize,
 > {
     header: Header<E, WINDOW>,
-    banks: [Bank<T, WINDOW>; BANKS],
+    banks: [Bank<'id, I, WINDOW>; BANKS],
     frames: [Option<T::Frame>; FRAMES],
     /// The relations were checked: no storage is built without them.
     _fits: WindowFits,
@@ -315,8 +258,15 @@ pub struct RxBlockAckStorage<
 #[derive(Clone, Copy, Debug)]
 pub struct WindowFits(());
 
-impl<T: RxBlockAckTypes, E: Copy + Eq, const BANKS: usize, const FRAMES: usize, const WINDOW: usize>
-    RxBlockAckStorage<T, E, BANKS, FRAMES, WINDOW>
+impl<
+    'id,
+    I: InterfaceRole,
+    T: RxBlockAckTypes,
+    E: Copy + Eq,
+    const BANKS: usize,
+    const FRAMES: usize,
+    const WINDOW: usize,
+> RxBlockAckStorage<'id, I, T, E, BANKS, FRAMES, WINDOW>
 {
     /// The storage's relations, checked where it is built
     /// ([`window_refusal`]).
@@ -328,7 +278,8 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const BANKS: usize, const FRAMES: usize, 
         WindowFits(())
     };
 
-    pub fn new(slots: [T::Slot; BANKS], gap_timeout: Duration) -> Self {
+    /// The banks of `slots`, each free.
+    pub fn new(slots: [AgreementSlot<'id, I>; BANKS], gap_timeout: Duration) -> Self {
         Self {
             header: Header {
                 association: None,
@@ -338,13 +289,13 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const BANKS: usize, const FRAMES: usize, 
                 failed: false,
                 gap_timeout,
             },
-            banks: slots.map(Bank::Free),
+            banks: slots.map(|slot| AgreementPlace::new(slot, ())),
             frames: [const { None }; FRAMES],
             _fits: Self::GEOMETRY,
         }
     }
 
-    pub fn view(&mut self) -> RxBlockAckView<'_, T, E, WINDOW> {
+    pub fn view(&mut self) -> RxBlockAckView<'_, 'id, I, T, E, WINDOW> {
         RxBlockAckView {
             header: &mut self.header,
             banks: &mut self.banks,
@@ -352,76 +303,43 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const BANKS: usize, const FRAMES: usize, 
         }
     }
 
-    /// Whether every bank is free: no agreement runs and no command of one
-    /// is in the port.
+    /// Whether every bank is free: no agreement runs.
     pub fn is_free(&self) -> bool {
-        self.banks.iter().all(|bank| matches!(bank, Bank::Free(_)))
+        self.banks.iter().all(|bank| bank.is() == AgreementIs::Slot)
     }
 
-    /// Every slot back, when every bank is free; the storage keeps no
-    /// slot after it and serves no agreement until it is built again.
-    ///
-    /// # Errors
-    ///
-    /// A bank is not free ([`Self::is_free`]); nothing moved.
-    pub fn slots_home(&mut self) -> Result<[T::Slot; BANKS], BanksBusy> {
-        if !self.is_free() {
-            return Err(BanksBusy);
-        }
-        // Every bank is free: each slot goes into one of BANKS places, so no
-        // push below is refused; a refused one stays in its bank.
-        let mut slots = heapless::Vec::<T::Slot, BANKS>::new();
-        for bank in self.banks.iter_mut() {
-            if let Bank::Free(slot) = core::mem::replace(bank, Bank::Away)
-                && let Err(slot) = slots.push(slot)
-            {
-                *bank = Bank::Free(slot);
-            }
-        }
-        slots.into_array::<BANKS>().map_err(|slots| {
-            // Not every bank gave its slot: this does not happen. The slots
-            // go back to the banks they left, in order.
-            let mut slots = slots.into_iter();
-            for bank in self.banks.iter_mut() {
-                if matches!(bank, Bank::Away)
-                    && let Some(slot) = slots.next()
-                {
-                    *bank = Bank::Free(slot);
-                }
-            }
-            BanksBusy
-        })
+    /// The data's stop: every slot back, each running agreement ended
+    /// through `port` first, and the frames the agreements still retained.
+    /// It cannot refuse.
+    pub fn into_slots(
+        self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
+    ) -> ([AgreementSlot<'id, I>; BANKS], [Option<T::Frame>; FRAMES]) {
+        let slots = self.banks.map(|bank| {
+            // The frames a running agreement retained lie in `frames`,
+            // given back whole below: its release is not needed.
+            let (slot, ()) = bank.into_slot(port, |active| {
+                active.session.stop();
+            });
+            slot
+        });
+        (slots, self.frames)
     }
-}
 
-impl<T: RxBlockAckTypes, E, const BANKS: usize, const FRAMES: usize, const WINDOW: usize>
-    RxBlockAckStorage<T, E, BANKS, FRAMES, WINDOW>
-{
     /// The earliest inactivity or reorder-gap deadline of the running
     /// agreements: the one place it is read.
     pub fn deadline(&self) -> Option<Instant> {
         self.banks
             .iter()
-            .filter_map(|bank| bank.active()?.deadline())
+            .filter_map(|bank| active(bank)?.session.deadline())
             .min()
-    }
-
-    /// The slots [`Self::slots_home`] gave, back in their banks, each free.
-    pub fn slots_back(&mut self, slots: [T::Slot; BANKS]) {
-        for (bank, slot) in self.banks.iter_mut().zip(slots) {
-            *bank = Bank::Free(slot);
-        }
     }
 }
 
-/// A bank is not free: an agreement runs or a command of one is in the port.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BanksBusy;
-
 /// The loans a service carries, including through stop and restart.
-pub struct RxBlockAckView<'a, T: RxBlockAckTypes, E, const WINDOW: usize> {
+pub struct RxBlockAckView<'a, 'id, I, T: RxBlockAckTypes, E, const WINDOW: usize> {
     header: &'a mut Header<E, WINDOW>,
-    banks: &'a mut [Bank<T, WINDOW>],
+    banks: &'a mut [Bank<'id, I, WINDOW>],
     frames: &'a mut [Option<T::Frame>],
 }
 
@@ -463,7 +381,9 @@ pub enum RxBlockAckRefused {
     Capacity(RxBlockAckCapacity),
 }
 
-impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T, E, WINDOW> {
+impl<'id, I: InterfaceRole, T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize>
+    RxBlockAckView<'_, 'id, I, T, E, WINDOW>
+{
     fn queue(&mut self, response: [u8; ADDBA_ACTION_BODY_LEN]) -> bool {
         self.header.pending.push_back(response).is_ok()
     }
@@ -541,39 +461,43 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         self.frames.iter().filter(|frame| frame.is_some()).count()
     }
 
-    /// End this role's agreements: each running one waits to be removed
-    /// ([`Self::next_command`]), one not yet added frees its slot, and every
-    /// retained frame goes to `released`, undelivered.
+    /// The frames the agreements retain, taken out, in a reorder window or
+    /// in delivery order: a caller that ends the agreements
+    /// ([`Self::clear`], or [`Self::offer`] for another association) takes
+    /// them first, undelivered.
+    pub fn held(&mut self) -> impl Iterator<Item = T::Frame> + '_ {
+        self.header.ready_len = 0;
+        self.frames.iter_mut().filter_map(Option::take)
+    }
+
+    /// End this role's agreements, each through `port` at once, and forget
+    /// its association: the frames they retained stay until [`Self::held`]
+    /// takes them, and none is delivered.
     pub fn clear(
         &mut self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         events: &mut impl EventSink<RxBlockAckEvent>,
-        mut released: impl FnMut(T::Frame),
     ) {
         for bank in self.banks.iter_mut() {
-            *bank = match core::mem::replace(bank, Bank::InTransition) {
-                Bank::Active { session, .. } => {
-                    let tid = session.tid();
-                    report(events, || RxBlockAckEvent::Stopped {
-                        tid,
-                        reason: AgreementStop::Clear,
-                    });
-                    let (running, freed) = session.stop();
-                    report(events, || RxBlockAckEvent::Reordered {
-                        tid,
-                        cause: ReorderCause::Clear,
-                        held: 0,
-                        released: u8::try_from(freed.iter().count()).unwrap_or(u8::MAX),
-                        missing: 0,
-                    });
-                    Bank::Ending { running, tid }
-                }
-                Bank::Adding { slot, .. } => Bank::Free(slot),
-                other => other,
+            let AgreementNow::Running(live) = bank.now() else {
+                continue;
             };
-        }
-        for place in self.frames.iter_mut() {
-            if let Some(frame) = place.take() {
-                released(frame);
+            let mut stopped = None;
+            live.end(port, |active| {
+                stopped = Some((active.session.tid(), active.session.stop()));
+            });
+            if let Some((tid, freed)) = stopped {
+                report(events, || RxBlockAckEvent::Stopped {
+                    tid,
+                    reason: AgreementStop::Clear,
+                });
+                report(events, || RxBlockAckEvent::Reordered {
+                    tid,
+                    cause: ReorderCause::Clear,
+                    held: 0,
+                    released: u8::try_from(freed.iter().count()).unwrap_or(u8::MAX),
+                    missing: 0,
+                });
             }
         }
         self.header.association = None;
@@ -587,135 +511,37 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         self.header.association.map(|(association, _)| association)
     }
 
-    /// The next command a bank owes the port, its bank waiting for its end:
-    /// an addition, else a removal.
-    pub fn next_command(&mut self) -> Option<BankCommand<T>> {
-        let (index, bank) = (0_u8..)
-            .zip(self.banks.iter_mut())
-            .find(|(_, bank)| matches!(bank, Bank::Adding { .. } | Bank::Ending { .. }))?;
-        match core::mem::replace(bank, Bank::InTransition) {
-            Bank::Adding {
-                slot,
-                agreement,
-                negotiation,
-            } => {
-                let ticket = BankTicket {
-                    bank: index,
-                    tid: negotiation.response().tid,
-                };
-                *bank = Bank::AddCommand { negotiation };
-                Some(BankCommand::Add {
-                    ticket,
-                    slot,
-                    agreement,
-                })
-            }
-            Bank::Ending { running, tid } => {
-                *bank = Bank::EndCommand { tid };
-                let ticket = BankTicket { bank: index, tid };
-                Some(BankCommand::End { ticket, running })
-            }
-            // Found adding or ending above: this does not happen. Should
-            // it, the bank keeps what it was.
-            other => {
-                *bank = other;
-                None
-            }
-        }
-    }
-
-    /// The addition of `bank` ended: its agreement runs, and its success
-    /// response is owed. An agreement the session refuses (its geometry)
-    /// waits to be removed, and the request is declined.
-    pub fn added(
-        &mut self,
-        ticket: BankTicket,
-        running: T::Running,
-        events: &mut impl EventSink<RxBlockAckEvent>,
-    ) {
-        let BankTicket { bank, tid } = ticket;
-        let Some(place) = self.banks.get_mut(usize::from(bank)) else {
-            return;
-        };
-        let Bank::AddCommand { negotiation } = core::mem::replace(place, Bank::InTransition) else {
-            // The ticket was this bank's addition's: this does not happen.
-            // Should it, the agreement waits to be removed under the TID
-            // its ticket names.
-            *place = Bank::Ending { running, tid };
-            return;
-        };
-        let response = negotiation.response();
-        match RxBlockAckSession::activate(negotiation, running) {
-            Ok(session) => {
-                let (tid, window) = (session.tid(), session.window());
-                report(events, || RxBlockAckEvent::Started { tid, window });
-                *place = Bank::Active {
-                    session,
-                    reply: Reply::Owed,
-                };
-            }
-            Err((running, _)) => {
-                *place = Bank::Ending {
-                    running,
-                    tid: response.tid,
-                };
-                let _queued = self.queue_response(AddbaResponse {
-                    status: AddbaStatus::RequestDeclined,
-                    ..response
-                });
-            }
-        }
-    }
-
-    /// `running` waits again to be removed: the end [`Self::next_command`]
-    /// gave could not begin.
-    pub fn owe_end(&mut self, ticket: BankTicket, running: T::Running) {
-        let BankTicket { bank, tid } = ticket;
-        if let Some(place) = self.banks.get_mut(usize::from(bank)) {
-            *place = Bank::Ending { running, tid };
-        }
-    }
-
-    /// The command of the ticket's bank ended with its slot empty: an
-    /// addition that expired, or a removal.
-    pub fn emptied(&mut self, ticket: BankTicket, slot: T::Slot) {
-        let BankTicket { bank, .. } = ticket;
-        if let Some(place) = self.banks.get_mut(usize::from(bank)) {
-            *place = Bank::Free(slot);
-        }
-    }
-
     /// Take one Block Ack Action the station validated for `association`
-    /// with `bssid`; `agreements` is whether the station admits them. A new
-    /// association first ends every agreement of the previous one, its
-    /// retained frames to `released`.
+    /// with `bssid`; `agreements` is whether the station admits them. Each
+    /// agreement it adds or ends is written through `port` at once. A new
+    /// association first ends every agreement of the previous one
+    /// ([`Self::clear`]): the caller took their frames ([`Self::held`]).
     #[inline(never)]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the validated action's fields, the caller's event sink and where released frames go"
+        reason = "the port's link writes, the validated action's fields and the caller's event sink"
     )]
     pub fn offer(
         &mut self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
         association: E,
         bssid: Bssid,
         action: BlockAckAction,
         agreements: RxAgreements,
         events: &mut impl EventSink<RxBlockAckEvent>,
-        released: impl FnMut(T::Frame),
     ) -> Result<(), RxBlockAckRefused> {
         if self.association() != Some(association) {
-            self.clear(events, released);
+            self.clear(port, events);
             self.header.association = Some((association, bssid));
         }
         match action {
             BlockAckAction::Delba { .. } => {
                 let found = self.banks.iter().position(|bank| {
-                    bank.active()
-                        .is_some_and(|active| active.peer_delba(action))
+                    active(bank).is_some_and(|active| active.session.peer_delba(action))
                 });
                 if let Some(index) = found {
-                    self.stop(index, AgreementStop::Peer, events);
+                    self.stop(index, AgreementStop::Peer, port, events);
                 }
                 return Ok(());
             }
@@ -725,7 +551,7 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         let Some(parsed) = RxAddbaRequest::from_action(action) else {
             return Ok(());
         };
-        let answered = self.request(now, bssid, parsed, agreements, events);
+        let answered = self.request(port, now, bssid, parsed, agreements, events);
         report(events, || RxBlockAckEvent::Requested {
             tid: parsed.tid(),
             requested: parsed.window(),
@@ -734,14 +560,22 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
                 Err(RxBlockAckCapacity) => AddbaOutcome::Unanswered,
             },
         });
+        if let Ok(AddbaOutcome::Accepted { window }) = answered {
+            report(events, || RxBlockAckEvent::Started {
+                tid: parsed.tid(),
+                window,
+            });
+        }
         answered.map(|_| ()).map_err(RxBlockAckRefused::Capacity)
     }
 
-    /// Answer one ADDBA Request: start, repeat or refuse its agreement. A
-    /// running agreement of the TID asked anew is ended first, and the
-    /// request goes unanswered until its bank is free: the peer asks again.
+    /// Answer one ADDBA Request: start, repeat or refuse its agreement, a
+    /// started one added through `port` at once. A running agreement of the
+    /// TID asked anew with other parameters is ended first, in the same
+    /// step.
     fn request(
         &mut self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
         bssid: Bssid,
         parsed: RxAddbaRequest,
@@ -750,64 +584,40 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
     ) -> Result<AddbaOutcome, RxBlockAckCapacity> {
         if let Some((index, response, window)) =
             self.banks.iter().enumerate().find_map(|(index, bank)| {
-                let active = bank.active()?;
+                let active = active(bank)?;
                 active
+                    .session
                     .repeated_request(parsed)
-                    .map(|response| (index, response, active.window()))
+                    .map(|response| (index, response, active.session.window()))
             })
         {
             if response.status == AddbaStatus::Success {
-                if let Some(Bank::Active { reply, .. }) = self.banks.get_mut(index) {
-                    *reply = Reply::Owed;
+                if let Some(active) = self.banks.get_mut(index).and_then(active_mut) {
+                    active.reply = Reply::Owed;
                 }
                 return Ok(AddbaOutcome::Repeated { window });
             }
             return self.queue_response(response);
         }
-        // A TID has at most one bank that is not free: a request for a TID
-        // being added is that agreement's own (its response follows the
-        // addition); one being ended, or running and asked anew, is
-        // unanswered until its bank is free.
+        // A TID has at most one running agreement: one asked anew with
+        // other parameters ends here, its slot free for the new one.
         let tid = parsed.tid();
-        if let Some(existing) = self.banks.iter().position(|bank| bank.tid() == Some(tid)) {
-            {
-                return match self.banks.get(existing) {
-                    Some(Bank::Adding { negotiation, .. } | Bank::AddCommand { negotiation }) => {
-                        Ok(AddbaOutcome::Repeated {
-                            window: negotiation.window(),
-                        })
-                    }
-                    Some(Bank::Active { .. }) => {
-                        self.stop(existing, AgreementStop::Replaced, events);
-                        Err(RxBlockAckCapacity)
-                    }
-                    _ => Err(RxBlockAckCapacity),
-                };
-            }
+        if let Some(existing) = self
+            .banks
+            .iter()
+            .position(|bank| active(bank).is_some_and(|active| active.session.tid() == tid))
+        {
+            self.stop(existing, AgreementStop::Replaced, port, events);
         }
         let available = self
             .banks
             .iter()
-            .position(|bank| matches!(bank, Bank::Free(_)));
-        // A bank whose command runs or waits frees itself: the request goes
-        // unanswered until then, and the peer asks again.
-        let freeing = self.banks.iter().any(|bank| {
-            matches!(
-                bank,
-                Bank::Adding { .. }
-                    | Bank::AddCommand { .. }
-                    | Bank::Ending { .. }
-                    | Bank::EndCommand { .. }
-            )
-        });
-        if available.is_none() && freeing && agreements == RxAgreements::Admitted {
-            return Err(RxBlockAckCapacity);
-        }
+            .position(|bank| bank.is() == AgreementIs::Slot);
         let reserved: usize = self
             .banks
             .iter()
-            .filter_map(Bank::active)
-            .map(|active| usize::from(active.window().get()).saturating_sub(1))
+            .filter_map(active)
+            .map(|active| usize::from(active.session.window().get()).saturating_sub(1))
             .sum();
         // At most the window, which is at most the capabilities' (`new`).
         let capacity = self.frames.len().saturating_sub(reserved).min(WINDOW);
@@ -831,37 +641,38 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
             Err(response) => return self.queue_response(response),
         };
         let response = negotiation.response();
-        let negotiation_window = negotiation.window();
+        let window = negotiation.window();
+        let declined = AddbaResponse {
+            status: AddbaStatus::RequestDeclined,
+            ..response
+        };
         let Some(agreement) = SupportedBlockAck::<T::Caps>::new(
             bssid.individual(),
             response.tid,
             negotiation.starting_sequence(),
-            negotiation.window(),
+            window,
         ) else {
-            return self.queue_response(AddbaResponse {
-                status: AddbaStatus::RequestDeclined,
-                ..response
-            });
+            return self.queue_response(declined);
+        };
+        // A geometry the session refuses is declined before anything is
+        // written.
+        let Ok(session) = RxBlockAckSession::activate(negotiation) else {
+            return self.queue_response(declined);
         };
         let Some(bank) = available.and_then(|index| self.banks.get_mut(index)) else {
             return Err(RxBlockAckCapacity);
         };
-        *bank = match core::mem::replace(bank, Bank::InTransition) {
-            Bank::Free(slot) => Bank::Adding {
-                slot,
-                agreement,
-                negotiation,
-            },
-            // Found free above: this does not happen. Should it, the bank
-            // keeps what it was.
-            other => {
-                *bank = other;
-                return Err(RxBlockAckCapacity);
-            }
+        let AgreementNow::Slot(free) = bank.now() else {
+            // Found free above: this does not happen. Should it, nothing is
+            // written and the peer asks again.
+            return Err(RxBlockAckCapacity);
         };
-        Ok(AddbaOutcome::Accepted {
-            window: negotiation_window,
-        })
+        let window = session.window();
+        free.add(port, &agreement, |()| Active {
+            session,
+            reply: Reply::Owed,
+        });
+        Ok(AddbaOutcome::Accepted { window })
     }
 
     fn queue_response(
@@ -875,25 +686,29 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         }
     }
 
-    /// End the running agreement of `index`: what it retained is released
-    /// in order, and the agreement waits to be removed.
+    /// End the running agreement of `index` through `port` at once: what it
+    /// retained is released in order.
     fn stop(
         &mut self,
         index: usize,
         reason: AgreementStop,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         events: &mut impl EventSink<RxBlockAckEvent>,
     ) {
         let Some(bank) = self.banks.get_mut(index) else {
             return;
         };
-        let Bank::Active { session, .. } = core::mem::replace(bank, Bank::InTransition) else {
+        let AgreementNow::Running(live) = bank.now() else {
             return;
         };
-        let tid = session.tid();
-        report(events, || RxBlockAckEvent::Stopped { tid, reason });
-        let (running, released) = session.stop();
-        *bank = Bank::Ending { running, tid };
-        self.released(released, tid, ReorderCause::Stop, events);
+        let mut stopped = None;
+        live.end(port, |active| {
+            stopped = Some((active.session.tid(), active.session.stop()));
+        });
+        if let Some((tid, released)) = stopped {
+            report(events, || RxBlockAckEvent::Stopped { tid, reason });
+            self.released(released, tid, ReorderCause::Stop, events);
+        }
     }
 
     /// The next reply the association owes, until [`Self::sent`] retires it.
@@ -908,14 +723,8 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
             });
         }
         self.banks.iter().enumerate().find_map(|(index, bank)| {
-            let Bank::Active {
-                session,
-                reply: Reply::Owed,
-            } = bank
-            else {
-                return None;
-            };
-            let body = session.response().encode();
+            let active = active(bank).filter(|active| active.reply == Reply::Owed)?;
+            let body = active.session.response().encode();
             Some(RxBlockAckReplyBody {
                 place: ReplyPlace::Bank(index),
                 association,
@@ -932,26 +741,32 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
                 let _sent = self.header.pending.pop_front();
             }
             ReplyPlace::Bank(index) => {
-                if let Some(Bank::Active { reply, .. }) = self.banks.get_mut(index) {
-                    *reply = Reply::Sent;
+                if let Some(active) = self.banks.get_mut(index).and_then(active_mut) {
+                    active.reply = Reply::Sent;
                 }
             }
         }
     }
 
-    /// Expire inactive agreements, each with a DELBA, and reorder gaps.
+    /// Expire inactive agreements, each ended through `port` with a DELBA,
+    /// and reorder gaps.
     #[inline(never)]
-    pub fn tick(&mut self, now: Instant, events: &mut impl EventSink<RxBlockAckEvent>) {
+    pub fn tick(
+        &mut self,
+        port: &mut impl LinkCommands<'id, Caps = T::Caps>,
+        now: Instant,
+        events: &mut impl EventSink<RxBlockAckEvent>,
+    ) {
         for index in 0..self.banks.len() {
-            let Some(active) = self.banks.get(index).and_then(Bank::active) else {
+            let Some(active) = self.banks.get(index).and_then(active) else {
                 continue;
             };
-            if active.expired(now) {
+            if active.session.expired(now) {
                 if !self.can_receive_management() {
                     continue;
                 }
-                let tid = active.tid();
-                self.stop(index, AgreementStop::Timeout, events);
+                let tid = active.session.tid();
+                self.stop(index, AgreementStop::Timeout, port, events);
                 let delba = encode_delba(
                     tid,
                     oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Recipient,
@@ -964,14 +779,14 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
                     *target = source;
                 }
                 let _queued = self.queue(body);
-            } else if let Some(active) = self.banks.get_mut(index).and_then(Bank::active_mut) {
-                match active.expire_gap(now, self.header.gap_timeout) {
+            } else if let Some(active) = self.banks.get_mut(index).and_then(active_mut) {
+                match active.session.expire_gap(now, self.header.gap_timeout) {
                     Ok(Some(release)) => {
-                        let tid = active.tid();
+                        let tid = active.session.tid();
                         self.released(release, tid, ReorderCause::Timeout, events);
                     }
                     Ok(None) => {}
-                    Err(_) => self.stop(index, AgreementStop::InvalidGap, events),
+                    Err(_) => self.stop(index, AgreementStop::InvalidGap, port, events),
                 }
             } else {
                 // No active agreement at this index: no gap expires.
@@ -1052,7 +867,7 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         let index = self
             .banks
             .iter()
-            .position(|bank| bank.active().is_some_and(|active| active.tid() == tid))?;
+            .position(|bank| active(bank).is_some_and(|active| active.session.tid() == tid))?;
         Some((
             index,
             SequenceNumber::from_sequence_control(header.sequence_control),
@@ -1077,7 +892,8 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
             if let Some(active) = self
                 .banks
                 .iter_mut()
-                .find_map(|bank| bank.active_mut().filter(|active| active.tid() == tid))
+                .find_map(|bank| active_mut(bank).filter(|active| active.session.tid() == tid))
+                .map(|active| &mut active.session)
                 && let Ok(Some(release)) =
                     active.block_ack_request(now, sequence, self.header.gap_timeout)
             {
@@ -1092,7 +908,12 @@ impl<T: RxBlockAckTypes, E: Copy + Eq, const WINDOW: usize> RxBlockAckView<'_, T
         let Some((bank_index, sequence)) = key else {
             return RxDisposition::Deliver(frame);
         };
-        let Some(active) = self.banks.get_mut(bank_index).and_then(Bank::active_mut) else {
+        let Some(active) = self
+            .banks
+            .get_mut(bank_index)
+            .and_then(active_mut)
+            .map(|active| &mut active.session)
+        else {
             return RxDisposition::Deliver(frame);
         };
         // A frame that would be retained needs a place beyond the one the
