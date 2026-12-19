@@ -243,9 +243,14 @@ impl MacRuntimePort for WifiRadioRegisters {
 }
 
 /// Register transaction of [`WifiMacHal::open_core`].
-pub(crate) fn open_core(port: &mut impl MacRuntimePort) -> MacCoreOpen {
+pub(crate) fn open_core(
+    port: &mut impl MacRuntimePort,
+) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
     port.open_core();
-    MacCoreOpen { _private: () }
+    (
+        MacCoreOpen { _private: () },
+        crate::radio::ieee80211::tx_queue::TxQueues::opened(),
+    )
 }
 
 /// Register transaction of [`WifiMacHal::start_receive`]: the resume, then
@@ -291,11 +296,12 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Clock the MAC core with its runtime stop held, after a completed cold
     /// preparation (`prepared`, one an opening) and before the receive ring's
-    /// cold publication writes BASE.
+    /// cold publication writes BASE. The opening makes the four transmit
+    /// queues' idle rights, which the reset after its stop takes back.
     pub fn open_core(
         &mut self,
         prepared: crate::radio::ieee80211::init::MacPrepared,
-    ) -> MacCoreOpen {
+    ) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
         let crate::radio::ieee80211::init::MacPrepared { _private: () } = prepared;
         open_core(self.pac_mut())
     }

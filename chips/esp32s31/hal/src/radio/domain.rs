@@ -331,7 +331,8 @@ impl RadioDomain {
     /// Reset the Wi-Fi MAC's block after its member's stop: the walker's
     /// edge, then the MAC's stop request and its hold, which `stop` proves.
     /// The same pulse and write-back as [`Self::reset_wifi_mac_block`]; the
-    /// answer adds the proof the receive ring's release takes.
+    /// answer adds the reset's two parts, the receive ring's and the
+    /// transmit queues'.
     pub fn reset_stopped_wifi_mac_block(
         &mut self,
         _clocks: &crate::radio::ieee80211::client::WifiClocksOn,
@@ -410,7 +411,7 @@ pub(crate) fn reset_stopped_wifi_mac_block(
     let crate::radio::ieee80211::mac::StopRequested { _private: () } = stop;
     (
         reset_wifi_mac_block(port, width),
-        crate::radio::ieee80211::init::MacStopReset { _private: () },
+        crate::radio::ieee80211::init::MacStopReset::after_stop(),
     )
 }
 

@@ -546,9 +546,9 @@ pub use tx::{
     MacHtTxParameters, MacHtTxProgram, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
     MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot, MacTxAbortCause, MacTxAbortOutcome,
     MacTxCompletionObservation, MacTxControlFrame, MacTxDetachOutcome, MacTxDetachReason,
-    MacTxFlow, MacTxPrepareFault, MacTxPrepareRefused, MacTxProtection, MacTxPtiProgram,
-    MacTxQueueAborted, MacTxQueueDetached, MacTxQueueOwnership, MacTxQueuePending,
-    MacTxQueueReleased,
+    MacTxDetachStuck, MacTxFlow, MacTxPrepareFault, MacTxPrepareRefused, MacTxProgram,
+    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached, MacTxQueueOwnership,
+    MacTxQueuePending, MacTxQueueReleased,
     power_init::{
         MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerIndex, MacTxPowerPair,
         MacTxPowerTable,

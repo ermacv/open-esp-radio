@@ -99,14 +99,15 @@ proofs chain one atom to the next, each made by one HAL operation:
 | `WifiPowered::enable_clocks` | | `MacFirstReset`, one per clocking |
 | `RadioDomain::reset_wifi_mac_block` | `MacFirstReset` | `MacBlockReset` |
 | `initialize_wifi_mac` | `MacBlockReset` | `MacPrepared`, one per preparation |
-| `WifiMacHal::open_core` | `MacPrepared` | `MacCoreOpen` |
+| `WifiMacHal::open_core` | `MacPrepared` | `MacCoreOpen`, the four queues' `TxIdle` (`TxQueues`) |
 | `RxRing::publish_cold` | `RxRingParts`, `MacCoreOpen` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
 | `WifiMacHal::start_receive` | `&WalkerEnabled` | |
 | `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
 | `WifiMacHal::request_stop` | `WalkerEdge` | `StopRequested` |
-| `RadioDomain::reset_stopped_wifi_mac_block` | `StopRequested` | `MacBlockReset`, `MacStopReset` |
-| `RxRing::release` | the ring, `MacStopReset` | `RxRingParts`, every buffer's handle |
+| `RadioDomain::reset_stopped_wifi_mac_block` | `StopRequested` | `MacBlockReset`, `MacStopReset` (its `receive` and `transmit` parts) |
+| `RxRing::release` | the ring, `MacStopReset::receive` | `RxRingParts`, every buffer's handle |
+| `TxStopReset::split` | `MacStopReset::transmit` | one `TxReset` a queue, which takes the queue's right (`TxReset::retire`, `TxChain::reclaim`) |
 
 So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
 reset under a running MAC cannot be written. A stop ends in the block's
@@ -122,6 +123,35 @@ left with `OWNER` set, no `RX_DONE` and `LENGTH` equal to `SIZE`
 (`HW_RX_CHAIN_CONTINUATION_WORD_20261120`), so the ring reads no length of
 a continuation and takes its bytes as `SIZE`. The records are in
 [`hw-rx-radio.toml`](../../../../../registers/evidence/hw-rx-radio.toml).
+
+## A transmit queue's chain over the arena
+
+`transmit::TxChain<B, BYTES, N, Q>` is one queue's chain: `N` seats, one
+descriptor each, over the arena `B`, for the queue whose type is `Q`. The
+queue's right is a value (`tx_queue`): `TxIdle<Q>`, the proof it holds no
+chain, or `TxBusy<Q>`. No queue register is read to learn whether it is
+free.
+
+| Step | Takes | Gives |
+|---|---|---|
+| `TxChain::build` | its place, `TxChainParts` | the chain, every seat empty |
+| `TxChain::hold` | a handle, where its MPDU lies | the seat, the frame laid out (entry, MIC and FCS room) |
+| `TxChain::start` | `TxIdle<Q>`, the program | `TxBusy<Q>`: every held frame lent in seat order, linked, the last link zero, the queue published |
+| `TxChain::completion` | `&TxBusy<Q>` | the observation, `TxCompleted<Q>` |
+| `TxChain::detach` | `TxBusy<Q>`, `TxCompleted<Q>` | `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) |
+| `TxChain::abort` | `TxBusy<Q>` | VALID set: `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear: `TxBusy<Q>`, on the air |
+| `TxChain::reclaim` | `TxReset<Q>`, the right | every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`) |
+| `TxChain::give_back` | a held seat | its handle |
+| `TxChain::take_apart` | the chain, `TxReset<Q>`, the right | `TxChainParts`, every handle home |
+
+A buffer is lent from its entry, which lies eight bytes before the MPDU
+wherever the MPDU begins in the buffer (`Arena::lend_at`, the entry's
+byte by its index in the buffer): the MPDU's
+front is written flush against its body. A frame held after an end stays
+laid out for another start. The seats' order is the order on the air: a
+hold takes the seat after the last frame held, and a seat given back in
+the middle is a hole the links pass over until the seats after it empty. The records were taken with chains of one
+descriptor on queue 0; chains of more are not run.
 
 ## Source and test boundary
 

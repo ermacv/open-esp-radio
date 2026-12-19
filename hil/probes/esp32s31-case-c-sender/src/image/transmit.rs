@@ -215,7 +215,7 @@ pub(super) fn start_keyed(
     let publication = descriptor.publication().map_err(|_| (tx_phase::START, 4))?;
     let mut parameters = parameters(length, air, timeout);
     parameters.hardware_key_selector = key;
-    let program = MacLegacyTxProgram::new(&publication, parameters).ok_or((tx_phase::START, 5))?;
+    let program = MacLegacyTxProgram::new(parameters).ok_or((tx_phase::START, 5))?;
     let mut hal = access.wifi_mac_hal();
     hal.prepare_bound_legacy_tx(&publication, QUEUE, program)
         .map_err(|_| (tx_phase::START, 6))?;
