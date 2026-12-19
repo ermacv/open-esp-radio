@@ -137,7 +137,7 @@ pub use oer_chips_family_platform_layout::handoff::AdoptsBootstrapMapping;
 pub use oer_portable_memory as __memory;
 
 #[doc(hidden)]
-pub use oer_chips_family_platform_layout as __layout;
+pub use oer_chips_family_platform_layout::section;
 
 #[doc(hidden)]
 pub use oer_chips_family_platform_layout::handoff::StageTwoHandoff as __StageTwoHandoff;
@@ -480,7 +480,7 @@ macro_rules! entry {
 macro_rules! secondary_entry {
     ($hart:literal, $mailbox:ident: $platform:ty, $parts:ty => $main:path) => {
         /// The launch mailbox of the hart's owners, in internal SRAM.
-        #[unsafe(link_section = $crate::__layout::section!(".critical.data", concat!("secondary_mailbox_h", $hart)))]
+        #[unsafe(link_section = $crate::section!(".critical.data", concat!("secondary_mailbox_h", $hart)))]
         static $mailbox: $crate::secondary::Mailbox<
             <$platform as $crate::__port::SecondaryStart>::Interrupts,
             $parts,

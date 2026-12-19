@@ -413,7 +413,7 @@ macro_rules! dma_static {
         $($rest:tt)*
     ) => {
         $(#[$meta])*
-        #[unsafe(link_section = $crate::__layout::section!(".dma.bss", $block))]
+        #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
         $vis static $name: $crate::system::memory::dma_static::DmaStatic<$ty> =
             // SAFETY: the static is in a `.dma.bss.<block>` section, which
             // the runtime linker script places in `.dma.bss` and asserts
@@ -434,7 +434,7 @@ mod tests {
         oer_portable_memory::arena! {
             PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
                 placed by crate::dma_static as crate::system::memory::dma_static::DmaStatic
-                in ".dma.bss.placement_check";
+                in block "placement_check";
         }
         type Check = oer_portable_memory::arena::Arena<PlacementCheck, 64>;
         let (_arena, mut fresh) = Check::claim().expect("the first claim");

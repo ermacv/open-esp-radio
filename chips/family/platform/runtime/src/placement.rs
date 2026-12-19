@@ -18,19 +18,19 @@ macro_rules! placed_static {
     () => {};
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in critical_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = $crate::__layout::section!(".critical.data", $section))]
+        #[unsafe(link_section = $crate::section!(".critical.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in isr_rodata $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = $crate::__layout::section!(".isr.rodata", $section))]
+        #[unsafe(link_section = $crate::section!(".isr.rodata", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in dma_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = $crate::__layout::section!(".dma.data", $section))]
+        #[unsafe(link_section = $crate::section!(".dma.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
@@ -51,8 +51,8 @@ macro_rules! retained_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty;) => {
         $crate::__memory::__retained_static! {
             $(#[$attribute])* $vis static $name: $ty,
-            in $crate::__layout::section!(".retained.records"),
-            held in $crate::__layout::section!(".critical.bss", "retained");
+            in $crate::section!(".retained.records"),
+            held in $crate::section!(".critical.bss", "retained");
         }
     };
 }

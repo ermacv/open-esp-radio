@@ -84,5 +84,5 @@ pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
 pub use oer_chips_esp32s31_pac::layouts;
 
 #[doc(hidden)]
-pub use oer_chips_family_platform_layout as __layout;
+pub use oer_chips_family_platform_layout::section;
 pub mod peripherals;

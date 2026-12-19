@@ -109,7 +109,7 @@ macro_rules! app_descriptor {
             reason = "application descriptor export and linker placement"
         )]
         #[unsafe(export_name = "esp_app_desc")]
-        #[unsafe(link_section = $crate::__layout::section!(".flash.appdesc"))]
+        #[unsafe(link_section = $crate::section!(".flash.appdesc"))]
         // USED-BY: the second-stage loader reads it from the image
         // (ESP-IDF `bootloader_support`), and the image pipeline refuses an
         // ELF without it (`tools/image/build/src/encode.rs`); no code

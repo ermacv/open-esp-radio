@@ -479,7 +479,7 @@ impl<B: Brand> Iterator for Fresh<B> {
 ///     pub RxBuffers: window Esp32s31DmaWindow, count 48, size 1664,
 ///         floor 64, placed by oer_chips_esp32s31_hal::dma_static
 ///         as oer_chips_esp32s31_hal::system::memory::DmaStatic
-///         in ".dma.bss.wifi_rx";
+///         in block "wifi_rx";
 /// }
 /// ```
 ///
@@ -495,13 +495,40 @@ macro_rules! arena {
             floor $floor:literal,
             placed by $($place:ident)::+ as $($wrap:ident)::+ in $section:literal;
     ) => {
+        $crate::arena! {
+            @at ($section)
+            $(#[$meta])*
+            $vis $name: window $window, count $count, size $size, floor $floor,
+                placed by $($place)::+ as $($wrap)::+;
+        }
+    };
+    (
+        $(#[$meta:meta])*
+        $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
+            floor $floor:literal,
+            placed by $($place:ident)::+ as $($wrap:ident)::+ in block $block:literal;
+    ) => {
+        $crate::arena! {
+            @at (block $block)
+            $(#[$meta])*
+            $vis $name: window $window, count $count, size $size, floor $floor,
+                placed by $($place)::+ as $($wrap)::+;
+        }
+    };
+    (
+        @at ($($at:tt)+)
+        $(#[$meta:meta])*
+        $vis:vis $name:ident: window $window:ty, count $count:literal, size $size:literal,
+            floor $floor:literal,
+            placed by $($place:ident)::+ as $($wrap:ident)::+;
+    ) => {
         $(#[$meta])*
         $vis enum $name {}
 
         const _: () = {
             $($place)::+! {
                 static PLACE: $crate::arena::ArenaPlace<$name, { $count * $size }> =
-                    zeroed in $section;
+                    zeroed in $($at)+;
             }
 
             // SAFETY: the constants are those of `PLACE`'s type, and `PLACE`
