@@ -18,5 +18,11 @@ the one call that delivers the restart's end (`Parties::reinstalled`),
 and a release's device stays with the binding that holds the port. What a
 cleanup frees goes to the caller's sink. The machine gets what is left.
 
-Its test is `oer-protocols-ieee80211-testing-installation`, which runs
-`drive` over the reference model and the S31 port.
+A retirement's memory has two halves, and neither may be lost: `drive`
+asks the binding (`Parties::memory_whole`) only with the port's proof
+that the network's units are home in hand, and the binding answers the
+whole memory or nothing, so a half that came is never dropped while the
+other is out.
+
+Its test, `tests/drive.rs`, runs `drive` over the reference model: a
+release's memory step in both orders of its two answers.

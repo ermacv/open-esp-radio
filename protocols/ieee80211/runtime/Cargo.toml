@@ -9,10 +9,15 @@ description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps 
 readme = "README.md"
 
 [dependencies]
-oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-protocols-ieee80211-contracts-port = { path = "../contracts/port" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
+
+[dev-dependencies]
+oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
+oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
+oer-protocols-radio-port = { path = "../../radio/port" }
+oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 
 [lints]
 workspace = true

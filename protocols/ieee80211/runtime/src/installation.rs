@@ -22,10 +22,9 @@
 
 use core::task::{Context, Poll};
 
-use oer_portable_hand_over::Whole;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, DataPlanePort, MemoryWhole, RadioPort, StopFrom, Stopped, TransmitPort,
+    ByCategory, DataPlanePort, MemoryWhole, RadioPort, StopFrom, Stopped, TransmitPort, UnitsHome,
 };
 use oer_protocols_ieee80211_core_installation::{
     Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
@@ -58,10 +57,17 @@ pub trait Parties<'id, P: DataPlanePort<'id>> {
     /// gate back, the network's stop, the binding's end, or the data
     /// plane's flow with its idle queue rights.
     fn tell(&mut self, tell: Tell<'id, IdleOf<'id, P>>);
-    /// The binding, after its end: the transmit memory whole, every buffer
-    /// up and its circulation reunited; pending, with the binding's wake,
-    /// while a buffer is still out.
-    fn poll_transmit_whole(&mut self, cx: &mut Context<'_>) -> Poll<Whole<'id>>;
+    /// The binding, after its end, asked with the port's proof that the
+    /// network's units are home: the memory whole, its transmit buffers all
+    /// up and their circulation reunited. Pending, with the binding's wake,
+    /// while a buffer is still out; the units' proof is the port's to give
+    /// again. The binding's reunion is made only into its answer, so no
+    /// half of the memory is left in the pump's hands.
+    fn memory_whole(
+        &mut self,
+        units: UnitsHome<'id>,
+        cx: &mut Context<'_>,
+    ) -> Poll<MemoryWhole<'id>>;
     /// The controller: the one end of its open request, or the release's.
     fn ended(&mut self, ended: Ended<'id>);
     /// The controller: the run was interrupted, since the port needs a stop.
@@ -127,14 +133,15 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                 parties.rest(resume.stopped());
                 resume.go()
             }
-            Step::MemoryHome(resume) => {
-                match (port.poll_units_home(cx), parties.poll_transmit_whole(cx)) {
-                    (Poll::Ready(units), Poll::Ready(transmit)) => {
-                        resume.home(MemoryWhole::new(units, transmit))
-                    }
-                    (Poll::Pending, _) | (_, Poll::Pending) => resume.pending(),
-                }
-            }
+            // The binding is asked only with the units home: its answer is
+            // the whole memory or nothing.
+            Step::MemoryHome(resume) => match port.poll_units_home(cx) {
+                Poll::Ready(units) => match parties.memory_whole(units, cx) {
+                    Poll::Ready(memory) => resume.home(memory),
+                    Poll::Pending => resume.pending(),
+                },
+                Poll::Pending => resume.pending(),
+            },
             Step::Retire(stopped, memory, resume) => resume.answer(port.retire(stopped, memory)),
             Step::Release(retired, right, releasing) => {
                 // What the binding needs to give the radio up is the port's:
