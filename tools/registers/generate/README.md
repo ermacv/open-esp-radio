@@ -14,8 +14,8 @@ cargo registers generate --chip esp32s31 --check
 
 `validate` loads the model and the policy and checks every rule of both.
 `generate` also refuses an instance whose words do not all lie in one
-window of the chip facts' `[hart-entry] pma` that reads and writes
-(`instances_in_windows`): a secondary hart's entry gives every address
+window of the chip facts' `[pma-chain] ranges` that reads and writes
+(`instances_in_windows`): every hart's entry programs that chain and gives every address
 outside its windows no access.
 `generate` renders, formats and writes:
 

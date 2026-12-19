@@ -56,7 +56,7 @@ it.
   entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),
   every secondary hart's entry instantiation (`SECONDARY_ENTRY`, after the
-  `[hart-entry] pma` program `pma::assembly` renders from the model's `Pma`) and its minted `SecondaryEntry` (the root it tail-calls is the
+  `[pma-chain] ranges` program `pma::assembly` renders from the model's `Pma`) and its minted `SecondaryEntry` (the root it tail-calls is the
   image's, `secondary_entry!`), every line's default handler (the linker
   fragment `oer-staged-runtime-vectors.x`, which the runtime's build writes
   and its entry script includes) and the interrupt table's
