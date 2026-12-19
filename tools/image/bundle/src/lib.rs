@@ -45,14 +45,15 @@ use std::{
 use oer_tools_os_durable::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
-pub use oer_tools_chip_facts::{Boot, FlashMap};
+pub use oer_tools_chip_facts::Boot;
+use oer_tools_chip_facts::{FlashMap, Start};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 /// The bundle's description, beside its files.
 pub const MANIFEST: &str = "bundle.json";
 /// Format of [`MANIFEST`].
-pub const SCHEMA: u32 = 10;
+pub const SCHEMA: u32 = 11;
 
 /// Whether a bundle may be written to a board.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -132,7 +133,7 @@ pub struct ImageBundle {
     pub rust_target: String,
     pub boot: Boot,
     /// Where the flash contents go.
-    pub flash: FlashMap,
+    pub flash: FlashOffsets,
     /// The staged boot's packed runtime and bootstrap ELF.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub staged: Option<Staged>,
@@ -152,6 +153,35 @@ pub struct ImageBundle {
     pub flash_files: Vec<FlashFile>,
     /// What the application was built from and with.
     pub build: Build,
+}
+
+/// Where a bundle's flash files go, resolved from the chip's flash map
+/// when the bundle is built, and how a written image starts: the manifest
+/// holds these offsets, not the flash map, so a reader of a bundle needs no
+/// chip facts and no partition table.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct FlashOffsets {
+    pub bootloader: u32,
+    pub partition_table: u32,
+    /// The partition table's application partition.
+    pub application: u32,
+    /// The partition table's OTA data partition.
+    pub otadata: u32,
+    pub start: Start,
+}
+
+impl FlashOffsets {
+    /// The offsets of the flash map `flash`.
+    pub fn of(flash: &FlashMap) -> Self {
+        Self {
+            bootloader: flash.bootloader,
+            partition_table: flash.partition_table,
+            application: flash.partitions.application().offset,
+            otadata: flash.partitions.otadata().offset,
+            start: flash.start,
+        }
+    }
 }
 
 /// What a bundle's application was built from.
@@ -239,7 +269,7 @@ impl ImageBundle {
     pub fn new(
         directory: &Path,
         profile: &oer_tools_chip_profile::Profile,
-        flash: FlashMap,
+        flash: FlashOffsets,
         build: Build,
     ) -> Self {
         Self::from_parts(
@@ -259,7 +289,7 @@ impl ImageBundle {
         chip: &str,
         rust_target: &str,
         boot: Boot,
-        flash: FlashMap,
+        flash: FlashOffsets,
         build: Build,
     ) -> Self {
         Self {

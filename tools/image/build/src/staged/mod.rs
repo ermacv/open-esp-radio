@@ -131,7 +131,7 @@ pub(crate) fn build<H: Hold>(
     let Environment { fs, clock } = environment;
     let root = spec.root.as_path();
     let bootstrap_package = profile.bootstrap_package();
-    let flash = profile.facts.flash.clone().ok_or("no flash map")?;
+    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
     // The last build's runtime link is read before its output is emptied:
     // a link Cargo reports Fresh is validated against it. Every file then
     // goes into the emptied output; the manifest is written only once the
@@ -147,7 +147,12 @@ pub(crate) fn build<H: Hold>(
             .map(|class| class.name().to_owned())
             .collect(),
     });
-    let mut bundle = ImageBundle::new(&output, profile, flash, build);
+    let mut bundle = ImageBundle::new(
+        &output,
+        profile,
+        oer_tools_image_bundle::FlashOffsets::of(flash),
+        build,
+    );
     bundle.purpose = spec.purpose;
     bundle.layout_seed = spec.layout_seed;
     let log = BuildLog::create(parent, fs, &output.join(files::BUILD_LOG))?;
@@ -256,7 +261,7 @@ pub(crate) fn build<H: Hold>(
     }
 
     let elf = fs.read(&bootstrap_elf)?;
-    let (application, loader_report) = encode_application(fs, root, profile, &elf, &bundle)
+    let (application, loader_report) = encode_application(profile, &elf, &bundle)
         .map_err(|error| log.failed("encode the ESP application image", error))?;
     if let Some(loader) = loader_report {
         let part = oer_tools_image_report::Part::BootstrapLoader { loader };
@@ -266,7 +271,7 @@ pub(crate) fn build<H: Hold>(
     }
     write_new(fs, &bundle.application(), &application)?;
     laps.lap("the application's encoding");
-    encode_boot_files(fs, root, profile, &elf, &mut bundle)
+    encode_boot_files(fs, profile, &elf, &mut bundle)
         .map_err(|error| log.failed("encode the boot files", error))?;
     laps.lap("the boot files' encoding");
     // The record's own writing is its last step and is not in it.
@@ -287,9 +292,9 @@ pub(crate) fn build<H: Hold>(
     })
 }
 
-/// The QIO application image of the bootstrap ELF `elf` for the partition
-/// at the flash map's application offset of the tree at `root` in `fs`,
-/// audited against that partition. The vendor's second stage loads it, so
+/// The QIO application image of the bootstrap ELF `elf` for the
+/// application partition of the chip's partition table, audited against
+/// that partition. The vendor's second stage loads it, so
 /// an ELF without the application descriptor it reads is refused before
 /// encoding ([`encode::require_app_descriptor`]): `espflash`'s encoder
 /// encodes one without an error.
@@ -298,8 +303,6 @@ pub(crate) fn build<H: Hold>(
 /// shared bootstrap script links encodes as the loader requires, checked
 /// with the pinned linker (`tests/toolchain.rs`).
 pub fn encode_application(
-    fs: &dyn FileSystem,
-    root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: &[u8],
     bundle: &ImageBundle,
@@ -313,23 +316,12 @@ pub fn encode_application(
             bundle.directory.display()
         )
     })?;
-    let table = partitions(fs, root, &bundle.flash)?;
-    let partition = table
-        .iter()
-        .find(|partition| partition.application && partition.offset == bundle.flash.application)
-        .ok_or_else(|| {
-            format!(
-                "the partition table has no application partition at {:#x}",
-                bundle.flash.application
-            )
-        })?;
+    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
+    let partition = flash.partitions.application();
     let encoded = encode::encode(
         elf,
         encode::chip(&profile.facts.espflash_chip)?,
-        Encoding::application(&bundle.flash, MMU_PAGE_SIZE)?,
-        Some(&root.join(&bundle.flash.partitions)),
-        bundle.flash.partition_table,
-        Some(&partition.name),
+        Encoding::application(flash, MMU_PAGE_SIZE)?,
     )?;
     audit_application_image(&encoded.application, partition.size)?;
     let report = audit_loader_mappings(profile, &encoded.application)?;
@@ -365,44 +357,31 @@ fn audit_loader_mappings(
 }
 
 /// Encode the staged boot's bootloader (in the mode the ROM reads it in,
-/// from any ELF of the application), the partition tables and the OTA
-/// selection of the first slot into `bundle`, with the partition table of
-/// the tree at `root` in `fs`.
+/// from any ELF of the application), the partition table and the OTA
+/// selection of the first slot into `bundle`, with the chip's partition
+/// table.
 pub(crate) fn encode_boot_files(
     fs: &dyn FileSystem,
-    root: &Path,
     profile: &oer_tools_chip_profile::Profile,
     elf: &[u8],
     bundle: &mut ImageBundle,
 ) -> Result<()> {
-    let flash = bundle.flash.clone();
-    let table = partitions(fs, root, &flash)?;
-    let otadata = table
-        .iter()
-        .find(|partition| partition.otadata)
-        .ok_or("the partition table has no OTA data partition")?;
-    if flash.otadata != otadata.offset {
-        return Err(format!(
-            "the flash map puts the OTA data at {:#x}, the partition table at {:#x}",
-            flash.otadata, otadata.offset
-        )
-        .into());
-    }
-    let csv = root.join(&flash.partitions);
+    let flash = profile.facts.flash.as_ref().ok_or("no flash map")?;
     let rom = encode::encode(
         elf,
         encode::chip(&profile.facts.espflash_chip)?,
-        Encoding::bootloader(&flash, MMU_PAGE_SIZE)?,
-        Some(&csv),
-        flash.partition_table,
-        None,
+        Encoding::bootloader(flash, MMU_PAGE_SIZE)?,
     )?;
     write_new(
         fs,
         &bundle.bootloader(),
         encode::rom_bootloader(&rom.bootloader)?,
     )?;
-    write_new(fs, &bundle.partitions(), &rom.partition_table)?;
+    write_new(
+        fs,
+        &bundle.partitions(),
+        &encode::partition_table(&flash.partitions)?,
+    )?;
     write_new(
         fs,
         &bundle.path(files::OTADATA),
@@ -410,16 +389,6 @@ pub(crate) fn encode_boot_files(
     )?;
     bundle.otadata = true;
     Ok(())
-}
-
-/// The partitions of the flash map's partition table in the tree at `root`
-/// in `fs`.
-pub fn partitions(
-    fs: &dyn FileSystem,
-    root: &Path,
-    flash: &crate::FlashMap,
-) -> Result<Vec<encode::Partition>> {
-    encode::partitions(fs, &root.join(&flash.partitions))
 }
 
 /// Audit an encoded application image: its ESP-IDF app descriptor and the

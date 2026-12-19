@@ -5,12 +5,12 @@ CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_LOG_DEFAULT_LEVEL_WARN=y
 CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
 CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
-# The flash size is the module's (chips/esp32s31/facts/modules/), which the
-# build renders into its own fragment: the bootloader this image writes must
-# describe it, or the HIL images the other owners flash do not boot.
-# The HIL flash layout: the application occupies ota_0 of the shared table.
-CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../../../../chips/esp32s31/facts/partitions/applications.csv"
+# The flash size is the module's (chips/esp32s31/facts/modules/) and the
+# partition table and its offset the chip's (`[flash]` of
+# chips/esp32s31/facts/chip.toml), which the build renders into its own
+# fragment: the bootloader this image writes must describe them, or the HIL
+# images the other owners flash do not boot. The application occupies the
+# table's one application partition.
 # The digest depends only on the sources.
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 # The stand reaches the device through its USB Serial/JTAG port, which

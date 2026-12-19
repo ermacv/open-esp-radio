@@ -12,9 +12,11 @@ off.
 Two catalog entries build this application against the ESP-IDF revision and
 ESP32-S31 archives pinned in
 [`chips/esp32s31/vendor/artifacts.toml`](../../../../chips/esp32s31/vendor/artifacts.toml),
-with the HIL partition table (the application in `ota_0`) and the flash size
-of the chip facts' module, which `cargo fw idf build` renders into a fragment
-the projects' `CMakeLists.txt` list after `sdkconfig.defaults`. They share `sdkconfig.defaults` and the source
+with the flash size of the chip facts' module and the chip's one partition
+table at its offset (the application in its application partition), which
+`cargo fw idf build` renders into a fragment the projects' `CMakeLists.txt`
+list after `sdkconfig.defaults`; the fragment and the table take part in the
+build recipes. They share `sdkconfig.defaults` and the source
 `main/udp_rx.c` and differ only in how the load is consumed:
 
 | Image | Project | Consumer |
@@ -23,10 +25,9 @@ the projects' `CMakeLists.txt` list after `sdkconfig.defaults`. They share `sdkc
 | `wifi-udp-rx-fast-peer` | [`../esp32s31-wifi-udp-rx-fast`](../esp32s31-wifi-udp-rx-fast) | `fast`: lwIP's thread counts each datagram through the raw UDP API and frees its buffer at once, without the socket queue, the task switch and the copy (`OER_UDP_RX_FAST`) |
 
 The fast project builds from this directory's `sdkconfig.defaults` and
-sources and names each of them in its `firmware.toml`'s `shared`, and both
-entries name the HIL partition table there, so they take part in the build
-recipes: a change to one makes every entry that reads it not current until
-it is built again.
+sources and names each of them in its `firmware.toml`'s `shared`, so they
+take part in its build recipe: a change to one makes the entry not current
+until it is built again.
 
 ## Build and run
 

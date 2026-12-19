@@ -34,7 +34,7 @@ fn staged(fs: &Memory, output: &Path, application: &[u8]) -> ImageBundle {
     let mut bundle = ImageBundle::new(
         output,
         &profile,
-        profile.facts.flash.clone().unwrap(),
+        FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
         measuring(),
     );
     bundle.otadata = true;
@@ -117,7 +117,25 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
         let published = bundle.publish(&fs).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs.read(&output.join(MANIFEST)).unwrap()).unwrap();
-        assert_eq!(manifest["schema"], 10);
+        assert_eq!(manifest["schema"], 11);
+        // The manifest holds the resolved offsets, not the chip's flash map.
+        let mut keys: Vec<_> = manifest["flash"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "application",
+                "bootloader",
+                "otadata",
+                "partition-table",
+                "start"
+            ]
+        );
         assert_eq!(manifest["purpose"], format!("{purpose:?}"));
         let loaded = ImageBundle::load(&fs, &output).unwrap();
         assert_eq!(loaded, published);
@@ -150,7 +168,7 @@ fn schema_six_and_missing_purpose_cannot_default_to_flash() {
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
-        error.contains("has schema 6") && error.contains("reads schema 10"),
+        error.contains("has schema 6") && error.contains("reads schema 11"),
         "{error}"
     );
     manifest["schema"] = SCHEMA.into();
@@ -172,7 +190,7 @@ fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
-        error.contains("has no `schema`") && error.contains("reads schema 10"),
+        error.contains("has no `schema`") && error.contains("reads schema 11"),
         "{error}"
     );
 }

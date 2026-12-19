@@ -27,8 +27,11 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |
 | `build.log` | Every step's standard error |
 
-The manifest uses schema 10 and records `purpose: Flash` or `Analysis`, the
-chip, the boot kind, the flash map, the reports by file name and what
+The manifest uses schema 11 and records `purpose: Flash` or `Analysis`, the
+chip, the boot kind, the flash offsets resolved from the chip's flash map
+(`FlashOffsets`: the bootloader, the partition table, the table's
+application and OTA data partitions, and how a written image starts; not the
+map, so a reader needs no chip facts), the reports by file name and what
 the application was built from (`build`): a package of the workspace with its
 choice (`Build::Package(BuildChoice)`: the features asked for, whether the
 defaults were on, the instrumentation classes they compiled), or an ESP-IDF
@@ -45,7 +48,7 @@ once into owned bytes, verified the same way: what a write hashes into its
 receipt and writes over USB. The shared snapshot reader refuses
 `Analysis` before supplying bytes to any writer, including `cargo fw` and HIL.
 `ImageBundle::segments` is what a flash writes: bootloader, partition table and
-application at the flash map's offsets, the OTA selection last. Board support
+application at the recorded offsets, the OTA selection last. Board support
 writes these files and encodes nothing.
 
 ## Publication

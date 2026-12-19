@@ -53,7 +53,7 @@ pub fn esp_idf<H: Hold>(
         chip.id,
         chip.rust_target,
         Boot::EspIdfBootloader,
-        chip.flash.clone(),
+        oer_tools_image_bundle::FlashOffsets::of(chip.flash),
         oer_tools_image_bundle::Build::EspIdf,
     );
     crate::write_over(fs, &bundle.application(), &application)?;

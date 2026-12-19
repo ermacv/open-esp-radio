@@ -63,13 +63,14 @@ ieee802154 = true
 
 # Where every image lies in flash. The image pipeline encodes the ESP-IDF
 # bootloader, the partition table and the OTA selection for these offsets at
-# build time; a flash writes the bundle there. `application` and `otadata`
-# are the partitions of `partitions` (the image pipeline holds them to it).
+# build time; a flash writes the bundle there. `partitions` is the one
+# partition table: its one application partition is where an image's
+# application lies and its one OTA data partition where its selection lies.
+# The image pipeline and the ESP-IDF peers read it; the facts refuse a table
+# that ends past the module's flash.
 [flash]
 bootloader = 0x2000
 partition-table = 0x8000
-application = 0x10000
-otadata = 0xd000
 partitions = "chips/esp32s31/facts/partitions/applications.csv"
 # The application image's header: QIO at 80 MHz, with the module's flash
 # size. The header's mode configures nothing: the bootstrap reads flash in

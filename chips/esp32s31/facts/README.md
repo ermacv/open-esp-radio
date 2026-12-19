@@ -7,7 +7,7 @@
 | `modules/esp32-s31-wroom.toml` | the module layer: the flash and PSRAM fitted with the chip | `oer-tools-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-tools-chip-facts` |
 | `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-tools-chip-profile` (`policy`), the image stack check |
-| `partitions/applications.csv` | the application partition table | the image pipeline (`chip.toml` `[flash]` names it) |
+| `partitions/applications.csv` | the one partition table: one application partition, one OTA data partition | `oer-tools-chip-facts` (`chip.toml` `[flash]` names it), whose rows the image pipeline and the ESP-IDF peers' builds (`sdkconfig.facts`) take |
 | `rom-functions.toml` | reviewed summaries of the ROM functions the images call | the stack analysis (`rom-rev0.toml` `[rom]`), the provenance check |
 
 The linker scripts are in `chips/esp32s31/platform/layout/linker` and

@@ -33,7 +33,8 @@ fn every_chip_with_images_names_its_flash_map() {
     for profile in profiles {
         let flash = profile.facts.flash.unwrap();
         assert!(
-            flash.bootloader < flash.partition_table && flash.partition_table < flash.application
+            flash.bootloader < flash.partition_table
+                && flash.partition_table < flash.partitions.application().offset
         );
     }
 }
@@ -117,7 +118,7 @@ fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .find(|profile| profile.facts.flash.is_some())
         .unwrap();
-    let flash = profile.facts.flash.clone().unwrap();
+    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
     oer_tools_image_bundle::ImageBundle::new(Path::new("/bundle"), &profile, flash, package_build())
 }
 
@@ -355,57 +356,6 @@ pub(crate) fn flash_profiles() -> Vec<oer_tools_chip_profile::Profile> {
     profiles
 }
 
-/// The partition table CSV a tracked chip's flash map names at `path`,
-/// from the source.
-fn partition_table_text(path: &str) -> &'static str {
-    match path {
-        "chips/esp32s31/facts/partitions/applications.csv" => {
-            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv")
-        }
-        other => panic!("the partition table {other:?} of a tracked chip is not in the test"),
-    }
-}
-
-/// A repository at [`ROOT`] holding the partition table of every chip of
-/// [`flash_profiles`], at its flash map's path.
-pub(crate) fn partition_tables() -> Memory {
-    let fs = Memory::new();
-    for profile in flash_profiles() {
-        let path = profile.facts.flash.unwrap().partitions;
-        fs.put(
-            &Path::new(ROOT).join(&path),
-            partition_table_text(&path).as_bytes(),
-        )
-        .unwrap();
-    }
-    fs
-}
-
-/// Hand `profile`'s partition table to espflash, which reads it from a
-/// path alone (`IdfBootloaderFormat::new`): the CSV's bytes from the
-/// source in a memfd of this process, which `profile`'s flash map then
-/// names as `/proc/self/fd/<n>` (an absolute path, so a root joined to it
-/// leaves it as it is), and in `fs` at that path for the pipeline's own
-/// reads. The memfd lives while the returned file does: the caller holds
-/// it until its encode returns. Linux's `/proc` is the one thing of the
-/// host it reaches.
-pub(crate) fn held_partition_table(
-    fs: &Memory,
-    profile: &mut oer_tools_chip_profile::Profile,
-) -> std::fs::File {
-    use std::{io::Write as _, os::fd::AsRawFd as _};
-    let flash = profile.facts.flash.as_mut().unwrap();
-    let text = partition_table_text(&flash.partitions);
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create("partition-table", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
-    );
-    memory.write_all(text.as_bytes()).unwrap();
-    flash.partitions = format!("/proc/self/fd/{}", memory.as_raw_fd());
-    fs.put(Path::new(&flash.partitions), text.as_bytes())
-        .unwrap();
-    memory
-}
-
 /// The files of a repository whose tree a test reads whole, by their
 /// paths below its root: every tracked chip file, the peer chip's flash
 /// map, the partition tables and the catalog's manifests.
@@ -418,10 +368,6 @@ fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
         (
             "chips/esp32c5/facts/partitions/applications.csv",
             include_str!("../../../../chips/esp32c5/facts/partitions/applications.csv"),
-        ),
-        (
-            "chips/esp32s31/facts/partitions/applications.csv",
-            include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
         ),
         (
             "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",

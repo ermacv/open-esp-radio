@@ -417,24 +417,59 @@ pub fn output(root: &Path, project: &Project) -> PathBuf {
 /// SHA-256 of what a build of `project` against the `artifacts.toml` of
 /// `pins` follows from: the pinned ESP-IDF tree (the IDF
 /// revision and every pinned source) and each file below the project
-/// directory with its contents, and each of its [`Project::shared`] files
-/// (such as another project's source or the shared partition table) with
-/// its contents; a shared file that cannot be read is an error.
+/// directory with its contents, each of its [`Project::shared`] files
+/// (such as another project's source) with its contents, and the
+/// configuration its chip's facts give it ([`FactsDefaults`]); a shared file
+/// that cannot be read is an error.
 pub fn recipe(fs: &dyn FileSystem, root: &Path, pins: &str, project: &Project) -> Result<String> {
     project_recipe(
         fs,
         &oer_tools_pins_artifacts::git_pins(fs, root, pins)?,
         &project.source,
         &project.shared,
-        facts_defaults(&project.chip)?.as_deref(),
+        facts_defaults(&project.chip)?.as_ref(),
     )
 }
 
 /// The configuration a tracked chip's facts give its peer builds: the
-/// module's flash size, which the bootloader the build writes must describe.
+/// module's flash size, which the bootloader the build writes must describe,
+/// and the chip's one partition table, at the flash map's offset.
+pub struct FactsDefaults {
+    flash_size_mib: u32,
+    partition_table_offset: u32,
+    /// The table's CSV, relative to the repository root.
+    partitions: String,
+    /// The CSV's text, as the facts read it.
+    table: &'static str,
+}
+
+impl FactsDefaults {
+    /// The fragment that names the table at `partitions` (the repository's
+    /// root joined to [`FactsDefaults::partitions`] for a build; that path
+    /// alone for the recipe, so the recipe does not depend on where the
+    /// checkout lies).
+    fn render(&self, partitions: &Path) -> String {
+        // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
+        // choice `ESPTOOLPY_FLASHSIZE`; `components/partition_table/Kconfig.projbuild`,
+        // choice `PARTITION_TABLE_TYPE` (`PARTITION_TABLE_CUSTOM`),
+        // `PARTITION_TABLE_CUSTOM_FILENAME` and `PARTITION_TABLE_OFFSET`.
+        format!(
+            "# Rendered by oer-tools-image-esp-idf from the chip's facts; do not edit.\n\
+             CONFIG_ESPTOOLPY_FLASHSIZE_{}MB=y\n\
+             CONFIG_PARTITION_TABLE_CUSTOM=y\n\
+             CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"{}\"\n\
+             CONFIG_PARTITION_TABLE_OFFSET={:#x}\n",
+            self.flash_size_mib,
+            partitions.display(),
+            self.partition_table_offset,
+        )
+    }
+}
+
+/// The configuration chip `chip`'s tracked facts give its peer builds.
 /// `None` for a chip without tracked facts (the ESP32-C5 peer's), whose
 /// project states its own.
-pub fn facts_defaults(chip: &str) -> Result<Option<String>> {
+pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     if !oer_tools_chip_facts::tracked::ids().contains(&chip) {
         return Ok(None);
     }
@@ -443,20 +478,22 @@ pub fn facts_defaults(chip: &str) -> Result<Option<String>> {
     let module = facts
         .module
         .ok_or_else(|| format!("{chip}'s facts name no module, whose flash a peer build needs"))?;
-    flash_size_defaults(module.flash.size_mib).map(Some)
-}
-
-/// The fragment that sets ESP-IDF's flash size to `size_mib` MiB.
-fn flash_size_defaults(size_mib: u32) -> Result<String> {
+    let flash = facts.flash.ok_or_else(|| {
+        format!("{chip}'s facts name no flash map, whose table a peer build needs")
+    })?;
+    let table = oer_tools_chip_facts::tracked::text(&flash.partitions.file)
+        .ok_or_else(|| format!("{} is not a tracked file", flash.partitions.file))?;
     // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
     // choice `ESPTOOLPY_FLASHSIZE`: 1, 2, 4, 8, 16, 32, 64 and 128 MB.
-    if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&size_mib) {
-        return Err(format!("ESP-IDF has no flash size of {size_mib} MiB").into());
+    if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&module.flash.size_mib) {
+        return Err(format!("ESP-IDF has no flash size of {} MiB", module.flash.size_mib).into());
     }
-    Ok(format!(
-        "# Rendered by oer-tools-image-esp-idf from the module's facts; do not edit.\n\
-         CONFIG_ESPTOOLPY_FLASHSIZE_{size_mib}MB=y\n"
-    ))
+    Ok(Some(FactsDefaults {
+        flash_size_mib: module.flash.size_mib,
+        partition_table_offset: flash.partition_table,
+        partitions: flash.partitions.file,
+        table,
+    }))
 }
 
 fn project_recipe(
@@ -464,7 +501,7 @@ fn project_recipe(
     pins: &[GitPin],
     source: &Path,
     shared: &[PathBuf],
-    facts: Option<&str>,
+    facts: Option<&FactsDefaults>,
 ) -> Result<String> {
     let revision = &pins
         .iter()
@@ -488,8 +525,11 @@ fn project_recipe(
         text.push_str(&format!("{digest} shared {}\n", file.display()));
     }
     if let Some(facts) = facts {
-        let digest = oer_tools_os_durable::sha256_bytes(facts.as_bytes());
+        let fragment = facts.render(Path::new(&facts.partitions));
+        let digest = oer_tools_os_durable::sha256_bytes(fragment.as_bytes());
         text.push_str(&format!("{digest} facts {FACTS_DEFAULTS}\n"));
+        let digest = oer_tools_os_durable::sha256_bytes(facts.table.as_bytes());
+        text.push_str(&format!("{digest} facts {}\n", facts.partitions));
     }
     Ok(oer_tools_os_durable::sha256_bytes(text.as_bytes()))
 }
@@ -623,9 +663,9 @@ pub fn build(parent: Parent, root: &Path, pins: &str, projects: &[Project]) -> R
         }
         configure_recipe(&Host, &output, &recipe)?;
         let facts = facts_defaults(chip)?
-            .map(|text| -> Result<PathBuf> {
+            .map(|facts| -> Result<PathBuf> {
                 let path = output.join(FACTS_DEFAULTS);
-                std::fs::write(&path, text)?;
+                std::fs::write(&path, facts.render(&root.join(&facts.partitions)))?;
                 Ok(path)
             })
             .transpose()?;
@@ -927,32 +967,56 @@ mod tests {
         let fs = Memory::new();
         let project = Path::new("/project");
         fs.put(&project.join("CMakeLists.txt"), b"a").unwrap();
-        let sixteen = flash_size_defaults(16).unwrap();
+        let facts = facts_defaults("esp32s31").unwrap().unwrap();
         let none = project_recipe(&fs, &pins, project, &[], None).unwrap();
-        let with = project_recipe(&fs, &pins, project, &[], Some(&sixteen)).unwrap();
+        let with = project_recipe(&fs, &pins, project, &[], Some(&facts)).unwrap();
         assert_ne!(none, with);
-        let eight = flash_size_defaults(8).unwrap();
-        assert_ne!(
-            project_recipe(&fs, &pins, project, &[], Some(&eight)).unwrap(),
-            with
-        );
+        // The flash size, the table's offset, its path and its rows each
+        // take part.
+        for changed in [
+            FactsDefaults {
+                flash_size_mib: 8,
+                ..facts_defaults("esp32s31").unwrap().unwrap()
+            },
+            FactsDefaults {
+                partition_table_offset: 0x9000,
+                ..facts_defaults("esp32s31").unwrap().unwrap()
+            },
+            FactsDefaults {
+                partitions: "elsewhere.csv".into(),
+                ..facts_defaults("esp32s31").unwrap().unwrap()
+            },
+            FactsDefaults {
+                table: "otadata, data, ota, 0xd000, 0x2000\n",
+                ..facts_defaults("esp32s31").unwrap().unwrap()
+            },
+        ] {
+            assert_ne!(
+                project_recipe(&fs, &pins, project, &[], Some(&changed)).unwrap(),
+                with
+            );
+        }
     }
 
     #[test]
-    fn the_flash_size_is_the_module_s_and_one_esp_idf_names() {
-        assert!(
-            flash_size_defaults(16)
-                .unwrap()
-                .ends_with("\nCONFIG_ESPTOOLPY_FLASHSIZE_16MB=y\n")
-        );
-        assert!(flash_size_defaults(3).is_err());
+    fn the_fragment_is_the_module_s_flash_and_the_chip_s_table() {
         let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
         let module = facts.module.expect("the S31's module");
-        assert_eq!(
-            facts_defaults("esp32s31").unwrap(),
-            Some(flash_size_defaults(module.flash.size_mib).unwrap())
+        let flash = facts.flash.expect("the S31's flash map");
+        let defaults = facts_defaults("esp32s31").unwrap().unwrap();
+        let fragment = defaults.render(Path::new("/checkout/chips/table.csv"));
+        assert!(
+            fragment.ends_with(&format!(
+                "\nCONFIG_ESPTOOLPY_FLASHSIZE_{}MB=y\n\
+                 CONFIG_PARTITION_TABLE_CUSTOM=y\n\
+                 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"/checkout/chips/table.csv\"\n\
+                 CONFIG_PARTITION_TABLE_OFFSET={:#x}\n",
+                module.flash.size_mib, flash.partition_table
+            )),
+            "{fragment}"
         );
-        assert_eq!(facts_defaults("esp32c5").unwrap(), None);
+        assert_eq!(defaults.partitions, flash.partitions.file);
+        assert!(facts_defaults("esp32c5").unwrap().is_none());
     }
 
     #[test]

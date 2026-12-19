@@ -41,6 +41,7 @@ use toml::{Table, Value};
 mod isr_stack;
 mod layers;
 mod model;
+pub mod partitions;
 mod pma;
 mod rom;
 pub mod roots;
@@ -52,6 +53,7 @@ mod vectors;
 pub use isr_stack::{IsrStackAllocation, isr_stack_with_margin};
 pub use layers::{Layers, Source, chain, resolve};
 pub use model::*;
+pub use partitions::{Partition, PartitionFlags, PartitionKind, PartitionTable};
 pub use pma::{PMA_ADDRESS_INDEX, Pma, PmaEntry, PmaWindow, PmaWrite};
 pub use vectors::Vectors;
 
@@ -255,8 +257,6 @@ struct Stated {
 struct StatedFlash {
     bootloader: u32,
     partition_table: u32,
-    application: u32,
-    otadata: u32,
     partitions: String,
     application_encoding: StatedEncoding,
     bootloader_mode: FlashMode,
@@ -300,8 +300,14 @@ impl Facts {
     }
 
     /// The facts of chip `id` from its resolved `table` (whose top layer is
-    /// `origin`, for messages): every fact key, and no other.
-    pub fn from_table(id: &str, origin: &str, mut table: Table) -> Result<Self> {
+    /// `origin`, for messages): every fact key, and no other. `source` reads
+    /// the files a fact names: the flash's partition table.
+    pub fn from_table(
+        source: &mut dyn Source,
+        id: &str,
+        origin: &str,
+        mut table: Table,
+    ) -> Result<Self> {
         let at = |error: Error| Error::from(format!("{origin}: {error}"));
         if let Some(harts) = table
             .get("interrupts")
@@ -333,12 +339,12 @@ impl Facts {
         let stated: Stated = table
             .try_into()
             .map_err(|error| at(format!("{error}").into()))?;
-        Self::derive(stated)
+        Self::derive(stated, source)
             .and_then(|facts| facts.check(id))
             .map_err(at)
     }
 
-    fn derive(stated: Stated) -> Result<Self> {
+    fn derive(stated: Stated, source: &mut dyn Source) -> Result<Self> {
         let module = stated.module;
         let flash = stated
             .flash
@@ -346,12 +352,12 @@ impl Facts {
                 let module = module.as_ref().ok_or(
                     "`[flash]` encodes the module's flash size, and no layer names a `[module]`",
                 )?;
+                let text = source.read(&flash.partitions)?;
+                let flash_bytes = u64::from(module.flash.size_mib) << 20;
                 Ok::<_, Error>(FlashMap {
                     bootloader: flash.bootloader,
                     partition_table: flash.partition_table,
-                    application: flash.application,
-                    otadata: flash.otadata,
-                    partitions: flash.partitions,
+                    partitions: PartitionTable::of(&flash.partitions, &text, flash_bytes)?,
                     application_encoding: FlashSettings {
                         mode: flash.application_encoding.mode,
                         frequency_mhz: flash.application_encoding.frequency_mhz,
@@ -776,12 +782,32 @@ pub(crate) mod tests {
         for registry in REGISTRY {
             table.remove(*registry);
         }
-        Facts::from_table(id, layers.top(), table).expect("the tracked facts load")
+        Facts::from_table(&mut tracked::Tracked, id, layers.top(), table)
+            .expect("the tracked facts load")
+    }
+
+    /// The one file a synthetic chip's facts name: its partition table,
+    /// `p.csv`.
+    struct PartitionCsv;
+
+    impl Source for PartitionCsv {
+        fn read(&mut self, path: &str) -> Result<String> {
+            match path {
+                "p.csv" => Ok("otadata, data, ota, 0x9000, 0x2000\n\
+                               factory, app, factory, 0x10000, 0x100000\n"
+                    .into()),
+                other => Err(format!("{other} is not a synthetic file").into()),
+            }
+        }
+
+        fn files(&mut self, _: &str) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
     }
 
     fn facts(text: &str) -> Result<Facts> {
         let table: Table = toml::from_str(text).expect("valid TOML");
-        Facts::from_table("chip-x", "chip.toml", table)
+        Facts::from_table(&mut PartitionCsv, "chip-x", "chip.toml", table)
     }
 
     const CHIP: &str = "id = 'chip-x'\nobserved-functions = []\nfamily = 'f'\nisa = 'rv32imac'\n\
@@ -811,10 +837,17 @@ pub(crate) mod tests {
             table.remove(*registry);
         }
         table.remove("sections");
-        let error = Facts::from_table("esp32s31", "chip.toml", table.clone()).unwrap_err();
+        let error = Facts::from_table(
+            &mut tracked::Tracked,
+            "esp32s31",
+            "chip.toml",
+            table.clone(),
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("no bounded span"), "{error}");
         table.remove("placement");
-        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
+        let error =
+            Facts::from_table(&mut tracked::Tracked, "esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("`[[sections]]`"), "{error}");
     }
 
@@ -830,7 +863,8 @@ pub(crate) mod tests {
             .as_table_mut()
             .unwrap()
             .remove("boot-hart");
-        let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
+        let error =
+            Facts::from_table(&mut tracked::Tracked, "esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("boot-hart"), "{error}");
     }
 
@@ -1256,7 +1290,7 @@ pub(crate) mod tests {
     #[test]
     fn the_flash_and_the_psram_need_the_module() {
         let flash = format!(
-            "{CHIP}[flash]\nbootloader = 0\npartition-table = 1\napplication = 2\notadata = 3\n\
+            "{CHIP}[flash]\nbootloader = 0\npartition-table = 1\n\
              partitions = 'p.csv'\napplication-encoding = {{ mode = 'qio', frequency-mhz = 80 }}\n\
              bootloader-mode = 'dio'\nstart = 'reset'\n"
         );
@@ -1267,9 +1301,16 @@ pub(crate) mod tests {
         assert_eq!(
             facts_with
                 .flash
+                .clone()
                 .map(|flash| flash.application_encoding.size_mib),
             Some(4)
         );
+        let flash_with = facts_with.flash.as_ref().expect("a flash map");
+        assert_eq!(flash_with.partitions.application().name, "factory");
+        assert_eq!(flash_with.partitions.otadata().offset, 0x9000);
+        let small = format!("{flash}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\n");
+        let error = facts(&small).expect_err("the table ends past 1 MiB");
+        assert!(error.to_string().contains("past the module's"), "{error}");
 
         let memory = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
@@ -1416,7 +1457,7 @@ pub(crate) mod tests {
             .unwrap()
             .insert("cores".into(), Value::Integer(3));
         assert!(
-            Facts::from_table("esp32s31", "synthetic", mismatch)
+            Facts::from_table(&mut tracked::Tracked, "esp32s31", "synthetic", mismatch)
                 .unwrap_err()
                 .to_string()
                 .contains("disagrees")
@@ -1431,7 +1472,7 @@ pub(crate) mod tests {
                 toml::toml! { 0 = 4096 }.into(),
             );
         assert!(
-            Facts::from_table("esp32s31", "synthetic", table)
+            Facts::from_table(&mut tracked::Tracked, "esp32s31", "synthetic", table)
                 .unwrap_err()
                 .to_string()
                 .contains("the stack policy's")

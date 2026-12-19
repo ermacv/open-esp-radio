@@ -2,22 +2,21 @@
 # an ESP-IDF peer image needs from the chip. The chip has no profile and no
 # Rust code in this repository; `oer-tools-image-build` reads this file for the
 # chip of a catalog image (`tools/lab/peers/esp32c5-*`) that has no profile.
-schema = 2
+schema = 3
 # The bare-metal Rust target its firmware builds for; the bundle records it.
 rust-target = "riscv32imac-unknown-none-elf"
 espflash-chip = "esp32c5"
 
 # Where every image lies in flash. The bundle holds the bootloader and
 # partition table of the peer's own ESP-IDF build; `flasher_args.json` must
-# place them at these offsets. `application` and `otadata` are the partitions
-# of `partitions`.
+# place them at these offsets. `partitions` is the one partition table: its
+# one application partition is where the application lies, and it ends inside
+# the flash's size below.
 [flash]
 # SOURCE(esp32c5): ESP-IDF 4d59230d `components/esp_rom/esp32c5/esp_rom_caps.h:40`
 # (the ROM loads the second-stage bootloader from flash offset 0x2000).
 bootloader = 0x2000
 partition-table = 0x8000
-application = 0x10000
-otadata = 0xd000
 partitions = "chips/esp32c5/facts/partitions/applications.csv"
 # The application image's header: QIO at 80 MHz for the module's quad flash
 # (ESP-IDF's 120-MHz option also writes 80m and tunes at run time), 16 MiB

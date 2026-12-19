@@ -435,41 +435,10 @@ fn loader_fixture(
     linked
 }
 
-/// Hand `profile`'s partition table `text` to espflash, which reads it
-/// from a path alone: a memfd of this process holding it, which the flash
-/// map then names as `/proc/self/fd/<n>`, and `fs` at that path for the
-/// pipeline's own reads. The memfd lives while the returned file does.
-fn held_partition_table(
-    fs: &oer_tools_os_durable::Memory,
-    profile: &mut oer_tools_chip_profile::Profile,
-    text: &str,
-) -> std::fs::File {
-    use std::os::fd::AsRawFd as _;
-    let mut memory = std::fs::File::from(
-        rustix::fs::memfd_create("partition-table", rustix::fs::MemfdFlags::CLOEXEC).unwrap(),
-    );
-    memory.write_all(text.as_bytes()).unwrap();
-    let flash = profile.facts.flash.as_mut().unwrap();
-    flash.partitions = format!("/proc/self/fd/{}", memory.as_raw_fd());
-    fs.put(Path::new(&flash.partitions), text.as_bytes())
-        .unwrap();
-    memory
-}
-
 #[test]
 fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
-    let mut profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
-    // espflash reads the partition table from a path alone: the chip's
-    // table from the source in a memfd of this process, which the flash
-    // map names as `/proc/self/fd/<n>` (absolute, so the root joined to it
-    // leaves it), open until the encode returns.
-    let fs = oer_tools_os_durable::Memory::new();
-    let _table = held_partition_table(
-        &fs,
-        &mut profile,
-        include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-    );
-    let flash = profile.facts.flash.clone().unwrap();
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
     // On a mismatch the build stays, so that the assertion's `loader.elf`
     // can be copied over the fixture.
     let build = Build::new("toolchain-loader-mappings", OnFailure::Keep);
@@ -479,20 +448,14 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
         let bundle = oer_tools_image_bundle::ImageBundle::new(
             &directory,
             &profile,
-            flash.clone(),
+            flash,
             oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
                 features: Vec::new(),
                 default_features: true,
                 instrumentation: Vec::new(),
             }),
         );
-        let result = oer_tools_image_build::staged::encode_application(
-            &fs,
-            Path::new("/repository"),
-            &profile,
-            &bytes,
-            &bundle,
-        );
+        let result = oer_tools_image_build::staged::encode_application(&profile, &bytes, &bundle);
         if split {
             let (_, report) = result.unwrap();
             assert_eq!(

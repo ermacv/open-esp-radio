@@ -2,7 +2,6 @@ use super::*;
 use crate::around::tests::given;
 use crate::exclusion::tests::lease;
 use oer_tools_os_durable::{FileSystem, Memory};
-use std::path::PathBuf;
 
 /// Byte 2 of an ESP image header: its flash mode.
 fn mode_byte(mode: oer_tools_chip_facts::FlashMode) -> u8 {
@@ -53,33 +52,29 @@ pub(crate) fn elf() -> Vec<u8> {
 }
 
 #[test]
-fn the_flash_map_is_the_partition_tables() {
-    let fs = crate::tests::partition_tables();
-    let root = Path::new(crate::tests::ROOT);
+fn the_bundle_s_offsets_are_the_flash_map_s_and_its_table_s() {
     for profile in crate::tests::flash_profiles() {
         let flash = profile.facts.flash.unwrap();
-        let table = partitions(&fs, root, &flash).unwrap();
-        let application = table
-            .iter()
-            .find(|partition| partition.application)
-            .unwrap();
+        let offsets = oer_tools_image_bundle::FlashOffsets::of(&flash);
+        let application = flash.partitions.application();
         assert_eq!(
-            (application.name.as_str(), application.offset),
-            ("ota_0", flash.application)
+            (application.name.as_str(), offsets.application),
+            ("ota_0", application.offset)
         );
-        let otadata = table.iter().find(|partition| partition.otadata).unwrap();
-        assert_eq!(otadata.offset, flash.otadata);
-        assert!(flash.partition_table < otadata.offset);
+        assert_eq!(offsets.otadata, flash.partitions.otadata().offset);
+        assert_eq!(
+            (offsets.bootloader, offsets.partition_table, offsets.start),
+            (flash.bootloader, flash.partition_table, flash.start)
+        );
+        assert!(flash.partition_table < offsets.otadata);
         assert!(flash.bootloader < flash.partition_table);
     }
 }
 
 #[test]
 fn the_boot_files_are_encoded_into_the_bundle() {
-    let root = Path::new(crate::tests::ROOT);
-    for mut profile in crate::tests::flash_profiles() {
+    for profile in crate::tests::flash_profiles() {
         let fs = Memory::new();
-        let _table = crate::tests::held_partition_table(&fs, &mut profile);
         let flash = profile.facts.flash.clone().unwrap();
         let directory = Path::new("/work");
         let application = directory.join("app.bin");
@@ -89,25 +84,24 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         let mut bundle = ImageBundle::new(
             &output,
             &profile,
-            flash.clone(),
+            oer_tools_image_bundle::FlashOffsets::of(&flash),
             crate::tests::package_build(),
         );
         crate::write_over(&fs, &bundle.application(), b"application").unwrap();
         // A bootstrap that is not an ELF is refused, and no bootloader is
         // written.
-        assert!(encode_boot_files(&fs, root, &profile, b"", &mut bundle).is_err());
+        assert!(encode_boot_files(&fs, &profile, b"", &mut bundle).is_err());
         assert_eq!(fs.kind(&bundle.bootloader()).unwrap(), None);
-        encode_boot_files(&fs, root, &profile, &elf(), &mut bundle).unwrap();
+        encode_boot_files(&fs, &profile, &elf(), &mut bundle).unwrap();
         let bundle = bundle.publish(&fs).unwrap();
         // The ROM reads the bootloader in the flash map's bootloader mode,
         // and it ends at its digest.
         let bootloader = fs.read(&bundle.bootloader()).unwrap();
         assert_eq!(encode::rom_bootloader(&bootloader).unwrap(), bootloader);
         assert_eq!(bootloader[2], mode_byte(flash.bootloader_mode));
-        let csv = root.join(&bundle.flash.partitions);
         assert_eq!(
             fs.read(&bundle.partitions()).unwrap(),
-            encode::partition_table(&fs, &csv).unwrap()
+            encode::partition_table(&flash.partitions).unwrap()
         );
         assert_eq!(
             fs.read(&bundle.otadata().unwrap()).unwrap(),
@@ -123,8 +117,8 @@ fn the_boot_files_are_encoded_into_the_bundle() {
             [
                 (flash.bootloader, "bootloader"),
                 (flash.partition_table, "partition table"),
-                (flash.application, "application"),
-                (flash.otadata, "OTA selection"),
+                (flash.partitions.application().offset, "application"),
+                (flash.partitions.otadata().offset, "OTA selection"),
             ]
         );
         assert_eq!(
@@ -174,27 +168,19 @@ fn the_boot_files_are_encoded_into_the_bundle() {
 
 #[test]
 fn the_application_and_the_bootloader_are_encoded_in_the_flash_maps_modes() {
-    for mut profile in crate::tests::flash_profiles() {
-        let _table = crate::tests::held_partition_table(&Memory::new(), &mut profile);
+    for profile in crate::tests::flash_profiles() {
         let flash = profile.facts.flash.clone().unwrap();
-        let csv = PathBuf::from(&flash.partitions);
         let chip = encode::chip(&profile.facts.espflash_chip).unwrap();
         let application = encode::encode(
             &elf(),
             chip,
             encode::Encoding::application(&flash, MMU_PAGE_SIZE).unwrap(),
-            Some(&csv),
-            flash.partition_table,
-            Some("ota_0"),
         )
         .unwrap();
         let rom = encode::encode(
             &elf(),
             chip,
             encode::Encoding::bootloader(&flash, MMU_PAGE_SIZE).unwrap(),
-            Some(&csv),
-            flash.partition_table,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -202,7 +188,6 @@ fn the_application_and_the_bootloader_are_encoded_in_the_flash_maps_modes() {
             mode_byte(flash.application_encoding.mode)
         );
         assert_eq!(rom.bootloader[2], mode_byte(flash.bootloader_mode));
-        assert_eq!(application.partition_table, rom.partition_table);
     }
 }
 
@@ -453,18 +438,16 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
 #[test]
 fn a_bootstrap_without_the_application_descriptor_is_refused_before_encoding() {
     let fs = Memory::new();
-    let root = Path::new(crate::tests::ROOT);
-    let mut profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let _table = crate::tests::held_partition_table(&fs, &mut profile);
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
     let elf = include_bytes!("fixtures/bootstrap-loader.elf");
     fs.create_dir(Path::new("/bundle")).unwrap();
     let bundle = ImageBundle::new(
         Path::new("/bundle"),
         &profile,
-        profile.facts.flash.clone().unwrap(),
+        oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
         crate::tests::package_build(),
     );
-    assert!(encode_application(&fs, root, &profile, elf, &bundle).is_ok());
+    assert!(encode_application(&profile, elf, &bundle).is_ok());
     // The same ELF with its descriptor's section renamed (one byte of the
     // section-name table): no `esp_app_desc` symbol is in it either.
     let name = b".flash.appdesc";
@@ -474,7 +457,7 @@ fn a_bootstrap_without_the_application_descriptor_is_refused_before_encoding() {
         .unwrap();
     let mut without = elf.to_vec();
     without[at + name.len() - 1] = b'x';
-    let error = encode_application(&fs, root, &profile, &without, &bundle)
+    let error = encode_application(&profile, &without, &bundle)
         .unwrap_err()
         .to_string();
     assert!(error.contains("/bundle"), "{error}");
@@ -491,18 +474,16 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
     use sha2::{Digest as _, Sha256};
     // The linked bootstrap is committed input (`fixtures/README.md`).
     let fs = Memory::new();
-    let root = Path::new(crate::tests::ROOT);
-    let mut profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let _table = crate::tests::held_partition_table(&fs, &mut profile);
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
     let elf = include_bytes!("fixtures/bootstrap-loader.elf");
     fs.create_dir(Path::new("/bundle")).unwrap();
     let mut bundle = ImageBundle::new(
         Path::new("/bundle"),
         &profile,
-        profile.facts.flash.clone().unwrap(),
+        oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
         crate::tests::package_build(),
     );
-    let (application, _) = encode_application(&fs, root, &profile, elf, &bundle).unwrap();
+    let (application, _) = encode_application(&profile, elf, &bundle).unwrap();
     let digest = Sha256::digest(&application)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -511,7 +492,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
         digest,
         "1534e2271321151bd17db10547c992d498ca726b4f81bc2f0c7628c3ab92fcad"
     );
-    encode_boot_files(&fs, root, &profile, elf, &mut bundle).unwrap();
+    encode_boot_files(&fs, &profile, elf, &mut bundle).unwrap();
     let boot = fs.read(&bundle.bootloader()).unwrap();
     assert_eq!(boot.len(), 20832);
     // Magic, three segments, DIO, the flash map's size and clock (16 MiB,
