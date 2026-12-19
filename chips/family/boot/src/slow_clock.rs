@@ -23,33 +23,48 @@ impl Hertz {
     }
 }
 
-/// A slow clock's measured rate: `crystal_cycles` of the crystal at
-/// `crystal` counted over `slow_cycles` of the slow clock.
+/// A slow clock's measured rate: `crystal_cycles` of the crystal counted
+/// over `slow_cycles` of the slow clock, and the rate they give.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SlowClockRate {
-    crystal: Hertz,
     slow_cycles: NonZeroU32,
     crystal_cycles: NonZeroU32,
+    rate: Hertz,
 }
 
 impl SlowClockRate {
-    /// The rate the count says; refused ([`SlowClockFailure::NoCount`])
-    /// when the counter counted no crystal cycle or no slow cycle was asked.
+    /// The rate the count says against a crystal at `crystal`, rounded
+    /// down: the crystal's rate times the slow cycles over the crystal
+    /// cycles counted. Refused ([`SlowClockFailure::NoCount`]) when the
+    /// counter counted no crystal cycle or no slow cycle was asked, and
+    /// ([`SlowClockFailure::RateOutOfRange`]) when the rate is below one
+    /// hertz or above [`u32::MAX`].
     pub const fn counted(
         crystal: Hertz,
         slow_cycles: u32,
         crystal_cycles: u32,
     ) -> Result<Self, SlowClockFailure> {
-        match (
+        let (Some(slow_cycles), Some(crystal_cycles)) = (
             NonZeroU32::new(slow_cycles),
             NonZeroU32::new(crystal_cycles),
-        ) {
-            (Some(slow_cycles), Some(crystal_cycles)) => Ok(Self {
-                crystal,
+        ) else {
+            return Err(SlowClockFailure::NoCount);
+        };
+        // Two 32-bit factors: the product fits 64 bits.
+        let product = (crystal.get() as u64).wrapping_mul(slow_cycles.get() as u64);
+        let Some(hertz) = product.checked_div(crystal_cycles.get() as u64) else {
+            return Err(SlowClockFailure::NoCount);
+        };
+        if hertz > u32::MAX as u64 {
+            return Err(SlowClockFailure::RateOutOfRange);
+        }
+        match Hertz::new(hertz as u32) {
+            Some(rate) => Ok(Self {
                 slow_cycles,
                 crystal_cycles,
+                rate,
             }),
-            _ => Err(SlowClockFailure::NoCount),
+            None => Err(SlowClockFailure::RateOutOfRange),
         }
     }
 
@@ -63,19 +78,9 @@ impl SlowClockRate {
         self.crystal_cycles.get()
     }
 
-    /// The slow clock's rate, rounded down: the crystal's rate times the
-    /// slow cycles over the crystal cycles counted. `None` when it is
-    /// below one hertz.
-    pub const fn rate(self) -> Option<Hertz> {
-        // Two 32-bit factors: the product fits 64 bits.
-        let product = (self.crystal.get() as u64).wrapping_mul(self.slow_cycles.get() as u64);
-        let Some(hertz) = product.checked_div(self.crystal_cycles.get() as u64) else {
-            return None;
-        };
-        if hertz > u32::MAX as u64 {
-            return None;
-        }
-        Hertz::new(hertz as u32)
+    /// The slow clock's rate.
+    pub const fn rate(self) -> Hertz {
+        self.rate
     }
 }
 
@@ -87,6 +92,8 @@ pub enum SlowClockFailure {
     Timeout,
     /// The count ended ready with no crystal cycle counted.
     NoCount,
+    /// The count gives a rate below one hertz or above [`u32::MAX`].
+    RateOutOfRange,
 }
 
 impl SlowClockFailure {
@@ -95,6 +102,7 @@ impl SlowClockFailure {
         match self {
             Self::Timeout => "slow-clock-timeout",
             Self::NoCount => "slow-clock-no-count",
+            Self::RateOutOfRange => "slow-clock-rate-out-of-range",
         }
     }
 }

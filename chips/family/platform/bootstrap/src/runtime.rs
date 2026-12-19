@@ -83,10 +83,7 @@ struct SlowClockRecord(oer_chips_family_boot::slow_clock::SlowClockRate);
 impl SlowClockRecord {
     fn write(self, mut output: impl FnMut(&[u8])) {
         output(b"OER_BOOT rc-slow hz=");
-        match self.0.rate() {
-            Some(rate) => decimal(rate.get() as usize, &mut output),
-            None => output(b"0"),
-        }
+        decimal(self.0.rate().get() as usize, &mut output);
         output(b" crystal-cycles=");
         decimal(self.0.crystal_cycles() as usize, &mut output);
         output(b" slow-cycles=");
