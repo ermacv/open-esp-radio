@@ -45,7 +45,6 @@ mod isr_stack;
 mod layers;
 mod model;
 mod pma;
-mod rom;
 pub mod roots;
 pub mod sections;
 pub mod stacks;
@@ -93,8 +92,7 @@ impl From<&str> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// The platform data directory of chip `id`, relative to the root: its
-/// chip layer, modules, boards, stack policy and ROM function
-/// summaries.
+/// chip layer, modules, boards and stack policy.
 pub fn platform_dir(id: &str) -> String {
     format!("chips/{id}/facts")
 }
@@ -522,9 +520,6 @@ impl Facts {
                 .ok_or("`[placement]` names regions of a `[memory]` map the chip lacks")?;
             placement.validate(memory)?;
         }
-        if let Some(rom) = &self.rom {
-            rom.validate_functions()?;
-        }
         if let Some(rom) = &self.rom
             && !self.revisions.contains(&rom.revision)
         {
@@ -902,7 +897,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n\
+        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nsram = []\n\
              boot = { first-image = 0x2000, first-image-mode = 'dio', header = 'esp-image', \
              start-after-write = 'reset' }\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");

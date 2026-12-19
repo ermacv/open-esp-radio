@@ -53,8 +53,7 @@ use serde::{Deserialize, Serialize};
 const CHIPS: &str = "chips";
 
 /// The platform data directory of chip `id` (`chips/<id>/facts`),
-/// relative to the root: its layers, stack policy and ROM function
-/// summaries.
+/// relative to the root: its layers and stack policy.
 pub fn platform_dir(id: &str) -> PathBuf {
     PathBuf::from(oer_tools_chip_facts::platform_dir(id))
 }

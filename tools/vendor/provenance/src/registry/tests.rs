@@ -211,25 +211,6 @@ fn accepting_reports_how_the_fingerprint_moves() {
 }
 
 #[test]
-fn rom_summaries_cite_their_functions_whatever_the_name_s_shape() {
-    let fs = Memory::new();
-    let path = Path::new("/checkout/chips/chip-a/facts/rom/functions.toml");
-    assert!(summary_names(&fs, path).unwrap().is_empty());
-    fs.put(
-        path,
-        b"[[function]]\nname = \"memset\"\naddress = 1\nframe = 0\n",
-    )
-    .unwrap();
-    // A plain lowercase word is prose in a SOURCE block, a citation here.
-    assert_eq!(
-        summary_names(&fs, path).unwrap(),
-        BTreeSet::from(["memset".to_owned()])
-    );
-    fs.put(path, b"[[function]]\naddress = 1\n").unwrap();
-    assert!(summary_names(&fs, path).is_err());
-}
-
-#[test]
 fn a_qualified_citation_names_one_copy_and_leaves_the_rest_of_the_text_bare() {
     let (bare, copies) = qualified_citations(
         "`libpp[pm.o]::pm_scale_listen_interval` and `rom[]::pm_tbtt_process`; \
@@ -456,24 +437,5 @@ fn a_form_of_an_unpinned_artifact_cites_its_symbol_bare() {
             "a.rs:2".to_owned(),
             BTreeSet::from(["pm_tbtt_process".to_owned()])
         )]
-    );
-}
-
-#[test]
-fn a_rom_summary_cites_the_rom_copy_only() {
-    let mut qualified = BTreeMap::new();
-    rom_summary_citations(
-        BTreeSet::from(["pm_parse_beacon".to_owned()]),
-        "rom",
-        &mut qualified,
-    );
-    let mut survey = two_copies(&[], &[]);
-    survey.qualified = qualified;
-    survey.bare_at.clear();
-    // The library copy the summary does not describe is no longer cited.
-    let problems = problems_of(&survey);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(
-        problems[0].starts_with("libpp[pm.o]::pm_parse_beacon is registered but no longer cited")
     );
 }

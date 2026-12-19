@@ -947,13 +947,8 @@ pub struct Rom {
     /// The id of the pinned ROM ELF in `chips/<id>/vendor/artifacts.toml`
     /// (`oer-vendor-pins`) the stack analyses run with.
     pub elf: String,
-    /// The reviewed ROM function summaries of the stack analyses, relative
-    /// to the repository root; `None` for a chip with none reviewed yet.
-    pub summaries: Option<String>,
     /// ROM code no shipped image may call into.
     pub forbidden: Vec<RomRange>,
-    /// ROM entry points called by our code, with their pinned provenance.
-    pub functions: Vec<RomFunction>,
     /// What the ROM uses of the internal SRAM, `start..end`, and while it
     /// keeps each range.
     pub sram: Vec<RomSram>,
@@ -999,16 +994,6 @@ pub enum ImageHeader {
     /// An ESP image: magic 0xe9, its segments and the chip id of its
     /// extended header.
     EspImage,
-}
-
-/// One ROM function exported by the generated linker script.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct RomFunction {
-    pub name: String,
-    pub address: u32,
-    /// A `SOURCE:` citation of the pinned ESP-IDF script or ROM ELF.
-    pub source: String,
 }
 
 /// A range of internal SRAM the mask ROM uses.

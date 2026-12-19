@@ -118,7 +118,7 @@ fn purpose_round_trips_and_the_shared_flash_reader_refuses_analysis() {
         let published = bundle.publish(&fs).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs.read(&output.join(MANIFEST)).unwrap()).unwrap();
-        assert_eq!(manifest["schema"], 12);
+        assert_eq!(manifest["schema"], 13);
         // The manifest holds each file's offset and the start, not the
         // ROM's, the second stage's or the partition table's facts.
         assert_eq!(
@@ -163,7 +163,7 @@ fn schema_six_and_missing_purpose_cannot_default_to_flash() {
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
-        error.contains("has schema 6") && error.contains("reads schema 12"),
+        error.contains("has schema 6") && error.contains("reads schema 13"),
         "{error}"
     );
     manifest["schema"] = SCHEMA.into();
@@ -185,7 +185,7 @@ fn a_manifest_without_its_schema_is_refused_by_the_key_s_name() {
         .unwrap();
     let error = ImageBundle::load(&fs, &output).unwrap_err().to_string();
     assert!(
-        error.contains("has no `schema`") && error.contains("reads schema 12"),
+        error.contains("has no `schema`") && error.contains("reads schema 13"),
         "{error}"
     );
 }
