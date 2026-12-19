@@ -15,27 +15,25 @@
 //!
 //! The port's opening passes here between the radio and the data: a
 //! confirmed start's opening is lent to the data as its idle queue rights
-//! ([`DataPlanePort::lend`]), and what the data's stop gives back is closed
-//! ([`DataPlanePort::close`]) into what the radio's stop takes.
+//! ([`DataPlanePort::lend`]), and what the data's stop gives back, at once,
+//! is what the radio's stop takes in the same step. The data's places stay
+//! with the data for the installation's life: at each stop's end they are
+//! lent the radio's `Stopped` and rest ([`Parties::rest`]).
 
 use core::task::{Context, Poll};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, DataPlanePort, LayoutRights, PortBase, RadioPort, StopFrom, TransmitPort,
+    ByCategory, DataPlanePort, RadioPort, StopFrom, Stopped, TransmitPort,
 };
 use oer_protocols_ieee80211_core_installation::{
-    DataStop, Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
+    Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };
-
-/// The rights of port `P`'s layout: the radio's and its interfaces'.
-pub type RightsOf<'id, P> = LayoutRights<'id, <P as PortBase<'id>>::Layout>;
 
 /// The installation machine of port `P`.
 pub type MachineOf<'id, P> = Machine<
     'id,
     <P as RadioPort<'id>>::Channel,
-    RightsOf<'id, P>,
     <P as RadioPort<'id>>::Opened,
     <P as RadioPort<'id>>::Closing,
 >;
@@ -43,19 +41,22 @@ pub type MachineOf<'id, P> = Machine<
 /// The data's idle queue rights, lent from port `P`'s opening.
 pub type IdleOf<'id, P> = ByCategory<<P as TransmitPort<'id>>::QueueIdle>;
 
-/// What the data's stop gives back: its rights, and the port's closing of
-/// each queue's right as it was.
-pub type DataHomeOf<'id, P> = (RightsOf<'id, P>, <P as RadioPort<'id>>::Closing);
-
 /// The parties a step speaks to beside the port: the data plane, the
 /// controller and the network, as the composition binds them.
 pub trait Parties<'id, P: DataPlanePort<'id>> {
-    /// The data plane: stop the data, answered at once.
-    fn stop_data(&mut self) -> DataStop<DataHomeOf<'id, P>>;
+    /// The data plane: stop the data, answered at once (intake closed,
+    /// each frame in flight reported lost of unknown fate) with the port's
+    /// closing of each queue's right as it was.
+    fn stop_data(&mut self) -> <P as RadioPort<'id>>::Closing;
+    /// The data plane: each place writes its rest by the radio's
+    /// `Stopped`, lent; a gate open or closing at the stop comes back
+    /// closed to the controller. What the port's chains held stays the
+    /// port's.
+    fn rest(&mut self, stopped: &Stopped<'id>);
     /// A message to its party: the controller's tokens' end or its closed
     /// gate back, the network's stop, or the data plane's flow with its
-    /// rights and its idle queue rights.
-    fn tell(&mut self, tell: Tell<'id, RightsOf<'id, P>, IdleOf<'id, P>>);
+    /// idle queue rights.
+    fn tell(&mut self, tell: Tell<'id, IdleOf<'id, P>>);
     /// The controller: the one end of its open request, or the release's.
     fn ended(&mut self, ended: Ended<'id>);
     /// The controller: the run was interrupted, since the port needs a stop.
@@ -117,13 +118,15 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
                 resume.answer(port.poll_stop(stopping, cx, now))
             }
             Step::StopData(resume) => resume.answer(parties.stop_data()),
+            Step::PlacesRest(resume) => {
+                parties.rest(resume.stopped());
+                resume.go()
+            }
             Step::UnitsHome(resume) => match port.poll_units_home(cx) {
                 Poll::Ready(units) => resume.home(units),
                 Poll::Pending => resume.pending(),
             },
-            Step::Retire(stopped, data, units, resume) => {
-                resume.answer(port.retire(stopped, data, units))
-            }
+            Step::Retire(stopped, units, resume) => resume.answer(port.retire(stopped, units)),
             Step::Release(retired, right, releasing) => {
                 // What the binding needs to give the radio up is the port's:
                 // the binding holds the port and reaches it there.
@@ -136,7 +139,7 @@ pub fn drive<'id, P: DataPlanePort<'id>>(
             }
             Step::Tell(tell, resume) => {
                 parties.tell(match tell {
-                    Tell::DataFlows(rights, opened) => Tell::DataFlows(rights, port.lend(opened)),
+                    Tell::DataFlows(opened) => Tell::DataFlows(port.lend(opened)),
                     Tell::EndTokens(order) => Tell::EndTokens(order),
                     Tell::StopNetwork => Tell::StopNetwork,
                     Tell::Gate(gate) => Tell::Gate(gate),

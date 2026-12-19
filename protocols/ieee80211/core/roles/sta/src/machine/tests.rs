@@ -2955,11 +2955,12 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 panic!("the model starts at once");
             };
             let idle = port.lend(opened);
-            let mut plane = DataPlane::<'_, ModelPort<'_, StationModel>, MODEL_CHAIN_SLOTS>::new(
-                radio.chains,
-                radio.queues,
-                idle,
-            );
+            let (mut plane, closed) =
+                DataPlane::<'_, ModelPort<'_, StationModel>, MODEL_CHAIN_SLOTS>::new(
+                    radio.chains,
+                    radio.queues,
+                );
+            plane.open(closed, idle);
             plane.link(DataLink {
                 header,
                 admission: AcAdmission::default(),

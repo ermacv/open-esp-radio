@@ -13,7 +13,7 @@ no restart and no reinstall: a port is installed once.
 `Machine::step(input, now)` returns a `Step` that borrows the machine. A
 step that asks carries the right the call takes and a `Resume`, whose one
 method takes the port contract's own answer (the start's and the retune's
-poll results, `StopPoll`, `DataStop`, `UnitsHome`, `Retired`) and returns
+poll results, `StopPoll`, the data's closing, `UnitsHome`, `Retired`) and returns
 the next step,
 until the step rests (`Step::Rest`: a wake, with the instant of a
 deadline, or the next round). A poll's error is an answer too: a start

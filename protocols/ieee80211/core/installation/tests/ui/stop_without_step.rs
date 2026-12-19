@@ -4,8 +4,8 @@ use oer_protocols_ieee80211_contracts_port::{RadioPort, Running, StopFrom};
 use oer_protocols_ieee80211_core_installation::{Input, Machine, Step};
 // A pump stops the port only with the right a `Step::Stop` lends: the
 // machine lends it to nothing else.
-pub fn pump<'id, P: RadioPort<'id>, D>(
-    machine: &mut Machine<'id, P::Channel, D, P::Opened, P::Closing>,
+pub fn pump<'id, P: RadioPort<'id>>(
+    machine: &mut Machine<'id, P::Channel, P::Opened, P::Closing>,
     port: &mut P,
     running: Running<'id>,
     closing: P::Closing,

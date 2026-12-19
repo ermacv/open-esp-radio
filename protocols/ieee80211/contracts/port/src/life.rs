@@ -193,7 +193,7 @@ impl<'id> PortKey<'id> {
 /// A port's key, the radio stopped and the stop's right, made without an
 /// installation's mint: for the tests of a core that holds rights, never a
 /// product build.
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub const fn forge<'id>() -> (PortKey<'id>, Stopped<'id>, StopRight<'id>) {
     (
         PortKey { brand: PhantomData },
@@ -395,15 +395,10 @@ pub trait RadioPort<'id>: PortBase<'id> {
         cx: &mut core::task::Context<'_>,
     ) -> core::task::Poll<UnitsHome<'id>>;
 
-    /// Retire the stopped installation, with every right of its layout
-    /// (the radio's and each interface's, so each interface taken down)
-    /// and its units home. It cannot refuse.
-    fn retire(
-        &mut self,
-        stopped: Stopped<'id>,
-        data: crate::LayoutRights<'id, Self::Layout>,
-        units: UnitsHome<'id>,
-    ) -> Retired<'id>;
+    /// Retire the stopped installation, its units home. It cannot refuse.
+    /// Its stop took every interface down; the data's places stay with
+    /// their owner and rest.
+    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id>;
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;

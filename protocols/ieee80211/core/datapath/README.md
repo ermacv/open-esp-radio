@@ -6,16 +6,27 @@ its own: every instant and every arena is its caller's. It holds today:
 
 - `engine`: one interface's engine over the port, the network's end
   (`Network`), the rate policy (`Rates`) and the controller's end
-  (`Told`): its transmit half and its receive half (below). Its state is a sum: the data is `Stopped`, or flowing or
-  stopping with what it holds while it runs (a station's plane built with
-  its long chains' and queues' places, or an access point's queues'
-  places, a lane each, the gate's place, the key places, the agreements'
-  places, the rights), and a peer is free or linked with its link. A
+  (`Told`): its transmit half and its receive half (below). It is written
+  once where it lives (each form's `Engine::place`, of its layout's
+  rights) and holds every place for the installation's life: a station's
+  plane with its long chains' and queues' places, or an access point's
+  queues' places, a lane each, and the long chains it does not use yet;
+  the gate's place, the key places, the group places, the agreements'
+  places and the rule's. Its state is a sum: the data is `Stopped`, with
+  the proof that its queues are closed, or flowing, and a peer is free or
+  linked with its link. A
   controller acts through views of these places (`DataPlace`, `PeerPlace`,
   `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
-  offer only the transitions their variant admits; the rights come in by
-  value at `flows` and go back with `DataStop::Stopped`, the machine asking
-  again while the answer is `DataStop::Going`. The gate is the contract's
+  offer only the transitions their variant admits. `StoppedData::flows`
+  lends the opening's idle queue rights; `FlowingData::stop` answers at
+  once with the port's closing: every link ends, what waits goes home,
+  what the reorder retains goes back, the data's key ends (its removal
+  told, the port's key installed until the rest), and each frame on the
+  air is reported lost with its fate unknown (`DataLoss::Indeterminate`)
+  and stays the port's. Stopped data reads no receive unit: what lands is
+  the port's until its stop. `StoppedData::rest` rests every place at
+  the radio's stop, by its `Stopped`, lent; the gate, open or closing at
+  the stop, comes back closed to the controller. The gate is the contract's
   place (`TransmitGate`: shut, open, closing), its closing the one
   operation that is polled; every write of a slot answers at once. The
   key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key
@@ -27,10 +38,8 @@ its own: every instant and every arena is its caller's. It holds today:
   place a client held idle (its clients' keys are its controller's until
   step 16 installs them through the engine); the interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its
-  rule until step 16 sets it through the engine. The waited stop, the
-  rights' trip through `flows` and the stop, and the queues' places closed
-  by value go with tasks/701's PR 2a-3, where the places are built once and
-  rest at the radio's stop;
+  rule until step 16 sets it through the engine; the group slots are held
+  idle in their places the same way;
 - `plane`: the station's data transmission over the port's two long chains;
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
@@ -82,7 +91,7 @@ stays free after it, the one the control plane passes through: at the
 last place it is copied, when nothing waits and the network can copy it,
 or refused for no place to wait; a unit the reorder lets go waits, or is
 lent, in the place it already holds. A unit that waited `late` (a policy
-value the composition gives `Engine::new` beside its budget) from its own
+value the composition gives `Engine::place` beside its budget) from its own
 moment is refused at the head, every late head in one round; a waiting
 unit of a held link is refused when it reaches the head. Data that does not
 decapsulate is refused for its own reason in the round that offers it,
@@ -120,15 +129,19 @@ access point's receive agreements are phase D's: its banks stay free.
 The station's data transmission over the port's two long chains (its
 arenas, `First` and `Second`) and the four queues. `DataPlane::new` takes
 the installation's two idle long chains and the queues and builds their
-places (`LongPlace`, `QueuePlaces`); beside each book its chain's place is
+places once (`LongPlace`, `QueuePlaces`, closed), answering the proof
+`QueuesClosed` that `DataPlane::open` takes with the opening's idle
+rights; beside each book its chain's place is
 idle, open or on the air, of its marker's type. A chain goes on its TID's
 queue, whose place it leaves carried; while that queue carries a chain, the
 chain waits. A settlement frees the queue's place. The places are the plane's own
-state, as its books are: no transition takes them out. The data's stop asks
-`DataPlane::givable`, which answers `Ok` with both long chains idle and
-otherwise names where each is (`Holding`), and then takes the plane apart
-with `DataPlane::into_rights`, which gives the two long chains and the four
-queues back, or the plane whole. The rate selection
+state, as its books are: no transition takes them out. The data's stop
+calls `DataPlane::close`, which answers at once: what an arena holds
+unpublished goes home (`DataLoss::LeftBehind`), each frame a chain sent is
+reported lost with its fate unknown (`DataLoss::Indeterminate`) and stays
+in the port's chain, and the queues' places close, giving their rights to
+the port's closing. `DataPlane::rest` rests both long chains' places and
+empties both books at the radio's stop. The rate selection
 answers the kind the plane asks in its own type (`PlanRates::single`, a
 retry plan; `PlanRates::aggregate`, an aggregate's rates), so no answer is
 of a kind the plane did not ask.

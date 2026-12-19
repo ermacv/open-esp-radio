@@ -4,8 +4,10 @@
 //! pool of three, a budget of two, two attempts a frame; three MSDUs
 //! offered, one loss, four requests.
 //!
-//! The engine holds rights, which are not copied, so a state is not kept:
-//! each is reached again by replaying its path from a fresh installation.
+//! The engine holds its places, which are not copied, so a state is not
+//! kept: each is reached again by replaying its path from a fresh
+//! installation. A data's stop is the installation's halt: the data stops
+//! at once, the radio stops, the places rest and the radio starts again.
 //! States are merged by their whole key: the world's, the engine's private
 //! fields (read in this crate's tests) and the model port's state. Only the
 //! book's admission instants are left out: no lifetime (an hour) expires
@@ -19,9 +21,9 @@
 
 use super::*;
 use oer_protocols_ieee80211_contracts_port::GateClosed;
+use oer_protocols_ieee80211_testing_model::ModelQueueIdle;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
-use oer_protocols_ieee80211_testing_model::{ModelQueueIdle, ModelRights};
 use std::string::String;
 use std::time::Instant as Clock;
 
@@ -101,8 +103,6 @@ enum Move {
     Asked(Ask),
     /// The pump's turn: a round owed, or what waits for the air polled.
     Turn,
-    /// The machine asks the data's stop again.
-    StopAgain,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -116,7 +116,6 @@ struct Step {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Stop {
     NotAsked,
-    Going,
     Stopped,
 }
 
@@ -149,11 +148,9 @@ enum KeyTold {
 }
 
 /// The engine and everything around it.
-struct World<'id> {
-    engine: StationEngine<'id, POOL>,
+struct World<'w, 'id> {
+    engine: &'w mut StationEngine<'id, POOL>,
     around: Around<'id, StationModel>,
-    /// The data's rights, the machine's while the data is stopped.
-    stopped: Option<ModelRights<'id, StationModel>>,
     /// The opening's idle queue rights, while the data is stopped.
     idle: Option<ByCategory<ModelQueueIdle>>,
     /// The radio runs: a data's stop stops it and starts it again.
@@ -199,8 +196,12 @@ struct World<'id> {
     problems: Vec<&'static str>,
 }
 
-impl<'id> World<'id> {
-    fn new(run: Running<'id, StationModel>, bounds: Bounds) -> Self {
+impl<'w, 'id> World<'w, 'id> {
+    fn new(
+        run: Running<'id, StationModel>,
+        slot: &'w mut MaybeUninit<StationEngine<'id, POOL>>,
+        bounds: Bounds,
+    ) -> Self {
         let Running {
             port,
             data: rights,
@@ -210,9 +211,8 @@ impl<'id> World<'id> {
             right,
         } = run;
         Self {
-            engine: StationEngine::new(BUDGET, POLICY),
+            engine: StationEngine::place(slot, BUDGET, POLICY, rights),
             around: Around::new(port),
-            stopped: Some(rights),
             idle: Some(idle),
             running: Some(running),
             right,
@@ -249,7 +249,7 @@ impl<'id> World<'id> {
             DataPlace::Flowing(mut flowing) => {
                 matches!(flowing.peer(ACCESS_POINT), PeerPlace::Linked(_))
             }
-            _ => false,
+            DataPlace::Stopped(_) => false,
         }
     }
 
@@ -259,7 +259,7 @@ impl<'id> World<'id> {
                 PeerPlace::Linked(mut linked) => linked.is_held(),
                 PeerPlace::Free(_) => false,
             },
-            _ => false,
+            DataPlace::Stopped(_) => false,
         }
     }
 
@@ -275,14 +275,14 @@ impl<'id> World<'id> {
                 }),
                 PeerPlace::Free(_) => None,
             },
-            _ => None,
+            DataPlace::Stopped(_) => None,
         }
     }
 
     fn gate_open(&mut self) -> bool {
         match self.engine.data() {
             DataPlace::Flowing(mut flowing) => matches!(flowing.gate(), GatePlace::Open(_)),
-            _ => false,
+            DataPlace::Stopped(_) => false,
         }
     }
 
@@ -290,8 +290,7 @@ impl<'id> World<'id> {
     fn gate_not_closed(&mut self) -> bool {
         match self.engine.data() {
             DataPlace::Flowing(mut flowing) => !matches!(flowing.gate(), GatePlace::Shut(_)),
-            DataPlace::Stopping(_) => true,
-            DataPlace::Stopped(_) => false,
+            DataPlace::Stopped(_) => self.gate.is_none(),
         }
     }
 
@@ -302,7 +301,7 @@ impl<'id> World<'id> {
                 PeerPlace::Linked(mut linked) => matches!(linked.key(), KeyPlace::Idle(_)),
                 PeerPlace::Free(_) => false,
             },
-            _ => false,
+            DataPlace::Stopped(_) => false,
         }
     }
 
@@ -340,9 +339,6 @@ impl<'id> World<'id> {
         // "command_done": a turn before it changes nothing.
         if self.owed == Rest::Round || (self.awaits_an_end() && !self.on_air()) {
             moves.push(Move::Turn);
-        }
-        if self.stop == Stop::Going && !self.on_air() {
-            moves.push(Move::StopAgain);
         }
         moves
     }
@@ -386,7 +382,7 @@ impl<'id> World<'id> {
         if flowing && self.gate.is_some() {
             asks.push(Ask::OpenGate);
         }
-        if !flowing && self.stopped.is_some() {
+        if !flowing && self.idle.is_some() {
             asks.push(Ask::Flows);
         }
         if flowing {
@@ -438,10 +434,6 @@ impl<'id> World<'id> {
                 self.ask(ask)
             }
             Move::Turn => Some(self.engine.round(&mut self.around.turn())),
-            Move::StopAgain => {
-                self.stop_data();
-                None
-            }
         };
         self.owed = rest.unwrap_or(Rest::Wake(None));
         if let Some(gate) = self.around.told.gate.take() {
@@ -467,7 +459,6 @@ impl<'id> World<'id> {
                 *carried = Some(number.get());
             }
         }
-        self.stop_awaits();
         self.check_step(&before, step.action);
         self.check(rest);
     }
@@ -686,10 +677,9 @@ impl<'id> World<'id> {
                     self.problems.push(refused);
                     return None;
                 };
-                let stopped = self.stopped.take()?;
                 let idle = self.idle.take()?;
                 self.stop = Stop::NotAsked;
-                let _ = data.flows(stopped, idle);
+                let _ = data.flows(idle);
                 return None;
             }
             Ask::CloseGate | Ask::OpenGate => {
@@ -814,77 +804,89 @@ impl<'id> World<'id> {
         answer
     }
 
-    /// What a stop the world asked awaits, from what it knows: a key it
-    /// was told installed is removed, a gate it lent is closed.
-    fn stop_awaits(&mut self) {
-        if self.stop != Stop::Going {
-            return;
-        }
-        if self.key == KeyTold::Installed {
-            self.keying = Awaited::Yes;
-        }
-        if self.gate.is_none() {
-            self.closing = Awaited::Yes;
-        }
-    }
-
     /// Whether the world awaits an end it asked for: a key's write that
     /// waits, or the gate's closing.
     fn awaits_an_end(&self) -> bool {
         self.keying == Awaited::Yes || self.closing == Awaited::Yes
     }
 
+    /// The installation's halt: the data's stop, at once, then the
+    /// radio's stop with the places' rest, and its start again.
     fn stop_data(&mut self) {
-        let again = self.stop == Stop::Going;
-        if self.stop == Stop::NotAsked {
-            self.stop = Stop::Going;
-            self.stop_awaits();
-        }
-        let quiet = !self.on_air();
-        let told = (self.around.told.gate.is_some(), self.around.told.keys.len());
-        let mut turn = self.around.turn();
-        let answer = match self.engine.data() {
-            DataPlace::Flowing(flowing) => flowing.stop(&mut turn),
-            DataPlace::Stopping(stopping) => stopping.poll(&mut turn),
-            DataPlace::Stopped(_) => {
-                self.problems.push("a stop of stopped data was asked");
-                return;
-            }
+        let keyed = self.key == KeyTold::Installed || self.keying == Awaited::Yes;
+        let keys = self.around.told.keys.len();
+        let lost = self.lost();
+        let kept = self.around.port.stopped_in_chains().len();
+        let DataPlace::Flowing(flowing) = self.engine.data() else {
+            self.problems.push("a stop of stopped data was asked");
+            return;
         };
-        match answer {
-            DataStop::Stopped((stopped, given)) => {
-                self.stopped = Some(stopped);
-                if let Some(running) = self.running.take() {
-                    let (running, idle) =
-                        crate::model::cycle(&mut self.around.port, running, &mut self.right, given);
-                    self.running = Some(running);
-                    self.idle = Some(idle);
-                }
-                self.stop = Stop::Stopped;
-            }
-            DataStop::Going => {
-                self.stop = Stop::Going;
-                // A stop goes on only while something ends: the air, or an
-                // end the world awaits.
-                if !self.on_air() && !self.awaits_an_end() {
-                    self.problems
-                        .push("a stop goes on with nothing on the air and no end awaited");
-                }
-                // A write or the gate's closing ends at its first turn with the air
-                // quiet: a stop asked again then ends one of those the
-                // world awaits.
-                let told_now = (self.around.told.gate.is_some(), self.around.told.keys.len());
-                if again && quiet && !self.on_air() && told_now == told {
-                    self.problems
-                        .push("a stop asked again with the air quiet ends nothing");
-                }
-            }
+        let closing = flowing.stop(&mut self.around.turn());
+        if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
+            self.problems.push("the data's stop did not answer at once");
         }
+        // The data's key ends at the stop: its removal told once, where a
+        // key was installed or its write waited.
+        let told = &self.around.told.keys[keys..];
+        if keyed && told != [KeyEnd::Removed] {
+            self.problems
+                .push("a stop with a key did not tell its removal once");
+        }
+        if !keyed && !told.is_empty() {
+            self.problems.push("a stop without a key told a key's end");
+        }
+        let Some(running) = self.running.take() else {
+            self.problems
+                .push("the radio did not run at the data's stop");
+            return;
+        };
+        let engine = &mut *self.engine;
+        let told = &mut self.around.told;
+        let (running, idle) = crate::model::cycle(
+            &mut self.around.port,
+            running,
+            &mut self.right,
+            closing,
+            |stopped| {
+                if let DataPlace::Stopped(mut data) = engine.data() {
+                    data.rest(stopped, told);
+                }
+            },
+        );
+        self.running = Some(running);
+        self.idle = Some(idle);
+        self.stop = Stop::Stopped;
+        // Each frame the port kept in its chains at the stop was reported
+        // lost once, and nothing else was.
+        let reported = self.lost().saturating_sub(lost);
+        let kept = self
+            .around
+            .port
+            .stopped_in_chains()
+            .len()
+            .saturating_sub(kept);
+        if reported != kept {
+            self.problems
+                .push("a frame kept by the port at the stop was not reported unknown once");
+        }
+    }
+
+    /// The frames reported lost on the air, their fate unknown, so far.
+    fn lost(&self) -> usize {
+        self.around
+            .seen
+            .0
+            .iter()
+            .filter(|event| matches!(event, Event::Lost(DataLoss::Indeterminate)))
+            .count()
     }
 
     /// The MSDUs in each place.
     fn places(&self) -> (Vec<u32>, Vec<u32>, usize) {
-        let arenas = self.around.port.long_memories();
+        // What the port kept in its chains at a stop is the port's, as on
+        // the air.
+        let mut arenas = self.around.port.long_memories();
+        arenas.extend(self.around.port.stopped_in_chains());
         let waiting = self
             .around
             .net
@@ -913,7 +915,7 @@ impl<'id> World<'id> {
         }
         // A stop from every state.
         if self.stop == Stop::Stopped && !self.flowing() {
-            if queued != 0 || !arenas.is_empty() {
+            if queued != 0 || !self.around.port.long_memories().is_empty() {
                 self.problems.push("the data stopped with memory out");
             }
             if self.gate_not_closed() {
@@ -1048,7 +1050,7 @@ impl<'id> World<'id> {
             self.agreed,
             self.hold,
             self.gate.is_some(),
-            self.stopped.is_some(),
+            self.idle.is_some(),
             self.tids,
             waiting,
             home,
@@ -1075,7 +1077,8 @@ struct Visit {
 
 fn replay(path: &[Step], bounds: Bounds) -> Visit {
     running::<StationModel, _>(|run| {
-        let mut world = World::new(run, bounds);
+        let mut slot = MaybeUninit::uninit();
+        let mut world = World::new(run, &mut slot, bounds);
         let mut sent = None;
         for (index, step) in path.iter().enumerate() {
             let last = index + 1 == path.len();

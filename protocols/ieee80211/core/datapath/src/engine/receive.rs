@@ -187,7 +187,7 @@ pub(super) struct RxPeer<const PEERS: usize> {
 
 /// Whether the data flows or stops, as a round reads it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Flow {
+pub enum Flow {
     /// Units are routed and delivered.
     Flowing,
     /// Nothing is delivered: what waits and what the ring stages go back.

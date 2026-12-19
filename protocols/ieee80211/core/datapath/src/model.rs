@@ -8,7 +8,7 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
     ByCategory, Channel, ChannelWidth, DataPlanePort, First, GateClosed, GateNow, LongChain,
     PortPools, Queue, RadioPort, RegulatedChannel, Running as RadioRunning, Second, StartPoll,
-    StopFrom, StopPoll, StopRight, SupportedChannel, TransmitGate,
+    StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_testing_model::{
     MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelPort, ModelQueueIdle, ModelQueueRight,
@@ -91,13 +91,15 @@ pub(crate) struct Running<'id, L: Served, const P: usize = MODEL_PLACES> {
 }
 
 /// The radio stopped with the port's closing the data's stop gave back,
-/// then started again: the running radio and the new opening's idle queue
+/// its places resting by `rest` with the radio's `Stopped` lent, then
+/// started again: the running radio and the new opening's idle queue
 /// rights, as an installation's stop and its next run make them.
 pub(crate) fn cycle<'id, L: Served, const P: usize>(
     port: &mut ModelPort<'id, L, P>,
     running: RadioRunning<'id>,
     right: &mut StopRight<'id>,
-    closing: ByCategory<ModelQueueRight>,
+    closing: ByCategory<Option<ModelQueueRight>>,
+    rest: impl FnOnce(&Stopped<'id>),
 ) -> (RadioRunning<'id>, ByCategory<ModelQueueIdle>) {
     let mut cx = Context::from_waker(Waker::noop());
     let mut stopping = port.stop(right, StopFrom::Running(running, closing));
@@ -107,6 +109,7 @@ pub(crate) fn cycle<'id, L: Served, const P: usize>(
             StopPoll::Pending(again) => stopping = again,
         }
     };
+    rest(&stopped);
     let starting = port.start(stopped, channel(6), Instant::EPOCH);
     let Ok(StartPoll::Running(running, opened)) =
         port.poll_start(starting, &mut cx, Instant::EPOCH)

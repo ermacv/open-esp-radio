@@ -124,8 +124,8 @@ fn refusals<const POOL: usize>(engine: &mut StationEngine<'_, POOL>) -> RxRefusa
 #[test]
 fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_is_told_nothing() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&data(1, IPV4, 9), meta());
         assert_eq!(engine.received(&mut around.turn()), Rest::Wake(None));
         assert_eq!(around.net.lent.len(), 1);
@@ -148,8 +148,8 @@ fn received_data_is_lent_to_the_network_as_an_ethernet_frame_and_the_controller_
 #[test]
 fn a_frame_whose_header_does_not_decode_reaches_no_one() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&data(1, IPV4, 9)[..20], meta());
         let _ = engine.received(&mut around.turn());
         assert!(around.net.received.is_empty());
@@ -164,8 +164,8 @@ fn a_frame_whose_header_does_not_decode_reaches_no_one() {
 #[test]
 fn management_and_eapol_are_read_by_the_controller_inside_the_round() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&beacon(1), meta());
         around.port.land(
             &data(2, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7),
@@ -189,8 +189,8 @@ fn management_and_eapol_are_read_by_the_controller_inside_the_round() {
 #[test]
 fn every_management_frame_is_read_in_its_round_and_none_waits() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         for sequence in 0..6 {
             around.port.land(&beacon(sequence), meta());
         }
@@ -207,8 +207,8 @@ fn every_management_frame_is_read_in_its_round_and_none_waits() {
 #[test]
 fn every_staged_unit_is_routed_once() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         let mut foreign = data(2, IPV4, 2);
         foreign[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 0x30]);
         around.port.land(&data(1, IPV4, 1), meta());
@@ -219,7 +219,7 @@ fn every_staged_unit_is_routed_once() {
         assert_eq!(around.told.frames, [(Some(0), beacon(3))]);
         assert_eq!(around.port.places_held(), 1, "the lent one");
         assert_eq!(around.port.counts().services, 1, "the ring serviced once");
-        assert_eq!(refusals(&mut engine), RxRefusals::default());
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
     });
 }
 
@@ -231,8 +231,8 @@ fn every_staged_unit_is_routed_once() {
 #[test]
 fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 1;
         for tag in 1..=3 {
@@ -283,7 +283,7 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
         around.pass(LATE.as_micros());
         assert_eq!(engine.due(&mut around.turn()), Rest::Wake(None));
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 late: 1,
                 ..RxRefusals::default()
@@ -300,8 +300,8 @@ fn above_the_lend_limit_a_unit_is_copied_then_waits_from_its_own_moment() {
 #[test]
 fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         // Eight places: 1 lent, 2 to 7 wait, 8 would take the last.
@@ -312,7 +312,7 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
         assert_eq!(around.net.received, [Got::Lent(0)]);
         assert_eq!(around.port.places_held(), 7, "1 lent and six waiting");
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 no_place_to_wait: 1,
                 ..RxRefusals::default()
@@ -337,8 +337,8 @@ fn a_newcomer_at_the_last_free_place_is_refused_and_the_place_stays_free() {
 #[test]
 fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         let from = |client: [u8; 6], tag: u8| {
@@ -357,7 +357,7 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
         let mut tags = std::vec![lent_tag(&around)];
         // The controller holds client A.
         {
-            let mut flowing = ap_flowing(&mut engine);
+            let mut flowing = ap_flowing(&mut *engine);
             let PeerPlace::Linked(mut peer) = flowing.peer(Peer::new(0).unwrap()) else {
                 panic!("client A is linked");
             };
@@ -370,7 +370,7 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
             tags.push(lent_tag(&around));
         }
         assert_eq!(tags, [1, 2, 4], "B in order, A3 refused before B4");
-        assert_eq!(refusals_ap(&mut engine).link_held, 1);
+        assert_eq!(refusals_ap(&mut *engine).link_held, 1);
         // B5 waits; later B6 waits behind it; at B5's bound only B5 is late.
         around.port.land(&from(CLIENT_B, 5), meta());
         let _ = engine.received(&mut around.turn());
@@ -379,7 +379,7 @@ fn a_held_clients_unit_leaves_at_the_head_and_the_others_go_in_order() {
         let _ = engine.received(&mut around.turn());
         around.pass(LATE.as_micros() / 2);
         let _ = engine.due(&mut around.turn());
-        assert_eq!(refusals_ap(&mut engine).late, 1, "B5 alone");
+        assert_eq!(refusals_ap(&mut *engine).late, 1, "B5 alone");
         around.net.lent.clear();
         let _ = engine.returned(&mut around.turn());
         assert_eq!(lent_tag(&around), 6);
@@ -405,8 +405,8 @@ fn lent_tag<L: Served>(around: &Around<'_, L>) -> u8 {
 #[test]
 fn refusals_are_counted_by_reason() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         // Protected without the port's evidence.
         around.port.land(&protected(1, 1), meta());
         // No RFC 1042 header.
@@ -414,14 +414,14 @@ fn refusals_are_counted_by_reason() {
         bare[24] = 0;
         around.port.land(&bare, meta());
         let _ = engine.received(&mut around.turn());
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
         });
         around.port.land(&data(3, IPV4, 3), meta());
         around.port.land(&data(4, IPV4, 4), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 unverified: 1,
                 undecapsulable: 1,
@@ -452,8 +452,8 @@ fn refusals_are_counted_by_reason() {
 #[test]
 fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 0;
         around.net.copy_room = 0;
         around.port.land(&data(1, IPV4, 1), meta());
@@ -466,7 +466,7 @@ fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 undecapsulable: 1,
                 ..RxRefusals::default()
@@ -489,7 +489,7 @@ fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
             ]
         );
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 undecapsulable: 1,
                 ..RxRefusals::default()
@@ -503,8 +503,8 @@ fn a_frame_that_does_not_decapsulate_is_refused_at_once_behind_what_waits() {
 #[test]
 fn verified_protected_data_is_delivered_after_its_ccmp_header() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&protected(1, 5), verified());
         let _ = engine.received(&mut around.turn());
         assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 5));
@@ -517,10 +517,10 @@ fn verified_protected_data_is_delivered_after_its_ccmp_header() {
 #[test]
 fn a_protected_link_takes_unprotected_eapol_alone() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Linked(peer) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is linked");
             };
@@ -535,7 +535,7 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
         )
         .unwrap();
         {
-            let mut data = station_flowing(&mut engine);
+            let mut data = station_flowing(&mut *engine);
             let PeerPlace::Free(free) = data.peer(ACCESS_POINT) else {
                 panic!("the access point is free");
             };
@@ -546,7 +546,7 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
         around.port.land(&data(2, eapol, 2), meta());
         around.port.land(&protected(3, 3), verified());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(refusals(&mut engine).unverified, 1);
+        assert_eq!(refusals(&mut *engine).unverified, 1);
         assert_eq!(around.told.frames, [(Some(0), data(2, eapol, 2))]);
         assert_eq!(around.net.lent.len(), 1);
         assert_eq!(lent_frame(&around, 0), ethernet(IPV4, 3));
@@ -557,8 +557,8 @@ fn a_protected_link_takes_unprotected_eapol_alone() {
 #[test]
 fn an_a_msdus_msdus_are_copied_each_in_order() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&amsdu(&[1, 2, 3]), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(
@@ -574,26 +574,30 @@ fn an_a_msdus_msdus_are_copied_each_in_order() {
 }
 
 /// After the data's stop nothing is delivered: what waited for the network
-/// and what the ring stages go back unread, and the rights come home once
-/// the engine's places are quiet; a lent unit is the machine's to wait for.
+/// goes back at the stop, what lands after it stays the port's for the
+/// radio's stop, and a lent unit is the machine's to wait for.
 #[test]
 fn a_stop_delivers_nothing_and_sends_back_what_waited() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         around.port.land(&data(1, IPV4, 1), meta());
         around.port.land(&data(2, IPV4, 2), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 2, "1 lent, 2 waits");
-        let _ = station_flowing(&mut engine).stop(&mut around.turn());
+        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(around.port.places_held(), 1, "2 went back");
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.net.received, [Got::Lent(0)]);
-        assert_eq!(around.port.ring_len(), 0);
-        assert_eq!(around.port.places_held(), 1, "3 went back unread");
+        assert_eq!(
+            around.port.ring_len(),
+            1,
+            "stopped data reads nothing: 3 is the port's"
+        );
+        assert_eq!(around.port.places_held(), 1, "1 is lent");
     });
 }
 
@@ -602,8 +606,8 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
 #[test]
 fn an_access_points_client_data_goes_to_the_network() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         let mut to_ds = data(1, IPV4, 6);
         to_ds[1] = 0x01;
         to_ds[4..10].copy_from_slice(&ACCESS_POINT_ADDRESS);
@@ -626,8 +630,8 @@ fn an_access_points_client_data_goes_to_the_network() {
 #[test]
 fn an_access_points_management_frame_is_told_with_its_clients_peer() {
     running::<AccessPointModel<2>, _>(|run| {
-        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
-        let mut around = access_point(run, &mut engine);
+        let mut slot = MaybeUninit::<ApEngine<'_, 2, 8>>::uninit();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
         let from = |client: [u8; 6], sequence: u16| {
             let mut request = beacon(sequence);
             request[0] = 0x00;
@@ -730,8 +734,8 @@ fn agreed<'id>(
 #[test]
 fn an_addba_request_adds_its_agreement_at_once_and_owes_its_response() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.told.replies, 1, "the response is owed at once");
@@ -764,26 +768,26 @@ fn agreement_writes(around: &Around<'_, StationModel>) -> Vec<(u8, bool)> {
 #[test]
 fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(102, 2), meta());
         let _ = engine.received(&mut around.turn());
         assert!(around.net.received.is_empty(), "102 waits for 100 and 101");
         around.port.land(&qos_data(100, 0), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [0], "100 at once; 102 waits for 101");
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
         });
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(
-            refusals(&mut engine).link_held,
+            refusals(&mut *engine).link_held,
             1,
             "101: a held link's data"
         );
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let _ = peer.release(&mut around.turn());
         });
         // Past the gap: what the window still holds goes, once.
@@ -801,18 +805,18 @@ fn a_frame_held_for_reorder_is_delivered_once_the_link_carries_again() {
 #[test]
 fn a_frame_the_reorder_releases_while_the_link_is_held_is_refused() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
-        linked(&mut engine, |peer| {
+        linked(&mut *engine, |peer| {
             let _ = peer.hold(&mut around.turn());
         });
         around.pass(POLICY.gap.as_micros());
         let _ = engine.due(&mut around.turn());
-        assert_eq!(refusals(&mut engine).link_held, 1);
-        linked(&mut engine, |peer| {
+        assert_eq!(refusals(&mut *engine).link_held, 1);
+        linked(&mut *engine, |peer| {
             let _ = peer.release(&mut around.turn());
         });
         let _ = engine.due(&mut around.turn());
@@ -826,9 +830,9 @@ fn a_frame_the_reorder_releases_while_the_link_is_held_is_refused() {
 #[test]
 fn a_block_ack_request_releases_what_it_moves_past() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
         around.port.land(&bar(102), meta());
         let _ = engine.received(&mut around.turn());
@@ -844,9 +848,9 @@ fn a_block_ack_request_releases_what_it_moves_past() {
 #[test]
 fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(100, 100), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.net.lent.len(), 1);
@@ -856,7 +860,7 @@ fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
                 .land(&qos_data(sequence, sequence as u8), meta());
             let _ = engine.received(&mut around.turn());
         }
-        assert_eq!(refusals(&mut engine).reorder, 1, "108 found no place");
+        assert_eq!(refusals(&mut *engine).reorder, 1, "108 found no place");
         around.port.land(&qos_data(101, 101), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(&tags(&around)[..3], [100, 101, 102]);
@@ -871,9 +875,9 @@ fn the_reorder_keeps_a_place_for_the_frame_that_closes_its_hole() {
 #[test]
 fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         around.port.land(&qos_data(100, 100), meta());
@@ -889,7 +893,7 @@ fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
         around.port.land(&qos_data(101, 101), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(
-            refusals(&mut engine),
+            refusals(&mut *engine),
             RxRefusals {
                 no_place_to_wait: 1,
                 ..RxRefusals::default()
@@ -909,48 +913,49 @@ fn the_holes_frame_at_the_last_place_moves_the_window_and_is_refused() {
 #[test]
 fn a_control_frame_without_an_agreement_goes_back() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&bar(5), meta());
         let _ = engine.received(&mut around.turn());
         assert!(around.net.received.is_empty());
-        assert_eq!(refusals(&mut engine), RxRefusals::default());
+        assert_eq!(refusals(&mut *engine), RxRefusals::default());
         assert_eq!(around.port.places_held(), 0);
     });
 }
 
-/// The data's stop ends the agreements: what the reorder holds goes back
-/// undelivered, the agreement is ended by its place's write, and the rights come
-/// home with its slot.
+/// The data's stop ends the agreements at once: what the reorder holds
+/// goes back undelivered and the agreement is ended by its place's write;
+/// at the radio's stop each agreement's place rests free, and the data
+/// flows again with no agreement.
 #[test]
-fn a_stop_ends_the_agreements_and_their_slots_come_home() {
+fn a_stop_ends_the_agreements_and_their_places_rest_free() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 1);
-        assert!(matches!(
-            station_flowing(&mut engine).stop(&mut around.turn()),
-            DataStop::Going
-        ));
+        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(around.port.places_held(), 0, "101 went back");
         assert!(around.net.received.is_empty());
-        let mut stopped = false;
-        for _ in 0..4 {
-            let DataPlace::Stopping(stopping) = engine.data() else {
-                break;
-            };
-            if let DataStop::Stopped(_) = stopping.poll(&mut around.turn()) {
-                stopped = true;
-                break;
-            }
-        }
-        assert!(
-            stopped,
-            "the agreement's end, the gate's closing, the rights"
-        );
+        assert!(matches!(engine.data(), DataPlace::Stopped(_)));
+        let told = &mut around.told;
+        let (_running, idle) =
+            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+                let DataPlace::Stopped(mut data) = engine.data() else {
+                    panic!("the data is stopped");
+                };
+                data.rest(stopped, told);
+            });
+        assert_eq!(engine.places.agreements.view().retained(), 0);
+        assert!(engine.places.agreements.view().association().is_none());
+        let DataPlace::Stopped(data) = engine.data() else {
+            panic!("the data is stopped");
+        };
+        let _ = data.flows(idle);
+        assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
 
@@ -961,9 +966,9 @@ fn a_stop_ends_the_agreements_and_their_slots_come_home() {
 #[test]
 fn architect_eapol_of_the_agreements_tid_leaves_no_hole() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         around.port.land(&qos_data(100, 1), meta());
         let mut eapol = qos_data(101, 2);
         eapol[32] = 0x88;
@@ -984,8 +989,8 @@ fn architect_eapol_of_the_agreements_tid_leaves_no_hole() {
 #[test]
 fn architect_a_later_unit_does_not_overtake_one_that_waits() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         around.port.land(&amsdu(&[1, 2]), meta());
@@ -1004,9 +1009,9 @@ fn architect_a_later_unit_does_not_overtake_one_that_waits() {
 #[test]
 fn architect_a_released_unit_does_not_overtake_one_that_waits() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 0);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 0);
         around.net.lend_limit = 1;
         around.net.copy_room = 0;
         // An A-MSDU of TID 0, number 0 (the helper's), then number 1.
@@ -1026,8 +1031,8 @@ fn architect_a_released_unit_does_not_overtake_one_that_waits() {
 #[test]
 fn architect_a_repeated_request_adds_one_agreement() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
         around.port.land(&addba(100), meta());
         let _ = engine.received(&mut around.turn());
         around.port.land(&addba(100), meta());
@@ -1035,7 +1040,7 @@ fn architect_a_repeated_request_adds_one_agreement() {
         let mut replies = 0;
         for _ in 0..8 {
             let _ = engine.round(&mut around.turn());
-            linked(&mut engine, |peer| {
+            linked(&mut *engine, |peer| {
                 while let Some(reply) = peer.rx_reply() {
                     assert_eq!(reply.body()[1], 1, "an ADDBA Response");
                     replies += 1;
@@ -1052,9 +1057,9 @@ fn architect_a_repeated_request_adds_one_agreement() {
 #[test]
 fn architect_a_peers_delba_ends_its_agreement_at_once() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         // The peer's DELBA ends the agreement.
         let mut delba = std::vec![0xd0, 0x00, 0, 0];
         delba.extend_from_slice(&STATION);
@@ -1075,7 +1080,7 @@ fn architect_a_peers_delba_ends_its_agreement_at_once() {
             [(0, true), (0, false)],
             "the end is the port's"
         );
-        let mut data = station_flowing(&mut engine);
+        let mut data = station_flowing(&mut *engine);
         assert!(
             matches!(data.gate(), GatePlace::Open(_)),
             "the gate offers its closing"
@@ -1090,9 +1095,9 @@ fn architect_a_peers_delba_ends_its_agreement_at_once() {
 #[test]
 fn architect_units_given_back_leave_the_reorders_room() {
     running::<StationModel, _>(|run| {
-        let mut engine = StationEngine::<'_, 8>::new(8, POLICY);
-        let mut around = station(run, &mut engine, 2, HOUR);
-        agreed(&mut engine, &mut around, 100);
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
         for sequence in 100..112_u16 {
             around
                 .port
@@ -1105,7 +1110,7 @@ fn architect_units_given_back_leave_the_reorders_room() {
         // 113 after a hole at 112: retained, not refused.
         around.port.land(&qos_data(113, 113), meta());
         let _ = engine.received(&mut around.turn());
-        assert_eq!(refusals(&mut engine).reorder, 0, "113 has a place");
+        assert_eq!(refusals(&mut *engine).reorder, 0, "113 has a place");
         around.port.land(&qos_data(112, 112), meta());
         let _ = engine.received(&mut around.turn());
         let got = tags(&around);

@@ -258,7 +258,7 @@ where
     H: Harness<'id, L>,
 {
     let (radio, interface) = rights.data.take().expect("the data's rights are home");
-    let (queues, closing) = QueuePlaces::new(radio.queues, idle).close(harness.port(), |()| {});
+    let (queues, closing) = back(harness.port(), open_queues(radio.queues, idle));
     rights.data = Some((RadioRights { queues, ..radio }, interface));
     closing
 }
@@ -545,11 +545,10 @@ where
         GateUse::WhileShut,
         "no closed gate is used while the port's gate is open"
     );
-    let retired = harness.port().retire(
-        stopped.expect("the radio is stopped"),
-        data.expect("every data right is home"),
-        units,
-    );
+    assert!(data.is_some(), "every data right is home");
+    let retired = harness
+        .port()
+        .retire(stopped.expect("the radio is stopped"), units);
     let _released = harness.port().release(retired, right);
 }
 
@@ -825,7 +824,7 @@ pub fn one_stops_while_the_other_runs<
         agreement: AgreementPlace::new(agreements.remove(0), ()),
         receive: RulePlace::new(receive),
     };
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let station_empty = harness.interface_state::<Station>();
     // The access point is set up first: its client's key, an agreement
     // with the client, its rule.
@@ -1027,7 +1026,7 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize,
     );
     let open = gate.open_gate().expect("the gate is open");
     let (radio, station) = rights.data.take().expect("the data's rights are home");
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     harness.hold_air();
     let how = OnePpdu::Acked(alone(harness.port()));
     let one = send(harness, &mut queues, Ac::Voice, &PROBE_REQUEST, how, open);
@@ -1036,7 +1035,7 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize,
         queues.each().all(|place| match place.now() {
             QueueIs::One => place.category() == Ac::Voice,
             QueueIs::Free => place.category() != Ac::Voice,
-            QueueIs::OneEnded | QueueIs::Carried => false,
+            QueueIs::Closed | QueueIs::OneEnded | QueueIs::Carried => false,
         }),
         "the data's stop finds voice's place on the air, every other free"
     );
@@ -1142,7 +1141,7 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const N: usize, const G: usiz
     );
     let (radio, station) = rights.data.take().expect("the data's rights are home");
     let (first, second) = radio.chains;
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let mut place = LongPlace::new(first);
     let open = gate.open_gate().expect("the gate is open");
     long_on_the_air(harness, &mut place, &mut queues, open);
@@ -1181,9 +1180,10 @@ pub fn the_gates_closing_waits_for_the_air<'id, H, const N: usize, const G: usiz
     let (queues, given) = back(harness.port(), queues);
     stop(harness, &mut rights, running, given);
     rights.gate = Some(closed);
+    let first = idle(place, rights.stopped.as_ref());
     rights.data = Some((
         RadioRights {
-            chains: (idle(place), second),
+            chains: (first, second),
             queues,
         },
         station,
@@ -1211,7 +1211,7 @@ pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const N: usize, const G: usiz
     );
     let (radio, station) = rights.data.take().expect("the data's rights are home");
     let (first, second) = radio.chains;
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let mut place = LongPlace::new(first);
     let open = gate.open_gate().expect("the gate is open");
     long_on_the_air(harness, &mut place, &mut queues, open);
@@ -1245,9 +1245,10 @@ pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const N: usize, const G: usiz
     let (queues, given) = back(harness.port(), queues);
     stop(harness, &mut rights, running, given);
     rights.gate = Some(closed);
+    let first = idle(place, rights.stopped.as_ref());
     rights.data = Some((
         RadioRights {
-            chains: (idle(place), second),
+            chains: (first, second),
             queues,
         },
         station,
@@ -1318,7 +1319,7 @@ pub fn a_stop_takes_every_place_in_any_state<
                 "the anomaly is indicated after the writes"
             );
         }
-        let (queues, closing) = QueuePlaces::new(radio.queues, lent).close(harness.port(), |()| {});
+        let (queues, closing) = back(harness.port(), open_queues(radio.queues, lent));
         stop(harness, &mut rights, running, closing);
         let stopped = rights.stopped.as_ref().expect("the radio is stopped");
         key.rest(stopped, |()| {});
@@ -1440,9 +1441,20 @@ where
 /// by the port.
 fn back<'id, P: DataPlanePort<'id>>(
     port: &mut P,
-    queues: QueuePlaces<'id, P>,
+    mut queues: QueuePlaces<'id, P>,
 ) -> (ByCategory<Queue<'id>>, P::Closing) {
-    queues.close(port, |()| {})
+    let (closing, closed) = queues.close(port, |()| {});
+    (queues.into_queues(closed), closing)
+}
+
+/// The places of the four queues, open with the idle rights `idle`.
+fn open_queues<'id, P: TransmitPort<'id>, T>(
+    queues: ByCategory<Queue<'id>>,
+    idle: ByCategory<P::QueueIdle>,
+) -> QueuePlaces<'id, P, T> {
+    let (mut places, closed) = QueuePlaces::closed(queues);
+    places.open(closed, idle);
+    places
 }
 
 /// The four kinds of a chain of one, a category each: an acknowledged
@@ -1594,7 +1606,7 @@ pub fn each_kind_ends_with_its_own_response<
     );
     let open = gate.open_gate().expect("the gate is open");
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let (answers, went_home) = four_ends(harness, &mut queues, open);
     assert_eq!(
         answers,
@@ -1654,7 +1666,7 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
     );
     let open = gate.open_gate().expect("the gate is open");
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let no_ack = four_kinds(harness.port()).video;
     let mut went_home = 0;
     // At its end.
@@ -1793,7 +1805,7 @@ where
     let open = gate.open_gate().expect("the gate is open");
     let (data, station) = rights.data.take().expect("the data's rights are home");
     let (first, second) = data.chains;
-    let mut queues = QueuePlaces::new(data.queues, lent);
+    let mut queues = open_queues(data.queues, lent);
     let mut place = LongPlace::new(first);
     let mut chain = opened(harness, &mut place);
     for _ in 0..frames {
@@ -1867,14 +1879,15 @@ where
     );
     rights.gate = Some(close_gate(harness, &mut gate));
     let (queues, given) = back(harness.port(), queues);
+    stop(harness, &mut rights, running, given);
+    let first = idle(place, rights.stopped.as_ref());
     rights.data = Some((
         RadioRights {
-            chains: (idle(place), second),
+            chains: (first, second),
             queues,
         },
         station,
     ));
-    stop(harness, &mut rights, running, given);
     retire_whole(harness, rights);
     Publication { sent, single }
 }
@@ -1897,17 +1910,13 @@ where
     idle.open(harness.port(), &link, tid)
 }
 
-/// The long chain back from its place, idle.
-fn idle<'id, M, const S: usize>(place: LongPlace<'id, M, S>) -> LongChain<'id, M, S> {
-    let Ok(at_stop) = place.at_stop() else {
-        panic!("the long chain's place is not open");
-    };
-    assert_eq!(
-        at_stop.now(),
-        LongIs::Idle,
-        "the long chain's place is idle"
-    );
-    at_stop.into_chain()
+/// The long chain back from its place, idle, once the radio is stopped.
+fn idle<'id, M, const S: usize>(
+    place: LongPlace<'id, M, S>,
+    stopped: Option<&Stopped<'id>>,
+) -> LongChain<'id, M, S> {
+    assert_eq!(place.now(), LongIs::Idle, "the long chain's place is idle");
+    place.into_chain(stopped.expect("the radio is stopped"))
 }
 
 /// How [`two_queues`] ends what it put on the air.
@@ -1920,6 +1929,30 @@ enum TwoEnd<'r, 'id> {
         &'r mut StopRight<'id>,
         oer_protocols_ieee80211_contracts_port::Running<'id>,
     ),
+}
+
+/// The radio's rights [`two_queues`] leaves: the first long chain's place,
+/// which gives its chain back once the radio is stopped, the second chain
+/// and the four queues.
+struct TwoLeft<'id, const N: usize> {
+    place: LongPlace<'id, First, N>,
+    second: LongChain<'id, Second, N>,
+    queues: ByCategory<Queue<'id>>,
+}
+
+impl<'id, const N: usize> TwoLeft<'id, N> {
+    /// The radio's rights back, the radio stopped.
+    fn back(self, stopped: Option<&Stopped<'id>>) -> RadioRights<'id, (First, Second), N> {
+        let Self {
+            place,
+            second,
+            queues,
+        } = self;
+        RadioRights {
+            chains: (idle(place, stopped), second),
+            queues,
+        }
+    }
 }
 
 /// What [`two_queues`] leaves.
@@ -1938,14 +1971,14 @@ fn two_queues<'id, H, const N: usize, const G: usize, const A: usize>(
     lent: Idle<'id, H, StationLayout<N, G, A>>,
     open: &GateOpen<'id>,
     end: TwoEnd<'_, 'id>,
-) -> (RadioRights<'id, (First, Second), N>, TwoEnded<'id, H::Port>)
+) -> (TwoLeft<'id, N>, TwoEnded<'id, H::Port>)
 where
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let (first, second) = radio.chains;
-    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let mut queues = open_queues(radio.queues, lent);
     let mut place = LongPlace::new(first);
     // Two frames, one of which stays, where the long chains hold two.
     let long_frames = u8::try_from(N.min(2)).expect("two frames are a byte");
@@ -2026,23 +2059,20 @@ where
             "no queue carries a chain after the settlements"
         );
         let (queues, given) = back(harness.port(), queues);
-        let radio = RadioRights {
-            chains: (idle(place), second),
+        let left = TwoLeft {
+            place,
+            second,
             queues,
         };
-        return (radio, TwoEnded::Settled(given));
+        return (left, TwoEnded::Settled(given));
     };
     // The data's stop: it does not wait for the air.
     let _ = long;
     let (queues, given) = back(harness.port(), queues);
-    let Ok(at_stop) = place.at_stop() else {
-        panic!("the long chain is not open");
-    };
     assert!(
-        matches!(at_stop.now(), LongIs::OnAir(..)),
+        matches!(place.now(), LongIs::OnAir(..)),
         "the long chain is on the air"
     );
-    let first = at_stop.into_chain();
     let mut stopping = harness
         .port()
         .stop(right, StopFrom::Running(running, given));
@@ -2062,11 +2092,13 @@ where
         1 + usize::from(long_frames),
         "every body the chains held stays the port's at the stop"
     );
-    let radio = RadioRights {
-        chains: (first, second),
+    place.rest(&stopped);
+    let left = TwoLeft {
+        place,
+        second,
         queues,
     };
-    (radio, TwoEnded::Stopped(stopped))
+    (left, TwoEnded::Stopped(stopped))
 }
 
 /// **A chain takes its queue**: a long chain on best effort and voice's
@@ -2095,13 +2127,13 @@ pub fn chains_on_two_queues_end_each_with_its_queue<
     );
     let open = gate.open_gate().expect("the gate is open");
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let (radio, TwoEnded::Settled(given)) = two_queues(harness, radio, lent, open, TwoEnd::Air)
+    let (left, TwoEnded::Settled(given)) = two_queues(harness, radio, lent, open, TwoEnd::Air)
     else {
         panic!("the air ends both chains");
     };
     rights.gate = Some(close_gate(harness, &mut gate));
-    rights.data = Some((radio, station));
     stop(harness, &mut rights, running, given);
+    rights.data = Some((left.back(rights.stopped.as_ref()), station));
     retire_whole(harness, rights);
 }
 
@@ -2133,7 +2165,7 @@ pub fn a_stop_returns_every_chain_and_queue<
     let open = gate.open_gate().expect("the gate is open");
     let (radio, station) = rights.data.take().expect("the rights are home");
     let end = TwoEnd::Stop(&mut rights.right, running);
-    let (radio, TwoEnded::Stopped(stopped)) = two_queues(harness, radio, lent, open, end) else {
+    let (left, TwoEnded::Stopped(stopped)) = two_queues(harness, radio, lent, open, end) else {
         panic!("the stop ends both chains");
     };
     rights.stopped = Some(stopped);
@@ -2145,7 +2177,7 @@ pub fn a_stop_returns_every_chain_and_queue<
         rights.gate.is_some(),
         "the open gate comes back closed at rest"
     );
-    rights.data = Some((radio, station));
+    rights.data = Some((left.back(rights.stopped.as_ref()), station));
     retire_whole(harness, rights);
 }
 

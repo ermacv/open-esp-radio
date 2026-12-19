@@ -572,6 +572,19 @@ fn port_of<const PLACES: usize>(
     );
 }
 
+/// The model's four queues' places, open with the idle rights `idle`.
+fn open_queues<'id, P, T>(
+    queues: ByCategory<oer_protocols_ieee80211_contracts_port::Queue<'id>>,
+    idle: ByCategory<P::QueueIdle>,
+) -> oer_protocols_ieee80211_contracts_port::QueuePlaces<'id, P, T>
+where
+    P: oer_protocols_ieee80211_contracts_port::TransmitPort<'id>,
+{
+    let (mut places, closed) = oer_protocols_ieee80211_contracts_port::QueuePlaces::closed(queues);
+    places.open(closed, idle);
+    places
+}
+
 /// The receive fact follows the ring and the staging places: raised while
 /// a frame waits and a place is free, quiet without a free place; a round's
 /// close asks for another round while frames wait and a place is free.
@@ -611,17 +624,23 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
     });
 }
 
-/// The queues' places of a new data are free, each of its category, and
-/// their close gives the four queues back and each right idle to the
-/// port's closing.
+/// The queues' places are built closed, each of its category; the data's
+/// start opens them free; their close writes them closed again and gives
+/// each right idle to the port's closing; a second close finds no right;
+/// the closed places give the four queues back.
 #[test]
-fn new_queue_places_are_free_and_close_idle() {
+fn queue_places_are_built_closed_open_free_and_close_idle() {
     use oer_protocols_ieee80211_contracts_port::{QueueIs, QueueNow, QueuePlaces, QueueRight};
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
     port_of::<MODEL_PLACES>(|mut port, (radio, _station), _gate, idle| {
-        let mut places = QueuePlaces::<'_, _, u8>::new(radio.queues, idle);
+        let (mut places, closed) = QueuePlaces::<'_, _, u8>::closed(radio.queues);
         for category in WmmAccessCategory::ALL {
             assert_eq!(places.at(category).category(), category);
+            assert_eq!(places.at(category).now(), QueueIs::Closed);
+            assert!(matches!(places.at_mut(category).state(), QueueNow::Closed));
+        }
+        places.open(closed, idle);
+        for category in WmmAccessCategory::ALL {
             assert_eq!(places.at(category).now(), QueueIs::Free);
             assert_eq!(places.at(category).one(), None);
             assert!(matches!(
@@ -632,20 +651,29 @@ fn new_queue_places_are_free_and_close_idle() {
         assert_eq!(places.each().count(), 4);
         assert!(std::format!("{places:?}").contains("Voice"));
         let mut kept = 0;
-        let (queues, closing) = places.close(&mut port, |_| kept += 1);
-        assert_eq!(
-            queues.map(|_, queue| queue.category()),
-            ByCategory::from_fn(|category| category),
-            "the four queues come back, each of its category"
-        );
+        let (closing, _closed) = places.close(&mut port, |_| kept += 1);
         assert!(
             closing.each().all(|(category, right)| matches!(
                 right,
-                QueueRight::Idle(idle) if idle.category() == category
+                Some(QueueRight::Idle(idle)) if idle.category() == category
             )),
             "each right reaches the port's close idle, of its queue"
         );
         assert_eq!(kept, 0, "a free place keeps nothing of its holder's");
+        assert!(
+            places.each().all(|place| place.now() == QueueIs::Closed),
+            "the close leaves every place closed"
+        );
+        let (again, closed) = places.close(&mut port, |_| kept += 1);
+        assert!(
+            again.each().all(|(_, right)| right.is_none()),
+            "a closed place has no right to give"
+        );
+        assert_eq!(
+            places.into_queues(closed).map(|_, queue| queue.category()),
+            ByCategory::from_fn(|category| category),
+            "the four queues come back, each of its category"
+        );
     });
 }
 
@@ -653,8 +681,8 @@ fn new_queue_places_are_free_and_close_idle() {
 #[test]
 fn a_transmit_core_needs_the_transmit_part_alone() {
     use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, QueuePlaces, RadioPort,
-        RetryPlan, RetryStage,
+        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, RadioPort, RetryPlan,
+        RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
@@ -667,7 +695,7 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
         };
         let _ = shut.open(&mut port, gate);
         let open = place.open_gate().expect("the gate is open");
-        let mut queues = QueuePlaces::new(radio.queues, idle);
+        let mut queues = open_queues(radio.queues, idle);
         let rate = port
             .rate(PhyRate::Legacy(
                 oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
@@ -704,8 +732,8 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
 #[test]
 fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
     use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, PortWake, Protection, QueueNow,
-        QueuePlaces, RadioPort, RetryPlan, RetryStage,
+        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, PortWake, Protection, QueueNow, RadioPort,
+        RetryPlan, RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -716,7 +744,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
         };
         let _ = shut.open(&mut port, gate);
         let open = place.open_gate().expect("the gate is open");
-        let mut queues = QueuePlaces::<'_, _, u8>::new(radio.queues, idle);
+        let mut queues = open_queues::<_, u8>(radio.queues, idle);
         assert_eq!(port.poll_facts(&mut cx).tx, None, "nothing is on the air");
         port.set_air(Ac::Voice, Air::Hold);
         let rate = port
@@ -862,7 +890,7 @@ fn a_full_long_chain_takes_no_more_frames() {
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
     use oer_protocols_ieee80211_contracts_port::{
         HEADROOM, HeaderLen, KeyNow, KeyPlace, OneFrame, OnePpdu, PhyRate, Protection, QueueNow,
-        QueuePlaces, RetryPlan, RetryStage,
+        RetryPlan, RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     port_of::<MODEL_PLACES>(|mut port, (radio, station), gate, idle| {
@@ -872,7 +900,7 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         };
         let _ = shut.open(&mut port, gate);
         let open = place.open_gate().expect("the gate is open");
-        let mut queues = QueuePlaces::new(radio.queues, idle);
+        let mut queues = open_queues(radio.queues, idle);
         let rate = port
             .rate(PhyRate::Legacy(
                 oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
