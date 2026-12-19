@@ -159,20 +159,23 @@ debug-triggers = 4
 ipc = []
 starters = ["*Cores*::start*", "_runtime_start_h*"]
 
-# What a secondary hart's generated entry programs before it leaves SRAM: the
-# rev0 ROM `main` path hands hart 1 four NAPOT PMA entries (LP RAM RW, ROM RX,
-# SRAM RWX, 0x40000000 + 512 MiB RX) and no writable PSRAM entry, so PSRAM
-# data cannot be reached (SOURCE: HW E1 of 2026-10-31, oer-notes
-# research/hw-hart1-entry-e1.md; ESP-IDF fff9895c
+# The PMA chain every hart's entry programs before it leaves SRAM: the
+# bootstrap's entry on the boot hart, each secondary hart's generated entry
+# on its own. The rev0 ROM hands each hart NAPOT PMA entries (hart 1 four:
+# LP RAM RW, ROM RX, SRAM RWX, 0x40000000 + 512 MiB RX) and no writable
+# PSRAM entry, so PSRAM data cannot be written (SOURCE: HW E1 of 2026-10-31,
+# oer-notes research/hw-hart1-entry-e1.md; oer-notes
+# research/rom-loads-our-first-image-2026-12-20.md §2 for the boot hart's
+# entries 12..15; ESP-IDF fff9895c
 # `components/esp_hw_support/port/esp32s31/cpu_region_protect.c`: "without
-# setting this, psram cannot be reached"). The entry disables every entry,
+# setting this, psram cannot be reached"). An entry disables every entry,
 # then programs this ascending top-of-range chain, each gap between two
 # ranges an enabled entry without access, as ESP-IDF's invalid regions are.
 # A `region` names a `[memory]` region and takes its bounds and attributes
 # (`internal-sram` the whole internal SRAM, with `sram`'s attributes); a
 # range without one states its bounds, access and cacheability.
-[hart-entry]
-pma = [
+[pma-chain]
+ranges = [
     # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:208-209`
     # (`SOC_CPU_SUBSYSTEM_LOW 0x10000000`..`SOC_CPU_SUBSYSTEM_HIGH 0x20000000`:
     # debug mode code and the hart's CLIC) and `cpu_region_protect.c:165-179`

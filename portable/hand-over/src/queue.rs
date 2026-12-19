@@ -208,22 +208,16 @@ impl<T, const DEPTH: usize> AffineSpscQueue<T, DEPTH> {
             .store(Self::advance(consumer), Ordering::Release);
         Ok(value)
     }
-}
 
-impl<T, const DEPTH: usize> Default for AffineSpscQueue<T, DEPTH> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<T, const DEPTH: usize> Drop for AffineSpscQueue<T, DEPTH> {
-    fn drop(&mut self) {
+    /// Drop every value still in the queue: no endpoint exists, the
+    /// exclusive borrow proves it. The queue is empty after.
+    fn drain(&mut self) {
         let mut consumer = *self.consumer.get_mut();
         let producer = *self.producer.get_mut();
         while consumer != producer {
             #[expect(
                 unsafe_code,
-                reason = "queue drop releases every still-published affine value"
+                reason = "the drain releases every still-published affine value"
             )]
             // SAFETY: exclusive queue ownership proves no endpoint exists, so
             // this reference to the slot is the only one.
@@ -240,6 +234,50 @@ impl<T, const DEPTH: usize> Drop for AffineSpscQueue<T, DEPTH> {
             consumer = Self::advance(consumer);
         }
         *self.consumer.get_mut() = producer;
+    }
+
+    /// Write `value` in the cell the producer's cursor `producer` names and
+    /// publish it: the one write of a cell, for both ways a sender has to
+    /// a vacant one.
+    fn publish(&self, producer: usize, value: T) {
+        #[expect(
+            unsafe_code,
+            reason = "the sole producer writes a cell proven vacant, by its permit or by the tickets' count"
+        )]
+        // SAFETY: the cell at `producer` is vacant and no other context
+        // writes it, by one of two proofs.
+        // - A permit: `vacant_slot`'s Acquire load of the consumer's cursor
+        //   saw the cell's prior read complete, and the producer stays
+        //   borrowed by the permit until this write.
+        // - A circulation's ticket (`circulation.rs`): the queue's brand is
+        //   one grant's, unique to this queue, and the grant's split minted
+        //   `DEPTH` tickets, each a value's in the queue or outside it. The
+        //   sender holds one, so among the `DEPTH` cells written before this
+        //   one some ticket went twice, and its second send came after its
+        //   receive, which came after the receive of the cell written
+        //   `DEPTH` sends ago, this one: that read happened before this
+        //   write. The sender's end is the producer's sole one.
+        // The consumer can only free more cells before the Release below.
+        unsafe {
+            (*self.slot(producer).get()).write(value);
+        }
+        // ORDERING: Release: the write of the slot above comes before it, so
+        // the consumer, which loads this cursor by `Acquire`, reads the value
+        // written.
+        self.producer
+            .store(Self::advance(producer), Ordering::Release);
+    }
+}
+
+impl<T, const DEPTH: usize> Default for AffineSpscQueue<T, DEPTH> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T, const DEPTH: usize> Drop for AffineSpscQueue<T, DEPTH> {
+    fn drop(&mut self) {
+        self.drain();
     }
 }
 
@@ -312,25 +350,7 @@ pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize> {
 impl<T, const DEPTH: usize> AffineSpscSendPermit<'_, T, DEPTH> {
     /// Publish into the reserved cell, transferring the complete owner.
     pub fn send(self, value: T) {
-        #[expect(
-            unsafe_code,
-            reason = "the sole producer's permit retains its proven vacant cell"
-        )]
-        // SAFETY: vacant_slot's Acquire cursor or the indexed queue's affine
-        // permission transfer proves the prior read complete and this cursor
-        // vacant. The unique producer is borrowed until this send finishes;
-        // neither constructor permits a competing publication at this cursor.
-        // The consumer can only free more cells before this Release write.
-        unsafe {
-            (*self.queue.slot(self.producer).get()).write(value);
-        }
-        // ORDERING: Release: the write of the slot above comes before it, so
-        // the consumer, which loads this cursor by `Acquire`, reads the value
-        // written.
-        self.queue.producer.store(
-            AffineSpscQueue::<T, DEPTH>::advance(self.producer),
-            Ordering::Release,
-        );
+        self.queue.publish(self.producer, value);
     }
 }
 
@@ -356,6 +376,13 @@ impl<T, const DEPTH: usize> AffineSpscReceiver<'_, T, DEPTH> {
         self.len() == 0
     }
 }
+
+mod circulation;
+
+pub use circulation::{
+    Circulating, Circulation, CirculationRaise, CirculationReceive, CirculationSend,
+    CirculationTake, Ends, Grant, Ticket, Tickets, Whole, generation,
+};
 
 #[cfg(test)]
 mod tests;

@@ -3,6 +3,8 @@
 use crate::{LocalId, SlotIdentity};
 use core::marker::PhantomData;
 
+use oer_portable_hand_over::{Grant, generation};
+
 use super::{Brand, Child, PoolPath, Root, Slot, index_of};
 
 /// The complete pool layout of one backend installation.
@@ -86,19 +88,15 @@ impl<'id, P: PoolSet, Id: SlotIdentity> Mint<'id, P, Id> {
     }
 }
 
-/// Run an installation with a fresh brand and one mint of its layout `P`.
-/// Nothing branded by `'id` can leave the callback. A nested call has its
-/// own brand, so its pools cannot be substituted for this installation's.
-pub async fn branded<P: PoolSet, R>(install: impl for<'id> AsyncFnOnce(Mint<'id, P>) -> R) -> R {
-    prepare_brand(install).await
-}
-
-// Construct the callback future before returning it, so the caller's first
-// poll does not construct another installation-sized async state machine.
-fn prepare_brand<P: PoolSet, R>(
-    install: impl for<'id> AsyncFnOnce(Mint<'id, P>) -> R,
+/// Run an installation with a fresh brand, one mint of its layout `P` and
+/// the brand's one grant (`oer-portable-hand-over`'s [`generation`]), which
+/// the installation's circulation of memory consumes. Nothing branded by
+/// `'id` can leave the callback. A nested call has its own brand, so its
+/// pools cannot be substituted for this installation's.
+pub fn branded<P: PoolSet, R>(
+    install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<'id>) -> R,
 ) -> impl core::future::Future<Output = R> {
-    install(Mint::new())
+    generation(async move |grant| install(Mint::new(), grant).await)
 }
 
 /// Single-use authority supplied only to a [`PoolSet`] factory.

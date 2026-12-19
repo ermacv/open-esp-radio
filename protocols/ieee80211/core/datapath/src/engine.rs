@@ -126,11 +126,6 @@ pub trait Network<M, L> {
     /// payload. Read for a copy.
     fn frame<'m>(&'m self, memory: &'m M, length: usize) -> &'m [u8];
 
-    /// The memory comes home: the MSDU was delivered, lost, refused or
-    /// copied out. The engine does not rely on what the network does with
-    /// it: a turn takes at most `POOL` MSDUs, whatever the network offers.
-    fn home(&mut self, memory: M);
-
     /// What the network takes of received frames now. The value is read
     /// once a round and spent a delivery at a time; while the network holds
     /// a lent unit, the binding counts it against its lend limit, which
@@ -912,11 +907,10 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     /// what it has on the air is lost to the data, told to `events`, and
     /// each queue's right goes to the port's close; the queues' places are
     /// closed, with the proof. It cannot refuse.
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>);
 
@@ -978,21 +972,14 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
 
     /// The link's transmit key changed: what the form holds unpublished,
     /// written under the old one, goes home first.
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    );
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E);
 
     /// End the link of `peer`: what the form holds of it goes home.
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         peer: Peer<PEERS>,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     );
 
@@ -1324,20 +1311,14 @@ where
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
-    fn unlink<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        peer: Peer<PEERS>,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    ) {
+    fn unlink<E: EventSink<DataEvent>>(&mut self, peer: Peer<PEERS>, port: &mut P, events: &mut E) {
         while let Some(msdu) = self.queues.pop_peer(peer) {
             report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            network.home(msdu.memory);
+            port.home(msdu.memory);
         }
         // Its accounts start anew at its next link (`link`): what is still
         // on the air charges them after this.
-        self.unlink_form(Seal(()), peer, port, network, events);
+        self.unlink_form(Seal(()), peer, port, events);
         *peer.slot(&mut self.entries) = Entry::Free;
     }
 
@@ -1393,12 +1374,12 @@ where
                     if let Err(memory) = self.queues.push_parts(queue, memory, length, priority) {
                         // The pool had room: this does not happen.
                         report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.network.home(memory);
+                        turn.port.home(memory);
                     }
                 }
                 Err(reason) => {
                     report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.network.home(memory);
+                    turn.port.home(memory);
                 }
             }
         }
@@ -1434,7 +1415,7 @@ where
         if let Some(end) = self.write_key(Seal(()), turn.port) {
             // What the arenas hold unpublished was written under the old
             // key: it goes home, its numbers back.
-            self.keyed(Seal(()), turn.port, turn.network, turn.events);
+            self.keyed(Seal(()), turn.port, turn.events);
             turn.told.key_ended(end);
             self.queues.unblock();
         }
@@ -1688,7 +1669,7 @@ where
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
-                engine.unlink(peer, turn.port, turn.network, turn.events);
+                engine.unlink(peer, turn.port, turn.events);
             }
         }
         if let Some(end) = engine.places.keys.stop() {
@@ -1701,7 +1682,7 @@ where
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
         engine.drain(turn, &mut drawn);
-        let (closing, closed) = engine.close(Seal(()), turn.port, turn.network, turn.events);
+        let (closing, closed) = engine.close(Seal(()), turn.port, turn.events);
         engine.data = Data::Stopped(closed);
         closing
     }
@@ -1743,7 +1724,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
     ) -> Rest {
         let Self { engine, peer } = self;
-        engine.unlink(peer, turn.port, turn.network, turn.events);
+        engine.unlink(peer, turn.port, turn.events);
         // The link's receive agreements end: what the reorder retains goes
         // back, and their ends begin.
         let received = engine.receive_flowing(turn);
@@ -2516,17 +2497,13 @@ where
         self.places.form.plane.open(closed, idle);
     }
 
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
-        self.places
-            .form
-            .plane
-            .close(port, |memory| network.home(memory), events)
+        self.places.form.plane.close(port, events)
     }
 
     fn rest_form(&mut self, _seal: Seal, stopped: &Stopped<'id>) {
@@ -2625,7 +2602,7 @@ where
                 Intake::Wait(msdu, why) => {
                     if let Err(msdu) = queues.push_front(queue, msdu) {
                         report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                        turn.network.home(msdu.memory);
+                        turn.port.home(msdu.memory);
                     }
                     match why {
                         // Only this TID waits for its window.
@@ -2636,7 +2613,7 @@ where
                 Intake::Refused { memory, reason } => {
                     moved = moved.saturating_add(1);
                     report(turn.events, || DataEvent::MsduRefused(reason));
-                    turn.network.home(memory);
+                    turn.port.home(memory);
                 }
             }
         }
@@ -2734,7 +2711,6 @@ where
         } else {
             gate.open_gate()
         };
-        let network = &mut *turn.network;
         let settled = plane.completed(
             turn.port,
             facts,
@@ -2744,7 +2720,6 @@ where
                 rates: &mut *turn.rates,
                 peer: ACCESS_POINT,
             },
-            |memory| network.home(memory),
             turn.events,
         );
         if let Some(settled) = settled {
@@ -2774,17 +2749,11 @@ where
         running.keys.write(port)
     }
 
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        port: &mut P,
-        network: &mut N,
-        events: &mut E,
-    ) {
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, port: &mut P, events: &mut E) {
         // What the arenas hold unpublished was written under the old key:
         // it goes home; the arena on the air settles at its end.
         let plane = &mut self.places.form.plane;
-        let withdrawn = plane.withdraw_unpublished(port, |memory| network.home(memory), events);
+        let withdrawn = plane.withdraw_unpublished(port, events);
         let [Entry::Linked(linked)] = &mut self.entries else {
             return;
         };
@@ -2808,21 +2777,17 @@ where
         }
     }
 
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         _peer: Peer<1>,
         port: &mut P,
-        network: &mut N,
         events: &mut E,
     ) {
         // The arena on the air settles at its end, its frames released.
         {
             let running = &mut self.places;
-            running
-                .form
-                .plane
-                .stop(port, |memory| network.home(memory), events);
+            running.form.plane.stop(port, events);
         }
     }
 
@@ -2951,11 +2916,10 @@ where
         self.places.form.lanes.open(closed, idle);
     }
 
-    fn close<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn close<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         port: &mut P,
-        _network: &mut N,
         events: &mut E,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>) {
         self.places.form.lanes.close(port, |_flight| {
@@ -3123,10 +3087,8 @@ where
                 continue;
             };
             let outcome = end.outcome;
-            let network = &mut *turn.network;
             let Ok((_free, flight)) = ended.settle(
                 turn.port,
-                &mut |memory| network.home(memory),
                 // What the lane kept of its single, read for its cost and
                 // its rate's lesson: three words, copied.
                 |flight| *flight,
@@ -3162,22 +3124,15 @@ where
         None
     }
 
-    fn keyed<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
-        &mut self,
-        _seal: Seal,
-        _port: &mut P,
-        _network: &mut N,
-        _events: &mut E,
-    ) {
+    fn keyed<E: EventSink<DataEvent>>(&mut self, _seal: Seal, _port: &mut P, _events: &mut E) {
         // The access point's data writes no key in this half.
     }
 
-    fn unlink_form<N: Network<P::Memory, P::Lent>, E: EventSink<DataEvent>>(
+    fn unlink_form<E: EventSink<DataEvent>>(
         &mut self,
         _seal: Seal,
         _peer: Peer<PEERS>,
         _port: &mut P,
-        _network: &mut N,
         _events: &mut E,
     ) {
         // A client's single in flight holds its memory until its end: it
@@ -3351,13 +3306,13 @@ where
         let tid = queue.tid();
         let refuse = |turn: &mut Turn<'_, P, N, R, E, C>, memory, reason| {
             report(turn.events, || DataEvent::MsduRefused(reason));
-            turn.network.home(memory);
+            turn.port.home(memory);
         };
         let Some(plan) = turn.rates.single(queue.peer(), tid) else {
             // It waits at its queue's head until an end unblocks it.
             if let Err(msdu) = queues.push_front(queue, msdu) {
                 report(turn.events, || DataEvent::DataLost(DataLoss::Overflow));
-                turn.network.home(msdu.memory);
+                turn.port.home(msdu.memory);
             }
             queues.block(queue);
             return;

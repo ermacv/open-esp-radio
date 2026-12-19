@@ -821,8 +821,8 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         )
     }
 
-    /// The data's stop, at once: what a long chain holds unpublished goes
-    /// home through `returned`; each queue's right, as its place holds it,
+    /// The data's stop, at once: what a long chain holds unpublished the
+    /// port gives up; each queue's right, as its place holds it,
     /// goes to the port's close, whose closing the radio's stop takes, and
     /// the queues' places are closed, with the proof. It does not wait for
     /// the air: a chain on the air keeps its frames in the port's chain,
@@ -832,7 +832,6 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     pub fn close(
         &mut self,
         port: &mut P,
-        mut returned: impl FnMut(P::Memory),
         events: &mut impl EventSink<DataEvent>,
     ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>)
     where
@@ -840,7 +839,7 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         P::Layout: Layout<Longs = (First, Second)>,
     {
         for side in [ArenaSide::First, ArenaSide::Second] {
-            self.withdraw(port, side, &mut returned, events);
+            self.withdraw(port, side, events);
             let went = match self.now(side) {
                 LongIs::OnAir(sent, _) | LongIs::Ended(sent, _) => sent,
                 LongIs::Idle | LongIs::Open(_) => continue,
@@ -915,20 +914,16 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         self.linkage = Linkage::Linked(link);
     }
 
-    /// End the link: every frame an arena holds unpublished goes back to the
-    /// network through `returned`, counted, and the link's place, its
+    /// End the link: every frame an arena holds unpublished the port gives
+    /// up, counted, and the link's place, its
     /// agreements' windows with it, is free again. The arena on the air
     /// settles at its end, its frames released.
-    pub fn stop(
-        &mut self,
-        port: &mut P,
-        mut returned: impl FnMut(P::Memory),
-        events: &mut impl EventSink<DataEvent>,
-    ) where
+    pub fn stop(&mut self, port: &mut P, events: &mut impl EventSink<DataEvent>)
+    where
         P::Layout: Layout<Longs = (First, Second)>,
     {
         for side in [ArenaSide::First, ArenaSide::Second] {
-            self.withdraw(port, side, &mut returned, events);
+            self.withdraw(port, side, events);
         }
         self.rate = None;
         self.limits = [None; 8];
@@ -938,12 +933,11 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
 
     /// Return every frame the arenas hold unpublished, keeping the link:
     /// the frames written under the link's key before a new one replaces it
-    /// carry that key's packet numbers. What went home, a TID each, in
+    /// carry that key's packet numbers. What went up, a TID each, in
     /// [`WmmUserPriority::select`]'s order.
     pub fn withdraw_unpublished(
         &mut self,
         port: &mut P,
-        mut returned: impl FnMut(P::Memory),
         events: &mut impl EventSink<DataEvent>,
     ) -> [Withdrawn; 8]
     where
@@ -966,7 +960,7 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
                     }
                 }
             }
-            self.withdraw(port, side, &mut returned, events);
+            self.withdraw(port, side, events);
         }
         // `ALL` is in `select`'s order: the array is each TID's.
         WmmUserPriority::ALL.map(|tid| Withdrawn {
@@ -1013,24 +1007,17 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         Some(bound.saturating_sub(count))
     }
 
-    /// Return every frame the arena of `side` holds while it is not on the
-    /// air; its right goes back to idle.
-    fn withdraw(
-        &mut self,
-        port: &mut P,
-        side: ArenaSide,
-        returned: &mut impl FnMut(P::Memory),
-        events: &mut impl EventSink<DataEvent>,
-    ) where
+    /// Withdraw every frame the arena of `side` holds while it is not on
+    /// the air, each lost to the data and given up by the port; its right
+    /// goes back to idle.
+    fn withdraw(&mut self, port: &mut P, side: ArenaSide, events: &mut impl EventSink<DataEvent>)
+    where
         P::Layout: Layout<Longs = (First, Second)>,
     {
-        let mut leave = |memory| {
-            report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            returned(memory);
-        };
-        if on_side!(self, side, |right, _queues| withdraw_held(
-            right, port, &mut leave
-        )) {
+        if let Some(frames) = on_side!(self, side, |right, _queues| withdraw_held(right, port)) {
+            for _ in 0..frames {
+                report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
+            }
             self.book_mut(side).clear();
         }
     }
@@ -1453,13 +1440,8 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// their MSDU's lifetime and the policy's attempts last, dropped after;
     /// a single MPDU's miss is dropped, its plan having been its retries;
     /// frames that did not go stay with no attempt spent. Every memory that
-    /// leaves the arena goes back to the network through `returned`, in
-    /// position order. An arena of an ended link releases every frame.
+    /// leaves the arena the port gives up, in position order. An arena of an ended link releases every frame.
     /// `None` while no arena is on the air or its end has not come.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the port, its facts, its gate and instant, the next plan, the network's return and the events"
-    )]
     pub fn completed(
         &mut self,
         port: &mut P,
@@ -1467,7 +1449,6 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         gate: Option<&GateOpen<'id>>,
         now: Instant,
         how: &mut impl PlanRates<'id, P::Caps>,
-        mut returned: impl FnMut(P::Memory),
         events: &mut impl EventSink<DataEvent>,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
     where
@@ -1510,7 +1491,6 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
                 queues,
                 port,
                 FrameSet::EMPTY,
-                &mut returned,
                 Afterward::Withdraw
             ))?;
             let book = self.book_mut(side);
@@ -1595,7 +1575,6 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
             queues,
             port,
             keep,
-            &mut returned,
             Afterward::Keep
         ))?;
         let book = self.book_mut(side);
@@ -1737,7 +1716,7 @@ fn write_front(
 enum Afterward {
     /// Its frames are kept for their retry: the chain stays open.
     Keep,
-    /// An ended link's: the kept frames go home too, and the chain is idle.
+    /// An ended link's: the kept frames go up too, and the chain is idle.
     Withdraw,
 }
 
@@ -1752,23 +1731,23 @@ fn held_key<M, const SLOTS: usize>(place: &LongPlace<'_, M, SLOTS>) -> std::stri
     }
 }
 
-/// Withdraw the frames of the open chain of `place`, each through `leave`:
-/// it is idle after. Whether it was open.
+/// Withdraw the frames of the open chain of `place`, the port giving each
+/// up: it is idle after. How many it held, when it was open.
 fn withdraw_held<'id, P, M, const SLOTS: usize>(
     place: &mut LongPlace<'id, M, SLOTS>,
     port: &mut P,
-    leave: &mut impl FnMut(P::Memory),
-) -> bool
+) -> Option<u8>
 where
     P: TransmitPort<'id>,
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     match place.state() {
         LongNow::Open(open) => {
-            open.withdraw(port, leave);
-            true
+            let frames = open.frames();
+            open.withdraw(port);
+            Some(frames)
         }
-        LongNow::Idle(_) | LongNow::OnAir(_) | LongNow::Ended(_) => false,
+        LongNow::Idle(_) | LongNow::OnAir(_) | LongNow::Ended(_) => None,
     }
 }
 
@@ -1784,7 +1763,7 @@ fn reopen<'id, P, M, const SLOTS: usize>(
     M: LongIn<<P::Layout as Layout>::Longs>,
 {
     let idle = match place.state() {
-        LongNow::Open(open) => open.withdraw(port, &mut |_memory| {}),
+        LongNow::Open(open) => open.withdraw(port),
         LongNow::Idle(idle) => idle,
         LongNow::OnAir(_) | LongNow::Ended(_) => return,
     };
@@ -1884,7 +1863,6 @@ fn settle_held<'id, P, M, const SLOTS: usize>(
     queues: &mut QueuePlaces<'id, P>,
     port: &mut P,
     keep: FrameSet,
-    returned: &mut impl FnMut(P::Memory),
     afterward: Afterward,
 ) -> Option<()>
 where
@@ -1894,9 +1872,9 @@ where
     let LongNow::Ended(ended) = place.state() else {
         return None;
     };
-    match (ended.settle(port, keep, returned, queues), afterward) {
+    match (ended.settle(port, keep, queues), afterward) {
         (LongSettled::Kept(open), Afterward::Withdraw) => {
-            open.withdraw(port, returned);
+            open.withdraw(port);
             Some(())
         }
         (LongSettled::Kept(_) | LongSettled::Idle(_), _) => Some(()),

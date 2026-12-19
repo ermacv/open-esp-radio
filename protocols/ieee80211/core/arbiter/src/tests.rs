@@ -16,7 +16,7 @@ use std::vec::Vec;
 mod regressions;
 
 fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, ArbiterPool>) -> R) -> R {
-    let future = core::pin::pin!(branded(async |mint| body(mint)));
+    let future = core::pin::pin!(branded(async |mint, _grant| body(mint)));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     match core::future::Future::poll(future, &mut cx) {
         core::task::Poll::Ready(value) => value,

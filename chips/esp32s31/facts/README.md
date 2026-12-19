@@ -70,7 +70,7 @@ order with the boot word last. The ROM `main` path enters the generated
 interrupts first, installs a stack-free fault stub, reports ENTERED and waits
 for the boot hart's ACK, which follows the boot word's retirement and its
 read-back of zero. It refuses any PMP entry, disables every PMA entry and
-programs `[hart-entry] pma` as an ascending top-of-range chain with a
+programs `[pma-chain] ranges` as an ascending top-of-range chain with a
 read-back of each write, then installs `gp`, its PSRAM task stack and the FPU
 and calls `runtime_secondary_main_h1`, the image's root (`secondary_entry!`).
 Before its ACK the boot hart moves hart 1's grant and the image's parts into

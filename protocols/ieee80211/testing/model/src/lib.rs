@@ -77,13 +77,14 @@ use oer_protocols_ieee80211_contracts_port::{
     First, FrameSet, GateClosed, GateOpen, GroupSlot, HEADROOM, HardwareService, HeaderLen,
     Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
     InterfaceLayout, InterfaceRole, Layout, LayoutRights, Lendable, LinkCommands, LongChain,
-    LongIn, LongPpdu, LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseSlot,
-    PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight, RadioLayout, RadioPort,
-    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll,
-    Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd, SingleOutcome, SingleResponse,
-    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TransmitPort,
-    TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, VifRole,
+    LongIn, LongPpdu, LowerMacCapabilities, MemoryWhole, MpduLength, OnePpdu, OutsideTheUnit,
+    PairwiseSlot, PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight,
+    RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired,
+    RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
+    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
+    Starting, Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand,
+    VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -260,17 +261,12 @@ impl<const PAIRWISE: usize> Served for StationAccessPointModel<PAIRWISE> {
     const ACCESS_POINT_PAIRWISE: usize = PAIRWISE;
 }
 
-/// The network's memory of one MSDU, by its handle.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ModelMemory {
-    /// The network's name of the memory.
-    pub id: u32,
-    /// The body's length.
-    pub len: u16,
-    /// The octets the network wrote in front of the body: a data MSDU's
-    /// Ethernet header at their end.
-    pub front: [u8; HEADROOM],
-}
+mod memory;
+
+pub use memory::{
+    MODEL_BUFFERS, ModelDown, ModelEnded, ModelMemories, ModelMemory, ModelMsdu, ModelNetwork,
+    ModelTicket, ModelUp, model_memory,
+};
 
 /// One publication of an arena, as the model put it on the air.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -575,9 +571,9 @@ enum Phase {
 }
 
 /// One frame of an arena.
-#[derive(Clone, Debug)]
-struct Frame {
-    memory: ModelMemory,
+#[derive(Debug)]
+struct Frame<'id> {
+    memory: ModelMemory<'id>,
     header: u8,
     /// The headroom after the engine wrote the front.
     front: [u8; HEADROOM],
@@ -588,7 +584,7 @@ struct Frame {
     attempts: u8,
 }
 
-impl Frame {
+impl Frame<'_> {
     /// The MPDU's front as it goes on the air: the Retry bit set when the
     /// frame went before (IEEE Std 802.11-2020, 9.2.4.1.7).
     fn on_air(&self) -> Vec<u8> {
@@ -610,8 +606,8 @@ impl Frame {
 
 /// One chain of the model.
 #[derive(Debug, Default)]
-struct ArenaBuffer {
-    frames: Vec<Frame>,
+struct ArenaBuffer<'id> {
+    frames: Vec<Frame<'id>>,
     /// The interface whose protected link the chain was opened for: its
     /// frames go under that interface's pairwise key.
     under: Option<VifRole>,
@@ -654,6 +650,9 @@ pub enum Fault {
     /// A stop leaves the chains on the air as they were: their ends never
     /// come.
     StopLeavesChains,
+    /// A stop ends the chains on the air and drops their bodies: none
+    /// comes up.
+    StopDropsBodies,
     /// Every kind ends as acknowledged data: a frame that solicits nothing
     /// waits for an ACK, a BlockAckReq takes an ACK for its BlockAck.
     OneResponse,
@@ -735,7 +734,7 @@ pub struct ModelPort<
     access_point: InterfaceState,
     anomaly: Option<Anomaly>,
     /// Each chain's buffer, reached by the chain's type.
-    arenas: Buffers<ArenaBuffer, L::Longs>,
+    arenas: Buffers<ArenaBuffer<'id>, L::Longs>,
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByCategory<Air>,
@@ -753,9 +752,9 @@ pub struct ModelPort<
     published: Vec<Publication>,
     /// Each memory's last written front, by its id.
     fronts: Vec<(u32, Vec<u8>)>,
-    /// The bodies the chains held when a stop's reset ended the air: the
-    /// port's still, never home (tasks/701 PR 2a; PR 2a-m sends them up).
-    stopped_in_chains: Vec<ModelMemory>,
+    /// The port's end of the transmit memory: every body it was lent goes
+    /// up on it.
+    up: ModelUp<'id>,
     record: Vec<Programmed>,
     counts: Counts,
     /// The transmit slots' geometry, checked at build.
@@ -768,8 +767,8 @@ pub struct ModelPort<
 /// network's front in the headroom, the body's octets (the memory's id),
 /// the MIC's room empty. A body longer than the slot's runs into the
 /// model's octets behind: [`whole`] finds them overwritten.
-fn lay_out<P>(tx: TxSlot<P>, memory: &ModelMemory) -> Vec<u8> {
-    let body = usize::from(memory.len);
+fn lay_out<P>(tx: TxSlot<P>, memory: &ModelMemory<'_>) -> Vec<u8> {
+    let body = usize::from(memory.len());
     let mut slot = std::vec![0; tx.len().max(tx.body_at().saturating_add(body))];
     if let Some(front) = slot.get_mut(tx.front()) {
         front.fill(FRONT_OCTET);
@@ -781,11 +780,11 @@ fn lay_out<P>(tx: TxSlot<P>, memory: &ModelMemory) -> Vec<u8> {
     }
     let headroom = tx.headroom_at();
     if let Some(room) = slot.get_mut(headroom..headroom.saturating_add(HEADROOM)) {
-        for (to, from) in room.iter_mut().zip(memory.front) {
-            *to = from;
+        for (to, from) in room.iter_mut().zip(memory.front()) {
+            *to = *from;
         }
     }
-    let tag = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(memory.id).get();
+    let tag = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(memory.id()).get();
     if let Some(octets) = slot.get_mut(tx.body_at()..tx.body_at().saturating_add(body)) {
         octets.fill(tag);
     }
@@ -810,8 +809,9 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     ModelPort<'id, L, PLACES, TX_FRONT>
 {
     /// The model of one installation, from what its mint gave the port, on
-    /// `channel` before its first start.
-    pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
+    /// `channel` before its first start, its end of the transmit memory
+    /// `up`.
+    pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>, up: ModelUp<'id>) -> Self {
         Self {
             key,
             phase: Phase::Stopped,
@@ -832,7 +832,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             prefix: None,
             published: Vec::new(),
             fronts: Vec::new(),
-            stopped_in_chains: Vec::new(),
+            up,
             record: Vec::new(),
             counts: Counts::default(),
             tx: TxSlotOf::<'id, Self, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT,
@@ -943,6 +943,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     pub fn front(&self, id: u32) -> Option<&[u8]> {
         self.fronts
             .iter()
+            .rev()
             .find(|(written, _)| *written == id)
             .map(|(_, front)| front.as_slice())
     }
@@ -1036,7 +1037,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     pub fn long_memories(&self) -> Vec<u32> {
         self.arenas
             .longs()
-            .flat_map(|arena| arena.frames.iter().map(|frame| frame.memory.id))
+            .flat_map(|arena| arena.frames.iter().map(|frame| frame.memory.id()))
             .collect()
     }
 
@@ -1046,17 +1047,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         self.arenas
             .longs()
             .find(|arena| arena.air.is_some())
-            .map(|arena| arena.frames.iter().map(|frame| frame.memory.id).collect())
+            .map(|arena| arena.frames.iter().map(|frame| frame.memory.id()).collect())
             .unwrap_or_default()
-    }
-
-    /// The network's names of the bodies the chains held when a stop's
-    /// reset ended the air: they stay the port's.
-    pub fn stopped_in_chains(&self) -> Vec<u32> {
-        self.stopped_in_chains
-            .iter()
-            .map(|memory| memory.id)
-            .collect()
     }
 
     /// The chains the hardware queue of `category` carries: one at most,
@@ -1104,16 +1096,19 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     }
 
     /// End what is on the air, as a stop's reset does: the bodies the
-    /// chains still hold stay the port's, counted in
-    /// [`ModelPort::stopped_in_chains`]; each chain is empty for the next
-    /// start. The fault leaves the chains as they were.
+    /// chains still hold are the port's again and go up; each chain is
+    /// empty for the next start. The fault leaves the chains as they were.
     fn withdraw_air(&mut self) {
         if self.fault == Some(Fault::StopLeavesChains) {
             return;
         }
-        let kept = &mut self.stopped_in_chains;
         for arena in self.arenas.each_mut() {
-            kept.extend(arena.frames.drain(..).map(|frame| frame.memory));
+            for frame in arena.frames.drain(..) {
+                let (ticket, _) = frame.memory.into_parts();
+                if self.fault != Some(Fault::StopDropsBodies) {
+                    self.up.raise(ticket);
+                }
+            }
             *arena = ArenaBuffer::default();
         }
     }
@@ -1126,6 +1121,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             None
             | Some(
                 Fault::StopLeavesChains
+                | Fault::StopDropsBodies
                 | Fault::OneResponse
                 | Fault::RoleFramesStay
                 | Fault::RemovalClearsOtherKeys
@@ -1219,7 +1215,7 @@ fn going_long<K>(how: LongPpdu<'_, K>) -> Going {
 /// A chain's publication in its buffer, the same for every chain: the
 /// prefix its rate admits goes on `on` at `air`; what went and its record.
 fn go(
-    buffer: &mut ArenaBuffer,
+    buffer: &mut ArenaBuffer<'_>,
     tx: TxSlot<impl Sized>,
     counts: &mut Counts,
     going: Going,
@@ -1231,7 +1227,7 @@ fn go(
     let mut length: u32 = 0;
     for frame in &buffer.frames {
         // A subframe: its delimiter, its MPDU, its padding to four.
-        let mpdu = u32::from(frame.header).saturating_add(u32::from(frame.memory.len));
+        let mpdu = u32::from(frame.header).saturating_add(u32::from(frame.memory.len()));
         let subframe = mpdu.saturating_add(4).saturating_add(3) & !3;
         let next = length.saturating_add(subframe);
         // The first frame goes whatever its length (below).
@@ -1248,7 +1244,7 @@ fn go(
     let broken = buffer
         .frames
         .iter()
-        .filter(|frame| !whole(tx, &frame.slot, frame.memory.len))
+        .filter(|frame| !whole(tx, &frame.slot, frame.memory.len()))
         .count();
     counts.overwritten = counts
         .overwritten
@@ -1292,7 +1288,7 @@ fn go(
 
 /// The air's answer to a buffer on it, once its queue's air `air` answers:
 /// the rate it went at and the air, or nothing yet.
-fn answered(buffer: &mut ArenaBuffer, air: Air) -> Option<(OnAirAir, Air)> {
+fn answered(buffer: &mut ArenaBuffer<'_>, air: Air) -> Option<(OnAirAir, Air)> {
     let rate = buffer.rate?;
     let air = match (buffer.air, air) {
         (None, _) | (Some(_), Air::Hold) => return None,
@@ -1389,13 +1385,14 @@ fn aggregate_end(
 
 /// The kind whose response the air answers: the fault answers every kind
 /// as data.
-const fn answered_kind(buffer: &ArenaBuffer, fault: Option<Fault>) -> Kind {
+const fn answered_kind(buffer: &ArenaBuffer<'_>, fault: Option<Fault>) -> Kind {
     match fault {
         Some(Fault::OneResponse) => Kind::Data,
         None
         | Some(
             Fault::ChainsOnBestEffort
             | Fault::StopLeavesChains
+            | Fault::StopDropsBodies
             | Fault::RoleFramesStay
             | Fault::RemovalClearsOtherKeys
             | Fault::EndLeavesReceive
@@ -1406,7 +1403,7 @@ const fn answered_kind(buffer: &ArenaBuffer, fault: Option<Fault>) -> Kind {
 }
 
 /// A chain of one's end in its buffer, once its queue's air answers.
-fn end_one(buffer: &mut ArenaBuffer, air: Air, fault: Option<Fault>) {
+fn end_one(buffer: &mut ArenaBuffer<'_>, air: Air, fault: Option<Fault>) {
     if buffer.ended_one.is_some() {
         return;
     }
@@ -1429,7 +1426,7 @@ fn end_one(buffer: &mut ArenaBuffer, air: Air, fault: Option<Fault>) {
 /// A long chain's end in its buffer, once its queue's air answers: whether
 /// it answered now.
 fn end_long(
-    buffer: &mut ArenaBuffer,
+    buffer: &mut ArenaBuffer<'_>,
     air: Air,
     sent: FrameSet,
     acknowledge: Option<FrameSet>,
@@ -1467,12 +1464,12 @@ fn end_long(
 /// A chain's settlement in its buffer, the same for every chain: the frames
 /// that did not go and those of `keep` stay, every other body goes home;
 /// how many stay. Under the fault a role-written frame stays too.
-fn settle_in(
-    buffer: &mut ArenaBuffer,
+fn settle_in<'id>(
+    buffer: &mut ArenaBuffer<'id>,
     sent: FrameSet,
     keep: FrameSet,
     stays: Stays,
-    home: &mut impl FnMut(ModelMemory),
+    up: &ModelUp<'id>,
 ) -> u8 {
     let role = !matches!(buffer.kind, Kind::Data);
     let mut stay = Vec::new();
@@ -1485,7 +1482,8 @@ fn settle_in(
             // The fault: the memory never comes home.
             drop(frame);
         } else {
-            home(frame.memory);
+            let (ticket, _) = frame.memory.into_parts();
+            up.raise(ticket);
         }
     }
     let kept = u8::try_from(stay.len()).unwrap_or(u8::MAX);
@@ -1654,12 +1652,12 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         }
     }
 
-    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
+    fn retire(&mut self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id> {
         self.call();
         // After a retirement the state is the state after the install.
         self.places.iter_mut().for_each(|place| *place = None);
         self.ring.clear();
-        self.key.retire(stopped, units)
+        self.key.retire(stopped, memory)
     }
 
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_> {
@@ -1720,7 +1718,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
 {
     type Link<I: InterfaceRole> = ModelLink;
 
-    type Memory = ModelMemory;
+    type Memory = ModelMemory<'id>;
 
     const TX_FRONT: usize = TX_FRONT;
 
@@ -1783,7 +1781,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             None => {
                 // The slot holds its headroom by its geometry.
                 self.counts.overwritten = self.counts.overwritten.saturating_add(1);
-                let mut room = body.front;
+                let mut room = *body.front();
                 header(&mut room)
             }
         };
@@ -1793,13 +1791,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
                 *to = *from;
             }
         }
-        if !whole(self.tx, &slot, body.len) {
+        if !whole(self.tx, &slot, body.len()) {
             self.counts.overwritten = self.counts.overwritten.saturating_add(1);
         }
         let header = u8::try_from(written.get()).unwrap_or(u8::MAX);
-        self.fronts.retain(|(id, _)| *id != body.id);
+        self.fronts.retain(|(id, _)| *id != body.id());
         self.fronts.push((
-            body.id,
+            body.id(),
             front
                 .iter()
                 .skip(HEADROOM.saturating_sub(written.get()))
@@ -1933,7 +1931,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
         ended: &ModelQueueEnded,
         sent: u8,
         keep: FrameSet,
-        home: &mut impl FnMut(Self::Memory),
     ) -> Result<(u8, ModelQueueIdle), ModelQueueBusy> {
         self.call();
         let ModelQueueEnded(category) = *ended;
@@ -1948,7 +1945,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             FrameSet::prefix(sent),
             keep,
             Stays::Nothing,
-            home,
+            &self.up,
         );
         Ok((kept, ModelQueueIdle(category)))
     }
@@ -1958,7 +1955,6 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
         _token: Sealed,
         queue: &Queue<'id>,
         ended: &ModelQueueEnded,
-        home: &mut impl FnMut(Self::Memory),
     ) -> Result<ModelQueueIdle, ModelQueueBusy> {
         self.call();
         let ModelQueueEnded(category) = *ended;
@@ -1976,23 +1972,25 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             FrameSet::prefix(1),
             FrameSet::EMPTY,
             stays,
-            home,
+            &self.up,
         );
         Ok(ModelQueueIdle(category))
     }
 
-    fn withdraw_chain<C: ChainOf<'id, L>>(
-        &mut self,
-        _token: Sealed,
-        chain: &C,
-        home: &mut impl FnMut(Self::Memory),
-    ) {
+    fn withdraw_chain<C: ChainOf<'id, L>>(&mut self, _token: Sealed, chain: &C) {
         self.call();
         let buffer = chain.buffer(&mut self.arenas);
         for frame in buffer.frames.drain(..) {
-            home(frame.memory);
+            let (ticket, _) = frame.memory.into_parts();
+            self.up.raise(ticket);
         }
         *buffer = ArenaBuffer::default();
+    }
+
+    fn home(&mut self, body: ModelMemory<'id>) {
+        self.call();
+        let (ticket, _) = body.into_parts();
+        self.up.raise(ticket);
     }
 
     fn serve(
@@ -2376,12 +2374,22 @@ mod tx_slot {
     type Port = ModelPort<'static, StationModel>;
     const SLOT: TxSlot<Port> = TxSlotOf::<'static, Port, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT;
 
-    fn memory(len: u16) -> ModelMemory {
-        ModelMemory {
-            id: 7,
-            len,
-            front: [0x11; HEADROOM],
-        }
+    /// The slot of buffer 7 laid out with a body of `len` octets.
+    fn laid_out(len: u16) -> Vec<u8> {
+        let mut slot = Vec::new();
+        memory::with_network(|network| {
+            let memory = network
+                .memory(
+                    7,
+                    ModelMsdu {
+                        len,
+                        front: [0x11; HEADROOM],
+                    },
+                )
+                .expect("buffer 7 is free");
+            slot = lay_out(SLOT, &memory);
+        });
+        slot
     }
 
     /// The model lays its own octets out in front of the headroom and
@@ -2389,7 +2397,7 @@ mod tx_slot {
     #[test]
     fn a_slot_is_laid_out_around_the_body_and_found_whole() {
         let body = 100;
-        let slot = lay_out(SLOT, &memory(body));
+        let slot = laid_out(body);
         assert_eq!(slot.len(), MODEL_TX_SLOT);
         assert!(
             slot[..MODEL_TX_FRONT]
@@ -2424,11 +2432,11 @@ mod tx_slot {
         let body = 100;
         let behind = SLOT.behind(100).unwrap().start;
         for at in [0, MODEL_TX_FRONT - 1, behind, behind + MODEL_TX_BEHIND - 1] {
-            let mut slot = lay_out(SLOT, &memory(body));
+            let mut slot = laid_out(body);
             slot[at] ^= 1;
             assert!(!whole(SLOT, &slot, body), "an octet at {at}");
         }
-        let mut slot = lay_out(SLOT, &memory(body));
+        let mut slot = laid_out(body);
         slot[behind - 1] ^= 1;
         assert!(
             whole(SLOT, &slot, body),
@@ -2440,7 +2448,7 @@ mod tx_slot {
     #[test]
     fn a_body_longer_than_the_slots_is_found() {
         let body = MODEL_TX_BODY as u16 + 1;
-        let slot = lay_out(SLOT, &memory(body));
+        let slot = laid_out(body);
         assert!(!whole(SLOT, &slot, body));
     }
 
@@ -2486,23 +2494,6 @@ mod places {
     fn a_prefix_takes_what_fits_its_limit_exactly() {
         type Port = ModelPort<'static, StationModel>;
         const SLOT: TxSlot<Port> = TxSlotOf::<'static, Port, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT;
-        let frames = |count: u32| {
-            let mut buffer = ArenaBuffer::default();
-            for id in 1..=count {
-                buffer.frames.push(Frame {
-                    memory: ModelMemory {
-                        id,
-                        len: 96,
-                        front: [0; HEADROOM],
-                    },
-                    header: 26,
-                    front: [0; HEADROOM],
-                    slot: Vec::new(),
-                    attempts: 0,
-                });
-            }
-            buffer
-        };
         let rate = PhyRate::Legacy(oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M);
         let going = |limit| Going {
             limit,
@@ -2512,16 +2503,32 @@ mod places {
         };
         // A subframe: 26 + 96 octets, its delimiter, padded to four: 128.
         let air = |limit, count| {
-            let mut buffer = frames(count);
-            let (sent, _) = go(
-                &mut buffer,
-                SLOT,
-                &mut Counts::default(),
-                going(limit),
-                WmmAccessCategory::BestEffort,
-                Air::Ack,
-                None,
-            );
+            let mut sent = 0;
+            memory::with_network(|network| {
+                let mut buffer = ArenaBuffer::default();
+                for id in 1..=count {
+                    let msdu = ModelMsdu {
+                        len: 96,
+                        front: [0; HEADROOM],
+                    };
+                    buffer.frames.push(Frame {
+                        memory: network.memory(id, msdu).expect("the buffer is free"),
+                        header: 26,
+                        front: [0; HEADROOM],
+                        slot: Vec::new(),
+                        attempts: 0,
+                    });
+                }
+                (sent, _) = go(
+                    &mut buffer,
+                    SLOT,
+                    &mut Counts::default(),
+                    going(limit),
+                    WmmAccessCategory::BestEffort,
+                    Air::Ack,
+                    None,
+                );
+            });
             sent
         };
         assert_eq!(air(256, 3), 2, "two subframes fit exactly");

@@ -31,7 +31,7 @@ type TestConfigurationPath<'id> =
     oer_protocols_radio_port::Child<Root<oer_protocols_radio_port::LocalId<'id>>, 1>;
 
 fn installed<R>(body: impl for<'id> FnOnce(Mint<'id, TestPools>) -> R) -> R {
-    let future = core::pin::pin!(branded(async |mint| body(mint)));
+    let future = core::pin::pin!(branded(async |mint, _grant| body(mint)));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     match core::future::Future::poll(future, &mut cx) {
         core::task::Poll::Ready(value) => value,
@@ -2921,7 +2921,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             DataLink, DataPlane, Intake, OutboundMsdu,
         };
         use oer_protocols_ieee80211_testing_model::{
-            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemory, ModelPort, StationModel,
+            MODEL_CHAIN_SLOTS, ModelCaps, ModelLink, ModelMemories, ModelMsdu, ModelPort,
+            StationModel, model_memory,
         };
         use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
@@ -2942,87 +2943,89 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
             oer_protocols_ieee80211_wire::security::LinkProtection::Open,
         )
         .unwrap();
-        let model = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
-            let install = mint.into_pools();
-            let (radio, _station) = install.data;
-            let mut port = ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1));
-            // The radio runs: its opening lends the queues' idle rights.
-            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
-            let Ok(StartPoll::Running(_running, opened)) =
-                port.poll_start(starting, &mut cx, Instant::EPOCH)
-            else {
-                panic!("the model starts at once");
-            };
-            let idle = port.lend(opened);
-            let (mut plane, closed) =
-                DataPlane::<'_, ModelPort<'_, StationModel>, MODEL_CHAIN_SLOTS>::new(
-                    radio.chains,
-                    radio.queues,
-                );
-            plane.open(closed, idle);
-            plane.link(DataLink {
-                header,
-                admission: AcAdmission::default(),
-                retry: None,
-                ht: None,
-                windows: [None; 8],
-                protection: Default::default(),
-            });
-            let mut tag = 0;
-            let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
-                // The link's holder numbers the data from the link's
-                // spaces, as it numbers the station's own frames.
-                let link = world.link.as_mut().expect("the link is up");
-                let mut front = [0xab; HEADROOM];
-                let ethernet = &mut front[HEADROOM - 14..];
-                ethernet[..6].copy_from_slice(&BSSID);
-                ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
-                tag += 1;
-                let msdu = OutboundMsdu {
-                    memory: ModelMemory {
-                        id: tag,
-                        len: 20,
-                        front,
-                    },
-                    length: 14 + 20,
-                    priority: WmmUserPriority::new(priority).unwrap(),
+        let model = core::pin::pin!(branded(
+            async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+                let install = mint.into_pools();
+                let (radio, _station) = install.data;
+                let ModelMemories {
+                    mut network, up, ..
+                } = model_memory(grant);
+                let mut port =
+                    ModelPort::<'_, StationModel>::new(install.key, channel::<ModelCaps>(1), up);
+                // The radio runs: its opening lends the queues' idle rights.
+                let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+                let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
+                let Ok(StartPoll::Running(_running, opened)) =
+                    port.poll_start(starting, &mut cx, Instant::EPOCH)
+                else {
+                    panic!("the model starts at once");
                 };
-                let (numbers, key) = link.numbers_and_key();
-                let taken = plane.intake(
-                    &mut port,
-                    &ModelLink { protected: false },
-                    msdu,
-                    numbers,
-                    key,
-                    Instant::from_micros(0),
-                );
-                assert!(matches!(taken, Intake::Taken(_)));
-                // The MPDU's front went into the headroom; withdrawn, its
-                // memory names it.
-                let mut written = None;
-                plane.withdraw_unpublished(
-                    &mut port,
-                    |memory: ModelMemory| written = Some(memory.id),
-                    &mut (),
-                );
-                let id = written.expect("the arena held the MPDU");
-                tid_and_sequence(port.front(id).expect("its front was written"))
-            };
-            assert_eq!(send(&mut world, 7), (7, 0));
-            assert_eq!(send(&mut world, 0), (0, 0));
-            // A rekey: Group Message 2 is QoS Data on TID 7, numbered in its space.
-            let before = world.frames.len();
-            world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-            let group_message2 = world.frames[before..]
-                .iter()
-                .find(|frame| frame[0] & 0xfc == 0x88)
-                .expect("Group Message 2 went as QoS Data");
-            assert_eq!(tid_and_sequence(group_message2), (7, 1));
-            // TID 7 goes on after the EAPOL's number; TID 0 never lost one.
-            assert_eq!(send(&mut world, 7), (7, 2));
-            assert_eq!(send(&mut world, 0), (0, 1));
-        }));
+                let idle = port.lend(opened);
+                let (mut plane, closed) = DataPlane::<
+                    '_,
+                    ModelPort<'_, StationModel>,
+                    MODEL_CHAIN_SLOTS,
+                >::new(radio.chains, radio.queues);
+                plane.open(closed, idle);
+                plane.link(DataLink {
+                    header,
+                    admission: AcAdmission::default(),
+                    retry: None,
+                    ht: None,
+                    windows: [None; 8],
+                    protection: Default::default(),
+                });
+                let mut tag = 0;
+                let mut send = |world: &mut World<'_>, priority: u8| -> (u8, u16) {
+                    // The link's holder numbers the data from the link's
+                    // spaces, as it numbers the station's own frames.
+                    let link = world.link.as_mut().expect("the link is up");
+                    let mut front = [0xab; HEADROOM];
+                    let ethernet = &mut front[HEADROOM - 14..];
+                    ethernet[..6].copy_from_slice(&BSSID);
+                    ethernet[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+                    tag += 1;
+                    let msdu = OutboundMsdu {
+                        memory: network
+                            .memory(tag, ModelMsdu { len: 20, front })
+                            .expect("the buffer is free"),
+                        length: 14 + 20,
+                        priority: WmmUserPriority::new(priority).unwrap(),
+                    };
+                    let (numbers, key) = link.numbers_and_key();
+                    let taken = plane.intake(
+                        &mut port,
+                        &ModelLink { protected: false },
+                        msdu,
+                        numbers,
+                        key,
+                        Instant::from_micros(0),
+                    );
+                    assert!(matches!(taken, Intake::Taken(_)));
+                    // The MPDU's front went into the headroom; withdrawn, its
+                    // memory names it.
+                    let before = network.came_up().len();
+                    plane.withdraw_unpublished(&mut port, &mut ());
+                    let id = *network.came_up()[before..]
+                        .first()
+                        .expect("the arena held the MPDU");
+                    tid_and_sequence(port.front(id).expect("its front was written"))
+                };
+                assert_eq!(send(&mut world, 7), (7, 0));
+                assert_eq!(send(&mut world, 0), (0, 0));
+                // A rekey: Group Message 2 is QoS Data on TID 7, numbered in its space.
+                let before = world.frames.len();
+                world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
+                let group_message2 = world.frames[before..]
+                    .iter()
+                    .find(|frame| frame[0] & 0xfc == 0x88)
+                    .expect("Group Message 2 went as QoS Data");
+                assert_eq!(tid_and_sequence(group_message2), (7, 1));
+                // TID 7 goes on after the EAPOL's number; TID 0 never lost one.
+                assert_eq!(send(&mut world, 7), (7, 2));
+                assert_eq!(send(&mut world, 0), (0, 1));
+            }
+        ));
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert!(core::future::Future::poll(model, &mut cx).is_ready());
     });

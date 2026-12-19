@@ -73,8 +73,8 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::GateClosed;
 use oer_protocols_ieee80211_contracts_port::life::{
-    Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure,
-    StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    MemoryWhole, Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed,
+    StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -258,8 +258,9 @@ pub enum Input<'id, C> {
 pub enum Waited {
     /// Nothing.
     Nothing,
-    /// The units the network holds, which a retirement waits for.
-    Units,
+    /// The memory the network holds, its receive units and its transmit
+    /// buffers, which a retirement waits for.
+    Memory,
 }
 
 /// What a request reached.
@@ -299,6 +300,12 @@ pub enum Tell<'id, O> {
     EndTokens(Order<'id>),
     /// To the network: stop.
     StopNetwork,
+    /// To this port's binding: end. It stops sending down, gives every
+    /// transmit buffer it holds up and the receive units it holds back;
+    /// the retirement waits for both. Told at each release's request of
+    /// an installation not yet retired, after [`Self::StopNetwork`] when
+    /// the network stops.
+    EndBinding,
     /// To the data plane: the data flows, with the port's opening.
     DataFlows(O),
     /// To the controller: its closed gate back, from a retune.
@@ -369,12 +376,14 @@ pub enum Step<'m, 'id, C, O, K> {
     /// Lend the radio's `Stopped` ([`Resume::stopped`]) to the data's
     /// places, each of which writes its rest: once at each stop's end.
     PlacesRest(Resume<'m, 'id, C, O, K, AskRest<'id>>),
-    /// Ask the port whether the network's units are home.
-    UnitsHome(Resume<'m, 'id, C, O, K, AskUnits>),
+    /// Ask whether the memory is whole: the port whether the network's
+    /// receive units are home, the binding whether every transmit buffer
+    /// came up.
+    MemoryHome(Resume<'m, 'id, C, O, K, AskMemory>),
     /// Retire the installation.
     Retire(
         Stopped<'id>,
-        UnitsHome<'id>,
+        MemoryWhole<'id>,
         Resume<'m, 'id, C, O, K, AskRetire>,
     ),
     /// Release the port: it takes the stop's right too.
@@ -432,7 +441,7 @@ pub struct AskRest<'id> {
 }
 
 /// Whether the network's units are home is asked.
-pub struct AskUnits(());
+pub struct AskMemory(());
 
 /// A retirement is asked.
 pub struct AskRetire(());
@@ -594,6 +603,8 @@ enum Next {
     EndStarted,
     /// The stopped installation's release, after its tokens were asked.
     Retirement,
+    /// The binding's end, after the network was told to stop.
+    EndBinding,
 }
 
 impl<'id, C: Copy, O, K> Machine<'id, C, O, K> {
@@ -795,6 +806,15 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
             Next::Wake => self.wake(),
             Next::EndStarted => self.end(Ok(End::Started), Next::Wake, now),
             Next::Retirement => self.retirement(now),
+            Next::EndBinding => Step::Tell(
+                Tell::EndBinding,
+                self.resume(
+                    now,
+                    Told {
+                        next: Next::Advance,
+                    },
+                ),
+            ),
         }
     }
 
@@ -843,18 +863,26 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
             Aim::Release(Network::Stops) => Want::Release(NetworkStep::Told),
         };
         *self.goal = Goal::Open { want, deadline };
+        // A release tells this port's binding to end: beside the network's
+        // stop, or alone. A retired installation's binding ended at the
+        // release that retired it.
+        let binding = match self.at {
+            At::Retired(_) => Next::Advance,
+            At::Stopped(_)
+            | At::Starting(_)
+            | At::Running(_)
+            | At::Retuning(..)
+            | At::RetuneFailed(..)
+            | At::Stopping(_)
+            | At::Out(_) => Next::EndBinding,
+        };
         match aim {
-            Aim::Release(Network::Stops) => Step::Tell(
-                Tell::StopNetwork,
-                self.resume(
-                    now,
-                    Told {
-                        next: Next::Advance,
-                    },
-                ),
-            ),
+            Aim::Release(Network::Stops) => {
+                Step::Tell(Tell::StopNetwork, self.resume(now, Told { next: binding }))
+            }
+            Aim::Release(Network::Stays) => self.go(binding, now),
             Aim::Retune(channel, gate) => self.retune(channel, gate, now),
-            Aim::Release(Network::Stays) | Aim::Run(_) | Aim::Halt => self.advance(now),
+            Aim::Run(_) | Aim::Halt => self.advance(now),
         }
     }
 
@@ -1046,12 +1074,12 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
     }
 
     /// The retirement of a stopped radio, asked only with the tokens ended
-    /// and the network's units home.
+    /// and the memory whole.
     fn retirement(self, now: Instant) -> Step<'m, 'id, C, O, K> {
         if *self.tokens != Tokens::Ended {
             return self.wake();
         }
-        Step::UnitsHome(self.resume(now, AskUnits(())))
+        Step::MemoryHome(self.resume(now, AskMemory(())))
     }
 }
 
@@ -1192,26 +1220,26 @@ impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskRest<'id>> {
     }
 }
 
-impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskUnits> {
-    /// The network's units are not all home yet; the port's facts wake.
+impl<'m, 'id, C: Copy, O, K> Resume<'m, 'id, C, O, K, AskMemory> {
+    /// The memory is not whole yet; the port's facts or the binding wake.
     pub fn pending(self) -> Step<'m, 'id, C, O, K> {
         let Self { port, now, .. } = self;
-        if *port.waiting == Waited::Units {
+        if *port.waiting == Waited::Memory {
             port.wake()
         } else {
-            *port.waiting = Waited::Units;
+            *port.waiting = Waited::Memory;
             Step::Held(port.resume(now, Said(())))
         }
     }
 
-    /// The network's units are home: the retirement is asked.
-    pub fn home(self, units: UnitsHome<'id>) -> Step<'m, 'id, C, O, K> {
+    /// The memory is whole: the retirement is asked.
+    pub fn home(self, memory: MemoryWhole<'id>) -> Step<'m, 'id, C, O, K> {
         let Self { mut port, now, .. } = self;
-        if *port.waiting == Waited::Units {
+        if *port.waiting == Waited::Memory {
             *port.waiting = Waited::Nothing;
         }
         match port.take() {
-            At::Stopped(stopped) => Step::Retire(stopped, units, port.resume(now, AskRetire(()))),
+            At::Stopped(stopped) => Step::Retire(stopped, memory, port.resume(now, AskRetire(()))),
             other @ (At::Starting(_)
             | At::Running(_)
             | At::Retuning(..)

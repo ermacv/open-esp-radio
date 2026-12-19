@@ -648,8 +648,17 @@ the consumed loan's storage. If that destructor unwinds, the new destination
 remains initialized and exclusively owned.
 
 `oer-portable-hand-over`'s `AffineSpscQueue` is its one `unsafe` home: its
-slots are entered by the side its cursors name. The latch and the question
-forbid `unsafe`. The Release/Acquire transfer moves each complete owner
+slots are entered by the side its cursors name. The latch, the question and
+the circulation's own module forbid `unsafe`. A cell is written at one site,
+`publish`, by either of two proofs. A permit's proof is the consumer's
+cursor, loaded by `Acquire`, which shows the cell read. A circulation's
+proof has two halves. First, the brand is unique to the queue: a `Grant`
+is made only by `generation`'s scope, once, and the split consumes it.
+Second, the tickets are `DEPTH`: the split mints them, and a value is sent
+only with one. A sender that holds a ticket therefore finds, among the
+`DEPTH` sends before its own, one ticket sent twice, whose receive came
+before its second send. So the read of the cell being written happened
+before the write. The Release/Acquire transfer moves each complete owner
 once. Its sealed cursor layouts retain the default cache-line-separated counters
 for existing queues and permit compact atomic counters for the same-core
 P1/P2 handoff. Layout selection changes no endpoint or publication authority.

@@ -192,11 +192,11 @@ pub struct Facts {
     /// How code reaches a core other than core 0; a chip with more than one
     /// core names it.
     pub core_start: Option<CoreStart>,
-    /// The family's PMA CSRs a secondary hart's entry programs.
+    /// The family's PMA CSRs every hart's entry programs.
     pub pma: Option<PmaCsrs>,
-    /// What a secondary hart's generated entry sets up; a chip with more
-    /// than one core names it.
-    pub hart_entry: Option<HartEntry>,
+    /// The PMA chain every hart's entry programs; a chip whose family has
+    /// the PMA CSRs names it.
+    pub pma_chain: Option<PmaChain>,
     /// The staged boot's host contract; a chip with images names it.
     pub staged: Option<StagedBoot>,
     /// Where the host reads why the chip last reset; `None` for a chip whose
@@ -265,7 +265,7 @@ struct Stated {
     placement: Option<Placement>,
     core_start: Option<CoreStart>,
     pma: Option<PmaCsrs>,
-    hart_entry: Option<HartEntry>,
+    pma_chain: Option<PmaChain>,
     staged: Option<StagedBoot>,
     sections: Option<Vec<sections::Section>>,
     link: Option<sections::Link>,
@@ -425,7 +425,7 @@ impl Facts {
             placement: stated.placement,
             core_start: stated.core_start,
             pma: stated.pma,
-            hart_entry: stated.hart_entry,
+            pma_chain: stated.pma_chain,
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
                 (Some(staged), Some(sections)) => {
@@ -534,12 +534,12 @@ impl Facts {
                 "`[core-start]` is named by exactly the chips with more than one core".into(),
             );
         }
-        if (self.properties.cores > 1) != self.hart_entry.is_some() {
+        if self.pma.is_some() != self.pma_chain.is_some() {
             return Err(
-                "`[hart-entry]` is named by exactly the chips with more than one core".into(),
+                "`[pma-chain]` is named by exactly the chips whose family has `[pma]`".into(),
             );
         }
-        if self.hart_entry.is_some() {
+        if self.pma_chain.is_some() {
             Pma::of(&self)?;
         }
         let mut observed = alloc::collections::BTreeSet::new();
@@ -757,6 +757,22 @@ pub(crate) mod tests {
         table.remove("placement");
         let error = Facts::from_table("esp32s31", "chip.toml", table).unwrap_err();
         assert!(error.to_string().contains("`[[sections]]`"), "{error}");
+    }
+
+    #[test]
+    fn the_pma_chain_comes_with_the_family_s_pma_csrs_and_without_them_not() {
+        let mut table = load(&mut tracked::Tracked, "esp32s31").unwrap().table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        let mut without_chain = table.clone();
+        without_chain.remove("pma-chain");
+        let error = Facts::from_table("esp32s31", "chip.toml", without_chain).unwrap_err();
+        assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
+        let mut without_csrs = table;
+        without_csrs.remove("pma");
+        let error = Facts::from_table("esp32s31", "chip.toml", without_csrs).unwrap_err();
+        assert!(error.to_string().contains("`[pma-chain]`"), "{error}");
     }
 
     #[test]

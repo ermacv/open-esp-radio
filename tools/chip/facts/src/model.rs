@@ -190,13 +190,14 @@ impl PmaRange {
     }
 }
 
-/// The `[hart-entry]` table: what a secondary hart's generated entry sets up
-/// before it leaves internal SRAM.
+/// The `[pma-chain]` table: the PMA chain every hart's entry programs
+/// before it leaves internal SRAM, the bootstrap's on the boot hart and the
+/// generated entry on each secondary hart.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct HartEntry {
-    /// The PMA chain, in ascending, disjoint ranges.
-    pub pma: Vec<PmaRange>,
+pub struct PmaChain {
+    /// The chain, in ascending, disjoint ranges.
+    pub ranges: Vec<PmaRange>,
 }
 
 /// The `[reset-cause]` table: the field of the chip's register model
