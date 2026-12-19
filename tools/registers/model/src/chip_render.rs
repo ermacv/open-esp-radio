@@ -242,6 +242,11 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     Ok((output, layouts))
 }
 
+/// The 32-bit words that hold a bit per source of `count`.
+fn source_words(count: u32) -> u32 {
+    count.div_ceil(32)
+}
+
 fn render_interrupts(output: &mut String, model: &ChipModel) {
     let mut sources = model
         .interrupts()
@@ -262,6 +267,17 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
         }))
         .collect::<Vec<_>>();
     sources.sort_by_key(|(source, ..)| *source);
+    let count = model.interrupt_sources().count;
+    if count > 0 {
+        let _ = writeln!(
+            output,
+            "/// The 32-bit words that hold a bit per interrupt-matrix source, numbers\n\
+             /// 0 to {} (`interrupt-sources`).\n\
+             pub const INTERRUPT_SOURCE_WORDS: usize = {words};\n",
+            count.saturating_sub(1),
+            words = source_words(count),
+        );
+    }
     if sources.is_empty() {
         return;
     }

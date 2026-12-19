@@ -1072,7 +1072,7 @@ pub(crate) fn render(
         .flat_map(|unit| &unit.fields)
         .any(LayoutField::is_address);
     if addressed || dma_region {
-        render_addresses(&mut output, layouts);
+        render_addresses(&mut output, layouts, regions)?;
     }
     for layout in layouts {
         if layout.carrier == LayoutCarrier::CpuNumber {
@@ -1101,7 +1101,11 @@ pub(crate) fn render(
 /// to a layout placed there, `oer-portable-memory`'s types bound to this chip's
 /// window. Their constructors are `unsafe` in `oer-portable-memory`: the caller
 /// promises an address inside a static the HAL placed in the region.
-fn render_addresses(output: &mut String, layouts: &[MemoryLayout]) {
+fn render_addresses(
+    output: &mut String,
+    layouts: &[MemoryLayout],
+    regions: &BTreeMap<String, (u64, u64)>,
+) -> Result<()> {
     let region = region_constant(DMA_REGION);
     let _ = writeln!(
         output,
@@ -1126,22 +1130,70 @@ fn render_addresses(output: &mut String, layouts: &[MemoryLayout]) {
             "impl oer_portable_memory::DmaLayout for {ty} {{\ntype Window = DmaWindow;\n}}\n"
         );
     }
-    if layouts
-        .iter()
-        .flat_map(|layout| &layout.units)
-        .flat_map(|unit| &unit.fields)
-        .any(|field| field.encoding == Some(PointerEncoding::BleCompressed))
-    {
-        output.push_str(
-            "/// The nonzero BLE word index of `address`, if it is encodable.\n\
-            pub const fn ble_word_index(address: u32) -> Option<u32> {\n\
+    if let Some(prefix) = ble_prefix(layouts, regions)? {
+        let _ = writeln!(
+            output,
+            "/// The address bits above a BLE word index: the start of the region\n\
+            /// the layouts that hold BLE pointers are placed in.\n\
+            pub const BLE_POINTER_PREFIX: u32 = 0x{prefix:08x};\n\n\
+            /// The nonzero BLE word index of `address`, if it is encodable.\n\
+            pub const fn ble_word_index(address: u32) -> Option<u32> {{\n\
             let index = oer_portable_bounded::bits::U32::<20>::field::<2>(address).get();\n\
             let window = oer_portable_bounded::bits::U32::<20>::ZERO.place::<2>(address);\n\
             let lanes = oer_portable_bounded::bits::U32::<2>::ZERO.place::<0>(window);\n\
-            if lanes != 0x2f00_0000 || oer_portable_bounded::bits::U32::<2>::field::<0>(address).get() != 0 || index == 0 { None } else { Some(index) }\n\
-            }\n",
+            if lanes != BLE_POINTER_PREFIX || oer_portable_bounded::bits::U32::<2>::field::<0>(address).get() != 0 || index == 0 {{ None }} else {{ Some(index) }}\n\
+            }}"
         );
     }
+    Ok(())
+}
+
+/// The bytes a BLE word index reaches: 20 bits of 4-byte words.
+const BLE_REACH: u64 = 1 << (20 + 2);
+
+/// The prefix of the BLE compressed pointers: the start of the one region
+/// the layouts holding such a pointer are placed in. A region that does not
+/// start on the index's reach, or is longer than it, holds addresses no
+/// index names.
+fn ble_prefix(
+    layouts: &[MemoryLayout],
+    regions: &BTreeMap<String, (u64, u64)>,
+) -> Result<Option<u64>> {
+    let mut placed = BTreeSet::new();
+    for layout in layouts {
+        let holds = layout
+            .units
+            .iter()
+            .flat_map(|unit| &unit.fields)
+            .any(|field| field.encoding == Some(PointerEncoding::BleCompressed));
+        if holds {
+            if layout.placement.is_empty() {
+                return Err(Error::message(format!(
+                    "{}: a layout with a ble-compressed pointer has a placement",
+                    layout.name
+                )));
+            }
+            placed.extend(layout.placement.iter().map(String::as_str));
+        }
+    }
+    let mut placed = placed.into_iter();
+    let Some(region) = placed.next() else {
+        return Ok(None);
+    };
+    if let Some(other) = placed.next() {
+        return Err(Error::message(format!(
+            "ble-compressed pointers lie in {region} and {other}: one prefix names one region"
+        )));
+    }
+    let (start, end) = regions
+        .get(region)
+        .ok_or_else(|| Error::message(format!("placement region {region} is not a RAM region")))?;
+    if start % BLE_REACH != 0 || end.saturating_sub(*start) > BLE_REACH {
+        return Err(Error::message(format!(
+            "placement region {region} ({start:#x}..{end:#x}) is not inside one {BLE_REACH:#x}-byte reach of a BLE word index"
+        )));
+    }
+    Ok(Some(*start))
 }
 
 fn render_array(output: &mut String, layout: &MemoryLayout) {
@@ -1427,7 +1479,7 @@ fn render_field(
                 /// The decoded address, without granting a reference to the memory.\n\
                 pub const fn {name}_address(self) -> Option<u32> {{\n\
                 let index = self.{name}();\n\
-                if index == 0 {{ None }} else {{ Some(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<2>(0x2f00_0000)) }}\n\
+                if index == 0 {{ None }} else {{ Some(oer_portable_bounded::bits::U32::<20>::field::<0>(index).place::<2>(BLE_POINTER_PREFIX)) }}\n\
                 }}\n"
             );
             if builders {

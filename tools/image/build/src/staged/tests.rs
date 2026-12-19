@@ -200,18 +200,19 @@ fn the_application_and_the_bootloader_are_encoded_in_their_readers_modes() {
         let (stage, _) = boot(&profile);
         let first = crate::boot::rom(&profile.facts).unwrap();
         let mib = crate::boot::flash_mib(&profile.facts).unwrap();
+        let page = crate::boot::mmu_page_bytes(&profile.facts).unwrap();
         let header = &stage.application_header;
         let chip = encode::chip(&profile.facts.espflash_chip).unwrap();
         let application = encode::encode(
             &elf(),
             chip,
-            encode::Encoding::application(header, mib, MMU_PAGE_SIZE).unwrap(),
+            encode::Encoding::application(header, mib, page).unwrap(),
         )
         .unwrap();
         let rom = encode::encode(
             &elf(),
             chip,
-            encode::Encoding::bootloader(first, header, mib, MMU_PAGE_SIZE).unwrap(),
+            encode::Encoding::bootloader(first, header, mib, page).unwrap(),
         )
         .unwrap();
         assert_eq!(application.application[2], mode_byte(header.mode));

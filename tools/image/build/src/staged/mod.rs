@@ -85,10 +85,6 @@ pub(crate) fn link_steps(
         .collect()
 }
 
-/// The staged images' MMU page: bootstrap flash sources and stage two
-/// use 64-KiB pages.
-const MMU_PAGE_SIZE: u32 = 0x1_0000;
-
 /// What the image's manifest declares for its build.
 pub(crate) struct Declared<'a> {
     pub(crate) instrumentation: &'a Instrumentation,
@@ -330,7 +326,7 @@ pub fn encode_application(
         Encoding::application(
             &stage.application_header,
             crate::boot::flash_mib(&profile.facts)?,
-            MMU_PAGE_SIZE,
+            crate::boot::mmu_page_bytes(&profile.facts)?,
         )?,
     )?;
     audit_application_image(&encoded.application, table.application().size)?;
@@ -379,7 +375,7 @@ pub(crate) fn encode_boot_files(
             crate::boot::rom(&profile.facts)?,
             &stage.application_header,
             crate::boot::flash_mib(&profile.facts)?,
-            MMU_PAGE_SIZE,
+            crate::boot::mmu_page_bytes(&profile.facts)?,
         )?,
     )?;
     write_new(
