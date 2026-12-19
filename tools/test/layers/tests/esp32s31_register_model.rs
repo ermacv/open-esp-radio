@@ -671,13 +671,12 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     ] {
         assert!(rendered.contains(item), "{item}");
     }
-    let linker =
-        oer_tools_registers_model::chip_render::dma_window(&model).expect("the window renders");
-    for item in [
-        "DMA_WINDOW_ORIGIN = 0x2f000000;",
-        "DMA_WINDOW_LENGTH = 0x00080000;",
-        "DMA_ADDRESS_LOW_BITS = 20;",
-    ] {
-        assert!(linker.contains(item), "{item}\n{linker}");
-    }
+    // The DMA window and the low bits the links keep DMA storage off.
+    let window = model
+        .ram_regions()
+        .iter()
+        .find(|region| region.name == "dma-window")
+        .expect("the S31 names its DMA window");
+    assert_eq!((window.base, window.size), (0x2f00_0000, 0x8_0000));
+    assert_eq!(model.dma_low_bits().map(|low| low.bits), Some(20));
 }

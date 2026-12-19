@@ -169,7 +169,9 @@ write-values-only = true
 
 A `pointer` targets a root-included word or array layout (`points-to`) or,
 without `points-to`, raw byte storage in its `placement` RAM region. The
-region's address and size live only in root `[[ram-regions]]`. A layout target
+region is a row of root `[[ram-regions]]`: `memory` names a place of the
+chip's memory facts, whose address and size it takes, or `view`, `base`,
+`size` and `sources` state a range the facts do not hold. A layout target
 is placed in that region alone. Optional `member-offset` lies inside it.
 `encoding.width` equals the field width; `shift` omits aligned low address
 bits. Their sum is at most 32. Target alignment and member offset preserve
@@ -485,18 +487,31 @@ sources = ["IDF_REGI2C_CTRL"]
 
 [[ram-regions]]
 name = "dma-window"
-base = 0x2f000000
-size = 0x80000
-sources = ["IDF_SOC_H_DMA"]
+memory = "internal-sram"
+
+[[ram-regions]]
+name = "beacon-dma"
+view = { bus = "WIFI_MAC" }
+base = 0x00000000
+size = 0x1000
+sources = ["WIFI_BEACON"]
 
 [[layout-placements]]
 layout = "RX_DESCRIPTOR"
 regions = ["dma-window"]
 ```
 
+A RAM region is unique by name, nonempty and inside 32 bits. A `memory`
+row has no sources of its own: its place's bounds and sources are the
+facts' (`chips/<chip>/facts/`), and the place's kind must be `dma`. The
+`dma-window` row is always such a row, so the DMA window has one source,
+the facts. A stated row names its address view: `cpu`, or `{ bus =
+"<INSTANCE>" }` for an address a bus master sees, which names an instance
+and is left out of the CPU overlap check.
+
 An instance has no per-instance patch: TIMG0 and TIMG1 are two instances of
 one type. Every word of its type lies inside its extent, and no two MMIO
-instances or RAM regions overlap. A `partial` extent is the part of a block
+instances or CPU-view RAM regions overlap. A `partial` extent is the part of a block
 the sources show, with its own sources; a block known only from vendor
 binaries is a descriptive type with such an extent. `interrupt-sources`
 is required: its sourced `count` declares the complete source range
@@ -1200,7 +1215,8 @@ What a write does with the lanes it does not set:
 
 `dma_window` states the root's `dma-window` RAM region
 (`DMA_WINDOW_ORIGIN`, `DMA_WINDOW_LENGTH`) and the low address bits its
-narrowest low-bits pointer keeps (`DMA_ADDRESS_LOW_BITS`): the link refuses
+narrowest low-bits pointer keeps (`DMA_ADDRESS_LOW_BITS`,
+`ChipModel::dma_low_bits`): the link refuses
 DMA storage outside the window or at an address whose kept low bits are
 zero, the null such a pointer reads.
 

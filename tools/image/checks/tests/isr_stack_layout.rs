@@ -1,6 +1,7 @@
 //! Exercise the production SRAM layout with the pinned RISC-V linker. Every
-//! input (the product's scripts, compiled in, the object, the fragments,
-//! the stacks and the script that includes them) is held in memory, a memfd
+//! input (the chip's scripts, rendered from its facts as `cargo registers
+//! generate` renders them, the image's and the link's parts and the object)
+//! is held in memory, a memfd
 //! lld reads by its `/proc/<pid>/fd` path; lld starts at the checkout's
 //! root and writes only its output, into a directory of this process's
 //! build under `CARGO_TARGET_TMPDIR`. The chip's profile and stack policy
@@ -35,8 +36,6 @@ use std::{
 
 use oer_tools_os_durable::Memory;
 
-use oer_tools_image_checks::linker::hot;
-
 use object::{
     Architecture, BinaryFormat, Endianness, Object as _, ObjectSection as _, ObjectSymbol as _,
     SectionKind, SymbolFlags, SymbolKind, SymbolScope,
@@ -45,7 +44,7 @@ use object::{
 
 mod build;
 
-use build::{Build, OnFailure, held};
+use build::{Build, OnFailure, hart_stacks, held, runtime_link};
 
 fn link(harts: u32, allocations: &[u32], origin: u32) -> Result<Vec<u8>, String> {
     link_with_stack(harts, allocations, origin, 196608)
@@ -101,54 +100,27 @@ fn link_guarded(
         OnFailure::Remove,
     );
     let directory = build.case("link");
-    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
-    let mut vectors = oer_tools_chip_facts::Vectors::of(&facts).unwrap();
-    vectors.harts = harts;
-    vectors.boot_hart = 0;
-    let stacks = held(
-        "stacks",
-        oer_tools_chip_render::stacks::linker(&vectors).as_bytes(),
-    );
-    let strict = held("strict-text", b"");
-    let strict_rodata = held("strict-rodata", b"");
-    let strict_data = held("strict-data", b"");
-    let strict_bss = held("strict-bss", b"");
-    let window = held("dma-window", b"");
+    let (mut facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
+    let memory = facts.memory.as_mut().unwrap();
+    memory.sram = oer_tools_chip_facts::Region::new(origin, memory.sram.length()).unwrap();
+    let data = oer_tools_chip_render::parts::LinkData {
+        stacks: (0..harts)
+            .map(|hart| {
+                let at = |values: &[u32]| values.get(hart as usize).copied().unwrap();
+                hart_stacks(
+                    hart,
+                    at(allocations),
+                    at(tasks),
+                    at(guards),
+                    at(task_guards),
+                )
+            })
+            .collect(),
+        strict: oer_tools_chip_render::parts::Strict::default(),
+    };
     // The image takes hot level 1: the fixture's level-2 function stays
     // with ordinary code.
-    let hot = held(
-        "hot-text",
-        hot::fragment(Some(hot::Level::try_from(1).unwrap())).as_bytes(),
-    );
-    // The product's sections, each fragment it includes by name held here.
-    let mut sections =
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/sections.x")
-            .to_owned();
-    for (fragment, held) in [
-        ("strict-text.x", &strict),
-        ("strict-rodata.x", &strict_rodata),
-        ("strict-data.x", &strict_data),
-        ("strict-bss.x", &strict_bss),
-        (hot::FRAGMENT, &hot),
-        ("dma-window.x", &window),
-    ] {
-        let include = format!("INCLUDE {fragment}\n");
-        assert_eq!(sections.matches(&include).count(), 1, "{fragment}");
-        sections = sections.replace(&include, &format!("INCLUDE \"{}\"\n", held.1));
-    }
-    let sections = held("sections", sections.as_bytes());
-    let memory = held(
-        "memory",
-        include_str!("../../../../chips/family/platform/layout/linker/runtime/memory.x").as_bytes(),
-    );
-    let script = held(
-        "link",
-        format!(
-            "ENTRY(_runtime_start)\nINCLUDE \"{}\"\nINCLUDE \"{}\"\nINCLUDE \"{}\"\n",
-            memory.1, sections.1, stacks.1
-        )
-        .as_bytes(),
-    );
+    let script = runtime_link(&facts, harts, 1, &data);
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -196,46 +168,8 @@ fn link_guarded(
     );
     command
         .current_dir(build::root())
-        .args(["-T", &script.1, &fixture.1, "-o"])
+        .args(["-T", &script.entry, &fixture.1, "-o"])
         .arg(&output);
-    for (name, value) in [
-        ("SRAM_ORIGIN", origin),
-        ("SRAM_LENGTH", 0x100000),
-        ("RETAINED_ORIGIN", 0x2e000000),
-        ("RETAINED_LENGTH", 0x8000),
-        ("RETAINED_RESERVED_TAIL", 24),
-        ("BOOT_STAGE_WORD", 0x2e007fe4),
-        ("RUNTIME_PSRAM_ORIGIN", 0x50010000),
-        ("RUNTIME_PSRAM_LENGTH", 0x400000),
-        ("STAGE_TWO_MAGIC", 0x32475453),
-        ("STAGE_TWO_ABI_VERSION", 2),
-        ("STAGE_TWO_HEADER_BYTES", 48),
-        ("HART_COUNT", harts),
-        ("MMU_PAGE_BYTES", 0x10000),
-        ("ENTRY_LOOP_STEP_BYTES", 4),
-        ("VECTOR_TABLE_ALIGNMENT_BYTES", 256),
-    ] {
-        command.arg(format!("--defsym={name}={value}"));
-    }
-    for (hart, (((irq, task), guard), task_guard)) in allocations
-        .iter()
-        .zip(tasks)
-        .zip(guards)
-        .zip(task_guards)
-        .enumerate()
-    {
-        for (name, value) in [
-            (format!("ISR_STACK_HART{hart}_BYTES"), irq),
-            (format!("STACK_HART{hart}_BYTES"), task),
-            (format!("__runtime_isr_stack_hart{hart}_guard_bytes"), guard),
-            (
-                format!("__runtime_stack_hart{hart}_guard_bytes"),
-                task_guard,
-            ),
-        ] {
-            command.arg(format!("--defsym={name}={value}"));
-        }
-    }
     let result = command.output().unwrap();
     if result.status.success() {
         Ok(std::fs::read(&output).unwrap())
@@ -366,8 +300,11 @@ fn per_hart_allocations_keep_both_guard_bottoms_aligned_without_growing_other_st
         let object = object::File::parse(&*bytes).unwrap();
         let stacks = object.section_by_name(".isr.stack").unwrap();
         let code = object.section_by_name(".isr.text").unwrap();
-        assert_eq!(code.address() % 256, 0);
-        assert!(code.address() - (stacks.address() + stacks.size()) <= 255);
+        // The vector table (`mtvt`) begins the code, on its facts' alignment.
+        let (layout, _) = oer_tools_chip_render::StagedLayout::tracked(chip).unwrap();
+        let alignment = u64::from(layout.alignments.vector_table_bytes);
+        assert_eq!(code.address() % alignment, 0);
+        assert!(code.address() - (stacks.address() + stacks.size()) < alignment);
         assert_eq!(object.section_by_name(".critical.bss").unwrap().size(), 64);
         assert_eq!(
             object.section_by_name(".isr.stack").unwrap().size(),
@@ -385,7 +322,7 @@ fn a_stack_sized_from_its_bound_is_an_exact_range_below_bss() {
         let bottom = address(&format!("__runtime_stack_hart{}_bottom", 0));
         let top = address(&format!("__runtime_stack_hart{}_top", 0));
         assert_eq!(top - bottom, u64::from(stack));
-        assert_eq!(bottom % 64, 0);
+        assert_eq!(bottom % 16, 0);
         assert!(elf.section_by_name(".bss").unwrap().address() >= top);
         assert!(elf.symbol_by_name("__bootstrap_stack_bottom").is_none());
     }
@@ -402,7 +339,7 @@ fn a_placed_task_guard_lies_below_the_stack_aligned_to_its_size_and_a_declined_o
         let top = address("__runtime_stack_hart0_top");
         assert_eq!(bottom - guard, u64::from(task_guard), "{task_guard}");
         assert_eq!(top - bottom, u64::from(task), "{task_guard}");
-        assert_eq!(guard % u64::from(task_guard.max(64)), 0, "{task_guard}");
+        assert_eq!(guard % u64::from(task_guard.max(16)), 0, "{task_guard}");
         assert!(elf.section_by_name(".bss").unwrap().address() >= top);
     }
 }
@@ -480,7 +417,7 @@ fn task_irq_disagreement_and_out_of_memory_allocations_are_rejected() {
             .unwrap_err()
             .contains("boot hart needs both stacks")
     );
-    assert!(link_stacks(&[32768], &[0x400000], &[4096], 0x20000000).is_err());
+    assert!(link_stacks(&[32768], &[0x1000000], &[4096], 0x20000000).is_err());
 }
 
 #[test]

@@ -4,11 +4,13 @@
 boot: the `Layout` type, in which each chip's layout crate
 (`chips/<chip>/platform/layout`) generates its address map from the chip facts
 (`oer-tools-chip-facts`), the stage-two image header and checksum, the
-input sections the boot zeroes, and the shared linker scripts under
-[`linker`](linker). It is a `no_std` library without hardware access,
-shared by the bootstrap, the stage-two runtime and the chip layouts. The
-links read the same layout from the chip's facts
-([`oer-tools-chip-render`](../../../../tools/chip/render/README.md)'s `link`).
+input sections the boot zeroes. It is a `no_std` library without hardware
+access, shared by the bootstrap, the stage-two runtime and the chip
+layouts. The links read the same facts through each chip's rendered
+scripts (`chips/<chip>/platform/layout/linker`,
+[`oer-tools-chip-render`](../../../../tools/chip/render/README.md)'s
+`script`), whose sections are the family's link rows
+(`[link]` of [`family.toml`](../../facts/layers/family.toml)).
 
 `Region` keeps its geometry private. Its const constructor refuses an
 exclusive end beyond `u32::MAX`; its const `first` and `after` operations
@@ -22,10 +24,10 @@ through its header failure path.
 
 | Module | Owns |
 | --- | --- |
-| `memory` | `Region` and `Layout`: SRAM, Flash XIP, PSRAM and retained regions, the second-stage loader bound, the bootstrap PSRAM probe page, the MMU page, the image headers before the bootstrap's text, the handoff SRAM margin, the stage-two PSRAM window, stack sizes, hart count and the chip's ROM script |
+| `memory` | `Region` and `Layout`: SRAM, Flash XIP, PSRAM and retained regions, the second-stage loader bound, the bootstrap PSRAM probe page, the MMU page, the image headers before the bootstrap's text, the handoff SRAM margin, the stage-two PSRAM window, stack sizes and hart count |
 | `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the payload CRC-32 with the checksum field read as zero |
 | `handoff` | The stage-two handoff proof, a board's mapping adoption and `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
-| `zeroed` | The input sections the runtime linker script places in regions the boot zeroes |
+| `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
 
 The bootstrap links all code and ordinary constants into internal SRAM,
 including out-of-line callees and tables emitted by other crates. A section
@@ -49,15 +51,13 @@ requirement for one code mapping and one data mapping.
 
 Both staged links omit `.debug_aranges`: the pinned LLVM's fat-LTO emitter
 can encode backward spans when CUs share an input section. Address lookup
-uses the CU ranges and line tables retained in the ELF. The shared
-[`dwarf.x`](linker/dwarf.x) precedes scripts that place debug sections;
-allocated sections and their relocations are unaffected.
+uses the CU ranges and line tables retained in the ELF. Every entry script
+ends with the engine's fixed debug part, which discards it; allocated
+sections and their relocations are unaffected.
 
-The linker scripts contain no addresses, sizes or header constants of their
-own; they read `SRAM_ORIGIN` (stage two's, the whole internal SRAM),
-`BOOTSTRAP_SRAM_ORIGIN`, `RUNTIME_PSRAM_ORIGIN`, `HART_COUNT`,
-`MMU_PAGE_BYTES`, `STAGE_TWO_MAGIC` and the other symbols the link defines
-(`oer-tools-chip-render`'s `link`).
+Every address, size and header constant of a script is a fact, written
+with the fact and the file it comes from; nothing enters a link as a
+`--defsym`.
 Stage two's entry leaves the bootstrap's SRAM stack for its PSRAM task stack
 before it copies or clears anything in SRAM. The runtime script includes
 `oer-staged-runtime-vectors.x`, every line's default handler, which the

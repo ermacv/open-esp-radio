@@ -266,7 +266,7 @@ fn high_fields_supply_one_prefix() -> TestResult {
         .edit(
             "root.toml",
             "[[ram-regions]]",
-            "[[ram-regions]]\nname = \"far-ram\"\nbase = 0x50000000\nsize = 0x1000\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
+            "[[ram-regions]]\nname = \"far-ram\"\nview = \"cpu\"\nbase = 0x50000000\nsize = 0x1000\nsources = [\"SRC_HEADER\"]\n\n[[ram-regions]]",
         )?;
     let error = fixture.rejection()?;
     assert!(matches!(error.kind, ErrorKind::Pointer(_)), "{error}");
@@ -276,26 +276,24 @@ fn high_fields_supply_one_prefix() -> TestResult {
 
 #[test]
 fn pointers_require_placed_aligned_targets_and_one_address_prefix() -> TestResult {
-    for (file, from, to) in [
-        (
-            "root.toml",
-            "[[layout-placements]]\nlayout = \"RX_DESCRIPTOR\"\nregions = [\"dma-window\"]",
-            "",
-        ),
-        (
-            "root.toml",
-            "base = 0x40800000\nsize = 0x10000",
-            "base = 0x40bffff0\nsize = 0x10000",
-        ),
-        ("root.toml", "base = 0x40800000", "base = 0x140800000"),
-    ] {
-        let fixture = fixture()?;
-        fixture.edit(file, from, to)?;
-        assert!(
-            matches!(fixture.rejection()?.kind, ErrorKind::Pointer(_)),
-            "{file}: {to}"
-        );
-    }
+    let unplaced = fixture()?;
+    unplaced.edit(
+        "root.toml",
+        "[[layout-placements]]\nlayout = \"RX_DESCRIPTOR\"\nregions = [\"dma-window\"]",
+        "",
+    )?;
+    assert!(
+        matches!(unplaced.rejection()?.kind, ErrorKind::Pointer(_)),
+        "an unplaced target"
+    );
+    // The window's bounds are the facts': one that crosses a prefix is a
+    // pointer's refusal, one past 32 bits the region's own.
+    let mut crossing = fixture()?;
+    crossing.facts.memory[0].base = 0x40bf_fff0;
+    assert!(matches!(crossing.rejection()?.kind, ErrorKind::Pointer(_)));
+    let mut far = fixture()?;
+    far.facts.memory[0].base = 0x1_4080_0000;
+    assert!(matches!(far.rejection()?.kind, ErrorKind::RamRegion(_)));
     let fixture = fixture()?;
     fixture
         .edit(
@@ -305,6 +303,43 @@ fn pointers_require_placed_aligned_targets_and_one_address_prefix() -> TestResul
         )?
         .edit("types/timg.toml", "member-offset = 4", "member-offset = 0")?;
     assert!(matches!(fixture.rejection()?.kind, ErrorKind::Pointer(_)));
+    Ok(())
+}
+
+#[test]
+fn dma_low_bits_name_the_narrowest_low_bits_pointer() -> TestResult {
+    assert_eq!(
+        fixture()?.load()?.dma_low_bits(),
+        None,
+        "no low-bits pointer"
+    );
+    let fixture = fixture()?;
+    fixture.edit(
+        "types/timg.toml",
+        "width = 20, shift = 2",
+        "width = 20, shift = 0, low-bits = true",
+    )?;
+    let one = fixture
+        .load()?
+        .dma_low_bits()
+        .ok_or("one low-bits pointer")?;
+    assert_eq!(one.bits, 20);
+    assert!(one.field.ends_with(".DMA.ADDRESS"), "{}", one.field);
+    fixture.edit(
+        "types/timg.toml",
+        "\n\n[[interrupt-pairs]]",
+        "\n\n[[registers]]\nname = \"DMA2\"\noffset = 0xd0\n\n[[registers.fields]]\nname = \"ADDRESS\"\nbits = \"15:0\"\nclass = \"plain\"\npointer = { placement = \"dma-window\", encoding = { width = 16, shift = 0, low-bits = true }, sources = [\"SRC_USE\"] }\n\n[[interrupt-pairs]]",
+    )?;
+    let narrowest = fixture
+        .load()?
+        .dma_low_bits()
+        .ok_or("two low-bits pointers")?;
+    assert_eq!(narrowest.bits, 16);
+    assert!(
+        narrowest.field.ends_with(".DMA2.ADDRESS"),
+        "{}",
+        narrowest.field
+    );
     Ok(())
 }
 

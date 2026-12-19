@@ -5,8 +5,9 @@
     reason = "test code: a test may panic"
 )]
 //! The pinned compiler and its linker on the fixture of
-//! `tests-fixtures/dwarf-aranges`. The fixture's files and the product's
-//! `dwarf.x` are compiled in and held in memory (memfds the programs read
+//! `tests-fixtures/dwarf-aranges`. The fixture's files, compiled in, and
+//! the fixed part every entry script ends with (`oer-tools-link-script`)
+//! are held in memory (memfds the programs read
 //! by their `/proc/<pid>/fd` paths, each source mapped back to its name in
 //! the debug information). The programs start at the checkout's root and
 //! write only their output, into a directory of this process's build under
@@ -61,10 +62,14 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
             .1
             .1
     };
-    let dwarf_x = held(
-        "dwarf.x",
-        include_str!("../../../../chips/family/platform/layout/linker/dwarf.x").as_bytes(),
-    );
+    // An entry script of nothing but the fixed part.
+    let fixed = oer_tools_link_script::render(&oer_tools_link_script::Script {
+        header: "the fixed part".into(),
+        kind: oer_tools_link_script::Kind::Entry,
+        items: Vec::new(),
+    })
+    .expect("the fixed part");
+    let dwarf_x = held("fixed.x", fixed.as_bytes());
     let build = Build::new("dwarf-aranges", OnFailure::Remove);
     for target in [
         "riscv32imafc-unknown-none-elf",

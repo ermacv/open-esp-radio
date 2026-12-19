@@ -8,7 +8,7 @@
 //! pinned rustc prints at the checkout's root.
 //! Its inputs stay in this process's memory:
 //! rustc reads its source on its standard input, lld its object and its
-//! scripts, the product's `bootstrap/sections.x` and `flash-sections.x`
+//! scripts, the S31's generated `bootstrap.x` and its module's `module.x`
 //! by `include_str!` among them, from memfds.
 #![allow(
     clippy::arithmetic_side_effects,
@@ -377,43 +377,34 @@ fn loader_fixture(
     let object = loader_object(profile);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
-    let chain = profile.facts.boot_chain.as_ref().unwrap();
-    // The shared script is the subject: the product's own, compiled in,
-    // its fragment held beside it.
-    let (flash, flash_path) = held(
-        "flash-sections",
-        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/flash-sections.x")
-            .as_bytes(),
+    // The bootstrap's script is the subject: the chip's generated one,
+    // compiled in, its module's part held beside it.
+    let (module, module_path) = held(
+        "module",
+        include_str!(
+            "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
+        )
+        .as_bytes(),
     );
-    let include = "INCLUDE \"bootstrap/flash-sections.x\"\n";
-    let sections =
-        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/sections.x");
-    assert_eq!(sections.matches(include).count(), 1);
-    let (shared, shared_path) = held(
-        "sections",
-        sections
-            .replace(include, &format!("INCLUDE \"{}\"\n", flash_path.display()))
-            .as_bytes(),
-    );
-    let body = if split {
-        format!("INCLUDE \"{}\"", shared_path.display())
+    let include = "INCLUDE \"module.x\"\n";
+    let entry = include_str!("../../../../chips/esp32s31/platform/layout/linker/bootstrap.x");
+    assert_eq!(entry.matches(include).count(), 1);
+    let script = if split {
+        entry.replace(include, &format!("INCLUDE \"{}\"\n", module_path.display()))
     } else {
-        "SECTIONS { .text : { *(.text*) } > SRAM
- .flash.appdesc : { *(.flash.appdesc) } > FLASH_XIP
- .payload.rodata : { *(.psram.runtime.payload) *(.flash_tuning.reference) } > FLASH_XIP }"
-            .to_owned()
+        format!(
+            "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n\
+             SECTIONS {{ .text : {{ *(.text*) }} > SRAM\n .flash.appdesc : {{ *(.flash.appdesc) }} > FLASH_XIP\n .payload.rodata : {{ *(.psram.runtime.payload) *(.flash_tuning.reference) }} > FLASH_XIP }}\n",
+            memory.sram.origin(),
+            memory.sram.length(),
+            memory.flash_xip.origin() + staged.image_segment_header_bytes,
+            memory.flash_xip.length() - staged.image_segment_header_bytes,
+            memory.psram.unwrap().origin(),
+            memory.psram.unwrap().length(),
+            memory.retained.unwrap().origin(),
+            memory.retained.unwrap().length(),
+        )
     };
-    let script = format!(
-        "OUTPUT_ARCH(riscv)\nENTRY(_start)\nMEMORY {{ SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (r) : ORIGIN = {}, LENGTH = {}\n PSRAM (rw) : ORIGIN = {}, LENGTH = {}\n RETAINED (rw) : ORIGIN = {}, LENGTH = {} }}\n{body}\n",
-        memory.sram.origin(),
-        memory.sram.length(),
-        memory.flash_xip.origin() + staged.image_segment_header_bytes,
-        memory.flash_xip.length() - staged.image_segment_header_bytes,
-        memory.psram.unwrap().origin(),
-        memory.psram.unwrap().length(),
-        memory.retained.unwrap().origin(),
-        memory.retained.unwrap().length(),
-    );
     let (_object, object_path) = held("loader-object", &object);
     let (_script, script_path) = held("loader-script", script.as_bytes());
     let output = directory.join("loader.elf");
@@ -421,43 +412,6 @@ fn loader_fixture(
         .current_dir(root())
         .arg("-T")
         .arg(script_path)
-        .arg(format!("--defsym=MMU_PAGE_BYTES={}", staged.mmu_page_bytes))
-        .arg(format!(
-            "--defsym=IMAGE_SEGMENT_HEADER_BYTES={}",
-            staged.image_segment_header_bytes
-        ))
-        .arg(format!(
-            "--defsym=FLASH_TUNING_REFERENCE_BYTES={}",
-            staged.flash_tuning_reference_bytes
-        ))
-        .arg(format!(
-            "--defsym=FLASH_TUNING_PAGE_BYTES={}",
-            staged.flash_tuning_page_bytes
-        ))
-        .arg(format!(
-            "--defsym=ENTRY_LOOP_STEP_BYTES={}",
-            staged.entry_loop_step_bytes
-        ))
-        .arg(format!(
-            "--defsym=IMAGE_SEGMENT_ALIGNMENT_BYTES={}",
-            staged.image_segment_alignment_bytes
-        ))
-        .arg(format!(
-            "--defsym=STACK_ALIGNMENT_BYTES={}",
-            staged.stack_alignment_bytes
-        ))
-        .arg(format!(
-            "--defsym=RETAINED_ORIGIN={}",
-            memory.retained.unwrap().origin()
-        ))
-        .arg(format!(
-            "--defsym=SECOND_STAGE_LOADER_START={}",
-            chain.second_stage_loader_start
-        ))
-        .arg(format!(
-            "--defsym=BOOT_STAGE_WORD={}",
-            profile.facts.boot_stage_word().unwrap()
-        ))
         .arg(&object_path)
         .arg("-o")
         .arg(&output)
@@ -468,7 +422,7 @@ fn loader_fixture(
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    drop((flash, shared));
+    drop(module);
     let linked = std::fs::read(&output).unwrap();
     oer_tools_image_checks::placement::bootstrap(memory.sram, memory.flash_xip, &linked).unwrap();
     if split {

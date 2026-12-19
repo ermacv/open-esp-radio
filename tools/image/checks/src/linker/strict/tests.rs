@@ -27,12 +27,22 @@ fn section(name: &str, symbols: &[&str], bytes: u64) -> InputSection {
     }
 }
 
+fn selected(file: &str, section: &str) -> oer_tools_chip_render::parts::Selected {
+    oer_tools_chip_render::parts::Selected {
+        file: file.into(),
+        section: section.into(),
+    }
+}
+
 #[test]
 fn the_symbol_table_selects_unlikely_and_assembly_sections_without_guessing() {
     for name in [".text.unlikely.unrelated_name", ".assembly_body"] {
         let inputs = [section(name, &["strict", "co_resident"], 12)];
         let plan = Placement::select(&[requested("strict")], &inputs, 12).unwrap();
-        assert_eq!(plan.fragment(), format!("\"actual.o\"(\"{name}\");\n"));
+        assert_eq!(
+            plan.strict().code.into_iter().collect::<Vec<_>>(),
+            [selected("actual.o", name)]
+        );
         assert_eq!(plan.functions[0].other_symbols, ["co_resident"]);
         assert!(plan.linked().render().contains("co_resident"));
         assert!(plan.linked().render().contains("whole input sections"));
@@ -43,7 +53,7 @@ fn the_symbol_table_selects_unlikely_and_assembly_sections_without_guessing() {
 fn shared_sections_are_counted_and_selected_once() {
     let inputs = [section(".assembly_body", &["first", "second"], 12)];
     let plan = Placement::select(&[requested("first"), requested("second")], &inputs, 12).unwrap();
-    assert_eq!(plan.fragment().lines().count(), 1);
+    assert_eq!(plan.strict().code.len(), 1);
     assert_eq!(plan.functions.len(), 2);
     assert_eq!(plan.functions[0].other_symbols, ["second"]);
 }
@@ -91,9 +101,9 @@ fn unsupported_symbol_and_selector_names_fail_naming_the_function() {
 }
 
 #[test]
-fn no_strict_functions_produce_an_empty_fragment_even_without_free_sram() {
+fn no_strict_functions_select_nothing_even_without_free_sram() {
     let plan = Placement::select(&[], &[section(".text", &["ordinary"], 4)], 0).unwrap();
-    assert_eq!(plan.fragment(), "");
+    assert!(plan.strict().code.is_empty());
     assert_eq!(
         plan.linked().summary(),
         "strict code placed by the image linker: 0 functions, 0 bytes\n\
@@ -156,4 +166,17 @@ fn malformed_selection_metadata_is_not_silently_ignored() {
     assert!(Placement::read(&fs, directory).is_err());
     fs.put(&directory.join(PLACEMENT), &[0xff]).unwrap();
     assert!(Placement::read(&fs, directory).is_err());
+}
+
+#[test]
+fn a_link_part_selects_its_placement_exactly() {
+    let inputs = [section(".assembly_body", &["strict"], 12)];
+    let plan = Placement::select(&[requested("strict")], &inputs, 12).unwrap();
+    let part = "  .strict.text :\n  {\n    \"actual.o\"(\".assembly_body\");\n  } > SRAM\n";
+    assert!(plan.selected_by(part.as_bytes()));
+    // Another selection, none, or bytes that are no text.
+    assert!(!plan.selected_by(part.replace("actual.o", "other.o").as_bytes()));
+    assert!(!plan.selected_by(b"STACK_HART0_BYTES = 0x4000;\n"));
+    assert!(!plan.selected_by(&[0xff]));
+    assert!(Placement::default().selected_by(b"STACK_HART0_BYTES = 0x4000;\n"));
 }

@@ -87,7 +87,7 @@ fails it, and so does a stale entry.
 | | That a moved site raises no crate's count, and what new `unsafe` replaces | review |
 | Execution | `interrupt_table!`'s compile-time refusals: two executors on one level and core, a hardware entry on its executor's level | build |
 | | The image's interrupt check (`cargo fw build`): each entry's class, strict code without a task poll or a waker call, placement in SRAM or ROM; the critical-section gate (`critical-section.txt`) | build |
-| | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (`strict-rodata.x`, `strict-data.x`, `strict-bss.x`) | build |
+| | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
 | | Lint `await_holding_invalid_type`: `clippy.toml` names the critical section's guards (`critical_section::CriticalSection`, `critical_section::RestoreState`), and no `.await` holds one | build |
 | | `clippy.toml` bans `core::hint::spin_loop`; `layers.rs`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
 | | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
@@ -118,7 +118,7 @@ fails it, and so does a stale entry.
 | Tests | That a test is hermetic (no file it creates, no program it starts but the package's own binary and the pinned toolchain's), checks behaviour and takes its time from `oer-portable-time-virtual` | review |
 | | That a test ends when the code it checks is broken: its own waits are bounded, and what did not come is a failed assertion | review |
 | Generated files | The build scripts' outputs, made at every build | build |
-| | The PAC (`generated.rs`) and `dma-window.x` against the model: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
+| | The PAC (`generated.rs`) and the linker scripts (`runtime.x`, `bootstrap.x`, `module.x`) against the model and the facts: `tools/test/layers/tests/committed_register_outputs.rs` renders them and fails on a difference | build |
 | Sources | `effective_licenses.rs`: the license of every crate an Apache consumer reaches | build |
 | | No vendor binary, disassembly or credential in git; facts only from unlicensed sources | review |
 | | That a vendor's operation which looks redundant carries its `REDUNDANT:` mark with its evidence and what is not known, and that a mark changes nothing | review |

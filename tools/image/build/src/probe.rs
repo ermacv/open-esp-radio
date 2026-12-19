@@ -445,9 +445,7 @@ mod tests {
             SymbolScope,
             write::{Object, Symbol, SymbolSection},
         };
-        use oer_tools_image_checks::linker::strict::{
-            FRAGMENTS, Fingerprint, PLACEMENT, Placement,
-        };
+        use oer_tools_image_checks::linker::strict::{Fingerprint, PARTS, PLACEMENT, Placement};
 
         let fs = oer_tools_os_durable::Memory::new();
         let root = Path::new("/probes");
@@ -502,8 +500,8 @@ mod tests {
             toml::to_string(&placement).unwrap().as_bytes(),
         )
         .unwrap();
-        for (fragment, text) in FRAGMENTS.into_iter().zip(placement.fragments()) {
-            fs.put(&root.join(fragment), text.as_bytes()).unwrap();
+        for (part, text) in PARTS.into_iter().zip(crate::strict::parts_of(&placement)) {
+            fs.put(&root.join(part), text.as_bytes()).unwrap();
         }
         for fresh in [false, true] {
             let messages = [

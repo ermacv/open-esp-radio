@@ -132,8 +132,9 @@ pub(crate) fn cargo(
             files::RUNTIME_ELF,
         )?;
         {
-            use oer_tools_image_checks::linker::strict::{FRAGMENTS, PLACEMENT, SPEC_FILE};
-            for file in FRAGMENTS.into_iter().chain([PLACEMENT, SPEC_FILE]) {
+            use oer_tools_image_checks::linker::strict::{PARTS, PLACEMENT, SPEC_FILE};
+            let parts = if strict { &PARTS[..] } else { &[] };
+            for file in parts.iter().copied().chain([PLACEMENT, SPEC_FILE]) {
                 if !output.join(file).is_file() {
                     return Err(format!("the runtime linker did not produce {file}").into());
                 }

@@ -383,8 +383,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   cores, an ISA extension, a ROM function) has one source of truth in the
   chip facts and the register model, each value with its `SOURCE:`. Code,
   linker scripts and tables where a person could err (vector tables, the
-  binding of a line to its source and handler, memory layout, `--defsym`,
-  stack placement) are generated from that source; only what the facts
+  binding of a line to its source and handler, memory layout, stack
+  placement) are generated from that source; only what the facts
   cannot express is written by hand.
 - **Hardware access.** MMIO only through typed PAC accessors. A missing field
   is added to `chips/<chip>/registers/` and regenerated (`cargo registers
@@ -440,10 +440,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `chips/*/vendor/facts/**/*.toml` (including TOML files directly in
   `facts/`) are never read whole or edited by hand: grep them by path,
   regenerate them. `cargo registers generate --chip <chip>` renders the PAC
-  and `chips/*/platform/layout/linker/dma-window.x`; the linker fragment may
-  be read, never edited. Its inputs are `chips/<chip>/registers/chip.toml`,
-  `types/`, `layouts/`, `evidence/` and the schema-7 `policy.toml`. The
-  same command renders, from the family's `[[sections]]`
+  from `chips/<chip>/registers/chip.toml`, `types/`, `layouts/`,
+  `evidence/` and the schema-7 `policy.toml`, and the chip's linker
+  scripts (`chips/*/platform/layout/linker/`: `runtime.x`, `bootstrap.x`
+  and each module's `modules/<module>/module.x`) from the chip's facts,
+  the family's link rows (`[link]` of `chips/family/facts/layers/family.toml`)
+  and the model's DMA pointer bits; the scripts may be read, never edited.
+  The same command renders, from the family's `[[sections]]`
   (`chips/family/facts/layers/family.toml`), the boot chain's
   `chips/family/platform/layout/src/generated/zeroed-regions.rs` and
   `chips/family/platform/bootstrap/src/generated/entry.s`, and from the

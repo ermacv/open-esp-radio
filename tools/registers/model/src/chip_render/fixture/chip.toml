@@ -52,9 +52,7 @@ sources = ["SRC_HEADER"]
 
 [[ram-regions]]
 name = "dma-window"
-base = 0x40800000
-size = 0x10000
-sources = ["SRC_HEADER"]
+memory = "internal-sram"
 
 [[layout-placements]]
 layout = "RX_DESCRIPTOR"

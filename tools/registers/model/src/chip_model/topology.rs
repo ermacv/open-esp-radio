@@ -51,6 +51,39 @@ impl Geometry {
     }
 }
 
+/// What the register model takes from the chip's facts: the geometry
+/// its symbols name, and the places of the memory map a RAM region names
+/// (`[[ram-regions]] memory = "internal-sram"`). The default is a chip
+/// without facts.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    /// The harts and the CLIC's lines and control bits, none for a chip
+    /// without `[interrupts]`.
+    pub geometry: Option<Geometry>,
+    /// The places of the facts' memory map, with their bounds and kinds.
+    pub memory: Vec<FactsMemory>,
+}
+
+/// A place of the facts' memory map (`[memory]`, `[memory.attributes]`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FactsMemory {
+    pub place: oer_tools_chip_facts::MemoryPlace,
+    pub base: u64,
+    pub size: u64,
+    pub kind: oer_tools_chip_facts::RegionKind,
+}
+
+impl Facts {
+    /// The place `place` of the memory map, none where the facts do not
+    /// state it.
+    pub fn memory(&self, place: oer_tools_chip_facts::MemoryPlace) -> Option<FactsMemory> {
+        self.memory
+            .iter()
+            .copied()
+            .find(|memory| memory.place == place)
+    }
+}
+
 pub(super) fn resolve(
     text: &str,
     geometry: Option<Geometry>,

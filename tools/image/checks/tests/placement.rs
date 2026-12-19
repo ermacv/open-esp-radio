@@ -3,13 +3,12 @@
     clippy::panic,
     reason = "test code: a test may panic"
 )]
-//! The shared bootstrap script (`bootstrap/sections.x`, with the flash
-//! sections it includes) laid out by the pinned lld, and the placement
-//! check's verdict on its output. The scripts are the checkout's, taken at
-//! compile time; they, the objects and the script that includes them are
-//! held in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and
-//! lld writes only its output, into a build directory of this process
-//! under `CARGO_TARGET_TMPDIR`.
+//! The S31's bootstrap script (`bootstrap.x`, with the module's part it
+//! includes) laid out by the pinned lld, and the placement check's verdict
+//! on its output. The scripts are the checkout's generated ones, taken at
+//! compile time; they and the objects are held in memory (memfds lld reads
+//! by their `/proc/<pid>/fd` paths), and lld writes only its output, into a
+//! build directory of this process under `CARGO_TARGET_TMPDIR`.
 
 mod build;
 
@@ -23,35 +22,33 @@ use object::{
 use oer_tools_chip_facts::Region;
 use oer_tools_image_checks::placement::bootstrap;
 
-const SRAM: Region = match Region::new(0x2f00_0000, 0x1000) {
-    Ok(region) => region,
-    Err(_) => panic!("valid region"),
-};
-const FLASH: Region = match Region::new(0x40000000, 0x20000) {
-    Ok(region) => region,
-    Err(_) => panic!("valid region"),
-};
+/// The bootstrap's SRAM and flash text, as its script lays them out.
+fn regions() -> (Region, Region) {
+    let (layout, _) = oer_tools_chip_render::StagedLayout::tracked("esp32s31").unwrap();
+    (layout.bootstrap_sram, layout.bootstrap_flash_text)
+}
 
-/// The shared bootstrap script with the flash sections it includes, both
+/// The S31's bootstrap script with the module's part it includes, both
 /// from the checkout at compile time, each a memfd lld reads: the script's
 /// path, and the memfds, which must live while lld runs.
 fn shared_script() -> (String, [(std::fs::File, String); 2]) {
-    let flash = held(
-        "flash-sections",
-        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/flash-sections.x")
+    let module = held(
+        "module",
+        include_str!(
+            "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
+        )
+        .as_bytes(),
+    );
+    let include = "INCLUDE \"module.x\"\n";
+    let entry = include_str!("../../../../chips/esp32s31/platform/layout/linker/bootstrap.x");
+    assert_eq!(entry.matches(include).count(), 1);
+    let entry = held(
+        "bootstrap",
+        entry
+            .replace(include, &format!("INCLUDE \"{}\"\n", module.1))
             .as_bytes(),
     );
-    let include = "INCLUDE \"bootstrap/flash-sections.x\"\n";
-    let sections =
-        include_str!("../../../../chips/family/platform/layout/linker/bootstrap/sections.x");
-    assert_eq!(sections.matches(include).count(), 1);
-    let sections = held(
-        "sections",
-        sections
-            .replace(include, &format!("INCLUDE \"{}\"\n", flash.1))
-            .as_bytes(),
-    );
-    (sections.1.clone(), [sections, flash])
+    (entry.1.clone(), [entry, module])
 }
 
 /// Two objects model an entry calling an out-of-line dependency, linked
@@ -100,10 +97,13 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     );
     dependency.append_section_data(code, &0x00008067_u32.to_le_bytes(), 4);
     dependency.add_symbol(symbol("dependency_helper", SymbolSection::Section(code), 4));
+    // The flash timing sweep's reference is as long as its facts say.
+    let (layout, _) = oer_tools_chip_render::StagedLayout::tracked("esp32s31").unwrap();
+    let reference = layout.flash_tuning_reference_bytes as usize;
     for (section, name, size) in [
         (".rodata.dependency_constant", "dependency_constant", 4),
         (".psram.runtime.payload", "payload", 32),
-        (".flash_tuning.reference", "reference", 32),
+        (".flash_tuning.reference", "reference", reference),
     ] {
         let section = dependency.add_section(
             Vec::new(),
@@ -122,39 +122,24 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
     }
     let dependency = held("dependency", &dependency.write().unwrap());
 
-    let memory = format!(
-        "ENTRY(_start)\nMEMORY {{\n SRAM (rwx) : ORIGIN = {}, LENGTH = {}\n FLASH_XIP (rx) : ORIGIN = 0x40000000, LENGTH = 128K\n PSRAM (rw) : ORIGIN = 0x50000000, LENGTH = 64K\n RETAINED (rw) : ORIGIN = 0x21000000, LENGTH = 256\n}}\n",
-        SRAM.origin(),
-        SRAM.length(),
-    );
     let extra_script = extra.map_or_else(String::new, |(name, _)| {
         format!("SECTIONS {{ {name} : {{ *({name}) }} > FLASH_XIP }}")
     });
     let (shared, _held) = shared_script();
-    let script = held(
-        "fixture",
-        format!("{memory}INCLUDE \"{shared}\"\n{extra_script}\n").as_bytes(),
-    );
+    let extra_script = held("extra", extra_script.as_bytes());
     let build = Build::new(&format!("placement-{name}"), OnFailure::Remove);
     let output = build.case("link").join("bootstrap.elf");
     let result = std::process::Command::new(
         oer_tools_repository_toolchain::lld(oer_tools_os_process::Parent::test_owner()).unwrap(),
     )
     .current_dir(build::root())
-    .arg("-T")
-    .arg(&script.1)
     .args([
-        "--defsym=MMU_PAGE_BYTES=4096",
-        "--defsym=IMAGE_SEGMENT_HEADER_BYTES=32",
-        "--defsym=FLASH_TUNING_REFERENCE_BYTES=32",
-        "--defsym=FLASH_TUNING_PAGE_BYTES=4096",
-        "--defsym=ENTRY_LOOP_STEP_BYTES=4",
-        "--defsym=IMAGE_SEGMENT_ALIGNMENT_BYTES=4",
-        "--defsym=STACK_ALIGNMENT_BYTES=16",
-        "--defsym=RETAINED_ORIGIN=0x21000000",
-        "--defsym=BOOT_STAGE_WORD=0x210000fc",
+        "-T",
+        &shared,
+        "-T",
+        &extra_script.1,
+        "--orphan-handling=error",
     ])
-    .arg(format!("--defsym=SECOND_STAGE_LOADER_START={}", SRAM.end()))
     .arg(&entry.1)
     .arg(&dependency.1)
     .arg("-o")
@@ -172,8 +157,9 @@ fn linked(name: &str, extra: Option<(&str, SectionKind)>) -> Vec<u8> {
 #[test]
 fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
     let bytes = linked("sram", None);
+    let (sram, flash) = regions();
     assert!(
-        bootstrap(SRAM, FLASH, &bytes)
+        bootstrap(sram, flash, &bytes)
             .unwrap()
             .render()
             .contains("result=PASS")
@@ -182,13 +168,13 @@ fn the_bootstrap_script_places_out_of_line_code_and_constants_in_sram() {
     for name in ["_start", "dependency_helper", "dependency_constant"] {
         let symbol = elf.symbol(name).unwrap();
         assert!(
-            SRAM.contains_range(symbol.address, symbol.address.saturating_add(symbol.size)),
+            sram.contains_range(symbol.address, symbol.address.saturating_add(symbol.size)),
             "{name}"
         );
     }
     for name in ["payload", "reference"] {
         assert!(
-            !SRAM.contains_range(
+            !sram.contains_range(
                 elf.symbol(name).unwrap().address,
                 elf.symbol(name).unwrap().address.saturating_add(1)
             ),
@@ -217,7 +203,8 @@ fn flash_data_requires_an_exact_allowlisted_section_and_never_allows_code_or_wri
     .enumerate()
     {
         let bytes = linked(&format!("flash-{case}"), Some((name, kind)));
-        let result = bootstrap(SRAM, FLASH, &bytes);
+        let (sram, flash) = regions();
+        let result = bootstrap(sram, flash, &bytes);
         assert_eq!(result.is_ok(), allowed, "{name} {kind:?}: {result:?}");
         if let Err(error) = result {
             assert!(error.to_string().contains(name), "{error}");

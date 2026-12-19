@@ -347,6 +347,7 @@ impl StackBounds {
     pub fn bootstrap() -> Result<Self> {
         let [bottom, top] = oer_tools_chip_facts::sections::family()
             .map_err(|error| error.to_string())?
+            .sections
             .into_iter()
             .find(|section| {
                 section.image == oer_tools_chip_facts::sections::SectionImage::Bootstrap
@@ -1453,6 +1454,7 @@ mod tests {
         let bootstrap = StackRoot::bootstrap(policy.bootstrap_stack.as_ref().unwrap()).unwrap();
         let span = oer_tools_chip_facts::sections::family()
             .unwrap()
+            .sections
             .into_iter()
             .find(|section| {
                 section.image == oer_tools_chip_facts::sections::SectionImage::Bootstrap

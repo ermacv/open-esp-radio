@@ -1,7 +1,7 @@
-//! The committed outputs of the S31's register model, the PAC
-//! (`chips/esp32s31/pac/src/generated.rs`) and the DMA-window linker
-//! fragment (`chips/esp32s31/platform/layout/linker/dma-window.x`), are
-//! the ones the generator renders from the model now: what
+//! The committed outputs of the S31's register model and facts, the PAC
+//! (`chips/esp32s31/pac/src/generated.rs`) and the linker scripts
+//! (`chips/esp32s31/platform/layout/linker/`: `runtime.x`, `bootstrap.x`,
+//! `modules/<module>/module.x`), are the ones the generator renders now: what
 //! `cargo registers generate --check` compares.
 //!
 //! The checkout is the subject, read through `Host`. The generator renders
@@ -39,9 +39,16 @@ fn the_committed_register_outputs_are_the_rendered_ones() {
         "{} is not the rendered PAC: run `cargo registers generate --chip esp32s31`",
         outputs.pac.display()
     );
-    assert!(
-        committed(&outputs.linker) == rendered.linker,
-        "{} is not the rendered fragment: run `cargo registers generate --chip esp32s31`",
-        outputs.linker.display()
-    );
+    let module = outputs.modules.join(&rendered.module).join("module.x");
+    for (path, text) in [
+        (&outputs.runtime_script, &rendered.scripts.runtime),
+        (&outputs.bootstrap_script, &rendered.scripts.bootstrap),
+        (&module, &rendered.scripts.module),
+    ] {
+        assert!(
+            committed(path) == *text,
+            "{} is not the rendered script: run `cargo registers generate --chip esp32s31`",
+            path.display()
+        );
+    }
 }

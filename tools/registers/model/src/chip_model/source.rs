@@ -657,7 +657,7 @@ pub struct RootFile {
     #[serde(default)]
     pub analog_i2c: AnalogSpace,
     #[serde(default)]
-    pub ram_regions: Vec<RamRegion>,
+    pub ram_regions: Vec<RamRegionRow>,
     #[serde(default)]
     pub layout_placements: Vec<LayoutPlacement>,
 }
@@ -799,14 +799,57 @@ pub struct AnalogInstance {
     pub routes: Vec<crate::analog::Route>,
 }
 
-/// A RAM region memory layouts are placed in.
+/// A RAM region memory layouts are placed in, as the root writes it: a
+/// place of the chip facts' memory map by its name (`memory`), whose
+/// bounds are the facts', or a region stated by its bounds in a `view`,
+/// with its `sources`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RamRegionRow {
+    pub name: String,
+    #[serde(default)]
+    pub memory: Option<oer_tools_chip_facts::MemoryPlace>,
+    #[serde(default)]
+    pub view: Option<AddressView>,
+    #[serde(default)]
+    pub base: Option<u64>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub sources: Vec<String>,
+}
+
+/// Whose address a stated region's base is.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum AddressView {
+    /// The CPU's: an address of its memory map.
+    Cpu,
+    /// A bus master's own, the instance named (`{ bus = "WIFI_MAC" }`): the
+    /// same memory may lie elsewhere in the CPU's map, or nowhere in it.
+    Bus(String),
+}
+
+/// A RAM region memory layouts are placed in, resolved: its bounds and
+/// where they come from.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RamRegion {
     pub name: String,
     pub base: u64,
     pub size: u64,
-    pub sources: Vec<String>,
+    pub origin: RegionOrigin,
+}
+
+/// Where a RAM region's bounds come from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RegionOrigin {
+    /// The chip facts' place of this name, in the CPU's view.
+    Facts(oer_tools_chip_facts::MemoryPlace),
+    /// The root's own statement, in its view, with its sources.
+    Stated {
+        view: AddressView,
+        sources: Vec<String>,
+    },
 }
 
 /// The RAM regions one memory layout lies in.

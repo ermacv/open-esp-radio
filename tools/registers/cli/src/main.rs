@@ -10,7 +10,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 #[derive(Parser)]
-#[command(about = "Validate a chip's register model and generate its PAC and linker fragment")]
+#[command(about = "Validate a chip's register model and generate its PAC and linker scripts")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -23,9 +23,10 @@ enum Command {
         #[arg(long)]
         chip: String,
     },
-    /// Render the chip's thin PAC (`chips/<chip>/pac/src/generated.rs`) and
-    /// DMA-window linker fragment (`chips/<chip>/platform/layout/linker/dma-window.x`)
-    /// from its register model; with `--check`, compare instead of writing.
+    /// Render the chip's thin PAC (`chips/<chip>/pac/src/generated.rs`) from
+    /// its register model and its linker scripts
+    /// (`chips/<chip>/platform/layout/linker/`) from its facts; with
+    /// `--check`, compare instead of writing.
     Generate {
         #[arg(long)]
         chip: String,

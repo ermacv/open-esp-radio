@@ -6,7 +6,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use crate::{Facts, Result};
-use crate::{PmaAccess, PmaCsrs, PmaPlace, PmaRange, PmaRegion, RegionAccess, RegionName};
+use crate::{PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess};
 
 /// One programmed entry: its byte end (the address CSR holds it shifted) and
 /// configuration. The entry covers the previous entry's end, or zero, up to
@@ -183,24 +183,11 @@ impl Pma {
 fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAccess, bool)> {
     match range {
         PmaRange::Region(PmaRegion { name, region }) => {
-            let (bounds, attributes) = match *region {
-                PmaPlace::InternalSram => (
-                    memory.internal_sram,
-                    memory.attributes.get(&RegionName::Sram).copied(),
-                ),
-                PmaPlace::Mapped(region) => {
-                    let mapped = memory
-                        .regions()
-                        .into_iter()
-                        .find(|mapped| mapped.name == region)
-                        .ok_or_else(|| {
-                            format!("PMA range `{name}` names no mapped region `{region}`")
-                        })?;
-                    (mapped.region, Some(mapped.attributes))
-                }
-            };
-            let attributes = attributes
-                .ok_or_else(|| format!("PMA range `{name}`: its region has no attributes"))?;
+            let (bounds, attributes) = memory.place(*region).ok_or_else(|| {
+                format!(
+                    "PMA range `{name}` names `{region}`, which the chip maps without attributes"
+                )
+            })?;
             let access = match attributes.access {
                 RegionAccess::Rwx => PmaAccess::Rwx,
                 RegionAccess::Rx => PmaAccess::Rx,
@@ -214,8 +201,8 @@ fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAcc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PmaBounds;
     use crate::tests::tracked;
+    use crate::{MemoryPlace, PmaBounds, RegionName};
     use alloc::string::ToString;
 
     #[test]
@@ -349,7 +336,7 @@ mod tests {
             range("name = 'a'\nregion = 'sram'\n"),
             Ok(PmaRange::Region(PmaRegion {
                 name: "a".into(),
-                region: PmaPlace::Mapped(RegionName::Sram),
+                region: MemoryPlace::Mapped(RegionName::Sram),
             }))
         );
         assert_eq!(
@@ -362,7 +349,7 @@ mod tests {
             range("name = 'a'\nregion = 'internal-sram'\n"),
             Ok(PmaRange::Region(PmaRegion {
                 name: "a".into(),
-                region: PmaPlace::InternalSram,
+                region: MemoryPlace::InternalSram,
             }))
         );
         for text in [

@@ -3,13 +3,13 @@
     clippy::panic,
     reason = "test code: a test may panic"
 )]
-//! The strict placement's fragment laid out by the pinned lld: two
-//! handlers of one interrupt level, which the interrupt check places as
-//! strict code, both move into SRAM. The pinned rustc compiles the fixture
-//! from its standard input into a build directory of this process under
-//! `CARGO_TARGET_TMPDIR`; lld links that output, and the test reads it to
-//! select the sections. The archive, the link script and the fragments are
-//! held in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and
+//! The strict placement laid out by the pinned lld through the link's part
+//! (`oer_tools_chip_render::parts::link`): two handlers of one interrupt
+//! level, which the interrupt check places as strict code, both move into
+//! SRAM. The pinned rustc compiles the fixture from its standard input
+//! into a build directory of this process under `CARGO_TARGET_TMPDIR`; lld
+//! links that output, and the test reads it to select the sections. The
+//! archive, the link script and the part are held in memory (memfds lld reads by their `/proc/<pid>/fd` paths), and
 //! lld writes only its output there.
 
 use std::{
@@ -122,50 +122,50 @@ fn archive(bytes: &[u8]) -> Vec<u8> {
     archive
 }
 
-/// `input` linked by the pinned lld into `output` with `fragment` as the
-/// SRAM section's selectors; the linked bytes.
-fn link(input: &str, fragment: &str, output: &Path) -> Vec<u8> {
-    link_with(
-        input,
-        &[
-            fragment.to_owned(),
-            String::new(),
-            String::new(),
-            String::new(),
-        ],
-        output,
+/// `input` linked by the pinned lld into `output` with the link's part of
+/// `strict`, whose sections follow the anchors the family's insert rows
+/// name, in SRAM; the linked bytes.
+fn link(input: &str, strict: &oer_tools_chip_render::parts::Strict, output: &Path) -> Vec<u8> {
+    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
+    let rows = oer_tools_chip_facts::sections::family().unwrap();
+    let part = oer_tools_chip_render::parts::link(
+        &facts,
+        &rows,
+        &oer_tools_chip_render::parts::LinkData {
+            stacks: Vec::new(),
+            strict: strict.clone(),
+        },
     )
-}
-
-/// `input` linked by the pinned lld into `output` with `fragments`, the
-/// placement's, as the selectors of the SRAM sections of code, read-only
-/// data, carried data and zero-filled data; the linked bytes.
-fn link_with(input: &str, fragments: &[String; 4], output: &Path) -> Vec<u8> {
-    let [text, rodata, data, bss] = fragments;
-    let text = held("strict-text", text.as_bytes());
-    let rodata = held("strict-rodata", rodata.as_bytes());
-    let data = held("strict-data", data.as_bytes());
-    let bss = held("strict-bss", bss.as_bytes());
+    .unwrap();
+    let part = held("link.x", part.as_bytes());
+    // The entry includes the part before its own sections, as the runtime's
+    // does: the part's selectors are matched first.
     let script = held(
-        "link",
+        "entry",
         format!(
-            "ENTRY(worst_handler)\nSECTIONS {{ \
-             .isr.text 0x20000000 : {{ INCLUDE \"{}\" }} \
-             .critical.rodata 0x20000400 : {{ INCLUDE \"{}\" }} \
-             .critical.data 0x20000800 : {{ INCLUDE \"{}\" }} \
-             .critical.bss 0x20000c00 (NOLOAD) : {{ INCLUDE \"{}\" }} \
-             .text 0x50000000 : {{ *(.text .text.*) }} \
-             .rodata : {{ *(.rodata .rodata.* .srodata .srodata.*) }} \
-             .data : {{ *(.data .data.* .sdata .sdata.*) }} \
-             .bss (NOLOAD) : {{ *(.bss .bss.* .sbss .sbss.*) }} }}\n",
-            text.1, rodata.1, data.1, bss.1
+            "ENTRY(worst_handler)\nINCLUDE \"{}\"\nMEMORY {{ \
+          SRAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x1000 \
+          RUNTIME_PSRAM (rwx) : ORIGIN = 0x50000000, LENGTH = 0x10000 }}\n\
+          SECTIONS {{ \
+          .isr.text : {{ *(.isr.text) }} > SRAM \
+          .isr.end : {{ }} > SRAM \
+          .critical.rodata : {{ *(.critical.rodata) }} > SRAM \
+          .critical.rodata.end : {{ }} > SRAM \
+          .critical.data : {{ *(.critical.data) }} > SRAM \
+          .critical.data.end : {{ }} > SRAM \
+          .critical.bss (NOLOAD) : {{ *(.critical.bss) }} > SRAM \
+          .critical.bss.end (NOLOAD) : {{ }} > SRAM \
+          .text : {{ *(.text .text.*) }} > RUNTIME_PSRAM \
+          .rodata : {{ *(.rodata .rodata.* .srodata .srodata.*) }} > RUNTIME_PSRAM \
+          .data : {{ *(.data .data.* .sdata .sdata.*) }} > RUNTIME_PSRAM \
+          .bss (NOLOAD) : {{ *(.bss .bss.* .sbss .sbss.*) }} > RUNTIME_PSRAM }}\n",
+            part.1
         )
         .as_bytes(),
     );
     let result = Command::new(oer_tools_repository_toolchain::lld(Parent::test_owner()).unwrap())
         .current_dir(build::root())
-        .arg("-T")
-        .arg(&script.1)
+        .args(["-T", &script.1])
         .arg(input)
         .arg("-o")
         .arg(output)
@@ -189,7 +189,8 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
     let output = directory.join("image.elf");
     // Exercise both direct objects and archive-qualified input selectors.
     for input in [object.to_str().unwrap(), archived.1.as_str()] {
-        let first_bytes = link(input, "", &output);
+        let none = oer_tools_chip_render::parts::Strict::default();
+        let first_bytes = link(input, &none, &output);
         let first = oer_tools_analysis_elf::Executable::read(&first_bytes).unwrap();
         let handlers = ["worst_handler", "other_handler"].map(|name| {
             let function = first.symbol(name).unwrap();
@@ -227,8 +228,14 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             })
             .collect();
         let mut plan = select(&requests, &sections, 4096).unwrap();
-        assert!(plan.fragment().contains(".text.unlikely.actual_section"));
-        let second_bytes = link(input, &plan.fragment(), &output);
+        let strict = plan.strict();
+        assert!(
+            strict
+                .code
+                .iter()
+                .any(|selected| selected.section.contains(".text.unlikely.actual_section"))
+        );
+        let second_bytes = link(input, &strict, &output);
         let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
         for handler in &handlers {
             let symbol = second.symbol(&handler.names[0]).unwrap();
@@ -257,7 +264,8 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
     let archived = held("libfixture.a", &archive(&std::fs::read(&object).unwrap()));
     let output = directory.join("image.elf");
     for input in [object.to_str().unwrap(), archived.1.as_str()] {
-        let first_bytes = link(input, "", &output);
+        let none = oer_tools_chip_render::parts::Strict::default();
+        let first_bytes = link(input, &none, &output);
         let first = oer_tools_analysis_elf::Executable::read(&first_bytes).unwrap();
         let named = |elf: &oer_tools_analysis_elf::Executable<'_>, part: &str| {
             elf.symbols()
@@ -285,12 +293,15 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
         let plan = select_data(&reached, &first_bytes, &sections).unwrap();
         assert!(plan.unplaced.is_empty(), "{:?}", plan.unplaced);
         assert_eq!(plan.objects.len(), 3, "{:?}", plan.objects);
-        let fragments = plan.fragments();
-        assert!(fragments[0].is_empty());
-        assert!(fragments[1].contains("TABLE") && !fragments[1].contains("LAST"));
-        assert!(fragments[2].contains("LAST"));
-        assert!(fragments[3].contains("COUNTS"));
-        let second_bytes = link_with(input, &fragments, &output);
+        let strict = plan.strict();
+        let holds =
+            |kind: &std::collections::BTreeSet<oer_tools_chip_render::parts::Selected>,
+             part: &str| kind.iter().any(|selected| selected.section.contains(part));
+        assert!(strict.code.is_empty());
+        assert!(holds(&strict.constants, "TABLE") && !holds(&strict.constants, "LAST"));
+        assert!(holds(&strict.data, "LAST"));
+        assert!(holds(&strict.zeroed, "COUNTS"));
+        let second_bytes = link(input, &strict, &output);
         let second = oer_tools_analysis_elf::Executable::read(&second_bytes).unwrap();
         for part in ["TABLE", "LAST", "COUNTS"] {
             assert!(

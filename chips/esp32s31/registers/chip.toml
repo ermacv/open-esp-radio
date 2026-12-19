@@ -2157,11 +2157,11 @@ read-select = 32768
 read-mask-bits = 24
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
+# The DMA window: the facts' internal SRAM, whose kind is `dma`
+# (chips/esp32s31/facts/chip.toml `[memory]`, `[memory.attributes]`).
 [[ram-regions]]
 name = "dma-window"
-base = 0x2f000000
-size = 0x80000
-sources = ["ESP_IDF_4D59230D_S31_SOC_DMA_WINDOW"]
+memory = "internal-sram"
 
 [[layout-placements]]
 layout = "WIFI_RX_DMA_DESCRIPTOR"
@@ -2241,12 +2241,14 @@ resets = [{ role = "module", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_AES_
 # SOURCE: BLOB_MAC_BEACON_RX_MEMORY_20261103. No allocator or alias access owner is exposed.
 [[ram-regions]]
 name = "wifi-beacon-apb"
+view = "cpu"
 base = 0x20106000
 size = 0x400
 sources = ["BLOB_MAC_BEACON_RX_MEMORY_20261103"]
 
 [[ram-regions]]
 name = "wifi-beacon-dma"
+view = { bus = "WIFI_MAC" }
 base = 0x408f0000
 size = 0x400
 sources = ["BLOB_MAC_BEACON_RX_MEMORY_20261103"]

@@ -55,36 +55,19 @@ mod tests {
 
     use super::*;
 
-    const SCRIPT: &str = include_str!("../linker/runtime/sections.x");
-    /// The chip has a DMA window; the generator tests cover an unknown window.
-    const WINDOWS: &[(&str, &str)] = &[(
-        "esp32s31",
-        include_str!("../../../../esp32s31/platform/layout/linker/dma-window.x"),
-    )];
+    /// The runtime's entry script, rendered from the same family rows as
+    /// the regions (`cargo registers generate`).
+    const SCRIPT: &str = include_str!("../../../../esp32s31/platform/layout/linker/runtime.x");
 
-    #[test]
-    fn dma_storage_is_checked_against_the_generated_window() {
-        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat(SCRIPT).contains("INCLUDE dma-window.x"), "{SCRIPT}");
-        for (chip, window) in WINDOWS {
-            let script = flat(window);
-            for check in [
-                "__runtime_dma_data_start >= DMA_WINDOW_ORIGIN",
-                "__runtime_dma_bss_end <= DMA_WINDOW_ORIGIN + DMA_WINDOW_LENGTH",
-                "(__runtime_dma_data_start & ((1 << DMA_ADDRESS_LOW_BITS) - 1)) != 0",
-                "(__runtime_dma_data_start >> DMA_ADDRESS_LOW_BITS) == ((__runtime_dma_bss_end - 1) >> DMA_ADDRESS_LOW_BITS)",
-            ] {
-                assert!(script.contains(check), "{chip}: {check}");
-            }
-        }
+    /// The output section a line opens: `.name <address> [(NOLOAD)] : …`.
+    fn opens(line: &str) -> Option<&str> {
+        let name = line.split_whitespace().next()?;
+        (name.starts_with('.') && line.contains(" :")).then_some(name)
     }
 
     /// The body of output section `name` and whether it is `NOLOAD`.
     fn output_section(name: &str) -> Option<(bool, &'static str)> {
-        let header = SCRIPT.lines().find(|line| {
-            let line = line.trim_start();
-            line.split_whitespace().next() == Some(name) && line.trim_end().ends_with(':')
-        })?;
+        let header = SCRIPT.lines().find(|line| opens(line) == Some(name))?;
         let start = SCRIPT.find(header)? + header.len();
         let open = start + SCRIPT.get(start..)?.find('{')?;
         let close = open + SCRIPT.get(open..)?.find('}')?;
@@ -127,8 +110,11 @@ mod tests {
                 "{}",
                 region.start
             );
+            // A range that continues ends in its closing output.
+            let end = std::format!("{} = ABSOLUTE(.)", region.end);
+            let closing = output_section(&std::format!("{}.end", region.output));
             assert!(
-                body.contains(&std::format!("{} = ABSOLUTE(.)", region.end)),
+                body.contains(&end) || closing.is_some_and(|(_, body)| body.contains(&end)),
                 "{}",
                 region.end
             );
@@ -138,11 +124,9 @@ mod tests {
     #[test]
     fn every_noload_section_with_a_bss_range_is_listed() {
         for line in SCRIPT.lines() {
-            let line = line.trim_start();
-            if !line.contains("(NOLOAD)") || !line.trim_end().ends_with(':') {
+            let Some(name) = opens(line).filter(|_| line.contains("(NOLOAD)")) else {
                 continue;
-            }
-            let name = line.split_whitespace().next().unwrap();
+            };
             let (_, body) = output_section(name).unwrap();
             if body.contains("bss_start = ABSOLUTE(.)") {
                 assert!(

@@ -49,5 +49,5 @@ reason = "Vectors::vector_tables generates immutable typed Rust MTVT rows from t
 [[reviewed]]
 symbols = ["__bootstrap_trap_start", "__bootstrap_text_start"]
 category = "linker-label"
-source = "chips/family/platform/layout/linker/bootstrap/sections.x"
-reason = "Bootstrap SRAM section boundaries contain no instructions of their own. The code they precede is analysed under its own symbols."
+source = "chips/family/facts/layers/family.toml"
+reason = "Bootstrap SRAM section boundaries ([[link.outputs]], rendered into each chip's bootstrap.x) contain no instructions of their own. The code they precede is analysed under its own symbols."

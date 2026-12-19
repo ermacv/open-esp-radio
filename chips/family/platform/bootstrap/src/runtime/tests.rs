@@ -20,7 +20,6 @@ const LAYOUT: Layout = Layout {
     harts: 1,
     boot_hart: 0,
     flash_tuning_reference_bytes: 0,
-    rom_script: "",
     bootstrap_flash_text: Region::new(0x4000_0010, 0xff0).expect("fixture region"),
     runtime_psram: Region::new(0x5000_0200, 512).expect("fixture region"),
 };

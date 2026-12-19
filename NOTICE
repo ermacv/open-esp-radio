@@ -165,7 +165,7 @@ Source:    https://github.com/esp-rs/esp-hal, ld/riscv/hal-defaults.x
 Copyright: the esp-rs contributors
 License:   MIT OR Apache-2.0
 
-chips/family/platform/layout/linker/runtime/link.x repeats its
+tools/chip/render/src/vectors.rs (`linker_defaults`) repeats its
 PROVIDE(interruptN = DefaultHandler) symbol interface.
 
 From the pinned fork https://github.com/ermacv/esp-hal at

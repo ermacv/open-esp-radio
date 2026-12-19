@@ -210,7 +210,8 @@ reviews for nonexistent entities, duplicate reviews and an explicit review
 identical to its applicable default are errors.
 
 The root's `[[ram-regions]]` hold the RAM regions the layouts name
-(`dma-window`), so the DMA window has one source.
+(`dma-window`); the `dma-window` row names the memory facts' DMA place and
+takes its bounds from them, so the DMA window has one source.
 
 The generator emits, in the chip's PAC (`generated.rs`):
 
@@ -245,13 +246,14 @@ to hardware-shared memory.
 
 A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
 `DmaStatic<T>` in a `.dma.bss.<block>` section (the macro refuses any other
-section name), claimed once as a `Placed<T>`. The register generator writes
-each chip's `platform/layout/linker/dma-window.x` from the model: the `dma-window`
-region and the low address bits its pointers keep. The
-runtime linker script includes it and asserts that all DMA storage lies in
-the window and holds no address whose low address bits are zero; the
-runtime link uses `--orphan-handling=error`, so a mistyped section name
-cannot leave a static unplaced. A storage that publishes its own addresses
+section name), claimed once as a `Placed<T>`. The runtime's script
+(`platform/layout/linker/runtime.x`, rendered by `cargo registers generate`)
+places `.dma.bss` in a region whose facts give it the DMA property, and the
+render refuses a DMA output anywhere else; it asserts on each DMA output
+that it holds no address whose low DMA address bits are zero (the low bits
+the register model's narrowest low-bits pointer keeps). The runtime link
+uses `--orphan-handling=error`, so a mistyped section name cannot leave a
+static unplaced. A storage that publishes its own addresses
 binds from a `Placed` value: the receive ring's descriptor table is
 projected once (`RxTable::place`) and its buffers are an arena over a placed
 static (`arena!` over `dma_static!`); the TX storage pins only placed storage

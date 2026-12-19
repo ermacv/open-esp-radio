@@ -25,6 +25,7 @@ oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-image-bundle = { path = "../bundle" }
 oer-tools-image-report = { path = "../report" }
 oer-tools-chip-facts = { path = "../../chip/facts" }
+oer-tools-chip-render = { path = "../../chip/render" }
 oer-tools-os-durable = { path = "../../os/durable" }
 oer-tools-os-process = { path = "../../os/process" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
@@ -39,7 +40,7 @@ toml = { workspace = true }
 test-support = []
 
 [dev-dependencies]
-oer-tools-chip-render = { path = "../../chip/render" }
+oer-tools-link-script = { path = "../../link/script" }
 oer-tools-image-checks = { path = ".", features = ["test-support"] }
 oer-portable-hot = { path = "../../../portable/hot" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }

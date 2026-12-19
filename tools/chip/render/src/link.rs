@@ -1,19 +1,21 @@
 //! The links of a chip's staged images: what a build script prints for the
 //! binary it links and what the image pipeline hands the image linker.
 //!
-//! The scripts under `chips/family/platform/layout/linker` read every
-//! address, size and header constant through `--defsym` symbols, from the
-//! chip's [`StagedLayout`], so the linked images, the bootstrap and the host
-//! auditor share one definition. The chip's own scripts (its ROM symbols,
-//! its stacks' sections, its DMA window) are written into a directory of the
-//! caller's and searched there.
+//! Each stage links with its committed entry script (`runtime.x`,
+//! `bootstrap.x`) and its module's part (`modules/<module>/module.x`), all
+//! generated from the facts by `cargo registers generate`
+//! ([`crate::script`]). A runtime's link adds its image's two parts
+//! (`image.x`, `link.x`, [`crate::parts`]), which the image linker writes
+//! beside its specification before each link: no value enters the link as
+//! a `--defsym`.
 
 extern crate std;
 
-use crate::{StagedLayout, stacks};
+use crate::StagedLayout;
+use crate::parts::{Datum, HartStacks, Source};
 use alloc::{format, string::String, vec::Vec};
-use oer_tools_chip_facts::stacks::{Stack, size_environment, size_variable};
-use oer_tools_chip_facts::{Facts, Region, Vectors};
+use oer_tools_chip_facts::Vectors;
+use oer_tools_chip_facts::stacks::{Stack, size_environment};
 use std::{
     boxed::Box,
     error::Error,
@@ -27,11 +29,6 @@ pub type LinkResult<T> = core::result::Result<T, Box<dyn Error>>;
 /// The repository's root, from this crate's place in it.
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
-
-/// The shared linker scripts.
-fn shared_linker_dir() -> PathBuf {
-    root().join("chips/family/platform/layout/linker")
 }
 
 /// What linking a binary of a layout takes: its linker arguments and search
@@ -48,15 +45,6 @@ pub struct Link {
 }
 
 impl Link {
-    fn defsym(&mut self, name: &str, value: u32) {
-        self.arguments.push(format!("--defsym={name}={value}"));
-    }
-
-    fn region(&mut self, name: &str, region: Region) {
-        self.defsym(&format!("{name}_ORIGIN"), region.origin());
-        self.defsym(&format!("{name}_LENGTH"), region.length());
-    }
-
     /// The build script's directives for binary `bin`.
     #[expect(
         clippy::print_stdout,
@@ -87,230 +75,153 @@ impl Link {
     }
 }
 
-/// The names of one hart's stack sizes: the linker variables the shared
-/// scripts read and the environment variables an image gives them by
-/// (`oer_tools_chip_facts::stacks`).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StackSizes {
-    pub task: String,
-    pub interrupt: String,
-    pub task_environment: String,
-    pub interrupt_environment: String,
+/// The name of the entry script of the runtime, which the image linker
+/// recognizes a runtime's link by.
+pub const RUNTIME_SCRIPT: &str = "runtime.x";
+
+/// The name of the bootstrap's entry script.
+pub const BOOTSTRAP_SCRIPT: &str = "bootstrap.x";
+
+/// The module layer among a chip's tracked facts files and the module's
+/// name, its file stem.
+pub fn module_layer(files: &[String]) -> crate::Result<(&str, String)> {
+    let file = files
+        .iter()
+        .find(|file| file.contains("/facts/modules/"))
+        .ok_or("the facts name no module layer")?;
+    let name = Path::new(file)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| format!("{file}: a module layer has a name"))?;
+    Ok((file, name.into()))
 }
 
-/// Each hart's stack size names, in hart order.
-pub fn stack_sizes(vectors: &Vectors) -> Vec<StackSizes> {
-    (0..vectors.harts)
-        .map(|hart| StackSizes {
-            task: size_variable(hart, Stack::Main),
-            interrupt: size_variable(hart, Stack::Isr),
-            task_environment: size_environment(hart, Stack::Main),
-            interrupt_environment: size_environment(hart, Stack::Isr),
-        })
-        .collect()
-}
-
-/// A tracked chip as its links read it: its layout, its facts and the files
-/// they come from.
-struct Chip {
-    layout: StagedLayout,
-    facts: Facts,
-    files: Vec<PathBuf>,
-}
-
-impl Chip {
-    fn tracked(id: &str) -> LinkResult<Self> {
-        let (layout, names) = StagedLayout::tracked(id)?;
-        let (facts, _) = oer_tools_chip_facts::tracked::facts(id)?;
-        let root = root();
-        Ok(Self {
-            layout,
-            facts,
-            files: names.iter().map(|name| root.join(name)).collect(),
-        })
-    }
-
-    /// Write the chip's own scripts into `dir`: its ROM symbols, its stacks'
-    /// sections and its register model's DMA window.
-    fn write_scripts(&self, dir: &Path) -> LinkResult<Vec<PathBuf>> {
-        let rom = self.facts.rom.as_ref().ok_or("the chip has no ROM facts")?;
-        let script = dir.join(&rom.linker_script);
-        std::fs::create_dir_all(script.parent().ok_or("the ROM script has a directory")?)?;
-        std::fs::write(&script, crate::rom_script(rom)?)?;
-        let vectors = Vectors::of(&self.facts)?;
-        std::fs::write(
-            dir.join("oer-staged-runtime-stacks.x"),
-            stacks::linker(&vectors),
-        )?;
-        let window = root().join(format!(
-            "chips/{}/platform/layout/linker/dma-window.x",
-            self.facts.id
-        ));
-        if !window.is_file() {
+/// The link of a stage of the tracked chip `id` with its entry script
+/// `script`: the chip's and its module's script directories searched, the
+/// facts' files and the scripts rerun on.
+fn link(id: &str, script: &str) -> LinkResult<Link> {
+    let (_, files) = StagedLayout::tracked(id)?;
+    let (_, module) = module_layer(&files)?;
+    let root = root();
+    let scripts = root.join(format!("chips/{id}/platform/layout/linker"));
+    let modules = scripts.join("modules").join(&module);
+    let mut out = Link::default();
+    for path in [scripts.join(script), modules.join("module.x")] {
+        if !path.is_file() {
             return Err(format!(
                 "the chip's generated {} is missing; run `cargo registers generate`",
-                window.display()
+                path.display()
             )
             .into());
         }
-        std::fs::copy(&window, dir.join("dma-window.x"))?;
-        Ok(alloc::vec![window])
-    }
-}
-
-fn link(
-    out: &mut Link,
-    layout: &StagedLayout,
-    chip_linker_dir: &Path,
-    scripts: &[&str],
-    entry: &str,
-) -> LinkResult<()> {
-    let shared = shared_linker_dir();
-    for script in core::iter::once(&"dwarf.x").chain(scripts) {
-        let path = shared.join(script);
-        if !path.is_file() {
-            return Err(format!("shared linker script {} is missing", path.display()).into());
-        }
         out.files.push(path);
     }
-    out.search.push(shared);
-    out.search.push(chip_linker_dir.to_path_buf());
+    out.files.extend(files.iter().map(|file| root.join(file)));
+    out.search.push(scripts);
+    out.search.push(modules);
     // `--emit-relocs` keeps the link's relocations in the ELF: the stack
     // analysis reads jump tables, function addresses and calls from them
-    // instead of reconstructing them from machine code.
-    let rom = format!("-T{}", layout.rom_script);
+    // instead of reconstructing them from machine code. A section no row
+    // places is an error, not an orphan the linker puts somewhere.
     for argument in [
-        rom.as_str(),
-        "-Tdwarf.x",
-        entry,
-        "--nmagic",
-        "--emit-relocs",
+        format!("-T{script}"),
+        "--nmagic".into(),
+        "--emit-relocs".into(),
+        "--orphan-handling=error".into(),
     ] {
-        out.arguments.push(argument.into());
+        out.arguments.push(argument);
     }
-    out.defsym("MMU_PAGE_BYTES", layout.mmu_page_bytes);
-    out.defsym("BOOT_STAGE_WORD", layout.boot_stage_word);
-    for (name, region) in [
-        ("SRAM", layout.sram),
-        ("BOOTSTRAP_SRAM", layout.bootstrap_sram),
-        ("PSRAM", layout.psram),
-        ("RUNTIME_PSRAM", layout.runtime_psram),
-        ("RETAINED", layout.retained),
-    ] {
-        out.region(name, region);
-    }
-    Ok(())
+    Ok(out)
 }
 
 /// Link binary `bin` as a stage-two runtime of the tracked chip `id` from
-/// its build script: the chip's scripts in the build's `OUT_DIR`, the
-/// image's choices from the build's environment.
+/// its build script.
 pub fn configure_runtime(id: &str, bin: &str) -> LinkResult<()> {
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("Cargo sets OUT_DIR")?);
-    runtime_link(id, &out, &|variable| std::env::var(variable).ok())?.print(bin);
+    runtime_link(id, &|variable| std::env::var(variable).ok())?.print(bin);
     Ok(())
 }
 
 /// The linker arguments of a stage-two runtime of the tracked chip `id`, for
-/// the image pipeline to hand the image linker: the chip's scripts are
-/// written into `dir`, and `variable` reads the image's stack allocations
-/// and layout seed.
+/// the image pipeline to hand the image linker; `variable` reads the
+/// image's layout seed.
 pub fn runtime_link_arguments(
     id: &str,
-    dir: &Path,
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Vec<String>> {
-    Ok(runtime_link(id, dir, variable)?.linker_arguments())
+    Ok(runtime_link(id, variable)?.linker_arguments())
 }
 
-fn runtime_link(
-    id: &str,
-    dir: &Path,
-    variable: &dyn Fn(&str) -> Option<String>,
-) -> LinkResult<Link> {
-    let chip = Chip::tracked(id)?;
-    let mut out = runtime(
-        &chip.layout,
-        &stack_sizes(&Vectors::of(&chip.facts)?),
-        dir,
-        variable,
-    )?;
-    out.files.extend(chip.write_scripts(dir)?);
-    out.files.extend(chip.files);
-    Ok(out)
-}
-
-/// What linking a stage-two runtime of `layout` takes: code and data in
-/// PSRAM, task stacks in the region the chip's facts name, interrupt
-/// entries, stacks and DMA state in internal SRAM. `variable` reads the
-/// image's stack allocations and layout seed; `stacks` names each hart's
-/// stack sizes, in hart order.
-pub fn runtime(
-    layout: &StagedLayout,
-    stacks: &[StackSizes],
-    chip_linker_dir: &Path,
-    variable: &dyn Fn(&str) -> Option<String>,
-) -> LinkResult<Link> {
-    let mut out = Link::default();
-    for (hart, names) in stacks.iter().enumerate() {
-        // Without the image's allocation the boot hart takes the analysis
-        // placeholder and every other hart none.
-        let default_task = if hart == layout.boot_hart as usize {
-            layout.analysis_stack_bytes
-        } else {
-            0
-        };
-        let task = stack_allocation(
-            &mut out,
-            variable,
-            &names.task_environment,
-            default_task,
-            layout.stacks.length(),
-            layout.alignments.stack_bytes,
-        )?;
-        let irq = stack_allocation(
-            &mut out,
-            variable,
-            &names.interrupt_environment,
-            isr_default(task, layout.analysis_isr_stack_bytes),
-            layout.sram.length(),
-            layout.alignments.stack_bytes,
-        )?;
-        out.defsym(&names.task, task);
-        out.defsym(&names.interrupt, irq);
-    }
-    link(
-        &mut out,
-        layout,
-        chip_linker_dir,
-        &["runtime/link.x", "runtime/memory.x", "runtime/sections.x"],
-        "-Truntime/link.x",
-    )?;
-    // A section no rule places is an error, not an orphan the linker puts
-    // somewhere: a mistyped `.dma.bss.*` name would otherwise leave a DMA
-    // static outside the checked range.
-    out.arguments.push("--orphan-handling=error".into());
-    for (name, value) in [
-        ("STAGE_TWO_MAGIC", layout.stage_two_magic),
-        ("STAGE_TWO_ABI_VERSION", layout.stage_two_abi_version),
-        ("STAGE_TWO_HEADER_BYTES", layout.stage_two_header_bytes),
-        ("HART_COUNT", layout.harts),
-        ("RETAINED_RESERVED_TAIL", layout.retained_reserved_tail),
-        (
-            "ENTRY_LOOP_STEP_BYTES",
-            layout.alignments.entry_loop_step_bytes,
-        ),
-        (
-            "VECTOR_TABLE_ALIGNMENT_BYTES",
-            layout.alignments.vector_table_bytes,
-        ),
-    ] {
-        out.defsym(name, value);
+/// The runtime's link: its entry script, the layout seed's shuffle, and
+/// the image's stack variables, which the build reruns on and the image
+/// linker reads ([`first_link_stacks`]).
+fn runtime_link(id: &str, variable: &dyn Fn(&str) -> Option<String>) -> LinkResult<Link> {
+    let mut out = link(id, RUNTIME_SCRIPT)?;
+    let (facts, _) = oer_tools_chip_facts::tracked::facts(id)?;
+    for hart in 0..Vectors::of(&facts)?.harts {
+        for stack in Stack::ALL {
+            out.variables.push(size_environment(hart, stack));
+        }
     }
     out.variables.push(LAYOUT_SEED_ENV.into());
     let seed = layout_seed(variable(LAYOUT_SEED_ENV).as_deref())?;
     out.arguments.extend(shuffle_arguments(seed));
     Ok(out)
+}
+
+/// Each hart's stacks in a runtime's first link: the image's allocations
+/// `variable` reads, or the stack policy's analysis placeholders, and no
+/// guards; whether a stack is sized from its bound is known after that
+/// link alone.
+pub fn first_link_stacks(
+    layout: &StagedLayout,
+    harts: u32,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> LinkResult<Vec<HartStacks>> {
+    let policy = "the stack policy's analysis placeholder";
+    let policy_file = "platform/stack.toml";
+    (0..harts)
+        .map(|hart| {
+            // Without the image's allocation the boot hart takes the
+            // analysis placeholder and every other hart none.
+            let default_task = if hart == layout.boot_hart {
+                layout.analysis_stack_bytes
+            } else {
+                0
+            };
+            let task = stack_allocation(
+                variable,
+                &size_environment(hart, Stack::Main),
+                Datum {
+                    value: default_task,
+                    source: Source::new(policy, policy_file),
+                },
+                layout.stacks.length(),
+                layout.alignments.stack_bytes,
+            )?;
+            let interrupt = stack_allocation(
+                variable,
+                &size_environment(hart, Stack::Isr),
+                Datum {
+                    value: isr_default(task.value, layout.analysis_isr_stack_bytes),
+                    source: Source::new(policy, policy_file),
+                },
+                layout.sram.length(),
+                layout.alignments.stack_bytes,
+            )?;
+            let none = || Datum {
+                value: 0,
+                source: Source::new("the first link places no guard", "the image linker"),
+            };
+            Ok(HartStacks {
+                hart,
+                task,
+                interrupt,
+                task_guard: none(),
+                interrupt_guard: none(),
+                interrupt_from_bound: None,
+            })
+        })
+        .collect()
 }
 
 /// A hart's interrupt allocation without an explicit one: the stack
@@ -322,18 +233,21 @@ fn isr_default(task: u32, placeholder: u32) -> u32 {
 }
 
 fn stack_allocation(
-    out: &mut Link,
     variable: &dyn Fn(&str) -> Option<String>,
     key: &str,
-    default: u32,
+    default: Datum,
     memory: u32,
     alignment: u32,
-) -> LinkResult<u32> {
-    let value = variable(key);
-    out.variables.push(key.into());
-    match value {
-        Some(value) => Ok(image_stack_bytes(&value, memory, alignment)
-            .map_err(|error| format!("{key}: {error}"))?),
+) -> LinkResult<Datum> {
+    match variable(key) {
+        Some(value) => Ok(Datum {
+            value: image_stack_bytes(&value, memory, alignment)
+                .map_err(|error| format!("{key}: {error}"))?,
+            source: Source::new(
+                format!("`{key}`: the image's allocation"),
+                "the image's build",
+            ),
+        }),
         None => Ok(default),
     }
 }
@@ -385,63 +299,10 @@ pub fn shuffle_arguments(seed: Option<u32>) -> Vec<String> {
 }
 
 /// Link binary `bin` as the Flash-resident bootstrap of the tracked chip
-/// `id` from its build script, the chip's scripts in the build's `OUT_DIR`.
+/// `id` from its build script.
 pub fn configure_bootstrap(id: &str, bin: &str) -> LinkResult<()> {
-    let dir = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("Cargo sets OUT_DIR")?);
-    let chip = Chip::tracked(id)?;
-    let mut out = bootstrap(&chip.layout, &dir)?;
-    out.files.extend(chip.write_scripts(&dir)?);
-    out.files.extend(chip.files);
-    out.print(bin);
+    link(id, BOOTSTRAP_SCRIPT)?.print(bin);
     Ok(())
-}
-
-/// What linking the Flash-resident bootstrap of `layout` takes.
-pub fn bootstrap(layout: &StagedLayout, chip_linker_dir: &Path) -> LinkResult<Link> {
-    let mut out = Link::default();
-    link(
-        &mut out,
-        layout,
-        chip_linker_dir,
-        &[
-            "bootstrap/link.x",
-            "bootstrap/memory.x",
-            "bootstrap/sections.x",
-            "bootstrap/flash-sections.x",
-        ],
-        "-Tbootstrap/link.x",
-    )?;
-    out.region("BOOTSTRAP_FLASH_XIP", layout.bootstrap_flash_text);
-    out.defsym(
-        "IMAGE_SEGMENT_HEADER_BYTES",
-        layout.image_segment_header_bytes,
-    );
-    out.defsym(
-        "SECOND_STAGE_LOADER_START",
-        layout.second_stage_loader_start,
-    );
-    out.defsym(
-        "FLASH_TUNING_REFERENCE_BYTES",
-        layout.flash_tuning_reference_bytes,
-    );
-    for (name, value) in [
-        (
-            "FLASH_TUNING_PAGE_BYTES",
-            layout.alignments.flash_tuning_page_bytes,
-        ),
-        (
-            "ENTRY_LOOP_STEP_BYTES",
-            layout.alignments.entry_loop_step_bytes,
-        ),
-        (
-            "IMAGE_SEGMENT_ALIGNMENT_BYTES",
-            layout.alignments.image_segment_bytes,
-        ),
-        ("STACK_ALIGNMENT_BYTES", layout.alignments.stack_bytes),
-    ] {
-        out.defsym(name, value);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

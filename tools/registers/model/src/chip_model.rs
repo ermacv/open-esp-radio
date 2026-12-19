@@ -25,7 +25,7 @@ mod error;
 mod facts;
 mod source;
 mod topology;
-pub use topology::Geometry;
+pub use topology::{Facts, FactsMemory, Geometry};
 
 pub use block_type::{BlockType, Element};
 use block_type::{Context, ExpansionBudget, check_name};
@@ -33,12 +33,13 @@ pub(crate) use block_type::{ONE_BIT, bits, parse_bits};
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 pub use error::{Error, ErrorKind};
 pub use source::{
-    AnalogInstance, AnalogSpace, ClockSource, Command, Control, Definitions, Dictionary, Dim,
-    Extent, Field, FieldClass, Flag, FlagSet, GateGroup, Group, Instance, Integer, Interrupt,
-    InterruptOutput, InterruptPair, InterruptSources, LayoutPlacement, Mux, OpaqueReview, Pointer,
-    PointerEncoding, ROOT_SCHEMA, RamRegion, ReadSafe, Register, Reserved, Reset, ReviewOverride,
-    RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview,
-    UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
+    AddressView, AnalogInstance, AnalogSpace, ClockSource, Command, Control, Definitions,
+    Dictionary, Dim, Extent, Field, FieldClass, Flag, FlagSet, GateGroup, Group, Instance, Integer,
+    Interrupt, InterruptOutput, InterruptPair, InterruptSources, LayoutPlacement, Mux,
+    OpaqueReview, Pointer, PointerEncoding, ROOT_SCHEMA, RamRegion, RamRegionRow, ReadSafe,
+    RegionOrigin, Register, Reserved, Reset, ReviewOverride, RootFile, SharedControl, Sourced,
+    Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview, UnboundInterrupt, Value, ValueRange,
+    View, Window, WriteRange,
 };
 
 /// Where an expanded register is.
@@ -82,12 +83,21 @@ pub struct ExpandedRegister {
     pub review: ReviewAnnotation,
 }
 
+/// The low address bits a DMA pointer keeps, and its field. Ordered by
+/// `bits`, then by `field`, so the least is the narrowest pointer.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct DmaLowBits {
+    pub bits: u32,
+    pub field: String,
+}
+
 /// A loaded, checked and expanded chip.
 #[derive(Clone, Debug)]
 pub struct ChipModel {
     path: PathBuf,
     root: RootFile,
     pub hart_geometry: Option<topology::Geometry>,
+    ram_regions: Vec<RamRegion>,
     types: BTreeMap<String, BlockType>,
     definitions: Definitions,
     layouts: Vec<MemoryLayout>,
@@ -100,13 +110,14 @@ impl ChipModel {
     /// Load the root at `path` in `fs`, the types and layouts it includes
     /// (relative to its directory), check every rule and expand every
     /// instance. Every `sources` entry must be an ID of `evidence`; the
-    /// symbols of the chip's facts resolve from `facts`, which a chip
-    /// without facts does not have.
+    /// symbols of the chip's facts and the places of its memory map a RAM
+    /// region names resolve from `facts` (the default for a chip without
+    /// facts).
     pub fn load(
         fs: &dyn FileSystem,
         path: &Path,
         evidence: &RegisterEvidenceSet,
-        facts: Option<Geometry>,
+        facts: &Facts,
     ) -> Result<Self, Error> {
         let ids = evidence
             .source_ids()
@@ -115,7 +126,7 @@ impl ChipModel {
             .collect::<BTreeSet<_>>();
         let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
-        let harts = facts;
+        let harts = facts.geometry;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
@@ -149,15 +160,24 @@ impl ChipModel {
         let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
         let types = load_types(fs, context, base, &root.types, harts, &definitions)?;
         let mut layouts = load_layouts(fs, context, base, &root.layouts)?;
-        let regions = check_ram_regions(context, &root.ram_regions)?;
+        let ram_regions = resolve_ram_regions(context, &root, facts)?;
+        let regions = ram_regions
+            .iter()
+            .map(|region| {
+                (
+                    region.name.clone(),
+                    (region.base, region.base.saturating_add(region.size)),
+                )
+            })
+            .collect();
         let mut names = BTreeSet::new();
-        check_instances(context, &root, &types, harts, &mut names)?;
+        check_instances(context, &root, &types, harts, &ram_regions, &mut names)?;
         check_interrupts(context, &root, &types)?;
         check_analog(context, &root, &types, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
         crate::layouts::validate_layout_set(&layouts)
             .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
-        facts::check(context, &types, &layouts, &root.ram_regions)?;
+        facts::check(context, &types, &layouts, &ram_regions)?;
         let mut budget = ExpansionBudget::default();
         let registers = expand(context, &root, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
@@ -165,6 +185,7 @@ impl ChipModel {
             path: path.to_owned(),
             root,
             hart_geometry: harts,
+            ram_regions,
             types,
             definitions,
             layouts,
@@ -224,8 +245,32 @@ impl ChipModel {
         &self.root.analog_i2c.instances
     }
 
+    /// The RAM regions, resolved: a place of the facts with the facts'
+    /// bounds, or a range the root states with its view and sources.
     pub fn ram_regions(&self) -> &[RamRegion] {
-        &self.root.ram_regions
+        &self.ram_regions
+    }
+
+    /// The low address bits a DMA address keeps in the narrowest pointer
+    /// that holds only low bits of an address in the DMA window, with that
+    /// pointer's field; `None` when no pointer holds only low bits.
+    pub fn dma_low_bits(&self) -> Option<DmaLowBits> {
+        self.types
+            .values()
+            .flat_map(|block| {
+                block.templates.iter().flat_map(move |(key, register)| {
+                    register.fields.iter().filter_map(move |field| {
+                        let pointer = field.pointer.as_ref()?;
+                        (pointer.placement == crate::layouts::DMA_REGION
+                            && pointer.encoding.low_bits)
+                            .then(|| DmaLowBits {
+                                bits: bits(pointer.encoding.width),
+                                field: format!("{}.{key}.{}", block.name(), field.name),
+                            })
+                    })
+                })
+            })
+            .min()
     }
 
     /// The chip's shared dictionaries and flag sets.
@@ -405,40 +450,104 @@ fn load_layouts(
     Ok(layouts)
 }
 
-/// RAM regions by name: unique lowercase names, nonempty ranges, sources.
-fn check_ram_regions(
+/// RAM regions by name, resolved: unique lowercase names, nonempty ranges
+/// that fit 32 bits. A row names a place of the facts' memory map
+/// (`memory`), whose bounds the facts give in the CPU's view and whose
+/// kind is `dma` (a RAM region is memory the hardware reads), and nothing
+/// else; or states `view`, `base`, `size` and its `sources`, a bus's view
+/// naming an instance. The DMA window ([`crate::layouts::DMA_REGION`]) is
+/// the facts' alone.
+fn resolve_ram_regions(
     context: Context<'_>,
-    regions: &[RamRegion],
-) -> Result<BTreeMap<String, (u64, u64)>, Error> {
-    let mut out = BTreeMap::new();
-    for region in regions {
-        let fail = |kind| context.error(&region.name, kind);
-        if region.name.is_empty()
-            || !region
+    root: &RootFile,
+    facts: &Facts,
+) -> Result<Vec<RamRegion>, Error> {
+    let mut out: Vec<RamRegion> = Vec::new();
+    for row in &root.ram_regions {
+        let fail = |reason: String| context.error(&row.name, ErrorKind::RamRegion(reason));
+        if row.name.is_empty()
+            || !row
                 .name
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         {
-            return Err(fail(ErrorKind::InvalidName(format!(
-                "RAM region {:?} is not lowercase-kebab",
-                region.name
-            ))));
+            return Err(context.error(
+                &row.name,
+                ErrorKind::InvalidName(format!("RAM region {:?} is not lowercase-kebab", row.name)),
+            ));
         }
-        let end = region
+        let region = match (row.memory, &row.view, row.base, row.size) {
+            (Some(place), None, None, None) => {
+                if !row.sources.is_empty() {
+                    return Err(fail(format!(
+                        "names the facts' `{place}`, whose sources are the facts'; it states none"
+                    )));
+                }
+                let memory = facts.memory(place).ok_or_else(|| {
+                    fail(format!(
+                        "names `{place}`, which the chip's facts do not map"
+                    ))
+                })?;
+                if memory.kind != oer_tools_chip_facts::RegionKind::Dma {
+                    return Err(fail(format!(
+                        "names the facts' `{place}`, whose kind is `{:?}`, not `dma`: the hardware reads a RAM region",
+                        memory.kind
+                    )));
+                }
+                RamRegion {
+                    name: row.name.clone(),
+                    base: memory.base,
+                    size: memory.size,
+                    origin: RegionOrigin::Facts(place),
+                }
+            }
+            (None, Some(view), Some(base), Some(size)) => {
+                if row.name == crate::layouts::DMA_REGION {
+                    return Err(fail(format!(
+                        "states its bounds; the {} is a place of the chip's facts (`memory = \"internal-sram\"`)",
+                        crate::layouts::DMA_REGION
+                    )));
+                }
+                if let AddressView::Bus(bus) = view
+                    && !root.instances.iter().any(|instance| &instance.name == bus)
+                {
+                    return Err(fail(format!("its view's bus {bus} is no instance")));
+                }
+                context.sources(&row.name, &row.sources)?;
+                RamRegion {
+                    name: row.name.clone(),
+                    base,
+                    size,
+                    origin: RegionOrigin::Stated {
+                        view: view.clone(),
+                        sources: row.sources.clone(),
+                    },
+                }
+            }
+            _ => {
+                return Err(fail(
+                    "names a place of the facts (`memory`) alone, or states `view`, `base` and `size`"
+                        .to_owned(),
+                ));
+            }
+        };
+        if region
             .base
             .checked_add(region.size)
-            .filter(|_| region.size > 0)
-            .ok_or_else(|| fail(ErrorKind::RamRegion("is empty or overflows".to_owned())))?;
-        if out
-            .insert(region.name.clone(), (region.base, end))
-            .is_some()
+            .filter(|end| region.size > 0 && *end <= 1 << 32)
+            .is_none()
         {
-            return Err(fail(ErrorKind::Duplicate(format!(
-                "RAM region {}",
-                region.name
-            ))));
+            return Err(fail(
+                "is empty, overflows or does not fit 32 bits".to_owned(),
+            ));
         }
-        context.sources(&region.name, &region.sources)?;
+        if out.iter().any(|other| other.name == region.name) {
+            return Err(context.error(
+                &row.name,
+                ErrorKind::Duplicate(format!("RAM region {}", row.name)),
+            ));
+        }
+        out.push(region);
     }
     Ok(out)
 }
@@ -452,6 +561,7 @@ fn check_instances(
     root: &RootFile,
     types: &BTreeMap<String, BlockType>,
     harts: Option<topology::Geometry>,
+    ram_regions: &[RamRegion],
     names: &mut BTreeSet<String>,
 ) -> Result<(), Error> {
     let mut ranges = Vec::new();
@@ -511,7 +621,16 @@ fn check_instances(
         }
         ranges.push((instance.base, end, format!("instance {}", instance.name)));
     }
-    for region in &root.ram_regions {
+    // A region of a bus's view is no address of the CPU's map.
+    for region in ram_regions.iter().filter(|region| {
+        !matches!(
+            region.origin,
+            RegionOrigin::Stated {
+                view: AddressView::Bus(_),
+                ..
+            }
+        )
+    }) {
         ranges.push((
             region.base,
             region.base.saturating_add(region.size),

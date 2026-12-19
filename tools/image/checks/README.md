@@ -277,7 +277,8 @@ operation does not disable the PSRAM cache. Placement follows this hardware
 contract. The image linker runs the same interrupt analysis and `CodePlacement`
 after its first link. It resolves strict cached functions to their defining
 input sections using the objects' symbol tables, selects those whole sections
-in the generated `strict-text.x` inside `.isr.text`, and links once more. A
+from their files in the link's part `link.x` (after `.isr.text`), and links
+once more. A
 function with more than one defining input section is refused: it rests on no
 two functions being one body, held by `-Zmerge-functions=disabled` (refused
 without it by `codegen::rustflags` at the build) and by the refusal of LLD's
@@ -290,19 +291,19 @@ each address made and passed on. The input section that holds each address
 is found by a symbol of the linked ELF and the offset its object gives the
 symbol in its section (a mergeable section by the symbol's own extent), and
 moves whole: a block of statics the compiler merged moves with all its
-members, an anonymous constant by its own section. The image linker writes
-the read-only ones into `strict-rodata.x`, included in `.critical.rodata`
-(SRAM the image does not write, so that a jump table moved there is still
-read-only words), the writable ones the image carries into `strict-data.x`,
-included in `.critical.data`, and the zero-filled ones into `strict-bss.x`,
-included in `.critical.bss`; an address
+members, an anonymous constant by its own section. The image linker selects
+the read-only ones after `.critical.rodata` (SRAM the image does not write,
+so that a jump table moved there is still read-only words), the writable
+ones the image carries after `.critical.data`, and the zero-filled ones
+after `.critical.bss`, each output in its anchor's range of the entry's
+copy or clear (the family's `[[link.inserts]]`); an address
 two sections hold is refused, and one no section holds stays where it is and
 is listed. The moved code and data together must fit the free SRAM. The
 second link is the placement's fixed point or the link fails: no strict
 function lies in cached memory, and its strict code reaches no cached data
 that an input section holds.
 The same second link sizes the IRQ stacks independently by hart; see the
-[image linker](../linker/README.md). Even with an empty strict fragment, a
+[image linker](../linker/README.md). Even with no strict section, a
 proven bound selects its bound plus the image's margin, rounded up to 16
 bytes, plus its guard; a stack without a proof takes the size its image
 declares plus its guard. Checks use the actual linked ranges; the SRAM region
@@ -311,12 +312,12 @@ margin that no longer fits, fails without another link.
 Strict code has no manual function-section annotations. The staged platform
 places its assembly entry and trap code in SRAM;
 hot code (`#[hot(N)]`) is the image's choice of levels, written by the image
-linker as `hot-text.x` ([code placement](../../../docs/memory.md#code-placement)).
+linker in the image's part `image.x` ([code placement](../../../docs/memory.md#code-placement)).
 The post-build interrupt check
 verifies the final ELF.
 
 Analysis runs if and only if the link uses the staged runtime script
-(`-Truntime/link.x`, supplied by `configure_runtime`). Such a link requires
+(`-Truntime.x`, supplied by `configure_runtime`). Such a link requires
 `OER_IMAGE_INTERRUPTS`, the path to `image-linker.toml` in its output directory.
 Without it the linker fails before invoking LLD, naming the bin and directing
 the caller to `cargo fw build`, `cargo fw probe` or `cargo hil`.

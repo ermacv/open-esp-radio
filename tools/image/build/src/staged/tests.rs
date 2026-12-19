@@ -234,7 +234,7 @@ fn analysis(profile: &oer_tools_chip_profile::Profile, checks: Option<crate::Gat
 /// Fresh, with nothing changed, restores that record and cleans nothing.
 #[test]
 fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_nothing() {
-    use oer_tools_image_checks::linker::strict::{FRAGMENTS, Fingerprint, PLACEMENT, Placement};
+    use oer_tools_image_checks::linker::strict::{Fingerprint, PARTS, PLACEMENT, Placement};
     let fs = crate::tests::memory_repository();
     let root = Path::new(crate::tests::ROOT);
     let profile = oer_tools_chip_profile::Profile::load(&fs, root, "esp32s31").unwrap();
@@ -260,13 +260,12 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
         ..Placement::default()
     };
     let record = toml::to_string(&placement).unwrap();
-    let fragments = placement.fragments();
-    // The last build's bundle holds its record and fragment.
+    let parts = crate::strict::parts_of(&placement);
+    // The last build's bundle holds its record and parts.
     fs.put(&spec.output.join(PLACEMENT), record.as_bytes())
         .unwrap();
-    for (fragment, text) in FRAGMENTS.into_iter().zip(&fragments) {
-        fs.put(&spec.output.join(fragment), text.as_bytes())
-            .unwrap();
+    for (part, text) in PARTS.into_iter().zip(&parts) {
+        fs.put(&spec.output.join(part), text.as_bytes()).unwrap();
     }
     let builds = std::cell::RefCell::new(Vec::new());
     let error = build(
@@ -308,18 +307,15 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
     .unwrap_err()
     .to_string();
     assert!(error.contains("the test ends"), "{error}");
-    // One build, never invalidated, and the record and fragment are the
+    // One build, never invalidated, and the record and parts are the
     // output's again.
     assert_eq!(builds.into_inner(), [false]);
     assert_eq!(
         fs.read(&spec.output.join(PLACEMENT)).unwrap(),
         record.as_bytes()
     );
-    for (fragment, text) in FRAGMENTS.into_iter().zip(&fragments) {
-        assert_eq!(
-            fs.read(&spec.output.join(fragment)).unwrap(),
-            text.as_bytes()
-        );
+    for (part, text) in PARTS.into_iter().zip(&parts) {
+        assert_eq!(fs.read(&spec.output.join(part)).unwrap(), text.as_bytes());
     }
 }
 
@@ -513,7 +509,7 @@ fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header
         .collect::<String>();
     assert_eq!(
         digest,
-        "b1e2fd0ed83820aa2bee9dcc46538da964a8b951a7b2c2e7f400d5f99b983baa"
+        "1534e2271321151bd17db10547c992d498ca726b4f81bc2f0c7628c3ab92fcad"
     );
     encode_boot_files(&fs, root, &profile, elf, &mut bundle).unwrap();
     let boot = fs.read(&bundle.bootloader()).unwrap();

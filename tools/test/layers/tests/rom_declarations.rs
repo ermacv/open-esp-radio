@@ -143,7 +143,10 @@ fn s31_exports_no_rom_function() {
     let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").expect("S31 facts");
     let rom = facts.rom.expect("S31 ROM");
     assert!(rom.functions.is_empty(), "{:?}", rom.functions);
-    let script = oer_tools_chip_render::rom_script(&rom).expect("S31 ROM script");
+    // The module's part, which declares the ROM's symbols for both links.
+    let script = include_str!(
+        "../../../../chips/esp32s31/platform/layout/linker/modules/esp32-s31-wroom/module.x"
+    );
     for name in [
         "ets_delay_us",
         "ets_update_cpu_frequency",

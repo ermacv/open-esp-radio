@@ -1,9 +1,10 @@
 //! `cargo registers`: the generated outputs of a chip's register model and
 //! the register checks. `generate` renders the thin PAC
-//! (`chips/<chip>/pac/src/generated.rs`) and the DMA-window linker fragment
-//! (`chips/<chip>/platform/layout/linker/dma-window.x`) from the chip root, its block
+//! (`chips/<chip>/pac/src/generated.rs`) from the chip root, its block
 //! types, layouts and evidence catalogs and its ownership policy
-//! (`chips/<chip>/registers/`).
+//! (`chips/<chip>/registers/`), and the chip's linker scripts
+//! (`chips/<chip>/platform/layout/linker/`) from its facts, the family's
+//! link rows and the model's DMA pointer bits.
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -56,8 +57,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct Outputs {
     /// The thin PAC's generated module.
     pub pac: PathBuf,
-    /// The linker fragment of the chip's images.
-    pub linker: PathBuf,
     /// The family layout crate's zeroed regions, from the family's
     /// `[[sections]]`: every chip's run writes the same.
     pub zeroed_regions: PathBuf,
@@ -67,6 +66,12 @@ pub struct Outputs {
     /// The stack analysis's coverage reviews, from the chip's facts, the
     /// family's `[[sections]]` and the hand-written reviews.
     pub stack_coverage: PathBuf,
+    /// The runtime stage's entry script.
+    pub runtime_script: PathBuf,
+    /// The bootstrap stage's entry script.
+    pub bootstrap_script: PathBuf,
+    /// The directory of the modules' parts: `<module>/module.x`.
+    pub modules: PathBuf,
 }
 
 impl Outputs {
@@ -75,10 +80,12 @@ impl Outputs {
         let chip = root.join("chips").join(chip);
         Self {
             pac: chip.join("pac/src/generated.rs"),
-            linker: chip.join("platform/layout/linker/dma-window.x"),
             zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
             bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
             stack_coverage: family.join("layout/stack-coverage.toml"),
+            runtime_script: chip.join("platform/layout/linker/runtime.x"),
+            bootstrap_script: chip.join("platform/layout/linker/bootstrap.x"),
+            modules: chip.join("platform/layout/linker/modules"),
         }
     }
 }
@@ -97,14 +104,16 @@ pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 pub struct Rendered {
     /// The thin PAC's generated module, formatted.
     pub pac: String,
-    /// The linker fragment of the chip's images.
-    pub linker: String,
     /// The family layout crate's zeroed regions.
     pub zeroed_regions: String,
     /// The family bootstrap entry's stack and clear.
     pub bootstrap_entry: String,
     /// The stack analysis's coverage reviews.
     pub stack_coverage: String,
+    /// The chip's linker scripts.
+    pub scripts: oer_tools_chip_render::script::Scripts,
+    /// The module the module's part is of: its layer's file stem.
+    pub module: String,
 }
 
 /// Render every output of `chip` from its model below the checkout `root`
@@ -129,24 +138,44 @@ pub fn render(
         "2024",
         rustfmt_limit,
     )?;
-    let facts = oer_tools_chip_facts::tracked::facts(chip)
-        .map_err(|error| error.to_string())?
-        .0;
+    let (facts, files) =
+        oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
     agrees_with_facts(&loaded.model, &facts)?;
-    let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
-    let sections = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
-    let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&sections);
-    let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&sections)
+    let layout_rows =
+        oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
+    let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&layout_rows);
+    let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&layout_rows)
         .map_err(|error| error.to_string())?;
-    let stack_coverage = oer_tools_chip_facts::Vectors::of(&facts)
-        .and_then(|vectors| oer_tools_chip_render::stacks::coverage(&vectors))
-        .map_err(|error| error.to_string())?;
+    let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
+    let stack_coverage =
+        oer_tools_chip_render::stacks::coverage(&vectors).map_err(|error| error.to_string())?;
+    let (module_file, module) = oer_tools_chip_render::link::module_layer(&files)
+        .map_err(|error| format!("{chip}: {error}"))?;
+    let (layout, _) =
+        oer_tools_chip_render::StagedLayout::tracked(chip).map_err(|error| error.to_string())?;
+    let dma = loaded
+        .model
+        .dma_low_bits()
+        .map(|low| oer_tools_chip_render::script::DmaLowBits {
+            bits: low.bits,
+            field: low.field,
+        });
+    let scripts = oer_tools_chip_render::script::scripts(&oer_tools_chip_render::script::Chip {
+        facts: &facts,
+        layout: &layout,
+        rows: &layout_rows,
+        vectors: &vectors,
+        dma: dma.as_ref(),
+        module_file,
+    })
+    .map_err(|error| error.to_string())?;
     Ok(Rendered {
         pac,
-        linker,
         zeroed_regions,
         bootstrap_entry,
         stack_coverage,
+        scripts,
+        module,
     })
 }
 
@@ -234,18 +263,23 @@ pub fn generate(
     let outputs = Outputs::of(root, chip);
     let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
-    let linker_path = host::destination(fs, &outputs.linker)?;
     let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
     let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
     let coverage_path = host::destination(fs, &outputs.stack_coverage)?;
+    let runtime_path = host::destination(fs, &outputs.runtime_script)?;
+    let bootstrap_path = host::destination(fs, &outputs.bootstrap_script)?;
+    let module_path =
+        host::destination(fs, &outputs.modules.join(&rendered.module).join("module.x"))?;
     host::publish(
         fs,
         &[
             (&pac_path, rendered.pac),
-            (&linker_path, rendered.linker),
             (&zeroed_path, rendered.zeroed_regions),
             (&entry_path, rendered.bootstrap_entry),
             (&coverage_path, rendered.stack_coverage),
+            (&runtime_path, rendered.scripts.runtime),
+            (&bootstrap_path, rendered.scripts.bootstrap),
+            (&module_path, rendered.scripts.module),
         ],
         check,
     )

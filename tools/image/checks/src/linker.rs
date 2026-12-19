@@ -23,7 +23,7 @@
 //! image that declares it proven, from their bounds. Other links ignore the
 //! specification.
 
-use oer_tools_chip_facts::stacks::{self, Stack, Symbol};
+use oer_tools_chip_render::parts;
 use std::{
     ffi::{OsStr, OsString},
     fmt,
@@ -101,6 +101,9 @@ pub struct Handed {
     pub harts_isa: Option<String>,
     /// The file [`STEPS_ENV`] names.
     pub steps: Option<PathBuf>,
+    /// The image's stack sizes, each by its environment variable
+    /// (`oer_tools_chip_facts::stacks::size_environment`).
+    pub stack_sizes: Vec<(String, String)>,
 }
 
 /// What the image's harts hold, read once from their ISA string: the set
@@ -306,7 +309,10 @@ pub fn run(
             code: &sections,
             data: &data,
         },
-        handed.spec.as_deref(),
+        Analysis {
+            spec: handed.spec.as_deref(),
+            stack_sizes: &handed.stack_sizes,
+        },
         |arguments| run_linker(parent, arguments),
     ) {
         Ok(code) => code,
@@ -348,15 +354,24 @@ fn write_steps(
     Ok(())
 }
 
+/// What a runtime link analyses its image from: the analysis
+/// specification and the image's stack sizes, as [`Handed`] holds them.
+#[derive(Clone, Copy)]
+struct Analysis<'a> {
+    spec: Option<&'a Path>,
+    stack_sizes: &'a [(String, String)],
+}
+
 fn link(
     parent: Parent,
     fs: &dyn FileSystem,
     laps: &mut oer_tools_image_report::steps::Laps<'_>,
     arguments: &mut Vec<OsString>,
     sections: strict::InputSections<'_>,
-    spec: Option<&Path>,
+    image: Analysis<'_>,
     mut run_linker: impl FnMut(&[OsString]) -> i32,
 ) -> crate::Result<i32> {
+    let Analysis { spec, stack_sizes } = image;
     crate::codegen::linker_arguments(arguments)?;
     if !uses_runtime_script(arguments) {
         let code = run_linker(arguments);
@@ -378,36 +393,41 @@ fn link(
     })?;
     let mut inputs = oer_tools_os_durable::inputs::Inputs::tracked();
     let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
-    // The analysis-only first ELF reserves the policy's placeholders without guards.
-    // The final link supplies the guards the stack policy and the image chose.
     let profile =
         oer_tools_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
-    if let Some(interrupts) = &profile.facts.interrupts {
-        for hart in &interrupts.harts {
-            for stack in Stack::ALL {
-                arguments.push(
-                    format!(
-                        "--defsym={}=0",
-                        stacks::symbol(hart, Symbol::GuardBytes(stack))
-                    )
-                    .into(),
-                );
-            }
-        }
-    }
+    let rows = oer_tools_chip_facts::sections::family()?;
+    let (layout, _) = oer_tools_chip_render::StagedLayout::tracked(&spec.chip)?;
+    let harts = oer_tools_chip_facts::Vectors::of(&profile.facts)?.harts;
+    // The analysis-only first link reserves the image's allocations, or the
+    // policy's placeholders, without guards; the final link takes the
+    // sizes and guards the stack policy and the image chose.
+    let variable = |name: &str| {
+        stack_sizes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    let mut stacks = oer_tools_chip_render::link::first_link_stacks(&layout, harts, &variable)
+        .map_err(|error| error.to_string())?;
     let directory = spec_path
         .parent()
         .ok_or("image linker specification has no directory")?;
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
-    // A previous build's fragments must never affect the first pass. The
-    // hot levels the image takes are its choice, the same in both passes.
-    for fragment in strict::FRAGMENTS {
-        crate::write_over(fs, directory.join(fragment), b"")?;
-    }
+    // The image's part is its choice, the same in both links; the link's
+    // part of a previous build never affects the first link.
     crate::write_over(
         fs,
-        directory.join(hot::FRAGMENT),
-        hot::fragment(spec.hot).as_bytes(),
+        directory.join(parts::IMAGE),
+        parts::image(&profile.facts, &rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
+    )?;
+    let mut data = parts::LinkData {
+        stacks: stacks.clone(),
+        strict: parts::Strict::default(),
+    };
+    crate::write_over(
+        fs,
+        directory.join(parts::LINK),
+        parts::link(&profile.facts, &rows, &data)?.as_bytes(),
     )?;
     arguments.push("-L".into());
     arguments.push(directory.into());
@@ -425,38 +445,54 @@ fn link(
         || !placement.isr_stacks.is_empty()
         || !placement.stacks.is_empty()
     {
-        for (fragment, text) in strict::FRAGMENTS.into_iter().zip(placement.fragments()) {
-            crate::write_over(fs, directory.join(fragment), text.as_bytes())?;
-        }
+        let analysis = |fact: String| parts::Datum {
+            value: 0,
+            source: parts::Source::new(fact, strict::PLACEMENT),
+        };
         for allocation in &placement.isr_stacks {
-            set_defsym(
-                arguments,
-                &stacks::symbol(allocation.hart, Symbol::GuardBytes(Stack::Isr)),
-                allocation.guard_bytes,
-            );
-            set_defsym(
-                arguments,
-                &stacks::size_variable(allocation.hart, Stack::Isr),
-                allocation.bytes,
-            );
-            set_defsym(
-                arguments,
-                &stacks::symbol(allocation.hart, Symbol::IsrSizedFromBound),
-                u32::from(allocation.from_bound),
-            );
+            let hart = stacks
+                .iter_mut()
+                .find(|hart| hart.hart == allocation.hart)
+                .ok_or_else(|| format!("the analysis sized hart {}", allocation.hart))?;
+            hart.interrupt = parts::Datum {
+                value: allocation.bytes,
+                ..analysis(format!("hart {}'s interrupt stack", allocation.hart))
+            };
+            hart.interrupt_guard = parts::Datum {
+                value: allocation.guard_bytes,
+                ..analysis(format!("hart {}'s interrupt stack guard", allocation.hart))
+            };
+            hart.interrupt_from_bound = Some(parts::Datum {
+                value: u32::from(allocation.from_bound),
+                ..analysis(format!(
+                    "whether hart {}'s interrupt stack is sized from its bound",
+                    allocation.hart
+                ))
+            });
         }
         for stack in &placement.stacks {
-            set_defsym(
-                arguments,
-                &stacks::symbol(stack.hart, Symbol::GuardBytes(Stack::Main)),
-                stack.guard_bytes,
-            );
-            set_defsym(
-                arguments,
-                &stacks::size_variable(stack.hart, Stack::Main),
-                stack.bytes,
-            );
+            let hart = stacks
+                .iter_mut()
+                .find(|hart| hart.hart == stack.hart)
+                .ok_or_else(|| format!("the analysis sized hart {}", stack.hart))?;
+            hart.task = parts::Datum {
+                value: stack.bytes,
+                ..analysis(format!("hart {}'s task stack", stack.hart))
+            };
+            hart.task_guard = parts::Datum {
+                value: stack.guard_bytes,
+                ..analysis(format!("hart {}'s task stack guard", stack.hart))
+            };
         }
+        data = parts::LinkData {
+            stacks,
+            strict: placement.strict(),
+        };
+        crate::write_over(
+            fs,
+            directory.join(parts::LINK),
+            parts::link(&profile.facts, &rows, &data)?.as_bytes(),
+        )?;
         let code = run_linker(arguments);
         laps.lap("the second link");
         if code != 0 {
@@ -478,16 +514,6 @@ fn link(
     Ok(0)
 }
 
-fn set_defsym(arguments: &mut Vec<OsString>, name: &str, value: u32) {
-    let prefix = format!("--defsym={name}=");
-    arguments.retain(|argument| {
-        !argument
-            .to_str()
-            .is_some_and(|text| text.starts_with(&prefix))
-    });
-    arguments.push(format!("{prefix}{value}").into());
-}
-
 fn uses_runtime_script(arguments: &[OsString]) -> bool {
     let mut arguments = arguments.iter();
     while let Some(argument) = arguments.next() {
@@ -500,7 +526,8 @@ fn uses_runtime_script(arguments: &[OsString]) -> bool {
             text.strip_prefix("-T")
                 .or_else(|| text.strip_prefix("--script="))
         };
-        if script.is_some_and(|path| std::path::Path::new(path).ends_with("runtime/link.x")) {
+        let name = script.and_then(|path| std::path::Path::new(path).file_name());
+        if name == Some(OsStr::new(oer_tools_chip_render::link::RUNTIME_SCRIPT)) {
             return true;
         }
     }

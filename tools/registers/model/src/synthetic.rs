@@ -9,7 +9,7 @@ use oer_tools_os_durable::Memory;
 
 use crate::{
     RegisterEvidenceSet,
-    chip_model::{ChipModel, Geometry},
+    chip_model::{ChipModel, Facts, FactsMemory, Geometry},
     chip_policy::ChipPolicy,
 };
 
@@ -17,12 +17,16 @@ use crate::{
 pub const DIR: &str = "/fixture";
 
 /// The synthetic chip's files, by their paths below [`DIR`].
-const FIXTURE: [(&str, &str); 7] = [
+const FIXTURE: [(&str, &str); 8] = [
     (
         "evidence.toml",
         include_str!("chip_render/fixture/evidence.toml"),
     ),
     ("chip.toml", include_str!("chip_render/fixture/chip.toml")),
+    (
+        "platform.toml",
+        include_str!("chip_render/fixture/platform.toml"),
+    ),
     (
         "policy.toml",
         include_str!("chip_render/fixture/policy.toml"),
@@ -72,11 +76,10 @@ pub enum Error {
 
 /// The facts a fixture states in its file `path` in `fs`, as the chip's
 /// facts give them to the model: `[interrupts]` `harts` (the list 0 to
-/// n - 1), `boot-hart`, `lines` and `control-bits`. None without the file.
-pub fn facts_at(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    path: &Path,
-) -> Result<Option<Geometry>, Error> {
+/// n - 1), `boot-hart`, `lines` and `control-bits`, and the places of its
+/// memory map (`[[memory]]` `place`, `base`, `size`, `kind`). A chip
+/// without facts without the file.
+pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Facts, Error> {
     let fail = |reason: String| Error::Facts {
         path: path.to_owned(),
         reason,
@@ -86,11 +89,14 @@ pub fn facts_at(
         .map_err(|error| fail(error.to_string()))?
         .is_none()
     {
-        return Ok(None);
+        return Ok(Facts::default());
     }
     #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct File {
-        interrupts: Interrupts,
+        interrupts: Option<Interrupts>,
+        #[serde(default)]
+        memory: Vec<Place>,
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -100,21 +106,48 @@ pub fn facts_at(
         lines: u32,
         control_bits: u32,
     }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+    struct Place {
+        place: oer_tools_chip_facts::MemoryPlace,
+        base: u64,
+        size: u64,
+        kind: oer_tools_chip_facts::RegionKind,
+    }
     let text = crate::read_text(fs, path).map_err(|error| fail(error.to_string()))?;
     let file: File = toml_edit::de::from_str(&text).map_err(|error| fail(error.to_string()))?;
-    let interrupts = file.interrupts;
-    let harts = u32::try_from(interrupts.harts.len()).map_err(|error| fail(error.to_string()))?;
-    if !interrupts.harts.iter().copied().eq(0..harts) {
-        return Err(fail("the harts are the list 0 to n - 1".into()));
-    }
-    Geometry::new(
-        harts,
-        interrupts.boot_hart,
-        interrupts.lines,
-        interrupts.control_bits,
-    )
-    .map(Some)
-    .map_err(fail)
+    let geometry = match file.interrupts {
+        None => None,
+        Some(interrupts) => {
+            let harts =
+                u32::try_from(interrupts.harts.len()).map_err(|error| fail(error.to_string()))?;
+            if !interrupts.harts.iter().copied().eq(0..harts) {
+                return Err(fail("the harts are the list 0 to n - 1".into()));
+            }
+            Some(
+                Geometry::new(
+                    harts,
+                    interrupts.boot_hart,
+                    interrupts.lines,
+                    interrupts.control_bits,
+                )
+                .map_err(fail)?,
+            )
+        }
+    };
+    Ok(Facts {
+        geometry,
+        memory: file
+            .memory
+            .into_iter()
+            .map(|place| FactsMemory {
+                place: place.place,
+                base: place.base,
+                size: place.size,
+                kind: place.kind,
+            })
+            .collect(),
+    })
 }
 
 /// The synthetic chip's file `relative` in its file system.
@@ -163,7 +196,7 @@ where
 pub fn load(fs: &Memory) -> Result<(ChipModel, ChipPolicy), Error> {
     let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])?;
     let facts = facts_at(fs, &at("platform.toml"))?;
-    let model = ChipModel::load(fs, &at("chip.toml"), &evidence, facts)?;
+    let model = ChipModel::load(fs, &at("chip.toml"), &evidence, &facts)?;
     let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)?;
     Ok((model, policy))
 }
@@ -179,8 +212,9 @@ where
     Ok(crate::chip_render::render(&model, &policy)?)
 }
 
-/// The facts file (`platform.toml`, [`facts_at`]) of `harts` harts booting
-/// on hart 0, with a CLIC of 48 lines and 3 control bits.
+/// The `[interrupts]` of the facts file (`platform.toml`, [`facts_at`]) of
+/// `harts` harts booting on hart 0, with a CLIC of 48 lines and 3 control
+/// bits: an edit from nothing writes it before the fixture's memory.
 pub fn platform(harts: u32) -> String {
     format!(
         "[interrupts]\nboot-hart = 0\nharts = {:?}\nlines = 48\ncontrol-bits = 3\n",
@@ -271,17 +305,17 @@ mod tests {
     fn an_edit_replaces_its_first_occurrence_and_a_new_file_is_written_whole() {
         let fs = edited(&[
             ("chip.toml", "chip = \"testchip\"", "chip = \"edited\""),
-            ("platform.toml", "", "[interrupts]\n"),
+            ("notes.toml", "", "[notes]\n"),
         ])
         .unwrap();
         let chip = String::from_utf8(fs.read(&at("chip.toml")).unwrap()).unwrap();
         assert!(chip.contains("chip = \"edited\""), "{chip}");
         assert!(!chip.contains("chip = \"testchip\""), "{chip}");
-        assert_eq!(fs.read(&at("platform.toml")).unwrap(), b"[interrupts]\n");
+        assert_eq!(fs.read(&at("notes.toml")).unwrap(), b"[notes]\n");
         // The other files are the fixture's.
         assert_eq!(
             fs.read(&at("policy.toml")).unwrap(),
-            FIXTURE[2].1.as_bytes()
+            FIXTURE[3].1.as_bytes()
         );
     }
 
@@ -289,6 +323,6 @@ mod tests {
     fn an_edit_from_nothing_of_a_fixture_file_prefixes_it() {
         let fs = edited(&[("policy.toml", "", "# first\n")]).unwrap();
         let policy = String::from_utf8(fs.read(&at("policy.toml")).unwrap()).unwrap();
-        assert_eq!(policy, format!("# first\n{}", FIXTURE[2].1));
+        assert_eq!(policy, format!("# first\n{}", FIXTURE[3].1));
     }
 }
