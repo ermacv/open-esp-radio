@@ -57,3 +57,13 @@ first-image-mode = "dio"
 header = "esp-image"
 # How a written image starts: the writer's hard reset.
 start-after-write = "reset"
+
+# How the ROM starts a secondary hart: a boot word with bit 31 set sends the
+# hart straight to the word's address with the bit cleared, past the ROM's
+# `main` path; with the bit clear, `main` runs first (and hands the hart its
+# PMA entries, `[hart-entry]`). Read from the ROM, not the SDK.
+#
+# SOURCE: pinned rev0 ROM `0x2f8017d8-0x2f8017ee` (Blobray, `cargo blobray`
+# over `pin:esp32s31/rom`; oer-notes research/multi-hart-claude.md:47).
+[rom.secondary]
+direct-jump-bit = 31

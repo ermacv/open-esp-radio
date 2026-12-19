@@ -94,6 +94,7 @@ mod tests {
                 header: crate::ImageHeader::EspImage,
                 start_after_write: crate::Start::Reset,
             },
+            secondary: None,
         }
     }
 

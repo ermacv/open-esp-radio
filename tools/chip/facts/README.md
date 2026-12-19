@@ -98,7 +98,10 @@ harts an image runs), the roots and bounds an image declares (`roots`,
 every entry disabled, then the ascending top-of-range chain, each write
 read back), the stack policy's analysis placeholders
 (`stacks::analysis_stack_bytes`, `stacks::analysis_isr_stack_bytes`), the
-entries' loop step (`sections::ENTRY_LOOP_STEP_BYTES`) and the tracked facts
+hart's widths (`Widths`: the ISA's word, which the entries' loops step by
+and the stage-two header's words are, and the pointer, from `isa`), the
+stage-two header's offsets (`StageTwo::derived`, from the order of
+`[staged.stage-two] words`) and the tracked facts
 of a chip with the files they resolve from (`tracked::facts`). The text
 generated from them is `oer-tools-chip-render`'s
 ([its README](../render/README.md)).

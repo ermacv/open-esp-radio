@@ -263,9 +263,10 @@ at-boot = "refused"
 [link.runtime]
 arch = "riscv"
 entry = "_runtime_start"
-# The trap's and the vectors' targets the image does not call: each line's
-# default stop, the exception handler and the vector table (`mtvt`).
-externs = ["oer_unhandled_interrupt", "oer_exception_handler", "_runtime_mtvt"]
+# The trap's and the vectors' targets the image does not call beside each
+# line's default stop (`[link.symbols] unhandled-interrupt`, kept first):
+# the exception handler and the vector table (`mtvt`).
+externs = ["oer_exception_handler", "_runtime_mtvt"]
 includes = ["oer-staged-runtime-vectors.x", "module.x", "image.x", "link.x"]
 # The bootstrap copies stage two into PSRAM whole; the runtime's entry copies
 # each copied span from there.
@@ -276,6 +277,35 @@ arch = "riscv"
 entry = "_start"
 externs = ["_start"]
 includes = ["module.x"]
+
+# The symbols the scripts define or keep and the hand-written code names:
+# one name for both sides.
+[link.symbols]
+# Each interrupt line's default handler, the runtime's stop
+# (chips/family/platform/runtime), unless the image's table defines it.
+unhandled-interrupt = "oer_unhandled_interrupt"
+# The stage-two header's used-hart word: a bit a hart with a task stack.
+used-harts = "__runtime_used_harts"
+# The stage-two header's CRC word, which the runtime reads
+# (chips/family/platform/runtime `layout.rs`).
+payload-crc32 = "__runtime_payload_crc32"
+# A secondary hart's labels in the runtime's entry
+# (chips/family/platform/runtime `entry.rs`), each followed by the hart's
+# number: its stack-free fault stub and its report.
+secondary-fault = "_runtime_secondary_fault_h"
+secondary-report = "_runtime_secondary_report_h"
+
+# The scripts' `MEMORY` regions, as the module's script names them and the
+# images' scripts place sections in them.
+[link.regions]
+sram = "SRAM"
+retained = "RETAINED"
+# The bootstrap's view of the PSRAM, and stage two's: the PSRAM after the
+# bootstrap's probe page.
+psram = "PSRAM"
+runtime-psram = "RUNTIME_PSRAM"
+# The bootstrap's flash window after the image segment's header.
+flash-xip = "FLASH_XIP"
 
 # What a section's consumer requires of the memory it lies in: an access and
 # the properties (`[memory.attributes]`: its `kind`, and `cached`) the region
@@ -890,11 +920,6 @@ image-segment-header-bytes = 0x20
 #
 # SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
 flash-tuning-page-bytes = 0x1000
-# The step of the entries' copy and zero loops: our code's fact. Each loop
-# moves one word (`lw`/`sw`, `tools/chip/facts/src/generate/sections.rs`)
-# and ends on an exact equality, so a span it copies or zeroes, and its load
-# image, start and end on a word.
-entry-loop-step-bytes = 4
 # The start of an image segment the second-stage loader loads.
 #
 # SOURCE: espflash 4.7.0 `src/image_format/idf.rs:482-490` ("The bootloader
@@ -915,17 +940,29 @@ stack-alignment-bytes = 16
 entry-symbol = "_start"
 exception-entry-symbol = "_bootstrap_trap"
 
-# The stage-two header: little-endian words; "STG2" magic, the handoff ABI
-# version, the header's own size and the payload CRC-32 (computed with its
-# field read as zero) at these byte offsets.
+# The stage-two header: little-endian words of the ISA (32 bits), in this
+# order, each once; a word's offset is its place times the word, and the
+# header's size the words' count times the word. The "STG2" magic, the
+# handoff ABI version, the header's own size and the payload CRC-32
+# (computed with its field read as zero) are the values the bootstrap
+# checks; the rest are the runtime's link's bounds.
 [staged.stage-two]
 magic = 0x32475453
 abi-version = 2
-header-bytes = 48
-magic-offset = 0
-abi-version-offset = 4
-header-size-offset = 28
-crc-offset = 44
+words = [
+    "magic",
+    "abi-version",
+    "image-start",
+    "entry",
+    "payload-end",
+    "bss-start",
+    "bss-end",
+    "header-size",
+    "text-start",
+    "text-end",
+    "used-harts",
+    "payload-crc32",
+]
 
 # The Espressif physical memory attribute (PMA) CSRs a secondary hart's
 # generated entry programs from the chip's `[hart-entry] pma` chain: entry n's

@@ -127,7 +127,7 @@ pub fn runtime_link(
     for (name, text) in [
         (
             "oer-staged-runtime-vectors.x",
-            oer_tools_chip_render::vectors::linker_defaults(&vectors),
+            oer_tools_chip_render::vectors::linker_defaults(&vectors, &rows.link.symbols),
         ),
         ("module.x", scripts.module),
         (parts::IMAGE, parts::image(facts, &rows, hot).unwrap()),

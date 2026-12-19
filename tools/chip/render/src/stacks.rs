@@ -4,7 +4,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use oer_tools_chip_facts::roots::entry_symbols;
 use oer_tools_chip_facts::stacks::{Stack, Symbol, size_variable, symbol};
-use oer_tools_chip_facts::{Result, Vectors};
+use oer_tools_chip_facts::{Result, Vectors, sections::LinkSymbols};
 
 /// The first lines of the committed coverage file: the door that writes it
 /// and its sources.
@@ -93,7 +93,7 @@ pub fn symbols(vectors: &Vectors) -> String {
 }
 
 /// Exact coverage inventory plus the reviewed, handwritten ABI obligations.
-pub fn coverage(vectors: &Vectors) -> Result<String> {
+pub fn coverage(vectors: &Vectors, symbols: &LinkSymbols) -> Result<String> {
     let template =
         include_str!("../../../../chips/family/platform/layout/stack-coverage-reviews.toml");
     if !template.contains("symbols = [") {
@@ -111,8 +111,8 @@ pub fn coverage(vectors: &Vectors) -> Result<String> {
         .flat_map(|hart| {
             [
                 Vectors::secondary_entry(hart),
-                format!("_runtime_secondary_fault_h{hart}"),
-                format!("_runtime_secondary_report_h{hart}"),
+                format!("{}{hart}", symbols.secondary_fault),
+                format!("{}{hart}", symbols.secondary_report),
             ]
         })
         .map(|symbol| format!("{symbol:?}"))

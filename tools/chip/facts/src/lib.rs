@@ -155,6 +155,9 @@ pub struct Facts {
     /// `rv32imafc_zicsr_zifencei`: the RV32I base, its single-letter
     /// extensions and its multi-letter ones, each after `_`.
     pub isa: String,
+    /// Derived from [`Facts::isa`]: the hart's pointer; its word is
+    /// [`Widths::WORD_BYTES`].
+    pub widths: Widths,
     /// The harts' non-standard extensions beside [`Facts::isa`], by the
     /// names the vendor's toolchain gives them (`xesploop`): facts of the
     /// hart that no tool of ours decodes.
@@ -205,6 +208,37 @@ pub struct Facts {
     pub module: Option<Module>,
     /// The board that carries the module.
     pub board: Option<Board>,
+}
+
+/// The widths of the hart's ISA: its word, the standard's, and its
+/// pointer, derived from [`Facts::isa`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Widths {
+    /// The pointer: XLEN, the base integer ISA's width.
+    pub pointer_bytes: u32,
+}
+
+impl Widths {
+    /// The ISA's word, 32 bits at any XLEN: what `lw` and `sw` move and the
+    /// linker's `LONG` writes. The standard defines it, so no ISA string
+    /// changes it.
+    ///
+    /// SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged
+    /// ISA (version 20250508), chapter "Introduction": "a word (32 bits)".
+    pub const WORD_BYTES: u32 = 4;
+
+    /// The widths of the ISA named `isa`.
+    pub fn of(isa: &str) -> Result<Self> {
+        let xlen = Isa::parse(isa)
+            .map_err(|_| format!("names invalid ISA `{isa}`"))?
+            .xlen();
+        Ok(Self {
+            pointer_bytes: match xlen {
+                Xlen::Rv32 => 4,
+                Xlen::Rv64 => 8,
+            },
+        })
+    }
 }
 
 /// The facts as the layers state them, before what follows from them.
@@ -361,9 +395,11 @@ impl Facts {
                 })
             })
             .transpose()?;
+        let widths = Widths::of(&stated.isa)?;
         Ok(Self {
             id: stated.id,
             family: stated.family,
+            widths,
             isa: stated.isa,
             vendor_extensions: stated.vendor_extensions,
             rust_target: stated.rust_target,
@@ -382,17 +418,6 @@ impl Facts {
             hart_entry: stated.hart_entry,
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
-                (Some(staged), Some(_))
-                    if staged.entry_loop_step_bytes != sections::ENTRY_LOOP_STEP_BYTES =>
-                {
-                    return Err(format!(
-                        "`[staged] entry-loop-step-bytes` is {}, but the entries' loops move \
-                         words of {} bytes",
-                        staged.entry_loop_step_bytes,
-                        sections::ENTRY_LOOP_STEP_BYTES
-                    )
-                    .into());
-                }
                 (Some(staged), Some(sections)) => {
                     let layout = sections::Layout {
                         sections: sections.clone(),
@@ -403,6 +428,7 @@ impl Facts {
                     layout.check()?;
                     Some(StagedBoot {
                         zeroed_inputs: layout.zeroed_inputs(),
+                        stage_two: staged.stage_two.derived(Widths::WORD_BYTES)?,
                         ..staged
                     })
                 }
@@ -1095,6 +1121,51 @@ pub(crate) mod tests {
         );
         let error = facts(&memory).expect_err("no PSRAM fitted");
         assert!(error.to_string().contains("psram-origin"), "{error}");
+    }
+
+    #[test]
+    fn the_pointer_is_the_isa_s_xlen_and_the_word_is_32_bits() {
+        assert_eq!(Widths::of("rv32imac").unwrap().pointer_bytes, 4);
+        assert_eq!(Widths::of("rv64gc").unwrap().pointer_bytes, 8);
+        assert!(Widths::of("rv33i").is_err());
+        assert_eq!(Widths::WORD_BYTES, 4);
+    }
+
+    #[test]
+    fn the_stage_two_offsets_follow_the_words_order() {
+        let stated = StageTwo {
+            magic: 1,
+            abi_version: 2,
+            words: HeaderWord::ALL.to_vec(),
+            header_bytes: 0,
+            magic_offset: 0,
+            abi_version_offset: 0,
+            header_size_offset: 0,
+            crc_offset: 0,
+        };
+        let derived = stated.clone().derived(4).unwrap();
+        assert_eq!(
+            (
+                derived.header_bytes,
+                derived.magic_offset,
+                derived.abi_version_offset,
+                derived.header_size_offset,
+                derived.crc_offset
+            ),
+            (48, 0, 4, 28, 44)
+        );
+        let mut moved = stated.clone();
+        moved.words.rotate_left(1);
+        let moved = moved.derived(4).unwrap();
+        assert_eq!((moved.magic_offset, moved.crc_offset), (44, 40));
+        // A word named twice, each other word still once, is refused.
+        let mut twice = stated.clone();
+        twice.words.push(HeaderWord::Magic);
+        assert!(twice.derived(4).is_err());
+        // A word missing is refused.
+        let mut missing = stated;
+        missing.words.pop();
+        assert!(missing.derived(4).is_err());
     }
 
     #[test]

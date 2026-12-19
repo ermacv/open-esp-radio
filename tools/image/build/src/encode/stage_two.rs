@@ -95,12 +95,15 @@ mod tests {
         StageTwo {
             magic: 0x3247_5453,
             abi_version: 1,
-            header_bytes: 44,
+            words: oer_tools_chip_facts::HeaderWord::ALL.to_vec(),
+            header_bytes: 0,
             magic_offset: 0,
-            abi_version_offset: 4,
-            header_size_offset: 28,
-            crc_offset: 40,
+            abi_version_offset: 0,
+            header_size_offset: 0,
+            crc_offset: 0,
         }
+        .derived(oer_tools_chip_facts::Widths::WORD_BYTES)
+        .unwrap()
     }
 
     fn put(image: &mut [u8], offset: u32, word: u32) {
@@ -166,7 +169,7 @@ mod tests {
         let mut bytes = image();
         for broken in [
             StageTwo {
-                crc_offset: 42,
+                crc_offset: 46,
                 ..contract()
             },
             StageTwo {

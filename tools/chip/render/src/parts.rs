@@ -118,7 +118,7 @@ fn block(
     sections: Vec<(String, Vec<Statement>)>,
 ) -> Result<Item> {
     let (anchor, range) = anchor(rows, row)?;
-    let region = region_name(facts, SectionImage::Runtime, anchor.region)?;
+    let region = region_name(facts, rows, SectionImage::Runtime, anchor.region)?;
     let requirement = requirement(rows, anchor)?;
     let source = family(format!(
         "[[link.inserts]] `{}` after `{}`",
