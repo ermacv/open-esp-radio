@@ -959,6 +959,42 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
     });
 }
 
+/// A halt with a receive agreement running: the radio's reset ends it in
+/// the hardware, and the rest writes its place a free slot without a write.
+/// The second run adds its agreement as the first did: one write, no end.
+#[test]
+fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds_as_the_first() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 8, 2, HOUR);
+        agreed(&mut *engine, &mut around, 100);
+        assert_eq!(agreement_writes(&around), [(0, true)]);
+        assert!(!engine.places.agreements.is_free(), "the agreement runs");
+        let idle = super::halt(&mut *engine, &mut around, running, &mut right);
+        assert!(
+            engine.places.agreements.is_free(),
+            "every agreement's place rests free"
+        );
+        assert_eq!(
+            agreement_writes(&around),
+            [],
+            "nothing is written since the radio's stop"
+        );
+        super::flow_again(&mut *engine, &mut around, idle);
+        around.port.land(&addba(200), meta());
+        let _ = engine.received(&mut around.turn());
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.told.replies, 2, "its response is owed once added");
+        assert_eq!(
+            agreement_writes(&around),
+            [(0, true)],
+            "added again in the same place, no end"
+        );
+        assert!(!engine.places.agreements.is_free(), "the agreement runs");
+    });
+}
+
 // The architect's cases of the review of #1324 (tasks/145).
 
 /// EAPOL sent as QoS data of the agreement's TID takes a number of its

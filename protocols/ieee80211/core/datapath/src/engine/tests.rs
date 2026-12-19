@@ -1618,6 +1618,92 @@ fn a_halt_with_an_arena_on_the_air_reports_it_unknown_once_and_its_body_stays_th
     });
 }
 
+/// The station's halt: the data's stop, then the radio's stop with every
+/// place's rest, and its start again; the opening's idle rights.
+fn halt<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    running: oer_protocols_ieee80211_contracts_port::Running<'id>,
+    right: &mut oer_protocols_ieee80211_contracts_port::StopRight<'id>,
+) -> ByCategory<oer_protocols_ieee80211_testing_model::ModelQueueIdle> {
+    let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+    let told = &mut around.told;
+    let (_running, idle) =
+        crate::model::cycle(&mut around.port, running, right, closing, |stopped| {
+            let DataPlace::Stopped(mut data) = engine.data() else {
+                panic!("the data is stopped");
+            };
+            data.rest(stopped, told);
+        });
+    idle
+}
+
+/// The second run begins as the first: the data flows over the opening's
+/// `idle` rights, the gate the rest gave back opens, and the access point
+/// is linked again.
+fn flow_again<'id>(
+    engine: &mut StationEngine<'id, 8>,
+    around: &mut Around<'id, StationModel>,
+    idle: ByCategory<oer_protocols_ieee80211_testing_model::ModelQueueIdle>,
+) {
+    let DataPlace::Stopped(data) = engine.data() else {
+        panic!("the data is stopped");
+    };
+    let mut flowing = data.flows(idle);
+    let gate = around
+        .told
+        .gate
+        .take()
+        .expect("the rest gave the gate back");
+    let GatePlace::Shut(shut) = flowing.gate() else {
+        panic!("the gate rests shut");
+    };
+    let _ = shut.open(gate, &mut around.turn());
+    let PeerPlace::Free(free) = flowing.peer(ACCESS_POINT) else {
+        panic!("the peer rests free");
+    };
+    let _ = free.link(station_link(2, HOUR), &mut around.turn());
+}
+
+/// A halt with the port's key installed: the stop tells its end and leaves
+/// the port's key installed, the radio's reset clears it, and the rest
+/// writes the place empty without a write. The second run installs its key
+/// into the empty place as the first did: one write, no removal.
+#[test]
+fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs_as_the_first() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<StationEngine<'_, 8>>::uninit();
+        let (engine, mut around, running, mut right) =
+            station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let _ = change_key(&mut *engine, &mut around, 1);
+        let _ = engine.round(&mut around.turn());
+        assert!(transmit_key(engine));
+        assert_eq!(key_writes(&around), [true]);
+        assert_eq!(around.told.keys, [KeyEnd::Installed]);
+        let idle = halt(&mut *engine, &mut around, running, &mut right);
+        assert_eq!(around.told.keys, [KeyEnd::Installed, KeyEnd::Removed]);
+        assert_eq!(
+            engine.places.keys.place.is(),
+            KeyIs::Empty,
+            "the place rests empty"
+        );
+        assert_eq!(
+            key_writes(&around),
+            [] as [bool; 0],
+            "nothing is written since the radio's stop"
+        );
+        flow_again(&mut *engine, &mut around, idle);
+        let _ = change_key(&mut *engine, &mut around, 2);
+        let _ = engine.round(&mut around.turn());
+        assert!(transmit_key(engine));
+        assert_eq!(key_writes(&around), [true], "installed, no removal");
+        assert_eq!(
+            around.told.keys,
+            [KeyEnd::Installed, KeyEnd::Removed, KeyEnd::Installed]
+        );
+    });
+}
+
 /// An access point's engine of `PEERS` flowing, its gate open, with two
 /// clients linked.
 fn access_point<'e, 'id, const PEERS: usize, const POOL: usize>(
