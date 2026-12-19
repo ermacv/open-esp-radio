@@ -389,10 +389,6 @@ struct World<'id, const G: usize = 2> {
     /// The transmissions in flight, which the port ends in order.
     submitted: Vec<StaTxTag>,
     pending_installs: Vec<StaInput<'id, Types<'id>, Caps>>,
-    /// The port's ends of key installations, replacements and selections.
-    install_outcome: StaKeyOutcome,
-    /// The port's ends of key removals.
-    removal_outcome: StaKeyOutcome,
     pending_removals: Vec<StaInput<'id, Types<'id>, Caps>>,
     /// The outcomes of the next transmissions; delivered once none is
     /// queued.
@@ -559,8 +555,6 @@ impl<'id> World<'id> {
             completed: Vec::new(),
             submitted: Vec::new(),
             pending_installs: Vec::new(),
-            install_outcome: StaKeyOutcome::Done,
-            removal_outcome: StaKeyOutcome::Done,
             switches: Switches::default(),
             pending_removals: Vec::new(),
             outcomes: std::collections::VecDeque::new(),
@@ -887,21 +881,21 @@ impl<'id, const G: usize> World<'id, G> {
                         self.seen.push(Seen::InstallPairwise(*key.as_bytes()));
                         self.pairwise_spp = Some(spp);
                         self.pairwise = Some(engine_key());
-                        self.installed(now, StaInput::PairwiseKeyEnded(self.install_outcome));
+                        self.installed(now, StaInput::PairwiseKeyEnded);
                     }
                     StaAction::InstallGroupKey { place, key_id, .. } => {
                         self.seen.push(Seen::InstallGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::RemovePairwiseKey => {
                         self.seen.push(Seen::RemoveKey);
                         self.pairwise = None;
                         self.station
-                            .input(now, StaInput::PairwiseKeyEnded(self.removal_outcome), &mut self.losses);
+                            .input(now, StaInput::PairwiseKeyEnded, &mut self.losses);
                     }
                     StaAction::RemoveGroupKey { place } => {
                         self.seen.push(Seen::RemoveKey);
-                        let removed = StaInput::GroupKeyEnded { place, outcome: self.removal_outcome };
+                        let removed = StaInput::GroupKeyEnded { place };
                         if self.switches.has(Switch::HoldGroupRemovals) {
                             self.pending_removals.push(removed);
                         } else {
@@ -910,11 +904,11 @@ impl<'id, const G: usize> World<'id, G> {
                     }
                     StaAction::SelectGroupKey { place, .. } => {
                         self.seen.push(Seen::SelectGroup);
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::ReplaceGroupKey { place, key_id, .. } => {
                         self.seen.push(Seen::ReplaceGroup(key_id.get()));
-                        self.installed(now, StaInput::GroupKeyEnded { place, outcome: self.install_outcome });
+                        self.installed(now, StaInput::GroupKeyEnded { place });
                     }
                     StaAction::ExchangeLease(old) => {
                         let new = self.arbiter.exchange(old);
@@ -1006,6 +1000,14 @@ impl<'id, const G: usize> World<'id, G> {
     /// The key-data unwraps the station ran, in its steps.
     fn unwraps(&self) -> usize {
         self.station.config.callbacks.blocks.loads
+    }
+
+    /// The port stops: the key operations and the configuration out end
+    /// with it, and no end of theirs comes.
+    fn port_stopped(&mut self) {
+        self.pending_installs.clear();
+        self.pending_removals.clear();
+        let _ = self.switches.take(Switch::Configuring);
     }
 
     fn installed(&mut self, now: Instant, input: StaInput<'id, Types<'id>, Caps>) {
@@ -3953,9 +3955,7 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                     panic!("PTK")
                 };
                 world.pairwise = Some(engine_key());
-                world
-                    .pending_installs
-                    .push(StaInput::PairwiseKeyEnded(StaKeyOutcome::Done));
+                world.pending_installs.push(StaInput::PairwiseKeyEnded);
             }
             if point >= 6 {
                 let pairwise = world.pending_installs.pop().unwrap();
@@ -3963,10 +3963,9 @@ fn handshake_deadline_covers_every_message_key_and_tx_wait() {
                 let Some(StaAction::InstallGroupKey { place, .. }) = poll!(world, at(33)) else {
                     panic!("GTK")
                 };
-                world.pending_installs.push(StaInput::GroupKeyEnded {
-                    place,
-                    outcome: StaKeyOutcome::Done,
-                });
+                world
+                    .pending_installs
+                    .push(StaInput::GroupKeyEnded { place });
             }
             if point >= 7 {
                 for installed in core::mem::take(&mut world.pending_installs) {
@@ -4840,6 +4839,7 @@ fn repeated_m3_selects_retained_material_and_restores_each_live_replay_frontier(
 fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     use oer_protocols_ieee80211_core_arbiter::{ArbiterEnd, ArbiterNotice, RetiredArbiter};
     world.return_link();
+    world.port_stopped();
     let mut arbiter = world.arbiter.finish(ArbiterEnd::Stopped);
     let mut places = world.station.finish(StaDisconnectReason::Requested);
     while let Some(notice) = arbiter.poll_notice() {
@@ -4888,106 +4888,6 @@ fn the_pairwise_key_is_removed_only_after_the_link_came_back() {
         assert!(!world.station.keys.keyed());
         assert!(world.station.keys.clear());
         assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn a_group_installation_that_expired_switches_no_lane_in_the_link() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        world.switches.on(Switch::HoldLinkReturn);
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        world.run(at(50));
-        assert!(!world.station.is_connected());
-        let replay = world.link.as_mut().unwrap().replay_mut().unwrap();
-        let header = |id, pn| {
-            oer_protocols_ieee80211_wire::ccmp::CcmpHeader::new(
-                oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber::new(pn).unwrap(),
-                GroupKeyId::new(id).unwrap().key_id(),
-            )
-        };
-        // Key 2 never took: the link has no lane for it.
-        assert!(
-            replay
-                .check(
-                    oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxProtection::Group,
-                    None,
-                    header(2, 1),
-                )
-                .is_err()
-        );
-    });
-}
-
-#[test]
-fn a_pairwise_installation_that_expired_ends_the_attempt_as_a_failed_handshake() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_associated::<2>(mint);
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
-        world.run(at(33));
-        assert!(!world.station.is_connected());
-        assert!(world.seen.contains(&Seen::Notify(StaNotice::Disconnected(
-            StaDisconnectReason::HandshakeFailed
-        ))));
-        assert!(world.completed.iter().any(|terminal| matches!(
-            terminal.outcome,
-            StaCommandOutcome::ConnectFailed(StaDisconnectReason::HandshakeFailed)
-        )));
-        // Message 2 was the only EAPOL: no Message 4.
-        assert_eq!(world.eapol.len(), 1);
-        // The station holds no key to remove.
-        assert!(!world.seen.contains(&Seen::RemoveKey));
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn a_group_installation_that_expired_ends_the_connection_as_a_failed_handshake() {
-    installed(|mint| {
-        let (mut world, ptk) = wpa2_connected::<2>(mint);
-        let eapol = world.eapol.len();
-        world.take();
-        world.install_outcome = StaKeyOutcome::Expired;
-        world.receive_verified(at(50), &group_message1(&ptk, 3, 2));
-        world.run(at(50));
-        assert!(!world.station.is_connected());
-        let seen = world.take();
-        assert!(seen.contains(&Seen::Notify(StaNotice::Disconnected(
-            StaDisconnectReason::HandshakeFailed
-        ))));
-        assert_eq!(world.eapol.len(), eapol, "no group Message 2");
-        // The old group key and the pairwise key go; the new one never was.
-        assert_eq!(
-            seen.iter().filter(|seen| **seen == Seen::RemoveKey).count(),
-            2
-        );
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-    });
-}
-
-#[test]
-fn removals_that_expired_end_the_leave_as_done_ones_do() {
-    installed(|mint| {
-        let (mut world, _) = wpa2_connected::<2>(mint);
-        world.take();
-        world.removal_outcome = StaKeyOutcome::Expired;
-        world.command(at(50), 2, StaCommand::Disconnect).unwrap();
-        world.run(at(50));
-        let seen = world.take();
-        assert_eq!(
-            seen.iter().filter(|seen| **seen == Seen::RemoveKey).count(),
-            2
-        );
-        assert!(world.station.keys.clear());
-        assert!(matches!(world.station.state, State::Idle));
-        assert!(world.completed.iter().any(|terminal| matches!(
-            terminal.outcome,
-            StaCommandOutcome::Disconnected(StaDisconnectReason::Requested)
-        )));
     });
 }
 
@@ -5291,10 +5191,7 @@ fn the_pairwise_installation_names_the_associations_spp() {
             world.receive(at(33), &eapol_frame(message3.as_bytes()));
             assert_eq!(world.pending_installs.len(), 1, "GTK waits for the PTK");
             let installed = world.pending_installs.pop().unwrap();
-            assert!(matches!(
-                installed,
-                StaInput::PairwiseKeyEnded(StaKeyOutcome::Done)
-            ));
+            assert!(matches!(installed, StaInput::PairwiseKeyEnded));
             assert_eq!(world.pairwise_spp, Some(expected));
             world.switches.off(Switch::HoldKeyInstalls);
             world.input(at(33), installed);
