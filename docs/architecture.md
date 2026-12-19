@@ -1425,9 +1425,9 @@ its model and conformance case.
   capabilities and the layout), the radio's life (`RadioPort`: start,
   retune, stop, retire, release, the channel and the rates), transmit
   (`TransmitPort`: chains, the gate), receive (`ReceivePort`: receive as
-  a round), a link's commands (`LinkCommands`: pairwise keys and
-  agreements), the radio's commands (`ControlCommands`: group keys, the
-  receive rule, values, the clock's sample) and the wake (`PortWake`: the
+  a round), a link's writes (`LinkCommands`: pairwise keys and
+  agreements), the controller's writes (`ControlCommands`: group keys, the
+  receive rule, values; the clock's sample) and the wake (`PortWake`: the
   facts and the deadline). Each part but the first stands on `PortBase`
   alone; `DataPlane` and `Port` are their sums, by blanket implementation,
   and a core, a place or a case is bound on the narrowest part it uses.
@@ -1436,13 +1436,13 @@ its model and conformance case.
   returns the port to its state before the start. No call returns an
   error.
 - Every right of an installation (the radio's position, the stop's right,
-  a chain, a queue with its chain of one, the command place, a key or
-  agreement slot, the gate) is a value branded by the installation and
+  a chain, a queue with its chain of one, a key or agreement slot, the
+  receive rule, the gate) is a value branded by the installation and
   made only by the contract from the port's `PortKey`, which only the
   installation's mint hands out; a transition consumes the right it takes
   and returns the next, so a call with a stale or a foreign right cannot be
   written. The installation's rights are two kinds of bundle: the radio's,
-  once (the long chains, the queues, the command's place), and one an
+  once (the long chains, the queues), and one an
   interface of its layout (its keys' and agreements' places, its receive
   rule), each right of an interface typed by its interface, so that it
   reaches only that interface's calls; the machine holds every bundle
@@ -1468,7 +1468,10 @@ its model and conformance case.
   keeps the registration and buffer lease until the terminal event and
   reclaims exactly once. Event streams end with the uninstall.
 - The Wi-Fi port's stop always ends; the data's stop removes
-  its keys and agreements by their own commands before a retirement.
+  its keys and ends its agreements through their places before a
+  retirement. A slot's write answers at once, through its place; the
+  gate's closing is the data plane's one operation that is begun and
+  polled.
 
 ## Protocols
 

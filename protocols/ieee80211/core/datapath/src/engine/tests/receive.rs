@@ -705,7 +705,7 @@ fn tags(around: &Around<'_, StationModel>) -> Vec<u8> {
 }
 
 /// A station whose access point's ADDBA Request for TID 0 from `starting`
-/// was taken: the agreement added by its command, its reply sent.
+/// was taken: the agreement added by its place's write, its reply sent.
 fn agreed<'id>(
     engine: &mut StationEngine<'id, 8>,
     around: &mut Around<'id, StationModel>,
@@ -920,7 +920,7 @@ fn a_control_frame_without_an_agreement_goes_back() {
 }
 
 /// The data's stop ends the agreements: what the reorder holds goes back
-/// undelivered, the agreement is ended by a command, and the rights come
+/// undelivered, the agreement is ended by its place's write, and the rights come
 /// home with its slot.
 #[test]
 fn a_stop_ends_the_agreements_and_their_slots_come_home() {
@@ -1048,7 +1048,7 @@ fn architect_a_repeated_request_adds_one_agreement() {
 }
 
 /// The peer's DELBA ends its agreement through the port in the same step:
-/// no command runs after it, and the gate offers its closing.
+/// nothing waits after it, and the gate offers its closing.
 #[test]
 fn architect_a_peers_delba_ends_its_agreement_at_once() {
     running::<StationModel, _>(|run| {

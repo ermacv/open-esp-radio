@@ -602,7 +602,7 @@ fn change_key<'id, const POOL: usize>(
         panic!("the access point is linked");
     };
     let KeyPlace::Idle(idle) = linked.key() else {
-        panic!("no command runs");
+        panic!("no key write waits");
     };
     idle.change(key_change(byte), &mut around.turn())
 }
@@ -708,7 +708,7 @@ fn a_rekey_waits_while_a_protected_chain_is_on_the_air() {
 
 /// Mutants 6 and 19 of the model: no MSDU is taken under a key about to go,
 /// and what the arenas hold unpublished when the key changes goes home. The
-/// key's command waits for the arena on the air, and the arena settles at
+/// key's write waits for the arena on the air, and the arena settles at
 /// its end.
 #[test]
 fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
@@ -725,7 +725,7 @@ fn a_key_change_waits_for_the_air_and_sends_home_what_the_old_key_wrote() {
         around.net.offer(3, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        // The key's command waits at the port's barrier; nothing is taken.
+        // The key's write waits for the air; nothing is taken.
         assert!(key_changing(&mut engine));
         assert_eq!(engine.queued(), 1);
         around.port.set_air(BEST_EFFORT, Air::Ack);

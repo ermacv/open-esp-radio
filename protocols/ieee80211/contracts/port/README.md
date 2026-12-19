@@ -29,8 +29,8 @@ The contract is cut by plane, so that a core is bound on what it uses:
 | `RadioPort` | `life` | the radio's life, its channel and its rates |
 | `TransmitPort` | `data` | the chains, their places' primitives and the gate |
 | `ReceivePort` | `receive` | receive as a round |
-| `LinkCommands` | `data` | a link's commands: pairwise keys, agreements |
-| `ControlCommands` | `data` | group keys, the receive rule, values, the clock's sample |
+| `LinkCommands` | `data` | a link's writes: pairwise keys, agreements |
+| `ControlCommands` | `data` | the controller's writes: group keys, the receive rule, values; the clock's sample |
 | `PortWake` | `data` | the facts and the deadline |
 
 Each part but `PortBase` stands on `PortBase` alone and on no other part.
@@ -63,13 +63,12 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
-| `GateClosed` | the install; the close-gate command's end | the radio's controller; the machine from a retune's request to the retune's end or stop | `open_gate`; a retune's request |
-| `GateOpen` | `open_gate` | the controller, lent to a publication | the close-gate command |
+| `GateClosed` | the install; the gate's closing (`ClosingGate::poll`); the gate's rest (`TransmitGate::rest`) | the radio's controller; the machine from a retune's request to the retune's end or stop | `ShutGate::open`; a retune's request |
+| `GateOpen` | `ShutGate::open` | the gate's place (`TransmitGate`), open or closing; lent to a publication | the gate's closing |
 | `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; `QueuePlaces::close`, `LongAtStop::into_chain` at the data's stop | the machine; the engine in their places (`QueuePlaces`, `LongPlace`) | `QueuePlaces::new`, `LongPlace::new` |
 | a queue's idle, busy and ended rights (`TransmitPort::QueueIdle`, `QueueBusy`, `QueueEnded`: the port's) | the opening (`DataPlanePort::lend`) and each queue primitive, the successor of the right it was lent | a queue's place | lent by `&` to the next primitive; `DataPlanePort::close`, which answers the port's `Closing` |
 | `QueuePlace`, `LongPlace` (the places) | the engine builds them from the rights | the engine, lending them by `&mut` | their proofs' transitions |
-| `CommandPlace`, `InCommand<'id, H>` (the radio's) | the install; a kind's `begin_*`; its end | the engine | a kind's `begin_*`, `poll_*` |
-| `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>` and their installed forms (an interface's) | the install (empty); a key's or an agreement's command end | the engine | the commands that install, replace and remove them |
+| `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>`, `ReceiveOff<'id, I>` and their installed or set forms (an interface's) | the install (empty, off); the write that installs, adds, sets or removes them | their places (`KeyPlace`, `GroupPlace`, `AgreementPlace`, `RulePlace`) | the places' transitions |
 
 ## Interfaces
 
@@ -88,7 +87,6 @@ kinds of bundle:
 | --- | --- |
 | the long chains of `SLOTS` descriptors, an aggregate's, a closed set (`LongChains`: none, `(First,)` or `(First, Second)`) | `PAIRWISE` pairwise key places: one for a station, one a client for an access point |
 | four queues, each with its chain of one (`Queue`) | |
-| the command's place | |
 | | its group key slots |
 | | its receive agreements' slots |
 | | its receive rule's right, off (`ReceiveOff`) |
@@ -129,11 +127,18 @@ right off, no value of a rule.
 **Who holds what.** The machine holds every bundle while the data is
 stopped (the radio stopped, or running with the data stopped); the engine
 holds them while the data flows. An engine has one interface: its form
-takes the radio's bundle and its interface's at the data's start and gives
-both back at its stop. An interface's bundle, whole, is the proof that
-the interface is taken down in the hardware: its keys removed, its
-agreements ended, its address and receive rule cleared.
-`retire` takes every bundle.
+builds the places from the radio's bundle and its interface's at the
+data's start, and gives both back from the places at its stop, which the
+machine asks again until nothing is the port's (`DataStop::Going`). An
+interface's bundle, whole, is the proof that the interface is taken down
+in the hardware: its keys removed, its agreements ended, its address and
+receive rule cleared. `retire` takes every bundle.
+
+This trip of the rights, the data's stop that waits for the air and the
+queues' places closed by value (`QueuePlaces::close`) are the next
+change's (tasks/701, PR 2a-3): the places are built once and stay for the
+installation's life, the data's stop answers at once, and every place
+rests at the radio's stop (`rest(&Stopped)`, which each place has).
 
 ## The radio's life
 
@@ -260,19 +265,31 @@ its memory's handle (`FreeQueue::send`), its header written into the
 headroom, and comes home at its settlement, as a body does. The port holds descriptors and no
 frame's memory.
 
-**Commands**, one kind a call, each carrying the right it needs:
-`CloseGate` (`begin_close`, `poll_close`), `PairwiseCommand`
-(`begin_pairwise`, `poll_pairwise`), `GroupCommand`, `AgreementCommand`,
-`ReceiveCommand` (`begin_receive`, `poll_receive`) and `ValueCommand`
-(EDCA, the BSS color, HE). A command in
-progress is `InCommand<'id, H>`, typed by its kind: `H` holds the kind
-and the rights its end returns, no value (the begin consumes the key, the
-peer and the parameters). Its poll ends only
-with that kind's end: the closed gate; `PairwiseEnd`, `GroupEnd` or
-`AgreementEnd`, the slot always back, installed or empty (an expired key
-command with its slot empty); `ReceiveEnd`, the rule's right always back,
-`Receiving` or `Off`; `ValueEnd::Done` or `Expired`. Every end gives
-the command's place back (`tests/ui/pairwise_end_is_not_a_gates.rs`).
+**A slot's write answers at once.** A slot's right lies in its place
+(module `data::slots`) for the place's life: a pairwise key's
+(`KeyPlace`), a group key's (`GroupPlace`), a receive agreement's
+(`AgreementPlace`) and an interface's receive rule (`RulePlace`). Its state
+is read as a proof that borrows the place (`KeyNow::{Empty, Installed}`,
+`GroupNow`, `AgreementNow::{Free, Live}`, `RuleNow::{Off, Set}`), and a
+write is the proof's method: it lends the slot's right to the port's
+sealed write (`LinkCommands::install_pairwise`, `remove_pairwise`,
+`add_agreement`, `end_agreement`; `ControlCommands::install_group`,
+`replace_group`, `select_group`, `remove_group`, `set_receive`,
+`change_receive`, `end_receive`), which answers at once, and writes the
+successor in the place. Nothing of a slot is begun and polled, and no
+right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a
+write runs is its holder's order: the engine writes a link's key only
+while nothing written under the installed key is on the air. Values
+(EDCA, the BSS color, HE) are written by `set_values`.
+
+**The gate is a place** (`TransmitGate`): shut (the radio's controller
+holds the closed gate), open, or closing. `ShutGate::open` takes the
+closed gate the controller lends; `OpenGate::begin_close` begins its
+closing, and `ClosingGate::poll` gives the closed gate back to the
+controller once what is on the air ended: the data plane's one operation
+that is begun and polled. A closing gate is not closed again
+(the datapath's
+`tests/ui/close_of_a_closing_gate.rs`).
 
 ## Receive as a round
 

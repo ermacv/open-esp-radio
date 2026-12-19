@@ -99,7 +99,7 @@ enum Move {
     Ended(Answer),
     /// A request.
     Asked(Ask),
-    /// The pump's turn: a round owed, or the command in progress polled.
+    /// The pump's turn: a round owed, or what waits for the air polled.
     Turn,
     /// The machine asks the data's stop again.
     StopAgain,
@@ -133,7 +133,8 @@ struct Before {
     hold: Option<usize>,
 }
 
-/// Whether the world asked for a command and was not yet told its end.
+/// Whether the world asked for a write or the gate's closing and was not
+/// yet told its end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Awaited {
     No,
@@ -334,10 +335,10 @@ impl<'id> World<'id> {
         if self.left.requests > 0 {
             moves.extend(self.requests().into_iter().map(Move::Asked));
         }
-        // A command's end and a stop's answer wait for the air to be quiet,
-        // as the model's "gate_closed" and "command_done": a turn before it
-        // changes nothing.
-        if self.owed == Rest::Round || (self.awaits_a_command() && !self.on_air()) {
+        // A waiting write's end, the gate's closing and a stop's answer wait
+        // for the air to be quiet, as the model's "gate_closed" and
+        // "command_done": a turn before it changes nothing.
+        if self.owed == Rest::Round || (self.awaits_an_end() && !self.on_air()) {
             moves.push(Move::Turn);
         }
         if self.stop == Stop::Going && !self.on_air() {
@@ -641,7 +642,7 @@ impl<'id> World<'id> {
     fn check_blocked(&mut self, arenas: &[u32]) {
         if self.owed == Rest::Round
             || self.on_air()
-            || self.awaits_a_command()
+            || self.awaits_an_end()
             || self.hold.is_some()
             || !self.linked()
             || self.held()
@@ -827,8 +828,9 @@ impl<'id> World<'id> {
         }
     }
 
-    /// Whether the world awaits a command's end it asked for.
-    fn awaits_a_command(&self) -> bool {
+    /// Whether the world awaits an end it asked for: a key's write that
+    /// waits, or the gate's closing.
+    fn awaits_an_end(&self) -> bool {
         self.keying == Awaited::Yes || self.closing == Awaited::Yes
     }
 
@@ -862,13 +864,13 @@ impl<'id> World<'id> {
             }
             DataStop::Going => {
                 self.stop = Stop::Going;
-                // A stop goes on only while something ends: the air, or a
-                // command the world awaits.
-                if !self.on_air() && !self.awaits_a_command() {
+                // A stop goes on only while something ends: the air, or an
+                // end the world awaits.
+                if !self.on_air() && !self.awaits_an_end() {
                     self.problems
-                        .push("a stop goes on with nothing on the air and no command");
+                        .push("a stop goes on with nothing on the air and no end awaited");
                 }
-                // The port ends a command at its first poll with the air
+                // A write or the gate's closing ends at its first turn with the air
                 // quiet: a stop asked again then ends one of those the
                 // world awaits.
                 let told_now = (self.around.told.gate.is_some(), self.around.told.keys.len());
@@ -935,7 +937,7 @@ impl<'id> World<'id> {
         // consecutive numbers, a number a sequence request took aside.
         self.check_order();
         // Nothing waits for a call nobody makes.
-        if rest == Some(Rest::Wake(None)) && !self.awaits_a_command() && self.flowing() {
+        if rest == Some(Rest::Wake(None)) && !self.awaits_an_end() && self.flowing() {
             let before = (
                 self.around.net.home.len(),
                 self.around.port.published().len(),
