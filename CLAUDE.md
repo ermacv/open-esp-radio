@@ -446,17 +446,16 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   and each module's `modules/<module>/module.x`) from the chip's facts,
   the family's link rows (`[link]` of `chips/family/facts/layers/family.toml`)
   and the model's DMA pointer bits; the scripts may be read, never edited.
-  From the same link rows it renders the layout crate's `section!`
-  (`chips/family/platform/layout/src/generated/sections.rs`), the one
-  source of every input section name the code writes but `#[hot]`'s, which
-  is `oer-portable-hot`'s own.
-  The same command renders, from the family's `[[sections]]`
-  (`chips/family/facts/layers/family.toml`), the boot chain's
-  `chips/family/platform/layout/src/generated/zeroed-regions.rs` and
-  `chips/family/platform/bootstrap/src/generated/entry.s`, and from the
-  chip's facts, that table and `stack-coverage-reviews.toml` the stack
-  analysis's `chips/family/platform/layout/stack-coverage.toml`: never
-  edited, kept equal to their sources by tests of `oer-tools-chip-render`.
+  What else is rendered from the facts lies in no file of the tree: the
+  layout crate's recipe renders its `section!` from the same link rows,
+  the one source of every input section name the code writes but
+  `#[hot]`'s, which is `oer-portable-hot`'s own, and its zeroed regions
+  from the family's `[[sections]]`; the bootstrap crate's recipe renders
+  its entry's stack top and clear from that table; the image checks render
+  the stack analysis's coverage reviews in memory from the chip's facts,
+  that table and `stack-coverage-reviews.toml`. `cargo registers generate
+  --chip <chip> --print <dir>` writes these four into a directory for a
+  review to diff.
 - **Sources.** No vendor binaries, disassembly or credentials in git. A
   recovered value carries its `SOURCE:`. From sources without a license only
   facts, never code or verbatim tables

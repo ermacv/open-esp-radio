@@ -42,4 +42,4 @@ pub mod zeroed;
 
 pub use memory::{Layout, LayoutFault, LinkAlignments, Region};
 
-include!("generated/sections.rs");
+include!(concat!(env!("OUT_DIR"), "/sections.rs"));

@@ -792,20 +792,6 @@ mod tests {
                 (harts * (vectors.lines - 1)) as usize
             );
         }
-        let vectors = Vectors::of(&tracked("esp32s31")).unwrap();
-        assert!(
-            stacks::coverage(
-                &vectors,
-                &oer_tools_chip_facts::sections::family()
-                    .unwrap()
-                    .link
-                    .symbols
-            )
-            .unwrap()
-                == include_str!("../../../../chips/family/platform/layout/stack-coverage.toml"),
-            "chips/family/platform/layout/stack-coverage.toml is not the facts': run \
-             `cargo registers generate --chip esp32s31`"
-        );
     }
 
     #[test]

@@ -57,18 +57,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct Outputs {
     /// The thin PAC's generated module.
     pub pac: PathBuf,
-    /// The family layout crate's zeroed regions, from the family's
-    /// `[[sections]]`: every chip's run writes the same.
-    pub zeroed_regions: PathBuf,
-    /// The family layout crate's `section!`, the input section names the
-    /// code writes, from the family's link rows.
-    pub section_names: PathBuf,
-    /// The family bootstrap entry's stack and clear, from the family's
-    /// `[[sections]]`.
-    pub bootstrap_entry: PathBuf,
-    /// The stack analysis's coverage reviews, from the chip's facts, the
-    /// family's `[[sections]]` and the hand-written reviews.
-    pub stack_coverage: PathBuf,
     /// The runtime stage's entry script.
     pub runtime_script: PathBuf,
     /// The bootstrap stage's entry script.
@@ -79,14 +67,9 @@ pub struct Outputs {
 
 impl Outputs {
     pub fn of(root: &Path, chip: &str) -> Self {
-        let family = root.join("chips/family/platform");
         let chip = root.join("chips").join(chip);
         Self {
             pac: chip.join("pac/src/generated.rs"),
-            zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
-            section_names: family.join("layout/src/generated/sections.rs"),
-            bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
-            stack_coverage: family.join("layout/stack-coverage.toml"),
             runtime_script: chip.join("platform/layout/linker/runtime.x"),
             bootstrap_script: chip.join("platform/layout/linker/bootstrap.x"),
             modules: chip.join("platform/layout/linker/modules"),
@@ -108,14 +91,6 @@ pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 pub struct Rendered {
     /// The thin PAC's generated module, formatted.
     pub pac: String,
-    /// The family layout crate's zeroed regions.
-    pub zeroed_regions: String,
-    /// The family layout crate's `section!`.
-    pub section_names: String,
-    /// The family bootstrap entry's stack and clear.
-    pub bootstrap_entry: String,
-    /// The stack analysis's coverage reviews.
-    pub stack_coverage: String,
     /// The chip's linker scripts.
     pub scripts: oer_tools_chip_render::script::Scripts,
     /// The module the module's part is of: its layer's file stem.
@@ -149,14 +124,7 @@ pub fn render(
     agrees_with_facts(&loaded.model, &facts)?;
     let layout_rows =
         oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
-    let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&layout_rows);
-    let section_names = oer_tools_chip_render::sections::section_names(&layout_rows);
-    let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&layout_rows)
-        .map_err(|error| error.to_string())?;
     let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
-    let stack_coverage =
-        oer_tools_chip_render::stacks::coverage(&vectors, &layout_rows.link.symbols)
-            .map_err(|error| error.to_string())?;
     let (module_file, module) = oer_tools_chip_render::link::module_layer(&files)
         .map_err(|error| format!("{chip}: {error}"))?;
     let (layout, _) =
@@ -179,10 +147,6 @@ pub fn render(
     .map_err(|error| error.to_string())?;
     Ok(Rendered {
         pac,
-        zeroed_regions,
-        section_names,
-        bootstrap_entry,
-        stack_coverage,
         scripts,
         module,
     })
@@ -272,10 +236,6 @@ pub fn generate(
     let outputs = Outputs::of(root, chip);
     let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
-    let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
-    let names_path = host::destination(fs, &outputs.section_names)?;
-    let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
-    let coverage_path = host::destination(fs, &outputs.stack_coverage)?;
     let runtime_path = host::destination(fs, &outputs.runtime_script)?;
     let bootstrap_path = host::destination(fs, &outputs.bootstrap_script)?;
     let module_path =
@@ -284,16 +244,60 @@ pub fn generate(
         fs,
         &[
             (&pac_path, rendered.pac),
-            (&zeroed_path, rendered.zeroed_regions),
-            (&names_path, rendered.section_names),
-            (&entry_path, rendered.bootstrap_entry),
-            (&coverage_path, rendered.stack_coverage),
             (&runtime_path, rendered.scripts.runtime),
             (&bootstrap_path, rendered.scripts.bootstrap),
             (&module_path, rendered.scripts.module),
         ],
         check,
     )
+}
+
+/// What the builds render from `chip`'s facts and the family's rows and
+/// no file of the tree holds, each by the name its reader gives it: the
+/// layout crate's `sections.rs` and `zeroed-regions.rs`, the bootstrap's
+/// `entry.s` (their recipes' renders) and the stack analysis's
+/// `stack-coverage.toml` (the image checks' render in memory).
+pub fn build_outputs(chip: &str) -> Result<[(&'static str, String); 4]> {
+    let (facts, _) =
+        oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
+    let rows = oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
+    let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
+    Ok([
+        (
+            "sections.rs",
+            oer_tools_chip_render::sections::section_names(&rows),
+        ),
+        (
+            "zeroed-regions.rs",
+            oer_tools_chip_render::sections::zeroed_regions(&rows),
+        ),
+        (
+            "entry.s",
+            oer_tools_chip_render::sections::bootstrap_entry(&rows)
+                .map_err(|error| error.to_string())?,
+        ),
+        (
+            "stack-coverage.toml",
+            oer_tools_chip_render::stacks::coverage(&vectors, &rows.link.symbols)
+                .map_err(|error| error.to_string())?,
+        ),
+    ])
+}
+
+/// Write [`build_outputs`] of `chip` into `directory` in `fs`, which must
+/// exist: what a review diffs between two revisions.
+pub fn print(fs: &dyn FileSystem, chip: &str, directory: &Path) -> Result<()> {
+    let outputs = build_outputs(chip)?;
+    let paths = outputs
+        .iter()
+        .map(|(name, _)| host::destination(fs, &directory.join(name)))
+        .collect::<Result<Vec<_>>>()?;
+    let files: Vec<_> = paths
+        .iter()
+        .zip(outputs)
+        .map(|(path, (_, text))| (path, text))
+        .collect();
+    host::publish(fs, &files, false)
 }
 
 #[cfg(test)]
@@ -368,6 +372,30 @@ mod tests {
         oer_tools_chip_facts::tracked::facts("esp32s31")
             .expect("the S31's facts load")
             .0
+    }
+
+    #[test]
+    fn a_print_writes_each_build_output_by_its_reader_s_name() {
+        let fs = oer_tools_os_durable::Memory::new();
+        let directory = Path::new("/review");
+        fs.put(&directory.join("other"), b"kept").unwrap();
+        print(&fs, "esp32s31", directory).unwrap();
+        let outputs = build_outputs("esp32s31").unwrap();
+        for (name, text) in &outputs {
+            assert_eq!(
+                fs.read(&directory.join(name)).unwrap(),
+                text.as_bytes(),
+                "{name}"
+            );
+        }
+        // The section names, the zeroed regions, the entry and the
+        // coverage, each its own render.
+        assert!(outputs[0].1.contains("macro_rules! section"));
+        assert!(outputs[1].1.contains("RUNTIME_ZEROED_REGIONS"));
+        assert!(outputs[2].1.contains(".macro BOOTSTRAP_CLEAR"));
+        assert!(outputs[3].1.contains("[[reviewed]]"));
+        // What else the directory holds stays.
+        assert_eq!(fs.read(&directory.join("other")).unwrap(), b"kept");
     }
 
     #[test]

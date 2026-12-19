@@ -8,5 +8,9 @@ repository.workspace = true
 publish = false
 description = "Staged-boot layout contract of the Espressif chips: address map type, stage-two header and checksum, zeroed sections and the linker binding"
 
+[build-dependencies]
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
+
 [lints]
 workspace = true

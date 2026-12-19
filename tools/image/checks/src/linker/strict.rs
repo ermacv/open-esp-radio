@@ -536,7 +536,8 @@ pub(super) fn analyze(
         .collect::<Result<Vec<_>>>()?;
     // The task stacks' audit holds the frame coverage both kinds of stack
     // read: a bound that reaches a function of unknown frame is not proven.
-    let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_stacks())?;
+    let reviews = crate::stack::CoveragePolicy::of(&profile.facts)?;
+    let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks())?;
     let isr_stacks = super::isr_stacks::report_and_select(
         fs,
         directory,
@@ -629,7 +630,7 @@ pub(super) fn verify(
     data: &[InputSection],
     inputs: &mut Inputs,
 ) -> Result<()> {
-    let Some((image, _, policy)) = spec.image(parent, fs, output, inputs)? else {
+    let Some((image, profile, policy)) = spec.image(parent, fs, output, inputs)? else {
         return Ok(());
     };
     let stacks = interrupt_stacks_of(&image)?;
@@ -658,7 +659,8 @@ pub(super) fn verify(
     placement.unplaced = second.unplaced;
     super::isr_stacks::verify(&stacks, &placement.isr_stacks)?;
     if !placement.stacks.is_empty() {
-        let audit = StackAudit::of(fs, &image, &policy, &policy.runtime_stacks())?;
+        let reviews = crate::stack::CoveragePolicy::of(&profile.facts)?;
+        let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks())?;
         super::stack::verify(&audit, &placement.stacks)?;
     }
     Ok(())
