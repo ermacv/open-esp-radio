@@ -91,7 +91,8 @@ impl MmuWindow {
 pub enum MmuFailure {
     /// The address lies outside the window.
     OutsideWindow,
-    /// The entry is not valid.
+    /// The entry is not valid, or the region lies outside the span the
+    /// boot mapped.
     Unmapped,
     /// The entry maps the other target.
     WrongTarget,
@@ -222,7 +223,7 @@ pub struct FlashImage {
 
 impl FlashImage {
     /// The flash address `address` of the window shows.
-    pub fn physical(self, address: u32) -> Result<u32, MmuFailure> {
+    pub(crate) fn physical(self, address: u32) -> Result<u32, MmuFailure> {
         self.window
             .locate(address)
             .ok_or(MmuFailure::OutsideWindow)?;
@@ -234,13 +235,13 @@ impl FlashImage {
 
     /// Map the pages that hold `start..end` of the window to the image's
     /// flash: [`map`] from the page `start` lies in to the page boundary at
-    /// or above `end`.
+    /// or above `end`. The mapped image is the proof its readers take.
     pub fn map<R: MmuRegisters>(
         self,
         registers: &mut R,
         start: u32,
         end: u32,
-    ) -> Result<MappedRange, BootFailure> {
+    ) -> Result<MappedImage, BootFailure> {
         let page = self.window.page_bytes;
         if !page.is_power_of_two() {
             return Err(MmuFailure::Misaligned.into());
@@ -253,13 +254,62 @@ impl FlashImage {
             .filter(|len| *len != 0)
             .ok_or(MmuFailure::Misaligned)?;
         let physical = self.physical(first)?;
-        map(
+        let range = map(
             registers,
             self.window,
             MmuTarget::Flash,
             first,
             physical,
             len,
-        )
+        )?;
+        Ok(MappedImage { image: self, range })
     }
+}
+
+/// The span of the flash image the boot mapped and read back: what reads
+/// the image through the window (the payload's copy, the flash tuning's
+/// reference) takes its region from here, so that it reads only mapped
+/// pages. The span stays mapped through the hand-off.
+#[derive(Debug, Eq, PartialEq)]
+#[must_use = "the image's readers take their regions from the mapped span"]
+pub struct MappedImage {
+    image: FlashImage,
+    range: MappedRange,
+}
+
+impl MappedImage {
+    /// The pages the span maps.
+    pub const fn range(&self) -> MappedRange {
+        self.range
+    }
+
+    /// The region of `bytes` bytes at `virtual_start`, with the flash
+    /// address it shows: refused when it does not lie inside the span.
+    pub fn region(&self, virtual_start: u32, bytes: u32) -> Result<ImageRegion, MmuFailure> {
+        let end = virtual_start
+            .checked_add(bytes)
+            .ok_or(MmuFailure::OutsideWindow)?;
+        let mapped_end = self
+            .range
+            .virtual_start
+            .checked_add(self.range.len)
+            .ok_or(MmuFailure::OutsideWindow)?;
+        if virtual_start < self.range.virtual_start || end > mapped_end {
+            return Err(MmuFailure::Unmapped);
+        }
+        Ok(ImageRegion {
+            virtual_start,
+            physical_start: self.image.physical(virtual_start)?,
+            bytes,
+        })
+    }
+}
+
+/// A region of the mapped image: its window address and the flash address
+/// it shows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ImageRegion {
+    pub virtual_start: u32,
+    pub physical_start: u32,
+    pub bytes: u32,
 }

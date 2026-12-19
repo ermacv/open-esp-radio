@@ -199,7 +199,7 @@ where
     let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
     // The span stays mapped through the hand-off, as the vendor's loader
     // leaves its own entries for the same pages.
-    let _payload_span = checked::<B, _>(flash_image.map(
+    let mapped_image = checked::<B, _>(flash_image.map(
         &mut flash,
         resources.payload.as_ptr().addr() as u32,
         span_end,
@@ -215,17 +215,12 @@ where
         |progress| match progress {
             crate::StageProgress::Psram => {
                 crate::reached::<B::Port>(BootStage::Psram);
-                let source_address = resources.payload.as_ptr() as usize;
-                let source_end = source_address
-                    .checked_add(resources.payload.len())
-                    .unwrap_or_else(|| {
-                        fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=source-overflow\r\n")
-                    });
-                let xip = resources.layout.flash_xip;
-                if !(xip.origin() as usize..xip.end() as usize).contains(&source_address)
-                    || source_end > xip.end() as usize
-                {
-                    fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=source-not-xip\r\n");
+                // The copy reads the payload only inside the mapped span.
+                if let Err(failure) = mapped_image.region(
+                    resources.payload.as_ptr().addr() as u32,
+                    resources.payload.len() as u32,
+                ) {
+                    crate::fail_boot::<B::Port>(failure.into());
                 }
             }
             crate::StageProgress::SourceCrc => crate::reached::<B::Port>(BootStage::SourceCrc),
@@ -235,8 +230,14 @@ where
         },
     )
     .unwrap_or_else(|error| crate::fail_stage::<B::Port>(error));
-    let tuning_virtual = resources.tuning_reference.as_ptr() as u32;
-    let tuning_physical = checked::<B, _>(flash_image.physical(tuning_virtual).map_err(Into::into));
+    let tuning = checked::<B, _>(
+        mapped_image
+            .region(
+                resources.tuning_reference.as_ptr().addr() as u32,
+                core::mem::size_of_val(resources.tuning_reference) as u32,
+            )
+            .map_err(Into::into),
+    );
     let scratch =
         checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
     checked::<B, _>(flash::tune(
@@ -248,9 +249,9 @@ where
         },
         B::flash_geometry(resources.flash_capacity),
         flash::TuningRegion {
-            physical_start: tuning_physical,
-            virtual_start: tuning_virtual,
-            bytes: core::mem::size_of_val(resources.tuning_reference) as u32,
+            physical_start: tuning.physical_start,
+            virtual_start: tuning.virtual_start,
+            bytes: tuning.bytes,
         },
         B::timings(),
         scratch,
