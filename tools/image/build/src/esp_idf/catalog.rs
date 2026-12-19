@@ -184,6 +184,7 @@ pub fn bundle<H: crate::exclusion::Hold>(
             espflash_chip: &chip.espflash_chip,
             flash: &chip.flash,
             start: chip.start,
+            partitions: chip.partitions,
         },
         Path::new(&build.application),
         &bootloader,
@@ -233,6 +234,7 @@ struct Chip {
     espflash_chip: String,
     flash: BTreeMap<Content, u32>,
     start: oer_tools_image_bundle::Start,
+    partitions: oer_tools_vendor_boot_chain::second_stage::PartitionFormat,
 }
 
 impl Chip {
@@ -291,6 +293,7 @@ impl Chip {
             espflash_chip,
             flash: crate::boot::placement(&rom, &stage, &table),
             start: rom.start_after_write,
+            partitions: stage.partitions,
         })
     }
 }

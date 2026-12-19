@@ -66,6 +66,10 @@ pub(crate) fn given(
             espflash_chip: &profile.facts.espflash_chip,
             flash: &flash,
             start: crate::boot::rom(&profile.facts).unwrap().start_after_write,
+            partitions: oer_tools_vendor_boot_chain::tracked::second_stage(&profile.facts.id)
+                .unwrap()
+                .0
+                .partitions,
         },
         application,
         bootloader,

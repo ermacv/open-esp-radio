@@ -96,6 +96,7 @@ mod tests {
             "nvs, data, nvs, 0x9000, 0x4000\notadata, data, ota, 0xd000, 0x2000\n\
              ota_0, app, ota_0, 0x20000, 0x100000\n",
             16 << 20,
+            stage.partitions,
         )
         .unwrap();
         let mut rom = *super::rom(&facts).unwrap();

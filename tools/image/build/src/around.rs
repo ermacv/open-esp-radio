@@ -21,6 +21,9 @@ pub struct EspIdfChip<'a> {
     pub espflash_chip: &'a str,
     pub flash: &'a BTreeMap<Content, u32>,
     pub start: Start,
+    /// The partition table's rules of the chip's SDK, which its build's
+    /// table keeps.
+    pub partitions: oer_tools_vendor_boot_chain::second_stage::PartitionFormat,
 }
 
 /// The bundle published in the output `lease` holds, in `fs`, of a catalog
@@ -46,7 +49,7 @@ pub fn esp_idf<H: Hold>(
     crate::encode::require_chip_image(&bootloader_bytes, espflash)
         .map_err(|error| format!("bootloader {}: {error}", bootloader.display()))?;
     let partition_bytes = read(partition_table)?;
-    oer_tools_vendor_boot_chain::partitions::check_binary(&partition_bytes)
+    oer_tools_vendor_boot_chain::partitions::check_binary(&partition_bytes, chip.partitions)
         .map_err(|error| format!("partition table {}: {error}", partition_table.display()))?;
     let application = read(application)?;
     let building = Building::begin(fs, lease)?;

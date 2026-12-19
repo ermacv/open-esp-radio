@@ -133,7 +133,7 @@ fn the_boot_files_are_encoded_into_the_bundle() {
         );
         assert_eq!(
             fs.read(&bundle.otadata().unwrap()).unwrap(),
-            partitions::ota_selection(0)
+            table.ota_selection(0).unwrap()
         );
         let segments = bundle
             .segments()

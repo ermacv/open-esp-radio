@@ -16,10 +16,7 @@ use crate::encode::Encoding;
 use oer_tools_chip_profile::policy::StackPolicy;
 use oer_tools_image_bundle::{Content, ImageBundle, Staged, files};
 use oer_tools_os_durable::FileSystem;
-use oer_tools_vendor_boot_chain::{
-    partitions::{self, PartitionTable},
-    second_stage::SecondStage,
-};
+use oer_tools_vendor_boot_chain::{partitions::PartitionTable, second_stage::SecondStage};
 
 use crate::{
     ImageSpec, Result,
@@ -391,11 +388,7 @@ pub(crate) fn encode_boot_files(
         encode::rom_bootloader(&rom.bootloader)?,
     )?;
     write_new(fs, &bundle.partitions(), &table.binary()?)?;
-    write_new(
-        fs,
-        &bundle.path(files::OTADATA),
-        &partitions::ota_selection(0),
-    )?;
+    write_new(fs, &bundle.path(files::OTADATA), &table.ota_selection(0)?)?;
     Ok(())
 }
 
