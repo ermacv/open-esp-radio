@@ -207,3 +207,59 @@ pub fn map<R: MmuRegisters>(
     }
     Ok(MappedRange { virtual_start, len })
 }
+
+/// The flash image an XIP window shows linearly: its virtual base shows
+/// flash at `offset`, and every address of the window `offset` bytes plus
+/// its distance from the base. The image pipeline places each mapped
+/// segment of the image at its window offset, so that one offset maps them
+/// all.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlashImage {
+    pub window: MmuWindow,
+    /// The flash offset the window's virtual base shows, page aligned.
+    pub offset: u32,
+}
+
+impl FlashImage {
+    /// The flash address `address` of the window shows.
+    pub fn physical(self, address: u32) -> Result<u32, MmuFailure> {
+        self.window
+            .locate(address)
+            .ok_or(MmuFailure::OutsideWindow)?;
+        address
+            .checked_sub(self.window.virtual_base)
+            .and_then(|distance| self.offset.checked_add(distance))
+            .ok_or(MmuFailure::PhysicalRange)
+    }
+
+    /// Map the pages that hold `start..end` of the window to the image's
+    /// flash: [`map`] from the page `start` lies in to the page boundary at
+    /// or above `end`.
+    pub fn map<R: MmuRegisters>(
+        self,
+        registers: &mut R,
+        start: u32,
+        end: u32,
+    ) -> Result<MappedRange, BootFailure> {
+        let page = self.window.page_bytes;
+        if !page.is_power_of_two() {
+            return Err(MmuFailure::Misaligned.into());
+        }
+        let mask = page.wrapping_sub(1);
+        let first = start & !mask;
+        let last = end.checked_add(mask).ok_or(MmuFailure::OutsideWindow)? & !mask;
+        let len = last
+            .checked_sub(first)
+            .filter(|len| *len != 0)
+            .ok_or(MmuFailure::Misaligned)?;
+        let physical = self.physical(first)?;
+        map(
+            registers,
+            self.window,
+            MmuTarget::Flash,
+            first,
+            physical,
+            len,
+        )
+    }
+}

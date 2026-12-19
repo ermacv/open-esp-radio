@@ -126,6 +126,30 @@ pub fn flash_capacity(facts: &Facts) -> Result<String> {
     Ok(format!("{bytes}u32\n"))
 }
 
+/// The flash offset the bootstrap's XIP window base shows, as the
+/// bootstrap's `include!` reads it (a `u32` literal), and the tracked file
+/// it is read from: the application partition of the chip's partition
+/// table, where the image pipeline writes the image whose mapped segments
+/// lie at their window offsets.
+pub fn flash_image(facts: &Facts) -> Result<(String, String)> {
+    let module = facts
+        .module
+        .as_ref()
+        .ok_or_else(|| format!("{}: the flash image needs `[module]`", facts.id))?;
+    let flash_bytes = u64::from(module.flash.size_mib)
+        .checked_mul(1 << 20)
+        .ok_or("the module's flash capacity fits u64")?;
+    let table = oer_tools_vendor_boot_chain::partitions::read(
+        &mut oer_tools_vendor_boot_chain::tracked::Tracked,
+        &facts.id,
+        flash_bytes,
+    )?;
+    Ok((
+        format!("{:#x}u32\n", table.application().offset),
+        table.file.clone(),
+    ))
+}
+
 /// The memory map's windows the HAL maps and checks addresses against, and
 /// the MMU's page: `[memory] flash-xip`, `[memory] psram-window` and
 /// `[staged] mmu-page-bytes`.
@@ -671,6 +695,24 @@ mod tests {
         assert!(flash_capacity(&facts).is_err());
         facts.module = None;
         assert!(flash_capacity(&facts).is_err());
+    }
+
+    #[test]
+    fn the_flash_image_is_the_application_partition_s_offset() {
+        let mut facts = tracked("esp32s31");
+        let (offset, file) = flash_image(&facts).unwrap();
+        assert_eq!(offset, "0x10000u32\n");
+        assert_eq!(
+            file,
+            "chips/esp32s31/vendor/esp-idf/partitions/applications.csv"
+        );
+        facts.module.as_mut().unwrap().flash.size_mib = 0;
+        assert!(
+            flash_image(&facts).is_err(),
+            "a table that does not fit the flash"
+        );
+        facts.module = None;
+        assert!(flash_image(&facts).is_err());
     }
 
     /// The two alignments of the CLIC are two facts: each render takes its
