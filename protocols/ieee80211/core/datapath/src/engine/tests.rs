@@ -1820,6 +1820,53 @@ fn an_access_points_stop_waits_for_its_singles_and_every_right_comes_home() {
     });
 }
 
+/// A single whose queue does not let it go at its settlement: the port
+/// raises its indication, the queue is on the air again, nothing comes
+/// home, and the data's stop gives the queue's right to the radio's stop
+/// busy, as the port answered it.
+#[test]
+fn a_single_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_right_busy() {
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut engine = ApEngine::<'_, 2, 8>::new(4, POLICY);
+        let mut around = access_point(run, &mut engine);
+        around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
+        around.port.set_air(BEST_EFFORT, Air::Ack);
+        around
+            .port
+            .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
+        let lane = match &engine.data {
+            Data::Flowing(running) => running.form.lanes.at(BEST_EFFORT).now(),
+            _ => panic!("the data flows"),
+        };
+        assert_eq!(lane, QueueIs::One, "the queue is on the air again");
+        assert!(around.net.home.is_empty(), "nothing came home");
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        assert_eq!(
+            oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut around.port, &mut cx)
+                .needs_stop,
+            Signal::Raised,
+            "the port raised its indication"
+        );
+        let _ = ap_flowing(&mut engine).stop(&mut around.turn());
+        let DataPlace::Stopping(stopping) = engine.data() else {
+            panic!("the data is stopping");
+        };
+        let DataStop::Stopped((_rights, closing)) = stopping.poll(&mut around.turn()) else {
+            panic!("the stop does not wait for the air");
+        };
+        assert!(
+            matches!(
+                closing.at(BEST_EFFORT),
+                oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_)
+            ),
+            "the radio's stop takes the queue's right busy"
+        );
+        assert!(around.net.home.is_empty(), "the single stays the port's");
+    });
+}
+
 /// The engine's host size for an access point's clients: a figure for the
 /// report, not a gate (`tasks/114`, O8).
 #[test]

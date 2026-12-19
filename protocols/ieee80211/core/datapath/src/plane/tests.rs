@@ -371,6 +371,7 @@ cases! {
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
     the_places_come_back_once_both_chains_are_idle => give_back,
     a_plane_holding_frames_keeps_its_places_until_its_stop => give_back_refused,
+    a_long_chain_the_queue_does_not_let_go_stays_on_the_air_and_the_stop_takes_its_right_busy => detach_stuck,
 }
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
@@ -1383,6 +1384,58 @@ fn give_back(model: Installed<'_>) {
         "the port closes every queue's right idle"
     );
     assert_eq!(lost.0, [], "nothing was lost");
+}
+
+/// A long chain whose queue does not let it go at its settlement: the
+/// port raises its indication, the chain and its queue are on the air
+/// again, nothing comes home, and the plane's places give the queue's right
+/// to the radio's stop busy, as the port answered it.
+fn detach_stuck(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    let (plan, _) = world.publish();
+    assert!(matches!(plan.kind, PpduKind::Aggregate { .. }));
+    world
+        .port
+        .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
+    world.block_ack(positions(&[0, 1, 2]));
+    let now = world.now();
+    let mut how = World::rates(world.single, world.aggregate);
+    let returned = &mut world.returned;
+    let settled = world.plane.completed(
+        &mut world.port,
+        TxFacts::DUE,
+        Some(&world.gate),
+        now,
+        &mut how,
+        |memory| returned.push(memory),
+        &mut (),
+    );
+    assert!(settled.is_none(), "the chain did not settle");
+    assert!(world.returned.is_empty(), "nothing came home");
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    assert_eq!(
+        oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut world.port, &mut cx)
+            .needs_stop,
+        oer_protocols_ieee80211_contracts_port::Signal::Raised,
+        "the port raised its indication"
+    );
+    let World {
+        plane, mut port, ..
+    } = world;
+    let Ok((_chains, _queues, rights)) = plane.into_rights(&mut port, &mut ()) else {
+        panic!("a chain on the air does not hold the places");
+    };
+    assert!(
+        matches!(
+            rights.at(BE.access_category()),
+            oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_)
+        ),
+        "the radio's stop takes the queue's right busy"
+    );
 }
 
 /// A plane asked for its places while a chain holds frames gives itself
