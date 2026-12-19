@@ -53,8 +53,8 @@ use serde::{Deserialize, Serialize};
 const CHIPS: &str = "chips";
 
 /// The platform data directory of chip `id` (`chips/<id>/facts`),
-/// relative to the root: its layers, stack policy, partitions and ROM
-/// function summaries.
+/// relative to the root: its layers, stack policy and ROM function
+/// summaries.
 pub fn platform_dir(id: &str) -> PathBuf {
     PathBuf::from(oer_tools_chip_facts::platform_dir(id))
 }
@@ -108,12 +108,13 @@ pub struct Packages {
     pub bluetooth: Vec<String>,
 }
 
-/// The repository's files in `fs`, every read recorded in the caller's
-/// inputs.
-struct Tree<'a> {
-    fs: &'a dyn FileSystem,
-    root: &'a Path,
-    inputs: &'a mut oer_tools_os_durable::inputs::Inputs,
+/// The repository's files at `root` in `fs`, every read recorded in the
+/// caller's inputs: the source a chip's profile is read from, and the vendor
+/// SDK's files beside it (`oer-tools-vendor-boot-chain`).
+pub struct Tree<'a> {
+    pub fs: &'a dyn FileSystem,
+    pub root: &'a Path,
+    pub inputs: &'a mut oer_tools_os_durable::inputs::Inputs,
 }
 
 impl Source for Tree<'_> {
@@ -198,7 +199,7 @@ impl Profile {
         let registry: Registry = registry
             .try_into()
             .map_err(|error| format!("{top}: {error}"))?;
-        let facts = Facts::from_table(source, id, &top, table)?;
+        let facts = Facts::from_table(id, &top, table)?;
         Ok(Self {
             facts,
             packages: registry.packages,
@@ -269,11 +270,13 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
 }
 
 /// The parts of every chip directory the LAB service reads: its facts (the
-/// family's layers among them) and its register model.
-const SERVICE_PARTS: [&str; 2] = ["facts", "registers"];
+/// family's layers among them), its register model and the vendor SDK's
+/// second stage (where the boot stage word lies).
+const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
 
 /// The files below `root` the LAB service reads, relative to `root` and
-/// sorted: every file of each `chips/<dir>/facts` and `chips/<dir>/registers`.
+/// sorted: every file of each `chips/<dir>/facts`, `chips/<dir>/registers`
+/// and `chips/<dir>/vendor/esp-idf`.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one
@@ -319,18 +322,11 @@ mod tests {
     /// The root of the repositories the tests hold in memory.
     const ROOT: &str = "/repository";
 
-    /// A repository of the tracked layer files and partition tables.
+    /// A repository of the tracked layer files.
     fn repository() -> Memory {
         let fs = Memory::new();
         let root = Path::new(ROOT);
-        for (path, text) in oer_tools_chip_facts::tracked::FILES
-            .iter()
-            .copied()
-            .chain([(
-                "chips/esp32s31/facts/partitions/applications.csv",
-                include_str!("../../../../chips/esp32s31/facts/partitions/applications.csv"),
-            )])
-        {
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
             fs.put(&root.join(path), text.as_bytes()).unwrap();
         }
         fs
@@ -388,20 +384,6 @@ mod tests {
                 "{}",
                 facts.id
             );
-            if let Some(flash) = &facts.flash {
-                assert!(flash.bootloader < flash.partition_table, "{}", facts.id);
-                assert!(
-                    flash.partition_table < flash.partitions.application().offset,
-                    "{}",
-                    facts.id
-                );
-                // The partition table the platform defines exists.
-                assert!(
-                    is_file(&fs, &root.join(&flash.partitions.file)),
-                    "{}",
-                    facts.id
-                );
-            }
             assert_eq!(
                 chip.directory(root, "registers"),
                 root.join("chips").join(&facts.id).join("registers")
@@ -445,8 +427,6 @@ mod tests {
             "chips/esp32s31/facts/rom-rev0.toml",
             "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
             "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
-            // The partition table the flash map names.
-            "chips/esp32s31/facts/partitions/applications.csv",
         ]
         .iter()
         .map(|path| root.join(path))

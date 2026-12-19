@@ -438,7 +438,13 @@ fn loader_fixture(
 #[test]
 fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one() {
     let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
+    let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage("esp32s31").unwrap();
+    let table = oer_tools_vendor_boot_chain::partitions::read(
+        &mut oer_tools_vendor_boot_chain::tracked::Tracked,
+        "esp32s31",
+        16 << 20,
+    )
+    .unwrap();
     // On a mismatch the build stays, so that the assertion's `loader.elf`
     // can be copied over the fixture.
     let build = Build::new("toolchain-loader-mappings", OnFailure::Keep);
@@ -448,14 +454,21 @@ fn the_shared_script_encodes_two_read_only_mappings_and_the_loader_rejects_one()
         let bundle = oer_tools_image_bundle::ImageBundle::new(
             &directory,
             &profile,
-            flash,
+            std::collections::BTreeMap::from([
+                (oer_tools_image_bundle::Content::Bootloader, 0x2000),
+                (oer_tools_image_bundle::Content::PartitionTable, 0x8000),
+                (oer_tools_image_bundle::Content::Application, 0x10000),
+            ]),
+            oer_tools_image_bundle::Start::Reset,
             oer_tools_image_bundle::Build::Package(oer_tools_image_bundle::BuildChoice {
                 features: Vec::new(),
                 default_features: true,
                 instrumentation: Vec::new(),
             }),
         );
-        let result = oer_tools_image_build::staged::encode_application(&profile, &bytes, &bundle);
+        let result = oer_tools_image_build::staged::encode_application(
+            &profile, &stage, &table, &bytes, &bundle,
+        );
         if split {
             let (_, report) = result.unwrap();
             assert_eq!(

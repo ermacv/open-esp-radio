@@ -48,11 +48,20 @@ fn refused(chip: &str) -> Board {
     )
 }
 
+/// The second stage of `chip` this build compiled in.
+fn stage(chip: &str) -> oer_tools_vendor_boot_chain::Result<SecondStage> {
+    oer_tools_vendor_boot_chain::tracked::second_stage(chip).map(|(stage, _)| stage)
+}
+
 /// `board` with the profile of `chip` this build compiled in, without a
 /// reset cause.
 fn profiled(board: Board, chip: &str) -> ProfiledBoard {
     board
-        .with_profile(oer_tools_chip_profile::Profile::tracked(chip), None)
+        .with_profile(
+            oer_tools_chip_profile::Profile::tracked(chip),
+            stage(chip),
+            None,
+        )
         .unwrap()
 }
 
@@ -67,7 +76,11 @@ fn a_board_without_a_chip_profile_keeps_its_hub_power() {
 #[test]
 fn only_chip_dependent_operations_need_the_profile() {
     let refused = powered("esp32c5")
-        .with_profile(oer_tools_chip_profile::Profile::tracked("esp32c5"), None)
+        .with_profile(
+            oer_tools_chip_profile::Profile::tracked("esp32c5"),
+            stage("esp32c5"),
+            None,
+        )
         .unwrap_err()
         .to_string();
     assert!(refused.contains("board `b`"), "{refused}");
@@ -79,6 +92,8 @@ fn only_chip_dependent_operations_need_the_profile() {
 fn a_chip_with_a_profile_yields_its_profiled_board() {
     let board = profiled(powered("esp32s31"), "esp32s31");
     assert!(!board.espflash_chip.is_empty());
+    // The boot's stage word, below the second stage's retained reserve.
+    assert_eq!(board.boot_stage_word, Some(STAGE));
     assert!(board.has_power());
     let steps = board
         .rungs()
@@ -308,6 +323,7 @@ fn a_power_loss_is_proven_only_with_the_profile_s_reset_cause_and_a_port() {
     let refusal = refused("esp32s31")
         .with_profile(
             oer_tools_chip_profile::Profile::tracked("esp32s31"),
+            stage("esp32s31"),
             Some(RESET_CAUSE),
         )
         .unwrap()

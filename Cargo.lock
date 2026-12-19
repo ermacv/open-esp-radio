@@ -2736,6 +2736,7 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-tools-chip-facts",
  "oer-tools-os-durable",
+ "oer-tools-vendor-boot-chain",
  "serde",
  "toml",
 ]
@@ -2810,7 +2811,6 @@ name = "oer-tools-image-build"
 version = "0.1.0"
 dependencies = [
  "espflash",
- "md-5 0.11.0",
  "object",
  "oer-chips-family-platform-layout",
  "oer-portable-bounded",
@@ -2830,6 +2830,7 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-repository-toolchain",
+ "oer-tools-vendor-boot-chain",
  "rustix",
  "serde",
  "serde_json",
@@ -2929,6 +2930,7 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-repository-checkout",
+ "oer-tools-vendor-boot-chain",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3014,6 +3016,7 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-os-serial",
  "oer-tools-registers-model",
+ "oer-tools-vendor-boot-chain",
  "serde",
  "serde_json",
  "serialport",

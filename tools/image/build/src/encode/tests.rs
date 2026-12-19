@@ -1,28 +1,5 @@
 use super::*;
 
-#[test]
-fn the_ota_0_selector_is_a_valid_idf_entry() {
-    let image = ota_selector_image(0);
-    assert_eq!(u32::from_le_bytes(image[0..4].try_into().unwrap()), 1);
-    assert_eq!(u32::from_le_bytes(image[24..28].try_into().unwrap()), 2);
-    assert_eq!(
-        u32::from_le_bytes(image[28..32].try_into().unwrap()),
-        crc32_idf(&1_u32.to_le_bytes())
-    );
-    assert!(image[32..].iter().all(|byte| *byte == 0xff));
-}
-
-#[test]
-fn the_second_slot_is_selected_by_the_next_sequence_number() {
-    let image = ota_selector_image(1);
-    // The bootloader boots slot (sequence - 1) modulo the slot count.
-    assert_eq!(u32::from_le_bytes(image[0..4].try_into().unwrap()), 2);
-    assert_eq!(
-        u32::from_le_bytes(image[28..32].try_into().unwrap()),
-        crc32_idf(&2_u32.to_le_bytes())
-    );
-}
-
 /// A one-segment hashed DIO image followed by erased flash.
 fn rom_image() -> Vec<u8> {
     let mut image = vec![0xff; 0x100];
@@ -69,29 +46,6 @@ fn a_nearly_full_partition_warns() {
 }
 
 #[test]
-fn the_facts_table_encodes_its_rows_and_their_md5() {
-    let table = oer_tools_chip_facts::PartitionTable::of(
-        "table.csv",
-        "# Name, Type, SubType, Offset, Size, Flags\n\
-         nvs, data, nvs, 0x9000, 0x4000,\n\
-         otadata, data, ota, 0xd000, 0x2000,\n\
-         ota_0, app, ota_0, 0x10000, 0x100000,\n",
-        16 << 20,
-    )
-    .unwrap();
-    let binary = partition_table(&table).unwrap();
-    // Three 32-byte records in the table's order, then the MD5 record and
-    // erased flash.
-    assert_eq!(binary.len(), 0xc00);
-    assert_eq!(&binary[..2], &[0xaa, 0x50]);
-    assert_eq!(&binary[12..15], b"nvs");
-    assert_eq!(&binary[32 + 12..32 + 19], b"otadata");
-    assert_eq!(&binary[64 + 12..64 + 17], b"ota_0");
-    assert_eq!(&binary[96..98], &[0xeb, 0xeb]);
-    require_partition_table(&binary).unwrap();
-}
-
-#[test]
 fn an_image_is_the_chip_s_only_with_its_chip_id() {
     let chips = [Chip::Esp32c3, Chip::Esp32c6];
     let mut image = rom_image();
@@ -105,19 +59,6 @@ fn an_image_is_the_chip_s_only_with_its_chip_id() {
     let mut no_segments = image.clone();
     no_segments[1] = 0;
     assert!(require_chip_image(&no_segments, chips[0]).is_err());
-}
-
-#[test]
-fn only_a_binary_partition_table_is_one() {
-    let table = oer_tools_chip_facts::PartitionTable::of(
-        "table.csv",
-        "otadata, data, ota, 0x9000, 0x2000,\nfactory, app, factory, 0x10000, 0x100000,\n",
-        16 << 20,
-    )
-    .unwrap();
-    require_partition_table(&partition_table(&table).unwrap()).unwrap();
-    assert!(require_partition_table(b"application").is_err());
-    assert!(require_partition_table(&rom_image()).is_err());
 }
 
 /// An RV32 object defining a data symbol `name`, and a section `section`.

@@ -11,8 +11,8 @@ tools load.
 | Layer | File | Holds |
 | --- | --- | --- |
 | family | `chips/family/facts/layers/family.toml` | the boot flow, the CLIC's lines and levels, the interrupt-table layout and symbols, the placement contract, the staged boot's host contract (MMU page, image headers, probe page), the reachability report's observed functions |
-| chip | `chips/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, flash map, address map (internal SRAM, flash window, retained memory) with each region's attributes, what the boot chain keeps and requires (`[boot-chain]`), harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
-| ROM | `chips/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, symbol script, sourced entry points (`[[rom.functions]]`), function summaries, forbidden code and what it uses of the internal SRAM (`[rom] sram`) |
+| chip | `chips/<id>/facts/chip.toml` | the bare-metal Rust target of its firmware (`rust-target`), the ISA of its harts and their non-standard extensions (`vendor-extensions`), each with its sources, the chip's properties, address map (internal SRAM, flash window, retained memory) with each region's attributes, harts, core start, reset cause, the application entry's interrupt layout (`[interrupt-layout]`: each context's level, each entry's line and hart) |
+| ROM | `chips/<id>/facts/rom-<revision>.toml` | the mask ROM of one chip revision: its pinned ELF, symbol script, sourced entry points (`[[rom.functions]]`), function summaries, forbidden code, what it uses of the internal SRAM (`[rom] sram`) and how it loads the first image as the first-stage loader (`[rom.boot]`: the flash offset and read mode of the first image, its header, how the chip starts an image written through its download mode) |
 | module | `chips/<id>/facts/modules/<module>.toml` | the module that carries the chip: its flash and PSRAM |
 | board | `chips/<id>/facts/boards/<board>.toml` | the board that carries the module |
 
@@ -45,16 +45,11 @@ the chip layer to the family.
 
 ## Derived facts
 
-- `[flash] application-encoding.size-mib` is the module's flash size.
-- `[flash] partitions` is read into the chip's partition table
-  (`PartitionTable`, the one reader of the CSV), refused unless it holds
-  exactly one application partition and exactly one OTA data partition and
-  ends inside the module's flash. The tracked files include it.
 - `[memory] sram`, the image's SRAM, is the chip's whole `internal-sram`:
-  the image calls no ROM function. `bootstrap-sram`, the bootstrap's, is the
-  internal SRAM below the boot chain's reserve, `[boot-chain]
-  application-sram-end` (the whole internal SRAM on a chip without a boot
-  chain).
+  the image calls no ROM function. The bootstrap's SRAM and the boot's
+  stage word are functions of this memory and the vendor SDK's second
+  stage, computed by
+  [`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md).
 - `[memory] psram` is the module's PSRAM at the chip's `psram-origin`;
   `runtime-psram` is the PSRAM after the family's
   `[staged] bootstrap-psram-bytes`.
@@ -117,12 +112,10 @@ build compiled them in, for host tests, the generating build scripts and
 tools that detect a tree newer than themselves; a test holds the list to the
 files in the tree.
 
-A chip's `[boot-chain] mapped-segments`, when specified, is the nonzero
-number of mapped ESP application image records its pinned loader requires.
-It counts encoded records in the flash window, not ELF sections or MMU pages.
-The staged builder checks it after encoding, alongside the independent SRAM
-code/constant placement audit. Its SOURCE identifies the bundled loader
-revision; the shared D/I S31 loader does not require executable flash code.
+No key of the chip facts names the second-stage bootloader or a
+partition: they are the vendor SDK's
+([`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md)), and
+the ROM, the first stage, is the one link of the boot chain the chip states.
 
 For an interrupt-bearing chip, `properties.cores` is derived from
 `[interrupts] harts`; a supplied count must agree. The hart list is contiguous

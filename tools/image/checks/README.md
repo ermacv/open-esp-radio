@@ -30,7 +30,7 @@ The S31 loader's shared D/I address window requires two mapped ESP image
 records, not an executable IROM section. Payload and tuning reference occupy
 separate read-only flash spans; `.flash_tuning.reference` has the same strict
 flags as every other allowlisted section. After encoding, the staged builder
-checks the actual mapped record count against `[boot-chain] mapped-segments`
+checks the actual mapped record count against the second stage's `[memory] mapped-segments`
 and records `bootstrap-loader.txt`. ELF section counts cannot establish this
 contract because the packer merges adjacent sections. The source is pinned
 with the chip's loader contract.

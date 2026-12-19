@@ -145,7 +145,7 @@ fn radios(profile: &Profile) -> Vec<&'static str> {
 /// The reset ladder of a board on no hub: an RTS reset through USB
 /// Serial/JTAG where the chip's start policy allows one, then JTAG.
 fn reset(profile: &Profile) -> Vec<&'static str> {
-    match profile.facts.flash.as_ref().map(|flash| flash.start) {
+    match profile.facts.rom.as_ref().map(|rom| rom.boot.start_after_write) {
         Some(Start::PowerOn) => vec!["jtag"],
         _ => vec!["usb-jtag-rts", "jtag"],
     }

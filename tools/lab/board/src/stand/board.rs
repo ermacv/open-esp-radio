@@ -22,6 +22,7 @@ use crate::image::{Receipt, Store, Transport};
 use oer_tools_chip_facts::Start;
 use oer_tools_lab_model::device_id::DeviceId;
 use oer_tools_lab_model::{BoardRef, ResetStep, Stand};
+use oer_tools_vendor_boot_chain::second_stage::{self, SecondStage};
 
 use crate::console;
 use crate::openocd::Openocd;
@@ -164,6 +165,15 @@ impl Board {
             root,
             &self.reference.chip,
         );
+        let mut inputs = oer_tools_os_durable::inputs::Inputs::default();
+        let stage = oer_tools_vendor_boot_chain::second_stage::read(
+            &mut oer_tools_chip_profile::Tree {
+                fs: &oer_tools_os_durable::Host,
+                root,
+                inputs: &mut inputs,
+            },
+            &self.reference.chip,
+        );
         let reset_cause = match &profile {
             Ok(profile) => profile
                 .facts
@@ -173,7 +183,7 @@ impl Board {
                 .transpose()?,
             Err(_) => None,
         };
-        self.with_profile(profile, reset_cause)
+        self.with_profile(profile, stage, reset_cause)
     }
 
     /// The board with `profile`, the profile of its chip as it was loaded,
@@ -182,6 +192,7 @@ impl Board {
     fn with_profile(
         self,
         profile: oer_tools_chip_profile::Result<oer_tools_chip_profile::Profile>,
+        stage: oer_tools_vendor_boot_chain::Result<SecondStage>,
         reset_cause: Option<ResetCauseField>,
     ) -> crate::stand::Result<ProfiledBoard> {
         let profile = profile.map_err(|error| {
@@ -191,9 +202,19 @@ impl Board {
                 self.reference.id
             )
         })?;
+        let stage = stage.map_err(|error| format!("board `{}`: {error}", self.reference.id))?;
+        // The boot's stage word lies in the chip's retained memory, below
+        // the reserve of the second stage that boots it.
+        let boot_stage_word = match (&profile.facts.memory, &stage.memory) {
+            (Some(memory), Some(_)) if memory.retained.is_some() => Some(
+                second_stage::boot_stage_word(memory, &stage)
+                    .map_err(|error| format!("board `{}`: {error}", self.reference.id))?,
+            ),
+            _ => None,
+        };
         Ok(ProfiledBoard {
             board: self,
-            boot_stage_word: profile.facts.boot_stage_word(),
+            boot_stage_word,
             espflash_chip: profile.facts.espflash_chip,
             reset_cause,
         })

@@ -43,7 +43,8 @@ of its name. The [image checks](../../../../tools/image/checks/README.md) own
 that allowlist.
 
 The S31 loader requires exactly two mapped ESP image records in its shared
-D/I window (SOURCE in the chip's `[boot-chain] mapped-segments`). The script
+D/I window (SOURCE in the second stage's `[memory] mapped-segments`,
+`chips/<chip>/vendor/esp-idf/second-stage.toml`). The script
 separates the real payload and tuning-reference spans across an MMU-page
 boundary; neither contains executable bootstrap code. The staged encoder
 checks the resulting image records after adjacent ELF sections merge and

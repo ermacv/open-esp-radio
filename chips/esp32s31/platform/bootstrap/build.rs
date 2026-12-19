@@ -23,9 +23,9 @@ fn main() {
         std::env::var_os("PSRAM_RUNTIME_BIN").is_some(),
         "PSRAM_RUNTIME_BIN must name the packed stage-two runtime"
     );
-    let flash = facts.flash.expect("the module has flash");
-    let bytes = flash
-        .application_encoding
+    let module = facts.module.as_ref().expect("the board names its module");
+    let bytes = module
+        .flash
         .size_mib
         .checked_mul(1024 * 1024)
         .expect("flash capacity fits u32");

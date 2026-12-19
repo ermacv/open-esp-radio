@@ -147,6 +147,14 @@ impl Chip<'_> {
         Source::new(fact, oer_tools_chip_facts::chip_file(&self.facts.id))
     }
 
+    /// A fact of the vendor SDK's second stage the chip boots through.
+    fn stage(&self, fact: impl Into<String>) -> Source {
+        Source::new(
+            fact,
+            oer_tools_vendor_boot_chain::second_stage::file(&self.facts.id),
+        )
+    }
+
     fn module_source(&self, fact: impl Into<String>) -> Source {
         Source::new(fact, self.module_file)
     }
@@ -777,7 +785,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
             items.push(assert(
                 Expr::size(&row.name).le(number(4)),
                 "the boot's stage word is one word",
-                chip.chip("the boot's stage word, below `[boot-chain] retained-reserved-tail`"),
+                chip.stage("the boot's stage word, below `[memory] retained-reserved-tail`"),
             ));
             for before in rows
                 .iter()
@@ -1016,7 +1024,7 @@ fn bootstrap_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
             items.push(assert(
                 Expr::end(&row.name).le(number(chip.layout.second_stage_loader_start)),
                 format!("{} reaches the second-stage loader", row.name),
-                chip.chip("`[boot-chain] second-stage-loader-start`: the loader runs there while it loads"),
+                chip.stage("`[memory] loader-start`: the loader runs there while it loads"),
             ));
         }
     }
@@ -1063,7 +1071,7 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
             "SRAM",
             layout.bootstrap_sram,
             RegionName::Sram,
-            chip.chip("`[memory] internal-sram` below `[boot-chain] application-sram-end`"),
+            chip.stage("`[memory] application-sram-end`: the bootstrap's SRAM ends there"),
         )?,
     };
     let mut regions = vec![

@@ -129,7 +129,7 @@ This audit runs on the actual bootstrap ELF, including a Cargo-cached ELF,
 before encoding any flash files; a diagnostic `run` cannot turn its failure
 into a warning. `bootstrap-placement.txt` records the result.
 The encoded ESP application's mapped segment count must also satisfy the
-chip's `[boot-chain] mapped-segments` loader contract; `bootstrap-loader.txt`
+second stage's `[memory] mapped-segments` loader contract; `bootstrap-loader.txt`
 records it before any application bytes or bundle are published. On S31,
 payload and tuning reference supply two read-only mappings in the unified
 D/I window. This grants no executable-flash exception.
@@ -182,8 +182,8 @@ The chip profile's boot kind selects the pipeline:
 
 | Boot | Module | Bootloader and partition table |
 | --- | --- | --- |
-| `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the chip facts' rows of the flash map's table, the `ota_0` selection |
-| `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them at the flash map's offsets; the flash map is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `chips/<chip>/facts/flash.toml` |
+| `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the vendor SDK's rows, the `ota_0` selection |
+| `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them where the chip's boot chain reads them; the ROM is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `chips/<chip>/facts/peer.toml` |
 
 An application package names the highest hot level it takes,
 `[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
@@ -271,19 +271,22 @@ A catalog ESP-IDF build's bundle is made around its application and the
 bootloader and partition table of its own build, so a foreign application is
 flashed the same way.
 
-## Flash map
+## Boot chain
 
-Each chip's `chips/<chip>/facts/chip.toml` `[flash]` table
-([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)' `FlashMap`,
-with the flash size of the chip's module) holds the
-bootloader and partition-table offsets and the path of the chip's one
-partition table (`chips/<chip>/facts/partitions/`), which the facts read
-(`PartitionTable`, the one reader of the CSV): its one application partition
-is where an image's application lies and its one OTA data partition where
-its selection lies. The S31
-uses staged boot; its profile supplies the staged flash map. An ESP-IDF peer chip without a profile (`esp32c5`) names the same map in `chips/<chip>/facts/flash.toml` (schema 3), whose table the pipeline reads with the same reader; a chip has one or the other. The flash map is host data: no target code reads it (the
-bootstrap finds its payload through the flash MMU). A bundle's manifest
-records the offsets resolved from it (`FlashOffsets`), not the map.
+An image's chip boots through three owners, which the pipeline reads apart
+(`boot`) and no type joins:
+
+| Owner | File | What the pipeline takes |
+| --- | --- | --- |
+| the ROM, the first-stage loader | `[rom.boot]` of the chip's ROM layer ([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)), or `[rom.boot]` of `chips/<chip>/facts/peer.toml` for an ESP-IDF peer chip without a profile (`esp32c5`, schema 4) | where the bootloader lies, the mode it is read in, how a written image starts |
+| the vendor SDK's second stage | `chips/<chip>/vendor/esp-idf/second-stage.toml` ([`oer-tools-vendor-boot-chain`](../../vendor/boot-chain/README.md)) | where the partition table lies, the application header, the mapped segments the loader maps |
+| the vendor SDK's partition table | `chips/<chip>/vendor/esp-idf/partitions/applications.csv` (the same crate) | where the application and the OTA selection lie, the binary table |
+
+The flash size is the module's. A chip names its ROM once: a chip with a
+profile and a peer file is refused. The boot chain is host data: no target
+code reads it (the bootstrap finds its payload through the flash MMU). A
+bundle's manifest records the offset of each file it places (`flash`) and
+how a written image starts (`start`), not the owners.
 
 ## Encoding
 
@@ -292,23 +295,12 @@ Every flash file is encoded at build time with the `espflash` library
 pages, the bootloader separately in the ROM's DIO (`rom_bootloader` checks
 the segment checksum and digest). `espflash` reads no partition table: it
 encodes with its default one, whose rows reach neither output, and the
-pipeline audits the application against the facts' application partition.
-The local `encode::partition_table` module writes the binary table from the
-facts' rows (`oer_tools_chip_facts::PartitionTable`, which reads the CSV:
-explicit offsets and sizes, decimal/hex numbers and K/M size suffixes, the
-named subtypes `factory`, `ota_0` through `ota_15`, `nvs`, `ota` and `phy`,
-numeric byte subtypes, the flags `encrypted` and `readonly`) and checks the
-binary table of a catalog ESP-IDF build; `espflash` remains the image
-encoder and a stand host tool, including its transitive dependencies. The
-build needs no `espflash` executable.
-
-Binary entries use bounded `oer-portable-wire` cursors and typed fields. The writer emits
-an MD5 record and erased padding; the reader accepts the format's optional MD5,
-verifies any MD5 present, and requires an erased end marker. Unknown flag bits
-and all label bytes survive a binary round trip. Invalid input returns typed
-errors, including unknown types, overflow, overlaps and malformed records.
-Format facts are sourced beside the implementation from the ESP32-S31 ESP-IDF
-pin in [`chips/esp32s31/vendor/artifacts.toml`](../../../chips/esp32s31/vendor/artifacts.toml).
+pipeline audits the application against the table's application partition.
+The binary partition table, its check and the OTA selection are
+`oer-tools-vendor-boot-chain`'s (`partitions`); the pipeline writes the
+table and checks the binary table of a catalog ESP-IDF build with it.
+`espflash` remains the image encoder and a stand host tool, including its
+transitive dependencies. The build needs no `espflash` executable.
 
 The application must fit its partition; at 90 % the build warns.
 

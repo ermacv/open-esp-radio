@@ -349,7 +349,8 @@ mod tests {
             let built = ImageBundle::new(
                 &output,
                 &profile,
-                oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
+                crate::tests::flash(),
+                oer_tools_image_bundle::Start::Reset,
                 crate::tests::package_build(),
             );
             for segment in built.segments() {

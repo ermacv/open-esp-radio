@@ -24,18 +24,22 @@ fn an_application_selects_its_features_alone() {
 }
 
 #[test]
-fn every_chip_with_images_names_its_flash_map() {
-    let profiles = oer_tools_chip_facts::tracked::ids()
-        .into_iter()
-        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
-        .collect::<Vec<_>>();
-    assert!(!profiles.is_empty());
-    for profile in profiles {
-        let flash = profile.facts.flash.unwrap();
-        assert!(
-            flash.bootloader < flash.partition_table
-                && flash.partition_table < flash.partitions.application().offset
-        );
+fn every_chip_with_images_places_its_files_in_write_order() {
+    let fs = memory_repository();
+    let root = Path::new(ROOT);
+    for profile in flash_profiles() {
+        let facts = &profile.facts;
+        let stage = crate::boot::second_stage(&fs, root, &facts.id).unwrap();
+        let table = crate::boot::partitions(
+            &fs,
+            root,
+            &facts.id,
+            crate::boot::flash_mib(facts).unwrap(),
+        )
+        .unwrap();
+        let placement = crate::boot::placement(crate::boot::rom(facts).unwrap(), &stage, &table);
+        let offsets = placement.values().copied().collect::<Vec<_>>();
+        assert!(offsets.is_sorted() && offsets.len() == 3, "{}", facts.id);
     }
 }
 
@@ -113,13 +117,14 @@ fn bundle_fs() -> Memory {
 
 /// An empty bundle in `/bundle` of the first tracked chip with a flash map.
 fn empty_bundle() -> oer_tools_image_bundle::ImageBundle {
-    let profile = oer_tools_chip_facts::tracked::ids()
-        .into_iter()
-        .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
-        .find(|profile| profile.facts.flash.is_some())
-        .unwrap();
-    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
-    oer_tools_image_bundle::ImageBundle::new(Path::new("/bundle"), &profile, flash, package_build())
+    let profile = flash_profiles().remove(0);
+    oer_tools_image_bundle::ImageBundle::new(
+        Path::new("/bundle"),
+        &profile,
+        flash(),
+        oer_tools_image_bundle::Start::Reset,
+        package_build(),
+    )
 }
 
 /// A test build's record: no memory, an analysis without a gate yet.
@@ -159,6 +164,17 @@ fn written_gates(record: &oer_tools_image_report::Report) -> &[oer_tools_image_r
             panic!("the record was not analysed: {reason}")
         }
     }
+}
+
+/// Where a test's bundle places its files: a fixture, as no test here
+/// reads the offsets.
+pub(crate) fn flash() -> std::collections::BTreeMap<oer_tools_image_bundle::Content, u32> {
+    use oer_tools_image_bundle::Content;
+    std::collections::BTreeMap::from([
+        (Content::Bootloader, 0x2000),
+        (Content::PartitionTable, 0x8000),
+        (Content::Application, 0x10000),
+    ])
 }
 
 /// The build of a test's bundle: a package with its defaults.
@@ -345,29 +361,38 @@ fn runtime_checks_refuse_requested_link_time_gates() {
 /// The repository's root in a test's file system.
 pub(crate) const ROOT: &str = "/repository";
 
-/// Every tracked chip profile with a flash map for its images.
+/// Every tracked chip profile whose ROM loads images from its module's
+/// flash.
 pub(crate) fn flash_profiles() -> Vec<oer_tools_chip_profile::Profile> {
     let profiles = oer_tools_chip_facts::tracked::ids()
         .into_iter()
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
-        .filter(|profile| profile.facts.flash.is_some())
+        .filter(|profile| profile.facts.rom.is_some() && profile.facts.module.is_some())
         .collect::<Vec<_>>();
     assert!(!profiles.is_empty());
     profiles
 }
 
 /// The files of a repository whose tree a test reads whole, by their
-/// paths below its root: every tracked chip file, the peer chip's flash
-/// map, the partition tables and the catalog's manifests.
+/// paths below its root: every tracked chip file, the vendor SDK's boot
+/// chain files, the peer chip's facts and the catalog's manifests.
 fn repository_files() -> impl Iterator<Item = (&'static str, &'static str)> {
-    oer_tools_chip_facts::tracked::FILES.iter().copied().chain([
+    oer_tools_chip_facts::tracked::FILES
+        .iter()
+        .chain(oer_tools_vendor_boot_chain::tracked::FILES)
+        .copied()
+        .chain([
         (
-            "chips/esp32c5/facts/flash.toml",
-            include_str!("../../../../chips/esp32c5/facts/flash.toml"),
+            "chips/esp32c5/facts/peer.toml",
+            include_str!("../../../../chips/esp32c5/facts/peer.toml"),
         ),
         (
-            "chips/esp32c5/facts/partitions/applications.csv",
-            include_str!("../../../../chips/esp32c5/facts/partitions/applications.csv"),
+            "chips/esp32c5/vendor/esp-idf/second-stage.toml",
+            include_str!("../../../../chips/esp32c5/vendor/esp-idf/second-stage.toml"),
+        ),
+        (
+            "chips/esp32c5/vendor/esp-idf/partitions/applications.csv",
+            include_str!("../../../../chips/esp32c5/vendor/esp-idf/partitions/applications.csv"),
         ),
         (
             "tools/lab/peers/esp32c5-wifi-injector/firmware.toml",

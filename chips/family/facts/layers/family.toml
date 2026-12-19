@@ -401,7 +401,7 @@ reason = "the RISC-V ELF psABI's attributes"
 # The output sections of each image in its script's order. `region` is a
 # `[memory]` region (`stacks` the one `[memory] stacks` names) as the image
 # sees it: the runtime's `psram` is stage two's (`runtime-psram`), the
-# bootstrap's `sram` its own (`[boot-chain] application-sram-end`) and its
+# bootstrap's `sram` its own (the second stage's `application-sram-end`) and its
 # `flash-xip` the window after the image segment's header. `requires` names
 # a `[[link.requirements]]` row; `align` names the owners' alignments of its
 # address (`vector-table`, `image-segment`, `entry-loop-step`); `inputs`

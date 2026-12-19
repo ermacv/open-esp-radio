@@ -11,7 +11,7 @@ EXTERN(_start);
 INCLUDE "module.x"
 MEMORY
 {
-  /* `[memory] internal-sram` below `[boot-chain] application-sram-end` (chips/esp32s31/facts/chip.toml) */
+  /* `[memory] application-sram-end`: the bootstrap's SRAM ends there (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
   SRAM (RWX) : ORIGIN = 0x2f000000, LENGTH = 0x7afc0
   /* `[memory] retained`: no reset entry initializes it (chips/esp32s31/facts/chip.toml) */
   RETAINED (RWX) : ORIGIN = 0x2e000000, LENGTH = 0x8000
@@ -136,17 +136,17 @@ ASSERT((((__bootstrap_bss_start % 4) == 0) && (((__bootstrap_bss_end - __bootstr
 ASSERT((SIZEOF(.unsupported) == 0), "unsupported: nothing is placed in .unsupported");
 /* `[staged] stack-alignment-bytes`: a stack's top at every call (chips/family/facts/layers/family.toml) */
 ASSERT(((__bootstrap_stack_top > __bootstrap_stack_bottom) && ((__bootstrap_stack_top % 0x10) == 0)), "the stack has room and its top is on the stack's alignment");
-/* the boot's stage word, below `[boot-chain] retained-reserved-tail` (chips/esp32s31/facts/chip.toml) */
+/* the boot's stage word, below `[memory] retained-reserved-tail` (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
 ASSERT((SIZEOF(.retained.boot_stage) <= 4), "the boot's stage word is one word");
 /* the boot's stage word lies above the records (chips/esp32s31/facts/chip.toml) */
 ASSERT(((ADDR(.retained.records) + SIZEOF(.retained.records)) <= 0x2e007fe4), ".retained.records reaches the boot's stage word");
 /* `[staged] flash-tuning-reference-bytes` (chips/esp32s31/facts/chip.toml) */
 ASSERT((((__bootstrap_flash_tuning_reference_start % 0x1000) == 0) && ((__bootstrap_flash_tuning_reference_end - __bootstrap_flash_tuning_reference_start) >= 0x10000)), "the flash tuning reference spans its aligned bytes");
-/* `[boot-chain] second-stage-loader-start`: the loader runs there while it loads (chips/esp32s31/facts/chip.toml) */
+/* `[memory] loader-start`: the loader runs there while it loads (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
 ASSERT(((ADDR(.text) + SIZEOF(.text)) <= 0x2f06cfb0), ".text reaches the second-stage loader");
-/* `[boot-chain] second-stage-loader-start`: the loader runs there while it loads (chips/esp32s31/facts/chip.toml) */
+/* `[memory] loader-start`: the loader runs there while it loads (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
 ASSERT(((ADDR(.data) + SIZEOF(.data)) <= 0x2f06cfb0), ".data reaches the second-stage loader");
-/* `[boot-chain] second-stage-loader-start`: the loader runs there while it loads (chips/esp32s31/facts/chip.toml) */
+/* `[memory] loader-start`: the loader runs there while it loads (chips/esp32s31/vendor/esp-idf/second-stage.toml) */
 ASSERT(((ADDR(.rodata) + SIZEOF(.rodata)) <= 0x2f06cfb0), ".rodata reaches the second-stage loader");
 SECTIONS
 {

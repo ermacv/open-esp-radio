@@ -12,11 +12,15 @@
 //! directory (another entry's source or configuration) names them in its
 //! manifest's `shared`, so they take part in its build recipe: a change to
 //! one makes every entry that reads it not current.
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 
 use crate::Result;
+use oer_tools_image_bundle::Content;
 use oer_tools_image_esp_idf as idf;
 use oer_tools_os_durable::{FileSystem, Kind};
 
@@ -179,6 +183,7 @@ pub fn bundle<H: crate::exclusion::Hold>(
             rust_target: &chip.rust_target,
             espflash_chip: &chip.espflash_chip,
             flash: &chip.flash,
+            start: chip.start,
         },
         Path::new(&build.application),
         &bootloader,
@@ -186,109 +191,103 @@ pub fn bundle<H: crate::exclusion::Hold>(
     )
 }
 
-/// The file of a peer chip's flash map, below the repository root.
-pub fn peer_flash_file(chip: &str) -> String {
-    format!("chips/{chip}/facts/flash.toml")
+/// The file of a peer chip's facts, below the repository root.
+pub fn peer_file(chip: &str) -> String {
+    format!("chips/{chip}/facts/peer.toml")
 }
 
-/// `chips/<chip>/facts/flash.toml`: what the image bundle of a chip
-/// without a profile, an ESP-IDF peer, needs from the chip.
+/// `chips/<chip>/facts/peer.toml`: what the image bundle of a chip without
+/// a profile, an ESP-IDF peer, needs from the chip: its ROM as the
+/// first-stage loader and its module's flash. The second stage and the
+/// partition table are the vendor SDK's, as for a chip with a profile.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct PeerFlash {
+struct PeerFacts {
     schema: u32,
     /// The bare-metal Rust target of the chip's firmware, which the bundle
     /// records.
     rust_target: String,
     espflash_chip: String,
-    flash: PeerFlashMap,
+    rom: PeerRom,
+    module: PeerModule,
 }
 
-/// A peer chip's `[flash]`: the chip facts' flash map, with the partition
-/// table named by its path and the flash's size in its encoding, as a peer
-/// chip has no module.
+/// A peer chip's `[rom]`: its boot alone.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct PeerFlashMap {
-    bootloader: u32,
-    partition_table: u32,
-    partitions: String,
-    application_encoding: oer_tools_chip_facts::FlashSettings,
-    bootloader_mode: oer_tools_chip_facts::FlashMode,
-    start: oer_tools_chip_facts::Start,
+#[serde(deny_unknown_fields)]
+struct PeerRom {
+    boot: oer_tools_chip_facts::RomBoot,
 }
 
-impl PeerFlashMap {
-    /// The flash map of this `[flash]`, its partition table read from the
-    /// tree at `root` in `fs`.
-    fn resolve(self, fs: &dyn FileSystem, root: &Path) -> Result<oer_tools_chip_facts::FlashMap> {
-        let text = read_text(fs, &root.join(&self.partitions))
-            .map_err(|error| format!("{}: {error}", self.partitions))?;
-        let flash_bytes = u64::from(self.application_encoding.size_mib) << 20;
-        Ok(oer_tools_chip_facts::FlashMap {
-            bootloader: self.bootloader,
-            partition_table: self.partition_table,
-            partitions: oer_tools_chip_facts::PartitionTable::of(
-                &self.partitions,
-                &text,
-                flash_bytes,
-            )?,
-            application_encoding: self.application_encoding,
-            bootloader_mode: self.bootloader_mode,
-            start: self.start,
-        })
-    }
+/// A peer chip's `[module]`: its flash alone.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PeerModule {
+    flash: oer_tools_chip_facts::ModuleFlash,
 }
 
-/// The identity and flash map the bundle of a catalog image's chip records.
+/// The identity the bundle of a catalog image's chip records, where its
+/// files go and how a written image starts.
 struct Chip {
     rust_target: String,
     espflash_chip: String,
-    flash: oer_tools_chip_facts::FlashMap,
+    flash: BTreeMap<Content, u32>,
+    start: oer_tools_image_bundle::Start,
 }
 
 impl Chip {
-    /// `chip` of the tree at `root`: its profile when it has one, otherwise
-    /// its peer flash file in `fs`. A chip with a profile and a flash file is
-    /// refused, so one chip has one source.
+    /// `chip` of the tree at `root`: its ROM and module from its profile
+    /// when it has one, otherwise from its peer file in `fs`, and its
+    /// second stage and partition table from the vendor SDK's files. A chip
+    /// with a profile and a peer file is refused, so one chip has one
+    /// source.
     fn of(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<Self> {
-        let file = root.join(peer_flash_file(chip));
+        let file = root.join(peer_file(chip));
         let profiled = oer_tools_chip_profile::supported(fs, root)?
             .iter()
             .any(|supported| supported == chip);
-        if profiled {
+        let (rust_target, espflash_chip, rom, flash_mib) = if profiled {
             if fs.kind(&file)?.is_some() {
                 return Err(format!(
-                    "{chip} has a chip profile and {}: one chip names its flash map once",
-                    peer_flash_file(chip)
+                    "{chip} has a chip profile and {}: one chip names its ROM once",
+                    peer_file(chip)
                 )
                 .into());
             }
             let profile = crate::profile(fs, root, chip)?;
-            return Ok(Self {
-                rust_target: profile.facts.rust_target,
-                espflash_chip: profile.facts.espflash_chip,
-                flash: profile
-                    .facts
-                    .flash
-                    .ok_or_else(|| format!("{chip} names no flash map"))?,
-            });
-        }
-        let text = read_text(fs, &file).map_err(|error| {
-            format!(
-                "{chip} has no chip profile and no {}: {error}",
-                peer_flash_file(chip)
+            let rom = *crate::boot::rom(&profile.facts)?;
+            let flash_mib = crate::boot::flash_mib(&profile.facts)?;
+            (
+                profile.facts.rust_target,
+                profile.facts.espflash_chip,
+                rom,
+                flash_mib,
             )
-        })?;
-        let peer: PeerFlash =
-            toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
-        if peer.schema != 3 {
-            return Err(format!("{}: unsupported schema {}", file.display(), peer.schema).into());
-        }
+        } else {
+            let text = read_text(fs, &file).map_err(|error| {
+                format!("{chip} has no chip profile and no {}: {error}", peer_file(chip))
+            })?;
+            let peer: PeerFacts =
+                toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
+            if peer.schema != 4 {
+                return Err(
+                    format!("{}: unsupported schema {}", file.display(), peer.schema).into(),
+                );
+            }
+            (
+                peer.rust_target,
+                peer.espflash_chip,
+                peer.rom.boot,
+                peer.module.flash.size_mib,
+            )
+        };
+        let stage = crate::boot::second_stage(fs, root, chip)?;
+        let table = crate::boot::partitions(fs, root, chip, flash_mib)?;
         Ok(Self {
-            rust_target: peer.rust_target,
-            espflash_chip: peer.espflash_chip,
-            flash: peer.flash.resolve(fs, root)?,
+            rust_target,
+            espflash_chip,
+            flash: crate::boot::placement(&rom, &stage, &table),
+            start: rom.start_after_write,
         })
     }
 }
@@ -453,12 +452,10 @@ mod tests {
         bootloader[1] = 1;
         bootloader[12..14].copy_from_slice(&chip.id().to_le_bytes());
         fs.put(&build.join("bootloader.bin"), &bootloader).unwrap();
-        let table = Chip::of(fs, root, &entry.chip).unwrap().flash.partitions;
-        fs.put(
-            &build.join("partition-table.bin"),
-            &crate::encode::partition_table(&table).unwrap(),
-        )
-        .unwrap();
+        // Both peer chips' modules have 16 MiB of flash.
+        let table = crate::boot::partitions(fs, root, &entry.chip, 16).unwrap();
+        fs.put(&build.join("partition-table.bin"), &table.binary().unwrap())
+            .unwrap();
         fs.put(&build.join("app.bin"), b"application").unwrap();
         fs.put(
             &build.join("flasher_args.json"),
@@ -485,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_chip_without_a_profile_bundles_with_its_flash_file() {
+    fn a_peer_chip_without_a_profile_bundles_with_its_peer_file() {
         let fs = crate::tests::memory_repository();
         let root = Path::new(crate::tests::ROOT);
         assert!(
@@ -506,7 +503,7 @@ mod tests {
         assert_eq!(bundle.chip, "esp32c5");
         assert_eq!(bundle.boot, crate::Boot::EspIdfBootloader);
         assert_eq!(bundle.rust_target, "riscv32imac-unknown-none-elf");
-        assert_eq!(bundle.flash.start, oer_tools_chip_facts::Start::PowerOn);
+        assert_eq!(bundle.start, oer_tools_chip_facts::Start::PowerOn);
         assert_eq!(
             bundle
                 .segments()
@@ -522,46 +519,51 @@ mod tests {
     }
 
     #[test]
-    fn a_chip_names_its_flash_map_once() {
+    fn a_chip_names_its_rom_once() {
         let fs = crate::tests::memory_repository();
         let root = Path::new(crate::tests::ROOT);
-        // Neither a profile nor a flash file.
+        // Neither a profile nor a peer file.
         let error = Chip::of(&fs, root, "esp32x9").err().unwrap().to_string();
         assert!(error.contains("no chip profile"), "{error}");
-        // A chip with a profile, and a peer chip with its flash file.
+        // A chip with a profile, and a peer chip with its peer file.
         assert!(Chip::of(&fs, root, "esp32s31").is_ok());
         assert!(Chip::of(&fs, root, "esp32c5").is_ok());
-        // Both a profile and a flash file.
-        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 3\n")
+        // Both a profile and a peer file.
+        fs.put(&root.join(peer_file("esp32s31")), b"schema = 4\n")
             .unwrap();
         let error = Chip::of(&fs, root, "esp32s31").err().unwrap().to_string();
-        assert!(error.contains("names its flash map once"), "{error}");
-        // A flash file with an unknown key or schema is refused.
-        let file = root.join(peer_flash_file("esp32c5"));
+        assert!(error.contains("names its ROM once"), "{error}");
+        // A peer file with an unknown key or schema is refused.
+        let file = root.join(peer_file("esp32c5"));
         let text = String::from_utf8(fs.read(&file).unwrap()).unwrap();
-        fs.put(&file, text.replace("schema = 3", "schema = 2").as_bytes())
+        fs.put(&file, text.replace("schema = 4", "schema = 3").as_bytes())
             .unwrap();
         let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
-        assert!(error.contains("unsupported schema 2"), "{error}");
+        assert!(error.contains("unsupported schema 3"), "{error}");
         fs.put(&file, format!("{text}extra = 1\n").as_bytes())
             .unwrap();
         assert!(Chip::of(&fs, root, "esp32c5").is_err());
-        // The application's offset is the table's: a flash file stating it
-        // is refused.
+        // The partition table's offset is the second stage's: a peer file
+        // stating it is refused.
         let stated = text.replace(
-            "partition-table = 0x8000\n",
-            "partition-table = 0x8000\napplication = 0x10000\n",
+            "espflash-chip = \"esp32c5\"\n",
+            "espflash-chip = \"esp32c5\"\npartition-table = 0x8000\n",
         );
         assert_ne!(stated, text);
         fs.put(&file, stated.as_bytes()).unwrap();
         let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
-        assert!(error.contains("application"), "{error}");
-        // A table that ends past the flash's size is refused.
+        assert!(error.contains("partition-table"), "{error}");
+        // A table that ends past the module's flash is refused.
         let small = text.replace("size-mib = 16", "size-mib = 1");
         assert_ne!(small, text);
         fs.put(&file, small.as_bytes()).unwrap();
         let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
         assert!(error.contains("past the module's"), "{error}");
+        // Without its second stage, a chip has no bundle.
+        fs.put(&file, text.as_bytes()).unwrap();
+        fs.remove_file(&root.join(oer_tools_vendor_boot_chain::second_stage::file("esp32c5")))
+            .unwrap();
+        assert!(Chip::of(&fs, root, "esp32c5").is_err());
     }
 
     #[test]
