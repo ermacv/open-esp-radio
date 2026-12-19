@@ -588,7 +588,7 @@ release path.
 
 Its `memory::dma_static` module holds the placement constructor:
 `DmaStatic::placed`, `unsafe` and called only by the `dma_static!` macro,
-whose section is checked to be `.dma.bss.<block>`; the rendered runtime
+whose section is the layout's `section!(".dma.bss", block)`; the rendered runtime
 script's placement of `.dma.bss` in the region with the DMA property and
 its ASSERTs over the low DMA address bits are the proof.
 

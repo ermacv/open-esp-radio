@@ -38,7 +38,7 @@ unsafe impl bytemuck::Zeroable for WorkPending {}
 
 oer_portable_memory::zeroed_static! {
     /// Placement: critical SRAM, where the executor's interrupt context reads it.
-    static WORK_PENDING: WorkPending = zeroed in ".critical.bss.executor";
+    static WORK_PENDING: WorkPending = zeroed in oer_chips_family_platform_layout::section!(".critical.bss", "executor");
 }
 
 /// The registered hart in geometry-derived low bits, plus the current task
@@ -47,7 +47,7 @@ oer_portable_memory::zeroed_static! {
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = ".critical.data.executor")]
+#[unsafe(link_section = oer_chips_family_platform_layout::section!(".critical.data", "executor"))]
 static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
     [const { AtomicUsize::new(UNASSIGNED_CORE) }; SOFTWARE_INTERRUPT_COUNT];
 
@@ -56,7 +56,7 @@ static EXECUTOR_CORE: [AtomicUsize; SOFTWARE_INTERRUPT_COUNT] =
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = ".critical.data.executor")]
+#[unsafe(link_section = oer_chips_family_platform_layout::section!(".critical.data", "executor"))]
 static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
     [const { Ready::new() }; SOFTWARE_INTERRUPT_COUNT];
 
@@ -69,14 +69,14 @@ static READY: [Ready; SOFTWARE_INTERRUPT_COUNT] =
     unsafe_code,
     reason = "the executor's core state lies in critical SRAM, where its interrupt context reads it"
 )]
-#[unsafe(link_section = ".critical.data.executor")]
+#[unsafe(link_section = oer_chips_family_platform_layout::section!(".critical.data", "executor"))]
 static RUNNING: [Running; HARTS] = [const { Running::new() }; HARTS];
 
 oer_portable_memory::zeroed_static! {
     /// Composition-owned urgent sources, published before an executor can poll.
     /// Placement: interrupt executors read this list reference from critical SRAM.
     static URGENT: [OnceValue<&'static [u16]>; SOFTWARE_INTERRUPT_COUNT] =
-        zeroed in ".critical.bss.executor";
+        zeroed in oer_chips_family_platform_layout::section!(".critical.bss", "executor");
 }
 
 oer_chips_family_platform_runtime::placed_static! {

@@ -11,7 +11,9 @@
 use oer_chips_family_platform_layout::boot_stage::BootStage;
 
 crate::__memory::__retained_static! {
-    static WORD: u32, in ".retained.boot_stage", held in ".critical.bss.boot_stage";
+    static WORD: u32,
+    in oer_chips_family_platform_layout::section!(".retained.boot_stage"),
+    held in oer_chips_family_platform_layout::section!(".critical.bss", "boot_stage");
 }
 
 /// Record that the runtime has entered. [`entry!`](crate::entry) calls it

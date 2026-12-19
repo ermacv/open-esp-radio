@@ -1,6 +1,7 @@
 //! Statics in SRAM and reset-retained RTC fast memory, and the common
-//! exception-handler binding selected by [`entry!`](crate::entry). Data macros name only sections the
-//! runtime linker script maps. The image linker places strict code in SRAM
+//! exception-handler binding selected by [`entry!`](crate::entry). Data macros name their sections
+//! through the layout's `section!`, which has an arm only for what the
+//! runtime's script places. The image linker places strict code in SRAM
 //! from its analysis; functions need no manual section attributes.
 
 /// Statics in SRAM: `critical_data` (`.critical.data.<name>`), `isr_rodata`
@@ -17,19 +18,19 @@ macro_rules! placed_static {
     () => {};
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in critical_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = concat!(".critical.data.", $section))]
+        #[unsafe(link_section = $crate::section!(".critical.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in isr_rodata $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = concat!(".isr.rodata.", $section))]
+        #[unsafe(link_section = $crate::section!(".isr.rodata", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in dma_data $section:literal; $($rest:tt)*) => {
         $(#[$attribute])*
-        #[unsafe(link_section = concat!(".dma.data.", $section))]
+        #[unsafe(link_section = $crate::section!(".dma.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };
@@ -50,7 +51,8 @@ macro_rules! retained_static {
     ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty;) => {
         $crate::__memory::__retained_static! {
             $(#[$attribute])* $vis static $name: $ty,
-            in ".retained.records", held in ".critical.bss.retained";
+            in $crate::section!(".retained.records"),
+            held in $crate::section!(".critical.bss", "retained");
         }
     };
 }

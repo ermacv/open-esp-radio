@@ -29,8 +29,9 @@
 //! keeps the last stage a boot reached; [`memory`] owns the address map
 //! type; [`stage_two`] the image header and payload checksum that the
 //! bootstrap validates before handoff; [`zeroed`] the input sections the boot
-//! zeroes. The links read the same layout from the chip's facts
-//! (`oer-tools-chip-render`'s `link`).
+//! zeroes; [`section!`] the input section names the code writes, each one a
+//! row of the family's links places. The links read the same layout from the
+//! chip's facts (`oer-tools-chip-render`'s `link`).
 
 pub mod boot;
 pub mod boot_stage;
@@ -40,3 +41,5 @@ pub mod stage_two;
 pub mod zeroed;
 
 pub use memory::{Layout, LayoutFault, LinkAlignments, Region};
+
+include!("generated/sections.rs");

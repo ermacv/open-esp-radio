@@ -1,7 +1,8 @@
 //! Statics placed in the DMA window (`docs/hardware-memory.md`).
 //!
 //! [`dma_static!`](crate::dma_static!) declares a zero-initialised static in
-//! a `.dma.bss.<block>` section. The runtime's linker script (`runtime.x`,
+//! the `.dma.bss.<block>` section of the block it names, a name it takes
+//! from the layout's `section!`. The runtime's linker script (`runtime.x`,
 //! rendered from the facts) gathers every such section into its `.dma.bss`
 //! output, which lies in the region with the DMA property (the render
 //! refuses it elsewhere), and asserts that it holds no address whose low DMA
@@ -15,25 +16,6 @@ use oer_portable_memory::{
     StableDmaBacking, StableDmaRegion, TaggedStableDmaBacking,
     zeroed::{Zeroable, ZeroedStatic},
 };
-
-/// The section prefix every DMA static uses.
-pub const DMA_BSS_PREFIX: &str = ".dma.bss.";
-
-/// Whether `section` is a `.dma.bss.<block>` input section.
-pub const fn is_dma_section(section: &str) -> bool {
-    let (section, prefix) = (section.as_bytes(), DMA_BSS_PREFIX.as_bytes());
-    if section.len() <= prefix.len() {
-        return false;
-    }
-    let mut index = 0;
-    while index < prefix.len() {
-        if section[index] != prefix[index] {
-            return false;
-        }
-        index += 1;
-    }
-    true
-}
 
 /// A zero-initialised static placed in the DMA window, claimed once.
 pub struct DmaStatic<T>(ZeroedStatic<T>);
@@ -413,13 +395,13 @@ impl<B: IndexedStableDmaLease + PlacedBacking, R: DmaIndexReturn> PlacedBacking
 }
 
 /// Declare a zero-initialised static in the DMA window: a
-/// [`DmaStatic`](crate::system::memory::dma_static::DmaStatic) in the `.dma.bss.<block>`
-/// section named.
+/// [`DmaStatic`](crate::system::memory::dma_static::DmaStatic) in the
+/// `.dma.bss.<block>` section of the block named.
 ///
 /// ```ignore
 /// oer_chips_esp32s31_hal::dma_static! {
 ///     /// The receive epoch's arena.
-///     static RX_ARENA: Arena = zeroed in ".dma.bss.wifi_rx";
+///     static RX_ARENA: Arena = zeroed in block "wifi_rx";
 /// }
 /// ```
 #[macro_export]
@@ -427,16 +409,15 @@ macro_rules! dma_static {
     () => {};
     (
         $(#[$meta:meta])*
-        $vis:vis static $name:ident: $ty:ty = zeroed in $section:literal;
+        $vis:vis static $name:ident: $ty:ty = zeroed in block $block:literal;
         $($rest:tt)*
     ) => {
-        const _: () = if !$crate::system::memory::dma_static::is_dma_section($section) { panic!("a DMA static lives in a `.dma.bss.<block>` section") };
         $(#[$meta])*
-        #[unsafe(link_section = $section)]
+        #[unsafe(link_section = $crate::section!(".dma.bss", $block))]
         $vis static $name: $crate::system::memory::dma_static::DmaStatic<$ty> =
-            // SAFETY: the static is in the `.dma.bss.<block>` section checked
-            // above, which the runtime linker script places in `.dma.bss` and
-            // asserts inside the DMA window.
+            // SAFETY: the static is in a `.dma.bss.<block>` section, which
+            // the runtime linker script places in `.dma.bss` and asserts
+            // inside the DMA window.
             unsafe { $crate::system::memory::dma_static::DmaStatic::placed() };
         $crate::dma_static! { $($rest)* }
     };
@@ -453,7 +434,7 @@ mod tests {
         oer_portable_memory::arena! {
             PlacementCheck: window crate::layouts::DmaWindow, count 1, size 64, floor 0,
                 placed by crate::dma_static as crate::system::memory::dma_static::DmaStatic
-                in ".dma.bss.placement_check";
+                in block "placement_check";
         }
         type Check = oer_portable_memory::arena::Arena<PlacementCheck, 64>;
         let (_arena, mut fresh) = Check::claim().expect("the first claim");
@@ -486,26 +467,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_named_dma_bss_section_is_a_dma_section() {
-        assert!(is_dma_section(".dma.bss.wifi_rx"));
-        for section in [
-            ".dma.bss.",
-            ".dma.bss",
-            ".dma.data.wifi",
-            ".bss.wifi",
-            ".dma.bsss.x",
-        ] {
-            assert!(!is_dma_section(section), "{section}");
-        }
-    }
-
-    #[test]
     // The macro's placement is unsafe code here, in its own crate; a foreign
     // crate's expansion of it is not linted.
     #[allow(unsafe_code, reason = "a DMA static's section placement")]
     fn a_placed_static_is_claimed_once() {
         crate::dma_static! {
-            static CELL: [u32; 4] = zeroed in ".dma.bss.test";
+            static CELL: [u32; 4] = zeroed in block "test";
         }
         let placed = CELL.take().unwrap();
         assert_eq!(*placed.into_inner(), [0; 4]);

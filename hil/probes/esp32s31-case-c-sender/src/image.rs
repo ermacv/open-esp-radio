@@ -58,10 +58,10 @@ oer_portable_memory::arena! {
     pub(crate) SenderRx: window DmaWindow, count 8, size 256, floor 64,
         placed by oer_chips_esp32s31_hal::dma_static
         as oer_chips_esp32s31_hal::system::memory::dma_static::DmaStatic
-        in ".dma.bss.case_c_sender_rx";
+        in block "case_c_sender_rx";
 }
 oer_chips_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in ".dma.bss.case_c_sender_rx_table";
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "case_c_sender_rx_table";
 }
 type Ring = RxRing<SenderRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();

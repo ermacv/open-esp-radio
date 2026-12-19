@@ -385,6 +385,9 @@ after = ".critical.bss"
 name = ".strict.bss"
 carries = "strict-zeroed"
 
+# SOURCE: the name `.hot.<N>.text.*` is oer-portable-hot's: `#[hot(N)]` writes
+# it (portable/hot/src/lib.rs, its contract), and no chip's row names it for
+# the code. These rows follow it.
 [[link.inserts]]
 after = ".hot.text"
 name = ".hot.{level}.text"

@@ -80,8 +80,13 @@ it.
   of the section bounds and its entry's copies and clears, the bootstrap's
   entry (`chips/family/platform/bootstrap/src/generated/entry.s`) and the
   layout crate's zeroed regions
-  (`chips/family/platform/layout/src/generated/zeroed-regions.rs`). A test
-  keeps the two committed files equal to the table's.
+  (`chips/family/platform/layout/src/generated/zeroed-regions.rs`); from
+  the link rows, the layout crate's `section!`
+  (`chips/family/platform/layout/src/generated/sections.rs`): an arm for
+  each input section name an output places, `section!(".name")` or
+  `section!(".name", "tail")` where the row takes `.name.*`, so that the
+  code writes no name a row does not place. A test keeps the three
+  committed files equal to the rows'.
 - `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
   checked hart identities and the debug triggers each hart has.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
