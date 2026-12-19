@@ -1036,3 +1036,49 @@ fn a_ble_pointer_at_bit_12_is_read_set_and_copied_there() {
     let whole = BTreeMap::from([("dma-window".to_owned(), (0x3000_0000, 0x3040_0000))]);
     assert!(super::render(model.layouts(), &whole).is_ok());
 }
+
+/// The S31's layouts with the BLE pointer of the fixture, each placed as
+/// `placement` gives.
+fn ble_layouts(placement: &[&str]) -> Vec<MemoryLayout> {
+    let node = node_with(
+        "fields = [{ name = \"ADDRESS\", bits = \"31:0\", writer = \"cpu\", points-to = \"NODE\" }]",
+        "fields = [{ name = \"ADDRESS\", bits = \"31:12\", writer = \"cpu\", points-to = \"NODE\", encoding = \"ble-compressed\" }]",
+    );
+    let model = load(&[("node.toml", &node)]).unwrap();
+    model
+        .layouts()
+        .iter()
+        .cloned()
+        .map(|mut layout| {
+            layout.placement = placement
+                .iter()
+                .map(|region| (*region).to_owned())
+                .collect();
+            layout
+        })
+        .collect()
+}
+
+#[test]
+fn ble_pointers_in_two_regions_have_no_one_prefix() {
+    let regions = BTreeMap::from([
+        ("dma-window".to_owned(), (0x3000_0000, 0x3008_0000)),
+        ("other-window".to_owned(), (0x3040_0000, 0x3048_0000)),
+    ]);
+    assert_eq!(
+        super::ble_prefix(&ble_layouts(&["dma-window"]), &regions).unwrap(),
+        Some(0x3000_0000)
+    );
+    let error = super::ble_prefix(&ble_layouts(&["dma-window", "other-window"]), &regions)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("one prefix names one region"), "{error}");
+}
+
+#[test]
+fn a_ble_pointer_s_layout_without_a_placement_is_refused() {
+    let error = super::ble_prefix(&ble_layouts(&[]), &regions())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("has a placement"), "{error}");
+}
