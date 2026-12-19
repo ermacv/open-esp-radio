@@ -67,8 +67,11 @@ impl SlowClockRate {
     /// slow cycles over the crystal cycles counted. `None` when it is
     /// below one hertz.
     pub const fn rate(self) -> Option<Hertz> {
-        let product = self.crystal.get() as u64 * self.slow_cycles.get() as u64;
-        let hertz = product / self.crystal_cycles.get() as u64;
+        // Two 32-bit factors: the product fits 64 bits.
+        let product = (self.crystal.get() as u64).wrapping_mul(self.slow_cycles.get() as u64);
+        let Some(hertz) = product.checked_div(self.crystal_cycles.get() as u64) else {
+            return None;
+        };
         if hertz > u32::MAX as u64 {
             return None;
         }

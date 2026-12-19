@@ -45,6 +45,7 @@ pub trait BootProfile: Sized {
     type Flash: flash::FlashCommandRegisters + flash::FlashTimingRegisters + mmu::MmuRegisters;
     type WatchdogParts;
     type Watchdogs;
+    type SlowClock: drivers::slow_clock::Registers;
 
     const BUDGET: BootBudget;
     const LP_FAST: drivers::clock::LpFastProfile<
@@ -63,6 +64,8 @@ pub trait BootProfile: Sized {
     /// The waits of the suspension and resumption that open a secondary
     /// hart's instruction bus.
     const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
+    /// The measurement of the slow clock the RTC watchdog counts.
+    const SLOW_CLOCK: drivers::slow_clock::Profile;
     fn timings() -> &'static [<Self::Flash as flash::FlashTimingRegisters>::Timing];
     fn psram_profile(
         size: u32,
@@ -99,6 +102,7 @@ pub struct Owners<B: BootProfile> {
     pub flash: B::Flash,
     pub flash_window: mmu::MmuWindow,
     pub watchdogs: B::WatchdogParts,
+    pub slow_clock: B::SlowClock,
 }
 
 /// The kind the entry passes `bootstrap_main` when a PMA write did not read
@@ -166,6 +170,7 @@ where
         mut flash,
         flash_window,
         watchdogs,
+        mut slow_clock,
     } = B::split(root);
     B::install_console(console).unwrap_or_else(|reason| {
         print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
@@ -188,6 +193,12 @@ where
     drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
     let watchdogs = B::take_watchdogs(watchdogs);
+    let slow_clock_rate = checked::<B, _>(drivers::slow_clock::measure(
+        &mut slow_clock,
+        &B::SLOW_CLOCK,
+        &deadline,
+    ));
+    crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     B::brownout(&mut brownout, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);

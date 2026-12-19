@@ -67,6 +67,34 @@ pub fn reached<C: EarlyText>(stage: BootStage) {
     print::<C>("\r\n");
 }
 
+/// Print the measured slow clock's `OER_BOOT` line: its rate, and the
+/// count it comes from.
+#[cfg(target_arch = "riscv32")]
+pub fn slow_clock_measured<C: EarlyText>(rate: oer_chips_family_boot::slow_clock::SlowClockRate) {
+    SlowClockRecord(rate).write(|bytes| {
+        let _ = C::text(bytes);
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct SlowClockRecord(oer_chips_family_boot::slow_clock::SlowClockRate);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl SlowClockRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        output(b"OER_BOOT rc-slow hz=");
+        match self.0.rate() {
+            Some(rate) => decimal(rate.get() as usize, &mut output),
+            None => output(b"0"),
+        }
+        output(b" crystal-cycles=");
+        decimal(self.0.crystal_cycles() as usize, &mut output);
+        output(b" slow-cycles=");
+        decimal(self.0.slow_cycles() as usize, &mut output);
+        output(b"\r\n");
+    }
+}
+
 /// The entry word of the packed runtime `payload`, for [`hand_off`]'s
 /// constant. A payload too short to hold a header only type-checks (an empty
 /// stand-in): its entry is 0, which no header names, and [`stage`] rejects it.
