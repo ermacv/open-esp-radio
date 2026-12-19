@@ -64,8 +64,7 @@ it.
   the entries, the tables and the secondaries to the harts an image runs
   (`USED_HARTS`).
 - `stacks`: from the same geometry, the runtime's marker tables and exact vector coverage
-  (`platform/layout/stack-coverage.toml`, written by `cargo registers
-  generate`); handwritten ABI reviews live in
+  (the image checks' reviews, rendered in memory); handwritten ABI reviews live in
   `platform/layout/stack-coverage-reviews.toml`. Every name of a hart's
   runtime stacks and of their sizes is the model's `stacks`: this crate, the
   runtime's entry, the chip profile and the image checks take it from there.
@@ -78,15 +77,13 @@ it.
   S31's `riscv32imafc-unknown-none-elf`.
 - `sections`: from the family's `[[sections]]`, the runtime's declarations
   of the section bounds and its entry's copies and clears, the bootstrap's
-  entry (`chips/family/platform/bootstrap/src/generated/entry.s`) and the
-  layout crate's zeroed regions
-  (`chips/family/platform/layout/src/generated/zeroed-regions.rs`); from
-  the link rows, the layout crate's `section!`
-  (`chips/family/platform/layout/src/generated/sections.rs`): an arm for
+  entry (`entry.s`) and the layout crate's zeroed regions
+  (`zeroed-regions.rs`), which those crates' recipes render into their
+  build directories; from the link rows, the layout crate's `section!`
+  (`sections.rs`, by the same recipe): an arm for
   each input section name an output places, `section!(".name")` or
   `section!(".name", "tail")` where the row takes `.name.*`, so that the
-  code writes no name a row does not place. A test keeps the three
-  committed files equal to the rows'.
+  code writes no name a row does not place.
 - `hart_geometry` and `debug_triggers`: the PAC's and the platform port's
   checked hart identities and the debug triggers each hart has.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for

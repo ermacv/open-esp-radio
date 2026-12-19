@@ -354,7 +354,7 @@ stack painting is the stand's report of the exercised call chains against
 the bound. Unused harts link zero bytes for both stack kinds.
 The gate also fails an ELF without `.stack_sizes`
 records and every function of `oer-tools-image-stack`'s inventory without a record
-that `stack-coverage.toml` does not review exactly once (assembly, vector data,
+that the chip's coverage reviews do not review exactly once (assembly, vector data,
 compiler runtime or a linker script's section label; a review supplies no
 frame). The analysis of one image runs within
 `oer_tools_image_checks::stack::budget`: 10^9 work units, 512 MiB of working memory

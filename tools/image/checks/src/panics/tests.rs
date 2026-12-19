@@ -332,11 +332,12 @@ fn the_pac_layer_is_budgeted_like_the_others() {
 
 #[test]
 fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
-    let (fs, policy) = crate::stack::tests::policy_with(
+    let (reviews, policy) = crate::stack::tests::policy_with(
         "schema = 6\nmax_move_bytes = 4096\nanalysis_stack_bytes = 1024\n",
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
+    let fs = oer_tools_os_durable::Memory::new();
     for (path, text) in oer_tools_chip_facts::tracked::FILES {
         fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
@@ -381,6 +382,7 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         root: directory,
         profile: &profile,
         policy: &policy,
+        reviews: &reviews,
         elf: Path::new("unused.elf"),
         flat: None,
         output: directory,

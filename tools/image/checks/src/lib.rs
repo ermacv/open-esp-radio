@@ -132,6 +132,9 @@ pub struct CheckInput<'a> {
     pub root: &'a Path,
     pub profile: &'a Profile,
     pub policy: &'a StackPolicy,
+    /// The chip's frame coverage reviews
+    /// ([`stack::CoveragePolicy::of`] its facts).
+    pub reviews: &'a stack::CoveragePolicy,
     pub elf: &'a Path,
     /// The staged runtime's flattened image, beside its ELF.
     pub flat: Option<&'a Path>,
@@ -162,8 +165,7 @@ pub struct CheckOutcome {
     pub results: Vec<(String, CheckResult)>,
     /// The reviewed ROM summaries an analysis applied.
     pub rom_summaries: BTreeSet<String>,
-    /// The frame coverage reviews (`stack-coverage.toml` symbols) a stack
-    /// check applied.
+    /// The frame coverage reviews (their symbols) a stack check applied.
     pub coverage_reviews: BTreeSet<String>,
     /// Partial or conditional results they passed with.
     pub warnings: Vec<String>,
@@ -391,7 +393,7 @@ impl Shared {
     ) -> Result<Self> {
         let audit = stack_runs.then(|| -> Result<crate::stack::StackAudit> {
             let mut audit = crate::stack::StackAudit::of(
-                input.fs,
+                input.reviews,
                 image,
                 input.policy,
                 &input.policy.runtime_stacks(),
@@ -1155,7 +1157,7 @@ impl Gates {
                     None => None,
                 };
                 let mut audit = crate::stack::StackAudit::of(
-                    input.fs,
+                    input.reviews,
                     &image,
                     input.policy,
                     &[oer_tools_chip_profile::policy::StackRoot::bootstrap(stack)?],

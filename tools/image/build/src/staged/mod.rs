@@ -37,6 +37,8 @@ pub(crate) struct CompileInput<'a> {
     profile: &'a oer_tools_chip_profile::Profile,
     instrumentation: &'a Instrumentation,
     policy: &'a StackPolicy,
+    /// The chip's frame coverage reviews, rendered from its facts.
+    reviews: &'a oer_tools_image_checks::stack::CoveragePolicy,
     critical_section_hart: u32,
     harts: &'a [u32],
     stacks: &'a crate::stacks::StackChoices,
@@ -167,6 +169,7 @@ pub(crate) fn build<H: Hold>(
         .for_image(harts)?
         .with_image_stack_margin(stacks.margin_percent)
         .with_image_guards(stacks.isr_guard, stacks.task_guard);
+    let reviews = oer_tools_image_checks::stack::CoveragePolicy::of(&profile.facts.id)?;
     let Compiled {
         runtime_elf,
         runtime_crc32,
@@ -179,6 +182,7 @@ pub(crate) fn build<H: Hold>(
             profile,
             instrumentation,
             policy: &policy,
+            reviews: &reviews,
             critical_section_hart,
             harts,
             stacks,
@@ -233,6 +237,7 @@ pub(crate) fn build<H: Hold>(
                     root,
                     profile,
                     policy: &policy,
+                    reviews: &reviews,
                     elf: &bootstrap_elf,
                     flat: None,
                     output: &output,

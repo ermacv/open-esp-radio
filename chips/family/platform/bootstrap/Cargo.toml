@@ -19,5 +19,9 @@ oer-portable-riscv = { path = "../../../../portable/riscv" }
 oer-chips-family-platform-layout.workspace = true
 oer-chips-family-platform-port = { path = "../port" }
 
+[build-dependencies]
+oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
+oer-tools-chip-render = { path = "../../../../tools/chip/render" }
+
 [lints]
 workspace = true
