@@ -1,4 +1,4 @@
-environment states visited: 644; machine states: 35; ways of a step: 197; the longest step asks 4
+environment states visited: 656; machine states: 37; ways of a step: 197; the longest step asks 4
 dead ends: 0
 | released | - | network_stopped | — | released | — | wake |
 | released | - | turn | — | released | — | wake |
