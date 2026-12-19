@@ -56,6 +56,33 @@ impl<S> Latch<S> {
         }
     }
 
+    /// Add `set`, for an end of this crate that holds the latch by `&`:
+    /// what [`LatchRaise::raise`] does.
+    pub(crate) fn raise_set(&self, set: S)
+    where
+        S: LatchSet,
+    {
+        // ORDERING: Release: what the raiser wrote before the raise is seen by
+        // the reader whose `Acquire` take holds these bits.
+        self.word.fetch_or(set.word(), Ordering::Release);
+    }
+
+    /// Take everything raised, for an end of this crate that holds the latch
+    /// by `&`: what [`LatchTake::take`] does.
+    pub(crate) fn take_set(&self) -> S
+    where
+        S: LatchSet,
+    {
+        // ORDERING: Acquire: pairs with each raise's `Release`, so what a
+        // raiser wrote before the bits it raised is seen after the take.
+        S::of_word(self.word.swap(0, Ordering::Acquire))
+    }
+
+    /// Empty the latch: no end exists, the exclusive borrow proves it.
+    pub(crate) fn clear(&mut self) {
+        *self.word.get_mut() = 0;
+    }
+
     /// The raiser's end and the reader's: the static's one split.
     pub fn split(&'static mut self) -> (LatchRaise<S>, LatchTake<S>) {
         let latch: &'static Self = self;
@@ -77,9 +104,7 @@ impl<S: LatchSet> LatchRaise<S> {
     /// Add `set` to what the latch holds. What the raiser wrote before it is
     /// seen by the reader whose take holds it (`Release`).
     pub fn raise(&self, set: S) {
-        // ORDERING: Release: what the raiser wrote before the raise is seen by
-        // the reader whose `Acquire` take holds these bits.
-        self.latch.word.fetch_or(set.word(), Ordering::Release);
+        self.latch.raise_set(set);
     }
 }
 
@@ -87,9 +112,7 @@ impl<S: LatchSet> LatchTake<S> {
     /// Everything raised since the last take, the latch empty again. What a
     /// raiser wrote before its raise is seen after the take (`Acquire`).
     pub fn take(&mut self) -> S {
-        // ORDERING: Acquire: pairs with each raise's `Release`, so what a
-        // raiser wrote before the bits it raised is seen after the take.
-        S::of_word(self.latch.word.swap(0, Ordering::Acquire))
+        self.latch.take_set()
     }
 }
 

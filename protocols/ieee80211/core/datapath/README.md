@@ -19,7 +19,7 @@ its own: every instant and every arena is its caller's. It holds today:
   `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits. `StoppedData::flows`
   lends the opening's idle queue rights; `FlowingData::stop` answers at
-  once with the port's closing: every link ends, what waits goes home,
+  once with the port's closing: every link ends, what waits goes up,
   what the reorder retains goes back, the data's key ends (its removal
   told, the port's key installed until the rest), and each frame on the
   air is reported lost with its fate unknown (`DataLoss::Indeterminate`)
@@ -102,7 +102,7 @@ by reason (`FlowingData::refusals`): no place to wait and late each have
 their own count. After the data's stop nothing is delivered: what waited
 and what the ring stages go back unread, and the rights come home once
 nothing waits; the units the network holds are the installation machine's
-to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
+to wait for (`UnitsHome`, half of `MemoryWhole`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
 
@@ -137,9 +137,9 @@ queue, whose place it leaves carried; while that queue carries a chain, the
 chain waits. A settlement frees the queue's place. The places are the plane's own
 state, as its books are: no transition takes them out. The data's stop
 calls `DataPlane::close`, which answers at once: what an arena holds
-unpublished goes home (`DataLoss::LeftBehind`), each frame a chain sent is
+unpublished goes up (`DataLoss::LeftBehind`), each frame a chain sent is
 reported lost with its fate unknown (`DataLoss::Indeterminate`) and stays
-in the port's chain, and the queues' places close, giving their rights to
+in the port's chain, whose stop sends its body up, and the queues' places close, giving their rights to
 the port's closing. `DataPlane::rest` rests both long chains' places and
 empties both books at the radio's stop. The rate selection
 answers the kind the plane asks in its own type (`PlanRates::single`, a

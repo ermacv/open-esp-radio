@@ -28,8 +28,9 @@ use oer_protocols_ieee80211_contracts_port::{
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BODY, ModelCaps, ModelLink, ModelMemory, ModelPort,
-    ModelQueueIdle, Programmed, Served, StationAccessPointModel, StationModel, StationModelOf,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BODY, ModelCaps, ModelDown, ModelEnded, ModelLink,
+    ModelMemories, ModelMemory, ModelMsdu, ModelNetwork, ModelPort, ModelQueueIdle, Programmed,
+    Served, StationAccessPointModel, StationModel, StationModelOf, model_memory,
 };
 use oer_protocols_radio_port::{Mint, branded};
 
@@ -53,7 +54,18 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
 
 struct Model<'id, L: Served = StationModel> {
     port: ModelPort<'id, L>,
-    memory: u32,
+    /// The network's side of the transmit memory.
+    memory: Binding<'id>,
+}
+
+/// The network's side of the transmit memory, as the binding holds it.
+enum Binding<'id> {
+    /// Bound: the network's side and the data plane's end.
+    Bound(ModelNetwork<'id>, ModelDown<'id>),
+    /// Told to end: it sends nothing down and waits for every buffer.
+    Ended(ModelEnded<'id>),
+    /// Reunited: the retirement took its proof; what came up, by name.
+    Whole(Vec<u32>),
 }
 
 impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
@@ -69,12 +81,51 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel {
         channel(6)
     }
-    fn memory(&mut self, len: u16) -> ModelMemory {
-        self.memory += 1;
-        ModelMemory {
-            id: self.memory,
+    fn memory(&mut self, len: u16) -> Option<ModelMemory<'id>> {
+        let msdu = ModelMsdu {
             len,
             front: [0; oer_protocols_ieee80211_contracts_port::HEADROOM],
+        };
+        match &mut self.memory {
+            Binding::Bound(network, _) => network.any(msdu),
+            Binding::Ended(_) | Binding::Whole(_) => None,
+        }
+    }
+    fn name(memory: &ModelMemory<'id>) -> u32 {
+        memory.id()
+    }
+    fn came_up(&mut self) -> Vec<u32> {
+        match &mut self.memory {
+            Binding::Bound(network, _) => network.came_up(),
+            Binding::Ended(ended) => ended.came_up(),
+            Binding::Whole(came_up) => came_up.clone(),
+        }
+    }
+    fn end_binding(&mut self) {
+        self.memory = match core::mem::replace(&mut self.memory, Binding::Whole(Vec::new())) {
+            Binding::Bound(network, down) => Binding::Ended(network.end(down)),
+            ended @ (Binding::Ended(_) | Binding::Whole(_)) => ended,
+        };
+    }
+    fn transmit_whole(&mut self) -> Option<oer_portable_hand_over::Whole<'id>> {
+        match core::mem::replace(&mut self.memory, Binding::Whole(Vec::new())) {
+            Binding::Ended(mut ended) => {
+                let came_up = ended.came_up();
+                match ended.whole() {
+                    Ok(whole) => {
+                        self.memory = Binding::Whole(came_up);
+                        Some(whole)
+                    }
+                    Err(ended) => {
+                        self.memory = Binding::Ended(ended);
+                        None
+                    }
+                }
+            }
+            kept @ (Binding::Bound(..) | Binding::Whole(_)) => {
+                self.memory = kept;
+                None
+            }
         }
     }
     fn link<I: InterfaceRole>(&self) -> ModelLink {
@@ -95,9 +146,6 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn chains_on(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> usize {
         self.port.chains_on(category)
-    }
-    fn stopped_in_chains(&self) -> usize {
-        self.port.stopped_in_chains().len()
     }
     fn hold_air(&mut self) {
         for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
@@ -149,11 +197,12 @@ fn installed(body: impl for<'id> FnOnce(Model<'id>, suite::Rights<'id, StationMo
 
 /// Run `body` with a fresh installation of the model of the layout `L`.
 fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>)) {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>| {
+    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, grant| {
         let install = mint.into_pools();
+        let ModelMemories { network, down, up } = model_memory(grant);
         let model = Model {
-            port: ModelPort::new(install.key, channel(1)),
-            memory: 0,
+            port: ModelPort::new(install.key, channel(1), up),
+            memory: Binding::Bound(network, down),
         };
         body(
             model,
@@ -268,6 +317,13 @@ fn the_gates_closing_waits_for_the_air() {
 #[test]
 fn a_retune_takes_a_gate_the_port_shut() {
     installed(|mut model, rights| suite::a_retune_takes_a_gate_the_port_shut(&mut model, rights));
+}
+
+#[test]
+fn a_release_with_the_network_staying_ends() {
+    installed(|mut model, rights| {
+        suite::a_release_with_the_network_staying_ends(&mut model, rights);
+    });
 }
 
 #[test]
@@ -391,6 +447,16 @@ fn a_stop_returns_every_chain_and_queue_fails_when_the_stop_leaves_them() {
     });
 }
 
+/// The case fails on a model whose stop drops the bodies it ends.
+#[test]
+#[should_panic(expected = "the stop sent the frame's body up")]
+fn a_stop_ends_everything_on_the_air_fails_when_the_stop_drops_bodies() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::StopDropsBodies);
+        suite::a_stop_ends_everything_on_the_air(&mut model, rights);
+    });
+}
+
 /// A layout whose long chains have one descriptor builds, and its chains of
 /// both kinds are on the air together, each in its own buffer and on its
 /// own queue: the radio numbers its chains once.
@@ -430,7 +496,7 @@ fn a_role_frame_comes_home_at_its_end_and_at_a_stop() {
 
 /// The case fails on a model whose settlement keeps a role's frame.
 #[test]
-#[should_panic(expected = "the role's frame came home at its end")]
+#[should_panic(expected = "the role's frame came up at its end")]
 fn a_role_frame_comes_home_fails_when_the_model_keeps_it() {
     installed(|mut model, rights| {
         model.port.fault(Fault::RoleFramesStay);
@@ -544,26 +610,30 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
 fn port_of<const PLACES: usize>(
     body: impl for<'id> FnOnce(
         ModelPort<'id, StationModel, PLACES>,
+        ModelNetwork<'id>,
         oer_protocols_ieee80211_contracts_port::LayoutRights<'id, StationModel>,
         oer_protocols_ieee80211_contracts_port::GateClosed<'id>,
         ByCategory<ModelQueueIdle>,
     ),
 ) {
     use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StartPoll};
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
-        let install = mint.into_pools();
-        let mut port = ModelPort::new(install.key, channel(1));
-        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let starting = port.start(install.stopped, channel(1), suite::NOW);
-        match port.poll_start(starting, &mut cx, suite::NOW) {
-            Ok(StartPoll::Running(_running, opened)) => {
-                let idle = port.lend(opened);
-                body(port, install.data, install.gate, idle);
-                true
+    let future = core::pin::pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+            let install = mint.into_pools();
+            let ModelMemories { network, up, .. } = model_memory(grant);
+            let mut port = ModelPort::new(install.key, channel(1), up);
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel(1), suite::NOW);
+            match port.poll_start(starting, &mut cx, suite::NOW) {
+                Ok(StartPoll::Running(_running, opened)) => {
+                    let idle = port.lend(opened);
+                    body(port, network, install.data, install.gate, idle);
+                    true
+                }
+                Ok(StartPoll::Pending(_)) | Err(_) => false,
             }
-            Ok(StartPoll::Pending(_)) | Err(_) => false,
         }
-    }));
+    ));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     assert_eq!(
         core::future::Future::poll(future, &mut cx),
@@ -592,7 +662,7 @@ where
 fn the_receive_fact_follows_the_ring_and_its_places() {
     use oer_protocols_ieee80211_contracts_port::{PortWake, Rest, Signal};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, _, _, _| {
+    port_of::<MODEL_PLACES>(|mut port, _, _, _, _| {
         assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
         for _ in 0..MODEL_PLACES + 2 {
             port.land(
@@ -609,7 +679,7 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
             "frames wait and places are free"
         );
     });
-    port_of::<0>(|mut port, _, _, _| {
+    port_of::<0>(|mut port, _, _, _, _| {
         port.land(
             &suite::data_mpdu(20),
             RxMeta::unavailable(channel(6).channel()),
@@ -632,7 +702,7 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
 fn queue_places_are_built_closed_open_free_and_close_idle() {
     use oer_protocols_ieee80211_contracts_port::{QueueIs, QueueNow, QueuePlaces, QueueRight};
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-    port_of::<MODEL_PLACES>(|mut port, (radio, _station), _gate, idle| {
+    port_of::<MODEL_PLACES>(|mut port, _, (radio, _station), _gate, idle| {
         let (mut places, closed) = QueuePlaces::<'_, _, u8>::closed(radio.queues);
         for category in WmmAccessCategory::ALL {
             assert_eq!(places.at(category).category(), category);
@@ -688,7 +758,7 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
     fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
         HeaderLen::new(24).unwrap()
     }
-    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
+    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, _), gate, idle| {
         let mut place = TransmitGate::shut();
         let GateNow::Shut(shut) = place.now() else {
             panic!("the gate's place is shut");
@@ -708,11 +778,15 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
             OneFrame {
                 link: &ModelLink { protected: false },
                 tid: Tid::constant::<0>(),
-                body: ModelMemory {
-                    id: 1,
-                    len: 4,
-                    front: [0; HEADROOM],
-                },
+                body: network
+                    .memory(
+                        1,
+                        ModelMsdu {
+                            len: 4,
+                            front: [0; HEADROOM],
+                        },
+                    )
+                    .expect("the buffer is free"),
                 header,
             },
             OnePpdu::Acked(RetryPlan::new(RetryStage {
@@ -737,7 +811,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
+    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, _), gate, idle| {
         let mut place = TransmitGate::shut();
         let GateNow::Shut(shut) = place.now() else {
             panic!("the gate's place is shut");
@@ -765,11 +839,15 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
             OneFrame {
                 link: &ModelLink { protected: false },
                 tid: Tid::constant::<0>(),
-                body: ModelMemory {
-                    id: 1,
-                    len: 4,
-                    front: [0; HEADROOM],
-                },
+                body: network
+                    .memory(
+                        1,
+                        ModelMsdu {
+                            len: 4,
+                            front: [0; HEADROOM],
+                        },
+                    )
+                    .expect("the buffer is free"),
                 header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
             },
             OnePpdu::Acked(plan),
@@ -803,7 +881,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
             port.poll_facts(&mut cx).tx.is_some(),
             "an end not yet settled stays raised"
         );
-        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}, |note| *note) else {
+        let Ok((_free, note)) = ended.settle(&mut port, |note| *note) else {
             panic!("the queue lets the frame go");
         };
         assert_eq!(note, 7);
@@ -824,7 +902,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
 /// that merges equal states merges no two different ones.
 #[test]
 fn the_state_key_changes_with_the_hardware() {
-    port_of::<MODEL_PLACES>(|mut port, _, _, _| {
+    port_of::<MODEL_PLACES>(|mut port, _, _, _, _| {
         let before = port.state_key();
         port.set_air(
             oer_protocols_ieee80211_wire::qos::WmmAccessCategory::Voice,
@@ -848,10 +926,13 @@ fn a_full_long_chain_takes_no_more_frames() {
         HEADROOM, HeaderLen, LayoutRights, LongNow, LongPlace,
     };
     let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModelOf<1>>>| {
+        async |mint: Mint<'_, PortPools<StationModelOf<1>>>, grant| {
             let install = mint.into_pools();
+            let ModelMemories {
+                mut network, up, ..
+            } = model_memory(grant);
             let mut port: ModelPort<'_, StationModelOf<1>> =
-                ModelPort::new(install.key, channel(1));
+                ModelPort::new(install.key, channel(1), up);
             let (radio, _): LayoutRights<'_, StationModelOf<1>> = install.data;
             let (first, _) = radio.chains;
             let mut place = LongPlace::new(first);
@@ -864,10 +945,16 @@ fn a_full_long_chain_takes_no_more_frames() {
                 oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
             );
             let length = MpduLength::new(30).unwrap();
-            let memory = |id| ModelMemory {
-                id,
-                len: 4,
-                front: [0; HEADROOM],
+            let mut memory = |id| {
+                network
+                    .memory(
+                        id,
+                        ModelMsdu {
+                            len: 4,
+                            front: [0; HEADROOM],
+                        },
+                    )
+                    .expect("the buffer is free")
             };
             open.place(&mut port, length)
                 .expect("one descriptor is free")
@@ -893,7 +980,7 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         RetryPlan, RetryStage,
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
-    port_of::<MODEL_PLACES>(|mut port, (radio, station), gate, idle| {
+    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, station), gate, idle| {
         let mut place = TransmitGate::shut();
         let GateNow::Shut(shut) = place.now() else {
             panic!("the gate's place is shut");
@@ -915,11 +1002,15 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
             OneFrame {
                 link: &ModelLink { protected: true },
                 tid: Tid::constant::<0>(),
-                body: ModelMemory {
-                    id: 1,
-                    len: 4,
-                    front: [0; HEADROOM],
-                },
+                body: network
+                    .memory(
+                        1,
+                        ModelMsdu {
+                            len: 4,
+                            front: [0; HEADROOM],
+                        },
+                    )
+                    .expect("the buffer is free"),
                 header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
             },
             OnePpdu::Acked(RetryPlan::new(RetryStage {
@@ -960,7 +1051,7 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         ) else {
             panic!("the frame ended");
         };
-        let Ok(_) = ended.settle(&mut port, &mut |_memory| {}, |()| ()) else {
+        let Ok(_) = ended.settle(&mut port, |()| ()) else {
             panic!("the queue lets the frame go");
         };
         let KeyNow::Empty(empty) = key.now() else {

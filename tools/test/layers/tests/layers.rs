@@ -10450,12 +10450,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         BY_CONTROLLER,
     ),
     (
-        "protocols/ieee80211/core/datapath/src/plane.rs",
-        "clippy::too_many_arguments",
-        1,
-        "the port, its facts, its gate and instant, the next plan, the network's return and the events",
-    ),
-    (
         "protocols/ieee80211/core/roles/ap/src/beacon.rs",
         "clippy::too_many_arguments",
         2,
