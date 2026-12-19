@@ -36,6 +36,16 @@ pub fn flash_mib(facts: &Facts) -> Result<u32> {
         .size_mib)
 }
 
+/// The MMU page that maps flash and PSRAM (`[staged] mmu-page-bytes`): an
+/// encoded segment's mapped address and its file offset agree modulo it.
+pub fn mmu_page_bytes(facts: &Facts) -> Result<u32> {
+    Ok(facts
+        .staged
+        .as_ref()
+        .ok_or_else(|| format!("{} has no `[staged]`, so no MMU page", facts.id))?
+        .mmu_page_bytes)
+}
+
 /// The second stage of `chip` in the tree at `root` in `fs`.
 pub fn second_stage(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<SecondStage> {
     let mut inputs = Inputs::default();
