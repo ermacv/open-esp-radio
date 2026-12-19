@@ -33,6 +33,10 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../../../../chips/esp32s31/facts/stack.toml"),
     ),
     (
+        "chips/esp32s31/facts/parts/esp32-s31nrv16.toml",
+        include_str!("../../../../chips/esp32s31/facts/parts/esp32-s31nrv16.toml"),
+    ),
+    (
         "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
         include_str!("../../../../chips/esp32s31/facts/modules/esp32-s31-wroom.toml"),
     ),
@@ -123,7 +127,7 @@ mod tests {
     /// The layer files of the tree this crate is built from: the family's
     /// and, for every tracked chip, its chip layer, the ROM layer of each of
     /// its revisions that has one, its stack policy,
-    /// modules and boards.
+    /// parts, modules and boards.
     #[test]
     fn the_tracked_files_are_every_layer_of_the_tree() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -148,6 +152,7 @@ mod tests {
                 }
                 found.push(facts.join("chip.toml"));
                 found.push(facts.join("stack.toml"));
+                toml_files(&facts.join("parts"), &mut found);
                 toml_files(&facts.join("modules"), &mut found);
                 toml_files(&facts.join("boards"), &mut found);
             }

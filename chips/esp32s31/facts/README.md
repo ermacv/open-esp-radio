@@ -4,7 +4,8 @@
 | --- | --- | --- |
 | `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-tools-chip-facts`, `oer-tools-chip-profile` and everything that loads a profile |
 | `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, symbol script, summaries, forbidden code), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
-| `modules/esp32-s31-wroom.toml` | the module layer: the flash and PSRAM fitted with the chip | `oer-tools-chip-facts` |
+| `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-tools-chip-facts` |
+| `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`) and the flash fitted on it | `oer-tools-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-tools-chip-facts` |
 | `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-tools-chip-profile` (`policy`), the image stack check |
 | `rom-functions.toml` | reviewed summaries of the ROM functions the images call | the stack analysis (`rom-rev0.toml` `[rom]`), the provenance check |

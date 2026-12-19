@@ -2,12 +2,15 @@
 //!
 //! Each fact has one layer (README): the family
 //! (`chips/family/facts/layers/family.toml`), the chip
-//! (`chips/<id>/facts/chip.toml`), the module that carries it
-//! (`chips/<id>/facts/modules/`) and the board that carries the module
+//! (`chips/<id>/facts/chip.toml`), its ROM revision
+//! (`chips/<id>/facts/rom-<revision>.toml`), the part, with what its
+//! package holds (`chips/<id>/facts/parts/`), the module that carries the
+//! part (`chips/<id>/facts/modules/`) and the board that carries the module
 //! (`chips/<id>/facts/boards/`). A layer `extends` the layers below it
 //! ([`resolve`]); [`load`] resolves a chip from its board and
 //! [`Facts::from_table`] reads the result, derives what follows from it
-//! (the PSRAM and flash sizes from the module, `runtime-psram`, the rules of
+//! (the PSRAM's size from the part, the flash's from the module,
+//! `runtime-psram`, the rules of
 //! each of the chip's harts) and checks it. Nothing here touches hardware or the
 //! file system: a [`Source`] reads the files.
 
@@ -204,7 +207,9 @@ pub struct Facts {
     /// Demangled function-name patterns the reachability report of every
     /// image watches.
     pub observed_functions: Vec<String>,
-    /// The module that carries the chip.
+    /// The part of the chip.
+    pub part: Option<Part>,
+    /// The module that carries the part.
     pub module: Option<Module>,
     /// The board that carries the module.
     pub board: Option<Board>,
@@ -268,11 +273,12 @@ struct Stated {
     link: Option<sections::Link>,
     reset_cause: Option<ResetCause>,
     observed_functions: Vec<String>,
+    part: Option<Part>,
     module: Option<Module>,
     board: Option<Board>,
 }
 
-/// The chip's `[memory]`: the module states the PSRAM's size.
+/// The chip's `[memory]`: the part states the PSRAM's size.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct StatedMemory {
@@ -326,15 +332,15 @@ impl Facts {
     }
 
     fn derive(stated: Stated) -> Result<Self> {
-        let module = stated.module;
-        let psram_bytes = module
+        let part = stated.part;
+        let psram_bytes = part
             .as_ref()
-            .and_then(|module| module.psram)
+            .and_then(|part| part.psram)
             .map(|psram| {
                 psram
                     .size_mib
                     .checked_mul(1 << 20)
-                    .ok_or_else(|| Error::from("the module's PSRAM size overflows u32"))
+                    .ok_or_else(|| Error::from("the part's PSRAM size overflows u32"))
             })
             .transpose()?;
         let memory = stated
@@ -344,7 +350,7 @@ impl Facts {
                     (Some(window), Some(length)) => {
                         if length > window.length() {
                             return Err(format!(
-                                "the module's {length:#x} bytes of PSRAM do not fit \
+                                "the part's {length:#x} bytes of PSRAM do not fit \
                                  `[memory] psram-window`'s {:#x}",
                                 window.length()
                             )
@@ -355,12 +361,12 @@ impl Facts {
                     (None, None) => None,
                     (Some(_), None) => {
                         return Err(Error::from(
-                            "`[memory] psram-window` maps a PSRAM the module does not fit",
+                            "`[memory] psram-window` maps a PSRAM the part does not hold",
                         ));
                     }
                     (None, Some(_)) => {
                         return Err(Error::from(
-                            "the module fits PSRAM, and `[memory]` names no `psram-window`",
+                            "the part holds PSRAM, and `[memory]` names no `psram-window`",
                         ));
                     }
                 };
@@ -444,7 +450,8 @@ impl Facts {
             },
             reset_cause: stated.reset_cause,
             observed_functions: stated.observed_functions,
-            module,
+            part,
+            module: stated.module,
             board: stated.board,
         })
     }
@@ -776,18 +783,21 @@ pub(crate) mod tests {
     #[test]
     fn the_tracked_chips_resolve_from_their_boards() {
         {
-            let (id, board, module, revision) = (
+            let (id, board, module, part, revision) = (
                 "esp32s31",
                 "ESP32-S31-Function-CoreBoard-1",
                 "ESP32-S31-WROOM-3-N16R16",
+                "ESP32-S31NRV16",
                 "rev0",
             );
             let layers = load(&mut tracked::Tracked, id).expect("the layers resolve");
             assert_eq!(
                 layers.files.len(),
-                5,
-                "{id}: family, chip, ROM, module, board"
+                6,
+                "{id}: family, chip, ROM, part, module, board"
             );
+            assert!(layers.files[3].contains("/parts/"), "{id}");
+            assert!(layers.files[4].contains("/modules/"), "{id}");
             assert_eq!(
                 layers.files[2],
                 format!("chips/{id}/facts/rom-{revision}.toml")
@@ -801,6 +811,10 @@ pub(crate) mod tests {
             assert_eq!(
                 facts.module.as_ref().map(|module| module.name.as_str()),
                 Some(module)
+            );
+            assert_eq!(
+                facts.part.as_ref().map(|part| part.name.as_str()),
+                Some(part)
             );
             assert_eq!(facts.family, "espressif");
             assert!(!facts.observed_functions.is_empty());
@@ -937,7 +951,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_module_sizes_the_flash_and_the_psram_and_the_probe_page_starts_the_runtime() {
+    fn the_part_sizes_the_psram_the_module_the_flash_and_the_probe_page_starts_the_runtime() {
         let s31 = tracked("esp32s31");
         let memory = s31.memory.as_ref().expect("memory");
         assert_eq!(
@@ -947,6 +961,12 @@ pub(crate) mod tests {
         assert_eq!(
             memory.runtime_psram,
             Some(Region::new(0x5001_0000, (16 << 20) - 0x1_0000).expect("valid region"))
+        );
+        assert_eq!(
+            s31.part
+                .and_then(|part| part.psram)
+                .map(|psram| psram.size_mib),
+            Some(16)
         );
         assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
     }
@@ -1118,7 +1138,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_psram_needs_the_module() {
+    fn the_psram_window_needs_the_part_s_psram() {
         let memory = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
              flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {{ origin = 64, length = 16 }}\nstacks = 'sram'\n\
@@ -1130,10 +1150,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_module_states_no_psram() {
+        // The PSRAM is the part's: a module's `psram` is no key of its table.
+        let error = facts(&format!(
+            "{CHIP}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\npsram = {{ size-mib = 2 }}\n"
+        ))
+        .expect_err("the module's PSRAM");
+        assert!(error.to_string().contains("psram"), "{error}");
+    }
+
+    #[test]
     fn the_psram_fits_its_window() {
         let memory = |window: &str| {
             format!(
-                "{CHIP}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\npsram = {{ size-mib = 2 }}\n\
+                "{CHIP}[part]\nname = 'p'\npsram = {{ size-mib = 2 }}\n\
+                 [module]\nname = 'm'\nflash = {{ size-mib = 1 }}\n\
                  [memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
                  flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {window}\nstacks = 'sram'\n\
                  sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
