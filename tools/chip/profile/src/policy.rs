@@ -12,8 +12,8 @@
 //! A policy that names no stacks sets only the compiler move and
 //! function-frame reporting limit: the image is compiled with every image
 //! flag (frame records included), and the
-//! whole-stack check has nothing to bound. A policy that names stacks names the
-//! coverage review and, for every core of the chip (`[core.N.stack]` and
+//! whole-stack check has nothing to bound. A policy that names stacks names, for
+//! every core of the chip (`[core.N.stack]` and
 //! `[core.N.interrupt_stack]`), either the stack's proven root or
 //! `unused = true`, and a bootstrap image's stack where the image has one.
 //! The gate proves an unused stack: nothing in the image starts the core,
@@ -42,10 +42,6 @@ pub const SCHEMA: u32 = 6;
 #[serde(deny_unknown_fields)]
 pub struct StackPolicy {
     pub schema: u32,
-    /// The review of every linked function without a compiler frame record,
-    /// relative to the policy file that names it.
-    #[serde(default)]
-    pub coverage_policy: Option<PathBuf>,
     /// The reporting threshold for recorded function frames and implicit copies
     /// or moves (`-Z move-size-limit` with `-W large-assignments`).
     pub max_move_bytes: u64,
@@ -157,7 +153,6 @@ pub struct FrameException {
 
 /// The stacks of a policy that names them.
 pub struct Stacks<'a> {
-    pub coverage_policy: &'a Path,
     pub bootstrap_stack: Option<&'a BootstrapStack>,
 }
 
@@ -495,12 +490,7 @@ impl StackPolicy {
     }
 
     fn parse(path: &Path, source: &str) -> Result<Self> {
-        let mut policy: Self =
-            toml::from_str(source).map_err(|error| format!("{}: {error}", path.display()))?;
-        policy.coverage_policy = policy
-            .coverage_policy
-            .map(|coverage| parent(path).join(coverage));
-        Ok(policy)
+        toml::from_str(source).map_err(|error| format!("{}: {error}", path.display()).into())
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -566,11 +556,7 @@ impl StackPolicy {
                 .into());
             }
         }
-        let named = [
-            self.coverage_policy.is_some(),
-            !self.core.is_empty(),
-            self.bootstrap_stack.is_some(),
-        ];
+        let named = [!self.core.is_empty(), self.bootstrap_stack.is_some()];
         if !named.iter().any(|named| *named) {
             return Ok(());
         }
@@ -707,13 +693,12 @@ impl StackPolicy {
     }
 
     pub fn stacks(&self) -> Result<Stacks<'_>> {
-        match &self.coverage_policy {
-            Some(coverage_policy) if !self.core.is_empty() => Ok(Stacks {
-                coverage_policy,
-                bootstrap_stack: self.bootstrap_stack.as_ref(),
-            }),
-            _ => Err("a stack policy needs coverage_policy and every hart's stacks".into()),
+        if self.core.is_empty() {
+            return Err("a stack policy needs every hart's stacks".into());
         }
+        Ok(Stacks {
+            bootstrap_stack: self.bootstrap_stack.as_ref(),
+        })
     }
 
     pub fn runtime_stacks(&self) -> Vec<StackRoot<'_>> {
@@ -1262,7 +1247,6 @@ mod tests {
     fn policy() -> StackPolicy {
         StackPolicy {
             schema: SCHEMA,
-            coverage_policy: Some("own-memory".into()),
             max_move_bytes: 4096,
             stack_margin_percent: Some(10),
             analysis_stack_bytes: Some(0x4000),
@@ -1417,7 +1401,7 @@ mod tests {
         fs.put(&path, source.as_bytes()).unwrap();
         StackPolicy::load(&fs, &path)
     }
-    const CORE_0: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
+    const CORE_0: &str = "schema = 6\nmax_move_bytes = 4096\n\
         analysis_stack_bytes = 0x4000\n\
         [core.0.stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n";
@@ -1430,7 +1414,7 @@ mod tests {
             "bottom_symbol = 'b'\ntop_symbol = 't'\n",
         ] {
             let task = format!(
-                "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
+                "schema = 6\nmax_move_bytes = 4096\n\
                  analysis_stack_bytes = 0x4000\n\
                  [core.0.stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
             );
@@ -1557,7 +1541,7 @@ mod geometry_tests {
         for harts in [3, 7] {
             let last = harts - 1;
             let mut source = String::from(
-                "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
+                "schema=6\nmax_move_bytes=4096\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
             );
             source.push_str(
                 &(0..harts)
@@ -1643,7 +1627,7 @@ mod geometry_tests {
 mod launch_tests {
     use super::*;
 
-    const TEMPLATE: &str = "schema = 6\nmax_move_bytes = 4096\ncoverage_policy = 'c.toml'\n\
+    const TEMPLATE: &str = "schema = 6\nmax_move_bytes = 4096\n\
         analysis_stack_bytes = 8192\n\
         isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
         [core.0.stack]\nroot = 'runtime_main'\n\

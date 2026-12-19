@@ -26,12 +26,17 @@ enum Command {
     /// Render the chip's thin PAC (`chips/<chip>/pac/src/generated.rs`) from
     /// its register model and its linker scripts
     /// (`chips/<chip>/platform/layout/linker/`) from its facts; with
-    /// `--check`, compare instead of writing.
+    /// `--check`, compare instead of writing. With `--print <dir>`, write
+    /// instead into that existing directory what the builds render and
+    /// the tree does not hold (`section!`, the zeroed regions, the
+    /// bootstrap's entry, the stack coverage), for a review to diff.
     Generate {
         #[arg(long)]
         chip: String,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "print")]
         check: bool,
+        #[arg(long, value_name = "DIR")]
+        print: Option<PathBuf>,
     },
     /// Generate Blobray ABI contracts from pinned ESP-IDF headers.
     Signatures {
@@ -83,7 +88,22 @@ fn run(parent: oer_tools_os_process::Parent) -> oer_tools_registers_generate::Re
             oer_tools_registers_generate::validate(&oer_tools_os_durable::Host, &ctx.root, &chip)?;
             println!("register model of {chip} valid");
         }
-        Command::Generate { chip, check } => {
+        Command::Generate {
+            chip,
+            print: Some(directory),
+            ..
+        } => {
+            oer_tools_registers_generate::print(&oer_tools_os_durable::Host, &chip, &directory)?;
+            println!(
+                "build outputs of {chip} printed into {}",
+                directory.display()
+            );
+        }
+        Command::Generate {
+            chip,
+            check,
+            print: None,
+        } => {
             // rustfmt formats the whole PAC well within a minute of its
             // spawn.
             let rustfmt_limit = std::time::Duration::from_secs(60);

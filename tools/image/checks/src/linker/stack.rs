@@ -334,7 +334,7 @@ mod hart_tests {
     use super::*;
     use crate::stack::tests::{image, named, policy_with, program, stack};
 
-    const HEAD: &str = "schema=6\ncoverage_policy='coverage.toml'\nmax_move_bytes=4096\n\
+    const HEAD: &str = "schema=6\nmax_move_bytes=4096\n\
         stack_margin_percent=0\nanalysis_stack_bytes=1024\n\
         stack_guard_bytes={0=1024,1=1024,2=1024,3=1024,4=1024,5=1024,6=1024}\n";
 
@@ -342,7 +342,7 @@ mod hart_tests {
     fn an_unproven_stack_needs_its_declared_size_and_the_refusal_names_the_site() {
         use crate::stack::tests::{TEXT, call};
 
-        let (fs, policy) = policy_with(
+        let (reviews, policy) = policy_with(
             &format!(
                 "{}\
                  [core.0.stack]\nroot='runtime_main'\n\
@@ -354,7 +354,8 @@ mod hart_tests {
         let mut code = program(true);
         code[0].words[2] = call(TEXT + 8, TEXT + 36);
         let image = image(&code, &named(&stack(0, 0, 1024)));
-        let mut audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+        let mut audit =
+            StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks()).unwrap();
         // The fixture has no chip contract; its boot hart is hart 0.
         audit.boot_hart = Some(0);
 
@@ -414,7 +415,7 @@ mod hart_tests {
 
     #[test]
     fn a_proven_stack_takes_its_margin_and_refuses_a_declaration() {
-        let (fs, policy) = policy_with(
+        let (reviews, policy) = policy_with(
             &format!(
                 "{}\
                  [core.0.stack]\nroot='runtime_main'\n\
@@ -425,7 +426,7 @@ mod hart_tests {
             "",
         );
         let image = image(&program(true), &named(&stack(0, 0, 1024)));
-        let audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+        let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks()).unwrap();
         let bound = u64::from(audit.stacks[0].linked.1.bytes.unwrap().get());
         let planned = select(&audit, &policy, &[]).unwrap();
         assert_eq!(
@@ -466,9 +467,10 @@ mod hart_tests {
         let review = "[[reviewed]]\nsymbols = [\"asm_entry\"]\ncategory = \"assembly\"\n\
                       source = \"entry.rs\"\nreason = \"naked entry\"\n";
         for (reviews, proven) in [("", false), (review, true)] {
-            let (fs, policy) = policy_with(&source, reviews);
+            let (reviews, policy) = policy_with(&source, reviews);
             let image = image(&code, &named(&stack(0, 0, 1024)));
-            let mut audit = StackAudit::of(&fs, &image, &policy, &policy.runtime_stacks()).unwrap();
+            let mut audit =
+                StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks()).unwrap();
             audit.boot_hart = Some(0);
             // The walk itself is complete either way.
             assert!(audit.stacks[0].linked.1.bytes.is_some());
@@ -515,12 +517,13 @@ mod hart_tests {
                     source.push_str(&format!("[core.{hart}.stack]\nunused=true\n[core.{hart}.interrupt_stack]\nunused=true\n"));
                 }
             }
-            let (fs, policy) = policy_with(&source, "");
+            let (reviews, policy) = policy_with(&source, "");
             let first = image(
                 &program(true),
                 &named(&[stack(0, 0, 1024), stack(last, 1024, 1024)].concat()),
             );
-            let audit = StackAudit::of(&fs, &first, &policy, &policy.runtime_stacks()).unwrap();
+            let audit =
+                StackAudit::of(&reviews, &first, &policy, &policy.runtime_stacks()).unwrap();
             let planned = select(&audit, &policy, &[]).unwrap();
             assert_eq!(
                 planned
@@ -534,7 +537,7 @@ mod hart_tests {
                 &named(&[stack(0, 0, 48), stack(last, 128, 32)].concat()),
             );
             let mut audit =
-                StackAudit::of(&fs, &final_image, &policy, &policy.runtime_stacks()).unwrap();
+                StackAudit::of(&reviews, &final_image, &policy, &policy.runtime_stacks()).unwrap();
             audit.stacks.reverse();
             verify(&audit, &planned).unwrap();
             let mut duplicate = planned.clone();
@@ -543,7 +546,8 @@ mod hart_tests {
             let mut partial = policy.clone();
             partial.stack_mut(last).unwrap().root = "indirect".into();
             let partial =
-                StackAudit::of(&fs, &final_image, &partial, &partial.runtime_stacks()).unwrap();
+                StackAudit::of(&reviews, &final_image, &partial, &partial.runtime_stacks())
+                    .unwrap();
             assert!(verify(&partial, &planned).is_err());
             audit.stacks.pop();
             assert!(verify(&audit, &planned).is_err());

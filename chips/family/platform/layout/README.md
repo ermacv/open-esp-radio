@@ -28,7 +28,7 @@ through its header failure path.
 | `stage_two` | The little-endian image `Header`, its magic, ABI version (2) and size, the used-hart word (`harts_of`: one bit per hart with a task stack, which the bootstrap reads as a constant), and the payload CRC-32 with the checksum field read as zero |
 | `handoff` | The stage-two handoff proof, a board's mapping adoption and `SecondaryEntry`, the generated entry a secondary hart's launch writes to its boot word (minted only by the runtime; the boot hart is refused at monomorphization) |
 | `zeroed` | The input sections the runtime's script places in regions the boot zeroes |
-| `section!` | The input section names the code writes, rendered from the family's link rows (`src/generated/sections.rs`): an arm a name an output places, and none for a name no row places |
+| `section!` | The input section names the code writes, rendered from the family's link rows by this crate's recipe (`build.rs`) into its build directory: an arm a name an output places, and none for a name no row places |
 
 The bootstrap links all code and ordinary constants into internal SRAM,
 including out-of-line callees and tables emitted by other crates. A section

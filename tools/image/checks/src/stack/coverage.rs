@@ -6,14 +6,13 @@
 
 use oer_portable_address_space::{Address, Image as Space};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use oer_tools_image_stack::Function;
 use serde::Deserialize;
 
 use crate::stack::Result;
 
-/// The coverage review file (`stack-coverage.toml`, schema 1).
+/// The coverage reviews of a chip (schema 1), rendered from its facts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoveragePolicy {
@@ -63,14 +62,33 @@ pub struct Coverage {
 }
 
 impl CoveragePolicy {
-    /// The reviews at `path` in `fs`.
-    pub fn load(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Self> {
-        let source = fs
-            .read(path)
-            .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other))
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        let policy: Self =
-            toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()))?;
+    /// The reviews of the tracked chip `chip`, every hart of it, whatever
+    /// harts an image runs: the family's hand-written reviews with the
+    /// chip's vector and secondary entries and the bootstrap's text labels,
+    /// rendered in memory (`oer_tools_chip_render::stacks::coverage`). A
+    /// review of an entry an image does not link applies to nothing.
+    pub fn of(chip: &str) -> Result<Self> {
+        let (facts, _) =
+            oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
+        let vectors =
+            oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
+        Self::rendered(chip, &vectors)
+    }
+
+    /// The reviews rendered for `vectors` of `chip`.
+    pub(crate) fn rendered(chip: &str, vectors: &oer_tools_chip_facts::Vectors) -> Result<Self> {
+        let symbols = oer_tools_chip_facts::sections::family()
+            .map_err(|error| error.to_string())?
+            .link
+            .symbols;
+        let source = oer_tools_chip_render::stacks::coverage(vectors, &symbols)
+            .map_err(|error| error.to_string())?;
+        Self::parse(&format!("{chip}'s stack coverage"), &source)
+    }
+
+    /// The reviews in `source`, which `origin` names in a refusal.
+    pub fn parse(origin: &str, source: &str) -> Result<Self> {
+        let policy: Self = toml::from_str(source).map_err(|error| format!("{origin}: {error}"))?;
         if policy.schema != 1
             || policy.reviewed.iter().any(|review| {
                 review.symbols.is_empty()
@@ -80,8 +98,7 @@ impl CoveragePolicy {
             })
         {
             return Err(format!(
-                "{}: a coverage review needs schema 1, exact symbols, a source and a reason",
-                path.display()
+                "{origin}: a coverage review needs schema 1, exact symbols, a source and a reason"
             )
             .into());
         }

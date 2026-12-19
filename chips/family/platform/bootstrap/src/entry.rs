@@ -3,7 +3,7 @@
 //! clears only BSS, preserving noinit and retained memory. All bounds and
 //! the stack placement are supplied by the bootstrap linker script.
 core::arch::global_asm!(
-    include_str!("generated/entry.s"),
+    include_str!(concat!(env!("OUT_DIR"), "/entry.s")),
     r#"
     .section .init, "ax", @progbits
     .balign 4

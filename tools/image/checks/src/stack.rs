@@ -108,15 +108,16 @@ pub struct Environment<'a> {
 }
 
 /// Bound the runtime `image`'s task stacks, write their reports into
-/// `output`, then check them and the frame coverage under `policy`; returns
-/// the warnings they passed with.
+/// `output`, then check them and the frame coverage under `policy` and the
+/// chip's `reviews`; returns the warnings they passed with.
 pub fn audit_runtime_stacks(
     fs: &dyn oer_tools_os_durable::FileSystem,
+    reviews: &CoveragePolicy,
     image: &Image,
     policy: &StackPolicy,
     output: &Path,
 ) -> Result<Vec<String>> {
-    let stacks = StackAudit::of(fs, image, policy, &policy.runtime_stacks())?;
+    let stacks = StackAudit::of(reviews, image, policy, &policy.runtime_stacks())?;
     write_reports(
         fs,
         image,
@@ -137,6 +138,7 @@ pub fn audit_runtime_stacks(
 /// with; `None` when the policy names no bootstrap stack.
 pub fn audit_bootstrap_stack(
     fs: &dyn oer_tools_os_durable::FileSystem,
+    reviews: &CoveragePolicy,
     image: &Image,
     policy: &StackPolicy,
     output: &Path,
@@ -145,7 +147,7 @@ pub fn audit_bootstrap_stack(
         return Ok(None);
     };
     let audit = StackAudit::of(
-        fs,
+        reviews,
         image,
         policy,
         &[oer_tools_chip_profile::policy::StackRoot::bootstrap(
@@ -780,16 +782,16 @@ impl StackAudit {
         }
         roots
     }
-    /// The audit of `stacks` of `image` under `policy`, whose coverage
-    /// reviews are in `fs`.
+    /// The audit of `stacks` of `image` under `policy`, whose functions
+    /// without a frame record the chip's `reviews` explain.
     pub(crate) fn of(
-        fs: &dyn oer_tools_os_durable::FileSystem,
+        reviews: &CoveragePolicy,
         image: &Image,
         policy: &StackPolicy,
         stacks: &[oer_tools_chip_profile::policy::StackRoot<'_>],
     ) -> Result<Self> {
-        let coverage = CoveragePolicy::load(fs, policy.stacks()?.coverage_policy)?
-            .coverage(&image.functions, &image.stack_sizes)?;
+        policy.stacks()?;
+        let coverage = reviews.coverage(&image.functions, &image.stack_sizes)?;
         // The lines the unresolved sites' labels ask for, from a reader of
         // this audit's own.
         let lines = oer_tools_image_stack::Lines::of(&image.elf)?;
