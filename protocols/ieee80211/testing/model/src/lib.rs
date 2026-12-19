@@ -74,17 +74,17 @@ use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AgreementCommand, AgreementEnd, AgreementHeld,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers,
     ByCategory, ChainOf, Channel, CloseGate, CommandPlace, CommandPoll, Complete, ControlCommands,
-    Ended, EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer, GateLent, GateOpen,
-    GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen, Ieee80211Capabilities,
-    Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout, InterfaceRole, Layout,
-    LayoutRights, Lendable, LinkCommands, LongChain, LongIn, LongPpdu, LowerMacCapabilities,
-    MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd, PairwiseHeld, PortBase,
-    PortKey, PortSink, PortWake, Protection, Queue, RadioLayout, RadioPort, RateSupport,
-    ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort, Rest, Retired, RetunePoll, Retuning,
-    Running, RxHead, RxMeta, Second, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged,
-    StagedPlaces, StartFailure, StartPoll, Starting, Station, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot, TxSlotOf,
-    UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole, WithdrawCause,
+    DataPlanePort, Ended, EthernetAddresses, Facts, First, FrameSet, GateClosed, GateIssuer,
+    GateOpen, GroupCommand, GroupEnd, GroupHeld, HEADROOM, HardwareService, HeaderLen,
+    Ieee80211Capabilities, Ieee80211Instant, InCommand, IndeterminateCause, InterfaceLayout,
+    InterfaceRole, Layout, LayoutRights, Lendable, LinkCommands, LongChain, LongIn, LongPpdu,
+    LowerMacCapabilities, MpduLength, OnePpdu, OutsideTheUnit, PairwiseCommand, PairwiseEnd,
+    PairwiseHeld, PortBase, PortKey, PortSink, PortWake, Protection, Queue, QueueRight,
+    RadioLayout, RadioPort, RateSupport, ReceiveCommand, ReceiveEnd, ReceiveHeld, ReceivePort,
+    Rest, Retired, RetunePoll, Retuning, Running, RxHead, RxMeta, Second, Signal, SingleEnd,
+    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailure, StartPoll, Starting,
+    Station, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, TransmitPort,
+    TxFacts, TxOutcome, TxSlot, TxSlotOf, UnitsHome, ValueCommand, ValueEnd, ValueKind, VifRole,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -321,7 +321,31 @@ pub enum Anomaly {
     /// A published frame whose completion does not come after its queue was
     /// disabled.
     NoCompletion,
+    /// A queue that did not let its ended chain go at the settlement.
+    DetachStuck,
 }
+
+/// The model's right of an idle queue, of its category.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModelQueueIdle(WmmAccessCategory);
+
+impl ModelQueueIdle {
+    /// The category of its queue.
+    pub const fn category(&self) -> WmmAccessCategory {
+        self.0
+    }
+}
+
+/// The model's right of a queue with a chain on the air.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModelQueueBusy(WmmAccessCategory);
+
+/// The model's right of a queue whose chain ended.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModelQueueEnded(WmmAccessCategory);
+
+/// A queue's right of the model as the data's stop gives it.
+pub type ModelQueueRight = QueueRight<ModelQueueIdle, ModelQueueBusy, ModelQueueEnded>;
 
 /// What the model was asked to program, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -402,6 +426,9 @@ pub struct Counts {
     /// (in front of the headroom, behind the body and its MIC) not as it
     /// wrote them, after a write or at a publication.
     pub overwritten: u32,
+    /// The queue rights a stop took busy or ended: what was on the air
+    /// when the data stopped.
+    pub closed_busy: u32,
 }
 
 /// A part of the modelled hardware that is on or off, or one of the
@@ -534,6 +561,7 @@ enum Phase {
     Starting,
     Running,
     Retuning,
+    RetuneFailed,
     Stopping,
 }
 
@@ -630,6 +658,10 @@ pub enum Fault {
     /// An agreement's end clears every agreement of the other interface:
     /// the table they share loses another interface's entries.
     EndClearsOtherAgreements,
+    /// A settlement finds the queue did not let its ended chain go: the
+    /// port raises its anomaly and keeps the queue busy, nothing comes
+    /// home.
+    DetachStuck,
 }
 
 /// What an arena's publication put on the air.
@@ -721,6 +753,9 @@ pub struct ModelPort<
     published: Vec<Publication>,
     /// Each memory's last written front, by its id.
     fronts: Vec<(u32, Vec<u8>)>,
+    /// The bodies the chains held when a stop's reset ended the air: the
+    /// port's still, never home (tasks/701 PR 2a; PR 2a-m sends them up).
+    stopped_in_chains: Vec<ModelMemory>,
     commanding: Commanding,
     record: Vec<Programmed>,
     counts: Counts,
@@ -803,6 +838,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             prefix: None,
             published: Vec::new(),
             fronts: Vec::new(),
+            stopped_in_chains: Vec::new(),
             commanding: Commanding::Idle,
             record: Vec::new(),
             counts: Counts::default(),
@@ -1020,6 +1056,15 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             .unwrap_or_default()
     }
 
+    /// The network's names of the bodies the chains held when a stop's
+    /// reset ended the air: they stay the port's.
+    pub fn stopped_in_chains(&self) -> Vec<u32> {
+        self.stopped_in_chains
+            .iter()
+            .map(|memory| memory.id)
+            .collect()
+    }
+
     /// The chains the hardware queue of `category` carries: one at most,
     /// but under a fault.
     pub fn chains_on(&self, category: WmmAccessCategory) -> usize {
@@ -1058,30 +1103,18 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         self.program(Programmed::Interrupts(false));
     }
 
-    /// Withdraw what is queued and end what is on the air, as a stop does.
+    /// End what is on the air, as a stop's reset does: the bodies the
+    /// chains still hold stay the port's, counted in
+    /// [`ModelPort::stopped_in_chains`]; each chain is empty for the next
+    /// start. The fault leaves the chains as they were.
     fn withdraw_air(&mut self) {
-        let chains = self.fault != Some(Fault::StopLeavesChains);
-        let cause = WithdrawCause::Disabled;
-        for arena in self.arenas.longs_mut().filter(|_| chains) {
-            if arena.air.take().is_some() {
-                arena.ended = Some(Ended {
-                    outcome: match arena.went {
-                        Went::Single => ArenaOutcome::Single(TxOutcome::Withdrawn(cause)),
-                        Went::Aggregate => ArenaOutcome::Aggregate(TxOutcome::Withdrawn(cause)),
-                    },
-                    sent: FrameSet::prefix(arena.sent),
-                    acknowledged: FrameSet::EMPTY,
-                });
-            }
+        if self.fault == Some(Fault::StopLeavesChains) {
+            return;
         }
-        for arena in self.arenas.ones_mut().filter(|_| chains) {
-            if arena.air.take().is_some() {
-                arena.ended_one = Some(Ended {
-                    outcome: TxOutcome::Withdrawn(cause),
-                    sent: FrameSet::prefix(1),
-                    acknowledged: FrameSet::EMPTY,
-                });
-            }
+        let kept = &mut self.stopped_in_chains;
+        for arena in self.arenas.each_mut() {
+            kept.extend(arena.frames.drain(..).map(|frame| frame.memory));
+            *arena = ArenaBuffer::default();
         }
     }
 
@@ -1097,7 +1130,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
                 | Fault::RoleFramesStay
                 | Fault::RemovalClearsOtherKeys
                 | Fault::EndLeavesReceive
-                | Fault::EndClearsOtherAgreements,
+                | Fault::EndClearsOtherAgreements
+                | Fault::DetachStuck,
             ) => category,
         }
     }
@@ -1365,7 +1399,8 @@ const fn answered_kind(buffer: &ArenaBuffer, fault: Option<Fault>) -> Kind {
             | Fault::RoleFramesStay
             | Fault::RemovalClearsOtherKeys
             | Fault::EndLeavesReceive
-            | Fault::EndClearsOtherAgreements,
+            | Fault::EndClearsOtherAgreements
+            | Fault::DetachStuck,
         ) => buffer.kind,
     }
 }
@@ -1487,6 +1522,10 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
     where
         Self: 'a;
 
+    type Opened = ByCategory<ModelQueueIdle>;
+
+    type Closing = ByCategory<ModelQueueRight>;
+
     fn start(
         &mut self,
         stopped: Stopped<'id>,
@@ -1507,7 +1546,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         starting: Starting<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> StartPoll<'id> {
+    ) -> StartPoll<'id, ByCategory<ModelQueueIdle>> {
         self.call();
         if let Some(failure) = self.start_failure.take() {
             self.take_down();
@@ -1515,14 +1554,17 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
             return StartPoll::Stopped(self.key.start_failed(starting), failure);
         }
         self.phase = Phase::Running;
-        StartPoll::Running(self.key.started(starting))
+        StartPoll::Running(
+            self.key.started(starting),
+            ByCategory::from_fn(ModelQueueIdle),
+        )
     }
 
     fn retune(
         &mut self,
         running: Running<'id>,
         channel: Self::Channel,
-        _gate: GateLent<'_, 'id>,
+        _gate: &GateClosed<'id>,
         _now: Instant,
     ) -> Retuning<'id> {
         self.call();
@@ -1540,18 +1582,30 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
     ) -> RetunePoll<'id> {
         self.call();
         if let Some(failure) = self.start_failure.take() {
-            self.take_down();
-            self.phase = Phase::Stopped;
-            return RetunePoll::Stopped(self.key.retune_failed(retuning), failure);
+            // The radio does not run; its stop takes it down.
+            self.phase = Phase::RetuneFailed;
+            return RetunePoll::Untuned(self.key.retune_failed(retuning), failure);
         }
         self.phase = Phase::Running;
         RetunePoll::Running(self.key.retuned(retuning))
     }
 
-    fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
+    fn stop(
+        &mut self,
+        _right: &mut StopRight<'id>,
+        from: StopFrom<'id, ByCategory<ModelQueueRight>>,
+    ) -> Stopping<'id> {
         self.call();
         self.phase = Phase::Stopping;
-        self.key.stop(from)
+        let (stopping, closing) = self.key.stop(from);
+        if let Some(closing) = closing {
+            for (_, right) in closing.each() {
+                if !matches!(right, QueueRight::Idle(_)) {
+                    self.counts.closed_busy = self.counts.closed_busy.saturating_add(1);
+                }
+            }
+        }
+        stopping
     }
 
     fn poll_stop(
@@ -1677,6 +1731,12 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
 
     type Denial = ();
 
+    type QueueIdle = ModelQueueIdle;
+
+    type QueueBusy = ModelQueueBusy;
+
+    type QueueEnded = ModelQueueEnded;
+
     fn open_chain<I: InterfaceRole, C: ChainOf<'id, L>>(
         &mut self,
         _token: Sealed,
@@ -1757,11 +1817,13 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
         &mut self,
         _token: Sealed,
         queue: &Queue<'id>,
+        idle: &ModelQueueIdle,
         how: OnePpdu<'id, Self::Caps>,
         _gate: &GateOpen<'id>,
         _now: Instant,
-    ) {
+    ) -> ModelQueueBusy {
         self.call();
+        let ModelQueueIdle(category) = *idle;
         let on = self.on(queue.category());
         let air = self.air_of(on);
         let prefix = self.prefix.take();
@@ -1777,19 +1839,21 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             prefix,
         );
         self.published.push(record);
+        ModelQueueBusy(category)
     }
 
     fn publish_long<M: LongIn<L::Longs>, const SLOTS: usize>(
         &mut self,
         _token: Sealed,
         chain: &LongChain<'id, M, SLOTS>,
-        queue: &Queue<'id>,
+        idle: &ModelQueueIdle,
         how: LongPpdu<'id, Self::Caps>,
         _gate: &GateOpen<'id>,
         _now: Instant,
-    ) -> u8 {
+    ) -> (u8, ModelQueueBusy) {
         self.call();
-        let on = self.on(queue.category());
+        let ModelQueueIdle(category) = *idle;
+        let on = self.on(category);
         let air = self.air_of(on);
         let prefix = self.prefix.take();
         let tx = self.tx;
@@ -1806,72 +1870,100 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             prefix,
         );
         self.published.push(record);
-        sent
+        (sent, ModelQueueBusy(category))
     }
 
     fn ended_one(
         &mut self,
         _token: Sealed,
         queue: &Queue<'id>,
+        busy: &ModelQueueBusy,
         _facts: TxFacts,
         _now: Instant,
-    ) -> Option<&Ended<SingleOutcome<(), ()>>> {
+    ) -> Option<(ModelQueueEnded, &Ended<SingleOutcome<(), ()>>)> {
         self.call();
         let fault = self.fault;
         // The air of the chain's queue answers at the end, as it is set
         // then.
-        let air = self.air_of(ChainOf::<L>::buffer_ref(queue, &self.arenas).queue?);
+        let on = ChainOf::<L>::buffer_ref(queue, &self.arenas).queue?;
+        let air = self.air_of(on);
         let buffer = ChainOf::<L>::buffer(queue, &mut self.arenas);
         end_one(buffer, air, fault);
-        buffer.ended_one.as_ref()
+        let ModelQueueBusy(category) = *busy;
+        buffer
+            .ended_one
+            .as_ref()
+            .map(|end| (ModelQueueEnded(category), end))
     }
 
     fn ended_long<M: LongIn<L::Longs>, const SLOTS: usize>(
         &mut self,
         _token: Sealed,
         chain: &LongChain<'id, M, SLOTS>,
+        busy: &ModelQueueBusy,
         sent: u8,
         _facts: TxFacts,
         _now: Instant,
-    ) -> Option<&Ended<ArenaOutcome<(), (), ()>>> {
+    ) -> Option<(ModelQueueEnded, &Ended<ArenaOutcome<(), (), ()>>)> {
         self.call();
         let acknowledge = self.acknowledge.take();
         let fault = self.fault;
-        let air = self.air_of(ChainOf::<L>::buffer_ref(chain, &self.arenas).queue?);
+        let Some(on) = ChainOf::<L>::buffer_ref(chain, &self.arenas).queue else {
+            self.acknowledge = acknowledge;
+            return None;
+        };
+        let air = self.air_of(on);
         let buffer = ChainOf::<L>::buffer(chain, &mut self.arenas);
         if !end_long(buffer, air, FrameSet::prefix(sent), acknowledge, fault) {
             self.acknowledge = acknowledge;
         }
-        ChainOf::<L>::buffer_ref(chain, &self.arenas).ended.as_ref()
+        let ModelQueueBusy(category) = *busy;
+        ChainOf::<L>::buffer_ref(chain, &self.arenas)
+            .ended
+            .as_ref()
+            .map(|end| (ModelQueueEnded(category), end))
     }
 
     fn settle_chain<C: ChainOf<'id, L>>(
         &mut self,
         _token: Sealed,
         chain: &C,
+        ended: &ModelQueueEnded,
         sent: u8,
         keep: FrameSet,
         home: &mut impl FnMut(Self::Memory),
-    ) -> u8 {
+    ) -> Result<(u8, ModelQueueIdle), ModelQueueBusy> {
         self.call();
+        let ModelQueueEnded(category) = *ended;
+        if self.fault == Some(Fault::DetachStuck) {
+            self.raise(Anomaly::DetachStuck);
+            return Err(ModelQueueBusy(category));
+        }
         // A long chain holds no role-written frame: the fault is a chain of
         // one's.
-        settle_in(
+        let kept = settle_in(
             chain.buffer(&mut self.arenas),
             FrameSet::prefix(sent),
             keep,
             Stays::Nothing,
             home,
-        )
+        );
+        Ok((kept, ModelQueueIdle(category)))
     }
 
     fn settle_one(
         &mut self,
         _token: Sealed,
         queue: &Queue<'id>,
+        ended: &ModelQueueEnded,
         home: &mut impl FnMut(Self::Memory),
-    ) {
+    ) -> Result<ModelQueueIdle, ModelQueueBusy> {
         self.call();
+        let ModelQueueEnded(category) = *ended;
+        if self.fault == Some(Fault::DetachStuck) {
+            self.raise(Anomaly::DetachStuck);
+            return Err(ModelQueueBusy(category));
+        }
         let stays = if self.fault == Some(Fault::RoleFramesStay) {
             Stays::RoleFrames
         } else {
@@ -1884,6 +1976,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
             stays,
             home,
         );
+        Ok(ModelQueueIdle(category))
     }
 
     fn withdraw_chain<C: ChainOf<'id, L>>(
@@ -1943,6 +2036,24 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
         self.parts.off(Part::Gate);
         self.program(Programmed::Gate(false));
         CommandPoll::Ended(place, self.issuer.close(open))
+    }
+}
+
+impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPlanePort<'id>
+    for ModelPort<'id, L, PLACES, TX_FRONT>
+{
+    fn lend(&mut self, opened: ByCategory<ModelQueueIdle>) -> ByCategory<ModelQueueIdle> {
+        self.call();
+        opened
+    }
+
+    fn close(
+        &mut self,
+        _token: Sealed,
+        rights: ByCategory<ModelQueueRight>,
+    ) -> ByCategory<ModelQueueRight> {
+        self.call();
+        rights
     }
 }
 

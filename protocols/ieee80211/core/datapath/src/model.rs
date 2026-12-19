@@ -6,11 +6,13 @@ use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, Channel, ChannelWidth, First, GateClosed, GateOpen, LongChain, PortPools, Queue,
-    RadioPort, RegulatedChannel, Second, StartPoll, SupportedChannel, TransmitPort,
+    ByCategory, Channel, ChannelWidth, DataPlanePort, First, GateClosed, GateOpen, LongChain,
+    PortPools, Queue, RadioPort, RegulatedChannel, Running as RadioRunning, Second, StartPoll,
+    StopFrom, StopPoll, StopRight, SupportedChannel, TransmitPort,
 };
 use oer_protocols_ieee80211_testing_model::{
-    MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelPort, ModelRights, Served, StationModel,
+    MODEL_CHAIN_SLOTS, MODEL_PLACES, ModelCaps, ModelPort, ModelQueueIdle, ModelQueueRight,
+    ModelRights, Served, StationModel,
 };
 use oer_protocols_radio_port::{Mint, branded};
 
@@ -24,6 +26,8 @@ pub(crate) struct Installed<'id> {
     ),
     /// The four queues.
     pub queues: ByCategory<Queue<'id>>,
+    /// Their rights, idle, lent from the start's opening.
+    pub idle: ByCategory<ModelQueueIdle>,
     pub gate: GateOpen<'id>,
 }
 
@@ -45,16 +49,19 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
         let mut port = ModelPort::new(install.key, install.issuer, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let StartPoll::Running(_running) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+        let StartPoll::Running(_running, opened) =
+            port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");
         };
+        let idle = port.lend(opened);
         let gate = port.open_gate(install.gate);
         let (radio, _station) = install.data;
         body(Installed {
             port,
             arenas: radio.chains,
             queues: radio.queues,
+            idle,
             gate,
         })
     }));
@@ -70,7 +77,38 @@ pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R
 pub(crate) struct Running<'id, L: Served, const P: usize = MODEL_PLACES> {
     pub port: ModelPort<'id, L, P>,
     pub data: ModelRights<'id, L>,
+    /// The queue rights, idle, lent from the start's opening.
+    pub idle: ByCategory<ModelQueueIdle>,
     pub gate: GateClosed<'id>,
+    /// The radio runs.
+    pub running: RadioRunning<'id>,
+    /// The right to stop it.
+    pub right: StopRight<'id>,
+}
+
+/// The radio stopped with the port's closing the data's stop gave back,
+/// then started again: the running radio and the new opening's idle queue
+/// rights, as an installation's stop and its next run make them.
+pub(crate) fn cycle<'id, L: Served, const P: usize>(
+    port: &mut ModelPort<'id, L, P>,
+    running: RadioRunning<'id>,
+    right: &mut StopRight<'id>,
+    closing: ByCategory<ModelQueueRight>,
+) -> (RadioRunning<'id>, ByCategory<ModelQueueIdle>) {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut stopping = port.stop(right, StopFrom::Running(running, closing));
+    let stopped = loop {
+        match port.poll_stop(stopping, &mut cx, Instant::EPOCH) {
+            StopPoll::Stopped(stopped) => break stopped,
+            StopPoll::Pending(again) => stopping = again,
+        }
+    };
+    let starting = port.start(stopped, channel(6), Instant::EPOCH);
+    let StartPoll::Running(running, opened) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+    else {
+        panic!("the model starts at once");
+    };
+    (running, port.lend(opened))
 }
 
 /// Run `body` over a fresh model installation of the layout `L`, running,
@@ -88,14 +126,19 @@ pub(crate) fn running_on<L: Served, const P: usize, R>(
         let mut port = ModelPort::<'_, L, P>::new(install.key, install.issuer, channel(1));
         let mut cx = Context::from_waker(Waker::noop());
         let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let StartPoll::Running(_running) = port.poll_start(starting, &mut cx, Instant::EPOCH)
+        let StartPoll::Running(running, opened) =
+            port.poll_start(starting, &mut cx, Instant::EPOCH)
         else {
             panic!("the model starts at once");
         };
+        let idle = port.lend(opened);
         body(Running {
             port,
             data: install.data,
+            idle,
             gate: install.gate,
+            running,
+            right: install.right,
         })
     }));
     let mut cx = Context::from_waker(Waker::noop());

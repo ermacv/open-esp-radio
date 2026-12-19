@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_contracts_port::{
 pub fn publish<'p, 'a, 'b, P: TransmitPort<'a>, M: LongIn<<P::Layout as Layout>::Longs>, const S: usize>(
     port: &mut P,
     open: OpenLong<'p, 'a, M, S>,
-    queue: FreeQueue<'_, 'a, ()>,
+    queue: FreeQueue<'_, 'a, P, ()>,
     own: AmpduRate<'a, P::Caps>,
     foreign: AmpduRate<'b, P::Caps>,
     alone: RetryPlan<PortRate<'a, P::Caps>>,

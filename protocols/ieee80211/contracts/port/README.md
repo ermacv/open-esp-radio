@@ -62,7 +62,7 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
-| `GateClosed` | the install; the close-gate command's end | the radio's controller | `open_gate`; lent to a retune (`GateLent`) |
+| `GateClosed` | the install; the close-gate command's end | the radio's controller | `open_gate`; lent by reference to a retune |
 | `GateOpen` | `open_gate` | the controller, lent to a publication | the close-gate command |
 | `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; `into_queues`, `into_idle` at the data's stop | the machine; the engine in their places (`QueuePlaces`, `LongPlace`) | `QueuePlaces::new`, `LongPlace::new` |
 | `QueuePlace`, `LongPlace` (the places) | the engine builds them from the rights | the engine, lending them by `&mut` | their proofs' transitions |

@@ -21,14 +21,15 @@
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::{
-    Channel, ChannelWidth, EthernetAddresses, InterfaceRole, MpduLength, PortPools, RadioPort,
-    RegulatedChannel, Round, RxMeta, Station, StationReceive, SupportedChannel, SupportedFilter,
+    ByCategory, Channel, ChannelWidth, EthernetAddresses, InterfaceRole, MpduLength, PortPools,
+    RadioPort, RegulatedChannel, Round, RxMeta, Station, StationReceive, SupportedChannel,
+    SupportedFilter,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BODY, ModelCaps, ModelLink, ModelMemory, ModelPort, Programmed,
-    Served, StationAccessPointModel, StationModel, StationModelOf,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BODY, ModelCaps, ModelLink, ModelMemory, ModelPort,
+    ModelQueueIdle, Programmed, Served, StationAccessPointModel, StationModel, StationModelOf,
 };
 use oer_protocols_radio_port::{Mint, branded};
 
@@ -97,6 +98,9 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn chains_on(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> usize {
         self.port.chains_on(category)
+    }
+    fn stopped_in_chains(&self) -> usize {
+        self.port.stopped_in_chains().len()
     }
     fn hold_air(&mut self) {
         for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
@@ -351,7 +355,7 @@ fn a_stop_returns_every_chain_and_queue() {
 
 /// The case fails on a model whose stop leaves the chains on the air.
 #[test]
-#[should_panic(expected = "the long chain ended")]
+#[should_panic(expected = "the stop ended what was on the air")]
 fn a_stop_returns_every_chain_and_queue_fails_when_the_stop_leaves_them() {
     installed(|mut model, rights| {
         model.port.fault(Fault::StopLeavesChains);
@@ -514,18 +518,30 @@ fn port_of<const PLACES: usize>(
         ModelPort<'id, StationModel, PLACES>,
         oer_protocols_ieee80211_contracts_port::LayoutRights<'id, StationModel>,
         oer_protocols_ieee80211_contracts_port::GateClosed<'id>,
+        ByCategory<ModelQueueIdle>,
     ),
 ) {
+    use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StartPoll};
     let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
         let install = mint.into_pools();
-        body(
-            ModelPort::new(install.key, install.issuer, channel(1)),
-            install.data,
-            install.gate,
-        );
+        let mut port = ModelPort::new(install.key, install.issuer, channel(1));
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let starting = port.start(install.stopped, channel(1), suite::NOW);
+        match port.poll_start(starting, &mut cx, suite::NOW) {
+            StartPoll::Running(_running, opened) => {
+                let idle = port.lend(opened);
+                body(port, install.data, install.gate, idle);
+                true
+            }
+            StartPoll::Pending(_) | StartPoll::Stopped(..) => false,
+        }
     }));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    assert!(core::future::Future::poll(future, &mut cx).is_ready());
+    assert_eq!(
+        core::future::Future::poll(future, &mut cx),
+        core::task::Poll::Ready(true),
+        "the model's start runs the radio"
+    );
 }
 
 /// The receive fact follows the ring and the staging places: raised while
@@ -535,7 +551,7 @@ fn port_of<const PLACES: usize>(
 fn the_receive_fact_follows_the_ring_and_its_places() {
     use oer_protocols_ieee80211_contracts_port::{PortWake, Rest, Signal};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, _, _| {
+    port_of::<MODEL_PLACES>(|mut port, _, _, _| {
         assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
         for _ in 0..MODEL_PLACES + 2 {
             port.land(
@@ -552,7 +568,7 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
             "frames wait and places are free"
         );
     });
-    port_of::<0>(|mut port, _, _| {
+    port_of::<0>(|mut port, _, _, _| {
         port.land(
             &suite::data_mpdu(20),
             RxMeta::unavailable(channel(6).channel()),
@@ -567,6 +583,44 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
     });
 }
 
+/// The queues' places of a new data are free, each of its category, and
+/// their close gives the four queues back and each right idle to the
+/// port's closing.
+#[test]
+fn new_queue_places_are_free_and_close_idle() {
+    use oer_protocols_ieee80211_contracts_port::{QueueIs, QueueNow, QueuePlaces, QueueRight};
+    use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+    port_of::<MODEL_PLACES>(|mut port, (radio, _station), _gate, idle| {
+        let mut places = QueuePlaces::<'_, _, u8>::new(radio.queues, idle);
+        for category in WmmAccessCategory::ALL {
+            assert_eq!(places.at(category).category(), category);
+            assert_eq!(places.at(category).now(), QueueIs::Free);
+            assert_eq!(places.at(category).one(), None);
+            assert!(matches!(
+                places.at_mut(category).state(),
+                QueueNow::Free(free) if free.category() == category
+            ));
+        }
+        assert_eq!(places.each().count(), 4);
+        assert!(std::format!("{places:?}").contains("Voice"));
+        let mut kept = 0;
+        let (queues, closing) = places.close(&mut port, |_| kept += 1);
+        assert_eq!(
+            queues.map(|_, queue| queue.category()),
+            ByCategory::from_fn(|category| category),
+            "the four queues come back, each of its category"
+        );
+        assert!(
+            closing.each().all(|(category, right)| matches!(
+                right,
+                QueueRight::Idle(idle) if idle.category() == category
+            )),
+            "each right reaches the port's close idle, of its queue"
+        );
+        assert_eq!(kept, 0, "a free place keeps nothing of its holder's");
+    });
+}
+
 /// A transmit core bound on the transmit part alone runs over the model.
 #[test]
 fn a_transmit_core_needs_the_transmit_part_alone() {
@@ -578,9 +632,9 @@ fn a_transmit_core_needs_the_transmit_part_alone() {
     fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
         HeaderLen::new(24).unwrap()
     }
-    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate| {
+    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
         let open = port.open_gate(gate);
-        let mut queues = QueuePlaces::<'_>::new(radio.queues);
+        let mut queues = QueuePlaces::new(radio.queues, idle);
         let rate = port
             .rate(PhyRate::Legacy(
                 oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
@@ -622,9 +676,9 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
     };
     use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate| {
+    port_of::<MODEL_PLACES>(|mut port, (radio, _), gate, idle| {
         let open = port.open_gate(gate);
-        let mut queues = QueuePlaces::<'_, u8>::new(radio.queues);
+        let mut queues = QueuePlaces::<'_, _, u8>::new(radio.queues, idle);
         assert_eq!(port.poll_facts(&mut cx).tx, None, "nothing is on the air");
         port.set_air(Ac::Voice, Air::Hold);
         let rate = port
@@ -640,7 +694,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
         let QueueNow::Free(free) = queues.at_mut(Ac::Voice).state() else {
             panic!("voice is free");
         };
-        let _ = free.send::<Station, _, _>(
+        let _ = free.send::<Station, _>(
             &mut port,
             OneFrame {
                 link: &ModelLink { protected: false },
@@ -671,20 +725,21 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
         let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
             panic!("the frame is on the air");
         };
-        assert!(
-            one.ended(
-                &mut port,
-                oer_protocols_ieee80211_contracts_port::TxFacts::DUE,
-                suite::NOW
-            )
-            .is_some()
-        );
+        let Ok((ended, _)) = one.ended(
+            &mut port,
+            oer_protocols_ieee80211_contracts_port::TxFacts::DUE,
+            suite::NOW,
+        ) else {
+            panic!("the frame ended");
+        };
         port.set_air(Ac::Voice, Air::Hold);
         assert!(
             port.poll_facts(&mut cx).tx.is_some(),
             "an end not yet settled stays raised"
         );
-        let (_free, note) = one.settle(&mut port, &mut |_memory| {});
+        let Ok((_free, note)) = ended.settle(&mut port, &mut |_memory| {}) else {
+            panic!("the queue lets the frame go");
+        };
         assert_eq!(note, 7);
         assert_eq!(
             queues.at(Ac::Voice).one(),
@@ -703,7 +758,7 @@ fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
 /// that merges equal states merges no two different ones.
 #[test]
 fn the_state_key_changes_with_the_hardware() {
-    port_of::<MODEL_PLACES>(|mut port, _, _| {
+    port_of::<MODEL_PLACES>(|mut port, _, _, _| {
         let before = port.state_key();
         port.set_air(
             oer_protocols_ieee80211_wire::qos::WmmAccessCategory::Voice,

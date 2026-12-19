@@ -19,6 +19,7 @@ use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_radio_port::ClockError;
 
+use crate::ByCategory;
 use crate::life::{PortBase, PortKey, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
@@ -361,9 +362,56 @@ pub use layout::{
 };
 mod places;
 pub use places::{
-    FramePlace, FreeQueue, IdleLong, LongIs, LongNow, LongOnAir, LongPlace, LongPpdu, LongSettled,
-    OneFrame, OneOnAir, OnePpdu, OpenLong, QueueIs, QueueNow, QueuePlace, QueuePlaces,
+    EndedLong, FramePlace, FreeQueue, IdleLong, LongAtStop, LongIs, LongNow, LongOnAir, LongPlace,
+    LongPpdu, LongSettled, OneEnded, OneFrame, OneOnAir, OnePpdu, OpenLong, QueueIs, QueueNow,
+    QueuePlace, QueuePlaces,
 };
+
+/// A queue's right as its place gives it to the port's close at the
+/// data's stop, which does not wait for the air: idle, busy with a chain
+/// on the air, or ended and not yet settled. The radio's stop takes it so;
+/// its reset ends a busy or ended one.
+#[must_use = "a queue's right goes to the radio's stop"]
+pub enum QueueRight<I, B, E> {
+    /// The queue is idle.
+    Idle(I),
+    /// A chain is on the air on it.
+    Busy(B),
+    /// Its chain ended and was not settled.
+    Ended(E),
+}
+
+/// A queue's right of the port `P`.
+pub type QueueRightOf<'id, P> = QueueRight<
+    <P as TransmitPort<'id>>::QueueIdle,
+    <P as TransmitPort<'id>>::QueueBusy,
+    <P as TransmitPort<'id>>::QueueEnded,
+>;
+
+/// The end of a single of the port `P`.
+pub type OneEndOf<'id, P> =
+    Ended<SingleOutcome<<P as TransmitPort<'id>>::Ack, <P as TransmitPort<'id>>::Denial>>;
+
+/// The end of a long chain of the port `P`.
+pub type LongEndOf<'id, P> = LongEnded<
+    <P as TransmitPort<'id>>::Ack,
+    <P as TransmitPort<'id>>::BlockAck,
+    <P as TransmitPort<'id>>::Denial,
+>;
+
+/// What a chain's end answers: `R`, the successor of the right it was
+/// lent, beside the end `E` of the port `P`, read in place.
+pub type EndRead<'a, R, E> = (R, &'a E);
+
+/// The end of a single as the port answers it: the queue's ended right
+/// beside the single's end.
+pub type OneEndRead<'a, 'id, P> =
+    EndRead<'a, <P as TransmitPort<'id>>::QueueEnded, OneEndOf<'id, P>>;
+
+/// The end of a long chain as the port answers it: the queue's ended
+/// right beside the chain's end.
+pub type LongEndRead<'a, 'id, P> =
+    EndRead<'a, <P as TransmitPort<'id>>::QueueEnded, LongEndOf<'id, P>>;
 
 /// The chain takes no more frames: its descriptors are full. The one answer of
 /// the path that is not an outcome; what comes next is `publish`.
@@ -897,6 +945,19 @@ pub trait TransmitPort<'id>: PortBase<'id> {
     /// The air's denial.
     type Denial;
 
+    /// A queue's right while the queue is idle: what its publication
+    /// takes. One a category, from the opening the data started on.
+    type QueueIdle;
+
+    /// A queue's right while a chain is on the air on it: what its end is
+    /// read with.
+    type QueueBusy;
+
+    /// A queue's right once its chain ended: the busy right with what the
+    /// port read of the end, which the settlement is lent, so that no
+    /// settlement is written without its end read.
+    type QueueEnded;
+
     /// Open `chain` for `link` of the interface `I` and `tid`.
     fn open_chain<I: InterfaceRole, C: ChainOf<'id, Self::Layout>>(
         &mut self,
@@ -930,70 +991,96 @@ pub trait TransmitPort<'id>: PortBase<'id> {
         header: impl FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
     );
 
-    /// Publish the chain of one of `queue`, its one frame, as `how` says.
+    /// Publish the chain of one of `queue`, its one frame, as `how` says,
+    /// lent the queue's idle right: the busy one, its successor, which the
+    /// queue's place writes over it.
     fn publish_one(
         &mut self,
         token: Sealed,
         queue: &Queue<'id>,
+        idle: &Self::QueueIdle,
         how: OnePpdu<'id, Self::Caps>,
         gate: &GateOpen<'id>,
         now: Instant,
-    );
+    ) -> Self::QueueBusy;
 
-    /// Publish the long chain `chain` on `queue` as `how` says: a single
-    /// its first frame; an aggregate the longest prefix of its frames the
-    /// rate admits, one frame at least. How many went.
+    /// Publish the long chain `chain` as `how` says, on the queue whose
+    /// idle right it is lent (the right is the port's own and names its
+    /// queue): a single its first frame; an aggregate the longest prefix
+    /// of its frames the rate admits, one frame at least. How many went,
+    /// and the queue's busy right, the successor of the idle one.
     fn publish_long<M: LongIn<<Self::Layout as Layout>::Longs>, const SLOTS: usize>(
         &mut self,
         token: Sealed,
         chain: &LongChain<'id, M, SLOTS>,
-        queue: &Queue<'id>,
+        idle: &Self::QueueIdle,
         how: LongPpdu<'id, Self::Caps>,
         gate: &GateOpen<'id>,
         now: Instant,
-    ) -> u8;
+    ) -> (u8, Self::QueueBusy);
 
-    /// The end of the chain of one of `queue`, read in place, once it
-    /// ended: a single's outcome.
+    /// The end of the chain of one of `queue`, lent its busy right, once
+    /// it ended: the ended right, its successor, and the single's outcome,
+    /// read in place. Nothing while the chain is on the air.
     fn ended_one(
         &mut self,
         token: Sealed,
         queue: &Queue<'id>,
+        busy: &Self::QueueBusy,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&Ended<SingleOutcome<Self::Ack, Self::Denial>>>;
+    ) -> Option<OneEndRead<'_, 'id, Self>>;
 
     /// The end of the long chain `chain`, whose first `sent` frames went,
-    /// read in place, once it ended.
+    /// lent its queue's busy right, once it ended: the ended right, its
+    /// successor, and the end, read in place. Nothing while the chain is
+    /// on the air.
     fn ended_long<M: LongIn<<Self::Layout as Layout>::Longs>, const SLOTS: usize>(
         &mut self,
         token: Sealed,
         chain: &LongChain<'id, M, SLOTS>,
+        busy: &Self::QueueBusy,
         sent: u8,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&LongEnded<Self::Ack, Self::BlockAck, Self::Denial>>;
+    ) -> Option<LongEndRead<'_, 'id, Self>>;
 
     /// Settle the ended `chain`, whose first `sent` frames went: the frames
     /// of `keep` and those that did not go stay in their places, every other
-    /// body goes home. How many stay.
+    /// body goes home. Lent the queue's ended right: how many stay, and
+    /// the queue's idle right, its successor.
+    ///
+    /// # Errors
+    ///
+    /// The busy right, its successor: the queue did not let the chain go, which the
+    /// hardware must not do. The port raised its indication; nothing came
+    /// home, and the chain stays on the air until the stop.
     fn settle_chain<C: ChainOf<'id, Self::Layout>>(
         &mut self,
         token: Sealed,
         chain: &C,
+        ended: &Self::QueueEnded,
         sent: u8,
         keep: FrameSet,
         home: &mut impl FnMut(Self::Memory),
-    ) -> u8;
+    ) -> Result<(u8, Self::QueueIdle), Self::QueueBusy>;
 
     /// Settle the ended chain of one of `queue`: its one frame went, and
-    /// its body goes home.
+    /// its body goes home. Lent the queue's ended right: the idle one, its
+    /// successor.
+    ///
+    /// # Errors
+    ///
+    /// The busy right, its successor: the queue did not let the chain go, which the
+    /// hardware must not do. The port raised its indication; nothing came
+    /// home, and the chain stays on the air until the stop.
     fn settle_one(
         &mut self,
         token: Sealed,
         queue: &Queue<'id>,
+        ended: &Self::QueueEnded,
         home: &mut impl FnMut(Self::Memory),
-    );
+    ) -> Result<Self::QueueIdle, Self::QueueBusy>;
 
     /// Withdraw the frames of the open `chain`: each body goes home.
     fn withdraw_chain<C: ChainOf<'id, Self::Layout>>(
@@ -1131,10 +1218,24 @@ pub trait PortWake<'id>: PortBase<'id> {
     fn deadline(&self) -> Option<Instant>;
 }
 
-/// The data engine's port: transmit, receive and the link's commands.
-pub trait DataPlanePort<'id>: TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id> {}
+/// The data engine's port: transmit, receive and the link's commands, and
+/// the opening's way to the data and back. What stays of an opening while
+/// the data flows stays in the port.
+pub trait DataPlanePort<'id>:
+    RadioPort<'id> + TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id>
+{
+    /// The data's start: the opening's queue rights, each idle.
+    fn lend(&mut self, opened: Self::Opened) -> ByCategory<Self::QueueIdle>;
 
-impl<'id, P: TransmitPort<'id> + ReceivePort<'id> + LinkCommands<'id>> DataPlanePort<'id> for P {}
+    /// The data's stop: each queue's right as its place holds it, which
+    /// the radio's stop takes. Only the queues' places call it
+    /// ([`QueuePlaces::close`]); it cannot refuse.
+    fn close(
+        &mut self,
+        token: Sealed,
+        rights: ByCategory<QueueRightOf<'id, Self>>,
+    ) -> Self::Closing;
+}
 
 /// The whole port: every part.
 pub trait Port<'id>:
@@ -1407,49 +1508,34 @@ mod tests {
             queues,
             ..
         } = radio;
+        assert_eq!(
+            queues.map(|_, queue| queue.category()),
+            ByCategory::from_fn(|category| category),
+            "the mint makes the four queues, each of its category"
+        );
         let place = LongPlace::new(first);
         let printed = std::format!("{place:?}");
         assert!(printed.contains("LongPlace") && printed.contains("First"));
         assert!(printed.contains("Idle"));
-        let places = QueuePlaces::<'static, ()>::new(queues);
-        assert!(std::format!("{places:?}").contains("Voice"));
     }
 
-    /// The places of a new installation are free and idle, each of its
-    /// category, and give back the queues in their order and the long
-    /// chain.
+    /// A new long chain's place is idle and gives its chain back at the
+    /// data's stop. The queues' places hold the port's rights: their tests
+    /// run over the model (`testing/model/tests/conformance.rs`).
     #[test]
-    fn new_places_are_free_and_give_their_rights_back() {
+    fn a_new_long_place_is_idle_and_gives_its_chain_back() {
         let (radio, _) = <Both as Layout>::mint::<'static>(crate::MintSeal(()));
         let RadioRights {
             chains: (first, _second),
-            queues,
             ..
         } = radio;
-        let mut places = QueuePlaces::<'static, u8>::new(queues);
-        for category in WmmAccessCategory::ALL {
-            assert_eq!(places.at(category).category(), category);
-            assert_eq!(places.at(category).now(), QueueIs::Free);
-            assert_eq!(places.at(category).one(), None);
-            assert!(matches!(
-                places.at_mut(category).state(),
-                QueueNow::Free(free) if free.category() == category
-            ));
-        }
-        assert_eq!(places.each().count(), 4);
-        let Ok(queues) = places.into_queues() else {
-            panic!("free places give their queues back");
-        };
-        assert_eq!(
-            queues.map(|_, queue| queue.category()),
-            ByCategory::from_fn(|category| category)
-        );
         let mut place = LongPlace::new(first);
         assert_eq!(place.now(), LongIs::Idle);
         assert!(matches!(place.state(), LongNow::Idle(_)));
-        let Ok(_first): Result<LongChain<'static, First, 16>, _> = place.into_idle() else {
-            panic!("an idle place gives its chain back");
+        let Ok(at_stop) = place.at_stop() else {
+            panic!("an idle place is not open");
         };
+        let _first: LongChain<'static, First, 16> = at_stop.into_chain();
     }
 
     #[test]

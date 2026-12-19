@@ -7,7 +7,7 @@ use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta,
+    AmpduRate, PortRate, Protection, QueueRight, RadioPort, RetryPlan, RetryStage, RxMeta,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
@@ -141,7 +141,7 @@ impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
 struct World<'id> {
     port: ModelPort<'id, StationModel>,
     gate: GateOpen<'id>,
-    plane: DataPlane<'id, ModelCaps, MODEL_CHAIN_SLOTS>,
+    plane: DataPlane<'id, ModelPort<'id, StationModel>, MODEL_CHAIN_SLOTS>,
     single: PortRate<'id, ModelCaps>,
     aggregate: AmpduRate<'id, ModelCaps>,
     /// The link's QoS sequence spaces, which each intake draws from.
@@ -165,9 +165,10 @@ impl<'id> World<'id> {
             port,
             arenas,
             queues,
+            idle,
             gate,
         } = model;
-        let mut plane = DataPlane::new(arenas, queues);
+        let mut plane = DataPlane::new(arenas, queues, idle);
         plane.link(link);
         plane.aggregate_rate(Some(AggregateRate {
             rate,
@@ -306,6 +307,18 @@ impl<'id> World<'id> {
             .drain(..)
             .map(|memory| sequence(port.front(memory.id).unwrap()))
             .collect()
+    }
+}
+
+/// The data's losses it saw.
+struct Lost(Vec<DataLoss>);
+
+impl EventSink<DataEvent> for Lost {
+    const ENABLED: bool = true;
+    fn event(&mut self, event: DataEvent) {
+        if let DataEvent::DataLost(loss) = event {
+            self.0.push(loss);
+        }
     }
 }
 
@@ -1324,7 +1337,8 @@ fn withdrawn_numbers_rewind_the_counter_only_when_they_are_its_last_draws() {
 }
 
 /// Whether the plane's places go back follows its chains' places: not
-/// while a chain is open or on the air, at once when both are idle.
+/// while a chain is open; on the air or idle, at once, the data's stop
+/// not waiting for the air.
 fn give_back(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     assert_eq!(world.plane.givable(), Ok(()), "a new plane holds nothing");
@@ -1341,22 +1355,20 @@ fn give_back(model: Installed<'_>) {
         "an open chain holds its frame"
     );
     drop(world.publish());
-    assert!(
-        matches!(
-            world.plane.givable(),
-            Err(Holding {
-                first: LongIs::OnAir(..),
-                ..
-            })
-        ),
-        "a chain on the air holds its queue"
+    assert_eq!(
+        world.plane.givable(),
+        Ok(()),
+        "a chain on the air does not hold the places"
     );
     world.answer(Air::Ack);
     world.block_ack(positions(&[0]));
     let _ = world.settle();
     assert_eq!(world.plane.givable(), Ok(()), "settled, both are idle");
-    let World { plane, .. } = world;
-    let Ok((_chains, queues)) = plane.into_rights() else {
+    let World {
+        plane, mut port, ..
+    } = world;
+    let mut lost = Lost(Vec::new());
+    let Ok((_chains, queues, rights)) = plane.into_rights(&mut port, &mut lost) else {
         panic!("both chains are idle");
     };
     assert_eq!(
@@ -1364,6 +1376,13 @@ fn give_back(model: Installed<'_>) {
         ByCategory::from_fn(|category| category),
         "the four queues come back, each of its category"
     );
+    assert!(
+        rights
+            .each()
+            .all(|(_, right)| matches!(right, QueueRight::Idle(_))),
+        "the port closes every queue's right idle"
+    );
+    assert_eq!(lost.0, [], "nothing was lost");
 }
 
 /// A plane asked for its places while a chain holds frames gives itself
@@ -1378,11 +1397,14 @@ fn give_back_refused(model: Installed<'_>) {
         mut returned,
         ..
     } = world;
-    let Err(mut plane) = plane.into_rights() else {
+    let Err(mut plane) = plane.into_rights(&mut port, &mut ()) else {
         panic!("an open chain keeps the places");
     };
     assert!(plane.givable().is_err(), "it still holds its frame");
     plane.stop(&mut port, |memory| returned.push(memory), &mut ());
     assert_eq!(returned.len(), 1, "the frame came home at the stop");
-    assert!(plane.into_rights().is_ok(), "then its places go");
+    assert!(
+        plane.into_rights(&mut port, &mut ()).is_ok(),
+        "then its places go"
+    );
 }

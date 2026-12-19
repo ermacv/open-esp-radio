@@ -19,9 +19,9 @@
 
 use super::*;
 use oer_protocols_ieee80211_contracts_port::GateClosed;
-use oer_protocols_ieee80211_testing_model::ModelRights;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
+use oer_protocols_ieee80211_testing_model::{ModelQueueIdle, ModelRights};
 use std::string::String;
 use std::time::Instant as Clock;
 
@@ -153,6 +153,11 @@ struct World<'id> {
     around: Around<'id, StationModel>,
     /// The data's rights, the machine's while the data is stopped.
     stopped: Option<ModelRights<'id, StationModel>>,
+    /// The opening's idle queue rights, while the data is stopped.
+    idle: Option<ByCategory<ModelQueueIdle>>,
+    /// The radio runs: a data's stop stops it and starts it again.
+    running: Option<oer_protocols_ieee80211_contracts_port::Running<'id>>,
+    right: oer_protocols_ieee80211_contracts_port::StopRight<'id>,
     /// The controller's, while closed.
     gate: Option<GateClosed<'id>>,
     left: Bounds,
@@ -198,12 +203,18 @@ impl<'id> World<'id> {
         let Running {
             port,
             data: rights,
+            idle,
             gate,
+            running,
+            right,
         } = run;
         Self {
             engine: StationEngine::new(BUDGET, POLICY),
             around: Around::new(port),
             stopped: Some(rights),
+            idle: Some(idle),
+            running: Some(running),
+            right,
             gate: Some(gate),
             left: bounds,
             offered: 0,
@@ -675,8 +686,9 @@ impl<'id> World<'id> {
                     return None;
                 };
                 let stopped = self.stopped.take()?;
+                let idle = self.idle.take()?;
                 self.stop = Stop::NotAsked;
-                let _ = data.flows(stopped);
+                let _ = data.flows(stopped, idle);
                 return None;
             }
             Ask::CloseGate | Ask::OpenGate => {
@@ -838,8 +850,14 @@ impl<'id> World<'id> {
             }
         };
         match answer {
-            DataStop::Stopped(stopped) => {
+            DataStop::Stopped((stopped, given)) => {
                 self.stopped = Some(stopped);
+                if let Some(running) = self.running.take() {
+                    let (running, idle) =
+                        crate::model::cycle(&mut self.around.port, running, &mut self.right, given);
+                    self.running = Some(running);
+                    self.idle = Some(idle);
+                }
                 self.stop = Stop::Stopped;
             }
             DataStop::Going => {
