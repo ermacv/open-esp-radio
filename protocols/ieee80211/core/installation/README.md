@@ -49,9 +49,13 @@ A controller asks from its permit, which only the machine makes, typed by
 the radio's position: `LiveStopped` runs the radio, `LiveRunning` retunes
 it under the installation's closed gate, which the request gives the
 machine by value and the machine gives back (`Tell::Gate`, or with the
-stop's ask of a retune) when the retune ends or is stopped; any permit halts
-or releases. So a run of a running radio, a retune without the closed gate,
-a second open request and a request after a release cannot be written; the
+stop's ask of a retune) when the retune ends or is stopped; a live permit
+halts or releases. After a release's request every permit an end returns
+is `Spent`, which asks a release alone: the installation's one future is
+its release, also when the release's deadline passed. So a run of a
+running radio, a retune without the closed gate, a second open request, a
+run, a retune or a halt after a release's request and a request after a
+release cannot be written; the
 machine refuses nothing, and each request is closed by exactly one
 `Ended`. What is waited for is said (`Step::Held`), never an end; only a
 deadline ends a request that waits.
@@ -67,6 +71,6 @@ The crate's test is the model's search over the real machine
 machine built from each state of the model over forged rights
 (`life::forge`, the contract's `test-support` feature) and read back into
 one. The table it finds equals `tests/model-table.txt`, the output of
-`python3 -I design/installation-machine-model-pr2am.py --table` of the
+`python3 -I design/installation-machine-model-release-only.py --table` of the
 notes, line for line, and its states and ways at three wider bounds equal
 the model's.

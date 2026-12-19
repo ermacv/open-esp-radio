@@ -55,8 +55,9 @@
 //! A controller asks from its [`Permit`], which only the machine makes (one
 //! at its placement, one at each end but a release's), typed by the radio's
 //! position: a run of a running radio, a retune without the installation's
-//! closed gate, a request while another is open and a request after a
-//! release cannot be written, the machine refuses nothing, and each request
+//! closed gate, a request while another is open, a run, a retune or a halt
+//! after a release's request, and a request after a release cannot be
+//! written, the machine refuses nothing, and each request
 //! is closed by exactly one [`Ended`].
 //!
 //! The port's one indication, "the port needs a stop" ([`Input::NeedsStop`]),
@@ -107,8 +108,9 @@ pub enum Live<'id> {
     Running(LiveRunning<'id>),
 }
 
-/// The controller's right to ask a release: its installation's tokens are
-/// asked for or ended, or it is retired.
+/// The controller's right to ask a release, and nothing else: a release was
+/// asked of its installation, which then has one future, its release; or
+/// it is retired.
 #[must_use = "a permit is the controller's only way to ask"]
 #[derive(Debug)]
 pub struct Spent<'id> {
@@ -532,6 +534,9 @@ impl At<'_> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Tokens {
     Held,
+    /// Held, and a release was asked: the installation's one future is its
+    /// release, and every permit asks a release alone.
+    HeldReleasing,
     Asked,
     Ended,
 }
@@ -779,7 +784,8 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
                 | Position::RetuneFailed
                 | Position::Stopping,
             ) => Permit::Live(Live::Stopped(LiveStopped { brand: PhantomData })),
-            (Tokens::Held, Position::Retired) | (Tokens::Asked | Tokens::Ended, _) => {
+            (Tokens::Held, Position::Retired)
+            | (Tokens::HeldReleasing | Tokens::Asked | Tokens::Ended, _) => {
                 Permit::Spent(Spent { brand: PhantomData })
             }
         }
@@ -863,6 +869,12 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
             Aim::Release(Network::Stops) => Want::Release(NetworkStep::Told),
         };
         *self.goal = Goal::Open { want, deadline };
+        // After a release's request the installation's one future is its
+        // release: the tokens held are marked, and every permit asks a
+        // release alone.
+        if let (Aim::Release(_), Tokens::Held) = (&aim, *self.tokens) {
+            *self.tokens = Tokens::HeldReleasing;
+        }
         // A release tells this port's binding to end: beside the network's
         // stop, or alone. A retired installation's binding ended at the
         // release that retired it.
@@ -1055,7 +1067,7 @@ impl<'m, 'id, C: Copy, O, K> Port<'m, 'id, C, O, K> {
                 want: Want::Release(_),
                 ..
             } => {
-                if *self.tokens == Tokens::Held {
+                if *self.tokens == Tokens::HeldReleasing {
                     *self.tokens = Tokens::Asked;
                     Step::Tell(
                         Tell::EndTokens(Order { brand: PhantomData }),

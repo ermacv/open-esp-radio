@@ -233,10 +233,11 @@ with the port contract's own answer; `drive` answers each ask at once,
 passes each message and end on to its party and returns the step's rest,
 which names what comes next (a wake, with the instant of a deadline or of
 the retry time, or the next round). A controller asks from its permit
-(live: anything; spent: a restart or a release), which only the machine
-makes, one at its placement and one at each end but a release's: a request
-while another is open, a run of an installation without tokens and a
-request after a release cannot be written, and each request is closed by
+(live: anything; spent: a release alone), which only the machine makes,
+one at its placement and one at each end but a release's: a request while
+another is open, a run, a retune or a halt after a release's request (the
+installation's one future is then its release) and a request after a
+release cannot be written, and each request is closed by
 exactly one end. The machine is the one holder of the port's proofs and of
 the stop's right, so `drive` is the only caller of the port's transitions,
 by type.
