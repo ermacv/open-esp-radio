@@ -61,45 +61,15 @@ wifi-bands = ["2g4"]
 bluetooth = ["le", "br-edr"]
 ieee802154 = true
 
-# Where every image lies in flash. The image pipeline encodes the ESP-IDF
-# bootloader, the partition table and the OTA selection for these offsets at
-# build time; a flash writes the bundle there. `partitions` is the one
-# partition table: its one application partition is where an image's
-# application lies and its one OTA data partition where its selection lies.
-# The image pipeline and the ESP-IDF peers read it; the facts refuse a table
-# that ends past the module's flash.
-[flash]
-bootloader = 0x2000
-partition-table = 0x8000
-partitions = "chips/esp32s31/facts/partitions/applications.csv"
-# The application image's header: QIO at 80 MHz, with the module's flash
-# size. The header's mode configures nothing: the bootstrap reads flash in
-# the read mode it finds the controller in and tunes 120 MHz itself
-# (`chips/family/boot/src/flash.rs`), and the bootloader the image pipeline
-# writes does not put the flash in quad mode. The ROM reads the bootloader
-# in DIO.
-#
-# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
-# components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:246-248
-# (`bootloader_init_spi_flash` calls `bootloader_enable_qio_mode()` only
-# under `CONFIG_ESPTOOLPY_FLASHMODE_QIO || CONFIG_ESPTOOLPY_FLASHMODE_QOUT`).
-# The image pipeline writes espflash 4.7.0's dio S31 loader, built from that
-# revision without the QIO option (resources/bootloaders/manifest.yaml); it
-# holds none of `bootloader_enable_qio_mode`'s messages.
-application-encoding = { mode = "qio", frequency-mhz = 80 }
-bootloader-mode = "dio"
-# How a written image starts: the writer's hard reset.
-start = "reset"
-
 # The staged-boot address map: host tools check images against it, and
 # chips/esp32s31/platform/layout generates its LAYOUT, which the linker scripts read,
 # from it. The PSRAM's size is the module's; stage two lies in it after the
 # bootstrap's probe page (`runtime-psram`).
 [memory]
-# The internal HP SRAM, the ROM's and the boot chain's reserves at its top
-# included. Stage two owns all of it (`sram`): it calls no ROM function. The
-# bootstrap's SRAM is the part below what the boot chain keeps
-# (`[boot-chain] application-sram-end`).
+# The internal HP SRAM, the ROM's and the second-stage bootloader's reserves
+# at its top included. Stage two owns all of it (`sram`): it calls no ROM
+# function. The bootstrap's SRAM is the part below what the second stage
+# keeps (`chips/esp32s31/vendor/esp-idf/second-stage.toml`).
 #
 # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:152-155`
 # (`SOC_IRAM_LOW`/`SOC_DRAM_LOW 0x2F000000`, `SOC_IRAM_HIGH`/`SOC_DRAM_HIGH
@@ -151,37 +121,6 @@ sram = { access = "rwx", kind = "dma", cached = false }
 retained = { access = "rwx", kind = "retained", cached = false }
 flash-xip = { access = "rx", kind = "mapped", cached = true }
 psram = { access = "rwx", kind = "mapped", cached = true }
-
-# What the pinned second-stage bootloader keeps for itself.
-[boot-chain]
-# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
-# components/bootloader_support/src/bootloader_utility.c:800-849,
-# unpack_load_app under SOC_MMU_DI_VADDR_SHARED, asserts rom_index == 2.
-# This is the bundled espflash 4.7.0 S31 loader
-# (resources/bootloaders/manifest.yaml, defaults.idf_ref).
-# DROM/IROM share a window: both records may contain read-only data.
-mapped-segments = 2
-# The end of ESP-IDF's application memory map, `SRAM_START..SRAM_SEG_END`:
-# the bootstrap's SRAM ends here. The internal SRAM above it holds the
-# ROM's boot stacks and data (rom-rev0.toml) until stage two starts.
-#
-# SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/ld.hp_mem_defs:9`
-# (`SRAM_SEG_END 0x2F07AFC0`) and `memory.ld.in:19-23`
-# (`SRAM_SIZE = SRAM_SEG_END - SRAM_START`, without the ULP HP-memory reserve).
-application-sram-end = 0x2f07afc0
-# SOURCE: ESP-IDF 4d80c1b2
-# `components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in:39-64`
-# (usable end 0x2f07afb0 minus the 0x2000 stack, 0x5000 `dram_seg` and 0x7000
-# `iram_loader_seg`; asserted as `bootloader_iram_loader_seg_start`).
-second-stage-loader-start = 0x2f06cfb0
-# ESP-IDF keeps the tail of LP RAM as lp_reserved_seg: the RTC timer data
-# (RTC_TIMER_RESERVE_RTC, 24 bytes) + the bootloader's retained data + the
-# secure-boot fast-wake digest; the espflash bootloader this platform boots
-# through enables neither of the last two.
-#
-# SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/ld/esp32s31/memory.ld.in`
-# (lp_reserved_seg, RESERVE_RTC_MEM).
-retained-reserved-tail = 24
 
 # The bootstrap's `Flash::tune_120mhz` needs at least fifteen distinct 4-KiB
 # XIP pages.

@@ -2746,6 +2746,7 @@ version = "0.1.0"
 dependencies = [
  "oer-tools-chip-facts",
  "oer-tools-link-script",
+ "oer-tools-vendor-boot-chain",
  "syn 2.0.119",
  "tempfile",
 ]
@@ -3365,6 +3366,17 @@ dependencies = [
  "oer-tools-os-durable",
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
+]
+
+[[package]]
+name = "oer-tools-vendor-boot-chain"
+version = "0.1.0"
+dependencies = [
+ "md-5 0.11.0",
+ "oer-portable-wire",
+ "oer-tools-chip-facts",
+ "serde",
+ "toml",
 ]
 
 [[package]]

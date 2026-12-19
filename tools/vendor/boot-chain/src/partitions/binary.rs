@@ -1,9 +1,9 @@
-//! The binary partition table of the facts' rows
-//! ([`oer_tools_chip_facts::PartitionTable`], the one reader of the CSV),
-//! and the check of a binary table an ESP-IDF build writes.
+//! The binary partition table of a [`PartitionTable`]'s rows (the one
+//! reader of the CSV), and the check of a binary table an ESP-IDF build
+//! writes.
 //!
 //! Format facts only; this is an independent implementation, not an ESP-IDF port.
-//! SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7 (the esp32s31
+//! SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7 (the esp32c5
 //! artifacts.toml pin), components/partition_table/gen_esp32part.py:
 //! PartitionDefinition.STRUCT_FORMAT, ALIGNMENT and
 //! PartitionTable.{from_binary,to_binary}.
@@ -11,11 +11,13 @@
 //! esp_partition_info_t, ESP_PARTITION_MAGIC, ESP_PARTITION_MAGIC_MD5,
 //! ESP_PARTITION_MD5_OFFSET, ESP_PARTITION_TABLE_MAX_LEN and PART_FLAG_*.
 
-use std::fmt;
+use alloc::{format, string::String, vec, vec::Vec};
+use core::fmt;
 
 use md5::{Digest as _, Md5};
 use oer_portable_wire::{Reader, Writer};
-use oer_tools_chip_facts::{PartitionKind as Kind, PartitionTable};
+
+use super::{PartitionKind as Kind, PartitionTable};
 
 // SOURCE: gen_esp32part.py, MAX_PARTITION_LENGTH, MD5_PARTITION_BEGIN and
 // PartitionDefinition.STRUCT_FORMAT; esp_flash_partitions.h, ESP_PARTITION_MAGIC*.
@@ -84,7 +86,19 @@ impl fmt::Display for Error {
                 "partition table length {length} must be a nonzero multiple of 32, at most 0xc00"
             ),
             Self::TooMany => f.write_str("partition table has too many entries"),
-            Self::Wire(error) => write!(f, "partition field: {error:?}"),
+            Self::Wire(oer_portable_wire::Error::Truncated {
+                required,
+                remaining,
+            }) => write!(
+                f,
+                "partition field: {required} bytes needed, {remaining} left"
+            ),
+            Self::Wire(oer_portable_wire::Error::ValueOutOfRange) => {
+                f.write_str("partition field: a value out of its range")
+            }
+            Self::Wire(oer_portable_wire::Error::LengthOverflow) => {
+                f.write_str("partition field: a length overflows")
+            }
             Self::Magic(magic) => write!(f, "invalid partition magic 0x{magic:04x}"),
             Self::Md5Record => f.write_str("invalid or misplaced partition MD5 record"),
             Self::Md5Mismatch => f.write_str("partition MD5 mismatch"),
@@ -94,7 +108,7 @@ impl fmt::Display for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl core::error::Error for Error {}
 
 impl From<oer_portable_wire::Error> for Error {
     fn from(error: oer_portable_wire::Error) -> Self {
@@ -102,7 +116,7 @@ impl From<oer_portable_wire::Error> for Error {
     }
 }
 
-type TableResult<T> = std::result::Result<T, Error>;
+type TableResult<T> = core::result::Result<T, Error>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Entry {
@@ -121,7 +135,7 @@ impl Entry {
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(self.label.len());
-        let name = std::str::from_utf8(self.label.get(..length).ok_or(Error::Label)?)
+        let name = core::str::from_utf8(self.label.get(..length).ok_or(Error::Label)?)
             .map_err(|_| Error::Label)?;
         if name.is_empty() {
             return Err(Error::Label);
@@ -139,7 +153,7 @@ pub(super) struct Table {
 }
 
 impl Table {
-    /// The records of the facts' table `table`, in its order.
+    /// The records of `table`, in its order.
     pub(super) fn of(table: &PartitionTable) -> TableResult<Self> {
         let mut entries = Vec::new();
         for partition in table.partitions() {

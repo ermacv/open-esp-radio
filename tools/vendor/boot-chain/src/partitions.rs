@@ -1,22 +1,59 @@
-//! The partition table images boot with: the one reader of its CSV.
+//! The partitions: the table an image boots with, its format and the
+//! meaning of its OTA data. A fact of the vendor's SDK, not of the chip.
+//!
+//! The table's content is the chip's one CSV beside its second stage
+//! ([`file`]); this module is the one reader of that CSV
+//! ([`PartitionTable::of`]), the writer and reader of its binary form with
+//! its MD5 ([`PartitionTable::binary`], [`check_binary`]) and the OTA data
+//! that selects an application slot ([`ota_selection`]).
 //!
 //! Format facts only; this is an independent implementation, not an
 //! ESP-IDF port.
-//! SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7 (the esp32s31
+//! SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7 (the esp32c5
 //! artifacts.toml pin), components/partition_table/gen_esp32part.py:
 //! PartitionDefinition (its CSV columns), FLAGS, TYPES, SUBTYPES,
 //! ALIGNMENT and parse_int.
 //! SOURCE: the same pin, components/bootloader_support/include/esp_flash_partitions.h:
 //! PART_TYPE_*, PART_SUBTYPE_DATA_OTA and PART_FLAG_*.
 //!
-//! A table the facts take holds exactly one application partition and
-//! exactly one OTA data partition, and ends inside the module's flash
-//! ([`PartitionTable::of`]). The image pipeline writes the binary table
-//! (its records and their MD5) from these rows.
+//! A table holds exactly one application partition and exactly one OTA
+//! data partition, and ends inside the flash its reader names
+//! ([`PartitionTable::of`]).
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
-use crate::{Error, Result};
+use oer_tools_chip_facts::{Error, Result, Source};
+
+mod binary;
+mod ota;
+
+pub use ota::{OTA_DATA_BYTES, ota_selection};
+
+/// The partition table of chip `chip`, relative to the root: its one table,
+/// beside its second stage.
+pub fn file(chip: &str) -> String {
+    format!("{}/partitions/applications.csv", crate::directory(chip))
+}
+
+/// The partition table of chip `chip` that `source` reads, ending at or
+/// below `flash_bytes`, the module's flash.
+pub fn read(source: &mut dyn Source, chip: &str, flash_bytes: u64) -> Result<PartitionTable> {
+    let file = file(chip);
+    let text = source.read(&file)?;
+    PartitionTable::of(&file, &text, flash_bytes)
+}
+
+/// Fails unless `bytes` are a binary partition table: its records, their
+/// MD5 and its end marker.
+pub fn check_binary(bytes: &[u8]) -> Result<()> {
+    binary::Table::from_binary(bytes)
+        .map(drop)
+        .map_err(|error| Error::from(error.to_string()))
+}
 
 /// A label's bytes in the binary record.
 // SOURCE: esp_flash_partitions.h, esp_partition_info_t.label[16].
@@ -186,6 +223,14 @@ impl PartitionTable {
     /// The OTA data partition, which selects the application slot.
     pub fn otadata(&self) -> &Partition {
         &self.otadata
+    }
+
+    /// The binary form of the table: its records in the table's order and
+    /// their MD5 record.
+    pub fn binary(&self) -> Result<Vec<u8>> {
+        binary::Table::of(self)
+            .and_then(|table| table.to_binary())
+            .map_err(|error| Error::from(error.to_string()))
     }
 
     /// Every partition, in the table's order.
@@ -446,6 +491,63 @@ mod tests {
                 .to_string()
                 .contains("a second partition `nvs`")
         );
+    }
+
+    #[test]
+    fn the_table_encodes_its_rows_and_their_md5() {
+        let table = PartitionTable::of(
+            "table.csv",
+            "# Name, Type, SubType, Offset, Size, Flags\n\
+             nvs, data, nvs, 0x9000, 0x4000,\n\
+             otadata, data, ota, 0xd000, 0x2000,\n\
+             ota_0, app, ota_0, 0x10000, 0x100000,\n",
+            FLASH,
+        )
+        .unwrap();
+        let binary = table.binary().unwrap();
+        // Three 32-byte records in the table's order, then the MD5 record and
+        // erased flash.
+        assert_eq!(binary.len(), 0xc00);
+        assert_eq!(&binary[..2], &[0xaa, 0x50]);
+        assert_eq!(&binary[12..15], b"nvs");
+        assert_eq!(&binary[32 + 12..32 + 19], b"otadata");
+        assert_eq!(&binary[64 + 12..64 + 17], b"ota_0");
+        assert_eq!(&binary[96..98], &[0xeb, 0xeb]);
+        check_binary(&binary).unwrap();
+    }
+
+    #[test]
+    fn only_a_binary_partition_table_is_one() {
+        let table = PartitionTable::of("t.csv", TABLE, FLASH).unwrap();
+        check_binary(&table.binary().unwrap()).unwrap();
+        assert!(check_binary(b"application").is_err());
+        assert!(check_binary(&[0xff; 0xc00]).is_err());
+    }
+
+    #[test]
+    fn a_chip_s_table_is_read_from_beside_its_second_stage() {
+        struct One;
+        impl Source for One {
+            fn read(&mut self, path: &str) -> Result<String> {
+                match path {
+                    "chips/chip-x/vendor/esp-idf/partitions/applications.csv" => Ok(TABLE.into()),
+                    other => Err(format!("{other} is not here").into()),
+                }
+            }
+            fn files(&mut self, _: &str) -> Result<Vec<String>> {
+                Ok(Vec::new())
+            }
+        }
+        let table = read(&mut One, "chip-x", FLASH).unwrap();
+        assert_eq!(
+            table.file,
+            "chips/chip-x/vendor/esp-idf/partitions/applications.csv"
+        );
+        assert_eq!(table.application().name, "ota_0");
+        assert!(read(&mut One, "chip-x", 8 << 20).is_err());
+        assert!(read(&mut One, "chip-y", FLASH).is_err());
+        let s31 = read(&mut crate::tracked::Tracked, "esp32s31", FLASH).unwrap();
+        assert_eq!(s31.application().offset, 0x10000);
     }
 
     #[test]
