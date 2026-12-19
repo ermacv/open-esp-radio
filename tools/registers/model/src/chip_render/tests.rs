@@ -776,3 +776,11 @@ fn a_pointer_to_a_member_writes_the_member_s_address() {
         "{rust}"
     );
 }
+
+#[test]
+fn the_source_words_hold_a_bit_per_interrupt_source() {
+    assert!(rendered().contains("pub const INTERRUPT_SOURCE_WORDS: usize = 1;"));
+    for (count, words) in [(1, 1), (32, 1), (33, 2), (169, 6)] {
+        assert_eq!(super::source_words(count), words, "{count}");
+    }
+}

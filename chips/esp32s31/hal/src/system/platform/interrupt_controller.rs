@@ -100,9 +100,9 @@ use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
-/// The interrupt matrix's source count, the register model's
-/// `interrupt-sources`: every source number is below it.
-pub use oer_chips_esp32s31_pac::INTERRUPT_SOURCES as SOURCE_COUNT;
+/// The 32-bit words that hold a bit per interrupt matrix source, from the
+/// register model's `interrupt-sources`.
+pub use oer_chips_esp32s31_pac::INTERRUPT_SOURCE_WORDS as SOURCE_WORDS;
 
 /// Controller geometry generated from the chip facts, shared with runtime
 /// vector generation. Lines below `LINES.first` are reserved core-local inputs.

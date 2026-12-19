@@ -37,9 +37,7 @@ use oer_portable_diagnostics::fault::Record;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_diagnostics::fault::{Class, Domain};
 
-/// The interrupt matrix's sources, in 32-bit words.
-pub const SOURCE_WORDS: usize =
-    oer_chips_esp32s31_hal::system::platform::interrupt_controller::SOURCE_COUNT.div_ceil(32);
+pub use oer_chips_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
 const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
     panic!("every source number the words hold fits a u16");
 };
