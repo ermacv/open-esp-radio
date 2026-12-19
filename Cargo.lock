@@ -3353,7 +3353,6 @@ name = "oer-tools-test-layers"
 version = "0.1.0"
 dependencies = [
  "cargo-platform",
- "oer-tools-chip-facts",
  "oer-tools-image-build",
  "oer-tools-os-durable",
  "oer-tools-os-process",
@@ -3450,7 +3449,6 @@ dependencies = [
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
  "oer-tools-repository-checkout",
- "toml",
 ]
 
 [[package]]

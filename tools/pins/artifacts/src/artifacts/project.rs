@@ -61,15 +61,6 @@ impl Project {
         crate::manifest(&self.0)
     }
 
-    /// The chip's ROM as its profile's `[rom]` names it: the pinned ROM
-    /// ELF's artifact id and the reviewed summaries of the ROM functions its
-    /// images call, relative to the root; `None` for a chip without one.
-    pub fn rom(&self, root: &Path) -> Result<Option<oer_tools_chip_facts::Rom>> {
-        Ok(oer_tools_chip_profile::Profile::load(&Host, root, &self.0)?
-            .facts
-            .rom)
-    }
-
     /// The chip's registry of reviewed vendor-function fingerprints.
     pub fn provenance_registry(&self) -> String {
         format!("{CHIPS}/{}/vendor/facts/provenance.toml", self.0)

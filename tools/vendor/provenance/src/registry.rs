@@ -21,8 +21,7 @@
 //! the function's one pinned copy; a function several pinned artifacts
 //! define (the ROM's copy and a library's, which may handle the same
 //! register bits differently) must be cited by its copy, and a bare name of
-//! one is an error. The platform's ROM function summaries cite the ROM's
-//! copy. Accepting a copy no citation names any longer removes its
+//! one is an error. Accepting a copy no citation names any longer removes its
 //! registration.
 use crate::Result;
 use oer_tools_analysis_function_identity::fingerprint::Function;
@@ -37,7 +36,7 @@ fn registry_path(root: &Path, chip: &str) -> Result<String> {
 }
 
 /// Sources scanned for `SOURCE:` blocks: Rust files, with `#` comments TOML
-/// files such as the platform's ROM function summaries, and Markdown, such as
+/// files, and Markdown, such as
 /// the recovered facts of each chip's `notes/`.
 const PRODUCTION: [&str; 4] = ["protocols", "portable", "chips", "firmware"];
 
@@ -287,34 +286,6 @@ fn production_words(
     Ok(())
 }
 
-/// The function names of the platform's ROM summaries at `path`: each one
-/// cites its function whatever the name's shape (`memset` is code there, not
-/// prose). No file, no names.
-fn summary_names(
-    fs: &dyn oer_tools_os_durable::FileSystem,
-    path: &Path,
-) -> Result<BTreeSet<String>> {
-    let Ok(text) = oer_tools_os_durable::inputs::Inputs::default().read_to_string(fs, path) else {
-        return Ok(BTreeSet::new());
-    };
-    let table: toml::Table =
-        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut names = BTreeSet::new();
-    for function in table
-        .get("function")
-        .and_then(|f| f.as_array())
-        .into_iter()
-        .flatten()
-    {
-        let name = function
-            .get("name")
-            .and_then(|n| n.as_str())
-            .ok_or_else(|| format!("{}: a [[function]] without a name", path.display()))?;
-        names.insert(name.to_owned());
-    }
-    Ok(names)
-}
-
 /// Every function of every fetched vendor artifact of `chip`, by artifact,
 /// and the name of every symbol they define.
 #[allow(clippy::type_complexity, reason = "read once and split by the survey")]
@@ -431,15 +402,6 @@ fn survey(parent: oer_tools_os_process::Parent, root: &Path, chip: &str) -> Resu
         &mut bare_at,
     );
 
-    if let Some(rom) = scanned.rom(root)?
-        && let Some(summaries) = rom.summaries
-    {
-        rom_summary_citations(
-            summary_names(&oer_tools_os_durable::Host, &root.join(summaries))?,
-            &rom.elf,
-            &mut qualified,
-        );
-    }
     let known: BTreeSet<&str> = current
         .keys()
         .map(|(_, _, name)| name.as_str())
@@ -593,21 +555,6 @@ fn split_forms(
         bare_at.push((location, BTreeSet::from([symbol])));
     }
     qualified
-}
-
-/// Cite the ROM's copy (`rom_elf`, the chip's pinned ROM ELF) of every
-/// function a ROM summary `names`: a summary describes the ROM's code.
-fn rom_summary_citations(
-    names: BTreeSet<String>,
-    rom_elf: &str,
-    qualified: &mut BTreeMap<String, BTreeSet<(String, String)>>,
-) {
-    for name in names {
-        qualified
-            .entry(name)
-            .or_default()
-            .insert((rom_elf.to_owned(), String::new()));
-    }
 }
 
 /// A violation for every bare citation of a function several pinned

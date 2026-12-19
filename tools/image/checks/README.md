@@ -44,14 +44,11 @@ they do not fail a build.
 The runtime shares its analysis with the task and interrupt checks; bootstrap
 shares its analysis between the frame and bootstrap-stack checks.
 
-Both runtime and bootstrap outcomes export the ROM summaries their analyses
-applied and the frame coverage reviews (their symbols) their stack checks
-applied. The reviews are the chip's, rendered in memory from its tracked
+Both runtime and bootstrap outcomes export the frame coverage reviews
+(their symbols) their stack checks applied. The reviews are the chip's, rendered in memory from its tracked
 facts with every hart, whatever harts an image runs; a chip without a
 secondary hart has no secondary entries' review
-(`stack::CoveragePolicy::of`); the pipeline passes them in `CheckInput`. The image bundle records each union, so the catalog's
-stale-summary audit includes summaries used only during bootstrap, and
-an audit over every image of the chips sharing the family's reviews fails on a
+(`stack::CoveragePolicy::of`); the pipeline passes them in `CheckInput`. The image bundle records their union, so an audit over every image of the chips sharing the family's reviews fails on a
 review none of them applied.
 
 The stack and interrupt checks also fail when a root's walk, which follows

@@ -315,11 +315,10 @@ pub(crate) fn explained(elf: &[u8]) -> oer_tools_image_stack::taken::Fact {
 pub(crate) fn fixture(
     elf: Vec<u8>,
     companions: &[&[u8]],
-    summaries: &[Summary],
     contract: Option<Contract>,
 ) -> Result<Image> {
     let taken = explained(&elf);
-    Image::new(elf, companions, summaries, contract, &taken, &[])
+    Image::new(elf, companions, contract, &taken, &[])
 }
 
 /// [`image`] of `code` whose link holds `unit` as well, a unit of the link
@@ -328,11 +327,11 @@ pub(crate) fn image_without(code: &[Code], unit: oer_tools_image_stack::taken::U
     let elf = executable(code, &[]);
     let mut taken = explained(&elf);
     taken.units.push(unit);
-    Image::new(elf, &[], &[], None, &taken, &[]).unwrap()
+    Image::new(elf, &[], None, &taken, &[]).unwrap()
 }
 
 pub(crate) fn image(code: &[Code], data: &[(&str, u32, u32)]) -> Image {
-    fixture(executable(code, data), &[], &[], None).unwrap()
+    fixture(executable(code, data), &[], None).unwrap()
 }
 
 /// The symbols a fixture image links for hart `hart`'s task stack of
@@ -364,7 +363,7 @@ fn bootstrap_stack_image(code: &[Code], bytes: u32) -> Image {
 }
 
 pub(crate) fn from_bytes(elf: Vec<u8>) -> Image {
-    fixture(elf, &[], &[], None).unwrap()
+    fixture(elf, &[], None).unwrap()
 }
 
 mod frame_limits {
@@ -616,54 +615,15 @@ pub(crate) fn policy_with(policy: &str, reviews: &str) -> (CoveragePolicy, Stack
 }
 
 #[test]
-fn bootstrap_exports_a_rom_summary_the_runtime_does_not_apply_and_its_coverage_reviews() {
+fn bootstrap_exports_the_coverage_reviews_its_stack_check_applies() {
     use crate::{Check, CheckInput, Gates};
-
-    const ROM: u32 = 0x3000;
-    let rom = executable_at(
-        ROM,
-        &[Code {
-            name: "rom_dispatch",
-            words: vec![LOAD_SLOT, CALL_A5, RET],
-            frame: Some(0),
-        }],
-        &[],
-    );
-    let summaries = [Summary {
-        name: "rom_dispatch".into(),
-        address: Address::new(ROM),
-        frame: 0,
-        calls: vec![],
-    }];
-    let runtime = fixture(
-        executable(
-            &[Code {
-                name: "runtime_main",
-                words: vec![RET],
-                frame: Some(0),
-            }],
-            &[],
-        ),
-        &[&rom],
-        &summaries,
-        None,
-    )
-    .expect("the synthetic runtime is valid");
-    assert!(runtime.analysis.summaries.is_empty());
 
     let StackBounds { bottom, top } = StackBounds::bootstrap().unwrap();
     let bootstrap = executable(
         &[
             Code {
                 name: "runtime_main",
-                words: vec![
-                    SP_DOWN_16,
-                    SAVE_RA,
-                    call(TEXT + 8, ROM),
-                    LOAD_RA,
-                    SP_UP_16,
-                    RET,
-                ],
+                words: vec![SP_DOWN_16, SAVE_RA, LOAD_RA, SP_UP_16, RET],
                 frame: Some(16),
             },
             Code {
@@ -736,8 +696,8 @@ flash-xip = { access = "rx", kind = "mapped", cached = true }
         installed: &[],
     };
     for checks in [&[Check::Stack][..], &[Check::Frames][..]] {
-        let image = fixture(bootstrap.clone(), &[&rom], &summaries, None)
-            .expect("the synthetic bootstrap is valid");
+        let image =
+            fixture(bootstrap.clone(), &[], None).expect("the synthetic bootstrap is valid");
         let mut laps = oer_tools_image_report::steps::Laps::start(input.clock);
         let outcome = Gates::of(checks)
             .bootstrap_image(&input, image, &mut laps)
@@ -757,7 +717,6 @@ flash-xip = { access = "rx", kind = "mapped", cached = true }
                 .all(|step| step.took == std::time::Duration::from_millis(1))
         );
         assert!(outcome.results.iter().all(|(_, result)| result.passes()));
-        assert_eq!(outcome.rom_summaries, ["rom_dispatch".to_owned()].into());
         // Only the stack check applies the coverage review.
         assert_eq!(
             outcome.coverage_reviews.is_empty(),
@@ -1744,7 +1703,6 @@ fn a_root_that_reaches_forbidden_rom_fails() {
                 &named(&stack(0, 0, 1024)),
             ),
             &[&rom],
-            &[],
             None,
         )
         .expect("the synthetic image is valid")

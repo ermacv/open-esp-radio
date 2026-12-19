@@ -10,7 +10,6 @@ description = "The pins of a chip's vendor artifacts: the one reader of artifact
 
 [dependencies]
 oer-tools-chip-profile = { path = "../../chip/profile" }
-oer-tools-chip-facts = { path = "../../chip/facts" }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 oer-tools-os-process = { path = "../../os/process" }
@@ -20,4 +19,5 @@ oer-tools-os-durable = { path = "../../os/durable" }
 workspace = true
 
 [dev-dependencies]
+oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }

@@ -17,7 +17,6 @@ oer-tools-analysis-elf = { path = "../../analysis/elf" }
 oer-tools-analysis-function-identity = { path = "../../analysis/function-identity" }
 oer-tools-registers-model = { path = "../../registers/model" }
 oer-tools-pins-artifacts = { path = "../../pins/artifacts" }
-toml = { workspace = true }
 
 [dev-dependencies]
 oer-portable-address-space = { path = "../../../portable/address-space" }

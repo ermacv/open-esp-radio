@@ -69,7 +69,6 @@ pub(crate) fn partial(partial: u32) -> InterruptStacks {
             bytes: None,
             partial,
         }],
-        summaries: BTreeSet::new(),
         handlers: Vec::new(),
         names: BTreeMap::new(),
         image_refusals: Vec::new(),

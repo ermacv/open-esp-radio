@@ -2429,22 +2429,6 @@ fn a_summary_the_image_does_not_reach_is_unused() {
 }
 
 #[test]
-fn the_platform_rom_summaries_parse() {
-    let sources = [include_str!(
-        "../../../../chips/esp32s31/facts/rom-functions.toml"
-    )];
-    assert!(!sources.is_empty());
-    for text in sources {
-        assert!(
-            parse_summaries(text)
-                .unwrap()
-                .iter()
-                .any(|s| s.name == "memset")
-        );
-    }
-}
-
-#[test]
 fn only_data_neither_writable_nor_executable_reads_as_constant() {
     let elf = image(
         &[Symbol {
