@@ -1414,7 +1414,7 @@ fn the_repository_policies_load_with_their_chips_reviews() {
         if policy.stacks().is_ok() {
             // The chip's reviews explain every vector entry of its facts,
             // which no compiler frame record covers.
-            let reviews = CoveragePolicy::of(&chip.facts).unwrap();
+            let reviews = CoveragePolicy::of(&chip.facts.id).unwrap();
             let vectors = oer_tools_chip_facts::Vectors::of(&chip.facts).unwrap();
             for entry in oer_tools_chip_facts::roots::entry_symbols(&vectors) {
                 assert!(
@@ -1427,6 +1427,50 @@ fn the_repository_policies_load_with_their_chips_reviews() {
             }
         }
     }
+}
+
+#[test]
+fn the_reviews_are_the_chips_whatever_harts_an_image_runs() {
+    // The chip's reviews cover its secondary entries.
+    let reviews = CoveragePolicy::of("esp32s31").unwrap();
+    let secondary = oer_tools_chip_facts::Vectors::secondary_entry(1);
+    assert!(
+        reviews
+            .reviewed
+            .iter()
+            .any(|review| review.symbols.contains(&secondary))
+    );
+    // Facts with one hart render reviews that parse, without the
+    // secondary entries' review.
+    let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
+    let vectors = oer_tools_chip_facts::Vectors::of(&facts).unwrap();
+    let one = vectors.clone().used_by(1 << vectors.boot_hart).unwrap();
+    let narrowed = CoveragePolicy::rendered("esp32s31", &one).unwrap();
+    assert!(
+        narrowed
+            .reviewed
+            .iter()
+            .all(|review| { !review.symbols.is_empty() && !review.symbols.contains(&secondary) })
+    );
+    assert_eq!(
+        narrowed.reviewed.len().checked_add(1),
+        Some(reviews.reviewed.len())
+    );
+}
+
+#[test]
+fn an_audit_refuses_a_policy_without_every_harts_stacks() {
+    let (reviews, policy) = policy_with(
+        "schema = 6\nmax_move_bytes = 4096\nanalysis_stack_bytes = 1024\n",
+        "",
+    );
+    let error = StackAudit::of(&reviews, &image_with_stack(1024), &policy, &[])
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("needs every hart's stacks"),
+        "{error}"
+    );
 }
 
 mod cores {

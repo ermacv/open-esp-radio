@@ -44,7 +44,7 @@ pub fn remeasure(
     } else {
         policy.runtime_stacks()
     };
-    let reviews = crate::stack::CoveragePolicy::of(&profile.facts)?;
+    let reviews = crate::stack::CoveragePolicy::of(&profile.facts.id)?;
     let audit = crate::stack::StackAudit::of(&reviews, &image, policy, &tasks)?;
     for stack in &audit.stacks {
         task(&mut measured, &image, stack)?;

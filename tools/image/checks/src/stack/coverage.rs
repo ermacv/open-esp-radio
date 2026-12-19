@@ -62,20 +62,28 @@ pub struct Coverage {
 }
 
 impl CoveragePolicy {
-    /// The reviews of the chip of `facts`: the family's hand-written
-    /// reviews with the chip's vector and secondary entries and the
-    /// bootstrap's text labels, rendered in memory
-    /// (`oer_tools_chip_render::stacks::coverage`).
-    pub fn of(facts: &oer_tools_chip_facts::Facts) -> Result<Self> {
+    /// The reviews of the tracked chip `chip`, every hart of it, whatever
+    /// harts an image runs: the family's hand-written reviews with the
+    /// chip's vector and secondary entries and the bootstrap's text labels,
+    /// rendered in memory (`oer_tools_chip_render::stacks::coverage`). A
+    /// review of an entry an image does not link applies to nothing.
+    pub fn of(chip: &str) -> Result<Self> {
+        let (facts, _) =
+            oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
         let vectors =
-            oer_tools_chip_facts::Vectors::of(facts).map_err(|error| error.to_string())?;
+            oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
+        Self::rendered(chip, &vectors)
+    }
+
+    /// The reviews rendered for `vectors` of `chip`.
+    pub(crate) fn rendered(chip: &str, vectors: &oer_tools_chip_facts::Vectors) -> Result<Self> {
         let symbols = oer_tools_chip_facts::sections::family()
             .map_err(|error| error.to_string())?
             .link
             .symbols;
-        let source = oer_tools_chip_render::stacks::coverage(&vectors, &symbols)
+        let source = oer_tools_chip_render::stacks::coverage(vectors, &symbols)
             .map_err(|error| error.to_string())?;
-        Self::parse(&format!("{}'s stack coverage", facts.id), &source)
+        Self::parse(&format!("{chip}'s stack coverage"), &source)
     }
 
     /// The reviews in `source`, which `origin` names in a refusal.

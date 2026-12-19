@@ -46,7 +46,9 @@ shares its analysis between the frame and bootstrap-stack checks.
 
 Both runtime and bootstrap outcomes export the ROM summaries their analyses
 applied and the frame coverage reviews (their symbols) their stack checks
-applied. The reviews are the chip's, rendered in memory from its facts
+applied. The reviews are the chip's, rendered in memory from its tracked
+facts with every hart, whatever harts an image runs; a chip without a
+secondary hart has no secondary entries' review
 (`stack::CoveragePolicy::of`); the pipeline passes them in `CheckInput`. The image bundle records each union, so the catalog's
 stale-summary audit includes summaries used only during bootstrap, and
 an audit over every image of the chips sharing the family's reviews fails on a

@@ -118,6 +118,13 @@ pub fn coverage(vectors: &Vectors, symbols: &LinkSymbols) -> Result<String> {
         .map(|symbol| format!("{symbol:?}"))
         .collect::<Vec<_>>()
         .join(", ");
+    // Harts without a secondary have no secondary entries: their review
+    // would name no symbol, so it is left out.
+    let template = if secondaries.is_empty() {
+        without_review(template, "\"@secondary-entries\"")?
+    } else {
+        template.into()
+    };
     // The labels the bootstrap's `text` span defines at its start: its
     // marks and its first bound (the family's `[[sections]]`).
     if !template.contains("\"@bootstrap-text\"") {
@@ -150,10 +157,81 @@ pub fn coverage(vectors: &Vectors, symbols: &LinkSymbols) -> Result<String> {
     ))
 }
 
+/// `template` without the `[[reviewed]]` table whose text holds `marker`.
+fn without_review(template: &str, marker: &str) -> Result<String> {
+    const TABLE: &str = "[[reviewed]]";
+    let at = template
+        .find(marker)
+        .ok_or_else(|| format!("the reviews have no {marker}"))?;
+    let (before, after) = template.split_at(at);
+    let start = before
+        .rfind(TABLE)
+        .ok_or_else(|| format!("{marker} lies in no `{TABLE}`"))?;
+    let end = match after.find(TABLE) {
+        Some(next) => at
+            .checked_add(next)
+            .ok_or("the reviews' length overflows")?,
+        None => template.len(),
+    };
+    let kept: [&str; 2] = [
+        template.get(..start).unwrap_or_default(),
+        template.get(end..).unwrap_or_default(),
+    ];
+    Ok(kept.concat())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use oer_tools_chip_facts::tracked;
+
+    #[test]
+    fn the_reviews_of_one_hart_leave_out_the_secondary_entries_review() {
+        let (facts, _) = tracked::facts("esp32s31").expect("chip facts");
+        let vectors = Vectors::of(&facts).expect("vector geometry");
+        let symbols = oer_tools_chip_facts::sections::family()
+            .expect("the family's sections")
+            .link
+            .symbols;
+        let every = coverage(&vectors, &symbols).expect("the chip's reviews");
+        let one = coverage(
+            &vectors
+                .clone()
+                .used_by(1 << vectors.boot_hart)
+                .expect("the boot hart alone"),
+            &symbols,
+        )
+        .expect("the reviews of one hart");
+        let secondary = Vectors::secondary_entry(1);
+        assert!(every.contains(&format!("{secondary:?}")), "{every}");
+        assert!(!one.contains(&secondary), "{one}");
+        assert!(!one.contains("@secondary-entries"), "{one}");
+        assert!(!one.contains("symbols = []"), "{one}");
+        // Only the secondary review goes: every other review stays.
+        assert_eq!(
+            one.matches("[[reviewed]]").count().checked_add(1),
+            Some(every.matches("[[reviewed]]").count()),
+        );
+    }
+
+    #[test]
+    fn a_review_is_left_out_from_its_table_to_the_next() {
+        let template = "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+                        [[reviewed]]\nsymbols = [\"@x\"]\n\n\
+                        [[reviewed]]\nsymbols = [\"b\"]\n";
+        assert_eq!(
+            without_review(template, "\"@x\"").unwrap(),
+            "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+             [[reviewed]]\nsymbols = [\"b\"]\n",
+        );
+        assert_eq!(
+            without_review(template, "\"b\"").unwrap(),
+            "schema = 1\n[[reviewed]]\nsymbols = [\"a\"]\n\n\
+             [[reviewed]]\nsymbols = [\"@x\"]\n\n",
+        );
+        assert!(without_review(template, "\"@y\"").is_err());
+        assert!(without_review("symbols = [\"@x\"]", "\"@x\"").is_err());
+    }
 
     #[test]
     fn an_optimized_generated_table_can_observe_an_omitted_guard() {
