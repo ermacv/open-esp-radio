@@ -326,7 +326,7 @@ the other bin of a probe package and the bootstrap link normally, without
 analysis or generated placement files.
 
 The specification names the repository, chip contract and stack policy;
-the analysis loads that chip's pinned ROM and summaries exactly as the check does.
+the analysis loads that chip's pinned ROM exactly as the check does.
 The linker compares whole selected sections with the same free-SRAM measurement
 before its second invocation. An analysis error, an unrepresentable script name
 or insufficient SRAM fails the link. A diagnostic's partial stack still supplies

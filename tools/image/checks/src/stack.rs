@@ -498,7 +498,7 @@ impl Image {
                 control.checkpoint(1)?;
                 entries.push((hart, entry));
             }
-            let unknown = analyze(&facts, &companions, &[], &dwarf, &mut control)?;
+            let unknown = analyze(&facts, &companions, &dwarf, &mut control)?;
             for (&address, function) in &unknown.functions {
                 if function.limit_events != [0; 2] {
                     preliminary.insert(address, function.limit_events);
@@ -517,7 +517,6 @@ impl Image {
         let analysis = oer_tools_image_stack::analyze_with_traps(
             &facts,
             &companions,
-            &[],
             &dwarf,
             traps.semantics,
             &mut control,

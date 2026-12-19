@@ -123,7 +123,7 @@ fn split_dispatch_unites_every_proved_base_and_closes_the_common_cfg() {
             .iter()
             .all(oer_tools_analysis_riscv_analysis::closes_local_graph)
     );
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].complete);
     assert_eq!(
         analysis.bound(at(TEXT)).unwrap().bytes,
@@ -345,11 +345,7 @@ fn the_displaced_state_dispatch_proves_a_table_and_closes_the_stack_graph() {
         }]
     );
     assert_eq!(
-        analyze(&elf, &[], &[])
-            .unwrap()
-            .bound(at(TEXT))
-            .unwrap()
-            .bytes,
+        analyze(&elf, &[]).unwrap().bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(0))
     );
 }

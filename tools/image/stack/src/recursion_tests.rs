@@ -75,7 +75,7 @@ fn tagged_dispatch(tag: i32, width: u32) -> Vec<u8> {
 #[test]
 fn a_recursive_stack_byte_selects_a_terminal_branch() {
     let elf = executable(&[byte_phase(1, false)]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(64)));
@@ -87,7 +87,7 @@ fn a_recursive_stack_byte_selects_a_terminal_branch() {
 
 #[test]
 fn a_recursive_stack_word_selects_a_terminal_jump_table_arm() {
-    let analysis = analyze(&tagged_dispatch(2, 2), &[], &[]).unwrap();
+    let analysis = analyze(&tagged_dispatch(2, 2), &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(
         analysis.bound(at(TEXT)).unwrap().bytes,
@@ -98,7 +98,7 @@ fn a_recursive_stack_word_selects_a_terminal_jump_table_arm() {
 #[test]
 fn a_tag_that_still_recurses_does_not_prove_a_bound() {
     for elf in [executable(&[byte_phase(0, false)]), tagged_dispatch(0, 2)] {
-        let analysis = analyze(&elf, &[], &[]).unwrap();
+        let analysis = analyze(&elf, &[]).unwrap();
         assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
         assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
     }
@@ -106,7 +106,7 @@ fn a_tag_that_still_recurses_does_not_prove_a_bound() {
 
 #[test]
 fn a_partial_payload_write_leaves_the_unwritten_bytes_unknown() {
-    let analysis = analyze(&tagged_dispatch(2, 1), &[], &[]).unwrap();
+    let analysis = analyze(&tagged_dispatch(2, 1), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -114,7 +114,7 @@ fn a_partial_payload_write_leaves_the_unwritten_bytes_unknown() {
 #[test]
 fn every_unfolded_frame_keeps_its_nonrecursive_callees() {
     let elf = executable(&[byte_phase(1, true), leaf(Some(96))]);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     assert_eq!(
         analysis.bound(at(TEXT)).unwrap().bytes,
         Some(Offset::new(160))
@@ -203,7 +203,7 @@ fn a_proven_direct_recursion_does_not_hide_another_cycle() {
         ],
         frame: Some(16),
     };
-    let analysis = analyze(&executable(&[byte_phase(1, true), helper]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[byte_phase(1, true), helper]), &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let bound = analysis.bound(at(TEXT)).unwrap();
     assert_eq!(bound.bytes, None);
@@ -218,7 +218,7 @@ fn a_proven_direct_recursion_does_not_hide_another_cycle() {
 fn an_indirect_self_call_is_not_a_proven_terminal_edge() {
     let mut symbol = byte_phase(1, true);
     symbol.words[8] = CALL_A5;
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(analysis.functions[&at(TEXT)].terminal_recursive_callees);
     let mut resolutions = Resolutions::new();
     resolutions.add(at(TEXT + 32), Fact::FieldType, [TEXT].map(at));
@@ -240,7 +240,7 @@ fn an_unknown_alias_store_discards_a_recursive_payload() {
     symbol.words.insert(7, immediate(0x13, 0, 11, 2, 2));
     symbol.words[8] = call(TEXT + 32, TEXT);
     symbol.words[3] = branch_nonzero(12, 24);
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -251,7 +251,7 @@ fn a_path_bypassing_the_payload_store_cannot_borrow_another_paths_fact() {
     symbol.words.insert(5, branch_nonzero(10, 8));
     symbol.words[8] = call(TEXT + 32, TEXT);
     symbol.words[3] = branch_nonzero(12, 24);
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -262,7 +262,7 @@ fn a_later_byte_store_replaces_the_terminal_tag() {
     symbol.words.insert(6, store(0, 0, 2, 9));
     symbol.words[8] = call(TEXT + 32, TEXT);
     symbol.words[3] = branch_nonzero(12, 24);
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -271,7 +271,7 @@ fn a_later_byte_store_replaces_the_terminal_tag() {
 fn a_local_cycle_leaves_the_recursive_specialization_unknown() {
     let mut symbol = byte_phase(1, false);
     symbol.words[5] = 0x0000_006f; // jal zero, 0
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -280,7 +280,7 @@ fn a_local_cycle_leaves_the_recursive_specialization_unknown() {
 fn the_local_instruction_limit_never_turns_into_a_proof() {
     let mut symbol = byte_phase(1, false);
     symbol.words.extend([0x0000_0013; 1024]);
-    let analysis = analyze(&executable(&[symbol]), &[], &[]).unwrap();
+    let analysis = analyze(&executable(&[symbol]), &[]).unwrap();
     assert!(!analysis.functions[&at(TEXT)].terminal_recursive_callees);
     assert_eq!(analysis.bound(at(TEXT)).unwrap().bytes, None);
 }
@@ -437,7 +437,7 @@ fn dispatch(form: Form, head: &[u32], base: TableBase, arm: &[u32], zero: bool) 
 
 /// Whether the self-call is proven terminal, and the bound.
 fn answer(elf: &[u8]) -> (bool, Option<u64>) {
-    let analysis = analyze(elf, &[], &[]).unwrap();
+    let analysis = analyze(elf, &[]).unwrap();
     (
         analysis.functions[&at(TEXT)].terminal_recursive_callees,
         analysis

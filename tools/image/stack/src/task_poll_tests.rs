@@ -41,7 +41,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
     let polls = instances(&elf, "poll_task");
     // The unpolled task's boundary is not linked.
     assert_eq!(polls.len(), 2);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let resolutions = task_polls(&elf, &analysis, true).unwrap();
     let sites = task_poll_sites(&resolutions);
     // Every task poll is a direct call of one marked boundary, which is the
@@ -82,7 +82,7 @@ fn the_direct_task_polls_are_the_cut_and_their_bound_assumes_nothing() {
 fn a_renamed_boundary_is_found_by_its_mark() {
     let renamed = fixture("executor-renamed");
     let found = |elf: &[u8]| {
-        let analysis = analyze(elf, &[], &[]).unwrap();
+        let analysis = analyze(elf, &[]).unwrap();
         let resolutions = task_polls(elf, &analysis, true).unwrap();
         (
             task_poll_sites(&resolutions).len(),
@@ -98,7 +98,7 @@ fn an_inlined_boundary_fails_the_analysis() {
     // The executor's polls no longer call a boundary: its tasks' code would
     // count as the executor's.
     let elf = fixture("executor-inlined");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let error = task_polls(&elf, &analysis, true).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error}");
     assert!(error.to_string().contains("is inlined"), "{error}");
@@ -108,7 +108,7 @@ fn an_inlined_boundary_fails_the_analysis() {
 fn a_boundary_taken_but_never_called_fails_the_analysis() {
     let elf = fixture("executor-taken");
     assert_eq!(instances(&elf, "poll_task").len(), 3);
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     let error = task_polls(&elf, &analysis, true).unwrap_err();
     assert_eq!(error.code, ErrorCode::Integrity, "{error}");
     assert!(error.to_string().contains("has no direct call"), "{error}");
@@ -117,7 +117,7 @@ fn a_boundary_taken_but_never_called_fails_the_analysis() {
 #[test]
 fn an_executor_without_a_marked_boundary_fails_the_analysis() {
     let elf = fixture("executor-unmarked");
-    let analysis = analyze(&elf, &[], &[]).unwrap();
+    let analysis = analyze(&elf, &[]).unwrap();
     // An image that links the executor's waker polls tasks only through
     // marked boundaries: none found is an error, never an empty set.
     let error = task_polls(&elf, &analysis, true).unwrap_err();

@@ -293,20 +293,6 @@ and any failed condition. The exception path adds no stack cost:
 the checked entry uses the interrupt stack, and the exception bound is
 already included above every hart's interrupt levels.
 
-`analyze` also takes reviewed summaries (`Summary`, parsed from a
-`[[function]]` TOML) of
-companion functions the machine code alone does not bound: each names its
-function's address, which must carry that name. A summary of a function the
-image reaches applies: where the analysis bounds the function itself, the
-two must agree on frame and calls, and otherwise the summary stands for it,
-its holes and its calls through `t0` included, with every call it names
-counted below its whole frame, whatever depth the machine code measured at
-the function's entry, unless the machine code resolves a target outside the
-function that the summary does not name: then the summary is refused, the
-function keeps its machine code's facts, and each such site is a
-`Reason::SummaryOmits` hole. `Analysis::summaries` lists the ones that applied; a summary no image of the
-platform uses is stale, which the platform's audit over all its images fails.
-
 `analyze` takes the image and its companions, such as the chip's ROM ELF
 (`esp32s31_rev0_rom.elf` of the pinned `esp-rom-elfs`): a call from one into
 another reaches the callee like any other, and no two may place code at the
@@ -377,7 +363,7 @@ restored across a call) is assumed only across a call that links `ra`. A
 call that links `t0` (x5), as millicode does (`jal t0, __riscv_save_N`
 returns with `sp` lowered by its frame), is a `Reason::UnpreservedCall` site
 unless its callee's own complete graph never moves `sp` (the machine
-outliner's bodies), or a reviewed summary stands for the calling function.
+outliner's bodies).
 An external conditional branch is a tail transfer, like a direct jump out
 of the function: the destination's bound counts below the source's retained
 stack depth, while the fall-through path remains in the local graph.
@@ -390,7 +376,7 @@ indirect tail calls through a pointer, transfers outside the image (ROM), into
 a function's middle or to code in no function (a label without a type and a
 size), functions without a frame, recursion, indirect
 sites whose facts found no target, encodings the decoder does not know,
-resolved targets a refused summary leaves out, and calls through `t0` whose
+and calls through `t0` whose
 callee does not keep `sp`. `Reason::needs` names the proof that would
 resolve each under the rules below, and the report prints it as
 `(needs: …)` after every unresolved site. It is a hint, not a status: the
