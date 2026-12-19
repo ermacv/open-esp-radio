@@ -282,7 +282,10 @@ impl Table {
             if entry.size == 0 {
                 return Err(Error::ZeroSize);
             }
-            if !entry.offset.is_multiple_of(entry.kind.alignment(self.format)) {
+            if !entry
+                .offset
+                .is_multiple_of(entry.kind.alignment(self.format))
+            {
                 return Err(Error::Alignment);
             }
             for previous in self.entries.iter().take(index) {

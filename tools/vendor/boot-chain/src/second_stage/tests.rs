@@ -150,3 +150,19 @@ fn the_boot_stage_word_is_the_last_word_below_the_retained_tail() {
     without.retained = None;
     assert!(boot_stage_word(&without, &s31()).is_err());
 }
+
+#[test]
+fn each_sdk_states_its_partition_rules() {
+    let rules = PartitionFormat {
+        application_alignment_bytes: NonZeroU32::new(0x1_0000).unwrap(),
+        data_alignment_bytes: NonZeroU32::new(0x1000).unwrap(),
+        ota_data_bytes: 0x2000,
+    };
+    assert_eq!(s31().partitions, rules);
+    assert_eq!(SecondStage::of("c5.toml", C5).unwrap().partitions, rules);
+    // A second stage without them, or with a zero alignment, is refused.
+    let without = S31.replace("[partitions]", "[unknown]");
+    assert!(SecondStage::of("s.toml", &without).is_err());
+    let zero = S31.replace("data-alignment-bytes = 0x1000", "data-alignment-bytes = 0");
+    assert!(SecondStage::of("s.toml", &zero).is_err());
+}

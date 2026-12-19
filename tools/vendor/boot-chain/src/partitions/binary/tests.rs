@@ -1,4 +1,5 @@
 use super::*;
+use crate::partitions::FORMAT;
 
 const CSV: &str = "# Name,Type,SubType,Offset,Size,Flags\n\
     nvs,data,nvs,0x9000,16K,encrypted:readonly\n\
@@ -7,8 +8,9 @@ const CSV: &str = "# Name,Type,SubType,Offset,Size,Flags\n\
     ota_0,app,ota_0,0x10000,1M,\n";
 
 fn table() -> Table {
-    let facts = PartitionTable::of("table.csv", CSV, 16 << 20).expect("valid partition CSV");
-    Table::of(&facts).expect("records of the facts' rows")
+    let facts =
+        PartitionTable::of("table.csv", CSV, 16 << 20, FORMAT).expect("valid partition CSV");
+    Table::of(&facts, FORMAT).expect("records of the facts' rows")
 }
 
 /// A record written field by field, without the facts.
@@ -36,10 +38,16 @@ fn an_independently_encoded_binary_fixture_is_read_and_written() {
     binary.extend_from_slice(&[0xff; 14]);
     binary.extend_from_slice(&digest);
     binary.extend_from_slice(&[0xff; 32]);
-    let decoded = Table::from_binary(&binary).expect("independent binary fixture");
+    let decoded = Table::from_binary(&binary, FORMAT).expect("independent binary fixture");
     let mut nvs = entry(Kind::Data, 2, 0x9000, 0x4000, b"nvs");
     nvs.flags = Flags::from_bytes([3, 0, 0, 0]);
-    assert_eq!(decoded, Table { entries: vec![nvs] });
+    assert_eq!(
+        decoded,
+        Table {
+            entries: vec![nvs],
+            format: FORMAT,
+        }
+    );
     assert!(
         decoded
             .to_binary()
@@ -52,7 +60,7 @@ fn an_independently_encoded_binary_fixture_is_read_and_written() {
 fn the_facts_rows_and_their_binary_round_trip_every_field() {
     let original = table();
     let bytes = original.to_binary().expect("encode partition table");
-    let decoded = Table::from_binary(&bytes).expect("decode partition table");
+    let decoded = Table::from_binary(&bytes, FORMAT).expect("decode partition table");
     assert_eq!(decoded, original);
     assert_eq!(
         decoded.to_binary().expect("re-encode partition table"),
@@ -89,7 +97,7 @@ fn binary_round_trip_retains_unknown_flag_bits_and_label_padding() {
     entry.flags = Flags::from_bytes([3, 0x42, 0x13, 0x80]);
     entry.label = *b"nvs\0padding-kept";
     let bytes = table.to_binary().expect("encode opaque fields");
-    let decoded = Table::from_binary(&bytes).expect("decode opaque fields");
+    let decoded = Table::from_binary(&bytes, FORMAT).expect("decode opaque fields");
     assert_eq!(decoded, table);
     assert_eq!(decoded.to_binary().expect("preserve opaque fields"), bytes);
 }
@@ -99,9 +107,10 @@ fn every_application_subtype_round_trips() {
     for subtype in std::iter::once(0).chain(0x10..0x20).chain([0x20, 0xff]) {
         let original = Table {
             entries: vec![entry(Kind::App, subtype, 0x10000, 0x100000, b"app")],
+            format: FORMAT,
         };
         assert_eq!(
-            Table::from_binary(&original.to_binary().expect("encode app subtype"))
+            Table::from_binary(&original.to_binary().expect("encode app subtype"), FORMAT)
                 .expect("decode app subtype"),
             original
         );
@@ -114,13 +123,13 @@ fn invalid_magic_and_unknown_type_are_typed_refusals() {
     let mut bad_magic = valid.clone();
     bad_magic[0] = 0;
     assert!(matches!(
-        Table::from_binary(&bad_magic),
+        Table::from_binary(&bad_magic, FORMAT),
         Err(Error::Magic(_))
     ));
     let mut bad_type = valid;
     bad_type[2] = 0x7f;
     assert!(matches!(
-        Table::from_binary(&bad_type),
+        Table::from_binary(&bad_type, FORMAT),
         Err(Error::UnknownType(_))
     ));
 }
@@ -133,14 +142,14 @@ fn both_partition_and_md5_corruption_are_refused() {
         let mut corrupt = valid.clone();
         corrupt[offset] ^= 1;
         assert!(matches!(
-            Table::from_binary(&corrupt),
+            Table::from_binary(&corrupt, FORMAT),
             Err(Error::Md5Mismatch)
         ));
     }
     let mut bad_prefix = valid;
     bad_prefix[table.entries.len() * RECORD_BYTES + 2] = 0;
     assert!(matches!(
-        Table::from_binary(&bad_prefix),
+        Table::from_binary(&bad_prefix, FORMAT),
         Err(Error::Md5Record)
     ));
 }
@@ -158,7 +167,10 @@ fn end_address_overflows_are_typed_refusals() {
     let digest_offset = table().entries.len() * RECORD_BYTES;
     let digest = Md5::digest(&bytes[..digest_offset]);
     bytes[digest_offset + 16..digest_offset + RECORD_BYTES].copy_from_slice(&digest);
-    assert!(matches!(Table::from_binary(&bytes), Err(Error::Overflow)));
+    assert!(matches!(
+        Table::from_binary(&bytes, FORMAT),
+        Err(Error::Overflow)
+    ));
     assert!(matches!(input.to_binary(), Err(Error::Overflow)));
 }
 
@@ -167,7 +179,7 @@ fn lengths_termination_and_trailing_data_are_checked() {
     let valid = table().to_binary().expect("valid table");
     let end_offset = (table().entries.len() + 1) * RECORD_BYTES;
     for length in 0..valid.len() {
-        let result = Table::from_binary(&valid[..length]);
+        let result = Table::from_binary(&valid[..length], FORMAT);
         if length <= end_offset || length % RECORD_BYTES != 0 {
             assert!(result.is_err(), "truncated length {length}");
         } else {
@@ -175,17 +187,17 @@ fn lengths_termination_and_trailing_data_are_checked() {
         }
     }
     assert!(matches!(
-        Table::from_binary(&vec![0xff; TABLE_BYTES + RECORD_BYTES]),
+        Table::from_binary(&vec![0xff; TABLE_BYTES + RECORD_BYTES], FORMAT),
         Err(Error::Length(_))
     ));
     let mut trailing = valid;
     trailing[TABLE_BYTES - 1] = 0;
     assert!(matches!(
-        Table::from_binary(&trailing),
+        Table::from_binary(&trailing, FORMAT),
         Err(Error::TrailingData)
     ));
     assert!(matches!(
-        Table::from_binary(&[0xff; RECORD_BYTES]),
+        Table::from_binary(&[0xff; RECORD_BYTES], FORMAT),
         Err(Error::Empty)
     ));
 }
@@ -196,7 +208,7 @@ fn the_format_accepts_an_explicitly_checksum_free_table() {
     let mut bytes = table.to_binary().expect("valid table");
     bytes[table.entries.len() * RECORD_BYTES..].fill(0xff);
     assert_eq!(
-        Table::from_binary(&bytes).expect("MD5 is optional in ESP-IDF"),
+        Table::from_binary(&bytes, FORMAT).expect("MD5 is optional in ESP-IDF"),
         table
     );
 }
@@ -208,9 +220,15 @@ fn duplicate_md5_or_a_partition_after_md5_is_refused() {
     let md5_offset = table.entries.len() * RECORD_BYTES;
     let next = md5_offset + RECORD_BYTES;
     bytes.copy_within(md5_offset..next, next);
-    assert!(matches!(Table::from_binary(&bytes), Err(Error::Md5Record)));
+    assert!(matches!(
+        Table::from_binary(&bytes, FORMAT),
+        Err(Error::Md5Record)
+    ));
     bytes.copy_within(..RECORD_BYTES, next);
-    assert!(matches!(Table::from_binary(&bytes), Err(Error::Md5Record)));
+    assert!(matches!(
+        Table::from_binary(&bytes, FORMAT),
+        Err(Error::Md5Record)
+    ));
 }
 
 #[test]
@@ -228,14 +246,16 @@ fn table_capacity_leaves_room_for_md5_and_the_end_marker() {
                 )
             })
             .collect(),
+        format: FORMAT,
     };
     assert_eq!(
-        Table::from_binary(&full.to_binary().expect("maximum table fits"))
+        Table::from_binary(&full.to_binary().expect("maximum table fits"), FORMAT)
             .expect("maximum table decodes"),
         full
     );
     let mut oversized = Table {
         entries: full.entries.clone(),
+        format: FORMAT,
     };
     oversized
         .entries
@@ -250,9 +270,10 @@ fn table_capacity_leaves_room_for_md5_and_the_end_marker() {
         "table.csv",
         &format!("otadata,data,ota,0x9000,8K\nota_0,app,ota_0,0x10000,64K\n{rows}"),
         16 << 20,
+        FORMAT,
     )
     .expect("rows the facts take");
-    assert!(matches!(Table::of(&facts), Err(Error::TooMany)));
+    assert!(matches!(Table::of(&facts, FORMAT), Err(Error::TooMany)));
 }
 
 #[test]
@@ -265,12 +286,16 @@ fn invalid_binary_labels_are_refused_without_panicking() {
     let digest_offset = table().entries.len() * RECORD_BYTES;
     let digest = Md5::digest(&bytes[..digest_offset]);
     bytes[digest_offset + 16..digest_offset + RECORD_BYTES].copy_from_slice(&digest);
-    assert!(matches!(Table::from_binary(&bytes), Err(Error::Label)));
+    assert!(matches!(
+        Table::from_binary(&bytes, FORMAT),
+        Err(Error::Label)
+    ));
     let original = Table {
         entries: vec![entry(Kind::Data, 0xff, 0x9000, 0x1000, b"abcdefghijklmnop")],
+        format: FORMAT,
     };
     assert_eq!(
-        Table::from_binary(&original.to_binary().expect("encode full label"))
+        Table::from_binary(&original.to_binary().expect("encode full label"), FORMAT)
             .expect("decode full label"),
         original
     );

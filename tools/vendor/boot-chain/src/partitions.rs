@@ -33,6 +33,14 @@ use crate::second_stage::PartitionFormat;
 mod binary;
 mod ota;
 
+/// The S31's SDK's partition rules, as test data.
+#[cfg(test)]
+pub(crate) const FORMAT: PartitionFormat = PartitionFormat {
+    application_alignment_bytes: core::num::NonZeroU32::new(0x10000).unwrap(),
+    data_alignment_bytes: core::num::NonZeroU32::new(0x1000).unwrap(),
+    ota_data_bytes: 0x2000,
+};
+
 /// The partition table of chip `chip`, relative to the root: its one table,
 /// beside its second stage.
 pub fn file(chip: &str) -> String {
@@ -162,7 +170,8 @@ impl PartitionTable {
                 continue;
             }
             let number = index.saturating_add(1);
-            let partition = row(line, format).map_err(|message| at(format!("line {number}: {message}")))?;
+            let partition =
+                row(line, format).map_err(|message| at(format!("line {number}: {message}")))?;
             for previous in &seen {
                 if partition.offset < previous.end() && previous.offset < partition.end() {
                     return Err(at(format!(
@@ -384,7 +393,7 @@ mod tests {
 
     #[test]
     fn a_table_keeps_its_rows_in_order_and_names_its_two_partitions() {
-        let table = PartitionTable::of("t.csv", TABLE, FLASH).unwrap();
+        let table = PartitionTable::of("t.csv", TABLE, FLASH, FORMAT).unwrap();
         let rows: Vec<_> = table
             .partitions()
             .map(|p| (p.name.as_str(), p.kind, p.subtype, p.offset, p.size))
@@ -408,34 +417,34 @@ mod tests {
     fn a_table_without_exactly_one_of_each_is_refused() {
         for empty in ["", "# only a comment\n"] {
             assert!(
-                PartitionTable::of("t.csv", empty, FLASH).is_err(),
+                PartitionTable::of("t.csv", empty, FLASH, FORMAT).is_err(),
                 "{empty:?}"
             );
         }
         let no_app = "otadata, data, ota, 0xd000, 0x2000\n";
         assert!(
-            PartitionTable::of("t.csv", no_app, FLASH)
+            PartitionTable::of("t.csv", no_app, FLASH, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("no application partition")
         );
         let no_ota = "ota_0, app, ota_0, 0x10000, 0x10000\n";
         assert!(
-            PartitionTable::of("t.csv", no_ota, FLASH)
+            PartitionTable::of("t.csv", no_ota, FLASH, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("no OTA data partition")
         );
         let two_apps = format!("{TABLE}ota_1, app, ota_1, 0x1000000, 0x10000\n");
         assert!(
-            PartitionTable::of("t.csv", &two_apps, 32 << 20)
+            PartitionTable::of("t.csv", &two_apps, 32 << 20, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("a second application partition, `ota_1`")
         );
         let two_ota = format!("{TABLE}otadata2, data, ota, 0x1000000, 0x2000\n");
         assert!(
-            PartitionTable::of("t.csv", &two_ota, 32 << 20)
+            PartitionTable::of("t.csv", &two_ota, 32 << 20, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("a second OTA data partition")
@@ -444,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_table_past_the_module_s_flash_is_refused() {
-        let error = PartitionTable::of("t.csv", TABLE, 8 << 20).unwrap_err();
+        let error = PartitionTable::of("t.csv", TABLE, 8 << 20, FORMAT).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -452,7 +461,7 @@ mod tests {
             "{error}"
         );
         // Ending exactly at the flash's end is inside it.
-        assert!(PartitionTable::of("t.csv", TABLE, FLASH).is_ok());
+        assert!(PartitionTable::of("t.csv", TABLE, FLASH, FORMAT).is_ok());
     }
 
     #[test]
@@ -495,7 +504,7 @@ mod tests {
             ("x, data, nvs, 0x9000, 4194304K", "invalid partition number"),
         ] {
             let text = format!("{TABLE}{row}\n");
-            let error = PartitionTable::of("t.csv", &text, u64::MAX)
+            let error = PartitionTable::of("t.csv", &text, u64::MAX, FORMAT)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -505,14 +514,14 @@ mod tests {
         }
         let overlap = format!("{TABLE}x, data, nvs, 0xa000, 0x1000\n");
         assert!(
-            PartitionTable::of("t.csv", &overlap, FLASH)
+            PartitionTable::of("t.csv", &overlap, FLASH, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("`x` overlaps `nvs`")
         );
         let twice = format!("{TABLE}nvs, data, nvs, 0x2000000, 0x1000\n");
         assert!(
-            PartitionTable::of("t.csv", &twice, u64::MAX)
+            PartitionTable::of("t.csv", &twice, u64::MAX, FORMAT)
                 .unwrap_err()
                 .to_string()
                 .contains("a second partition `nvs`")
@@ -528,6 +537,7 @@ mod tests {
              otadata, data, ota, 0xd000, 0x2000,\n\
              ota_0, app, ota_0, 0x10000, 0x100000,\n",
             FLASH,
+            FORMAT,
         )
         .unwrap();
         let binary = table.binary().unwrap();
@@ -539,24 +549,66 @@ mod tests {
         assert_eq!(&binary[32 + 12..32 + 19], b"otadata");
         assert_eq!(&binary[64 + 12..64 + 17], b"ota_0");
         assert_eq!(&binary[96..98], &[0xeb, 0xeb]);
-        check_binary(&binary).unwrap();
+        check_binary(&binary, FORMAT).unwrap();
     }
 
     #[test]
     fn only_a_binary_partition_table_is_one() {
-        let table = PartitionTable::of("t.csv", TABLE, FLASH).unwrap();
-        check_binary(&table.binary().unwrap()).unwrap();
-        assert!(check_binary(b"application").is_err());
-        assert!(check_binary(&[0xff; 0xc00]).is_err());
+        let table = PartitionTable::of("t.csv", TABLE, FLASH, FORMAT).unwrap();
+        check_binary(&table.binary().unwrap(), FORMAT).unwrap();
+        assert!(check_binary(b"application", FORMAT).is_err());
+        assert!(check_binary(&[0xff; 0xc00], FORMAT).is_err());
+    }
+
+    #[test]
+    fn the_sdk_s_rules_are_read_not_written() {
+        // The OTA data partition is the SDK's size, and holds the entry.
+        let small = TABLE.replace("0xd000,   8k", "0xd000,   4k");
+        let error = PartitionTable::of("t.csv", &small, FLASH, FORMAT)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not the SDK's 0x2000"), "{error}");
+        let tiny = PartitionFormat {
+            ota_data_bytes: 16,
+            ..FORMAT
+        };
+        let error = PartitionTable::of("t.csv", TABLE, FLASH, tiny)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("cannot hold its 32-byte entry"), "{error}");
+        // A data partition's offset is a multiple of the SDK's data
+        // alignment: `nvs` at 0x9000 is not one of 0x2000.
+        let coarse = PartitionFormat {
+            data_alignment_bytes: core::num::NonZeroU32::new(0x2000).unwrap(),
+            ..FORMAT
+        };
+        let error = PartitionTable::of("t.csv", TABLE, FLASH, coarse)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("`nvs` at 0x9000 is not aligned to 0x2000"),
+            "{error}"
+        );
+        // The selection fills the SDK's OTA data.
+        let table = PartitionTable::of("t.csv", TABLE, FLASH, FORMAT).unwrap();
+        assert_eq!(table.ota_selection(0).unwrap().len(), 0x2000);
     }
 
     #[test]
     fn a_chip_s_table_is_read_from_beside_its_second_stage() {
-        struct One;
+        const STAGE: &str =
+            include_str!("../../../../chips/esp32s31/vendor/esp-idf/second-stage.toml");
+        /// The table and a second stage whose application alignment is
+        /// `alignment`.
+        struct One(&'static str);
         impl Source for One {
             fn read(&mut self, path: &str) -> Result<String> {
                 match path {
                     "chips/chip-x/vendor/esp-idf/partitions/applications.csv" => Ok(TABLE.into()),
+                    "chips/chip-x/vendor/esp-idf/second-stage.toml" => Ok(STAGE.replace(
+                        "application-alignment-bytes = 0x10000",
+                        &format!("application-alignment-bytes = {}", self.0),
+                    )),
                     other => Err(format!("{other} is not here").into()),
                 }
             }
@@ -564,14 +616,20 @@ mod tests {
                 Ok(Vec::new())
             }
         }
-        let table = read(&mut One, "chip-x", FLASH).unwrap();
+        let table = read(&mut One("0x10000"), "chip-x", FLASH).unwrap();
         assert_eq!(
             table.file,
             "chips/chip-x/vendor/esp-idf/partitions/applications.csv"
         );
         assert_eq!(table.application().name, "ota_0");
-        assert!(read(&mut One, "chip-x", 8 << 20).is_err());
-        assert!(read(&mut One, "chip-y", FLASH).is_err());
+        assert!(read(&mut One("0x10000"), "chip-x", 8 << 20).is_err());
+        assert!(read(&mut One("0x10000"), "chip-y", FLASH).is_err());
+        // The rules are the second stage's beside the table: under a
+        // 128-KiB application alignment, `ota_0` at 0x10000 is refused.
+        let error = read(&mut One("0x20000"), "chip-x", FLASH)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is not aligned to 0x20000"), "{error}");
         let s31 = read(&mut crate::tracked::Tracked, "esp32s31", FLASH).unwrap();
         assert_eq!(s31.application().offset, 0x10000);
     }
