@@ -31,6 +31,7 @@ oer-chips-family-drivers-pmu = { path = "../../family/drivers/pmu" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-family-platform-interrupt-table = { path = "../../family/platform/interrupt-table" }
+oer-chips-family-platform-layout.workspace = true
 oer-portable-riscv = { path = "../../../portable/riscv" }
 static_cell = { workspace = true }
 oer-tools-test-journal = { path = "../../../tools/test/journal", optional = true }

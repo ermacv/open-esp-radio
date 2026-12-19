@@ -111,7 +111,7 @@ oer_portable_memory::arena! {
         in ".dma.bss.rx_ring_probe";
 }
 oer_chips_esp32s31_hal::dma_static! {
-    static RX_TABLE: RxDescriptors<RING> = zeroed in ".dma.bss.rx_ring_probe_table";
+    static RX_TABLE: RxDescriptors<RING> = zeroed in block "rx_ring_probe_table";
 }
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 type Parts = RxRingParts<RingRx, BYTES, RING, WifiRxDmaRegisters>;

@@ -60,6 +60,9 @@ pub struct Outputs {
     /// The family layout crate's zeroed regions, from the family's
     /// `[[sections]]`: every chip's run writes the same.
     pub zeroed_regions: PathBuf,
+    /// The family layout crate's `section!`, the input section names the
+    /// code writes, from the family's link rows.
+    pub section_names: PathBuf,
     /// The family bootstrap entry's stack and clear, from the family's
     /// `[[sections]]`.
     pub bootstrap_entry: PathBuf,
@@ -81,6 +84,7 @@ impl Outputs {
         Self {
             pac: chip.join("pac/src/generated.rs"),
             zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
+            section_names: family.join("layout/src/generated/sections.rs"),
             bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
             stack_coverage: family.join("layout/stack-coverage.toml"),
             runtime_script: chip.join("platform/layout/linker/runtime.x"),
@@ -106,6 +110,8 @@ pub struct Rendered {
     pub pac: String,
     /// The family layout crate's zeroed regions.
     pub zeroed_regions: String,
+    /// The family layout crate's `section!`.
+    pub section_names: String,
     /// The family bootstrap entry's stack and clear.
     pub bootstrap_entry: String,
     /// The stack analysis's coverage reviews.
@@ -144,6 +150,7 @@ pub fn render(
     let layout_rows =
         oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
     let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&layout_rows);
+    let section_names = oer_tools_chip_render::sections::section_names(&layout_rows);
     let bootstrap_entry = oer_tools_chip_render::sections::bootstrap_entry(&layout_rows)
         .map_err(|error| error.to_string())?;
     let vectors = oer_tools_chip_facts::Vectors::of(&facts).map_err(|error| error.to_string())?;
@@ -172,6 +179,7 @@ pub fn render(
     Ok(Rendered {
         pac,
         zeroed_regions,
+        section_names,
         bootstrap_entry,
         stack_coverage,
         scripts,
@@ -264,6 +272,7 @@ pub fn generate(
     let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
     let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
+    let names_path = host::destination(fs, &outputs.section_names)?;
     let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
     let coverage_path = host::destination(fs, &outputs.stack_coverage)?;
     let runtime_path = host::destination(fs, &outputs.runtime_script)?;
@@ -275,6 +284,7 @@ pub fn generate(
         &[
             (&pac_path, rendered.pac),
             (&zeroed_path, rendered.zeroed_regions),
+            (&names_path, rendered.section_names),
             (&entry_path, rendered.bootstrap_entry),
             (&coverage_path, rendered.stack_coverage),
             (&runtime_path, rendered.scripts.runtime),

@@ -117,7 +117,7 @@ impl<T> Drop for RetainedGuard<'_, T> {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __retained_static {
-    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, in $section:literal, held in $held:literal;) => {
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty, in $section:expr, held in $held:expr;) => {
         $(#[$attribute])*
         $vis static $name: $crate::retained::RetainedCell<$ty> = {
             #[unsafe(link_section = $section)]

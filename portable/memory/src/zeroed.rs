@@ -213,7 +213,7 @@ macro_rules! zeroed_static {
     () => {};
     (
         $(#[$meta:meta])*
-        $vis:vis static mut $name:ident: $ty:ty = zeroed in $section:literal;
+        $vis:vis static mut $name:ident: $ty:ty = zeroed in $section:expr;
         $($rest:tt)*
     ) => {
         $(#[$meta])*
@@ -223,7 +223,7 @@ macro_rules! zeroed_static {
     };
     (
         $(#[$meta:meta])*
-        $vis:vis static $name:ident: $ty:ty = zeroed in $section:literal;
+        $vis:vis static $name:ident: $ty:ty = zeroed in $section:expr;
         $($rest:tt)*
     ) => {
         $(#[$meta])*

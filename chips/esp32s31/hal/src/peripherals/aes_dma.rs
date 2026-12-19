@@ -161,7 +161,7 @@ const _: () = {
 
 crate::dma_static! {
     #[expect(unsafe_code, reason = "DMA storage is placed through the HAL macro")]
-    static STORAGE: AesDmaStorage = zeroed in ".dma.bss.aes";
+    static STORAGE: AesDmaStorage = zeroed in block "aes";
 }
 
 /// Why the DMA storage is unavailable.

@@ -47,8 +47,8 @@ pub(super) type Descriptor = PinnedTxDmaStorage<Lease>;
 /// Where the pinned pool lives for the run.
 static POOL_PLACE: static_cell::StaticCell<Placed> = static_cell::StaticCell::new();
 oer_chips_esp32s31_hal::dma_static! {
-    static TX_POOL: Pool = zeroed in ".dma.bss.case_c_sender_tx_pool";
-    static TX_ORDINARY: TxDmaStorage = zeroed in ".dma.bss.case_c_sender_tx_ordinary";
+    static TX_POOL: Pool = zeroed in block "case_c_sender_tx_pool";
+    static TX_ORDINARY: TxDmaStorage = zeroed in block "case_c_sender_tx_ordinary";
 }
 
 /// The phases the transmit half's failures name.

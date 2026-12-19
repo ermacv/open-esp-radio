@@ -172,5 +172,6 @@ pub use urgent_sources::{UrgentSource, UrgentSources};
 #[doc(hidden)]
 pub mod __bind {
     pub use embassy_time_driver::Driver;
+    pub use oer_chips_family_platform_layout::section;
     pub use oer_chips_family_platform_runtime::placed_static;
 }

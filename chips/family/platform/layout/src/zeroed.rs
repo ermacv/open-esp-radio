@@ -14,7 +14,7 @@
 /// One output section the boot zeroes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ZeroedRegion {
-    /// The output section in `linker/runtime/sections.x`.
+    /// The output section in the runtime's script (`linker/runtime.x`).
     pub output: &'static str,
     /// The symbols bounding the zeroed range.
     pub start: &'static str,

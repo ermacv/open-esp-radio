@@ -31,13 +31,13 @@ const FLASH_CAPACITY_BYTES: u32 = include!(concat!(env!("OUT_DIR"), "/flash-capa
 
 // The link section is sound: the linker owns this immutable payload
 // section in flash.
-#[unsafe(link_section = ".psram.runtime.payload")]
+#[unsafe(link_section = oer_chips_family_platform_layout::section!(".psram.runtime.payload"))]
 static RUNTIME_PAYLOAD: [u8; include_bytes!(env!("PSRAM_RUNTIME_BIN")).len()] =
     *include_bytes!(env!("PSRAM_RUNTIME_BIN"));
 
 // The link section is sound: a disjoint, cold flash span, never executed
 // or read after tuning.
-#[unsafe(link_section = ".flash_tuning.reference")]
+#[unsafe(link_section = oer_chips_family_platform_layout::section!(".flash_tuning.reference"))]
 static FLASH_TUNING_REFERENCE: [u32; FLASH_TUNING_REFERENCE_WORDS] = const {
     let mut words = [0_u32; FLASH_TUNING_REFERENCE_WORDS];
     let mut state = 0x31a5_c33c_u32;

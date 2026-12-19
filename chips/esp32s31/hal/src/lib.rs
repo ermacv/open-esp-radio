@@ -82,4 +82,7 @@ pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
 /// The memory layouts the radio hardware reads and writes in RAM, from the
 /// PAC: the protocol layers above reach them through these types only.
 pub use oer_chips_esp32s31_pac::layouts;
+
+#[doc(hidden)]
+pub use oer_chips_family_platform_layout as __layout;
 pub mod peripherals;

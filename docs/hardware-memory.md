@@ -245,8 +245,9 @@ to hardware-shared memory.
 ### 3. Placement: platform and HAL
 
 A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
-`DmaStatic<T>` in a `.dma.bss.<block>` section (the macro refuses any other
-section name), claimed once as a `Placed<T>`. The runtime's script
+`DmaStatic<T>` in the `.dma.bss.<block>` section of the block it names (the
+macro takes the name from the layout's `section!`, so no other section can
+be written), claimed once as a `Placed<T>`. The runtime's script
 (`platform/layout/linker/runtime.x`, rendered by `cargo registers generate`)
 places `.dma.bss` in a region whose facts give it the DMA property, and the
 render refuses a DMA output anywhere else; it asserts on each DMA output

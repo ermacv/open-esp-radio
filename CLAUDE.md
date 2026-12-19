@@ -446,6 +446,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   and each module's `modules/<module>/module.x`) from the chip's facts,
   the family's link rows (`[link]` of `chips/family/facts/layers/family.toml`)
   and the model's DMA pointer bits; the scripts may be read, never edited.
+  From the same link rows it renders the layout crate's `section!`
+  (`chips/family/platform/layout/src/generated/sections.rs`), the one
+  source of every input section name the code writes but `#[hot]`'s, which
+  is `oer-portable-hot`'s own.
   The same command renders, from the family's `[[sections]]`
   (`chips/family/facts/layers/family.toml`), the boot chain's
   `chips/family/platform/layout/src/generated/zeroed-regions.rs` and

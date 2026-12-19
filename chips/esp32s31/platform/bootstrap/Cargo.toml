@@ -12,6 +12,7 @@ build = "build.rs"
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-chips-esp32s31-platform-layout.workspace = true
+oer-chips-family-platform-layout.workspace = true
 oer-chips-family-platform-bootstrap = { path = "../../../family/platform/bootstrap" }
 oer-chips-esp32s31-hal = { path = "../../hal" }
 oer-chips-family-boot = { path = "../../../family/boot" }

@@ -298,7 +298,7 @@ oer_portable_memory::zeroed_static! {
     /// which every entry stores right after it saved the interrupted
     /// registers (`RECORD_RA` in the trap assembly). In SRAM, which the
     /// entries reach without a cache.
-    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in ".critical.bss.interrupted_ra";
+    static INTERRUPTED_RA: [AtomicU32; HARTS] = zeroed in oer_chips_family_platform_layout::section!(".critical.bss", "interrupted_ra");
 }
 
 /// The return address register of the code this hart's most recent

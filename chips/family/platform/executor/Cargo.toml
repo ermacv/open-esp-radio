@@ -28,6 +28,7 @@ oer-portable-time = { path = "../../../../portable/time" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "zeroable_atomics"] }
 oer-portable-memory = { path = "../../../../portable/memory" }
 oer-chips-family-platform-port = { path = "../port" }
+oer-chips-family-platform-layout.workspace = true
 embassy-time-driver = { version = "0.2", features = ["tick-hz-1_000_000"], optional = true }
 portable-atomic = { version = "1.11", default-features = false, optional = true }
 oer-chips-family-platform-interrupt-table = { path = "../interrupt-table" }
