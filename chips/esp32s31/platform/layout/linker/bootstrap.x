@@ -51,7 +51,7 @@ SECTIONS
     __bootstrap_bss_start = ABSOLUTE(.);
     *(.sbss .sbss.* .bss .bss.* COMMON);
     *(.critical.bss .critical.bss.*);
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.bss` (chips/family/facts/layers/family.toml) */
     __bootstrap_bss_end = ABSOLUTE(.);

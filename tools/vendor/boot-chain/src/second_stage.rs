@@ -12,14 +12,11 @@
 use alloc::{format, string::String};
 use core::num::NonZeroU8;
 
-use oer_tools_chip_facts::{FlashMode, Kept, Memory, Region, Result, Rom, Source};
+use oer_tools_chip_facts::{FlashMode, Kept, Memory, Region, Result, Rom, Source, Widths};
 use serde::Deserialize;
 
 /// Format of `second-stage.toml`.
 pub const SCHEMA: u32 = 1;
-
-/// The bytes of the boot's stage word ([`boot_stage_word`]).
-const BOOT_STAGE_WORD_BYTES: u32 = 4;
 
 /// The second stage of chip `chip`, relative to the root.
 pub fn file(chip: &str) -> String {
@@ -193,7 +190,8 @@ pub fn bootstrap_sram(memory: &Memory, rom: Option<&Rom>, stage: &SecondStage) -
 }
 
 /// The address of the boot's stage word
-/// (`oer_chips_family_platform_layout::boot_stage`): the last word of the
+/// (`oer_chips_family_platform_layout::boot_stage`), one word of the ISA
+/// ([`Widths::WORD_BYTES`]): the last word of the
 /// chip's retained memory below `stage`'s reserved tail.
 pub fn boot_stage_word(memory: &Memory, stage: &SecondStage) -> Result<u32> {
     let tail = stage.memory()?.retained_reserved_tail;
@@ -203,7 +201,7 @@ pub fn boot_stage_word(memory: &Memory, stage: &SecondStage) -> Result<u32> {
     retained
         .end()
         .checked_sub(tail)
-        .and_then(|below| below.checked_sub(BOOT_STAGE_WORD_BYTES))
+        .and_then(|below| below.checked_sub(Widths::WORD_BYTES))
         .filter(|word| *word >= retained.origin())
         .ok_or_else(|| {
             format!(

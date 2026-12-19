@@ -5,9 +5,13 @@
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 
-use oer_tools_chip_facts::sections::{
-    AtBoot, ENTRY_LOOP_STEP_BYTES, Layout, Section, SectionImage,
+use oer_tools_chip_facts::{
+    Widths,
+    sections::{AtBoot, Layout, Section, SectionImage},
 };
+
+/// The step of the entries' loops: the ISA's word, which `lw` and `sw` move.
+const STEP: u32 = Widths::WORD_BYTES;
 
 fn of(layout: &Layout, image: SectionImage) -> impl Iterator<Item = &Section> {
     layout
@@ -82,7 +86,7 @@ fn copy(text: &mut String, [load, _]: &[String; 2], [start, end]: &[String; 2], 
     let done = label.saturating_add(1);
     add_line!(
         text,
-        "    la a0, {load}\n    la a1, {start}\n    la a2, {end}\n{label}:\n    beq a1, a2, {done}f\n    lw a3, 0(a0)\n    sw a3, 0(a1)\n    addi a0, a0, {ENTRY_LOOP_STEP_BYTES}\n    addi a1, a1, {ENTRY_LOOP_STEP_BYTES}\n    j {label}b\n{done}:"
+        "    la a0, {load}\n    la a1, {start}\n    la a2, {end}\n{label}:\n    beq a1, a2, {done}f\n    lw a3, 0(a0)\n    sw a3, 0(a1)\n    addi a0, a0, {STEP}\n    addi a1, a1, {STEP}\n    j {label}b\n{done}:"
     );
 }
 
@@ -92,7 +96,7 @@ fn zero(text: &mut String, [start, end]: &[String; 2], label: u32) {
     let done = label.saturating_add(1);
     add_line!(
         text,
-        "    la a0, {start}\n    la a1, {end}\n{label}:\n    beq a0, a1, {done}f\n    sw zero, 0(a0)\n    addi a0, a0, {ENTRY_LOOP_STEP_BYTES}\n    j {label}b\n{done}:"
+        "    la a0, {start}\n    la a1, {end}\n{label}:\n    beq a0, a1, {done}f\n    sw zero, 0(a0)\n    addi a0, a0, {STEP}\n    j {label}b\n{done}:"
     );
 }
 

@@ -800,9 +800,6 @@ pub struct StagedBoot {
     /// The page of the flash timing sweep: the reference span starts on one
     /// at its flash and its mapped address.
     pub flash_tuning_page_bytes: u32,
-    /// The step of the entries' copy and zero loops, our code's: each moves
-    /// one word, so a span they copy or zero starts and ends on it.
-    pub entry_loop_step_bytes: u32,
     /// The start of an image segment the second-stage loader loads.
     pub image_segment_alignment_bytes: u32,
     /// The stack pointer's alignment at every call (the psABI's): a stack's
@@ -824,18 +821,117 @@ pub struct BootstrapEntries {
 }
 
 /// The stage-two image header the image pipeline packs: little-endian
-/// words at these byte offsets.
+/// words of the hart ([`crate::Widths::WORD_BYTES`]) in the order of
+/// `words`. The offsets and the size follow from that order and the word;
+/// no layer states them.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct StageTwo {
     pub magic: u32,
     pub abi_version: u32,
+    /// The header's words in order, each once.
+    pub words: Vec<HeaderWord>,
+    /// Derived: the header's size, a word each of `words`.
+    #[serde(skip_deserializing)]
     pub header_bytes: u32,
+    /// Derived: where [`HeaderWord::Magic`] lies.
+    #[serde(skip_deserializing)]
     pub magic_offset: u32,
+    /// Derived: where [`HeaderWord::AbiVersion`] lies.
+    #[serde(skip_deserializing)]
     pub abi_version_offset: u32,
+    /// Derived: where [`HeaderWord::HeaderSize`] lies.
+    #[serde(skip_deserializing)]
     pub header_size_offset: u32,
-    /// The payload CRC-32, computed with this field read as zero.
+    /// Derived: where [`HeaderWord::PayloadCrc32`] lies; the payload CRC-32
+    /// is computed with this field read as zero.
+    #[serde(skip_deserializing)]
     pub crc_offset: u32,
+}
+
+/// A word of the stage-two header: what it holds.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeaderWord {
+    /// The "STG2" magic, [`StageTwo::magic`].
+    Magic,
+    /// The bootstrap and runtime ABI version, [`StageTwo::abi_version`].
+    AbiVersion,
+    /// The PSRAM address the image is linked at.
+    ImageStart,
+    /// The entry, on the inherited stack.
+    Entry,
+    /// The initialized payload's end.
+    PayloadEnd,
+    /// The PSRAM BSS the bootstrap clears; the runtime clears it again.
+    BssStart,
+    /// The PSRAM BSS's end.
+    BssEnd,
+    /// The header's size, [`StageTwo::header_bytes`].
+    HeaderSize,
+    /// The executable range's start.
+    TextStart,
+    /// The executable range's end.
+    TextEnd,
+    /// A bit a hart with a task stack: the bootstrap opens its bus.
+    UsedHarts,
+    /// The payload CRC-32, which the host's packer writes.
+    PayloadCrc32,
+}
+
+impl HeaderWord {
+    /// Every word a header holds.
+    pub const ALL: [Self; 12] = [
+        Self::Magic,
+        Self::AbiVersion,
+        Self::ImageStart,
+        Self::Entry,
+        Self::PayloadEnd,
+        Self::BssStart,
+        Self::BssEnd,
+        Self::HeaderSize,
+        Self::TextStart,
+        Self::TextEnd,
+        Self::UsedHarts,
+        Self::PayloadCrc32,
+    ];
+}
+
+impl StageTwo {
+    /// `self` with its offsets and size derived from `words` and the hart's
+    /// word: word `n` lies at `n * word_bytes`. Refused unless `words`
+    /// names every [`HeaderWord`] once.
+    pub fn derived(self, word_bytes: u32) -> crate::Result<Self> {
+        for word in HeaderWord::ALL {
+            let count = self.words.iter().filter(|stated| **stated == word).count();
+            if count != 1 {
+                return Err(format!(
+                    "`[staged.stage-two] words` names `{word:?}` {count} times, not once"
+                )
+                .into());
+            }
+        }
+        let offset = |word: HeaderWord| -> crate::Result<u32> {
+            self.words
+                .iter()
+                .position(|stated| *stated == word)
+                .and_then(|index| u32::try_from(index).ok())
+                .and_then(|index| index.checked_mul(word_bytes))
+                .ok_or_else(|| "the stage-two header's offsets fit u32".into())
+        };
+        let header_bytes = u32::try_from(self.words.len())
+            .ok()
+            .and_then(|words| words.checked_mul(word_bytes))
+            .ok_or("the stage-two header's size fits u32")?;
+        Ok(Self {
+            header_bytes,
+            magic_offset: offset(HeaderWord::Magic)?,
+            abi_version_offset: offset(HeaderWord::AbiVersion)?,
+            header_size_offset: offset(HeaderWord::HeaderSize)?,
+            crc_offset: offset(HeaderWord::PayloadCrc32)?,
+            ..self
+        })
+    }
 }
 
 /// The `[rom]` table: the chip's mask ROM as the binary analyses read it.
@@ -860,6 +956,19 @@ pub struct Rom {
     pub sram: Vec<RomSram>,
     /// The ROM as the first-stage loader.
     pub boot: RomBoot,
+    /// How the ROM starts a secondary hart; `None` for a ROM of one hart.
+    pub secondary: Option<RomSecondary>,
+}
+
+/// How the ROM starts a secondary hart (`[rom.secondary]`): read from the
+/// ROM itself, not the SDK's statements about it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RomSecondary {
+    /// The bit of the boot word that sends the hart straight to the word's
+    /// address with the bit cleared, past the ROM's `main` path; with the
+    /// bit clear, the ROM's `main` path runs first.
+    pub direct_jump_bit: u32,
 }
 
 /// The ROM as the first-stage loader (`[rom.boot]`): where it reads the

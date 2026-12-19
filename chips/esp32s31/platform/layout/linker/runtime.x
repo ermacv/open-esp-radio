@@ -5,7 +5,7 @@ The runtime stage's entry script. */
 OUTPUT_ARCH(riscv)
 /* [link.runtime] entry (chips/family/facts/layers/family.toml) */
 ENTRY(_runtime_start)
-/* [link.runtime] externs (chips/family/facts/layers/family.toml) */
+/* [link.symbols] unhandled-interrupt (chips/family/facts/layers/family.toml) */
 EXTERN(oer_unhandled_interrupt);
 /* [link.runtime] externs (chips/family/facts/layers/family.toml) */
 EXTERN(oer_exception_handler);
@@ -115,7 +115,7 @@ SECTIONS
   /* [[link.outputs]] `.isr.end` (chips/family/facts/layers/family.toml) */
   .isr.end :
   {
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.isr.end` (chips/family/facts/layers/family.toml) */
     __runtime_isr_text_end = ABSOLUTE(.);
@@ -130,7 +130,7 @@ SECTIONS
   /* [[link.outputs]] `.hot.end` (chips/family/facts/layers/family.toml) */
   .hot.end :
   {
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.hot.end` (chips/family/facts/layers/family.toml) */
     __runtime_hot_text_end = ABSOLUTE(.);
@@ -154,7 +154,7 @@ SECTIONS
   /* [[link.outputs]] `.critical.data.end` (chips/family/facts/layers/family.toml) */
   .critical.data.end :
   {
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.critical.data.end` (chips/family/facts/layers/family.toml) */
     __runtime_critical_data_end = ABSOLUTE(.);
@@ -171,7 +171,7 @@ SECTIONS
   /* [[link.outputs]] `.critical.bss.end` (chips/family/facts/layers/family.toml) */
   .critical.bss.end (NOLOAD) :
   {
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.critical.bss.end` (chips/family/facts/layers/family.toml) */
     __runtime_critical_bss_end = ABSOLUTE(.);
@@ -181,7 +181,7 @@ SECTIONS
   {
     __runtime_dma_data_start = ABSOLUTE(.);
     *(.dma.data .dma.data.*);
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.dma.data` (chips/family/facts/layers/family.toml) */
     __runtime_dma_data_end = ABSOLUTE(.);
@@ -193,7 +193,7 @@ SECTIONS
   {
     __runtime_dma_bss_start = ABSOLUTE(.);
     *(.dma.bss .dma.bss.*);
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.dma.bss` (chips/family/facts/layers/family.toml) */
     __runtime_dma_bss_end = ABSOLUTE(.);
@@ -225,7 +225,7 @@ SECTIONS
     *(.sdata .sdata.*);
     *(.rwdata .rwdata.*);
     *(.data .data.*);
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.data` (chips/family/facts/layers/family.toml) */
     __runtime_data_end = ABSOLUTE(.);
@@ -279,7 +279,7 @@ SECTIONS
     *(.sbss .sbss.*);
     *(.bss .bss.*);
     *(COMMON);
-    /* `[staged] entry-loop-step-bytes`: the entries' loops' step (chips/family/facts/layers/family.toml) */
+    /* the ISA's word, which `lw` and `sw` move: the entries' loops' step (chips/family/facts/layers/family.toml) */
     . = ALIGN(4);
     /* [[link.outputs]] `.bss` (chips/family/facts/layers/family.toml) */
     __runtime_bss_end = ABSOLUTE(.);
@@ -367,7 +367,7 @@ ASSERT((((STACK_HART1_BYTES == 0) || (__runtime_stack_hart1_guard_bytes == 0)) ?
 ASSERT((__runtime_isr_stack_hart1_top < __runtime_stack_hart1_bottom), "hart 1's interrupt stack must lie below its task stack");
 /* `[interrupts] harts`: a secondary hart uses both stacks or neither (chips/esp32s31/facts/chip.toml) */
 ASSERT(((STACK_HART1_BYTES == 0) == (ISR_STACK_HART1_BYTES == 0)), "hart 1 task and IRQ use must agree");
-/* `[interrupts] harts`: the ROM takes a secondary hart's `main` path for a boot word with bit 31 clear (chips/esp32s31/facts/chip.toml) */
+/* `[rom.secondary] direct-jump-bit`: the ROM takes a secondary hart's `main` path for a boot word with bit 31 clear (chips/esp32s31/facts/rom-rev0.toml) */
 ASSERT((__runtime_isr_text_end < 0x80000000), "hart 1's entry in .isr.text takes the ROM main path: boot word bit 31 clear");
 /* `[interrupts] harts`: the boot hart runs the image (chips/esp32s31/facts/chip.toml) */
 ASSERT(((STACK_HART0_BYTES > 0) && (ISR_STACK_HART0_BYTES > 0)), "boot hart needs both stacks");

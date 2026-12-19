@@ -235,7 +235,7 @@ impl StagedLayout {
                 .runtime_psram
                 .ok_or_else(|| missing("the runtime's PSRAM"))?,
             alignments: LinkAlignments {
-                entry_loop_step_bytes: staged.entry_loop_step_bytes,
+                entry_loop_step_bytes: oer_tools_chip_facts::Widths::WORD_BYTES,
                 image_segment_bytes: staged.image_segment_alignment_bytes,
                 stack_bytes: staged.stack_alignment_bytes,
                 vector_table_bytes: interrupts.vector_table_alignment_bytes,

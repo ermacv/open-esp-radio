@@ -25,11 +25,6 @@ use toml::{Table, Value};
 
 use crate::{Error, Result};
 
-/// The step of the entries' loops: one word, `lw`/`sw`. The facts'
-/// `[staged] entry-loop-step-bytes` states it for the linker scripts, and
-/// the facts are refused where the two differ.
-pub const ENTRY_LOOP_STEP_BYTES: u32 = 4;
-
 /// The image whose linker script places a span.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,7 +88,8 @@ pub enum Alignment {
     VectorTable,
     /// `[staged] image-segment-alignment-bytes`: a loaded segment's start.
     ImageSegment,
-    /// `[staged] entry-loop-step-bytes`: the entries' loops' step.
+    /// The hart's word ([`crate::Widths::WORD_BYTES`]): the step of the
+    /// entries' loops, which move one by `lw` and `sw`.
     EntryLoopStep,
     /// `[staged] flash-tuning-page-bytes`: the flash timing sweep's page.
     FlashTuningPage,
@@ -291,6 +287,37 @@ pub struct EntryScript {
     pub load: Option<LinkRegion>,
 }
 
+/// The symbols the scripts define or keep and the hand-written code names
+/// (`[link.symbols]`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LinkSymbols {
+    /// Each interrupt line's default handler, kept by the runtime's script.
+    pub unhandled_interrupt: String,
+    /// The stage-two header's used-hart word.
+    pub used_harts: String,
+    /// The stage-two header's CRC word.
+    pub payload_crc32: String,
+    /// A secondary hart's fault stub, followed by the hart's number.
+    pub secondary_fault: String,
+    /// A secondary hart's report, followed by the hart's number.
+    pub secondary_report: String,
+}
+
+/// The scripts' `MEMORY` regions' names (`[link.regions]`).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LinkRegions {
+    pub sram: String,
+    pub retained: String,
+    /// The bootstrap's view of the PSRAM.
+    pub psram: String,
+    /// Stage two's PSRAM, after the bootstrap's probe page.
+    pub runtime_psram: String,
+    /// The bootstrap's flash window after the image segment's header.
+    pub flash_xip: String,
+}
+
 /// The family's `[link]`: the images' output sections in their scripts'
 /// order and what they are checked against.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -298,6 +325,8 @@ pub struct EntryScript {
 pub struct Link {
     pub runtime: EntryScript,
     pub bootstrap: EntryScript,
+    pub symbols: LinkSymbols,
+    pub regions: LinkRegions,
     pub requirements: Vec<Requirement>,
     #[serde(default)]
     pub dropped: Vec<Dropped>,

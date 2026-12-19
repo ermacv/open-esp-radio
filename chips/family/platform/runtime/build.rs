@@ -105,7 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ),
         (
             "oer-staged-runtime-vectors.x",
-            oer_tools_chip_render::vectors::linker_defaults(&vectors),
+            oer_tools_chip_render::vectors::linker_defaults(&vectors, &layout.link.symbols),
         ),
     ] {
         std::fs::write(out.join(name), text)?;

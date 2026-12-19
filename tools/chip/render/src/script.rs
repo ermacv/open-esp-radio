@@ -14,6 +14,7 @@
 
 use alloc::{
     boxed::Box,
+    collections::BTreeSet,
     format,
     string::{String, ToString},
     vec,
@@ -21,13 +22,13 @@ use alloc::{
 };
 
 use oer_tools_chip_facts::sections::{
-    Alignment, AtBoot, Body, Bytes, Input, Layout, Least, LinkAccess, LinkRegion, Output as Row,
+    Alignment, AtBoot, Body, Bytes, Carries, Input, Layout, Least, LinkAccess, LinkRegion, Output as Row,
     OutputPlace, Property, Section, SectionImage,
 };
 use oer_tools_chip_facts::stacks::{Stack, Symbol as StackSymbol, size_variable, symbol};
 use oer_tools_chip_facts::{
-    Attributes, Facts, Region as Bounds, RegionAccess, RegionKind, RegionName, Result,
-    RuntimeRegion, Vectors,
+    Attributes, Facts, HeaderWord, Region as Bounds, RegionAccess, RegionKind, RegionName, Result,
+    RuntimeRegion, Vectors, Widths,
 };
 use oer_tools_link_script::{
     Access, Assert, Contents, Directive, Entry, Expr, Item, Kind, Op, Place, Range, Region,
@@ -101,13 +102,22 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
         value: 0,
         source: family("an image that takes every insert row"),
     };
-    let one = |section: &str| {
-        [Selected {
+    // Each kind's one input takes the name of the insert row that carries
+    // it: the imagined image needs some name, and the rows have one.
+    let one = |carries: Carries| -> Result<BTreeSet<Selected>> {
+        let row = chip
+            .rows
+            .link
+            .inserts
+            .iter()
+            .find(|row| row.carries == carries)
+            .ok_or_else(|| format!("no insert row carries `{carries:?}`"))?;
+        Ok([Selected {
             file: "image.o".into(),
-            section: section.into(),
+            section: row.name.clone(),
         }]
         .into_iter()
-        .collect()
+        .collect())
     };
     let data = LinkData {
         stacks: (0..chip.vectors.harts)
@@ -121,10 +131,10 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
             })
             .collect(),
         strict: Strict {
-            code: one(".text.strict"),
-            constants: one(".rodata.strict"),
-            data: one(".data.strict"),
-            zeroed: one(".bss.strict"),
+            code: one(Carries::StrictCode)?,
+            constants: one(Carries::StrictConstants)?,
+            data: one(Carries::StrictData)?,
+            zeroed: one(Carries::StrictZeroed)?,
         },
     };
     Ok((
@@ -142,7 +152,7 @@ pub(crate) fn family(fact: impl Into<String>) -> Source {
     Source::new(fact, FAMILY)
 }
 
-impl Chip<'_> {
+impl<'a> Chip<'a> {
     fn chip(&self, fact: impl Into<String>) -> Source {
         Source::new(fact, oer_tools_chip_facts::chip_file(&self.facts.id))
     }
@@ -153,6 +163,12 @@ impl Chip<'_> {
             fact,
             oer_tools_vendor_boot_chain::second_stage::file(&self.facts.id),
         )
+    }
+
+    /// A fact of the chip's ROM, in its revision's file.
+    fn rom_source(&self, fact: impl Into<String>) -> Result<Source> {
+        let rom = self.facts.rom.as_ref().ok_or("the chip has no `[rom]`")?;
+        Ok(Source::new(fact, rom_file(self.facts, rom)))
     }
 
     fn module_source(&self, fact: impl Into<String>) -> Source {
@@ -215,8 +231,8 @@ impl Chip<'_> {
     }
 
     /// The region `region` names in `image`'s script.
-    fn region_name(&self, image: SectionImage, region: LinkRegion) -> Result<&'static str> {
-        region_name(self.facts, image, region)
+    fn region_name(&self, image: SectionImage, region: LinkRegion) -> Result<&'a str> {
+        region_name(self.facts, self.rows, image, region)
     }
 
     /// An owner's alignment, with the fact that states it.
@@ -233,7 +249,7 @@ impl Chip<'_> {
             ),
             Alignment::EntryLoopStep => (
                 alignments.entry_loop_step_bytes,
-                "`[staged] entry-loop-step-bytes`: the entries' loops' step",
+                "the ISA's word, which `lw` and `sw` move: the entries' loops' step",
             ),
             Alignment::FlashTuningPage => (
                 alignments.flash_tuning_page_bytes,
@@ -263,12 +279,17 @@ impl Chip<'_> {
     }
 }
 
-/// The region `region` names in `image`'s script.
-pub(crate) fn region_name(
+/// The region `region` names in `image`'s script: a name of
+/// `[link.regions]`. The runtime sees stage two's PSRAM, the bootstrap the
+/// whole PSRAM and its flash window; `[memory] stacks` names one of the
+/// runtime's.
+pub(crate) fn region_name<'a>(
     facts: &Facts,
+    rows: &'a Layout,
     image: SectionImage,
     region: LinkRegion,
-) -> Result<&'static str> {
+) -> Result<&'a str> {
+    let names = &rows.link.regions;
     let stacks = || {
         facts
             .memory
@@ -277,14 +298,14 @@ pub(crate) fn region_name(
             .ok_or_else(|| format!("{}: no `[memory]`", facts.id))
     };
     Ok(match (image, region) {
-        (_, LinkRegion::Sram) => "SRAM",
-        (_, LinkRegion::Retained) => "RETAINED",
-        (SectionImage::Runtime, LinkRegion::Psram) => "RUNTIME_PSRAM",
-        (SectionImage::Bootstrap, LinkRegion::Psram) => "PSRAM",
-        (SectionImage::Bootstrap, LinkRegion::FlashXip) => "FLASH_XIP",
+        (_, LinkRegion::Sram) => &names.sram,
+        (_, LinkRegion::Retained) => &names.retained,
+        (SectionImage::Runtime, LinkRegion::Psram) => &names.runtime_psram,
+        (SectionImage::Bootstrap, LinkRegion::Psram) => &names.psram,
+        (SectionImage::Bootstrap, LinkRegion::FlashXip) => &names.flash_xip,
         (SectionImage::Runtime, LinkRegion::Stacks) => match stacks()? {
-            RuntimeRegion::Sram => "SRAM",
-            RuntimeRegion::Psram => "RUNTIME_PSRAM",
+            RuntimeRegion::Sram => &names.sram,
+            RuntimeRegion::Psram => &names.runtime_psram,
         },
         (SectionImage::Runtime, LinkRegion::FlashXip)
         | (SectionImage::Bootstrap, LinkRegion::Stacks) => {
@@ -323,11 +344,10 @@ fn looped(span: &Section) -> bool {
     matches!(span.at_boot, AtBoot::Copied | AtBoot::Zeroed)
 }
 
-/// The stage-two header's words, in order, each with what it holds; the
-/// facts' offsets of the magic, the ABI version, the size and the CRC are
-/// checked against their places.
+/// The stage-two header's words in the facts' order
+/// (`[staged.stage-two] words`), each the value it names; the CRC word's
+/// place is the symbol the runtime reads.
 fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
-    let layout = chip.layout;
     let staged = chip
         .facts
         .staged
@@ -337,84 +357,62 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     let [image_start, payload_end] = chip.bounds(SectionImage::Runtime, "image")?;
     let [bss_start, bss_end] = chip.bounds(SectionImage::Runtime, "bss")?;
     let [text_start, text_end] = chip.bounds(SectionImage::Runtime, "text")?;
-    let entry = &chip.rows.link.runtime.entry;
+    let symbols = &chip.rows.link.symbols;
     let header = |fact: &str| family(format!("`[staged.stage-two]`: {fact}"));
-    let words: [(Option<u32>, Expr, Source); 12] = [
-        (
-            Some(stage_two.magic_offset),
-            number(layout.stage_two_magic),
-            header("the \"STG2\" magic"),
-        ),
-        (
-            Some(stage_two.abi_version_offset),
-            number(layout.stage_two_abi_version),
-            header("the bootstrap and runtime ABI version"),
-        ),
-        (
-            None,
-            Expr::symbol(image_start),
-            header("the PSRAM address the image is linked at"),
-        ),
-        (
-            None,
-            Expr::symbol(entry),
-            header("the entry, on the inherited stack"),
-        ),
-        (
-            None,
-            Expr::symbol(payload_end),
-            header("the initialized payload's end"),
-        ),
-        (
-            None,
-            Expr::symbol(bss_start),
-            header("the PSRAM BSS the bootstrap clears; the runtime clears it again"),
-        ),
-        (None, Expr::symbol(bss_end), header("the PSRAM BSS's end")),
-        (
-            Some(stage_two.header_size_offset),
-            number(layout.stage_two_header_bytes),
-            header("the header's size"),
-        ),
-        (
-            None,
-            Expr::symbol(text_start),
-            header("the executable range's start"),
-        ),
-        (
-            None,
-            Expr::symbol(text_end),
-            header("the executable range's end"),
-        ),
-        (
-            None,
-            Expr::symbol("__runtime_used_harts"),
-            header("a bit a hart with a task stack: the bootstrap opens its bus"),
-        ),
-        (
-            Some(stage_two.crc_offset),
-            number(0),
-            header("the payload CRC-32, which the host's packer writes"),
-        ),
-    ];
-    for (index, (offset, value, source)) in words.into_iter().enumerate() {
-        let here = u32::try_from(index)
-            .ok()
-            .and_then(|index| index.checked_mul(4))
-            .ok_or("the header's words fit u32 offsets")?;
-        if offset.is_some_and(|offset| offset != here) {
-            return Err(format!(
-                "`[staged.stage-two]` puts a word at {offset:?}; the header's {}th word lies at {here}",
-                index
-            )
-            .into());
-        }
-        if offset == Some(stage_two.crc_offset) {
-            body.push(Statement::Symbol(Symbol::here(
-                "__runtime_payload_crc32",
-                header("where the packer writes the payload CRC-32"),
-            )));
-        }
+    for word in &stage_two.words {
+        let (value, source) = match word {
+            HeaderWord::Magic => (
+                number(stage_two.magic),
+                header("the \"STG2\" magic"),
+            ),
+            HeaderWord::AbiVersion => (
+                number(stage_two.abi_version),
+                header("the bootstrap and runtime ABI version"),
+            ),
+            HeaderWord::ImageStart => (
+                Expr::symbol(image_start),
+                header("the PSRAM address the image is linked at"),
+            ),
+            HeaderWord::Entry => (
+                Expr::symbol(&chip.rows.link.runtime.entry),
+                header("the entry, on the inherited stack"),
+            ),
+            HeaderWord::PayloadEnd => (
+                Expr::symbol(payload_end),
+                header("the initialized payload's end"),
+            ),
+            HeaderWord::BssStart => (
+                Expr::symbol(bss_start),
+                header("the PSRAM BSS the bootstrap clears; the runtime clears it again"),
+            ),
+            HeaderWord::BssEnd => (Expr::symbol(bss_end), header("the PSRAM BSS's end")),
+            HeaderWord::HeaderSize => (
+                number(stage_two.header_bytes),
+                header("the header's size"),
+            ),
+            HeaderWord::TextStart => (
+                Expr::symbol(text_start),
+                header("the executable range's start"),
+            ),
+            HeaderWord::TextEnd => (
+                Expr::symbol(text_end),
+                header("the executable range's end"),
+            ),
+            HeaderWord::UsedHarts => (
+                Expr::symbol(&symbols.used_harts),
+                header("a bit a hart with a task stack: the bootstrap opens its bus"),
+            ),
+            HeaderWord::PayloadCrc32 => {
+                body.push(Statement::Symbol(Symbol::here(
+                    &symbols.payload_crc32,
+                    header("where the packer writes the payload CRC-32"),
+                )));
+                (
+                    number(0),
+                    header("the payload CRC-32, which the host's packer writes"),
+                )
+            }
+        };
         body.push(Statement::Word(value, source));
     }
     Ok(())
@@ -783,7 +781,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
     for (index, row) in rows.iter().enumerate() {
         if row.place == OutputPlace::BootStageWord {
             items.push(assert(
-                Expr::size(&row.name).le(number(4)),
+                Expr::size(&row.name).le(number(Widths::WORD_BYTES)),
                 "the boot's stage word is one word",
                 chip.stage("the boot's stage word, below `[memory] retained-reserved-tail`"),
             ));
@@ -894,7 +892,8 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
     let source = |fact: &str| chip.chip(format!("`[interrupts] harts`: {fact}"));
     for hart in 0..vectors.harts {
         let names = Names::of(hart);
-        for (stack, kind, region) in [(Stack::Isr, "irq", "SRAM"), (Stack::Main, "task", stacks)] {
+        let sram = chip.region_name(SectionImage::Runtime, LinkRegion::Sram)?;
+        for (stack, kind, region) in [(Stack::Isr, "irq", sram), (Stack::Main, "task", stacks)] {
             let bottom = Expr::symbol(symbol(hart, StackSymbol::Bottom(stack)));
             let top = Expr::symbol(symbol(hart, StackSymbol::Top(stack)));
             let bytes = Expr::symbol(size_variable(hart, stack));
@@ -965,16 +964,34 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
         }
     }
     let [_, isr_end] = chip.bounds(SectionImage::Runtime, "isr")?;
-    for hart in vectors.secondaries() {
-        items.push(assert(
-            Expr::symbol(isr_end).lt(Expr::Number(0x8000_0000)),
-            format!(
-                "hart {hart}'s entry in .isr.text takes the ROM main path: boot word bit 31 clear"
-            ),
-            source(
-                "the ROM takes a secondary hart's `main` path for a boot word with bit 31 clear",
-            ),
-        ));
+    let isr = chip.rows.link.outputs_in(chip.span(SectionImage::Runtime, "isr")?)
+        .next()
+        .map_or("the `isr` span", |row| row.name.as_str());
+    if vectors.secondaries().next().is_some() {
+        let bit = chip
+            .facts
+            .rom
+            .as_ref()
+            .and_then(|rom| rom.secondary)
+            .ok_or("a secondary hart's entry needs `[rom.secondary]`")?
+            .direct_jump_bit;
+        // The ROM's `main` path runs for a boot word below the bit: the
+        // entry's address is the word.
+        let direct = 1_u32
+            .checked_shl(bit)
+            .ok_or("`[rom.secondary] direct-jump-bit` is a bit of a word")?;
+        for hart in vectors.secondaries() {
+            items.push(assert(
+                Expr::symbol(isr_end).lt(number(direct)),
+                format!(
+                    "hart {hart}'s entry in {isr} takes the ROM main path: boot word bit {bit} clear"
+                ),
+                chip.rom_source(format!(
+                    "`[rom.secondary] direct-jump-bit`: the ROM takes a secondary hart's `main` \
+                     path for a boot word with bit {bit} clear"
+                ))?,
+            ));
+        }
     }
     let boot = Names::of(vectors.boot_hart);
     items.push(assert(
@@ -1000,7 +1017,7 @@ fn used_harts(chip: &Chip<'_>) -> Result<Item> {
         );
     }
     Ok(Item::Symbol(Symbol {
-        name: "__runtime_used_harts".into(),
+        name: chip.rows.link.symbols.used_harts.clone(),
         value,
         source: chip.chip("`[interrupts] harts`: a bit a hart with a task stack"),
     }))
@@ -1047,6 +1064,16 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
         Item::Directive(Directive::Arch(script.arch.clone()), directive("arch")),
         Item::Directive(Directive::Entry(script.entry.clone()), directive("entry")),
     ];
+    // The runtime keeps each line's default handler first, then its other
+    // externs.
+    let unhandled = match image {
+        SectionImage::Runtime => Some(Item::Directive(
+            Directive::Extern(chip.rows.link.symbols.unhandled_interrupt.clone()),
+            family("[link.symbols] unhandled-interrupt"),
+        )),
+        SectionImage::Bootstrap => None,
+    };
+    items.extend(unhandled);
     items.extend(
         script
             .externs
@@ -1062,13 +1089,13 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
     let layout = chip.layout;
     let sram = match image {
         SectionImage::Runtime => chip.region(
-            "SRAM",
+            &chip.rows.link.regions.sram,
             layout.sram,
             RegionName::Sram,
             chip.chip("`[memory] internal-sram`: the image owns all of it"),
         )?,
         SectionImage::Bootstrap => chip.region(
-            "SRAM",
+            &chip.rows.link.regions.sram,
             layout.bootstrap_sram,
             RegionName::Sram,
             chip.stage("`[memory] application-sram-end`: the bootstrap's SRAM ends there"),
@@ -1077,7 +1104,7 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
     let mut regions = vec![
         sram,
         chip.region(
-            "RETAINED",
+            &chip.rows.link.regions.retained,
             layout.retained,
             RegionName::Retained,
             chip.chip("`[memory] retained`: no reset entry initializes it"),
@@ -1085,7 +1112,7 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
     ];
     if image == SectionImage::Bootstrap {
         regions.push(chip.region(
-            "FLASH_XIP",
+            &chip.rows.link.regions.flash_xip,
             layout.bootstrap_flash_text,
             RegionName::FlashXip,
             family("`[memory] flash-xip` after `[staged] image-segment-header-bytes`"),
@@ -1111,27 +1138,32 @@ fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
     })
 }
 
+/// The file of the chip's ROM revision.
+fn rom_file(facts: &Facts, rom: &oer_tools_chip_facts::Rom) -> String {
+    format!(
+        "{}/rom-{}.toml",
+        oer_tools_chip_facts::platform_dir(&facts.id),
+        rom.revision
+    )
+}
+
 /// The module's part: its PSRAM, whole for the bootstrap and after the
 /// bootstrap's probe page for stage two, and the ROM symbols of its
 /// revision.
 fn module(chip: &Chip<'_>) -> Result<Script> {
     let layout = chip.layout;
     let rom = chip.facts.rom.as_ref().ok_or("the chip has no `[rom]`")?;
-    let rom_file = format!(
-        "{}/rom-{}.toml",
-        oer_tools_chip_facts::platform_dir(&chip.facts.id),
-        rom.revision
-    );
+    let rom_file = rom_file(chip.facts, rom);
     rom.validate_functions()?;
     let mut items = vec![Item::Memory(vec![
         chip.region(
-            "PSRAM",
+            &chip.rows.link.regions.psram,
             layout.psram,
             RegionName::Psram,
             chip.module_source("`[module] psram` at `[memory] psram-origin`"),
         )?,
         chip.region(
-            "RUNTIME_PSRAM",
+            &chip.rows.link.regions.runtime_psram,
             layout.runtime_psram,
             RegionName::Psram,
             chip.module_source("`[module] psram` after `[staged] bootstrap-psram-bytes`"),

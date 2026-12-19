@@ -155,6 +155,9 @@ pub struct Facts {
     /// `rv32imafc_zicsr_zifencei`: the RV32I base, its single-letter
     /// extensions and its multi-letter ones, each after `_`.
     pub isa: String,
+    /// Derived from [`Facts::isa`]: the hart's pointer; its word is
+    /// [`Widths::WORD_BYTES`].
+    pub widths: Widths,
     /// The harts' non-standard extensions beside [`Facts::isa`], by the
     /// names the vendor's toolchain gives them (`xesploop`): facts of the
     /// hart that no tool of ours decodes.
@@ -205,6 +208,37 @@ pub struct Facts {
     pub module: Option<Module>,
     /// The board that carries the module.
     pub board: Option<Board>,
+}
+
+/// The widths of the hart's ISA: its word, the standard's, and its
+/// pointer, derived from [`Facts::isa`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Widths {
+    /// The pointer: XLEN, the base integer ISA's width.
+    pub pointer_bytes: u32,
+}
+
+impl Widths {
+    /// The ISA's word, 32 bits at any XLEN: what `lw` and `sw` move and the
+    /// linker's `LONG` writes. The standard defines it, so no ISA string
+    /// changes it.
+    ///
+    /// SOURCE: The RISC-V Instruction Set Manual, Volume I: Unprivileged
+    /// ISA (version 20250508), chapter "Introduction": "a word (32 bits)".
+    pub const WORD_BYTES: u32 = 4;
+
+    /// The widths of the ISA named `isa`.
+    pub fn of(isa: &str) -> Result<Self> {
+        let xlen = Isa::parse(isa)
+            .map_err(|_| format!("names invalid ISA `{isa}`"))?
+            .xlen();
+        Ok(Self {
+            pointer_bytes: match xlen {
+                Xlen::Rv32 => 4,
+                Xlen::Rv64 => 8,
+            },
+        })
+    }
 }
 
 /// The facts as the layers state them, before what follows from them.
@@ -361,9 +395,11 @@ impl Facts {
                 })
             })
             .transpose()?;
+        let widths = Widths::of(&stated.isa)?;
         Ok(Self {
             id: stated.id,
             family: stated.family,
+            widths,
             isa: stated.isa,
             vendor_extensions: stated.vendor_extensions,
             rust_target: stated.rust_target,
@@ -382,17 +418,6 @@ impl Facts {
             hart_entry: stated.hart_entry,
             staged: match (stated.staged, &stated.sections) {
                 (None, _) => None,
-                (Some(staged), Some(_))
-                    if staged.entry_loop_step_bytes != sections::ENTRY_LOOP_STEP_BYTES =>
-                {
-                    return Err(format!(
-                        "`[staged] entry-loop-step-bytes` is {}, but the entries' loops move \
-                         words of {} bytes",
-                        staged.entry_loop_step_bytes,
-                        sections::ENTRY_LOOP_STEP_BYTES
-                    )
-                    .into());
-                }
                 (Some(staged), Some(sections)) => {
                     let layout = sections::Layout {
                         sections: sections.clone(),
@@ -403,6 +428,7 @@ impl Facts {
                     layout.check()?;
                     Some(StagedBoot {
                         zeroed_inputs: layout.zeroed_inputs(),
+                        stage_two: staged.stage_two.derived(Widths::WORD_BYTES)?,
                         ..staged
                     })
                 }

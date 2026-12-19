@@ -34,6 +34,9 @@ pub struct Vectors {
     /// The stack pointer's alignment at a call (`[staged]
     /// stack-alignment-bytes`): every stack's size is a multiple of it.
     pub stack_alignment: u32,
+    /// The hart's pointer ([`crate::Widths::pointer_bytes`]): a table's
+    /// word.
+    pub pointer_bytes: u32,
     /// The region the generated linker script places the task stacks in.
     pub stacks: crate::RuntimeRegion,
     /// The harts the image runs, one bit a hart: what is generated for a
@@ -100,6 +103,7 @@ impl Vectors {
                 .as_ref()
                 .ok_or_else(|| format!("{}: the stacks need `[staged]`", facts.id))?
                 .stack_alignment_bytes,
+            pointer_bytes: facts.widths.pointer_bytes,
             stacks,
             used: 1_u32
                 .checked_shl(harts)
