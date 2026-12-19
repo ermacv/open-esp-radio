@@ -451,8 +451,10 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
         let mut image = vec![0; 24];
         image[0] = 0xe9;
         image[1] = count;
-        for index in 0..count {
-            image.extend((flash.origin() + u32::from(index) * 16).to_le_bytes());
+        for _ in 0..count {
+            // Each segment's data at its window offset.
+            let data = u32::try_from(image.len()).unwrap() + 8;
+            image.extend((flash.origin() + data).to_le_bytes());
             image.extend(4_u32.to_le_bytes());
             image.extend([0; 4]);
         }
@@ -463,6 +465,29 @@ fn the_loader_count_gate_rejects_one_and_three_mappings_without_executable_code(
         image.pop();
         assert!(audit_loader_mappings(&profile, &stage, &image).is_err());
     }
+}
+
+#[test]
+fn a_mapped_segment_off_its_window_offset_is_refused() {
+    let profile = oer_tools_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let (stage, _) = boot(&profile);
+    let flash = profile.facts.memory.as_ref().unwrap().flash_xip;
+    let image = |second: u32| {
+        let mut image = vec![0; 24];
+        image[0] = 0xe9;
+        image[1] = 2;
+        for address in [flash.origin() + 0x20, second] {
+            image.extend(address.to_le_bytes());
+            image.extend(4_u32.to_le_bytes());
+            image.extend([0; 4]);
+        }
+        image
+    };
+    assert!(audit_loader_mappings(&profile, &stage, &image(flash.origin() + 0x2c)).is_ok());
+    let refused = audit_loader_mappings(&profile, &stage, &image(flash.origin() + 0x1_002c))
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("not at its window offset"), "{refused}");
 }
 
 /// The vendor's second stage reads the application descriptor: the

@@ -102,10 +102,17 @@ pub struct Owners<B: BootProfile> {
 }
 
 /// Image-owned flash payload, cold reference and fallibly claimed SRAM scratch.
+///
+/// The payload and the tuning reference lie in one span of the flash XIP
+/// window, the reference after the payload (the bootstrap's link), which the
+/// bootstrap maps itself at `flash_image` before it reads either.
 pub struct Resources<'a, S> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
     pub tuning_reference: &'a [u32],
+    /// The flash offset the XIP window's virtual base shows: the image's
+    /// place in flash, which the image pipeline places linearly.
+    pub flash_image: u32,
     pub flash_capacity: u32,
     pub scratch: S,
 }
@@ -185,6 +192,18 @@ where
         &deadline,
     )
     .unwrap_or_else(|error| crate::fail_boot::<B::Port>(error.failure()));
+    let flash_image = mmu::FlashImage {
+        window: flash_window,
+        offset: resources.flash_image,
+    };
+    let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
+    // The span stays mapped through the hand-off, as the vendor's loader
+    // leaves its own entries for the same pages.
+    let _payload_span = checked::<B, _>(flash_image.map(
+        &mut flash,
+        resources.payload.as_ptr().addr() as u32,
+        span_end,
+    ));
     let memory = B::loan_psram(mapped);
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
         fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
@@ -217,12 +236,7 @@ where
     )
     .unwrap_or_else(|error| crate::fail_stage::<B::Port>(error));
     let tuning_virtual = resources.tuning_reference.as_ptr() as u32;
-    let tuning_physical = checked::<B, _>(mmu::physical_address(
-        &mut flash,
-        flash_window,
-        mmu::MmuTarget::Flash,
-        tuning_virtual,
-    ));
+    let tuning_physical = checked::<B, _>(flash_image.physical(tuning_virtual).map_err(Into::into));
     let scratch =
         checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
     checked::<B, _>(flash::tune(
