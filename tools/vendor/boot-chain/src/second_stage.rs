@@ -10,7 +10,7 @@
 //! boot's stage word below the retained tail ([`boot_stage_word`]).
 
 use alloc::{format, string::String};
-use core::num::NonZeroU8;
+use core::num::{NonZeroU8, NonZeroU32};
 
 use oer_tools_chip_facts::{FlashMode, Kept, Memory, Region, Result, Rom, Source, Widths};
 use serde::Deserialize;
@@ -43,6 +43,8 @@ pub struct SecondStage {
     pub partition_table: u32,
     /// The application image's header it reads.
     pub application_header: ApplicationHeader,
+    /// The partition table's rules it and its table tool keep.
+    pub partitions: PartitionFormat,
     /// What it keeps of the chip's memory; `None` where no image of ours is
     /// linked against it (a peer chip's).
     pub memory: Option<LoaderMemory>,
@@ -67,6 +69,19 @@ pub struct ApplicationHeader {
     pub mode: FlashMode,
     /// The SPI clock, in MHz.
     pub frequency_mhz: u32,
+}
+
+/// The partition table's rules of the SDK: values of its text, not facts
+/// of the flash.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PartitionFormat {
+    /// What an application partition's offset is a multiple of.
+    pub application_alignment_bytes: NonZeroU32,
+    /// What any other partition's offset is a multiple of.
+    pub data_alignment_bytes: NonZeroU32,
+    /// The OTA data partition's size.
+    pub ota_data_bytes: u32,
 }
 
 /// What a second stage keeps of the chip's memory and requires of an
@@ -97,6 +112,7 @@ struct Stated {
     loader: Loader,
     partition_table: u32,
     application_header: ApplicationHeader,
+    partitions: PartitionFormat,
     memory: Option<LoaderMemory>,
 }
 
@@ -130,6 +146,7 @@ impl SecondStage {
             loader: stated.loader,
             partition_table: stated.partition_table,
             application_header: stated.application_header,
+            partitions: stated.partitions,
             memory: stated.memory,
         })
     }

@@ -23,3 +23,29 @@ partition-table = 0x8000
 # SOURCE: ESP-IDF 4d59230d `components/spi_flash/esp32c5/Kconfig.flash_freq`
 # and `components/esptool_py/Kconfig.projbuild:47-60,75-82,104-109`.
 application-header = { mode = "qio", frequency-mhz = 80 }
+
+# The partition table's rules it and its table tool keep: the values of
+# this SDK, not facts of the flash. None of the texts below ties them to the
+# MMU page.
+[partitions]
+# An application partition's offset.
+#
+# SOURCE: ESP-IDF 4d59230d `components/partition_table/gen_esp32part.py:111-113`
+# (`ALIGNMENT`, `APP_TYPE: 0x10000`) and
+# `docs/en/api-guides/partition-tables.rst:220` ("aligned to 0x10000 (64 KB)").
+application-alignment-bytes = 0x10000
+# Any other partition's offset: the flash's sector, as the SDK states it.
+#
+# SOURCE: ESP-IDF 4d59230d `components/partition_table/gen_esp32part.py:111-113`
+# (`ALIGNMENT`, `DATA_TYPE: 0x1000`) and
+# `docs/en/api-guides/partition-tables.rst:218` ("sector size is 0x1000").
+data-alignment-bytes = 0x1000
+# The OTA data partition: two sectors, the second entry at the second.
+#
+# SOURCE: ESP-IDF 4d59230d `components/partition_table/gen_esp32part.py:346`
+# ("otadata partition must have size = 0x2000") and
+# `components/bootloader_support/src/bootloader_utility.c:97,110`
+# (`2 * SPI_SEC_SIZE`, the second entry at `+ SPI_SEC_SIZE`) with
+# `components/bootloader_support/private_include/bootloader_config.h:19`
+# (`SPI_SEC_SIZE 0x1000`).
+ota-data-bytes = 0x2000

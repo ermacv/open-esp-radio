@@ -35,6 +35,32 @@ partition-table = 0x8000
 # none of `bootloader_enable_qio_mode`'s messages.
 application-header = { mode = "qio", frequency-mhz = 80 }
 
+# The partition table's rules it and its table tool keep: the values of
+# this SDK, not facts of the flash. None of the texts below ties them to the
+# MMU page.
+[partitions]
+# An application partition's offset.
+#
+# SOURCE: ESP-IDF 9a97f6c5 `components/partition_table/gen_esp32part.py:106-108`
+# (`ALIGNMENT`, `APP_TYPE: 0x10000`) and
+# `docs/en/api-guides/partition-tables.rst:220` ("aligned to 0x10000 (64 KB)").
+application-alignment-bytes = 0x10000
+# Any other partition's offset: the flash's sector, as the SDK states it.
+#
+# SOURCE: ESP-IDF 9a97f6c5 `components/partition_table/gen_esp32part.py:106-108`
+# (`ALIGNMENT`, `DATA_TYPE: 0x1000`) and
+# `docs/en/api-guides/partition-tables.rst:218` ("sector size is 0x1000").
+data-alignment-bytes = 0x1000
+# The OTA data partition: two sectors, the second entry at the second.
+#
+# SOURCE: ESP-IDF 9a97f6c5 `components/partition_table/gen_esp32part.py:340`
+# ("otadata partition must have size = 0x2000") and
+# `components/bootloader_support/src/bootloader_utility.c:96,109`
+# (`2 * SPI_SEC_SIZE`, the second entry at `+ SPI_SEC_SIZE`) with
+# `components/bootloader_support/private_include/bootloader_config.h:19`
+# (`SPI_SEC_SIZE 0x1000`).
+ota-data-bytes = 0x2000
+
 # What it keeps of the chip's memory and requires of an image.
 [memory]
 # The mapped segments of an application image it loads: DROM and IROM

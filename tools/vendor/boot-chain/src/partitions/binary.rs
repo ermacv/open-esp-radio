@@ -18,6 +18,7 @@ use md5::{Digest as _, Md5};
 use oer_portable_wire::{Reader, Writer};
 
 use super::{PartitionKind as Kind, PartitionTable};
+use crate::second_stage::PartitionFormat;
 
 // SOURCE: gen_esp32part.py, MAX_PARTITION_LENGTH, MD5_PARTITION_BEGIN and
 // PartitionDefinition.STRUCT_FORMAT; esp_flash_partitions.h, ESP_PARTITION_MAGIC*.
@@ -150,11 +151,13 @@ impl Entry {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Table {
     entries: Vec<Entry>,
+    /// The rules its records keep.
+    format: PartitionFormat,
 }
 
 impl Table {
     /// The records of `table`, in its order.
-    pub(super) fn of(table: &PartitionTable) -> TableResult<Self> {
+    pub(super) fn of(table: &PartitionTable, format: PartitionFormat) -> TableResult<Self> {
         let mut entries = Vec::new();
         for partition in table.partitions() {
             if entries.len() == MAX_PARTITIONS {
@@ -173,12 +176,12 @@ impl Table {
                     .with_readonly(partition.flags.readonly),
             });
         }
-        let table = Self { entries };
+        let table = Self { entries, format };
         table.validate()?;
         Ok(table)
     }
 
-    pub(super) fn from_binary(bytes: &[u8]) -> TableResult<Self> {
+    pub(super) fn from_binary(bytes: &[u8], format: PartitionFormat) -> TableResult<Self> {
         if bytes.is_empty()
             || bytes.len() > TABLE_BYTES
             || !bytes.len().is_multiple_of(RECORD_BYTES)
@@ -195,7 +198,7 @@ impl Table {
                 if input.remaining().iter().any(|byte| *byte != 0xff) {
                     return Err(Error::TrailingData);
                 }
-                let table = Self { entries };
+                let table = Self { entries, format };
                 table.validate()?;
                 return Ok(table);
             }
@@ -279,7 +282,7 @@ impl Table {
             if entry.size == 0 {
                 return Err(Error::ZeroSize);
             }
-            if !entry.offset.is_multiple_of(entry.kind.alignment()) {
+            if !entry.offset.is_multiple_of(entry.kind.alignment(self.format)) {
                 return Err(Error::Alignment);
             }
             for previous in self.entries.iter().take(index) {

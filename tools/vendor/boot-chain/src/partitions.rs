@@ -28,10 +28,10 @@ use alloc::{
 
 use oer_tools_chip_facts::{Error, Result, Source};
 
+use crate::second_stage::PartitionFormat;
+
 mod binary;
 mod ota;
-
-pub use ota::{OTA_DATA_BYTES, ota_selection};
 
 /// The partition table of chip `chip`, relative to the root: its one table,
 /// beside its second stage.
@@ -40,17 +40,19 @@ pub fn file(chip: &str) -> String {
 }
 
 /// The partition table of chip `chip` that `source` reads, ending at or
-/// below `flash_bytes`, the module's flash.
+/// below `flash_bytes`, the module's flash, under the rules of the second
+/// stage beside it (`second-stage.toml`'s `[partitions]`).
 pub fn read(source: &mut dyn Source, chip: &str, flash_bytes: u64) -> Result<PartitionTable> {
+    let format = crate::second_stage::read(source, chip)?.partitions;
     let file = file(chip);
     let text = source.read(&file)?;
-    PartitionTable::of(&file, &text, flash_bytes)
+    PartitionTable::of(&file, &text, flash_bytes, format)
 }
 
-/// Fails unless `bytes` are a binary partition table: its records, their
-/// MD5 and its end marker.
-pub fn check_binary(bytes: &[u8]) -> Result<()> {
-    binary::Table::from_binary(bytes)
+/// Fails unless `bytes` are a binary partition table under `format`: its
+/// records, their MD5 and its end marker.
+pub fn check_binary(bytes: &[u8], format: PartitionFormat) -> Result<()> {
+    binary::Table::from_binary(bytes, format)
         .map(drop)
         .map_err(|error| Error::from(error.to_string()))
 }
@@ -85,12 +87,11 @@ impl PartitionKind {
         }
     }
 
-    /// The alignment its offsets keep.
-    // SOURCE: gen_esp32part.py, ALIGNMENT: app offsets 64 KiB, data 4 KiB.
-    pub fn alignment(self) -> u32 {
+    /// The alignment its offsets keep under `format`.
+    pub fn alignment(self, format: PartitionFormat) -> u32 {
         match self {
-            Self::App => 0x10000,
-            Self::Data => 0x1000,
+            Self::App => format.application_alignment_bytes.get(),
+            Self::Data => format.data_alignment_bytes.get(),
         }
     }
 }
@@ -140,13 +141,16 @@ pub struct PartitionTable {
     rows: Vec<Row>,
     application: Partition,
     otadata: Partition,
+    /// The rules it was read under.
+    format: PartitionFormat,
 }
 
 impl PartitionTable {
-    /// The table of `text`, the CSV `file`, refused unless it holds
-    /// exactly one application partition and exactly one OTA data
-    /// partition and ends at or below `flash_bytes`, the module's flash.
-    pub fn of(file: &str, text: &str, flash_bytes: u64) -> Result<Self> {
+    /// The table of `text`, the CSV `file`, under `format`: refused unless
+    /// it holds exactly one application partition and exactly one OTA data
+    /// partition of `format`'s size, and ends at or below `flash_bytes`,
+    /// the module's flash.
+    pub fn of(file: &str, text: &str, flash_bytes: u64, format: PartitionFormat) -> Result<Self> {
         let at = |message: String| Error::from(format!("{file}: {message}"));
         let mut rows = Vec::new();
         let mut application = None;
@@ -158,7 +162,7 @@ impl PartitionTable {
                 continue;
             }
             let number = index.saturating_add(1);
-            let partition = row(line).map_err(|message| at(format!("line {number}: {message}")))?;
+            let partition = row(line, format).map_err(|message| at(format!("line {number}: {message}")))?;
             for previous in &seen {
                 if partition.offset < previous.end() && previous.offset < partition.end() {
                     return Err(at(format!(
@@ -207,11 +211,25 @@ impl PartitionTable {
             application.ok_or_else(|| at("no application partition: a table holds one".into()))?;
         let otadata =
             otadata.ok_or_else(|| at("no OTA data partition: a table holds one".into()))?;
+        if format.ota_data_bytes < ota::ENTRY_BYTES {
+            return Err(at(format!(
+                "the SDK's OTA data of {:#x} bytes cannot hold its {}-byte entry",
+                format.ota_data_bytes,
+                ota::ENTRY_BYTES
+            )));
+        }
+        if otadata.size != format.ota_data_bytes {
+            return Err(at(format!(
+                "the OTA data partition `{}` holds {:#x} bytes, not the SDK's {:#x}",
+                otadata.name, otadata.size, format.ota_data_bytes
+            )));
+        }
         Ok(Self {
             file: file.into(),
             rows,
             application,
             otadata,
+            format,
         })
     }
 
@@ -228,9 +246,17 @@ impl PartitionTable {
     /// The binary form of the table: its records in the table's order and
     /// their MD5 record.
     pub fn binary(&self) -> Result<Vec<u8>> {
-        binary::Table::of(self)
+        binary::Table::of(self, self.format)
             .and_then(|table| table.to_binary())
             .map_err(|error| Error::from(error.to_string()))
+    }
+
+    /// The OTA data that makes the second stage boot application slot
+    /// `slot` (0 for `ota_0`, 1 for `ota_1`): the whole OTA data partition.
+    pub fn ota_selection(&self, slot: u8) -> Result<Vec<u8>> {
+        let bytes = usize::try_from(self.format.ota_data_bytes)
+            .map_err(|_| "the OTA data's size fits the host's memory")?;
+        Ok(ota::selection(slot, bytes))
     }
 
     /// Every partition, in the table's order.
@@ -244,7 +270,7 @@ impl PartitionTable {
 }
 
 /// One CSV line: `name, type, subtype, offset, size[, flags]`.
-fn row(text: &str) -> core::result::Result<Partition, String> {
+fn row(text: &str, format: PartitionFormat) -> core::result::Result<Partition, String> {
     let fields: Vec<&str> = text.split(',').map(str::trim).collect();
     let (name, kind, subtype, offset, size, flags) = match fields.as_slice() {
         [name, kind, subtype, offset, size] => (*name, *kind, *subtype, *offset, *size, ""),
@@ -289,11 +315,11 @@ fn row(text: &str) -> core::result::Result<Partition, String> {
     if partition.offset.checked_add(partition.size).is_none() {
         return Err(format!("`{name}` ends past 4 GiB"));
     }
-    if !partition.offset.is_multiple_of(kind.alignment()) {
+    if !partition.offset.is_multiple_of(kind.alignment(format)) {
         return Err(format!(
             "`{name}` at {:#x} is not aligned to {:#x}",
             partition.offset,
-            kind.alignment()
+            kind.alignment(format)
         ));
     }
     Ok(partition)
