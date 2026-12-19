@@ -197,7 +197,9 @@ where
         offset: resources.flash_image,
     };
     let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
-    checked::<B, _>(flash_image.map(
+    // The span stays mapped through the hand-off, as the vendor's loader
+    // leaves its own entries for the same pages.
+    let _payload_span = checked::<B, _>(flash_image.map(
         &mut flash,
         resources.payload.as_ptr().addr() as u32,
         span_end,
