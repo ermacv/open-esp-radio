@@ -806,7 +806,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
             items.push(assert(
                 Expr::size(&row.name).eq(number(chip.layout.stage_two_header_bytes)),
                 "the stage-two header has its size",
-                family("`[staged.stage-two] header-bytes`"),
+                family("`[staged.stage-two] words`, a word each"),
             ));
         }
         if row.body == Some(Body::RegionEnd)
@@ -1284,6 +1284,51 @@ mod tests {
         }
         assert!(scripts.module.contains("  STAGE_TWO (RWX) :"));
         assert!(scripts.runtime.contains("> STAGE_TWO"));
+    }
+
+    #[test]
+    fn each_image_names_only_its_own_regions() {
+        let inputs = inputs();
+        let scripts = scripts_of(&inputs).unwrap();
+        let names = &inputs.rows.link.regions;
+        // The module defines every region of both images; an image's
+        // script names only the regions its image owns.
+        let named = |script: &str| -> Vec<String> {
+            let mut named: Vec<String> = [
+                &names.sram,
+                &names.retained,
+                &names.psram,
+                &names.runtime_psram,
+                &names.flash_xip,
+            ]
+            .into_iter()
+            .filter(|region| {
+                [
+                    format!("> {region}\n"),
+                    format!("ORIGIN({region})"),
+                    format!("LENGTH({region})"),
+                ]
+                .iter()
+                .any(|use_| script.contains(use_.as_str()))
+            })
+            .cloned()
+            .collect();
+            named.sort();
+            named
+        };
+        let sorted = |regions: &[&String]| -> Vec<String> {
+            let mut regions: Vec<String> = regions.iter().map(|region| (*region).clone()).collect();
+            regions.sort();
+            regions
+        };
+        assert_eq!(
+            named(&scripts.runtime),
+            sorted(&[&names.sram, &names.retained, &names.runtime_psram])
+        );
+        assert_eq!(
+            named(&scripts.bootstrap),
+            sorted(&[&names.sram, &names.retained, &names.psram, &names.flash_xip])
+        );
     }
 
     #[test]

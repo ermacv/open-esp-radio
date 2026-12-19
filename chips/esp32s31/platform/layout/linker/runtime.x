@@ -321,7 +321,7 @@ ASSERT((SIZEOF(.retained.boot_stage) <= 4), "the boot's stage word is one word")
 ASSERT(((ADDR(.retained.unsupported) + SIZEOF(.retained.unsupported)) <= 0x2e007fe4), ".retained.unsupported reaches the boot's stage word");
 /* the boot's stage word lies above the records (chips/esp32s31/facts/chip.toml) */
 ASSERT(((ADDR(.retained.records) + SIZEOF(.retained.records)) <= 0x2e007fe4), ".retained.records reaches the boot's stage word");
-/* `[staged.stage-two] header-bytes` (chips/family/facts/layers/family.toml) */
+/* `[staged.stage-two] words`, a word each (chips/family/facts/layers/family.toml) */
 ASSERT((SIZEOF(.runtime.header) == 0x30), "the stage-two header has its size");
 /* the register model: WIFI_MAC.CONTROL%s.DESCRIPTOR_ADDRESS_LOW keeps the low 20 address bits (chips/esp32s31/registers/chip.toml) */
 ASSERT(((SIZEOF(.dma.data) == 0) || (((ADDR(.dma.data) & 0xfffff) != 0) && ((ADDR(.dma.data) >> 0x14) == (((ADDR(.dma.data) + SIZEOF(.dma.data)) - 1) >> 0x14)))), ".dma.data holds an address with zero low DMA address bits");

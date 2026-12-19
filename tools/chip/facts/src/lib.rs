@@ -1158,10 +1158,11 @@ pub(crate) mod tests {
         moved.words.rotate_left(1);
         let moved = moved.derived(4).unwrap();
         assert_eq!((moved.magic_offset, moved.crc_offset), (44, 40));
-        // A word named twice, or not at all, is refused.
+        // A word named twice, each other word still once, is refused.
         let mut twice = stated.clone();
-        twice.words[1] = HeaderWord::Magic;
+        twice.words.push(HeaderWord::Magic);
         assert!(twice.derived(4).is_err());
+        // A word missing is refused.
         let mut missing = stated;
         missing.words.pop();
         assert!(missing.derived(4).is_err());
