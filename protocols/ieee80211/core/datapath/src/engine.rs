@@ -59,13 +59,13 @@ use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, Agreement, AgreementCommand, AgreementEnd, AgreementHeld,
-    AgreementSlot, CloseGate, CommandPlace, CommandPoll, DataPlanePort, First, FreeQueue,
-    GateClosed, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities, InCommand,
-    InstalledPairwise, InterfaceLayout, InterfaceRights, InterfaceRole, LongChain, MpduLength,
-    OneFrame, OnePpdu, PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld, PairwiseSlot, PortRate,
-    PortSink, QUEUES, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioRights, ReceiveOff,
-    Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd, Station as StationRole,
-    TbttEvent, TxFacts, TxOutcome, UnitHandle,
+    AgreementSlot, ByCategory, CloseGate, CommandPlace, CommandPoll, DataPlanePort, First,
+    FreeQueue, GateClosed, GateOpen, GroupSlot, HEADROOM, HeaderLen, Ieee80211Capabilities,
+    InCommand, InstalledPairwise, InterfaceLayout, InterfaceRights, InterfaceRole, LongChain,
+    MpduLength, OneFrame, OnePpdu, PLACES, PairwiseCommand, PairwiseEnd, PairwiseHeld,
+    PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, RadioLayout, RadioPort,
+    RadioRights, ReceiveOff, Received, RetryPlan, RxHeader, RxMetadata, Second, Signal, SingleEnd,
+    Station as StationRole, TbttEvent, TransmitPort, TxFacts, TxOutcome, UnitHandle,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::{DataStop, Rest};
@@ -335,7 +335,7 @@ pub trait Form: sealed::Sealed {
     /// The role of the interface whose data goes so.
     type Role: InterfaceRole;
     /// What the form holds while its data runs.
-    type Running<'id, K, const PEERS: usize, const SLOTS: usize>;
+    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
     /// The interface's pairwise key places as the form holds them while
@@ -373,7 +373,8 @@ impl sealed::Sealed for Singles {}
 
 impl Form for Arenas {
     type Role = StationRole;
-    type Running<'id, K, const PEERS: usize, const SLOTS: usize> = StationRunning<'id, K, SLOTS>;
+    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
+        StationRunning<'id, P, SLOTS>;
     type Entry<L, T> = StationEntry<L>;
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<
@@ -396,7 +397,8 @@ impl Form for Arenas {
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Running<'id, K, const PEERS: usize, const SLOTS: usize> = ApRunning<'id, K, PEERS, SLOTS>;
+    type Running<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> =
+        ApRunning<'id, P, PEERS, SLOTS>;
     type Entry<L, T> = ClientLink<L>;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
     type Rights<
@@ -451,17 +453,17 @@ pub struct ClientLink<L> {
 
 /// What a station's data holds while it runs: the plane, built with the
 /// two long chains and the four queues.
-pub struct StationRunning<'id, K, const SLOTS: usize> {
-    plane: DataPlane<'id, K, SLOTS>,
+pub struct StationRunning<'id, P: TransmitPort<'id>, const SLOTS: usize> {
+    plane: DataPlane<'id, P, SLOTS>,
 }
 
 /// What an access point's data holds while it runs: a lane a transmit
-/// queue, in `WmmAccessCategory::select`'s order, and the long chains,
+/// queue, by its category, and the long chains,
 /// which its data does not use until its aggregation.
-pub struct ApRunning<'id, K, const PEERS: usize, const SLOTS: usize> {
+pub struct ApRunning<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> {
     /// The queues' places, a lane each: free, or its chain of one on the
     /// air with what the engine keeps of its single.
-    lanes: QueuePlaces<'id, InFlight<'id, K, PEERS>>,
+    lanes: QueuePlaces<'id, P, InFlight<'id, P::Caps, PEERS>>,
     chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
 }
 
@@ -853,6 +855,11 @@ type EntryOf<'id, P, F, T> = <F as Form>::Entry<
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = fn(&'id ()) -> &'id ();
 
+/// The rights the data's stop gives back: its layout's `R`, and the port
+/// `P`'s closing, each queue's right as it was, which the radio's stop
+/// takes.
+pub type DataRights<'id, P, R> = (R, <P as RadioPort<'id>>::Closing);
+
 impl<'id, I: InterfaceRole, K: Ieee80211Capabilities> RxBlockAckTypes
     for EngineAgreements<'id, I, K>
 {
@@ -873,7 +880,7 @@ type Agreements<'id, I, K, const AGREEMENTS: usize, const WINDOW: usize> =
 fn agreement_slots<
     'id,
     F: Form,
-    K: Ieee80211Capabilities,
+    P: TransmitPort<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
@@ -881,7 +888,7 @@ fn agreement_slots<
     const SLOTS: usize,
     const WINDOW: usize,
 >(
-    data: &mut Data<'id, F, K, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
+    data: &mut Data<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
 ) -> Option<[AgreementSlot<'id, F::Role>; AGREEMENTS]> {
     match data {
         Data::Stopping(running) => running.agreements.slots_home().ok(),
@@ -893,7 +900,7 @@ fn agreement_slots<
 struct Running<
     'id,
     F: Form,
-    K: Ieee80211Capabilities,
+    P: TransmitPort<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
@@ -901,12 +908,12 @@ struct Running<
     const SLOTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Running<'id, K, PEERS, SLOTS>,
+    form: F::Running<'id, P, PEERS, SLOTS>,
     interface: Interface<'id, F::Role, F::Keys<'id, T, PEERS>>,
     groups: [GroupSlot<'id, F::Role>; GROUPS],
     /// The receive agreements and the reorder: a station's, which phase B
     /// alone admits; an access point's banks stay free.
-    agreements: Agreements<'id, F::Role, K, AGREEMENTS, WINDOW>,
+    agreements: Agreements<'id, F::Role, P::Caps, AGREEMENTS, WINDOW>,
     /// The received units the engine holds for the network.
     receive: Receive<'id>,
     /// The interface's receive rule, off: the engine holds it idle, its
@@ -918,7 +925,7 @@ struct Running<
 enum Data<
     'id,
     F: Form,
-    K: Ieee80211Capabilities,
+    P: TransmitPort<'id>,
     T,
     const PEERS: usize,
     const GROUPS: usize,
@@ -929,10 +936,10 @@ enum Data<
     /// The installation machine holds the rights.
     Stopped,
     /// The data flows.
-    Flowing(Running<'id, F, K, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
+    Flowing(Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
     /// Asked to stop: every link ended; what is on the air or in the gate's
     /// closing ends first.
-    Stopping(Running<'id, F, K, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
+    Stopping(Running<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>),
 }
 
 /// A link's state.
@@ -1047,7 +1054,7 @@ pub struct Engine<
     /// The links made: a link's generation, which its receive agreements
     /// belong to.
     links: u8,
-    data: Data<'id, F, P::Caps, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
+    data: Data<'id, F, P, T, PEERS, GROUPS, AGREEMENTS, SLOTS, WINDOW>,
     /// Linked only while the data flows: a stop ends every link.
     entries: [Entry<EntryOf<'id, P, F, T>>; PEERS],
     queues: TxQueues<P::Memory, POOL, PEERS>,
@@ -1078,7 +1085,7 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
     type Then;
 
     /// The data flows, with its rights.
-    fn start(&mut self, _seal: Seal, rights: Self::Rights);
+    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>);
 
     /// The queue an MSDU goes into, or why it is refused.
     fn route<N: Network<P::Memory, P::Lent>>(
@@ -1155,9 +1162,16 @@ pub trait Sections<'id, P: DataPlanePort<'id>, const PEERS: usize> {
         events: &mut E,
     );
 
-    /// The rights back and the data stopped, when it is stopping, its gate
-    /// shut and nothing the port's; else nothing changes.
-    fn stopped(&mut self, _seal: Seal) -> Option<Self::Rights>;
+    /// The rights back, each queue's right closed as it is, and the data
+    /// stopped, when it is stopping, its gate shut and no chain open; else
+    /// nothing changes. It does not wait for the air: what is on it is
+    /// lost to the data, told to `events`.
+    fn stopped(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        events: &mut impl EventSink<DataEvent>,
+    ) -> Option<DataRights<'id, P, Self::Rights>>;
 
     /// One receive round over the port, the form's links naming a frame's
     /// peer.
@@ -1635,14 +1649,18 @@ where
 
     /// The rights back, when the data is stopping, the gate shut and
     /// nothing the port's.
-    fn finish(&mut self) -> DataStop<F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>> {
+    fn finish(
+        &mut self,
+        port: &mut P,
+        events: &mut impl EventSink<DataEvent>,
+    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
         // The engine's own places are quiet: the stop's round sent back
         // every unit that waited for the network, and a stopping round takes
         // none. The units the network holds are the installation machine's
         // to wait for (`UnitsHome`).
-        // `stopped` answers only for quiet air: an arena on the air is not
-        // idle, a single on the air keeps its lane.
-        match self.stopped(Seal(())) {
+        // `stopped` does not wait for the air: what is on it goes to the
+        // radio's stop with its queue's right.
+        match self.stopped(Seal(()), port, events) {
             Some(rights) => DataStop::Stopped(rights),
             None => DataStop::Going,
         }
@@ -2151,7 +2169,7 @@ where
     >(
         self,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> DataStop<F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>> {
+    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
@@ -2174,7 +2192,7 @@ where
         // `POOL` takes; what it offers past them stays its own.
         let mut drawn = 0;
         engine.drain(turn, &mut drawn);
-        engine.finish()
+        engine.finish(turn.port, turn.events)
     }
 }
 
@@ -2214,13 +2232,13 @@ where
     >(
         self,
         turn: &mut Turn<'_, P, N, R, E, C>,
-    ) -> DataStop<F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>> {
+    ) -> DataStop<DataRights<'id, P, F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>>> {
         let engine = self.0;
         engine.command(turn);
         // The ring's next units go back unread; the machine polls again
         // until the rights come home.
         let _: Rest = engine.receive_round(Seal(()), turn);
-        engine.finish()
+        engine.finish(turn.port, turn.events)
     }
 }
 
@@ -2696,9 +2714,10 @@ where
     pub fn flows(
         self,
         rights: F::Rights<'id, PEERS, SLOTS, GROUPS, AGREEMENTS>,
+        idle: ByCategory<P::QueueIdle>,
     ) -> FlowingData<'a, engine!()> {
         let engine = self.0;
-        engine.start(Seal(()), rights);
+        engine.start(Seal(()), rights, idle);
         FlowingData(engine)
     }
 }
@@ -2982,7 +3001,7 @@ where
     type Key = T;
     type Then = KeyTarget<T>;
 
-    fn start(&mut self, _seal: Seal, rights: Self::Rights) {
+    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
         let (
             RadioRights {
                 chains,
@@ -3000,7 +3019,7 @@ where
         // copy, once the data's start.
         self.data = Data::Flowing(Running {
             form: StationRunning {
-                plane: DataPlane::new(chains, queues),
+                plane: DataPlane::new(chains, queues, idle),
             },
             interface: Interface::Idle {
                 gate: Gate::Shut,
@@ -3327,7 +3346,12 @@ where
         }
     }
 
-    fn stopped(&mut self, _seal: Seal) -> Option<Self::Rights> {
+    fn stopped(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        events: &mut impl EventSink<DataEvent>,
+    ) -> Option<DataRights<'id, P, Self::Rights>> {
         let Data::Stopping(Running {
             form: StationRunning { plane, .. },
             interface:
@@ -3367,51 +3391,53 @@ where
             receive,
             rule,
         } = running;
-        match (interface, plane.into_rights()) {
-            (
-                Interface::Idle {
-                    gate: Gate::Shut,
-                    place: command,
-                    key: StationKey::Empty(pairwise),
-                },
-                Ok((chains, queues)),
-            ) => Some((
-                RadioRights {
-                    chains,
-                    queues,
-                    command,
-                },
-                InterfaceRights {
-                    pairwise: [pairwise],
-                    groups,
-                    agreements: slots,
-                    receive: rule,
-                },
-            )),
-            (interface, Err(plane)) => {
+        match interface {
+            Interface::Idle {
+                gate: Gate::Shut,
+                place: command,
+                key: StationKey::Empty(pairwise),
+            } => match plane.into_rights(port, events) {
+                Ok((chains, queues, rights)) => Some((
+                    (
+                        RadioRights {
+                            chains,
+                            queues,
+                            command,
+                        },
+                        InterfaceRights {
+                            pairwise: [pairwise],
+                            groups,
+                            agreements: slots,
+                            receive: rule,
+                        },
+                    ),
+                    rights,
+                )),
+                Err(plane) => {
+                    // Checked givable above: this does not happen. Should
+                    // it, the data stays stopping with every part.
+                    agreements.slots_back(slots);
+                    self.data = Data::Stopping(Running {
+                        form: StationRunning { plane },
+                        interface: Interface::Idle {
+                            gate: Gate::Shut,
+                            place: command,
+                            key: StationKey::Empty(pairwise),
+                        },
+                        groups,
+                        agreements,
+                        receive,
+                        rule,
+                    });
+                    None
+                }
+            },
+            interface => {
+                // Checked shut and keyless above: this does not happen.
+                // Should it, the data stays stopping with every part.
                 agreements.slots_back(slots);
-                // Checked givable above: this does not happen. Should it,
-                // the data stays stopping with every part.
                 self.data = Data::Stopping(Running {
                     form: StationRunning { plane },
-                    interface,
-                    groups,
-                    agreements,
-                    receive,
-                    rule,
-                });
-                None
-            }
-            (interface, Ok((chains, queues))) => {
-                agreements.slots_back(slots);
-                // Checked shut, givable and keyless above: this does not
-                // happen. Should it, the data stays stopping with every
-                // right; its plane holds no link, so a new one with the
-                // chains and the queues' rights is all it was.
-                self.data = Data::Stopping(Running {
-                    form: StationRunning {
-                        plane: DataPlane::new(chains, queues),
-                    },
                     interface,
                     groups,
                     agreements,
@@ -3550,11 +3576,11 @@ where
     type Key = T;
     type Then = core::convert::Infallible;
 
-    fn start(&mut self, _seal: Seal, rights: Self::Rights) {
+    fn start(&mut self, _seal: Seal, rights: Self::Rights, idle: ByCategory<P::QueueIdle>) {
         let (
             RadioRights {
                 chains,
-                queues: [voice, video, best_effort, background],
+                queues,
                 command,
             },
             InterfaceRights {
@@ -3564,11 +3590,9 @@ where
                 receive: rule,
             },
         ) = rights;
-        // QUEUES' order is voice, video, best effort, background; the lanes
-        // are in the categories' selection order.
         self.data = Data::Flowing(Running {
             form: ApRunning {
-                lanes: QueuePlaces::new([voice, video, best_effort, background]),
+                lanes: QueuePlaces::new(queues, idle),
                 chains,
             },
             // The access point's clients' keys are its controller's: the
@@ -3726,18 +3750,22 @@ where
         };
         // Each lane's single, its end pulled: its memory home at its
         // settlement and its queue free again.
-        for category in QUEUES {
-            let QueueNow::One(one) = running.form.lanes.at_mut(category).state() else {
+        for lane in running.form.lanes.each_mut() {
+            let QueueNow::One(one) = lane.state() else {
                 continue;
             };
-            let Some(outcome) = one
-                .ended(turn.port, facts, turn.now)
-                .map(|ended| ended.outcome)
-            else {
+            let Ok((ended, end)) = one.ended(turn.port, facts, turn.now) else {
                 continue;
             };
+            let outcome = end.outcome;
             let network = &mut *turn.network;
-            let (_free, flight) = one.settle(turn.port, &mut |memory| network.home(memory));
+            let Ok((_free, flight)) = ended.settle(turn.port, &mut |memory| network.home(memory))
+            else {
+                // The queue did not let the single go: the port raised its
+                // indication, the single stays on the air with its memory,
+                // and the stop takes it as it is.
+                continue;
+            };
             let delivered = matches!(outcome, TxOutcome::Ended(SingleEnd::Delivered { .. }));
             if !delivered {
                 report(turn.events, || {
@@ -3798,9 +3826,14 @@ where
         // comes home at its settlement.
     }
 
-    fn stopped(&mut self, _seal: Seal) -> Option<Self::Rights> {
+    fn stopped(
+        &mut self,
+        _seal: Seal,
+        port: &mut P,
+        events: &mut impl EventSink<DataEvent>,
+    ) -> Option<DataRights<'id, P, Self::Rights>> {
         let Data::Stopping(Running {
-            form: ApRunning { lanes, .. },
+            form: ApRunning { .. },
             interface:
                 Interface::Idle {
                     gate: Gate::Shut,
@@ -3812,9 +3845,6 @@ where
         else {
             return None;
         };
-        if lanes.each().any(|lane| lane.now() != QueueIs::Free) {
-            return None;
-        }
         let slots = agreement_slots(&mut self.data)?;
         // The running data moves out of its variant: a copy, once the
         // data's stop.
@@ -3840,42 +3870,32 @@ where
                         key: ApKeys(pairwise),
                     },
                 groups,
-                mut agreements,
-                receive,
+                agreements: _,
+                receive: _,
                 rule,
-            } => match lanes.into_queues() {
-                Ok(queues) => Some((
-                    RadioRights {
-                        chains,
-                        queues,
-                        command,
-                    },
-                    InterfaceRights {
-                        pairwise,
-                        groups,
-                        agreements: slots,
-                        receive: rule,
-                    },
-                )),
-                Err(lanes) => {
-                    // Checked free above: this does not happen. Should it,
-                    // the data stays stopping with every part.
-                    agreements.slots_back(slots);
-                    self.data = Data::Stopping(Running {
-                        form: ApRunning { lanes, chains },
-                        interface: Interface::Idle {
-                            gate: Gate::Shut,
-                            place: command,
-                            key: ApKeys(pairwise),
+            } => {
+                let (queues, closing) = lanes.close(port, |_flight| {
+                    // A client's single still on the air: its outcome is not
+                    // known, and its memory stays in the port's chain.
+                    report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
+                });
+                Some((
+                    (
+                        RadioRights {
+                            chains,
+                            queues,
+                            command,
                         },
-                        groups,
-                        agreements,
-                        receive,
-                        rule,
-                    });
-                    None
-                }
-            },
+                        InterfaceRights {
+                            pairwise,
+                            groups,
+                            agreements: slots,
+                            receive: rule,
+                        },
+                    ),
+                    closing,
+                ))
+            }
             mut running => {
                 // Checked above: this does not happen. Should it, the data
                 // stays stopping with every part.
@@ -4002,7 +4022,7 @@ where
         E: EventSink<DataEvent>,
         C: Told<'id>,
     >(
-        free: FreeQueue<'_, 'id, InFlight<'id, P::Caps, PEERS>>,
+        free: FreeQueue<'_, 'id, P, InFlight<'id, P::Caps, PEERS>>,
         gate: &GateOpen<'id>,
         linked: &mut Linked<ClientLink<P::Link<AccessPointRole>>>,
         queues: &mut TxQueues<P::Memory, POOL, PEERS>,
@@ -4095,16 +4115,16 @@ pub trait Keyed {
 }
 
 #[cfg(test)]
-impl<K: oer_protocols_ieee80211_contracts_port::Ieee80211Capabilities, const SLOTS: usize> Keyed
-    for StationRunning<'_, K, SLOTS>
-{
+impl<'id, P: TransmitPort<'id>, const SLOTS: usize> Keyed for StationRunning<'id, P, SLOTS> {
     fn key(&self) -> std::string::String {
         self.plane.key()
     }
 }
 
 #[cfg(test)]
-impl<K, const PEERS: usize, const SLOTS: usize> Keyed for ApRunning<'_, K, PEERS, SLOTS> {
+impl<'id, P: TransmitPort<'id>, const PEERS: usize, const SLOTS: usize> Keyed
+    for ApRunning<'id, P, PEERS, SLOTS>
+{
     fn key(&self) -> std::string::String {
         self.lanes
             .each()
@@ -4153,7 +4173,7 @@ impl<
     const WINDOW: usize,
 > engine!()
 where
-    F::Running<'id, P::Caps, PEERS, SLOTS>: Keyed,
+    F::Running<'id, P, PEERS, SLOTS>: Keyed,
     EntryOf<'id, P, F, T>: Keyed,
     P::Memory: core::fmt::Debug,
 {
@@ -4165,7 +4185,7 @@ where
                        running: &Running<
             'id,
             F,
-            P::Caps,
+            P,
             T,
             PEERS,
             GROUPS,

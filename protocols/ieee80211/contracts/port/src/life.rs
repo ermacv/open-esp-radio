@@ -5,15 +5,22 @@
 //!             start              a confirmed start        retune (the gate closed)
 //!  Stopped ──────────► Starting ───────────────────► Running ◄──────────► Retuning
 //!     ▲  ▲                 │ failed: the radio is stopped   │ stop            │ failed
-//!     │  └─────────────────┴─────────────────────────────── │ ────────────────┘
-//!     └──────────────── a confirmed stop ◄────────────── Stopping
+//!     │  └─────────────────┘                                │          RetuneFailed
+//!     │                                                     │ stop            │ stop
+//!     └──────────────── a confirmed stop ◄────────────── Stopping ◄───────────┘
 //! ```
 //!
 //! Each position is a right: a value of no size, branded with the
 //! installation (`'id`), neither `Copy` nor `Clone`. A call that needs a
-//! position takes its right, and no call answers an error: a start or a
-//! retune that fails answers [`Stopped`] beside its [`StartFailure`], and a
-//! stop always ends in [`Stopped`].
+//! position takes its right, and no call answers an error: a start that
+//! fails answers [`Stopped`] beside its [`StartFailure`], a retune that
+//! fails answers [`RetuneFailed`], which only a stop leaves, and a stop
+//! always ends in [`Stopped`].
+//!
+//! A confirmed start gives the port's opening ([`RadioPort::Opened`]),
+//! which the data's start takes; a stop of an opened radio takes what the
+//! data's stop gave back ([`RadioPort::Closing`]). Neither is read by the
+//! life.
 //!
 //! Only this crate builds a right. A port makes the next one from the one
 //! it was given with its [`PortKey`], which the installation's mint gives
@@ -25,7 +32,7 @@ use core::marker::PhantomData;
 
 use oer_protocols_radio_port::{PoolBuilder, PoolPath, PoolSet, Root};
 
-use crate::{AmpduRate, GateClosed, GateIssuer, GateLent, GatePool, PortRate};
+use crate::{AmpduRate, GateClosed, GateIssuer, GatePool, PortRate};
 
 /// The brand of one installation, invariant in `'id`.
 type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
@@ -64,6 +71,11 @@ right!(
     Retuning
 );
 right!(
+    /// A retune failed: the radio does not run, and only a stop leaves
+    /// it. The data stays as it was, the opening with it.
+    RetuneFailed
+);
+right!(
     /// A stop in progress. It always ends in [`Stopped`].
     Stopping
 );
@@ -76,16 +88,20 @@ right!(
     Retired
 );
 
-/// Where a stop begins: a running radio, a start or a retune in progress.
+/// Where a stop begins: a start in progress, or an opened radio (running,
+/// a retune in progress or failed) with `K`, what the data's stop gave
+/// back of its opening.
 #[must_use = "a stop begins from it"]
 #[derive(Debug)]
-pub enum StopFrom<'id> {
-    /// The radio runs.
-    Running(Running<'id>),
-    /// A start is in progress.
+pub enum StopFrom<'id, K> {
+    /// A start is in progress: nothing is opened.
     Starting(Starting<'id>),
+    /// The radio runs.
+    Running(Running<'id>, K),
     /// A retune is in progress.
-    Retuning(Retuning<'id>),
+    Retuning(Retuning<'id>, K),
+    /// A retune failed.
+    RetuneFailed(RetuneFailed<'id>, K),
 }
 
 /// The port's authority to make the next right from the one it was given.
@@ -129,18 +145,23 @@ impl<'id> PortKey<'id> {
         Running { brand }
     }
 
-    /// A retune failed: the radio is stopped.
-    pub const fn retune_failed(&self, retuning: Retuning<'id>) -> Stopped<'id> {
+    /// A retune failed: the radio does not run, until a stop.
+    pub const fn retune_failed(&self, retuning: Retuning<'id>) -> RetuneFailed<'id> {
         let Retuning { brand } = retuning;
-        Stopped { brand }
+        RetuneFailed { brand }
     }
 
-    /// A stop began.
-    pub const fn stop(&self, from: StopFrom<'id>) -> Stopping<'id> {
-        let (StopFrom::Running(Running { brand })
-        | StopFrom::Starting(Starting { brand })
-        | StopFrom::Retuning(Retuning { brand })) = from;
-        Stopping { brand }
+    /// A stop began, from the position `from` names; what it carries of
+    /// an opening is the port's, given back here.
+    pub fn stop<K>(&self, from: StopFrom<'id, K>) -> (Stopping<'id>, Option<K>) {
+        match from {
+            StopFrom::Starting(Starting { brand }) => (Stopping { brand }, None),
+            StopFrom::Running(Running { brand }, closing)
+            | StopFrom::Retuning(Retuning { brand }, closing)
+            | StopFrom::RetuneFailed(RetuneFailed { brand }, closing) => {
+                (Stopping { brand }, Some(closing))
+            }
+        }
     }
 
     /// A stop is confirmed.
@@ -193,13 +214,13 @@ pub enum StartFailure {
     Bound,
 }
 
-/// A start's poll.
+/// A start's poll; `O` is the port's opening.
 #[derive(Debug)]
-pub enum StartPoll<'id> {
+pub enum StartPoll<'id, O> {
     /// Still in progress; the port's facts wake.
     Pending(Starting<'id>),
-    /// The radio runs.
-    Running(Running<'id>),
+    /// The radio runs, and its opening, which the data's start takes.
+    Running(Running<'id>, O),
     /// The start failed and the radio is stopped.
     Stopped(Stopped<'id>, StartFailure),
 }
@@ -211,8 +232,9 @@ pub enum RetunePoll<'id> {
     Pending(Retuning<'id>),
     /// The radio runs on the new channel.
     Running(Running<'id>),
-    /// The retune failed and the radio is stopped.
-    Stopped(Stopped<'id>, StartFailure),
+    /// The radio is opened and no longer tuned, the retune having failed
+    /// for the cause beside it: only a stop leaves it.
+    Untuned(RetuneFailed<'id>, StartFailure),
 }
 
 /// A stop's poll. A stop always ends.
@@ -291,6 +313,12 @@ pub trait RadioPort<'id>: PortBase<'id> {
     type Released<'a>
     where
         Self: 'a;
+    /// What a confirmed start gives beside the running radio: the data's
+    /// start takes it ([`DataPlanePort::lend`](crate::DataPlanePort::lend)).
+    type Opened;
+    /// What a stop of an opened radio takes: the data's stop gives it
+    /// ([`DataPlanePort::close`](crate::DataPlanePort::close)).
+    type Closing;
 
     /// Begin a start of the stopped radio on `channel`.
     fn start(
@@ -306,7 +334,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         starting: Starting<'id>,
         cx: &mut core::task::Context<'_>,
         now: oer_portable_time::Instant,
-    ) -> StartPoll<'id>;
+    ) -> StartPoll<'id, Self::Opened>;
 
     /// Begin a retune of the running radio to `channel`, under the
     /// installation's closed gate.
@@ -314,7 +342,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         &mut self,
         running: Running<'id>,
         channel: Self::Channel,
-        gate: GateLent<'_, 'id>,
+        gate: &GateClosed<'id>,
         now: oer_portable_time::Instant,
     ) -> Retuning<'id>;
 
@@ -326,8 +354,12 @@ pub trait RadioPort<'id>: PortBase<'id> {
         now: oer_portable_time::Instant,
     ) -> RetunePoll<'id>;
 
-    /// Begin the radio's stop from a running radio, a start or a retune.
-    fn stop(&mut self, right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id>;
+    /// Begin the radio's stop from a start in progress or an opened radio.
+    fn stop(
+        &mut self,
+        right: &mut StopRight<'id>,
+        from: StopFrom<'id, Self::Closing>,
+    ) -> Stopping<'id>;
 
     /// Poll a stop. It always ends in [`Stopped`].
     fn poll_stop(

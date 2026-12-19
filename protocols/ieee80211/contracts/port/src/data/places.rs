@@ -12,10 +12,10 @@ use oer_portable_time::Instant;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use super::{
-    AggregatePpdu, Brand, Complete, Ended, FrameSet, HEADROOM, HeaderLen, Layout, LongChain,
-    LongIn, QUEUES, Queue, Sealed, TransmitPort, TxFacts,
+    AggregatePpdu, Brand, Complete, EndRead, FrameSet, HEADROOM, HeaderLen, Layout, LongChain,
+    LongEndOf, LongIn, OneEndOf, Queue, QueueRight, QueueRightOf, Sealed, TransmitPort, TxFacts,
 };
-use crate::{GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan, SingleOutcome};
+use crate::{ByCategory, GateOpen, InterfaceRole, MpduLength, PortRate, RetryPlan};
 
 /// How a queue's chain of one goes: its one frame as one MPDU, of a kind
 /// that names the response it solicits. A chain of one is never an
@@ -76,27 +76,54 @@ impl<K> Clone for LongPpdu<'_, K> {
 }
 impl<K> Copy for LongPpdu<'_, K> {}
 
-/// The state of a queue's place.
-#[derive(Debug)]
-enum QueueState<T> {
-    /// Free, its chain of one idle: the queue is here.
-    Free,
-    /// Its chain of one on the air, with what its holder keeps of it.
-    One(T),
-    /// Carried by a long chain on the air, which holds the queue.
-    Carried,
+/// A queue's right while a chain is on it: busy on the air, or ended and
+/// not yet settled. One variant of the place for both, so that an edge
+/// between them writes this alone and what the holder keeps stays where
+/// it lies.
+enum Flight<B, E> {
+    /// The chain is on the air.
+    Busy(B),
+    /// The chain ended, its end read; not yet settled.
+    Ended(E),
 }
 
-/// A queue's place, of the queue of its category: free with its queue, its
-/// chain of one on the air (with `T`, what its holder keeps of that frame),
-/// or carried by a long chain on the air. A holder has no way to the queue
-/// itself but through the place's transitions
+/// A flight of the port `P`.
+type FlightOf<'id, P> =
+    Flight<<P as TransmitPort<'id>>::QueueBusy, <P as TransmitPort<'id>>::QueueEnded>;
+
+/// The state of a queue's place, with the port's right of the queue in
+/// it. Every edge lends the right it ends to the port's sealed primitive
+/// and writes the successor the port answers over it, in this module
+/// alone.
+enum QueueState<'id, P: TransmitPort<'id>, T> {
+    /// Free, its chain of one idle: the queue's idle right.
+    Free(P::QueueIdle),
+    /// Its chain of one on the air or ended, with what its holder keeps of
+    /// that frame.
+    One { flight: FlightOf<'id, P>, data: T },
+    /// Carried by a long chain on the air or ended.
+    Carried(FlightOf<'id, P>),
+}
+
+/// A queue's place, of the queue of its category: free with its idle
+/// right, its chain of one on the air or ended (with `T`, what its holder
+/// keeps of that frame), or carried by a long chain. A holder has no way to
+/// the queue or its right but through the place's transitions
 /// (`tests/ui/a_queue_stays_in_its_place.rs`).
-#[derive(Debug)]
-pub struct QueuePlace<'id, T = ()> {
+pub struct QueuePlace<'id, P: TransmitPort<'id>, T = ()> {
     category: WmmAccessCategory,
-    state: QueueState<T>,
+    state: QueueState<'id, P, T>,
     brand: Brand<'id>,
+}
+
+impl<'id, P: TransmitPort<'id>, T> core::fmt::Debug for QueuePlace<'id, P, T> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_struct("QueuePlace")
+            .field("category", &self.category)
+            .field("now", &self.now())
+            .finish()
+    }
 }
 
 /// What a queue's place is now, read.
@@ -106,41 +133,56 @@ pub enum QueueIs {
     Free,
     /// Its chain of one on the air.
     One,
-    /// Carried by a long chain on the air.
+    /// Its chain of one ended, not yet settled.
+    OneEnded,
+    /// Carried by a long chain.
     Carried,
 }
 
 /// The proof of a queue's place's state, borrowing the place: its
 /// transitions are the proof's.
-#[derive(Debug)]
-pub enum QueueNow<'p, 'id, T> {
+pub enum QueueNow<'p, 'id, P: TransmitPort<'id>, T> {
     /// Free: its chain of one may go, or a long chain may take it.
-    Free(FreeQueue<'p, 'id, T>),
+    Free(FreeQueue<'p, 'id, P, T>),
     /// Its chain of one is on the air.
-    One(OneOnAir<'p, 'id, T>),
-    /// Carried: the long chain on the air gives it back at its settlement.
+    One(OneOnAir<'p, 'id, P, T>),
+    /// Its chain of one ended.
+    OneEnded(OneEnded<'p, 'id, P, T>),
+    /// Carried: the long chain gives it back at its settlement.
     Carried,
 }
 
 /// A free queue's place.
-#[derive(Debug)]
-pub struct FreeQueue<'p, 'id, T> {
-    place: &'p mut QueuePlace<'id, T>,
+pub struct FreeQueue<'p, 'id, P: TransmitPort<'id>, T> {
+    place: &'p mut QueuePlace<'id, P, T>,
 }
 
-/// A queue's place whose chain of one is on the air, with what its holder
-/// keeps of that frame.
-#[derive(Debug)]
-pub struct OneOnAir<'p, 'id, T> {
-    place: &'p mut QueuePlace<'id, T>,
-    data: T,
+/// A queue's place whose chain of one is on the air.
+pub struct OneOnAir<'p, 'id, P: TransmitPort<'id>, T> {
+    place: &'p mut QueuePlace<'id, P, T>,
 }
 
-impl<'id, T: Copy> QueuePlace<'id, T> {
-    const fn free(category: WmmAccessCategory) -> Self {
+/// A queue's place whose chain of one ended.
+pub struct OneEnded<'p, 'id, P: TransmitPort<'id>, T> {
+    place: &'p mut QueuePlace<'id, P, T>,
+}
+
+macro_rules! proof_debug {
+    ($($proof:ident),*) => {$(
+        impl<'id, P: TransmitPort<'id>, T> core::fmt::Debug for $proof<'_, 'id, P, T> {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.debug_tuple(stringify!($proof)).field(&*self.place).finish()
+            }
+        }
+    )*};
+}
+proof_debug!(FreeQueue, OneOnAir, OneEnded);
+
+impl<'id, P: TransmitPort<'id>, T> QueuePlace<'id, P, T> {
+    const fn free(category: WmmAccessCategory, idle: P::QueueIdle) -> Self {
         Self {
             category,
-            state: QueueState::Free,
+            state: QueueState::Free(idle),
             brand: PhantomData,
         }
     }
@@ -153,26 +195,40 @@ impl<'id, T: Copy> QueuePlace<'id, T> {
     /// What the place is now.
     pub const fn now(&self) -> QueueIs {
         match self.state {
-            QueueState::Free => QueueIs::Free,
-            QueueState::One(_) => QueueIs::One,
-            QueueState::Carried => QueueIs::Carried,
+            QueueState::Free(_) => QueueIs::Free,
+            QueueState::One {
+                flight: Flight::Busy(_),
+                ..
+            } => QueueIs::One,
+            QueueState::One {
+                flight: Flight::Ended(_),
+                ..
+            } => QueueIs::OneEnded,
+            QueueState::Carried(_) => QueueIs::Carried,
         }
     }
 
-    /// What its holder keeps of its chain of one on the air.
+    /// What its holder keeps of its chain of one on the air or ended.
     pub const fn one(&self) -> Option<&T> {
         match &self.state {
-            QueueState::One(data) => Some(data),
-            QueueState::Free | QueueState::Carried => None,
+            QueueState::One { data, .. } => Some(data),
+            QueueState::Free(_) | QueueState::Carried(_) => None,
         }
     }
 
     /// The proof of the place's state.
-    pub const fn state(&mut self) -> QueueNow<'_, 'id, T> {
+    pub const fn state(&mut self) -> QueueNow<'_, 'id, P, T> {
         match self.state {
-            QueueState::Free => QueueNow::Free(FreeQueue { place: self }),
-            QueueState::One(data) => QueueNow::One(OneOnAir { place: self, data }),
-            QueueState::Carried => QueueNow::Carried,
+            QueueState::Free(_) => QueueNow::Free(FreeQueue { place: self }),
+            QueueState::One {
+                flight: Flight::Busy(_),
+                ..
+            } => QueueNow::One(OneOnAir { place: self }),
+            QueueState::One {
+                flight: Flight::Ended(_),
+                ..
+            } => QueueNow::OneEnded(OneEnded { place: self }),
+            QueueState::Carried(_) => QueueNow::Carried,
         }
     }
 
@@ -181,6 +237,23 @@ impl<'id, T: Copy> QueuePlace<'id, T> {
         Queue {
             category: self.category,
             brand: PhantomData,
+        }
+    }
+
+    /// The right as it is, for the port's close; what the holder kept of a
+    /// chain of one goes to `kept`.
+    fn into_right(self, kept: &mut impl FnMut(T)) -> QueueRightOf<'id, P> {
+        let flight = match self.state {
+            QueueState::Free(idle) => return QueueRight::Idle(idle),
+            QueueState::One { flight, data } => {
+                kept(data);
+                flight
+            }
+            QueueState::Carried(flight) => flight,
+        };
+        match flight {
+            Flight::Busy(busy) => QueueRight::Busy(busy),
+            Flight::Ended(ended) => QueueRight::Ended(ended),
         }
     }
 }
@@ -199,7 +272,7 @@ pub struct OneFrame<'l, L, M, H> {
     pub header: H,
 }
 
-impl<'p, 'id, T: Copy> FreeQueue<'p, 'id, T> {
+impl<'p, 'id, P: TransmitPort<'id>, T> FreeQueue<'p, 'id, P, T> {
     /// The queue's category.
     pub const fn category(&self) -> WmmAccessCategory {
         self.place.category
@@ -208,7 +281,7 @@ impl<'p, 'id, T: Copy> FreeQueue<'p, 'id, T> {
     /// Send `frame` in the queue's chain of one, published as `how`;
     /// `data` is what the holder keeps of it until its end. A free chain of
     /// one takes its one frame: nothing is refused.
-    pub fn send<I: InterfaceRole, P: TransmitPort<'id>, H>(
+    pub fn send<I: InterfaceRole, H>(
         self,
         port: &mut P,
         frame: OneFrame<'_, P::Link<I>, P::Memory, H>,
@@ -216,7 +289,7 @@ impl<'p, 'id, T: Copy> FreeQueue<'p, 'id, T> {
         gate: &GateOpen<'id>,
         now: Instant,
         data: T,
-    ) -> OneOnAir<'p, 'id, T>
+    ) -> OneOnAir<'p, 'id, P, T>
     where
         H: FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
     {
@@ -226,111 +299,186 @@ impl<'p, 'id, T: Copy> FreeQueue<'p, 'id, T> {
             body,
             header,
         } = frame;
-        let queue = self.place.queue();
-        port.open_chain(Sealed::new(), &queue, link, tid);
-        port.write_frame(Sealed::new(), &queue, body, header);
-        port.publish_one(Sealed::new(), &queue, how, gate, now);
-        self.place.state = QueueState::One(data);
-        OneOnAir {
-            place: self.place,
-            data,
+        let place = self.place;
+        let queue = place.queue();
+        // RIGHTS: a free view is made of a free place only
+        // ([`QueuePlace::state`]); the idle right is lent and its successor
+        // written over it.
+        if let QueueState::Free(idle) = &place.state {
+            port.open_chain(Sealed::new(), &queue, link, tid);
+            port.write_frame(Sealed::new(), &queue, body, header);
+            let busy = port.publish_one(Sealed::new(), &queue, idle, how, gate, now);
+            place.state = QueueState::One {
+                flight: Flight::Busy(busy),
+                data,
+            };
         }
+        OneOnAir { place }
     }
 }
 
-impl<'p, 'id, T: Copy> OneOnAir<'p, 'id, T> {
+impl<'p, 'id, P: TransmitPort<'id>, T> OneOnAir<'p, 'id, P, T> {
     /// The queue's category.
     pub const fn category(&self) -> WmmAccessCategory {
         self.place.category
     }
 
     /// What the holder keeps of the frame.
-    pub const fn data(&self) -> &T {
-        &self.data
+    pub const fn data(&self) -> Option<&T> {
+        self.place.one()
     }
 
-    /// The frame's end, read in place, once it ended: pulled.
-    pub fn ended<'a, P: TransmitPort<'id>>(
-        &self,
+    /// The frame's end, once it ended: the place ended, and the end read
+    /// in place.
+    ///
+    /// # Errors
+    ///
+    /// The place, still on the air: the frame has not ended.
+    pub fn ended<'a>(
+        self,
         port: &'a mut P,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&'a Ended<SingleOutcome<P::Ack, P::Denial>>> {
-        port.ended_one(Sealed::new(), &self.place.queue(), facts, now)
+    ) -> Result<EndRead<'a, OneEnded<'p, 'id, P, T>, OneEndOf<'id, P>>, Self> {
+        let place = self.place;
+        let queue = place.queue();
+        // RIGHTS: an on-air view is made of a place whose chain of one is
+        // busy; the busy right is lent and the ended one, its successor,
+        // written over it. Nothing changes while the chain is on the air.
+        let QueueState::One { flight, .. } = &mut place.state else {
+            return Err(Self { place });
+        };
+        let Flight::Busy(busy) = flight else {
+            return Err(Self { place });
+        };
+        match port.ended_one(Sealed::new(), &queue, busy, facts, now) {
+            Some((ended, end)) => {
+                *flight = Flight::Ended(ended);
+                Ok((OneEnded { place }, end))
+            }
+            None => Err(Self { place }),
+        }
+    }
+}
+
+impl<'p, 'id, P: TransmitPort<'id>, T> OneEnded<'p, 'id, P, T> {
+    /// The queue's category.
+    pub const fn category(&self) -> WmmAccessCategory {
+        self.place.category
     }
 
     /// Settle the ended frame: its body goes home and the queue is free
     /// again. What the holder kept of it comes back.
-    pub fn settle<P: TransmitPort<'id>>(
+    ///
+    /// # Errors
+    ///
+    /// The place, on the air again with the queue's busy right: the queue
+    /// did not let the chain go, which the hardware must not do. The port
+    /// raised its indication; the stop takes the right.
+    pub fn settle(
         self,
         port: &mut P,
         home: &mut impl FnMut(P::Memory),
-    ) -> (FreeQueue<'p, 'id, T>, T) {
-        let queue = self.place.queue();
-        port.settle_one(Sealed::new(), &queue, home);
-        self.place.state = QueueState::Free;
-        (FreeQueue { place: self.place }, self.data)
+    ) -> Result<(FreeQueue<'p, 'id, P, T>, T), OneOnAir<'p, 'id, P, T>>
+    where
+        T: Copy,
+    {
+        let place = self.place;
+        let queue = place.queue();
+        // RIGHTS: an ended view is made of a place whose chain of one
+        // ended; the ended right is lent and its successor written over
+        // the place (idle) or over the flight (busy again).
+        let QueueState::One { flight, data } = &mut place.state else {
+            return Err(OneOnAir { place });
+        };
+        let Flight::Ended(ended) = flight else {
+            return Err(OneOnAir { place });
+        };
+        match port.settle_one(Sealed::new(), &queue, ended, home) {
+            Ok(idle) => {
+                let kept = *data;
+                place.state = QueueState::Free(idle);
+                Ok((FreeQueue { place }, kept))
+            }
+            Err(busy) => {
+                *flight = Flight::Busy(busy);
+                Err(OneOnAir { place })
+            }
+        }
     }
 }
 
-/// The four queues' places, a category each, reached by its category
-/// through a total match.
-#[derive(Debug)]
-pub struct QueuePlaces<'id, T = ()> {
-    /// In `WmmAccessCategory::select`'s order.
-    places: [QueuePlace<'id, T>; 4],
+/// The four queues' places, a category each, reached by its category.
+pub struct QueuePlaces<'id, P: TransmitPort<'id>, T = ()> {
+    places: ByCategory<QueuePlace<'id, P, T>>,
 }
 
-impl<'id, T: Copy> QueuePlaces<'id, T> {
-    /// The places of the radio's four queues, each free. The four rights
-    /// are the radio's four, one a category: the installation has no other.
-    pub const fn new(queues: [Queue<'id>; 4]) -> Self {
-        let [_, _, _, _] = queues;
+impl<'id, P: TransmitPort<'id>, T> core::fmt::Debug for QueuePlaces<'id, P, T> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_list().entries(self.each()).finish()
+    }
+}
+
+impl<'id, P: TransmitPort<'id>, T> QueuePlaces<'id, P, T> {
+    /// The places of the radio's four queues, each free with its idle
+    /// right. The four queues are the radio's four, one a category: the
+    /// installation has no other.
+    pub fn new(queues: ByCategory<Queue<'id>>, rights: ByCategory<P::QueueIdle>) -> Self {
+        let ByCategory {
+            best_effort: Queue { .. },
+            background: Queue { .. },
+            video: Queue { .. },
+            voice: Queue { .. },
+        } = queues;
         Self {
-            places: [
-                QueuePlace::free(WmmAccessCategory::BestEffort),
-                QueuePlace::free(WmmAccessCategory::Background),
-                QueuePlace::free(WmmAccessCategory::Video),
-                QueuePlace::free(WmmAccessCategory::Voice),
-            ],
+            places: rights.map(QueuePlace::free),
         }
     }
 
     /// The place of the queue of `category`.
-    pub const fn at(&self, category: WmmAccessCategory) -> &QueuePlace<'id, T> {
-        category.select(&self.places)
+    pub const fn at(&self, category: WmmAccessCategory) -> &QueuePlace<'id, P, T> {
+        self.places.at(category)
     }
 
     /// The same, lent.
-    pub const fn at_mut(&mut self, category: WmmAccessCategory) -> &mut QueuePlace<'id, T> {
-        category.select_mut(&mut self.places)
+    pub const fn at_mut(&mut self, category: WmmAccessCategory) -> &mut QueuePlace<'id, P, T> {
+        self.places.at_mut(category)
     }
 
-    /// Each place.
-    pub fn each(&self) -> impl Iterator<Item = &QueuePlace<'id, T>> {
-        self.places.iter()
+    /// Each place, from the highest priority down.
+    pub fn each(&self) -> impl Iterator<Item = &QueuePlace<'id, P, T>> {
+        self.places.each().map(|(_, place)| place)
     }
 
-    /// The four queues back, in [`QUEUES`]' order, when every place is
-    /// free: the data's stop. The places, while one is not: the owner stays
-    /// where it was.
-    ///
-    /// # Errors
-    ///
-    /// A place's chain of one is on the air, or its queue carried.
-    pub fn into_queues(self) -> Result<[Queue<'id>; 4], Self> {
-        if self
-            .places
-            .iter()
-            .all(|place| matches!(place.state, QueueState::Free))
-        {
-            Ok(QUEUES.map(|category| Queue {
+    /// The same, each lent.
+    pub fn each_mut(&mut self) -> impl Iterator<Item = &mut QueuePlace<'id, P, T>> {
+        self.places.each_mut().map(|(_, place)| place)
+    }
+
+    /// The data's stop, which does not wait for the air: each queue's
+    /// right as its place holds it, idle, busy or ended, goes to the port's
+    /// close, whose closing the radio's stop takes; the four queues come
+    /// back. What the holder kept of each chain of one still on the air or
+    /// ended goes to `kept`. It cannot refuse.
+    pub fn close(
+        self,
+        port: &mut P,
+        mut kept: impl FnMut(T),
+    ) -> (
+        ByCategory<Queue<'id>>,
+        <P as crate::RadioPort<'id>>::Closing,
+    )
+    where
+        P: super::DataPlanePort<'id>,
+    {
+        let rights = self.places.map(|_, place| place.into_right(&mut kept));
+        (
+            ByCategory::from_fn(|category| Queue {
                 category,
                 brand: PhantomData,
-            }))
-        } else {
-            Err(self)
-        }
+            }),
+            port.close(Sealed::new(), rights),
+        )
     }
 }
 
@@ -347,10 +495,16 @@ enum LongState {
         sent: u8,
         category: WmmAccessCategory,
     },
+    /// Ended on the queue of `category`, not yet settled.
+    Ended {
+        sent: u8,
+        category: WmmAccessCategory,
+    },
 }
 
 /// A long chain's place, of the marker `M` of its layout's set: idle, open
-/// with its frames, or on the air with the queue it carries.
+/// with its frames, or on the air or ended with the queue it carries, whose
+/// right stays in that queue's place.
 pub struct LongPlace<'id, M, const SLOTS: usize> {
     state: LongState,
     brand: Brand<'id>,
@@ -376,6 +530,8 @@ pub enum LongIs {
     Open(u8),
     /// On the air: its prefix that went, and its queue.
     OnAir(u8, WmmAccessCategory),
+    /// Ended: its prefix that went, and its queue.
+    Ended(u8, WmmAccessCategory),
 }
 
 /// The proof of a long chain's place's state, borrowing the place.
@@ -386,6 +542,8 @@ pub enum LongNow<'p, 'id, M, const SLOTS: usize> {
     Open(OpenLong<'p, 'id, M, SLOTS>),
     /// On the air.
     OnAir(LongOnAir<'p, 'id, M, SLOTS>),
+    /// Ended.
+    Ended(EndedLong<'p, 'id, M, SLOTS>),
 }
 
 /// An idle long chain's place.
@@ -406,12 +564,23 @@ pub struct LongOnAir<'p, 'id, M, const SLOTS: usize> {
     category: WmmAccessCategory,
 }
 
+/// A long chain's place whose chain ended.
+pub struct EndedLong<'p, 'id, M, const SLOTS: usize> {
+    place: &'p mut LongPlace<'id, M, SLOTS>,
+    sent: u8,
+    category: WmmAccessCategory,
+}
+
 /// What a long chain's settlement leaves.
 pub enum LongSettled<'p, 'id, M, const SLOTS: usize> {
     /// The kept frames stay in their places for the retry.
     Kept(OpenLong<'p, 'id, M, SLOTS>),
     /// The chain holds nothing.
     Idle(IdleLong<'p, 'id, M, SLOTS>),
+    /// The queue did not let the chain go, which the hardware must not do:
+    /// the chain is on the air again with its queue's busy right, the port
+    /// raised its indication, and the stop takes the right.
+    OnAir(LongOnAir<'p, 'id, M, SLOTS>),
 }
 
 impl<'id, M, const SLOTS: usize> LongPlace<'id, M, SLOTS> {
@@ -431,6 +600,7 @@ impl<'id, M, const SLOTS: usize> LongPlace<'id, M, SLOTS> {
             LongState::Idle => LongIs::Idle,
             LongState::Open { frames } => LongIs::Open(frames),
             LongState::OnAir { sent, category } => LongIs::OnAir(sent, category),
+            LongState::Ended { sent, category } => LongIs::Ended(sent, category),
         }
     }
 
@@ -447,22 +617,27 @@ impl<'id, M, const SLOTS: usize> LongPlace<'id, M, SLOTS> {
                 sent,
                 category,
             }),
+            LongState::Ended { sent, category } => LongNow::Ended(EndedLong {
+                place: self,
+                sent,
+                category,
+            }),
         }
     }
 
-    /// The idle long chain back, when its place is idle: the data's stop.
-    /// The place, while it is not: the owner stays where it was.
+    /// The place as the data's stop takes it, when it is not open: idle, on
+    /// the air or ended. The place, while the chain is open: its frames go
+    /// home by its withdrawal first.
     ///
     /// # Errors
     ///
-    /// The chain is open or on the air.
-    pub const fn into_idle(self) -> Result<LongChain<'id, M, SLOTS>, Self> {
+    /// The chain is open.
+    pub const fn at_stop(self) -> Result<LongAtStop<'id, M, SLOTS>, Self> {
         match self.state {
-            LongState::Idle => Ok(LongChain {
-                brand: PhantomData,
-                marker: PhantomData,
-            }),
-            LongState::Open { .. } | LongState::OnAir { .. } => Err(self),
+            LongState::Idle | LongState::OnAir { .. } | LongState::Ended { .. } => {
+                Ok(LongAtStop { place: self })
+            }
+            LongState::Open { .. } => Err(self),
         }
     }
 
@@ -472,6 +647,32 @@ impl<'id, M, const SLOTS: usize> LongPlace<'id, M, SLOTS> {
             brand: PhantomData,
             marker: PhantomData,
         }
+    }
+}
+
+/// A long chain's place that is not open, as the data's stop takes it:
+/// its chain goes back, or the place as it was.
+pub struct LongAtStop<'id, M, const SLOTS: usize> {
+    place: LongPlace<'id, M, SLOTS>,
+}
+
+impl<'id, M, const SLOTS: usize> LongAtStop<'id, M, SLOTS> {
+    /// What the place is.
+    pub const fn now(&self) -> LongIs {
+        self.place.now()
+    }
+
+    /// The long chain back: the data's stop, which does not wait for the
+    /// air. A chain on the air or ended keeps its frames in the port's
+    /// chain; its queue's right is in that queue's place.
+    pub const fn into_chain(self) -> LongChain<'id, M, SLOTS> {
+        let LongPlace { brand, marker, .. } = self.place;
+        LongChain { brand, marker }
+    }
+
+    /// The place back as it was.
+    pub const fn into_place(self) -> LongPlace<'id, M, SLOTS> {
+        self.place
     }
 }
 
@@ -543,11 +744,11 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
     /// Publish the chain on the free queue `queue` as `how` says: a single
     /// MPDU its first frame; an aggregate the longest prefix of its frames
     /// the rate admits, one frame at least. The others stay in their places
-    /// with no attempt spent. The queue's place is carried until the
-    /// settlement.
-    pub fn publish<T: Copy, P: TransmitPort<'id>>(
+    /// with no attempt spent. The queue's place is carried, with its busy
+    /// right, until the settlement.
+    pub fn publish<T, P: TransmitPort<'id>>(
         self,
-        queue: FreeQueue<'_, 'id, T>,
+        queue: FreeQueue<'_, 'id, P, T>,
         port: &mut P,
         how: LongPpdu<'id, P::Caps>,
         gate: &GateOpen<'id>,
@@ -557,15 +758,17 @@ impl<'p, 'id, M, const SLOTS: usize> OpenLong<'p, 'id, M, SLOTS> {
         M: LongIn<<P::Layout as Layout>::Longs>,
     {
         let category = queue.place.category;
-        let sent = port.publish_long(
-            Sealed::new(),
-            &self.place.chain(),
-            &queue.place.queue(),
-            how,
-            gate,
-            now,
-        );
-        queue.place.state = QueueState::Carried;
+        let chain = self.place.chain();
+        // RIGHTS: a free view is made of a free place only; the idle right
+        // is lent and the busy one, its successor, written over it.
+        let sent = match &queue.place.state {
+            QueueState::Free(idle) => {
+                let (sent, busy) = port.publish_long(Sealed::new(), &chain, idle, how, gate, now);
+                queue.place.state = QueueState::Carried(Flight::Busy(busy));
+                sent
+            }
+            QueueState::One { .. } | QueueState::Carried(_) => 0,
+        };
         self.place.state = LongState::OnAir { sent, category };
         LongOnAir {
             place: self.place,
@@ -607,45 +810,140 @@ impl<'p, 'id, M, const SLOTS: usize> LongOnAir<'p, 'id, M, SLOTS> {
         self.sent
     }
 
-    /// The chain's end, read in place, once it ended: pulled.
-    pub fn ended<'a, P: TransmitPort<'id>>(
-        &self,
+    /// The chain's end, once it ended: the place ended, and the end read
+    /// in place. The busy right is the place's of its queue in `queues`.
+    ///
+    /// # Errors
+    ///
+    /// The place, still on the air: the chain has not ended.
+    pub fn ended<'a, T, P: TransmitPort<'id>>(
+        self,
         port: &'a mut P,
+        queues: &mut QueuePlaces<'id, P, T>,
         facts: TxFacts,
         now: Instant,
-    ) -> Option<&'a crate::data::LongEnded<P::Ack, P::BlockAck, P::Denial>>
+    ) -> Result<EndRead<'a, EndedLong<'p, 'id, M, SLOTS>, LongEndOf<'id, P>>, Self>
     where
         M: LongIn<<P::Layout as Layout>::Longs>,
     {
-        port.ended_long(Sealed::new(), &self.place.chain(), self.sent, facts, now)
+        let Self {
+            place,
+            sent,
+            category,
+        } = self;
+        let chain = place.chain();
+        // RIGHTS: a long chain on the air carries its queue busy; the busy
+        // right is lent and the ended one, its successor, written over it,
+        // with the chain's own state beside. Nothing changes while the
+        // chain is on the air.
+        let QueueState::Carried(flight) = &mut queues.at_mut(category).state else {
+            return Err(Self {
+                place,
+                sent,
+                category,
+            });
+        };
+        let Flight::Busy(busy) = flight else {
+            return Err(Self {
+                place,
+                sent,
+                category,
+            });
+        };
+        match port.ended_long(Sealed::new(), &chain, busy, sent, facts, now) {
+            Some((ended, end)) => {
+                *flight = Flight::Ended(ended);
+                place.state = LongState::Ended { sent, category };
+                Ok((
+                    EndedLong {
+                        place,
+                        sent,
+                        category,
+                    },
+                    end,
+                ))
+            }
+            None => Err(Self {
+                place,
+                sent,
+                category,
+            }),
+        }
+    }
+}
+
+impl<'p, 'id, M, const SLOTS: usize> EndedLong<'p, 'id, M, SLOTS> {
+    /// The queue it went on.
+    pub const fn category(&self) -> WmmAccessCategory {
+        self.category
+    }
+
+    /// The frames of the prefix that went.
+    pub const fn sent(&self) -> FrameSet {
+        FrameSet::prefix(self.sent)
     }
 
     /// Settle the ended chain: the frames of `keep` stay in their places
     /// for a retry, every other body goes home, and its queue's place is
-    /// free again.
-    pub fn settle<T: Copy, P: TransmitPort<'id>>(
+    /// free again with its idle right.
+    pub fn settle<T, P: TransmitPort<'id>>(
         self,
         port: &mut P,
         keep: FrameSet,
         home: &mut impl FnMut(P::Memory),
-        queues: &mut QueuePlaces<'id, T>,
+        queues: &mut QueuePlaces<'id, P, T>,
     ) -> LongSettled<'p, 'id, M, SLOTS>
     where
         M: LongIn<<P::Layout as Layout>::Longs>,
     {
-        let kept = port.settle_chain(Sealed::new(), &self.place.chain(), self.sent, keep, home);
-        // The place of the queue it carried: the contract knows its
-        // category and that it is carried.
-        queues.at_mut(self.category).state = QueueState::Free;
-        if kept == 0 {
-            self.place.state = LongState::Idle;
-            LongSettled::Idle(IdleLong { place: self.place })
-        } else {
-            self.place.state = LongState::Open { frames: kept };
-            LongSettled::Kept(OpenLong {
-                place: self.place,
-                frames: kept,
-            })
+        let Self {
+            place,
+            sent,
+            category,
+        } = self;
+        let chain = place.chain();
+        let queue = queues.at_mut(category);
+        // RIGHTS: an ended long chain's queue holds its ended right; it is
+        // lent and its successor written over the place (idle) or over the
+        // flight (busy again).
+        let settled = match &mut queue.state {
+            QueueState::Carried(flight) => match flight {
+                Flight::Ended(ended) => {
+                    match port.settle_chain(Sealed::new(), &chain, ended, sent, keep, home) {
+                        Ok((kept, idle)) => {
+                            queue.state = QueueState::Free(idle);
+                            Some(kept)
+                        }
+                        Err(busy) => {
+                            *flight = Flight::Busy(busy);
+                            None
+                        }
+                    }
+                }
+                Flight::Busy(_) => None,
+            },
+            QueueState::Free(_) | QueueState::One { .. } => None,
+        };
+        match settled {
+            Some(0) => {
+                place.state = LongState::Idle;
+                LongSettled::Idle(IdleLong { place })
+            }
+            Some(kept) => {
+                place.state = LongState::Open { frames: kept };
+                LongSettled::Kept(OpenLong {
+                    place,
+                    frames: kept,
+                })
+            }
+            None => {
+                place.state = LongState::OnAir { sent, category };
+                LongSettled::OnAir(LongOnAir {
+                    place,
+                    sent,
+                    category,
+                })
+            }
         }
     }
 }

@@ -2914,7 +2914,9 @@ fn tid_and_sequence(frame: &[u8]) -> (u8, u16) {
 #[test]
 fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() {
     installed(|mint| {
-        use oer_protocols_ieee80211_contracts_port::{HEADROOM, PortPools};
+        use oer_protocols_ieee80211_contracts_port::{
+            DataPlanePort, HEADROOM, PortPools, RadioPort, StartPoll,
+        };
         use oer_protocols_ieee80211_core_datapath::plane::{
             DataLink, DataPlane, Intake, OutboundMsdu,
         };
@@ -2948,8 +2950,20 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 install.issuer,
                 channel::<ModelCaps>(1),
             );
-            let mut plane =
-                DataPlane::<'_, ModelCaps, MODEL_CHAIN_SLOTS>::new(radio.chains, radio.queues);
+            // The radio runs: its opening lends the queues' idle rights.
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
+            let StartPoll::Running(_running, opened) =
+                port.poll_start(starting, &mut cx, Instant::EPOCH)
+            else {
+                panic!("the model starts at once");
+            };
+            let idle = port.lend(opened);
+            let mut plane = DataPlane::<'_, ModelPort<'_, StationModel>, MODEL_CHAIN_SLOTS>::new(
+                radio.chains,
+                radio.queues,
+                idle,
+            );
             plane.link(DataLink {
                 header,
                 admission: AcAdmission::default(),

@@ -12,11 +12,18 @@
 //! A begun start, retune or stop is polled in the same turn: the port's
 //! answer to the poll is the machine's. A release's hardware stays with the
 //! binding that holds the port.
+//!
+//! The port's opening passes here between the radio and the data: a
+//! confirmed start's opening is lent to the data as its idle queue rights
+//! ([`DataPlanePort::lend`]), and what the data's stop gives back is closed
+//! ([`DataPlanePort::close`]) into what the radio's stop takes.
 
 use core::task::{Context, Poll};
 
 use oer_portable_time::Instant;
-use oer_protocols_ieee80211_contracts_port::{LayoutRights, PortBase, RadioPort, StopFrom};
+use oer_protocols_ieee80211_contracts_port::{
+    ByCategory, DataPlanePort, LayoutRights, PortBase, RadioPort, StopFrom, TransmitPort,
+};
 use oer_protocols_ieee80211_core_installation::{
     DataStop, Ended, Input, Machine, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
 };
@@ -25,16 +32,30 @@ use oer_protocols_ieee80211_core_installation::{
 pub type RightsOf<'id, P> = LayoutRights<'id, <P as PortBase<'id>>::Layout>;
 
 /// The installation machine of port `P`.
-pub type MachineOf<'id, P> = Machine<'id, <P as RadioPort<'id>>::Channel, RightsOf<'id, P>>;
+pub type MachineOf<'id, P> = Machine<
+    'id,
+    <P as RadioPort<'id>>::Channel,
+    RightsOf<'id, P>,
+    <P as RadioPort<'id>>::Opened,
+    <P as RadioPort<'id>>::Closing,
+>;
+
+/// The data's idle queue rights, lent from port `P`'s opening.
+pub type IdleOf<'id, P> = ByCategory<<P as TransmitPort<'id>>::QueueIdle>;
+
+/// What the data's stop gives back: its rights, and the port's closing of
+/// each queue's right as it was.
+pub type DataHomeOf<'id, P> = (RightsOf<'id, P>, <P as RadioPort<'id>>::Closing);
 
 /// The parties a step speaks to beside the port: the data plane, the
 /// controller and the network, as the composition binds them.
-pub trait Parties<'id, P: RadioPort<'id>> {
+pub trait Parties<'id, P: DataPlanePort<'id>> {
     /// The data plane: stop the data, answered at once.
-    fn stop_data(&mut self) -> DataStop<RightsOf<'id, P>>;
-    /// A message to its party: the controller's tokens' end, the network's
-    /// stop, or the data plane's flow with its rights.
-    fn tell(&mut self, tell: Tell<'id, RightsOf<'id, P>>);
+    fn stop_data(&mut self) -> DataStop<DataHomeOf<'id, P>>;
+    /// A message to its party: the controller's tokens' end or its closed
+    /// gate back, the network's stop, or the data plane's flow with its
+    /// rights and its idle queue rights.
+    fn tell(&mut self, tell: Tell<'id, RightsOf<'id, P>, IdleOf<'id, P>>);
     /// The controller: the one end of its open request, or the release's.
     fn ended(&mut self, ended: Ended<'id>);
     /// The controller: the run was interrupted, since the port needs a stop.
@@ -44,9 +65,9 @@ pub trait Parties<'id, P: RadioPort<'id>> {
 }
 
 /// Carry one step of `machine` out, from `input` at `now`, to its rest.
-pub fn drive<'id, P: RadioPort<'id>>(
+pub fn drive<'id, P: DataPlanePort<'id>>(
     machine: &mut MachineOf<'id, P>,
-    input: Input<'_, 'id, P::Channel>,
+    input: Input<'id, P::Channel>,
     port: &mut P,
     parties: &mut impl Parties<'id, P>,
     cx: &mut Context<'_>,
@@ -64,8 +85,8 @@ pub fn drive<'id, P: RadioPort<'id>>(
             }
             Step::Retune(ask, resume) => {
                 let retuning = match ask {
-                    RetuneAsk::Begin(running, channel, gate) => {
-                        port.retune(running, channel, gate, now)
+                    RetuneAsk::Begin(running, channel) => {
+                        port.retune(running, channel, resume.gate(), now)
                     }
                     RetuneAsk::Going(retuning) => retuning,
                 };
@@ -73,14 +94,23 @@ pub fn drive<'id, P: RadioPort<'id>>(
             }
             Step::Stop(ask, mut resume) => {
                 let stopping = match ask {
-                    StopAsk::Running(running) => {
-                        port.stop(resume.right(), StopFrom::Running(running))
-                    }
                     StopAsk::Starting(starting) => {
                         port.stop(resume.right(), StopFrom::Starting(starting))
                     }
-                    StopAsk::Retuning(retuning) => {
-                        port.stop(resume.right(), StopFrom::Retuning(retuning))
+                    StopAsk::Running(running, closing) => {
+                        port.stop(resume.right(), StopFrom::Running(running, closing))
+                    }
+                    StopAsk::Retuning(retuning, closing, gate) => {
+                        let stopping =
+                            port.stop(resume.right(), StopFrom::Retuning(retuning, closing));
+                        parties.tell(Tell::Gate(gate));
+                        stopping
+                    }
+                    StopAsk::RetuneFailed(failed, closing, gate) => {
+                        let stopping =
+                            port.stop(resume.right(), StopFrom::RetuneFailed(failed, closing));
+                        parties.tell(Tell::Gate(gate));
+                        stopping
                     }
                     StopAsk::Going(stopping) => stopping,
                 };
@@ -105,7 +135,12 @@ pub fn drive<'id, P: RadioPort<'id>>(
                 return rest;
             }
             Step::Tell(tell, resume) => {
-                parties.tell(tell);
+                parties.tell(match tell {
+                    Tell::DataFlows(rights, opened) => Tell::DataFlows(rights, port.lend(opened)),
+                    Tell::EndTokens(order) => Tell::EndTokens(order),
+                    Tell::StopNetwork => Tell::StopNetwork,
+                    Tell::Gate(gate) => Tell::Gate(gate),
+                });
                 resume.go()
             }
             Step::Ended(ended, resume) => {

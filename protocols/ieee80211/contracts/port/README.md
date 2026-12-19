@@ -57,14 +57,16 @@ or build dependency turns that on (`oer-tools-test-layers`,
 
 | Right | Made by | Held by | Taken by |
 | --- | --- | --- | --- |
-| `Stopped` | the install, a confirmed stop, a failed start or retune | the installation machine | `start`, `retire` |
+| `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
+| `RetuneFailed` | a failed retune (`RetunePoll::Untuned`) | the machine | `stop` |
 | `Running` | a confirmed start or retune | the machine | `retune`, `stop` |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped`, every bundle of the layout and `UnitsHome` | the machine | `release` |
-| `GateClosed` | the install; the close-gate command's end | the radio's controller | `open_gate`; lent to a retune (`GateLent`) |
+| `GateClosed` | the install; the close-gate command's end | the radio's controller; the machine from a retune's request to the retune's end or stop | `open_gate`; a retune's request |
 | `GateOpen` | `open_gate` | the controller, lent to a publication | the close-gate command |
-| `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; `into_queues`, `into_idle` at the data's stop | the machine; the engine in their places (`QueuePlaces`, `LongPlace`) | `QueuePlaces::new`, `LongPlace::new` |
+| `Queue<'id>`, `LongChain<'id, M, SLOTS>` (the radio's) | the install; `QueuePlaces::close`, `LongAtStop::into_chain` at the data's stop | the machine; the engine in their places (`QueuePlaces`, `LongPlace`) | `QueuePlaces::new`, `LongPlace::new` |
+| a queue's idle, busy and ended rights (`TransmitPort::QueueIdle`, `QueueBusy`, `QueueEnded`: the port's) | the opening (`DataPlanePort::lend`) and each queue primitive, the successor of the right it was lent | a queue's place | lent by `&` to the next primitive; `DataPlanePort::close`, which answers the port's `Closing` |
 | `QueuePlace`, `LongPlace` (the places) | the engine builds them from the rights | the engine, lending them by `&mut` | their proofs' transitions |
 | `CommandPlace`, `InCommand<'id, H>` (the radio's) | the install; a kind's `begin_*`; its end | the engine | a kind's `begin_*`, `poll_*` |
 | `PairwiseSlot<'id, I>`, `GroupSlot<'id, I>`, `AgreementSlot<'id, I>` and their installed forms (an interface's) | the install (empty); a key's or an agreement's command end | the engine | the commands that install, replace and remove them |
@@ -180,10 +182,16 @@ transition is the proof's method, which calls the port's sealed primitive
 `withdraw_chain`, each taking `Sealed`) and writes the place's next state.
 No holder takes a right out of a place: a place's state is private
 (`tests/ui/a_queue_stays_in_its_place.rs`), and the contract, which alone
-builds a right, writes the next state from the last. The engine builds the
-places from the radio's bundle at the data's start and gives the rights
-back at its stop (`QueuePlaces::into_queues`, `LongPlace::into_idle`, a
-final refusal returning its owner while a place is not free or idle).
+builds a right, writes the next state from the last. The port's own
+rights of a queue (idle, busy, ended) stay in the place: a primitive is lent
+the right by reference and answers its successor, which the place writes
+over it, so a port keeps no record of a queue's state. The engine builds the
+places from the radio's bundle and the opening's idle rights
+(`DataPlanePort::lend`) at the data's start and gives the rights back at its
+stop: `QueuePlaces::close` gives every queue's right, as its place holds
+it, to `DataPlanePort::close`, which cannot refuse and answers what the
+radio's stop takes (`RadioPort::Closing`); `LongPlace::at_stop` is a final
+refusal returning its owner while a long chain is open.
 
 `IdleLong::open::<I>` opens an idle long chain for the link of the
 interface `I` (which carries its key) and a TID; `OpenLong::place` gives the

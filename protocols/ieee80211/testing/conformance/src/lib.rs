@@ -35,18 +35,18 @@ use std::vec::Vec;
 use core::num::NonZeroU8;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AmpduRate, ArenaOutcome, CloseGate, CommandPlace, CommandPoll, ControlCommands,
-    FrameSet, GateClosed, GateOpen, GroupCommand, GroupEnd, HEADROOM, HeaderLen, InCommand,
-    InterfaceLayout, InterfaceRights, InterfaceRole, Layout, LayoutRights, LinkCommands,
-    MpduLength, PairwiseCommand, PairwiseEnd, PhyRate, PortBase, PortRate, PortSink, PortWake,
-    Queue, RadioLayout, RadioPort, RadioRights, ReceiveCommand, ReceiveEnd, Round, StartPoll,
-    Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent, TransmitPort,
-    TxFacts, TxOutcome, ValueCommand, ValueEnd,
+    AccessPoint, AmpduRate, ArenaOutcome, ByCategory, CloseGate, CommandPlace, CommandPoll,
+    ControlCommands, DataPlanePort, FrameSet, GateClosed, GateOpen, GroupCommand, GroupEnd,
+    HEADROOM, HeaderLen, InCommand, InterfaceLayout, InterfaceRights, InterfaceRole, Layout,
+    LayoutRights, LinkCommands, MpduLength, PairwiseCommand, PairwiseEnd, PhyRate, PortBase,
+    PortRate, PortSink, PortWake, Queue, RadioLayout, RadioPort, RadioRights, ReceiveCommand,
+    ReceiveEnd, Round, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
+    TbttEvent, TransmitPort, TxFacts, TxOutcome, ValueCommand, ValueEnd,
 };
 use oer_protocols_ieee80211_contracts_port::{
-    AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongNow, LongPlace, LongPpdu, LongSettled,
-    NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection, QUEUES, QueueIs, QueueNow, QueuePlace,
-    QueuePlaces, RetryPlan, RetryStage, Second, SizedFrame,
+    AggregatePpdu, First, HeaderSpec, LongChain, LongIn, LongIs, LongNow, LongPlace, LongPpdu,
+    LongSettled, NoAckHeader, OneFrame, OnePpdu, OpenLong, Protection, QueueIs, QueueNow,
+    QueuePlace, QueuePlaces, RetryPlan, RetryStage, Second, SizedFrame,
 };
 use oer_protocols_ieee80211_wire::frame::MacHeader;
 use oer_protocols_ieee80211_wire::phy::{
@@ -59,7 +59,7 @@ pub const NOW: Instant = Instant::from_micros(0);
 /// A port under the suite, with the levers of its hardware.
 pub trait Harness<'id, L: Layout> {
     /// The port, of the layout `L`.
-    type Port: oer_protocols_ieee80211_contracts_port::Port<'id, Layout = L>;
+    type Port: oer_protocols_ieee80211_contracts_port::Port<'id, Layout = L> + DataPlanePort<'id>;
     /// What the hardware was asked to program in a run.
     type Record: Eq + core::fmt::Debug;
     /// What the hardware holds that a stop takes down.
@@ -95,6 +95,9 @@ pub trait Harness<'id, L: Layout> {
     fn answer_nothing(&mut self);
     /// The chains the hardware queue of `category` carries now.
     fn chains_on(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> usize;
+    /// The bodies a stop's reset found in the chains: the port's still,
+    /// never brought home by the stop.
+    fn stopped_in_chains(&self) -> usize;
     /// What the hardware was asked to program since the last start.
     fn record(&self) -> Self::Record;
     /// What the hardware holds.
@@ -204,11 +207,22 @@ pub fn data_mpdu(len: usize) -> Vec<u8> {
     bytes
 }
 
-/// Start the stopped radio and confirm it.
+/// The idle queue rights of port `H::Port`, lent from its opening.
+type Idle<'id, H, L> = ByCategory<<<H as Harness<'id, L>>::Port as TransmitPort<'id>>::QueueIdle>;
+
+/// The closing of port `H::Port`: each queue's right as its place held it
+/// at the data's stop.
+type GivenBack<'id, H, L> = <<H as Harness<'id, L>>::Port as RadioPort<'id>>::Closing;
+
+/// Start the stopped radio and confirm it: the running radio, and its
+/// opening's idle queue rights.
 fn run<'id, H, L: Layout>(
     harness: &mut H,
     rights: &mut Rights<'id, L>,
-) -> oer_protocols_ieee80211_contracts_port::Running<'id>
+) -> (
+    oer_protocols_ieee80211_contracts_port::Running<'id>,
+    Idle<'id, H, L>,
+)
 where
     H: Harness<'id, L>,
 {
@@ -216,22 +230,41 @@ where
     let stopped = rights.stopped.take().expect("the radio is stopped");
     let starting = harness.port().start(stopped, channel, NOW);
     match harness.port().poll_start(starting, &mut cx(), NOW) {
-        StartPoll::Running(running) => running,
+        StartPoll::Running(running, opened) => (running, harness.port().lend(opened)),
         StartPoll::Pending(_) | StartPoll::Stopped(..) => panic!("the start runs the radio"),
     }
 }
 
-/// Stop the running radio: it always ends in `Stopped`.
+/// Each queue's right idle, closed by its place, as data that never sent
+/// gives them back: the queues go back into the radio's rights.
+fn all_idle<'id, H, L, S: oer_protocols_ieee80211_contracts_port::LongChains, X, const N: usize>(
+    harness: &mut H,
+    rights: &mut Rights<'id, L>,
+    idle: Idle<'id, H, L>,
+) -> GivenBack<'id, H, L>
+where
+    L: Layout<Rights<'id> = (RadioRights<'id, S, N>, X)>,
+    H: Harness<'id, L>,
+{
+    let (radio, interface) = rights.data.take().expect("the data's rights are home");
+    let (queues, closing) = QueuePlaces::new(radio.queues, idle).close(harness.port(), |()| {});
+    rights.data = Some((RadioRights { queues, ..radio }, interface));
+    closing
+}
+
+/// Stop the running radio, with the queue rights the data gave back: it
+/// always ends in `Stopped`.
 fn stop<'id, H, L: Layout>(
     harness: &mut H,
     rights: &mut Rights<'id, L>,
     running: oer_protocols_ieee80211_contracts_port::Running<'id>,
+    queues: GivenBack<'id, H, L>,
 ) where
     H: Harness<'id, L>,
 {
     let mut stopping = harness
         .port()
-        .stop(&mut rights.right, StopFrom::Running(running));
+        .stop(&mut rights.right, StopFrom::Running(running, queues));
     let stopped = loop {
         match harness.port().poll_stop(stopping, &mut cx(), NOW) {
             StopPoll::Stopped(stopped) => break stopped,
@@ -465,9 +498,10 @@ pub fn every_right_is_in_exactly_one_place<'id, H, const N: usize, const G: usiz
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     data_run(harness, &mut rights);
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
     retire_whole(harness, rights);
 }
 
@@ -519,7 +553,7 @@ pub fn the_receive_rule_is_a_right<'id, H, const N: usize, const G: usize, const
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let (radio, station) = rights.data.take().expect("the rights are home");
     let off_state = harness.state();
     // A setting that expires: the right comes back off, the hardware as
@@ -601,7 +635,8 @@ pub fn the_receive_rule_is_a_right<'id, H, const N: usize, const G: usize, const
             ..station
         },
     ));
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
     retire_whole(harness, rights);
 }
 
@@ -641,7 +676,7 @@ pub fn a_clients_key_goes_alone<
         key: oer_protocols_ieee80211_contracts_security::Ccmp128Key::new(&[last; 16]),
         spp: oer_protocols_ieee80211_wire::security::Spp::NotNegotiated,
     };
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let (radio, access_point) = rights.data.take().expect("the rights are home");
     let mut slots: Vec<_> = access_point.pairwise.into_iter().collect();
     let second = slots.remove(1);
@@ -709,7 +744,8 @@ pub fn a_clients_key_goes_alone<
             ..access_point
         },
     ));
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
     retire_whole(harness, rights);
 }
 
@@ -1006,7 +1042,7 @@ pub fn one_stops_while_the_other_runs<
             panic!("each interface needs a pairwise place, a group slot and an agreement's slot");
         }
     }
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, (station, access_point)) = rights.data.take().expect("the rights are home");
@@ -1024,7 +1060,7 @@ pub fn one_stops_while_the_other_runs<
         agreement: agreements.remove(0),
         receive,
     };
-    let mut queues = QueuePlaces::<'id>::new(radio.queues);
+    let mut queues = QueuePlaces::new(radio.queues, lent);
     let station_empty = harness.interface_state::<Station>();
     // The access point is set up first: its client's key, an agreement
     // with the client, its rule.
@@ -1070,15 +1106,17 @@ pub fn one_stops_while_the_other_runs<
         let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
             panic!("the access point's frame is on the air");
         };
-        let ended = one
+        let (ended, end) = one
             .ended(harness.port(), TxFacts::DUE, NOW)
             .expect("the access point's frame ends");
         assert_eq!(
-            answer(&ended.outcome),
+            answer(&end.outcome),
             Some(Answer::Ack),
             "it ends as it asked: acknowledged"
         );
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
+        let _settled = ended
+            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .expect("the queue lets its frame go");
     }
     assert_eq!(went_home, 1, "its memory came home");
     let (place, places) = station_rest_down::<H, N, P, G, A>(harness, place, up.rest, pairwise);
@@ -1119,9 +1157,10 @@ pub fn one_stops_while_the_other_runs<
     agreements.insert(0, places.agreement);
     let (command, closed) = close_gate(harness, place, open);
     rights.gate = Some(closed);
+    let (queues, given) = back(harness.port(), queues);
     rights.data = Some((
         RadioRights {
-            queues: back(queues),
+            queues,
             command,
             ..radio
         },
@@ -1146,7 +1185,7 @@ pub fn one_stops_while_the_other_runs<
             },
         ),
     ));
-    stop(harness, &mut rights, running);
+    stop(harness, &mut rights, running, given);
     retire_whole(harness, rights);
 }
 
@@ -1165,52 +1204,57 @@ pub fn a_second_run_is_as_the_first<'id, H, const N: usize, const G: usize, cons
     // the data's stop takes down the keys and closes the gate with their
     // own commands, so each run's data path is part of what is compared.
     let before = harness.state();
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     data_run(harness, &mut rights);
     let first = harness.record();
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
     assert_eq!(
         harness.state(),
         before,
         "a stop leaves the state before its start"
     );
     for anomaly in 0..harness.anomalies() {
-        let running = run(harness, &mut rights);
+        let (running, lent) = run(harness, &mut rights);
         data_run(harness, &mut rights);
         assert_eq!(harness.record(), first, "each run programs as the first");
         harness.raise(anomaly);
-        stop(harness, &mut rights, running);
+        let closing = all_idle(harness, &mut rights, lent);
+        stop(harness, &mut rights, running, closing);
         assert_eq!(
             harness.state(),
             before,
             "the indication is clear after the stop of anomaly {anomaly}"
         );
     }
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     data_run(harness, &mut rights);
     harness.hold_busy();
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
     assert_eq!(
         harness.state(),
         before,
         "the last resort leaves the state before the start"
     );
     for _ in 0..8 {
-        let running = run(harness, &mut rights);
+        let (running, lent) = run(harness, &mut rights);
         data_run(harness, &mut rights);
         assert_eq!(
             harness.record(),
             first,
             "many runs in a row are as the first"
         );
-        stop(harness, &mut rights, running);
+        let closing = all_idle(harness, &mut rights, lent);
+        stop(harness, &mut rights, running, closing);
         assert_eq!(harness.state(), before);
     }
 }
 
 /// **4. A stop ends** in `Stopped` with everything that was on the air
-/// ended: a role's frame on a queue's chain of one ends withdrawn, its
-/// memory comes home at its settlement and its queue is free again.
+/// ended: the data's stop gives a queue's right back busy while its frame
+/// is on the air, the radio's stop takes it, and the frame's body stays the
+/// port's where the stop's reset found it, in no queue.
 pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<N, G, A>>,
@@ -1219,38 +1263,41 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const N: usize, const G: usize,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the data's rights are home");
-    let mut queues = QueuePlaces::<'id>::new(radio.queues);
+    let mut queues = QueuePlaces::new(radio.queues, lent);
     harness.hold_air();
     let how = OnePpdu::Acked(alone(harness.port()));
     let one = send(harness, &mut queues, Ac::Voice, &PROBE_REQUEST, how, &open);
-    stop(harness, &mut rights, running);
-    let mut went_home = 0;
-    {
-        let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
-            panic!("the frame is on the air");
-        };
-        let ended = one
-            .ended(harness.port(), TxFacts::DUE, NOW)
-            .expect("the frame on the air ended at the stop");
-        assert!(
-            matches!(ended.outcome, TxOutcome::Withdrawn(_)),
-            "a stop's end of a frame is a withdrawal: {:?}",
-            answer(&ended.outcome)
-        );
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
-    }
-    let _ = one;
-    assert_eq!(went_home, 1, "the frame's memory came home");
+    assert_eq!(one, Ac::Voice, "the frame went on voice");
+    assert!(
+        queues.each().all(|place| match place.now() {
+            QueueIs::One => place.category() == Ac::Voice,
+            QueueIs::Free => place.category() != Ac::Voice,
+            QueueIs::OneEnded | QueueIs::Carried => false,
+        }),
+        "the data's stop finds voice's place on the air, every other free"
+    );
+    let (queues, given) = back(harness.port(), queues);
+    stop(harness, &mut rights, running, given);
+    assert_eq!(
+        harness.chains_on(Ac::Voice),
+        0,
+        "the stop ended what was on the air"
+    );
+    assert_eq!(
+        harness.stopped_in_chains(),
+        1,
+        "the frame's body stays the port's at the stop"
+    );
     harness.release_air();
     let (command, closed) = close_gate(harness, radio.command, open);
     rights.gate = Some(closed);
     rights.data = Some((
         RadioRights {
-            queues: back(queues),
+            queues,
             command,
             ..radio
         },
@@ -1288,7 +1335,7 @@ fn front(bytes: &'static [u8]) -> impl FnOnce(&mut [u8; HEADROOM]) -> HeaderLen 
 /// for the station's link, as `how`: the category it went on.
 fn send<'id, H, L: Layout>(
     harness: &mut H,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, H::Port>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     bytes: &'static [u8],
     how: OnePpdu<'id, <H::Port as PortBase<'id>>::Caps>,
@@ -1304,7 +1351,7 @@ where
 /// [`send`] for a link of the interface `I`.
 fn send_as<'id, I: InterfaceRole, H, L: Layout>(
     harness: &mut H,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, H::Port>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     bytes: &'static [u8],
     how: OnePpdu<'id, <H::Port as PortBase<'id>>::Caps>,
@@ -1320,7 +1367,7 @@ where
     let QueueNow::Free(free) = queues.at_mut(category).state() else {
         panic!("the queue is free");
     };
-    free.send::<I, _, _>(
+    free.send::<I, _>(
         harness.port(),
         OneFrame {
             link: &link,
@@ -1336,18 +1383,19 @@ where
     .category()
 }
 
-/// The queues back from their places, every place free.
-fn back<'id>(queues: QueuePlaces<'id>) -> [Queue<'id>; 4] {
-    let Ok(queues) = queues.into_queues() else {
-        panic!("every queue's place is free");
-    };
-    queues
+/// The queues back from their places, each queue's right as it is closed
+/// by the port.
+fn back<'id, P: DataPlanePort<'id>>(
+    port: &mut P,
+    queues: QueuePlaces<'id, P>,
+) -> (ByCategory<Queue<'id>>, P::Closing) {
+    queues.close(port, |()| {})
 }
 
-/// The four kinds of a chain of one, in [`QUEUES`]' order: an acknowledged
+/// The four kinds of a chain of one, a category each: an acknowledged
 /// frame on voice, a frame without acknowledgement on video, a group frame
 /// on best effort, a BlockAckReq on background.
-fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
+fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> ByCategory<OnePpdu<'id, P::Caps>> {
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the port sends 6 Mb/s");
@@ -1362,20 +1410,20 @@ fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
         .expect("a group header");
     let length = |octets: usize| MpduLength::new(octets).expect("an MPDU's length");
     let legacy = rate.legacy().expect("6 Mb/s is non-HT");
-    [
-        OnePpdu::Acked(alone(port)),
-        OnePpdu::NoAck {
+    ByCategory {
+        voice: OnePpdu::Acked(alone(port)),
+        video: OnePpdu::NoAck {
             frame: SizedFrame::new(individual, length(QOS_DATA.len() + 4)).expect("a sized frame"),
             rate: rate
                 .no_ack()
                 .expect("6 Mb/s carries a frame without an ACK"),
         },
-        OnePpdu::Group {
+        best_effort: OnePpdu::Group {
             frame: SizedFrame::new(group, length(BROADCAST_PROBE.len() + 4))
                 .expect("a sized frame"),
             rate,
         },
-        OnePpdu::BlockAckRequest {
+        background: OnePpdu::BlockAckRequest {
             receiver: IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 2])).unwrap(),
             transmitter: Eui48::new([2, 0, 0, 0, 0, 1]),
             tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
@@ -1386,18 +1434,18 @@ fn four_kinds<'id, P: RadioPort<'id>>(port: &P) -> [OnePpdu<'id, P::Caps>; 4] {
                 protection: Protection::None,
             }),
         },
-    ]
+    }
 }
 
-/// The headers of the four kinds' frames, in [`four_kinds`]' order.
-const FOUR_FRONTS: [&[u8]; 4] = [
-    &PROBE_REQUEST,
-    &QOS_DATA,
-    &BROADCAST_PROBE,
-    &BLOCK_ACK_REQUEST,
-];
+/// The headers of the four kinds' frames, each of its kind's category.
+const FOUR_FRONTS: ByCategory<&[u8]> = ByCategory {
+    voice: &PROBE_REQUEST,
+    video: &QOS_DATA,
+    best_effort: &BROADCAST_PROBE,
+    background: &BLOCK_ACK_REQUEST,
+};
 
-/// The response each kind's end names, in [`four_kinds`]' order.
+/// The response a kind's end names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Answer {
     /// An ACK.
@@ -1431,35 +1479,38 @@ fn answer<A, D>(
 /// home; every queue's place is free again.
 fn four_ends<'id, H, L: Layout>(
     harness: &mut H,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, H::Port>,
     open: &GateOpen<'id>,
-) -> ([Option<Answer>; 4], usize)
+) -> (ByCategory<Option<Answer>>, usize)
 where
     H: Harness<'id, L>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     let kinds = four_kinds(harness.port());
-    for ((category, how), bytes) in QUEUES.into_iter().zip(kinds).zip(FOUR_FRONTS) {
-        let _ = send(harness, queues, category, bytes, how, open);
+    for (category, how) in kinds.each() {
+        let bytes = *FOUR_FRONTS.at(category);
+        let _ = send(harness, queues, category, bytes, *how, open);
     }
-    let mut answers = Vec::new();
+    let mut answers = ByCategory::default();
     let mut went_home = 0;
-    for category in QUEUES {
+    for category in ByCategory::<Answer>::ORDER {
         let QueueNow::One(one) = queues.at_mut(category).state() else {
             panic!("each kind is on the air");
         };
-        let ended = one
+        let (ended, end) = one
             .ended(harness.port(), TxFacts::DUE, NOW)
             .expect("the chain of one ended");
-        answers.push(answer(&ended.outcome));
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
+        *answers.at_mut(category) = answer(&end.outcome);
+        let _settled = ended
+            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .expect("the queue lets its frame go");
         assert_eq!(
             queues.at(category).now(),
             QueueIs::Free,
             "a settled chain of one's queue is free"
         );
     }
-    (home(answers, "four answers"), went_home)
+    (answers, went_home)
 }
 
 /// **Each kind ends with its own response**: the four kinds of a chain of
@@ -1481,20 +1532,20 @@ pub fn each_kind_ends_with_its_own_response<
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let mut queues = QueuePlaces::<'id>::new(radio.queues);
+    let mut queues = QueuePlaces::new(radio.queues, lent);
     let (answers, went_home) = four_ends(harness, &mut queues, &open);
     assert_eq!(
         answers,
-        [
-            Some(Answer::Ack),
-            Some(Answer::Unsolicited),
-            Some(Answer::Unsolicited),
-            Some(Answer::BlockAck)
-        ],
+        ByCategory {
+            voice: Some(Answer::Ack),
+            video: Some(Answer::Unsolicited),
+            best_effort: Some(Answer::Unsolicited),
+            background: Some(Answer::BlockAck)
+        },
         "each kind ends with the response it solicits"
     );
     assert_eq!(went_home, 4, "every frame's memory came home");
@@ -1502,26 +1553,27 @@ pub fn each_kind_ends_with_its_own_response<
     let (answers, went_home) = four_ends(harness, &mut queues, &open);
     assert_eq!(
         answers,
-        [
-            Some(Answer::Timeout),
-            Some(Answer::Unsolicited),
-            Some(Answer::Unsolicited),
-            Some(Answer::Timeout)
-        ],
+        ByCategory {
+            voice: Some(Answer::Timeout),
+            video: Some(Answer::Unsolicited),
+            best_effort: Some(Answer::Unsolicited),
+            background: Some(Answer::Timeout)
+        },
         "with nothing answering, a frame that solicited nothing is still delivered"
     );
     assert_eq!(went_home, 4, "every frame's memory came home");
     let (command, closed) = close_gate(harness, radio.command, open);
     rights.gate = Some(closed);
+    let (queues, given) = back(harness.port(), queues);
     rights.data = Some((
         RadioRights {
-            queues: back(queues),
+            queues,
             command,
             ..radio
         },
         station,
     ));
-    stop(harness, &mut rights, running);
+    stop(harness, &mut rights, running, given);
     retire_whole(harness, rights);
 }
 
@@ -1543,12 +1595,12 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let mut queues = QueuePlaces::<'id>::new(radio.queues);
-    let [_, no_ack, ..] = four_kinds(harness.port());
+    let mut queues = QueuePlaces::new(radio.queues, lent);
+    let no_ack = four_kinds(harness.port()).video;
     let mut went_home = 0;
     // At its end.
     let _ = send(harness, &mut queues, Ac::Video, &QOS_DATA, no_ack, &open);
@@ -1556,37 +1608,31 @@ pub fn a_role_frame_comes_home_at_its_end_and_at_a_stop<
         let QueueNow::One(one) = queues.at_mut(Ac::Video).state() else {
             panic!("the frame is on the air");
         };
-        assert!(
-            one.ended(harness.port(), TxFacts::DUE, NOW).is_some(),
-            "the frame ended"
-        );
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
+        let Ok((ended, _)) = one.ended(harness.port(), TxFacts::DUE, NOW) else {
+            panic!("the frame ended");
+        };
+        let _settled = ended
+            .settle(harness.port(), &mut |_memory| went_home += 1)
+            .expect("the queue lets its frame go");
     }
     assert_eq!(went_home, 1, "the role's frame came home at its end");
     // At a stop.
     harness.hold_air();
     let _ = send(harness, &mut queues, Ac::Video, &QOS_DATA, no_ack, &open);
-    stop(harness, &mut rights, running);
-    {
-        let QueueNow::One(one) = queues.at_mut(Ac::Video).state() else {
-            panic!("the frame is on the air");
-        };
-        let ended = one
-            .ended(harness.port(), TxFacts::DUE, NOW)
-            .expect("a stop ends the chain on the air");
-        assert!(
-            matches!(ended.outcome, TxOutcome::Withdrawn(_)),
-            "a stop's end is a withdrawal"
-        );
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
-    }
-    assert_eq!(went_home, 2, "the role's frame came home at the stop");
+    let (queues, given) = back(harness.port(), queues);
+    stop(harness, &mut rights, running, given);
+    assert_eq!(went_home, 1, "no frame comes home at the stop");
+    assert_eq!(
+        harness.stopped_in_chains(),
+        1,
+        "the role's frame stays the port's at the stop"
+    );
     harness.release_air();
     let (command, closed) = close_gate(harness, radio.command, open);
     rights.gate = Some(closed);
     rights.data = Some((
         RadioRights {
-            queues: back(queues),
+            queues,
             command,
             ..radio
         },
@@ -1605,7 +1651,7 @@ pub fn the_indication_holds_until_the_stop<'id, H, const N: usize, const G: usiz
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     for anomaly in 0..harness.anomalies() {
-        let running = run(harness, &mut rights);
+        let (running, lent) = run(harness, &mut rights);
         assert!(!harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
         harness.raise(anomaly);
         assert!(harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
@@ -1613,7 +1659,8 @@ pub fn the_indication_holds_until_the_stop<'id, H, const N: usize, const G: usiz
             harness.port().poll_facts(&mut cx()).needs_stop.is_raised(),
             "the indication is latched"
         );
-        stop(harness, &mut rights, running);
+        let closing = all_idle(harness, &mut rights, lent);
+        stop(harness, &mut rights, running, closing);
         assert!(!harness.port().poll_facts(&mut cx()).needs_stop.is_raised());
     }
 }
@@ -1628,7 +1675,7 @@ pub fn a_unit_is_in_one_place<'id, H, const N: usize, const G: usize, const A: u
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     harness.land(&data_mpdu(40));
     harness.land(&data_mpdu(40));
     let mut round = Round::open(harness.port(), NOW);
@@ -1643,18 +1690,19 @@ pub fn a_unit_is_in_one_place<'id, H, const N: usize, const G: usize, const A: u
         .unwrap()
         .lendable()
         .expect("a unit can be lent");
-    let lent = round.lend(handle, lendable);
+    let unit = round.lend(handle, lendable);
     let _ = round.close();
     assert!(
         harness.port().poll_units_home(&mut cx()).is_pending(),
         "a lent unit keeps the network's units out"
     );
-    drop(lent);
+    drop(unit);
     let round = Round::open(harness.port(), NOW);
     assert_eq!(round.reclaimed(), 1, "the lent unit came home");
     let _ = round.close();
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
 }
 
 /// **7. An aggregate's prefix**: a publication at a rate that admits less
@@ -1682,12 +1730,12 @@ where
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (data, station) = rights.data.take().expect("the data's rights are home");
     let (first, second) = data.chains;
-    let mut queues = QueuePlaces::<'id>::new(data.queues);
+    let mut queues = QueuePlaces::new(data.queues, lent);
     let mut place = LongPlace::new(first);
     let mut chain = opened(harness, &mut place);
     for _ in 0..frames {
@@ -1727,13 +1775,13 @@ where
         FrameSet::prefix(sent.len() as u8),
         "the sent frames are a prefix"
     );
-    let ended = on_air
-        .ended(harness.port(), TxFacts::DUE, NOW)
-        .expect("the chain ended");
-    assert_eq!(ended.sent, sent);
-    let single = matches!(ended.outcome, ArenaOutcome::Single(_));
+    let Ok((ended, end)) = on_air.ended(harness.port(), &mut queues, TxFacts::DUE, NOW) else {
+        panic!("the chain ended");
+    };
+    assert_eq!(end.sent, sent);
+    let single = matches!(end.outcome, ArenaOutcome::Single(_));
     let mut went_home = 0;
-    let settled = on_air.settle(
+    let settled = ended.settle(
         harness.port(),
         FrameSet::EMPTY,
         &mut |_memory| went_home += 1,
@@ -1752,6 +1800,7 @@ where
         LongSettled::Idle(_) => {
             assert_eq!(sent.len(), u32::from(frames), "every frame went");
         }
+        LongSettled::OnAir(_) => panic!("the chain's queue lets it go"),
     }
     assert_eq!(
         queues.at(Ac::BestEffort).now(),
@@ -1760,15 +1809,16 @@ where
     );
     let (command, closed) = close_gate(harness, data.command, open);
     rights.gate = Some(closed);
+    let (queues, given) = back(harness.port(), queues);
     rights.data = Some((
         RadioRights {
             chains: (idle(place), second),
-            queues: back(queues),
+            queues,
             command,
         },
         station,
     ));
-    stop(harness, &mut rights, running);
+    stop(harness, &mut rights, running, given);
     retire_whole(harness, rights);
     Publication { sent, single }
 }
@@ -1793,29 +1843,53 @@ where
 
 /// The long chain back from its place, idle.
 fn idle<'id, M, const S: usize>(place: LongPlace<'id, M, S>) -> LongChain<'id, M, S> {
-    let Ok(chain) = place.into_idle() else {
-        panic!("the long chain's place is idle");
+    let Ok(at_stop) = place.at_stop() else {
+        panic!("the long chain's place is not open");
     };
-    chain
+    assert_eq!(
+        at_stop.now(),
+        LongIs::Idle,
+        "the long chain's place is idle"
+    );
+    at_stop.into_chain()
+}
+
+/// How [`two_queues`] ends what it put on the air.
+enum TwoEnd<'r, 'id> {
+    /// The air releases both chains; each is settled.
+    Air,
+    /// The data's stop gives the queues back as they are, and the radio's
+    /// stop takes them.
+    Stop(
+        &'r mut StopRight<'id>,
+        oer_protocols_ieee80211_contracts_port::Running<'id>,
+    ),
+}
+
+/// What [`two_queues`] leaves.
+enum TwoEnded<'id, P: DataPlanePort<'id>> {
+    /// Each chain settled: the radio runs, every queue's right idle.
+    Settled(<P as RadioPort<'id>>::Closing),
+    /// The radio stopped.
+    Stopped(Stopped<'id>),
 }
 
 /// The first long chain on best effort and voice's chain of one, published
-/// together, then ended through `end` (the air released, or a stop), and
-/// settled: each chain's frames home and each queue free again, every right
-/// in its place.
+/// together, then ended as `end` says, every right in its place.
 fn two_queues<'id, H, const N: usize, const G: usize, const A: usize>(
     harness: &mut H,
     radio: RadioRights<'id, (First, Second), N>,
+    lent: Idle<'id, H, StationLayout<N, G, A>>,
     open: &GateOpen<'id>,
-    end: impl FnOnce(&mut H),
-) -> RadioRights<'id, (First, Second), N>
+    end: TwoEnd<'_, 'id>,
+) -> (RadioRights<'id, (First, Second), N>, TwoEnded<'id, H::Port>)
 where
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
     use oer_protocols_ieee80211_wire::qos::WmmAccessCategory as Ac;
     let (first, second) = radio.chains;
-    let mut queues = QueuePlaces::<'id>::new(radio.queues);
+    let mut queues = QueuePlaces::new(radio.queues, lent);
     let mut place = LongPlace::new(first);
     // Two frames, one of which stays, where the long chains hold two.
     let long_frames = u8::try_from(N.min(2)).expect("two frames are a byte");
@@ -1841,59 +1915,104 @@ where
         [1, 0, 1, 0],
         "each chain is on the queue it was published on"
     );
-    end(harness);
-    assert!(
-        long.ended(harness.port(), TxFacts::DUE, NOW).is_some(),
-        "the long chain ended"
-    );
-    let mut went_home = 0;
-    {
-        let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
-            panic!("voice's chain of one is on the air");
+    let (right, running) = match end {
+        TwoEnd::Air => (None, None),
+        TwoEnd::Stop(right, running) => (Some(right), Some(running)),
+    };
+    let (Some(right), Some(running)) = (right, running) else {
+        harness.release_air();
+        let Ok((ended, _)) = long.ended(harness.port(), &mut queues, TxFacts::DUE, NOW) else {
+            panic!("the long chain ended");
         };
-        assert!(
-            one.ended(harness.port(), TxFacts::DUE, NOW).is_some(),
-            "the chain of one ended"
+        let mut went_home = 0;
+        {
+            let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
+                panic!("voice's chain of one is on the air");
+            };
+            let Ok((ended, _)) = one.ended(harness.port(), TxFacts::DUE, NOW) else {
+                panic!("the chain of one ended");
+            };
+            let _settled = ended
+                .settle(harness.port(), &mut |_memory| went_home += 1)
+                .expect("the queue lets its frame go");
+        }
+        let settled = ended.settle(
+            harness.port(),
+            FrameSet::EMPTY,
+            &mut |_memory| went_home += 1,
+            &mut queues,
         );
-        let _ = one.settle(harness.port(), &mut |_memory| went_home += 1);
-    }
-    let settled = long.settle(
-        harness.port(),
-        FrameSet::EMPTY,
-        &mut |_memory| went_home += 1,
-        &mut queues,
+        assert_eq!(went_home, 2, "each settlement sent its sent frame home");
+        // A long chain's second frame did not go: it stays, with no attempt
+        // spent, until a withdrawal sends it home.
+        match settled {
+            LongSettled::Kept(kept) => {
+                assert_eq!(
+                    kept.frames(),
+                    long_frames - 1,
+                    "the frame that did not go stays"
+                );
+                let _ = kept.withdraw(harness.port(), &mut |_memory| went_home += 1);
+            }
+            LongSettled::Idle(_) => {
+                assert_eq!(long_frames, 1, "a chain whose frames all went is idle");
+            }
+            LongSettled::OnAir(_) => panic!("the long chain's queue lets it go"),
+        }
+        assert_eq!(
+            went_home,
+            1 + usize::from(long_frames),
+            "every frame's memory came home"
+        );
+        assert_eq!(
+            ByCategory::from_fn(|ac| harness.chains_on(ac)),
+            ByCategory::default(),
+            "no queue carries a chain after the settlements"
+        );
+        let (queues, given) = back(harness.port(), queues);
+        let radio = RadioRights {
+            chains: (idle(place), second),
+            queues,
+            command: radio.command,
+        };
+        return (radio, TwoEnded::Settled(given));
+    };
+    // The data's stop: it does not wait for the air.
+    let _ = long;
+    let (queues, given) = back(harness.port(), queues);
+    let Ok(at_stop) = place.at_stop() else {
+        panic!("the long chain is not open");
+    };
+    assert!(
+        matches!(at_stop.now(), LongIs::OnAir(..)),
+        "the long chain is on the air"
     );
-    assert_eq!(went_home, 2, "each settlement sent its sent frame home");
-    // A long chain's second frame did not go: it stays, with no attempt
-    // spent, until a withdrawal sends it home.
-    match settled {
-        LongSettled::Kept(kept) => {
-            assert_eq!(
-                kept.frames(),
-                long_frames - 1,
-                "the frame that did not go stays"
-            );
-            let _ = kept.withdraw(harness.port(), &mut |_memory| went_home += 1);
+    let first = at_stop.into_chain();
+    let mut stopping = harness
+        .port()
+        .stop(right, StopFrom::Running(running, given));
+    let stopped = loop {
+        match harness.port().poll_stop(stopping, &mut cx(), NOW) {
+            StopPoll::Stopped(stopped) => break stopped,
+            StopPoll::Pending(again) => stopping = again,
         }
-        LongSettled::Idle(_) => {
-            assert_eq!(long_frames, 1, "a chain whose frames all went is idle");
-        }
-    }
+    };
     assert_eq!(
-        went_home,
+        ByCategory::from_fn(|ac| harness.chains_on(ac)),
+        ByCategory::default(),
+        "the stop ended what was on the air"
+    );
+    assert_eq!(
+        harness.stopped_in_chains(),
         1 + usize::from(long_frames),
-        "every frame's memory came home"
+        "every body the chains held stays the port's at the stop"
     );
-    assert_eq!(
-        [Ac::Voice, Ac::Video, Ac::BestEffort, Ac::Background].map(|ac| harness.chains_on(ac)),
-        [0; 4],
-        "no queue carries a chain after the settlements"
-    );
-    RadioRights {
-        chains: (idle(place), second),
-        queues: back(queues),
+    let radio = RadioRights {
+        chains: (first, second),
+        queues,
         command: radio.command,
-    }
+    };
+    (radio, TwoEnded::Stopped(stopped))
 }
 
 /// **A chain takes its queue**: a long chain on best effort and voice's
@@ -1913,22 +2032,26 @@ pub fn chains_on_two_queues_end_each_with_its_queue<
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let radio = two_queues(harness, radio, &open, |harness| harness.release_air());
+    let (radio, TwoEnded::Settled(given)) = two_queues(harness, radio, lent, &open, TwoEnd::Air)
+    else {
+        panic!("the air ends both chains");
+    };
     let (command, closed) = close_gate(harness, radio.command, open);
     rights.gate = Some(closed);
     rights.data = Some((RadioRights { command, ..radio }, station));
-    stop(harness, &mut rights, running);
+    stop(harness, &mut rights, running, given);
     retire_whole(harness, rights);
 }
 
 /// **A stop returns every right and every handle**: with a long chain on
-/// best effort and voice's chain of one on the air, the stop ends both
-/// withdrawn; their settlements free each queue and send every frame's
-/// memory home, and a retirement takes every right.
+/// best effort and voice's chain of one on the air, the data's stop gives
+/// each chain and each queue's right back as it is, the radio's stop takes
+/// the rights and ends both chains, every body staying the port's, and a
+/// retirement takes every right.
 pub fn a_stop_returns_every_chain_and_queue<
     'id,
     H,
@@ -1942,22 +2065,15 @@ pub fn a_stop_returns_every_chain_and_queue<
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     let gate = rights.gate.take().expect("the gate is closed");
     let open = harness.port().open_gate(gate);
     let (radio, station) = rights.data.take().expect("the rights are home");
-    let right = &mut rights.right;
-    let mut stopped = None;
-    let radio = two_queues(harness, radio, &open, |harness| {
-        let mut stopping = harness.port().stop(right, StopFrom::Running(running));
-        stopped = Some(loop {
-            match harness.port().poll_stop(stopping, &mut cx(), NOW) {
-                StopPoll::Stopped(stopped) => break stopped,
-                StopPoll::Pending(again) => stopping = again,
-            }
-        });
-    });
-    rights.stopped = stopped;
+    let end = TwoEnd::Stop(&mut rights.right, running);
+    let (radio, TwoEnded::Stopped(stopped)) = two_queues(harness, radio, lent, &open, end) else {
+        panic!("the stop ends both chains");
+    };
+    rights.stopped = Some(stopped);
     harness.release_air();
     let (command, closed) = close_gate(harness, radio.command, open);
     rights.gate = Some(closed);
@@ -2117,7 +2233,7 @@ pub fn a_round_services_the_ring_once<'id, H, const N: usize, const G: usize, co
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     for _ in 0..places + 2 {
         harness.land(&data_mpdu(20));
     }
@@ -2134,7 +2250,8 @@ pub fn a_round_services_the_ring_once<'id, H, const N: usize, const G: usize, co
         1,
         "a round services the ring once"
     );
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
 }
 
 /// **6. A frame that is no frame goes back at its staging**: a unit that
@@ -2154,7 +2271,7 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<
     H: Harness<'id, StationLayout<N, G, A>>,
     H::Port: TransmitPort<'id, Ack = (), Denial = ()>,
 {
-    let running = run(harness, &mut rights);
+    let (running, lent) = run(harness, &mut rights);
     // Protocol version 3: no frame of this standard.
     harness.land(&[0xff; 24]);
     harness.land(&data_mpdu(20));
@@ -2167,14 +2284,15 @@ pub fn an_unclassifiable_frame_goes_back_at_its_staging<
     let _ = round.close();
     assert_eq!(handed, 1, "the data frame is handed");
     assert_eq!(dropped(harness) - before, 1, "the other is counted");
-    stop(harness, &mut rights, running);
+    let closing = all_idle(harness, &mut rights, lent);
+    stop(harness, &mut rights, running, closing);
 }
 
 /// **2. No call returns an error of the port**: the data path's calls, as
 /// the trait declares them, answer outcomes; this function compiles only
 /// while they do.
 pub fn no_call_returns_an_error<'id, P: TransmitPort<'id>>() {
-    let _: fn(&mut QueuePlace<'id>) -> QueueIs = |place| place.now();
+    let _: fn(&mut QueuePlace<'id, P>) -> QueueIs = |place| place.now();
 }
 
 /// **A transmit core needs the transmit part alone**: bound on
@@ -2189,7 +2307,7 @@ pub fn a_transmit_core_needs_the_transmit_part_alone<
     W: FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
 >(
     port: &mut P,
-    queues: &mut QueuePlaces<'id>,
+    queues: &mut QueuePlaces<'id, P>,
     category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
     frame: OneFrame<'_, P::Link<I>, P::Memory, W>,
     how: OnePpdu<'id, P::Caps>,
@@ -2198,16 +2316,17 @@ pub fn a_transmit_core_needs_the_transmit_part_alone<
     let QueueNow::Free(free) = queues.at_mut(category).state() else {
         panic!("the queue is free");
     };
-    let _ = free.send::<I, _, _>(port, frame, how, open, NOW, ());
+    let _ = free.send::<I, _>(port, frame, how, open, NOW, ());
     let QueueNow::One(one) = queues.at_mut(category).state() else {
         panic!("the frame is on the air");
     };
-    assert!(
-        one.ended(port, TxFacts::DUE, NOW).is_some(),
-        "the chain of one ended"
-    );
+    let Ok((ended, _)) = one.ended(port, TxFacts::DUE, NOW) else {
+        panic!("the chain of one ended");
+    };
     let mut went_home = 0;
-    let _ = one.settle(port, &mut |_memory| went_home += 1);
+    let _settled = ended
+        .settle(port, &mut |_memory| went_home += 1)
+        .expect("the queue lets its frame go");
     assert_eq!(went_home, 1, "the frame's memory came home once");
     assert_eq!(
         queues.at(category).now(),

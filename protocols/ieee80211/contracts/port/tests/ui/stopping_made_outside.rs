@@ -6,6 +6,6 @@ pub fn stop<'id>(key: &PortKey<'id>, running: Running<'id>) -> Stopping<'id> {
     #[cfg(ui_reject)]
     let stopping: Stopping<'id> = running.into(); // ui-error: E0277
     #[cfg(not(ui_reject))]
-    let stopping = key.stop(StopFrom::Running(running));
+    let (stopping, _closing) = key.stop(StopFrom::Running(running, ())); // no opening here
     stopping
 }
