@@ -1171,25 +1171,16 @@ pub struct Properties {
 }
 
 /// The chip's flash map (`[flash]` of its `chip.toml`): where the
-/// second-stage bootloader, the partition table, the application and the
-/// OTA selection lie, the partition table the platform defines, and how the
-/// bootloader and the application are encoded.
-///
-/// The partition table is the source of the partitions it holds; the image
-/// pipeline checks that `application` and `otadata` are the offsets of its
-/// first application partition and its OTA data partition.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+/// second-stage bootloader and the partition table lie, the partition table
+/// the platform defines (whose application and OTA data partitions are where
+/// an image and its slot selection are written), and how the bootloader and
+/// the application are encoded.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FlashMap {
     pub bootloader: u32,
     pub partition_table: u32,
-    /// The partition an image's application is written to.
-    pub application: u32,
-    /// The OTA data partition, which selects the application slot.
-    pub otadata: u32,
-    /// The partition table images boot with, as a CSV relative to the
-    /// repository root.
-    pub partitions: String,
+    /// The partition table images boot with.
+    pub partitions: crate::PartitionTable,
     /// The flash settings in the application image's header, which the
     /// bootloader switches to before it loads the application.
     pub application_encoding: FlashSettings,

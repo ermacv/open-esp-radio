@@ -182,7 +182,7 @@ The chip profile's boot kind selects the pipeline:
 
 | Boot | Module | Bootloader and partition table |
 | --- | --- | --- |
-| `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table of the flash map's CSV, the `ota_0` selection |
+| `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the chip facts' rows of the flash map's table, the `ota_0` selection |
 | `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them at the flash map's offsets; the flash map is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `chips/<chip>/facts/flash.toml` |
 
 An application package names the highest hot level it takes,
@@ -276,27 +276,32 @@ flashed the same way.
 Each chip's `chips/<chip>/facts/chip.toml` `[flash]` table
 ([`oer-tools-chip-facts`](../../../tools/chip/facts/README.md)' `FlashMap`,
 with the flash size of the chip's module) holds the
-bootloader, partition-table, application and OTA-data offsets and the
-partition-table CSV path (`chips/<chip>/facts/partitions/`). The S31
-uses staged boot; its profile supplies the staged flash map. An ESP-IDF peer chip without a profile (`esp32c5`) names the same map in `chips/<chip>/facts/flash.toml`; a chip has one or the other. The flash map is host data: no target code reads it (the
-bootstrap finds its payload through the flash MMU). The staged pipeline
-refuses a flash map whose application or OTA-data offset is not the
-partition table's.
+bootloader and partition-table offsets and the path of the chip's one
+partition table (`chips/<chip>/facts/partitions/`), which the facts read
+(`PartitionTable`, the one reader of the CSV): its one application partition
+is where an image's application lies and its one OTA data partition where
+its selection lies. The S31
+uses staged boot; its profile supplies the staged flash map. An ESP-IDF peer chip without a profile (`esp32c5`) names the same map in `chips/<chip>/facts/flash.toml` (schema 3), whose table the pipeline reads with the same reader; a chip has one or the other. The flash map is host data: no target code reads it (the
+bootstrap finds its payload through the flash MMU). A bundle's manifest
+records the offsets resolved from it (`FlashOffsets`), not the map.
 
 ## Encoding
 
 Every flash file is encoded at build time with the `espflash` library
 (`encode`): the application in QIO at 80 MHz for 16 MB with 64-KiB MMU
 pages, the bootloader separately in the ROM's DIO (`rom_bootloader` checks
-the segment checksum and digest). The local `encode::partition_table` module
-reads and writes partition tables; `espflash` remains the image encoder and a
-stand host tool, including its transitive dependencies. The build needs no
-`espflash` executable.
+the segment checksum and digest). `espflash` reads no partition table: it
+encodes with its default one, whose rows reach neither output, and the
+pipeline audits the application against the facts' application partition.
+The local `encode::partition_table` module writes the binary table from the
+facts' rows (`oer_tools_chip_facts::PartitionTable`, which reads the CSV:
+explicit offsets and sizes, decimal/hex numbers and K/M size suffixes, the
+named subtypes `factory`, `ota_0` through `ota_15`, `nvs`, `ota` and `phy`,
+numeric byte subtypes, the flags `encrypted` and `readonly`) and checks the
+binary table of a catalog ESP-IDF build; `espflash` remains the image
+encoder and a stand host tool, including its transitive dependencies. The
+build needs no `espflash` executable.
 
-The partition-table module supports the pipeline's app/data CSV tables with
-explicit offsets and sizes, decimal/hex numbers and K/M size suffixes. Named
-subtypes are `factory`, `ota_0` through `ota_15`, `nvs`, `ota` and `phy`;
-numeric byte subtypes are retained. Flags are `encrypted` and `readonly`.
 Binary entries use bounded `oer-portable-wire` cursors and typed fields. The writer emits
 an MD5 record and erased padding; the reader accepts the format's optional MD5,
 verifies any MD5 present, and requires an erased end marker. Unknown flag bits

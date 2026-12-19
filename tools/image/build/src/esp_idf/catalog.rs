@@ -201,7 +201,43 @@ struct PeerFlash {
     /// records.
     rust_target: String,
     espflash_chip: String,
-    flash: oer_tools_chip_facts::FlashMap,
+    flash: PeerFlashMap,
+}
+
+/// A peer chip's `[flash]`: the chip facts' flash map, with the partition
+/// table named by its path and the flash's size in its encoding, as a peer
+/// chip has no module.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct PeerFlashMap {
+    bootloader: u32,
+    partition_table: u32,
+    partitions: String,
+    application_encoding: oer_tools_chip_facts::FlashSettings,
+    bootloader_mode: oer_tools_chip_facts::FlashMode,
+    start: oer_tools_chip_facts::Start,
+}
+
+impl PeerFlashMap {
+    /// The flash map of this `[flash]`, its partition table read from the
+    /// tree at `root` in `fs`.
+    fn resolve(self, fs: &dyn FileSystem, root: &Path) -> Result<oer_tools_chip_facts::FlashMap> {
+        let text = read_text(fs, &root.join(&self.partitions))
+            .map_err(|error| format!("{}: {error}", self.partitions))?;
+        let flash_bytes = u64::from(self.application_encoding.size_mib) << 20;
+        Ok(oer_tools_chip_facts::FlashMap {
+            bootloader: self.bootloader,
+            partition_table: self.partition_table,
+            partitions: oer_tools_chip_facts::PartitionTable::of(
+                &self.partitions,
+                &text,
+                flash_bytes,
+            )?,
+            application_encoding: self.application_encoding,
+            bootloader_mode: self.bootloader_mode,
+            start: self.start,
+        })
+    }
 }
 
 /// The identity and flash map the bundle of a catalog image's chip records.
@@ -246,13 +282,13 @@ impl Chip {
         })?;
         let peer: PeerFlash =
             toml::from_str(&text).map_err(|error| format!("{}: {error}", file.display()))?;
-        if peer.schema != 2 {
+        if peer.schema != 3 {
             return Err(format!("{}: unsupported schema {}", file.display(), peer.schema).into());
         }
         Ok(Self {
             rust_target: peer.rust_target,
             espflash_chip: peer.espflash_chip,
-            flash: peer.flash,
+            flash: peer.flash.resolve(fs, root)?,
         })
     }
 }
@@ -420,7 +456,7 @@ mod tests {
         let table = Chip::of(fs, root, &entry.chip).unwrap().flash.partitions;
         fs.put(
             &build.join("partition-table.bin"),
-            &crate::encode::partition_table(fs, &root.join(table)).unwrap(),
+            &crate::encode::partition_table(&table).unwrap(),
         )
         .unwrap();
         fs.put(&build.join("app.bin"), b"application").unwrap();
@@ -496,20 +532,36 @@ mod tests {
         assert!(Chip::of(&fs, root, "esp32s31").is_ok());
         assert!(Chip::of(&fs, root, "esp32c5").is_ok());
         // Both a profile and a flash file.
-        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 2\n")
+        fs.put(&root.join(peer_flash_file("esp32s31")), b"schema = 3\n")
             .unwrap();
         let error = Chip::of(&fs, root, "esp32s31").err().unwrap().to_string();
         assert!(error.contains("names its flash map once"), "{error}");
         // A flash file with an unknown key or schema is refused.
         let file = root.join(peer_flash_file("esp32c5"));
         let text = String::from_utf8(fs.read(&file).unwrap()).unwrap();
-        fs.put(&file, text.replace("schema = 2", "schema = 3").as_bytes())
+        fs.put(&file, text.replace("schema = 3", "schema = 2").as_bytes())
             .unwrap();
         let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
-        assert!(error.contains("unsupported schema 3"), "{error}");
+        assert!(error.contains("unsupported schema 2"), "{error}");
         fs.put(&file, format!("{text}extra = 1\n").as_bytes())
             .unwrap();
         assert!(Chip::of(&fs, root, "esp32c5").is_err());
+        // The application's offset is the table's: a flash file stating it
+        // is refused.
+        let stated = text.replace(
+            "partition-table = 0x8000\n",
+            "partition-table = 0x8000\napplication = 0x10000\n",
+        );
+        assert_ne!(stated, text);
+        fs.put(&file, stated.as_bytes()).unwrap();
+        let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
+        assert!(error.contains("application"), "{error}");
+        // A table that ends past the flash's size is refused.
+        let small = text.replace("size-mib = 16", "size-mib = 1");
+        assert_ne!(small, text);
+        fs.put(&file, small.as_bytes()).unwrap();
+        let error = Chip::of(&fs, root, "esp32c5").err().unwrap().to_string();
+        assert!(error.contains("past the module's"), "{error}");
     }
 
     #[test]

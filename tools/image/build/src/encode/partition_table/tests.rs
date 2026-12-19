@@ -7,7 +7,22 @@ const CSV: &str = "# Name,Type,SubType,Offset,Size,Flags\n\
     ota_0,app,ota_0,0x10000,1M,\n";
 
 fn table() -> Table {
-    Table::from_csv(CSV).expect("valid partition CSV")
+    let facts = PartitionTable::of("table.csv", CSV, 16 << 20).expect("valid partition CSV");
+    Table::of(&facts).expect("records of the facts' rows")
+}
+
+/// A record written field by field, without the facts.
+fn entry(kind: Kind, subtype: u8, offset: u32, size: u32, name: &[u8]) -> Entry {
+    let mut label = [0; 16];
+    label[..name.len()].copy_from_slice(name);
+    Entry {
+        kind,
+        subtype,
+        offset,
+        size,
+        label,
+        flags: Flags::from_bytes([0; 4]),
+    }
 }
 
 #[test]
@@ -22,8 +37,9 @@ fn an_independently_encoded_binary_fixture_is_read_and_written() {
     binary.extend_from_slice(&digest);
     binary.extend_from_slice(&[0xff; 32]);
     let decoded = Table::from_binary(&binary).expect("independent binary fixture");
-    let csv = "nvs,data,nvs,0x9000,16K,encrypted:readonly";
-    assert_eq!(decoded, Table::from_csv(csv).expect("same CSV data"));
+    let mut nvs = entry(Kind::Data, 2, 0x9000, 0x4000, b"nvs");
+    nvs.flags = Flags::from_bytes([3, 0, 0, 0]);
+    assert_eq!(decoded, Table { entries: vec![nvs] });
     assert!(
         decoded
             .to_binary()
@@ -33,7 +49,7 @@ fn an_independently_encoded_binary_fixture_is_read_and_written() {
 }
 
 #[test]
-fn csv_and_binary_files_round_trip_all_consumed_partition_fields() {
+fn the_facts_rows_and_their_binary_round_trip_every_field() {
     let original = table();
     let bytes = original.to_binary().expect("encode partition table");
     let decoded = Table::from_binary(&bytes).expect("decode partition table");
@@ -42,23 +58,23 @@ fn csv_and_binary_files_round_trip_all_consumed_partition_fields() {
         decoded.to_binary().expect("re-encode partition table"),
         bytes
     );
-    let partitions = decoded.partitions().expect("partition projections");
     assert_eq!(
-        partitions
+        decoded
+            .entries
             .iter()
             .map(|entry| (
-                entry.name.as_str(),
+                entry.name().expect("a label"),
+                entry.kind,
+                entry.subtype,
                 entry.offset,
                 entry.size,
-                entry.application,
-                entry.otadata,
             ))
             .collect::<Vec<_>>(),
         [
-            ("nvs", 0x9000, 0x4000, false, false),
-            ("otadata", 0xd000, 0x2000, false, true),
-            ("phy_init", 0xf000, 0x1000, false, false),
-            ("ota_0", 0x10000, 0x100000, true, false),
+            ("nvs", Kind::Data, 2, 0x9000, 0x4000),
+            ("otadata", Kind::Data, 0, 0xd000, 0x2000),
+            ("phy_init", Kind::Data, 1, 0xf000, 0x1000),
+            ("ota_0", Kind::App, 0x10, 0x10000, 0x100000),
         ]
     );
     let flags = decoded.entries.first().expect("NVS entry").flags;
@@ -79,13 +95,11 @@ fn binary_round_trip_retains_unknown_flag_bits_and_label_padding() {
 }
 
 #[test]
-fn factory_numeric_subtypes_and_all_ota_slots_round_trip() {
-    for subtype in std::iter::once("factory".to_owned())
-        .chain((0..16).map(|slot| format!("ota_{slot}")))
-        .chain(["0x20".to_owned(), "255".to_owned()])
-    {
-        let original =
-            Table::from_csv(&format!("app,0,{subtype},0x10000,1m")).expect("supported app subtype");
+fn every_application_subtype_round_trips() {
+    for subtype in std::iter::once(0).chain(0x10..0x20).chain([0x20, 0xff]) {
+        let original = Table {
+            entries: vec![entry(Kind::App, subtype, 0x10000, 0x100000, b"app")],
+        };
         assert_eq!(
             Table::from_binary(&original.to_binary().expect("encode app subtype"))
                 .expect("decode app subtype"),
@@ -132,26 +146,11 @@ fn both_partition_and_md5_corruption_are_refused() {
 }
 
 #[test]
-fn number_and_end_address_overflows_are_typed_refusals() {
-    for row in [
-        "nvs,data,nvs,0x100000000,0x1000",
-        "nvs,data,nvs,0xfffff000,0x1000",
-        "nvs,data,nvs,0x9000,4194304K",
-        "nvs,data,nvs,0x9000,4096M",
-        "app,app,256,0x10000,1M",
-        "app,256,0,0x10000,1M",
-    ] {
-        let error = Table::from_csv(row).expect_err("overflow must fail");
-        match error {
-            Error::Overflow => {}
-            Error::Csv { source, .. } => assert!(matches!(*source, Error::Overflow)),
-            other => panic!("expected overflow, got {other}"),
-        }
-    }
+fn end_address_overflows_are_typed_refusals() {
     let mut input = table();
-    let entry = input.entries.last_mut().expect("app entry");
-    entry.offset = 0xffff0000;
-    entry.size = 0x10000;
+    let last = input.entries.last_mut().expect("app entry");
+    last.offset = 0xffff0000;
+    last.size = 0x10000;
     let mut bytes = table().to_binary().expect("valid table");
     // Overflow is rejected while reading the binary, independently of its MD5.
     bytes[4..8].copy_from_slice(&0xfffff000_u32.to_le_bytes());
@@ -216,61 +215,44 @@ fn duplicate_md5_or_a_partition_after_md5_is_refused() {
 
 #[test]
 fn table_capacity_leaves_room_for_md5_and_the_end_marker() {
-    let csv = (0..MAX_PARTITIONS)
-        .map(|index| format!("p{index},data,0,{},4096\n", 0x9000 + index * 4096))
-        .collect::<String>();
-    let table = Table::from_csv(&csv).expect("maximum table");
+    let full = Table {
+        entries: (0..MAX_PARTITIONS)
+            .map(|index| {
+                let name = format!("p{index}");
+                entry(
+                    Kind::Data,
+                    0x80,
+                    0x9000 + index as u32 * 4096,
+                    4096,
+                    name.as_bytes(),
+                )
+            })
+            .collect(),
+    };
     assert_eq!(
-        Table::from_binary(&table.to_binary().expect("maximum table fits"))
+        Table::from_binary(&full.to_binary().expect("maximum table fits"))
             .expect("maximum table decodes"),
-        table
+        full
     );
-    let oversized = format!(
-        "{csv}extra,data,0,{},4096\n",
-        0x9000 + MAX_PARTITIONS * 4096
-    );
-    assert!(matches!(Table::from_csv(&oversized), Err(Error::TooMany)));
-}
-
-#[test]
-fn invalid_csv_and_non_utf8_files_return_errors() {
-    for text in [
-        "",
-        "# only a comment",
-        "name,data",
-        "name,data,nvs,,4K",
-        "name,data,nvs,0x9000,",
-        "name,unknown,nvs,0x9000,4K",
-        "name,data,unknown,0x9000,4K",
-        "app,app,ota_16,0x10000,1M",
-        "name,data,nvs,0x9000,4K,bogus",
-        "abcdefghijklmnopq,data,nvs,0x9000,4K",
-        "name\0suffix,data,nvs,0x9000,4K",
-        "name,data,nvs,0x9001,4K",
-        "app,app,factory,0x9000,1M",
-        "name,data,nvs,0x9000,0",
-        "name,data,nvs,0x9000,4K,,",
-        "same,data,nvs,0x9000,8K\nother,data,ota,0xa000,8K",
-        "same,data,nvs,0x9000,4K\nsame,data,ota,0xa000,8K",
-    ] {
-        assert!(Table::from_csv(text).is_err(), "invalid CSV {text:?}");
-    }
-    // A CSV file is read through the file system it is in: one that is
-    // not UTF-8, and one that is missing, are read errors.
-    let fs = oer_tools_os_durable::Memory::new();
-    let file = Path::new("/table.csv");
-    fs.put(file, &[0xff]).expect("non-UTF-8 file");
-    assert!(matches!(
-        Table::read_csv(&fs, file),
-        Err(Error::Read { .. })
-    ));
-    fs.put(file, CSV.as_bytes()).expect("valid file");
-    assert_eq!(Table::read_csv(&fs, file).expect("valid CSV file"), table());
-    let missing = Path::new("/table.missing");
-    assert!(matches!(
-        Table::read_csv(&fs, missing),
-        Err(Error::Read { .. })
-    ));
+    let mut oversized = Table {
+        entries: full.entries.clone(),
+    };
+    oversized
+        .entries
+        .push(entry(Kind::Data, 0x80, 0x100000, 4096, b"extra"));
+    assert!(matches!(oversized.to_binary(), Err(Error::TooMany)));
+    // The facts take a table of more rows than a binary table holds; its
+    // records are refused.
+    let rows = (0..MAX_PARTITIONS - 1)
+        .map(|index| format!("p{index},data,0x80,{},4096\n", 0x20000 + index * 4096))
+        .collect::<String>();
+    let facts = PartitionTable::of(
+        "table.csv",
+        &format!("otadata,data,ota,0x9000,8K\nota_0,app,ota_0,0x10000,64K\n{rows}"),
+        16 << 20,
+    )
+    .expect("rows the facts take");
+    assert!(matches!(Table::of(&facts), Err(Error::TooMany)));
 }
 
 #[test]
@@ -284,7 +266,9 @@ fn invalid_binary_labels_are_refused_without_panicking() {
     let digest = Md5::digest(&bytes[..digest_offset]);
     bytes[digest_offset + 16..digest_offset + RECORD_BYTES].copy_from_slice(&digest);
     assert!(matches!(Table::from_binary(&bytes), Err(Error::Label)));
-    let original = Table::from_csv("abcdefghijklmnop,data,0xff,0x9000,4K").expect("16-byte name");
+    let original = Table {
+        entries: vec![entry(Kind::Data, 0xff, 0x9000, 0x1000, b"abcdefghijklmnop")],
+    };
     assert_eq!(
         Table::from_binary(&original.to_binary().expect("encode full label"))
             .expect("decode full label"),

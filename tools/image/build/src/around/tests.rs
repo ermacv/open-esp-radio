@@ -1,6 +1,6 @@
 use super::*;
 use crate::exclusion::tests::lease;
-use crate::tests::{ROOT, flash_profiles, partition_tables};
+use crate::tests::flash_profiles;
 use oer_tools_chip_facts::Boot;
 use oer_tools_chip_profile::Profile;
 use oer_tools_os_durable::{Errno, Fault, Memory, Operation};
@@ -13,26 +13,21 @@ fn profile() -> Profile {
 
 /// Boot files of [`profile`]'s chip as a catalog build gives them: an ESP
 /// image header of the chip standing in for its bootloader, and the binary
-/// form of the chip's partition table in `fs`.
-fn boot_files(fs: &Memory) -> (Vec<u8>, Vec<u8>) {
+/// form of the chip's partition table.
+fn boot_files() -> (Vec<u8>, Vec<u8>) {
     let profile = profile();
     let chip = crate::encode::chip(&profile.facts.espflash_chip).unwrap();
     let mut bootloader = vec![0; 24];
     bootloader[0] = 0xe9;
     bootloader[1] = 1;
     bootloader[12..14].copy_from_slice(&chip.id().to_le_bytes());
-    let table = crate::encode::partition_table(
-        fs,
-        &Path::new(ROOT).join(profile.facts.flash.unwrap().partitions),
-    )
-    .unwrap();
+    let table = crate::encode::partition_table(&profile.facts.flash.unwrap().partitions).unwrap();
     (bootloader, table)
 }
 
-/// The repository and a directory `/work` for the test's files, which
-/// `file` places there.
+/// A directory `/work` for the test's files, which `file` places there.
 fn tree() -> Memory {
-    partition_tables()
+    Memory::new()
 }
 
 fn file(fs: &Memory, name: &str, bytes: &[u8]) -> std::path::PathBuf {
@@ -72,7 +67,7 @@ pub(crate) fn given(
 fn boot_files_of_another_chip_or_no_boot_files_are_refused() {
     let fs = tree();
     let application = file(&fs, "app.bin", b"application");
-    let (mut bootloader, table) = boot_files(&fs);
+    let (mut bootloader, table) = boot_files();
     bootloader[12] ^= 0x40;
     let foreign = file(&fs, "foreign.bin", &bootloader);
     let table = file(&fs, "table.bin", &table);
@@ -90,7 +85,7 @@ fn boot_files_of_another_chip_or_no_boot_files_are_refused() {
 fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
     let fs = tree();
     let application = file(&fs, "app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&fs);
+    let (bootloader_bytes, table_bytes) = boot_files();
     let bootloader = file(&fs, "bootloader.bin", &bootloader_bytes);
     let table = file(&fs, "partition-table.bin", &table_bytes);
     let output = Path::new("/work/bundle");
@@ -120,7 +115,7 @@ fn an_esp_idf_bundle_takes_its_catalog_boot_files_and_has_no_ota_selection() {
 fn a_failed_rebuild_leaves_no_bundle_and_the_next_build_writes_it_again() {
     let fs = tree();
     let application = file(&fs, "app.bin", b"application");
-    let (bootloader_bytes, table_bytes) = boot_files(&fs);
+    let (bootloader_bytes, table_bytes) = boot_files();
     let bootloader = file(&fs, "bootloader.bin", &bootloader_bytes);
     let table = file(&fs, "table.bin", &table_bytes);
     let output = Path::new("/work/bundle");
@@ -151,7 +146,7 @@ fn a_failed_rebuild_leaves_no_bundle_and_the_next_build_writes_it_again() {
 #[test]
 fn inputs_that_lie_in_the_output_are_read_before_it_is_emptied() {
     let fs = tree();
-    let (bootloader_bytes, table_bytes) = boot_files(&fs);
+    let (bootloader_bytes, table_bytes) = boot_files();
     // A rebuild from the files of the bundle it replaces.
     let output = Path::new("/work/bundle");
     let application = output.join("app.bin");

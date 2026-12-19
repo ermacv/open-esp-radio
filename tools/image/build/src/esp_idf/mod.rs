@@ -39,7 +39,7 @@ pub fn flash_files(
                 .ok_or_else(|| format!("flasher_args.json names no {name} file"))?,
         ))
     };
-    entry("app", flash.application)?;
+    entry("app", flash.partitions.application().offset)?;
     Ok((
         entry("bootloader", flash.bootloader)?,
         entry("partition-table", flash.partition_table)?,
@@ -54,9 +54,12 @@ mod tests {
         FlashMap {
             bootloader: 0x2000,
             partition_table: 0x8000,
-            application: 0x10000,
-            otadata: 0xd000,
-            partitions: "platform/chip-a/partitions/applications.csv".into(),
+            partitions: oer_tools_chip_facts::PartitionTable::of(
+                "platform/chip-a/partitions/applications.csv",
+                "otadata, data, ota, 0xd000, 0x2000\nota_0, app, ota_0, 0x10000, 0x100000\n",
+                16 << 20,
+            )
+            .unwrap(),
             application_encoding: oer_tools_chip_facts::FlashSettings {
                 mode: oer_tools_chip_facts::FlashMode::Qio,
                 frequency_mhz: 80,

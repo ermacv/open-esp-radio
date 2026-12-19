@@ -1,6 +1,6 @@
 //! The flash contents of an image, encoded at build time with the `espflash`
 //! library: the ESP application image, the ROM-readable second-stage
-//! bootloader, partition tables and the OTA selection.
+//! bootloader, the partition table of the facts' rows and the OTA selection.
 //!
 //! The ROM reads the bootloader in DIO; ESP-IDF enables QIO for the
 //! application. The application is therefore encoded with the chip's
@@ -10,14 +10,13 @@
 
 #![forbid(unsafe_code)]
 
-use std::{path::Path, str::FromStr as _};
+use std::str::FromStr as _;
 
 use espflash::{
     flasher::{FlashData, FlashSettings},
     image_format::idf::IdfBootloaderFormat,
     target::Chip,
 };
-use oer_tools_os_durable::FileSystem;
 use sha2::{Digest as _, Sha256};
 
 mod partition_table;
@@ -124,8 +123,6 @@ pub struct Encoded {
     pub application: Vec<u8>,
     /// The second-stage bootloader with the encoding's flash header.
     pub bootloader: Vec<u8>,
-    /// The binary partition table.
-    pub partition_table: Vec<u8>,
 }
 
 /// The `espflash` chip of `name` (a chip profile's `espflash-chip`).
@@ -134,17 +131,13 @@ pub fn chip(name: &str) -> Result<Chip> {
 }
 
 /// Encode the ELF `elf` for `chip` as `espflash save-image` does: the
-/// application for the partition `application` of the CSV `partitions` at
-/// `partition_table` (espflash's default table when `None`), with the
-/// chip's bundled bootloader and the partition table it is written with.
-pub fn encode(
-    elf: &[u8],
-    chip: Chip,
-    encoding: Encoding,
-    partitions: Option<&Path>,
-    partition_table: u32,
-    application: Option<&str>,
-) -> Result<Encoded> {
+/// application image and the chip's bundled bootloader. The partition
+/// table is not espflash's to read: the image pipeline writes it from the
+/// facts' rows ([`partition_table`]), so espflash encodes with its default
+/// table, whose rows reach neither output (the application image's bytes do
+/// not depend on its partition), and the pipeline audits the application
+/// against the facts' application partition.
+pub fn encode(elf: &[u8], chip: Chip, encoding: Encoding) -> Result<Encoded> {
     let settings = FlashSettings::new(
         encoding.mode,
         Some(encoding.size.unwrap_or_default()),
@@ -157,15 +150,8 @@ pub fn encode(
         chip,
         chip.default_xtal_frequency(),
     );
-    let format = IdfBootloaderFormat::new(
-        elf,
-        &data,
-        partitions,
-        None,
-        Some(partition_table),
-        application,
-    )
-    .map_err(|error| format!("espflash cannot encode the image: {error}"))?;
+    let format = IdfBootloaderFormat::new(elf, &data, None, None, None, None)
+        .map_err(|error| format!("espflash cannot encode the image: {error}"))?;
     let mut segments = format.flash_segments();
     let mut next = |name: &str| -> Result<Vec<u8>> {
         Ok(segments
@@ -175,35 +161,18 @@ pub fn encode(
             .to_vec())
     };
     let bootloader = next("bootloader")?;
-    let partition_table = next("partition table")?;
+    next("partition table")?;
     let application = next("application")?;
     Ok(Encoded {
         application,
         bootloader,
-        partition_table,
     })
 }
 
-/// The binary form of the partition table CSV at `csv` in `fs`.
-pub fn partition_table(fs: &dyn FileSystem, csv: &Path) -> Result<Vec<u8>> {
-    Ok(partition_table::Table::read_csv(fs, csv)?.to_binary()?)
-}
-
-/// One partition of a partition table.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Partition {
-    pub name: String,
-    pub offset: u32,
-    pub size: u32,
-    /// An application partition (`app`), rather than data.
-    pub application: bool,
-    /// The OTA data partition (`data, ota`).
-    pub otadata: bool,
-}
-
-/// The partitions of the table CSV at `csv` in `fs`, in table order.
-pub fn partitions(fs: &dyn FileSystem, csv: &Path) -> Result<Vec<Partition>> {
-    Ok(partition_table::Table::read_csv(fs, csv)?.partitions()?)
+/// The binary form of the facts' partition table `table`: its records in
+/// the table's order and their MD5 record.
+pub fn partition_table(table: &oer_tools_chip_facts::PartitionTable) -> Result<Vec<u8>> {
+    Ok(partition_table::Table::of(table)?.to_binary()?)
 }
 
 /// A warning when an application image of `bytes` fills at least

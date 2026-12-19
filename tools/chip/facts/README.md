@@ -46,6 +46,10 @@ the chip layer to the family.
 ## Derived facts
 
 - `[flash] application-encoding.size-mib` is the module's flash size.
+- `[flash] partitions` is read into the chip's partition table
+  (`PartitionTable`, the one reader of the CSV), refused unless it holds
+  exactly one application partition and exactly one OTA data partition and
+  ends inside the module's flash. The tracked files include it.
 - `[memory] sram`, the image's SRAM, is the chip's whole `internal-sram`:
   the image calls no ROM function. `bootstrap-sram`, the bootstrap's, is the
   internal SRAM below the boot chain's reserve, `[boot-chain]

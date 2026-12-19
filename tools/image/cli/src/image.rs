@@ -214,7 +214,7 @@ mod tests {
         let mut bundle = ImageBundle::new(
             Path::new("/bundle"),
             &profile,
-            profile.facts.flash.clone().unwrap(),
+            oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
             package_build(),
         );
         for (name, text) in [
@@ -265,7 +265,7 @@ mod tests {
         let built = ImageBundle::new(
             &output,
             &profile,
-            profile.facts.flash.clone().unwrap(),
+            oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
             package_build(),
         );
         for segment in built.segments() {
@@ -295,7 +295,7 @@ mod tests {
             let mut built = ImageBundle::new(
                 &output,
                 &profile,
-                profile.facts.flash.clone().unwrap(),
+                oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap()),
                 package_build(),
             );
             built.purpose = purpose;

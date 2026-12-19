@@ -198,7 +198,7 @@ impl Profile {
         let registry: Registry = registry
             .try_into()
             .map_err(|error| format!("{top}: {error}"))?;
-        let facts = Facts::from_table(id, &top, table)?;
+        let facts = Facts::from_table(source, id, &top, table)?;
         Ok(Self {
             facts,
             packages: registry.packages,
@@ -390,9 +390,17 @@ mod tests {
             );
             if let Some(flash) = &facts.flash {
                 assert!(flash.bootloader < flash.partition_table, "{}", facts.id);
-                assert!(flash.partition_table < flash.application, "{}", facts.id);
+                assert!(
+                    flash.partition_table < flash.partitions.application().offset,
+                    "{}",
+                    facts.id
+                );
                 // The partition table the platform defines exists.
-                assert!(is_file(&fs, &root.join(&flash.partitions)), "{}", facts.id);
+                assert!(
+                    is_file(&fs, &root.join(&flash.partitions.file)),
+                    "{}",
+                    facts.id
+                );
             }
             assert_eq!(
                 chip.directory(root, "registers"),
@@ -437,6 +445,8 @@ mod tests {
             "chips/esp32s31/facts/rom-rev0.toml",
             "chips/esp32s31/facts/modules/esp32-s31-wroom.toml",
             "chips/esp32s31/facts/boards/esp32-s31-function-coreboard-1.toml",
+            // The partition table the flash map names.
+            "chips/esp32s31/facts/partitions/applications.csv",
         ]
         .iter()
         .map(|path| root.join(path))

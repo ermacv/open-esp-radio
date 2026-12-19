@@ -69,33 +69,26 @@ fn a_nearly_full_partition_warns() {
 }
 
 #[test]
-fn a_partition_table_csv_reads_and_encodes() {
-    let fs = oer_tools_os_durable::Memory::new();
-    let csv = Path::new("/table.csv");
-    fs.put(
-        csv,
-        b"# Name, Type, SubType, Offset, Size, Flags\n\
+fn the_facts_table_encodes_its_rows_and_their_md5() {
+    let table = oer_tools_chip_facts::PartitionTable::of(
+        "table.csv",
+        "# Name, Type, SubType, Offset, Size, Flags\n\
          nvs, data, nvs, 0x9000, 0x4000,\n\
          otadata, data, ota, 0xd000, 0x2000,\n\
          ota_0, app, ota_0, 0x10000, 0x100000,\n",
+        16 << 20,
     )
     .unwrap();
-    let table = partitions(&fs, csv).unwrap();
-    assert_eq!(
-        table
-            .iter()
-            .map(|p| (p.name.as_str(), p.offset, p.application, p.otadata))
-            .collect::<Vec<_>>(),
-        [
-            ("nvs", 0x9000, false, false),
-            ("otadata", 0xd000, false, true),
-            ("ota_0", 0x10000, true, false),
-        ]
-    );
-    let binary = partition_table(&fs, csv).unwrap();
-    // Three 32-byte entries, then the MD5 entry and erased flash.
-    assert_eq!(&binary[..2], &[0xaa, 0x50]);
+    let binary = partition_table(&table).unwrap();
+    // Three 32-byte records in the table's order, then the MD5 record and
+    // erased flash.
     assert_eq!(binary.len(), 0xc00);
+    assert_eq!(&binary[..2], &[0xaa, 0x50]);
+    assert_eq!(&binary[12..15], b"nvs");
+    assert_eq!(&binary[32 + 12..32 + 19], b"otadata");
+    assert_eq!(&binary[64 + 12..64 + 17], b"ota_0");
+    assert_eq!(&binary[96..98], &[0xeb, 0xeb]);
+    require_partition_table(&binary).unwrap();
 }
 
 #[test]
@@ -116,14 +109,13 @@ fn an_image_is_the_chip_s_only_with_its_chip_id() {
 
 #[test]
 fn only_a_binary_partition_table_is_one() {
-    let fs = oer_tools_os_durable::Memory::new();
-    let csv = Path::new("/table.csv");
-    fs.put(
-        csv,
-        b"nvs, data, nvs, 0x9000, 0x6000,\nfactory, app, factory, 0x10000, 0x100000,\n",
+    let table = oer_tools_chip_facts::PartitionTable::of(
+        "table.csv",
+        "otadata, data, ota, 0x9000, 0x2000,\nfactory, app, factory, 0x10000, 0x100000,\n",
+        16 << 20,
     )
     .unwrap();
-    require_partition_table(&partition_table(&fs, csv).unwrap()).unwrap();
+    require_partition_table(&partition_table(&table).unwrap()).unwrap();
     assert!(require_partition_table(b"application").is_err());
     assert!(require_partition_table(&rom_image()).is_err());
 }

@@ -125,7 +125,7 @@ fn bundle(directory: &Path) -> oer_tools_image_bundle::ImageBundle {
         .map(|id| oer_tools_chip_profile::Profile::tracked(id).unwrap())
         .find(|profile| profile.facts.flash.is_some())
         .unwrap();
-    let flash = profile.facts.flash.clone().unwrap();
+    let flash = oer_tools_image_bundle::FlashOffsets::of(profile.facts.flash.as_ref().unwrap());
     oer_tools_image_bundle::ImageBundle::new(
         directory,
         &profile,
