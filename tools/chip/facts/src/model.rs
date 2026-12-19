@@ -918,9 +918,6 @@ pub struct Rom {
     pub summaries: Option<String>,
     /// ROM code no shipped image may call into.
     pub forbidden: Vec<RomRange>,
-    /// The ROM symbol script the images link with, relative to the chip
-    /// layout's linker input directory (the generated build output on S31).
-    pub linker_script: String,
     /// ROM entry points called by our code, with their pinned provenance.
     pub functions: Vec<RomFunction>,
     /// What the ROM uses of the internal SRAM, `start..end`, and while it

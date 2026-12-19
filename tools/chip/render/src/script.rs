@@ -1204,6 +1204,36 @@ mod tests {
     }
 
     #[test]
+    fn the_module_declares_exactly_the_rom_functions_of_its_revision() {
+        let mut inputs = inputs();
+        let rom = inputs.facts.rom.as_mut().unwrap();
+        rom.functions = vec![oer_tools_chip_facts::RomFunction {
+            name: "delay".to_string(),
+            address: 0x1000,
+            source: "SOURCE: ESP-IDF pin components/esp_rom/chip/ld/chip.rom.ld:1".to_string(),
+        }];
+        let module = scripts_of(&inputs).unwrap().module;
+        let declared: Vec<&str> = lines(&module)
+            .into_iter()
+            .filter(|line| line.ends_with(";"))
+            .collect();
+        assert_eq!(declared, ["delay = 0x1000;"]);
+        assert!(module.contains(
+            "/* SOURCE: ESP-IDF pin components/esp_rom/chip/ld/chip.rom.ld:1 (chips/esp32s31/facts/rom-rev0.toml) */"
+        ));
+        // A name declared twice is refused.
+        let mut twice = self::inputs();
+        let rom = twice.facts.rom.as_mut().unwrap();
+        let function = oer_tools_chip_facts::RomFunction {
+            name: "delay".to_string(),
+            address: 0x1000,
+            source: "SOURCE: pin".to_string(),
+        };
+        rom.functions = vec![function.clone(), function];
+        assert!(scripts_of(&twice).is_err());
+    }
+
+    #[test]
     fn a_region_moves_by_its_fact_alone() {
         let before = scripts_of(&inputs()).unwrap();
         let mut moved = inputs();

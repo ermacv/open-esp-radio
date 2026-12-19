@@ -46,7 +46,6 @@ mod analog;
 mod block;
 mod controls;
 mod irreducible;
-mod linker;
 mod names;
 mod owners;
 #[cfg(test)]
@@ -54,7 +53,6 @@ mod tests;
 mod unique;
 
 use block::{TypePlan, render_chip_definitions, render_dictionaries, render_register_module};
-pub use linker::dma_window;
 
 /// Why the renderer refused the model or the policy: the entity and the
 /// reason.

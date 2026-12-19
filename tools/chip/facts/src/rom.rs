@@ -82,7 +82,6 @@ mod tests {
                 start: 0x2000,
                 end: 0x3000,
             }],
-            linker_script: "rom/chip.x".to_string(),
             functions: vec![RomFunction {
                 name: "delay".to_string(),
                 address: 0x1000,

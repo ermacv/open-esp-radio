@@ -3332,7 +3332,6 @@ version = "0.1.0"
 dependencies = [
  "cargo-platform",
  "oer-tools-chip-facts",
- "oer-tools-chip-render",
  "oer-tools-image-build",
  "oer-tools-os-durable",
  "oer-tools-os-process",

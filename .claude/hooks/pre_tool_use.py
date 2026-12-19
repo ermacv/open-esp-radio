@@ -32,9 +32,11 @@ GENERATED_HINT = (
 # Generated files and the command that writes each; never edited by hand.
 REGENERATED = [
     (re.compile(r"(?:^|/)chips/[^/]+/(?:pac/src/generated\.rs"
-                r"|layout/linker/dma-window\.x)$"),
+                r"|platform/layout/linker/(?:runtime|bootstrap)\.x"
+                r"|platform/layout/linker/modules/[^/]+/module\.x)$"),
      "`cargo registers generate --chip <chip>` "
-     "after editing chips/<chip>/registers/ (chip.toml, types, layouts, evidence or policy.toml)"),
+     "after editing chips/<chip>/registers/ (chip.toml, types, layouts, evidence or policy.toml), "
+     "the chip's facts or the family's link rows (chips/family/facts/layers/family.toml)"),
     (re.compile(r"(?:^|/)chips/[^/]+/vendor/facts/idf-function-signatures(?:\.provenance)?\.toml$"),
      "`cargo registers signatures --chip <chip> --idf <checkout> --sdkconfig <sdkconfig.h>` "
      "from the pinned headers and explicit SDK configuration"),

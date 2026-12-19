@@ -21,8 +21,8 @@
 //! A staged image boots in two stages: the ESP-IDF second-stage bootloader
 //! loads a Flash-resident bootstrap, which initializes PSRAM, copies the
 //! separately linked stage-two runtime there and enters it. The bootstrap,
-//! the stage-two runtime, the shared linker scripts (`chips/family/platform/layout/linker`)
-//! and the host image packer share these definitions; each chip's platform
+//! the stage-two runtime, the host renders of the linker scripts
+//! (`chips/<chip>/platform/layout/linker`) and the host image packer share these definitions; each chip's platform
 //! (`chips/<chip>/platform/layout`) states its address map as a [`Layout`].
 //!
 //! [`boot`] names the one hart that boots; [`boot_stage`] the word that

@@ -992,7 +992,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nlinker-script = 'rom.x'\nforbidden = []\nfunctions = []\nsram = []\n";
+        let rom =
+            "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nfunctions = []\nsram = []\n";
         let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");
         assert!(error.to_string().contains("`rev1`"), "{error}");
         let named = CHIP.replace("revisions = []", "revisions = ['rev1']");

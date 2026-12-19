@@ -1,9 +1,10 @@
 //! `cargo registers`: the generated outputs of a chip's register model and
 //! the register checks. `generate` renders the thin PAC
-//! (`chips/<chip>/pac/src/generated.rs`) and the DMA-window linker fragment
-//! (`chips/<chip>/platform/layout/linker/dma-window.x`) from the chip root, its block
+//! (`chips/<chip>/pac/src/generated.rs`) from the chip root, its block
 //! types, layouts and evidence catalogs and its ownership policy
-//! (`chips/<chip>/registers/`).
+//! (`chips/<chip>/registers/`), and the chip's linker scripts
+//! (`chips/<chip>/platform/layout/linker/`) from its facts, the family's
+//! link rows and the model's DMA pointer bits.
 #![expect(
     clippy::print_stdout,
     reason = "host tool: the rule covers the code an image reaches"
@@ -56,8 +57,6 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct Outputs {
     /// The thin PAC's generated module.
     pub pac: PathBuf,
-    /// The linker fragment of the chip's images.
-    pub linker: PathBuf,
     /// The family layout crate's zeroed regions, from the family's
     /// `[[sections]]`: every chip's run writes the same.
     pub zeroed_regions: PathBuf,
@@ -81,7 +80,6 @@ impl Outputs {
         let chip = root.join("chips").join(chip);
         Self {
             pac: chip.join("pac/src/generated.rs"),
-            linker: chip.join("platform/layout/linker/dma-window.x"),
             zeroed_regions: family.join("layout/src/generated/zeroed-regions.rs"),
             bootstrap_entry: family.join("bootstrap/src/generated/entry.s"),
             stack_coverage: family.join("layout/stack-coverage.toml"),
@@ -106,8 +104,6 @@ pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 pub struct Rendered {
     /// The thin PAC's generated module, formatted.
     pub pac: String,
-    /// The linker fragment of the chip's images.
-    pub linker: String,
     /// The family layout crate's zeroed regions.
     pub zeroed_regions: String,
     /// The family bootstrap entry's stack and clear.
@@ -145,7 +141,6 @@ pub fn render(
     let (facts, files) =
         oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
     agrees_with_facts(&loaded.model, &facts)?;
-    let linker = oer_tools_registers_model::chip_render::dma_window(&loaded.model)?;
     let layout_rows =
         oer_tools_chip_facts::sections::family().map_err(|error| error.to_string())?;
     let zeroed_regions = oer_tools_chip_render::sections::zeroed_regions(&layout_rows);
@@ -176,7 +171,6 @@ pub fn render(
     .map_err(|error| error.to_string())?;
     Ok(Rendered {
         pac,
-        linker,
         zeroed_regions,
         bootstrap_entry,
         stack_coverage,
@@ -269,7 +263,6 @@ pub fn generate(
     let outputs = Outputs::of(root, chip);
     let rendered = render(parent, fs, root, chip, rustfmt_limit)?;
     let pac_path = host::destination(fs, &outputs.pac)?;
-    let linker_path = host::destination(fs, &outputs.linker)?;
     let zeroed_path = host::destination(fs, &outputs.zeroed_regions)?;
     let entry_path = host::destination(fs, &outputs.bootstrap_entry)?;
     let coverage_path = host::destination(fs, &outputs.stack_coverage)?;
@@ -281,7 +274,6 @@ pub fn generate(
         fs,
         &[
             (&pac_path, rendered.pac),
-            (&linker_path, rendered.linker),
             (&zeroed_path, rendered.zeroed_regions),
             (&entry_path, rendered.bootstrap_entry),
             (&coverage_path, rendered.stack_coverage),

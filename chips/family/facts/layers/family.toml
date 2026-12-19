@@ -810,7 +810,7 @@ requires = "constants"
 inputs = [[".esp.metadata", ".esp.metadata.*"]]
 
 
-# The staged runtime's placement contract (chips/family/platform/layout/linker/runtime):
+# The staged runtime's placement contract (its link: chips/<chip>/platform/layout/linker/runtime.x):
 # code and data in PSRAM; the per-hart task stacks in the region the chip's
 # `[memory] stacks` names (a range rule's `region = "stacks"`);
 # interrupt entries, vector tables, interrupt stacks, critical code and data,
