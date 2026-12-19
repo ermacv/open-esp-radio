@@ -1134,7 +1134,8 @@ fn with_gate<R>(body: impl for<'id> FnOnce(GateClosed<'id>) -> R) -> R {
         async |mint: oer_protocols_radio_port::Mint<
             '_,
             oer_protocols_ieee80211_contracts_port::GatePool,
-        >| {
+        >,
+               _grant| {
             let (closed, _issuer) = mint.into_pools();
             body(closed)
         }

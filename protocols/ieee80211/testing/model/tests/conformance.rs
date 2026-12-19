@@ -149,7 +149,7 @@ fn installed(body: impl for<'id> FnOnce(Model<'id>, suite::Rights<'id, StationMo
 
 /// Run `body` with a fresh installation of the model of the layout `L`.
 fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>)) {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>| {
+    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
         let model = Model {
             port: ModelPort::new(install.key, channel(1)),
@@ -550,20 +550,22 @@ fn port_of<const PLACES: usize>(
     ),
 ) {
     use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StartPoll};
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
-        let install = mint.into_pools();
-        let mut port = ModelPort::new(install.key, channel(1));
-        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let starting = port.start(install.stopped, channel(1), suite::NOW);
-        match port.poll_start(starting, &mut cx, suite::NOW) {
-            Ok(StartPoll::Running(_running, opened)) => {
-                let idle = port.lend(opened);
-                body(port, install.data, install.gate, idle);
-                true
+    let future = core::pin::pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            let install = mint.into_pools();
+            let mut port = ModelPort::new(install.key, channel(1));
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel(1), suite::NOW);
+            match port.poll_start(starting, &mut cx, suite::NOW) {
+                Ok(StartPoll::Running(_running, opened)) => {
+                    let idle = port.lend(opened);
+                    body(port, install.data, install.gate, idle);
+                    true
+                }
+                Ok(StartPoll::Pending(_)) | Err(_) => false,
             }
-            Ok(StartPoll::Pending(_)) | Err(_) => false,
         }
-    }));
+    ));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
     assert_eq!(
         core::future::Future::poll(future, &mut cx),
@@ -848,7 +850,7 @@ fn a_full_long_chain_takes_no_more_frames() {
         HEADROOM, HeaderLen, LayoutRights, LongNow, LongPlace,
     };
     let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModelOf<1>>>| {
+        async |mint: Mint<'_, PortPools<StationModelOf<1>>>, _grant| {
             let install = mint.into_pools();
             let mut port: ModelPort<'_, StationModelOf<1>> =
                 ModelPort::new(install.key, channel(1));

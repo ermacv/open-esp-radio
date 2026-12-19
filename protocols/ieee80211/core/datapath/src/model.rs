@@ -45,30 +45,32 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
 
 /// Run `body` over a fresh model installation, running, its gate open.
 pub(crate) fn installed<R>(body: impl for<'id> FnOnce(Installed<'id>) -> R) -> R {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<StationModel>>| {
-        let install = mint.into_pools();
-        let mut port = ModelPort::new(install.key, channel(1));
-        let mut cx = Context::from_waker(Waker::noop());
-        let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
-        let Ok(StartPoll::Running(_running, opened)) =
-            port.poll_start(starting, &mut cx, Instant::EPOCH)
-        else {
-            panic!("the model starts at once");
-        };
-        let idle = port.lend(opened);
-        let mut gate = TransmitGate::shut();
-        if let GateNow::Shut(shut) = gate.now() {
-            let _open = shut.open(&mut port, install.gate);
+    let future = core::pin::pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            let install = mint.into_pools();
+            let mut port = ModelPort::new(install.key, channel(1));
+            let mut cx = Context::from_waker(Waker::noop());
+            let starting = port.start(install.stopped, channel(6), Instant::EPOCH);
+            let Ok(StartPoll::Running(_running, opened)) =
+                port.poll_start(starting, &mut cx, Instant::EPOCH)
+            else {
+                panic!("the model starts at once");
+            };
+            let idle = port.lend(opened);
+            let mut gate = TransmitGate::shut();
+            if let GateNow::Shut(shut) = gate.now() {
+                let _open = shut.open(&mut port, install.gate);
+            }
+            let (radio, _station) = install.data;
+            body(Installed {
+                port,
+                arenas: radio.chains,
+                queues: radio.queues,
+                idle,
+                gate,
+            })
         }
-        let (radio, _station) = install.data;
-        body(Installed {
-            port,
-            arenas: radio.chains,
-            queues: radio.queues,
-            idle,
-            gate,
-        })
-    }));
+    ));
     let mut cx = Context::from_waker(Waker::noop());
     match core::future::Future::poll(future, &mut cx) {
         core::task::Poll::Ready(result) => result,
@@ -129,7 +131,7 @@ pub(crate) fn running<L: Served, R>(body: impl for<'id> FnOnce(Running<'id, L>) 
 pub(crate) fn running_on<L: Served, const P: usize, R>(
     body: impl for<'id> FnOnce(Running<'id, L, P>) -> R,
 ) -> R {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>| {
+    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
         let mut port = ModelPort::<'_, L, P>::new(install.key, channel(1));
         let mut cx = Context::from_waker(Waker::noop());

@@ -2519,6 +2519,7 @@ name = "oer-protocols-radio-port"
 version = "0.1.0"
 dependencies = [
  "oer-portable-clock",
+ "oer-portable-hand-over",
  "oer-portable-memory",
  "oer-portable-time",
  "oer-portable-time-virtual",

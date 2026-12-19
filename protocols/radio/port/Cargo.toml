@@ -9,6 +9,7 @@ description = "The vocabulary every radio port shares: capacity as values and th
 readme = "README.md"
 
 [dependencies]
+oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
 
 [dev-dependencies]
