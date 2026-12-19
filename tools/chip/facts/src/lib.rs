@@ -278,7 +278,7 @@ struct Stated {
 struct StatedMemory {
     internal_sram: Region,
     flash_xip: Region,
-    psram_origin: Option<u32>,
+    psram_window: Option<Region>,
     retained: Option<Region>,
     stacks: RuntimeRegion,
     sections: StandardSections,
@@ -340,22 +340,27 @@ impl Facts {
         let memory = stated
             .memory
             .map(|memory| {
-                let psram = match (memory.psram_origin, psram_bytes) {
-                    (Some(origin), Some(length)) => {
-                        origin
-                            .checked_add(length)
-                            .ok_or("the module's PSRAM ends past the address space")?;
-                        Some(Region::new(origin, length)?)
+                let psram = match (memory.psram_window, psram_bytes) {
+                    (Some(window), Some(length)) => {
+                        if length > window.length() {
+                            return Err(format!(
+                                "the module's {length:#x} bytes of PSRAM do not fit \
+                                 `[memory] psram-window`'s {:#x}",
+                                window.length()
+                            )
+                            .into());
+                        }
+                        Some(Region::new(window.origin(), length)?)
                     }
                     (None, None) => None,
                     (Some(_), None) => {
                         return Err(Error::from(
-                            "`[memory] psram-origin` maps a PSRAM the module does not fit",
+                            "`[memory] psram-window` maps a PSRAM the module does not fit",
                         ));
                     }
                     (None, Some(_)) => {
                         return Err(Error::from(
-                            "the module fits PSRAM, and `[memory]` names no `psram-origin`",
+                            "the module fits PSRAM, and `[memory]` names no `psram-window`",
                         ));
                     }
                 };
@@ -386,6 +391,7 @@ impl Facts {
                     internal_sram: memory.internal_sram,
                     sram: memory.internal_sram,
                     flash_xip: memory.flash_xip,
+                    psram_window: memory.psram_window,
                     psram,
                     runtime_psram,
                     retained: memory.retained,
@@ -1115,12 +1121,38 @@ pub(crate) mod tests {
     fn the_psram_needs_the_module() {
         let memory = format!(
             "{CHIP}[memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
-             flash-xip = {{ origin = 16, length = 16 }}\npsram-origin = 64\nstacks = 'sram'\n\
+             flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {{ origin = 64, length = 16 }}\nstacks = 'sram'\n\
              sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
              attributes = {{}}\n"
         );
         let error = facts(&memory).expect_err("no PSRAM fitted");
-        assert!(error.to_string().contains("psram-origin"), "{error}");
+        assert!(error.to_string().contains("psram-window"), "{error}");
+    }
+
+    #[test]
+    fn the_psram_fits_its_window() {
+        let memory = |window: &str| {
+            format!(
+                "{CHIP}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\npsram = {{ size-mib = 2 }}\n\
+                 [memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
+                 flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {window}\nstacks = 'sram'\n\
+                 sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\
+                 [memory.attributes]\n\
+                 sram = {{ access = 'rwx', kind = 'dma', cached = false }}\n\
+                 flash-xip = {{ access = 'rx', kind = 'mapped', cached = true }}\n\
+                 psram = {{ access = 'rwx', kind = 'mapped', cached = true }}\n"
+            )
+        };
+        let error = facts(&memory("{ origin = 0x100000, length = 0x100000 }"))
+            .expect_err("2 MiB in a 1-MiB window");
+        assert!(error.to_string().contains("psram-window"), "{error}");
+        let fitted = facts(&memory("{ origin = 0x100000, length = 0x400000 }")).unwrap();
+        let memory = fitted.memory.unwrap();
+        assert_eq!(memory.psram, Some(Region::new(0x100000, 0x200000).unwrap()));
+        assert_eq!(
+            memory.psram_window,
+            Some(Region::new(0x100000, 0x400000).unwrap())
+        );
     }
 
     #[test]

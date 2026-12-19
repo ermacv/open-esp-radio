@@ -33,6 +33,57 @@
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
 
+// The family's stage-two header is the one the facts state: its magic, ABI
+// version and size, and every word where the facts' order puts it, the CRC
+// the bootstrap computes among them.
+const _: () = {
+    use core::mem::offset_of;
+    use oer_chips_family_platform_layout::stage_two::{self as code, Header};
+    if code::MAGIC != stage_two::MAGIC
+        || code::ABI_VERSION != stage_two::ABI_VERSION
+        || code::HEADER_BYTES != stage_two::HEADER_BYTES
+    {
+        panic!("the family's stage-two magic, ABI version or size is not the facts'");
+    }
+    let words = [
+        (offset_of!(Header, magic), stage_two::MAGIC_OFFSET),
+        (
+            offset_of!(Header, abi_version),
+            stage_two::ABI_VERSION_OFFSET,
+        ),
+        (
+            offset_of!(Header, load_address),
+            stage_two::IMAGE_START_OFFSET,
+        ),
+        (offset_of!(Header, entry), stage_two::ENTRY_OFFSET),
+        (
+            offset_of!(Header, payload_end),
+            stage_two::PAYLOAD_END_OFFSET,
+        ),
+        (offset_of!(Header, bss_start), stage_two::BSS_START_OFFSET),
+        (offset_of!(Header, bss_end), stage_two::BSS_END_OFFSET),
+        (
+            offset_of!(Header, header_size),
+            stage_two::HEADER_SIZE_OFFSET,
+        ),
+        (offset_of!(Header, text_start), stage_two::TEXT_START_OFFSET),
+        (offset_of!(Header, text_end), stage_two::TEXT_END_OFFSET),
+        (offset_of!(Header, harts), stage_two::USED_HARTS_OFFSET),
+        (
+            offset_of!(Header, payload_crc32),
+            stage_two::PAYLOAD_CRC32_OFFSET,
+        ),
+        (code::CRC_OFFSET, stage_two::PAYLOAD_CRC32_OFFSET),
+    ];
+    let mut rest: &[(usize, usize)] = &words;
+    while let [(code, stated), tail @ ..] = rest {
+        if *code != *stated {
+            panic!("a word of the family's stage-two header is not where the facts' order puts it");
+        }
+        rest = tail;
+    }
+};
+
 #[cfg(test)]
 mod tests {
     extern crate std;

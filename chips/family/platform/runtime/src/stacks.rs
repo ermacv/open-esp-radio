@@ -147,7 +147,8 @@ fn current_hart() -> usize {
 #[cfg(target_arch = "riscv32")]
 fn vectors_of(hart: usize) -> (usize, usize) {
     let mtvec = ptr::addr_of!(_start_trap) as usize | machine::MTVEC_CLIC_MODE;
-    let mtvt = ptr::addr_of!(_runtime_mtvt) as usize + hart * VECTOR_TABLE_WORDS * 4;
+    let mtvt = ptr::addr_of!(_runtime_mtvt) as usize
+        + hart * VECTOR_TABLE_WORDS * crate::vectors::VECTOR_TABLE_WORD_BYTES;
     (mtvec, mtvt)
 }
 

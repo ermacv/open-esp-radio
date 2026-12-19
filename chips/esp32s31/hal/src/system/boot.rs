@@ -45,7 +45,7 @@ mod register_tests;
 #[cfg(test)]
 mod tests;
 
-/// The flash MMU's window: 64-KiB pages from `0x4000_0000`, 1024 entries of
+/// The flash MMU's window: MMU pages from `[memory] flash-xip`'s origin, 1024 entries of
 /// the flash controller's table, each naming one of 2048 physical pages
 /// (its 11-bit page field).
 ///
@@ -54,14 +54,14 @@ mod tests;
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_FLASH_VALID_VAL_MASK` 0x7ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_FLASH_VADDR_BASE`).
 pub const FLASH_MMU_WINDOW: MmuWindow = MmuWindow {
-    virtual_base: 0x4000_0000,
-    page_bytes: 0x1_0000,
+    virtual_base: crate::system::memory::map::FLASH_XIP.origin(),
+    page_bytes: crate::system::memory::map::MMU_PAGE_BYTES,
     first_entry: 0,
     entries: oer_chips_esp32s31_pac::spi_mem_c::MMU_ENTRIES as u16,
     physical_pages: oer_chips_esp32s31_pac::spi_mem_c::mmu_item_content::PADDR_MAX + 1,
 };
 
-/// The PSRAM MMU's window: 64-KiB pages from `0x5000_0000`, 1024 entries of
+/// The PSRAM MMU's window: MMU pages from `[memory] psram-window`'s origin, 1024 entries of
 /// the PSRAM controller's table, each naming one of 1024 physical pages
 /// (its 10-bit page field).
 ///
@@ -70,8 +70,8 @@ pub const FLASH_MMU_WINDOW: MmuWindow = MmuWindow {
 /// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
 /// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
 pub const PSRAM_MMU_WINDOW: MmuWindow = MmuWindow {
-    virtual_base: 0x5000_0000,
-    page_bytes: 0x1_0000,
+    virtual_base: crate::system::memory::map::PSRAM_WINDOW.origin(),
+    page_bytes: crate::system::memory::map::MMU_PAGE_BYTES,
     first_entry: 0,
     entries: oer_chips_esp32s31_pac::spi_mem_s::MMU_ENTRIES as u16,
     physical_pages: oer_chips_esp32s31_pac::spi_mem_s::mmu_item_content::PADDR_MAX + 1,

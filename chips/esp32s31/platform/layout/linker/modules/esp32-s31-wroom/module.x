@@ -3,7 +3,7 @@ module (chips/esp32s31/facts/modules/esp32-s31-wroom.toml); do not edit.
 The module's memory and its ROM's symbols, which both entries include. */
 MEMORY
 {
-  /* `[module] psram` at `[memory] psram-origin` (chips/esp32s31/facts/modules/esp32-s31-wroom.toml) */
+  /* `[module] psram` at `[memory] psram-window`'s origin (chips/esp32s31/facts/modules/esp32-s31-wroom.toml) */
   PSRAM (RWX) : ORIGIN = 0x50000000, LENGTH = 0x1000000
   /* `[module] psram` after `[staged] bootstrap-psram-bytes` (chips/esp32s31/facts/modules/esp32-s31-wroom.toml) */
   RUNTIME_PSRAM (RWX) : ORIGIN = 0x50010000, LENGTH = 0xff0000

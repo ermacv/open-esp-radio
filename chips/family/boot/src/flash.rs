@@ -248,7 +248,7 @@ pub struct TuningRegion {
 
 /// A page of the sweep.
 pub const TUNING_PAGE_BYTES: u32 = 4096;
-const TUNING_PAGE_WORDS: usize = TUNING_PAGE_BYTES as usize / 4;
+const TUNING_PAGE_WORDS: usize = TUNING_PAGE_BYTES as usize / core::mem::size_of::<u32>();
 /// The most pages the sweep compares.
 pub const TUNING_MAX_PAGES: usize = 31;
 /// The scratch words the sweep needs for its most pages.

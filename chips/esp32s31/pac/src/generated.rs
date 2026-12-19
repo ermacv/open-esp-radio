@@ -82,6 +82,9 @@ impl SecondaryHart {
 }
 /// The primary initialization hart.
 pub const BOOT_HART: Hart = Hart::H0;
+/// The interrupt matrix's sources: numbers 0 to 168 (`interrupt-sources`).
+pub const INTERRUPT_SOURCES: usize = 169;
+
 /// The chip's interrupt-matrix sources.
 #[expect(non_camel_case_types, reason = "the vendor's source names")]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

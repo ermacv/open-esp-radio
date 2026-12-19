@@ -34,9 +34,16 @@ const _: () = {
 };
 
 /// The AXI-DMA access ranges ESP-IDF presets: internal SRAM's DMA window and
-/// the external flash and PSRAM. SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_LL.
-const EXTERNAL_START: u32 = 0x4000_0000;
-const EXTERNAL_END: u32 = 0x53ff_ffff;
+/// the external flash and PSRAM, from the flash window's first byte to the
+/// PSRAM window's last. SOURCE: ESP_IDF_4D80C1B2_S31_AXI_DMA_LL.
+const EXTERNAL_START: u32 = crate::system::memory::map::FLASH_XIP.origin();
+const EXTERNAL_END: u32 = match crate::system::memory::map::PSRAM_WINDOW
+    .end()
+    .checked_sub(1)
+{
+    Some(last) => last,
+    None => panic!("the PSRAM window has bytes"),
+};
 
 /// AXI-DMA channel 0 and the AXI-PDMA bus clock and reset word: the AES's
 /// DMA.

@@ -199,6 +199,9 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
          /// The words of one hart's vector table in `_runtime_mtvt`; lines 0 to\n\
          /// {last} have their word.\n\
          pub const VECTOR_TABLE_WORDS: usize = {slots};\n\n\
+         /// The bytes of one word of a vector table: a pointer, the hart's\n\
+         /// XLEN.\n\
+         pub const VECTOR_TABLE_WORD_BYTES: usize = {pointer};\n\n\
          /// The alignment of the exception entry `mtvec` names in CLIC mode\n\
          /// (`[interrupts] mtvec-alignment-bytes`).\n\
          pub const MTVEC_ALIGNMENT_BYTES: usize = {mtvec};\n\n\
@@ -211,6 +214,7 @@ pub fn rust(vectors: &Vectors) -> Result<String> {
         tie_break = match vectors.tie_break {
             TieBreak::HighestLine => "HighestLine",
         },
+        pointer = vectors.pointer_bytes,
         first = byte(vectors.first_source_line, "first line")?,
         last = vectors
             .lines

@@ -262,6 +262,15 @@ fn render_interrupts(output: &mut String, model: &ChipModel) {
         }))
         .collect::<Vec<_>>();
     sources.sort_by_key(|(source, ..)| *source);
+    let count = model.interrupt_sources().count;
+    if count > 0 {
+        let _ = writeln!(
+            output,
+            "/// The interrupt matrix's sources: numbers 0 to {} (`interrupt-sources`).\n\
+             pub const INTERRUPT_SOURCES: usize = {count};\n",
+            count.saturating_sub(1)
+        );
+    }
     if sources.is_empty() {
         return;
     }
