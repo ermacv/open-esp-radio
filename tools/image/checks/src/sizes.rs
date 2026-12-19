@@ -65,6 +65,9 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
         .memory
         .as_ref()
         .ok_or("sizes: chip has no memory map")?;
+    // A chip without `[staged]` links no staged image, so none of its
+    // sections fills a staged contract.
+    let pages = profile.facts.staged.as_ref().map(padding::Pages::of);
     let mut out = Measurements::default();
     for section in file.sections().filter(|section| section.allocated) {
         let end = section
@@ -85,7 +88,7 @@ pub(crate) fn measure(image: &Image, profile: &Profile) -> Result<Measurements> 
             (true, true) => Memory::Psram,
             (true, false) => Memory::Flash,
         };
-        let filler = padding::ranges(&file, &section);
+        let filler = pages.map_or_else(Vec::new, |pages| padding::ranges(&file, &section, pages));
         let measured = Section {
             memory: kind,
             class: if filler
