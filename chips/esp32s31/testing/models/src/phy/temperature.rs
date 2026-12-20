@@ -4,6 +4,7 @@
 //! written.
 
 use oer_chips_esp32s31_pac::tsens::ctrl;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Read, offset};
 
 /// What the sensor's output reads (made up for a test: the code is the
@@ -44,9 +45,6 @@ impl TemperatureSensor {
         if read.offset != offset!(ctrl::OFFSET) {
             return None;
         }
-        Some(
-            (read.written() & !ctrl::OUT_MASK)
-                | (u32::from(code) << ctrl::OUT_MASK.trailing_zeros()),
-        )
+        Some(U32::<{ ctrl::OUT_WIDTH }>::from(code).place::<{ ctrl::OUT_START }>(read.written()))
     }
 }

@@ -10,6 +10,7 @@ use core::cell::Cell;
 use alloc::vec::Vec;
 use oer_chips_esp32s31_pac::fe::{PhyBasebandConfigOracleFe, tx_dc_measurement_control_status};
 use oer_chips_esp32s31_pac::instances;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Direction, Entry, EntryIndex, Read, Write, offset};
 
 use crate::regions;
@@ -142,7 +143,8 @@ impl TxDcMeasurement {
     /// The answer of `read` if it reads the word.
     pub fn answer(&self, read: &Read) -> Option<u32> {
         use tx_dc_measurement_control_status::{
-            I_COMPARATOR_HIGH_MASK, MEASUREMENT_READY_MASK, Q_COMPARATOR_HIGH_MASK,
+            I_COMPARATOR_HIGH_START, I_COMPARATOR_HIGH_WIDTH, MEASUREMENT_READY_START,
+            MEASUREMENT_READY_WIDTH, Q_COMPARATOR_HIGH_START, Q_COMPARATOR_HIGH_WIDTH,
         };
         if read.offset != offset!(tx_dc_measurement_control_status::OFFSET) {
             return None;
@@ -156,13 +158,25 @@ impl TxDcMeasurement {
             .set(since.map(|reads| reads.saturating_add(1)));
         let earlier = self.reads.get();
         self.reads.set(earlier.saturating_add(1));
-        let flag = |on: bool, mask: u32| if on { mask } else { 0 };
+        let word = if ready {
+            U32::<MEASUREMENT_READY_WIDTH>::ONES
+        } else {
+            U32::<MEASUREMENT_READY_WIDTH>::ZERO
+        }
+        .place::<MEASUREMENT_READY_START>(read.written());
+        let word = if self.script.i.at(earlier) {
+            U32::<I_COMPARATOR_HIGH_WIDTH>::ONES
+        } else {
+            U32::<I_COMPARATOR_HIGH_WIDTH>::ZERO
+        }
+        .place::<I_COMPARATOR_HIGH_START>(word);
         Some(
-            read.written()
-                & !(MEASUREMENT_READY_MASK | I_COMPARATOR_HIGH_MASK | Q_COMPARATOR_HIGH_MASK)
-                | flag(ready, MEASUREMENT_READY_MASK)
-                | flag(self.script.i.at(earlier), I_COMPARATOR_HIGH_MASK)
-                | flag(self.script.q.at(earlier), Q_COMPARATOR_HIGH_MASK),
+            if self.script.q.at(earlier) {
+                U32::<Q_COMPARATOR_HIGH_WIDTH>::ONES
+            } else {
+                U32::<Q_COMPARATOR_HIGH_WIDTH>::ZERO
+            }
+            .place::<Q_COMPARATOR_HIGH_START>(word),
         )
     }
 }
