@@ -25,8 +25,8 @@
 //! (the super watchdog fed by hardware).
 
 use oer_chips_family_drivers_watchdog::{
-    MainWatchdogEnable, RtcWatchdog, RtcWatchdogRegisters, StoppedMainWatchdog, SuperWatchdog,
-    SuperWatchdogRegisters,
+    MainWatchdogEnable, RtcWatchdog, RtcWatchdogArm, RtcWatchdogRegisters, StoppedMainWatchdog,
+    SuperWatchdog, SuperWatchdogRegisters,
 };
 
 /// The bootstrap's watchdogs while it brings the chip up: the RTC watchdog
@@ -74,6 +74,21 @@ where
             rtc,
             super_watchdog,
         }
+    }
+}
+
+impl<M, R, S> BootWatchdogs<M, R, S>
+where
+    M: MainWatchdogEnable,
+    R: RtcWatchdogArm,
+    S: SuperWatchdogRegisters,
+{
+    /// Arm the RTC watchdog as the bootstrap's own backstop, `hold` from
+    /// now: stage 0 resets the RTC domain, flash boot protection off. It
+    /// replaces the bootloader's arming; [`hand_off`](Self::hand_off)
+    /// still disables it last.
+    pub fn arm_rtc(&mut self, hold: u32) {
+        self.rtc.arm(hold);
     }
 }
 

@@ -111,8 +111,8 @@ fn a_ready_count_is_the_rate_of_the_crystal_cycles_it_counted() {
     assert_eq!(rate.crystal_cycles(), counted);
     assert_eq!(rate.slow_cycles(), 1024);
     assert_eq!(
-        rate.rate(),
-        Hertz::new((40_000_000_u64 * 1024 / u64::from(counted)) as u32)
+        u64::from(rate.rate().get()),
+        40_000_000_u64 * 1024 / u64::from(counted)
     );
     words.assert_left_stopped();
 }

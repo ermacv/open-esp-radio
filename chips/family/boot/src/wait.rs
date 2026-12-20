@@ -162,6 +162,22 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         }
     }
 
+    /// Check the deadline between two blocks of `stretch`, work that holds
+    /// the CPU without waiting for anything (a copy, a checksum): fails once
+    /// the deadline has passed, so no more than one block runs past it.
+    ///
+    /// # Errors
+    ///
+    /// The deadline passed: [`WaitFailure::DeadlineExceeded`] names the
+    /// stretch.
+    pub fn check(&self, stretch: &'static str) -> Result<(), WaitFailure> {
+        if self.clock.now() >= self.end {
+            Err(WaitFailure::DeadlineExceeded(stretch))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Hold for exactly `wait`'s bound: a fixed settle the source states
     /// (a PLL after its calibration, a regulator after its enable). Fails at
     /// once, without waiting, when the hold would end past the deadline.

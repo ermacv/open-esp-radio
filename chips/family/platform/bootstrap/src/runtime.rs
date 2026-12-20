@@ -7,6 +7,7 @@
 
 use core::mem::size_of;
 
+use oer_chips_family_boot::wait::BootDeadline;
 #[cfg(target_arch = "riscv32")]
 use oer_chips_family_platform_layout::boot_stage::BootStage;
 use oer_chips_family_platform_layout::{
@@ -15,6 +16,7 @@ use oer_chips_family_platform_layout::{
 };
 #[cfg(target_arch = "riscv32")]
 use oer_chips_family_platform_port::EarlyText;
+use oer_portable_clock::Clock;
 use oer_portable_mmio::{read_volatile, write_volatile};
 
 /// The bootstrap's panic handler: it prints `OER_BOOT bootstrap=PANIC`
@@ -83,10 +85,7 @@ struct SlowClockRecord(oer_chips_family_boot::slow_clock::SlowClockRate);
 impl SlowClockRecord {
     fn write(self, mut output: impl FnMut(&[u8])) {
         output(b"OER_BOOT rc-slow hz=");
-        match self.0.rate() {
-            Some(rate) => decimal(rate.get() as usize, &mut output),
-            None => output(b"0"),
-        }
+        decimal(self.0.rate().get() as usize, &mut output);
         output(b" crystal-cycles=");
         decimal(self.0.crystal_cycles() as usize, &mut output);
         output(b" slow-cycles=");
@@ -132,8 +131,16 @@ pub enum StageError {
     ShortHeader,
     Header,
     PayloadLength,
-    SourceCrc { expected: u32, observed: u32 },
-    DestinationCrc { expected: u32, observed: u32 },
+    SourceCrc {
+        expected: u32,
+        observed: u32,
+    },
+    DestinationCrc {
+        expected: u32,
+        observed: u32,
+    },
+    /// The boot's deadline passed between two blocks of a stretch.
+    Deadline(oer_chips_family_boot::wait::WaitFailure),
 }
 
 impl StageError {
@@ -146,6 +153,7 @@ impl StageError {
             Self::PayloadLength => "payload-length",
             Self::SourceCrc { .. } => "source-crc",
             Self::DestinationCrc { .. } => "destination-crc",
+            Self::Deadline(failure) => failure.reason(),
         }
     }
 }
@@ -191,8 +199,13 @@ impl Staged<'_> {
 /// ```compile_fail,E0499
 /// use oer_chips_family_platform_bootstrap::stage;
 /// use oer_chips_family_platform_layout::Layout;
-/// fn rewrite(layout: &Layout, payload: &[u8], psram: &mut [u8]) {
-///     let staged = stage(layout, payload, psram, |_| {}).expect("valid image");
+/// fn rewrite(
+///     layout: &Layout,
+///     payload: &[u8],
+///     psram: &mut [u8],
+///     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, impl oer_portable_clock::Clock>,
+/// ) {
+///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
 ///     let _ = staged.payload_len();
 /// }
@@ -201,8 +214,32 @@ pub fn stage<'a>(
     layout: &Layout,
     payload: &[u8],
     psram: &'a mut [u8],
+    deadline: &BootDeadline<'_, impl Clock>,
+    report: impl FnMut(StageProgress),
+) -> Result<Staged<'a>, StageError> {
+    stage_in_blocks::<PAYLOAD_BLOCK>(layout, payload, psram, deadline, report)
+}
+
+/// The bytes the payload's copy, its BSS's zeroing and each checksum handle
+/// between two checks of the boot's deadline: past the deadline at most one
+/// block runs.
+const PAYLOAD_BLOCK: usize = 4096;
+
+/// [`stage`] in blocks of `BLOCK` bytes, each stretch checking the boot's
+/// deadline before every block.
+fn stage_in_blocks<'a, const BLOCK: usize>(
+    layout: &Layout,
+    payload: &[u8],
+    psram: &'a mut [u8],
+    deadline: &BootDeadline<'_, impl Clock>,
     mut report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
+    const {
+        if BLOCK == 0 {
+            panic!("a block holds a byte");
+        }
+    };
+    let check = |stretch| deadline.check(stretch).map_err(StageError::Deadline);
     if psram.len() != layout.psram.length() as usize {
         return Err(StageError::PsramRegion);
     }
@@ -214,7 +251,7 @@ pub fn stage<'a>(
     if validated.payload_len != payload.len() {
         return Err(StageError::PayloadLength);
     }
-    let source_crc = payload_crc32(payload);
+    let source_crc = payload_crc32::<BLOCK>(payload, || check("payload-source-crc"))?;
     if source_crc != header.payload_crc32 {
         return Err(StageError::SourceCrc {
             expected: header.payload_crc32,
@@ -228,15 +265,21 @@ pub fn stage<'a>(
         .ok_or(StageError::Header)?;
     // The validated range and payload have the same checked length. Zip
     // copies that complete range without a panicking slice-copy entry point.
-    for (byte, &source) in destination.iter_mut().zip(payload) {
+    for (index, (byte, &source)) in destination.iter_mut().zip(payload).enumerate() {
+        if index.is_multiple_of(BLOCK) {
+            check("payload-copy")?;
+        }
         *byte = source;
     }
-    psram
-        .get_mut(validated.bss)
-        .ok_or(StageError::Header)?
-        .fill(0);
+    let bss = psram.get_mut(validated.bss).ok_or(StageError::Header)?;
+    for (index, byte) in bss.iter_mut().enumerate() {
+        if index.is_multiple_of(BLOCK) {
+            check("payload-bss")?;
+        }
+        *byte = 0;
+    }
     let destination = psram.get_mut(validated.payload).ok_or(StageError::Header)?;
-    let destination_crc = payload_crc32(destination);
+    let destination_crc = payload_crc32::<BLOCK>(destination, || check("payload-destination-crc"))?;
     if destination_crc != header.payload_crc32 {
         return Err(StageError::DestinationCrc {
             expected: header.payload_crc32,
@@ -353,12 +396,18 @@ fn verify_psram_probe(psram: &mut [u8]) -> Result<(), StageError> {
     Ok(())
 }
 
-fn payload_crc32(payload: &[u8]) -> u32 {
+fn payload_crc32<const BLOCK: usize>(
+    payload: &[u8],
+    mut check: impl FnMut() -> Result<(), StageError>,
+) -> Result<u32, StageError> {
     let mut crc = PayloadCrc::new();
-    for byte in payload {
+    for (index, byte) in payload.iter().enumerate() {
+        if index.is_multiple_of(BLOCK) {
+            check()?;
+        }
         crc.push(read_volatile(byte));
     }
-    crc.finish()
+    Ok(crc.finish())
 }
 
 /// Print one `OER_BOOT` line through the early writer `C`, which drops what
@@ -451,6 +500,10 @@ pub fn fail_stage<C: EarlyText>(error: StageError) -> ! {
         print_hex::<C>(expected);
         print::<C>(" observed=");
         print_hex::<C>(observed);
+    }
+    if let StageError::Deadline(failure) = error {
+        print::<C>(" wait=");
+        print::<C>(failure.wait());
     }
     fail::<C>("\r\n")
 }

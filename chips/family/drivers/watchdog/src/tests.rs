@@ -331,6 +331,16 @@ fn the_rtc_watchdog_arms_its_hold_before_the_feed_and_the_enable_last() {
 }
 
 #[test]
+fn the_rtc_watchdog_armed_in_place_writes_the_words_of_its_arm_in_their_order() {
+    let log = Log::default();
+    let _armed = RtcWatchdog::new(Recorder(&log)).arm_rtc_reset(612_000);
+    let consumed = log.take();
+    let mut watchdog = RtcWatchdog::new(Recorder(&log));
+    watchdog.arm(612_000);
+    assert_eq!(log.take(), consumed);
+}
+
+#[test]
 fn the_armed_rtc_watchdog_counts_through_sleep_only_when_asked_under_its_key() {
     let log = Log::default();
     let mut watchdog = RtcWatchdog::new(Recorder(&log)).arm_rtc_reset(1);

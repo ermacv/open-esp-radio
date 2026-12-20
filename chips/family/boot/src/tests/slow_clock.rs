@@ -13,23 +13,41 @@ fn a_count_gives_the_crystal_s_rate_times_the_slow_cycles_over_the_count() {
     let rate = SlowClockRate::counted(crystal(), 1024, 301_176).expect("a count");
     assert_eq!(rate.slow_cycles(), 1024);
     assert_eq!(rate.crystal_cycles(), 301_176);
-    assert_eq!(rate.rate().map(Hertz::get), Some(136_000));
+    assert_eq!(rate.rate().get(), 136_000);
     // Rounded down: one crystal cycle more is a hertz less.
     let slower = SlowClockRate::counted(crystal(), 1024, 301_177).expect("a count");
-    assert_eq!(slower.rate().map(Hertz::get), Some(135_999));
+    assert_eq!(slower.rate().get(), 135_999);
 }
 
 #[test]
-fn an_empty_count_is_refused_and_a_rate_below_a_hertz_is_none() {
+fn an_empty_count_and_a_rate_outside_the_type_are_refused() {
     for (slow, counted) in [(1024, 0), (0, 301_176)] {
         assert_eq!(
             SlowClockRate::counted(crystal(), slow, counted),
             Err(SlowClockFailure::NoCount)
         );
     }
-    let crawling =
-        SlowClockRate::counted(Hertz::new(1).expect("one hertz"), 1, 2).expect("a count");
-    assert_eq!(crawling.rate(), None);
+    // Below one hertz: one slow cycle over two crystal cycles of 1 Hz.
+    let one = Hertz::new(1).expect("one hertz");
+    assert_eq!(
+        SlowClockRate::counted(one, 1, 2),
+        Err(SlowClockFailure::RateOutOfRange)
+    );
+    // Above u32::MAX: the largest factors over one crystal cycle.
+    let fastest = Hertz::new(u32::MAX).expect("a rate");
+    assert_eq!(
+        SlowClockRate::counted(fastest, 2, 1),
+        Err(SlowClockFailure::RateOutOfRange)
+    );
+    // The edges themselves are rates.
+    assert_eq!(
+        SlowClockRate::counted(one, 1, 1).map(|rate| rate.rate().get()),
+        Ok(1)
+    );
+    assert_eq!(
+        SlowClockRate::counted(fastest, 1, 1).map(|rate| rate.rate().get()),
+        Ok(u32::MAX)
+    );
     assert_eq!(Hertz::new(0), None);
 }
 
@@ -38,6 +56,10 @@ fn a_slow_clock_failure_is_a_boot_failure_with_its_reason() {
     for (failure, reason) in [
         (SlowClockFailure::Timeout, "slow-clock-timeout"),
         (SlowClockFailure::NoCount, "slow-clock-no-count"),
+        (
+            SlowClockFailure::RateOutOfRange,
+            "slow-clock-rate-out-of-range",
+        ),
     ] {
         let boot = BootFailure::from(failure);
         assert_eq!(boot, BootFailure::SlowClock(failure));
@@ -133,7 +155,7 @@ mod measurement {
         let budget =
             BootBudget::below(Duration::from_millis(10), Duration::from_secs(9)).expect("below");
         let deadline = BootDeadline::start(&ticking, budget);
-        measure(counter, &profile(), &deadline).map(|rate| rate.rate().map_or(0, Hertz::get))
+        measure(counter, &profile(), &deadline).map(|rate| rate.rate().get())
     }
 
     #[test]

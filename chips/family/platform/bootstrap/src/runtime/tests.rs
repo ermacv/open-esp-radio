@@ -1,6 +1,128 @@
 use super::*;
+use oer_chips_family_boot::wait::{BootBudget, WaitFailure};
 use oer_chips_family_platform_layout::{Region, stage_two};
+use oer_portable_time::{Duration, Instant};
+use oer_portable_time_virtual::VirtualClock;
 use std::vec::Vec;
+
+/// A second of boot budget below a watchdog of two.
+fn budget() -> BootBudget {
+    BootBudget::below(Duration::from_secs(1), Duration::from_secs(2)).expect("a budget")
+}
+
+/// [`stage`] under a deadline that does not pass.
+fn staged_in_time<'a>(
+    layout: &Layout,
+    payload: &[u8],
+    psram: &'a mut [u8],
+    report: impl FnMut(StageProgress),
+) -> Result<Staged<'a>, StageError> {
+    let clock: VirtualClock = VirtualClock::new();
+    stage(
+        layout,
+        payload,
+        psram,
+        &BootDeadline::start(&clock, budget()),
+        report,
+    )
+}
+
+/// The payload's checksum without a deadline in the way.
+fn crc(payload: &[u8]) -> u32 {
+    payload_crc32::<PAYLOAD_BLOCK>(payload, || Ok(())).expect("no check refuses")
+}
+
+/// Virtual time that moves a millisecond at every read: each check of the
+/// deadline spends one.
+struct Ticking<'a>(&'a VirtualClock);
+
+impl Clock for Ticking<'_> {
+    fn now(&self) -> Instant {
+        self.0
+            .advance(Duration::from_millis(1))
+            .expect("the test's virtual time does not overflow")
+    }
+}
+
+#[test]
+fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
+    let payload = image();
+    let mut words = [0x5a5a_5a5a_u32; 256];
+    let psram = bytemuck::cast_slice_mut(&mut words);
+    let clock: VirtualClock = VirtualClock::new();
+    let deadline = BootDeadline::start(&clock, budget());
+    clock
+        .advance(Duration::from_secs(1))
+        .expect("the virtual clock advances");
+    let mut progress = Vec::new();
+    assert_eq!(
+        stage(&LAYOUT, &payload, psram, &deadline, |step| progress
+            .push(step))
+        .expect_err("the deadline passed"),
+        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-source-crc"))
+    );
+    assert_eq!(progress, [StageProgress::Psram]);
+    assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
+}
+
+#[test]
+fn the_copy_checks_the_deadline_before_every_block_and_stops_at_the_block_after_it() {
+    let payload = image();
+    let mut words = [0x5a5a_5a5a_u32; 256];
+    let psram = bytemuck::cast_slice_mut(&mut words);
+    let clock: VirtualClock = VirtualClock::new();
+    let ticking = Ticking(&clock);
+    // Six checks fit: the start's read, the source checksum's four blocks
+    // of sixteen bytes, and the copy's first block.
+    let deadline = BootDeadline::start(
+        &ticking,
+        BootBudget::below(Duration::from_millis(6), Duration::from_secs(1)).expect("a budget"),
+    );
+    assert_eq!(
+        stage_in_blocks::<16>(&LAYOUT, &payload, psram, &deadline, |_| {})
+            .expect_err("the deadline passed"),
+        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-copy"))
+    );
+    // The first block was copied, the second was not.
+    assert_eq!(psram[512..528], payload[..16]);
+    assert!(psram[528..].iter().all(|byte| *byte == 0x5a));
+}
+
+#[test]
+fn a_stage_in_small_blocks_copies_what_one_block_copies() {
+    let payload = image();
+    let mut whole = [0x5a5a_5a5a_u32; 256];
+    let mut blocks = [0x5a5a_5a5a_u32; 256];
+    let clock: VirtualClock = VirtualClock::new();
+    let deadline = BootDeadline::start(&clock, budget());
+    let staged = stage_in_blocks::<PAYLOAD_BLOCK>(
+        &LAYOUT,
+        &payload,
+        bytemuck::cast_slice_mut(&mut whole),
+        &deadline,
+        |_| {},
+    )
+    .expect("valid image");
+    assert_eq!(staged.payload_len(), payload.len());
+    let staged = stage_in_blocks::<5>(
+        &LAYOUT,
+        &payload,
+        bytemuck::cast_slice_mut(&mut blocks),
+        &deadline,
+        |_| {},
+    )
+    .expect("valid image");
+    assert_eq!(staged.payload_len(), payload.len());
+    assert_eq!(whole, blocks);
+}
+
+#[test]
+fn a_deadline_failure_names_its_reason() {
+    assert_eq!(
+        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-copy")).reason(),
+        "boot-deadline"
+    );
+}
 
 const LAYOUT: Layout = Layout {
     sram: Region::new(0x1000, 0x1000).expect("fixture region"),
@@ -54,7 +176,8 @@ fn stage_copies_payload_clears_only_bss_and_reports_in_order() {
     let psram: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
     let expected_address = psram.as_ptr() as usize + 512;
     let mut progress = Vec::new();
-    let staged = stage(&LAYOUT, &payload, psram, |step| progress.push(step)).expect("valid image");
+    let staged =
+        staged_in_time(&LAYOUT, &payload, psram, |step| progress.push(step)).expect("valid image");
     assert_eq!(staged.load_address(), expected_address);
     assert_eq!(staged.payload_len(), payload.len());
     assert_eq!(staged.entry(), LAYOUT.psram.origin() as usize + 512 + 48);
@@ -88,8 +211,8 @@ fn truncated_payloads_return_typed_errors_without_touching_the_destination() {
     ] {
         let mut words = [0x5a5a_5a5a_u32; 256];
         let psram = bytemuck::cast_slice_mut(&mut words);
-        let error =
-            stage(&LAYOUT, &payload[..length], psram, |_| {}).expect_err("truncated payload");
+        let error = staged_in_time(&LAYOUT, &payload[..length], psram, |_| {})
+            .expect_err("truncated payload");
         assert_eq!(error, expected);
         assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
     }
@@ -98,14 +221,14 @@ fn truncated_payloads_return_typed_errors_without_touching_the_destination() {
 #[test]
 fn a_bad_source_crc_is_a_typed_error_before_copy_or_bss_zeroing() {
     let mut payload = image();
-    let expected = payload_crc32(&payload);
+    let expected = crc(&payload);
     payload[63] ^= 1;
-    let observed = payload_crc32(&payload);
+    let observed = crc(&payload);
     let mut words = [0x5a5a_5a5a_u32; 256];
     let psram = bytemuck::cast_slice_mut(&mut words);
     let mut progress = Vec::new();
     assert_eq!(
-        stage(&LAYOUT, &payload, psram, |step| progress.push(step)).expect_err("bad CRC"),
+        staged_in_time(&LAYOUT, &payload, psram, |step| progress.push(step)).expect_err("bad CRC"),
         StageError::SourceCrc { expected, observed }
     );
     assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
@@ -114,11 +237,11 @@ fn a_bad_source_crc_is_a_typed_error_before_copy_or_bss_zeroing() {
 
 #[test]
 fn crc_reads_the_slice_and_ignores_its_stored_checksum() {
-    assert_eq!(payload_crc32(b"123456789"), 0xcbf4_3926);
+    assert_eq!(crc(b"123456789"), 0xcbf4_3926);
     let mut payload = image();
-    let expected = payload_crc32(&payload);
+    let expected = crc(&payload);
     payload[stage_two::CRC_OFFSET..stage_two::CRC_OFFSET + 4].fill(0xff);
-    assert_eq!(payload_crc32(&payload), expected);
+    assert_eq!(crc(&payload), expected);
 }
 
 #[test]
@@ -140,7 +263,7 @@ fn malformed_header_ranges_are_rejected_before_copying() {
         let mut words = [0x5a5a_5a5a_u32; 256];
         let psram = bytemuck::cast_slice_mut(&mut words);
         assert_eq!(
-            stage(&LAYOUT, &payload, psram, |_| {}).expect_err("bad header"),
+            staged_in_time(&LAYOUT, &payload, psram, |_| {}).expect_err("bad header"),
             StageError::Header
         );
         assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
@@ -153,11 +276,12 @@ fn a_short_or_unaligned_psram_region_is_rejected_without_writing() {
     let mut words = [0x5a5a_5a5a_u32; 257];
     let bytes: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
     assert_eq!(
-        stage(&LAYOUT, &payload, &mut bytes[..1023], |_| {}).expect_err("short region"),
+        staged_in_time(&LAYOUT, &payload, &mut bytes[..1023], |_| {}).expect_err("short region"),
         StageError::PsramRegion
     );
     assert_eq!(
-        stage(&LAYOUT, &payload, &mut bytes[1..1025], |_| {}).expect_err("unaligned region"),
+        staged_in_time(&LAYOUT, &payload, &mut bytes[1..1025], |_| {})
+            .expect_err("unaligned region"),
         StageError::PsramRegion
     );
     assert!(bytes.iter().all(|byte| *byte == 0x5a));
