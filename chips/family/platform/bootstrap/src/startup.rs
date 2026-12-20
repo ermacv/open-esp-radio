@@ -298,7 +298,7 @@ where
     );
     let scratch =
         checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
-    checked::<B, _>(flash::tune(
+    let timing = checked::<B, _>(flash::tune(
         flash::TuningOwners {
             flash: &mut flash,
             clock: &mut clock,
@@ -316,6 +316,7 @@ where
         B::TUNING_WAITS,
         &deadline,
     ));
+    crate::flash_tuned::<B::Port>(timing);
     crate::reached::<B::Port>(BootStage::FlashTuned);
     let published = checked::<B, _>(cache::publish_code(
         &mut cache,

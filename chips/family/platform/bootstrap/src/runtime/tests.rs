@@ -380,3 +380,18 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
         "OER_BOOT bootstrap=FAIL reason=slow-clock-timeout\r\n"
     );
 }
+
+#[test]
+fn the_flash_timing_record_names_the_candidate_and_both_masks() {
+    let mut bytes = Vec::new();
+    super::FlashTimingRecord(oer_chips_family_boot::flash::FlashTiming {
+        index: 7,
+        direct_mask: 0x0ff0,
+        cache_mask: 0x03c0,
+    })
+    .write(|chunk| bytes.extend_from_slice(chunk));
+    assert_eq!(
+        std::string::String::from_utf8(bytes).expect("ASCII record"),
+        "OER_BOOT flash-timing index=7 direct=0x0ff0 cache=0x03c0\r\n"
+    );
+}
