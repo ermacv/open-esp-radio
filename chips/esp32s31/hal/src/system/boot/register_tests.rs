@@ -7,12 +7,13 @@
 
 use std::{vec, vec::Vec};
 
-use oer_chips_family_boot::analog::AnalogBus as _;
 use oer_chips_family_boot::{
     Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
-    cache::{CacheGeometry, SuspendWaits, publish_code, with_fetch_suspended},
+    cache::{
+        CacheGeometry, FetchSuspendRegisters, SuspendWaits, publish_code, with_fetch_suspended,
+    },
     clock::{ActivePllPower, ClockRates, ClockWaits, CpuClockProfile, bring_up},
-    flash::{FlashGeometry, FlashReadMode, read},
+    flash::{FlashGeometry, FlashReadMode, FlashStart, StartOwners, read, take},
     mmu::{self, MmuTarget, MmuWindow},
     psram::{self, OctalPsramProfile, PsramOwners, PsramWaits},
     wait::{BootBudget, BootDeadline, BootWait},
@@ -768,7 +769,7 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -821,7 +822,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -1318,7 +1319,7 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
         let outcome = psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram.owner(),
                 cache: &mut cache_owner,
@@ -1410,4 +1411,261 @@ fn a_suspension_shuts_the_fetch_bus_and_opens_it_again() {
             IbusAccess::Enabled
         ])
     );
+}
+
+/// The cache's fetch, whose suspension ends at once: every idle flag reads
+/// idle and the freeze's done flag follows the freeze.
+#[derive(Default)]
+struct Fetch {
+    shut: bool,
+    frozen: bool,
+    suspensions: usize,
+}
+
+impl FetchSuspendRegisters for Fetch {
+    fn shut_fetch(&mut self, _: Access<'_>, shut: bool) {
+        self.shut = shut;
+        if shut {
+            self.suspensions += 1;
+        }
+    }
+    fn autoload_enabled(&self, _: Access<'_>) -> bool {
+        false
+    }
+    fn set_autoload(&mut self, _: Access<'_>, _: bool) {}
+    fn autoload_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+    fn preload_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+    fn sync_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+    fn lock_done(&self, _: Access<'_>) -> bool {
+        true
+    }
+    fn select_freeze_mode_zero(&mut self, _: Access<'_>) {}
+    fn set_freeze(&mut self, _: Access<'_>, frozen: bool) {
+        self.frozen = frozen;
+    }
+    fn freeze_done(&self, _: Access<'_>) -> bool {
+        self.frozen
+    }
+}
+
+/// The flash clock's source and divider, and the cache's controller's
+/// chip-select phases and times, as `(source, divider, setup, hold,
+/// setup time, hold time)`.
+fn flash_start_words(clock: &mut ClockMemory, spi0: &mut [u32]) -> (u32, u8, bool, bool, u32, u32) {
+    use oer_chips_esp32s31_pac::dictionaries::ClockGate;
+    let view = HpSysClkrst::host(&mut clock.clkrst).expect("host memory holds it");
+    let ctrl = view.read_flash_ctrl0();
+    for gate in [
+        ctrl.reg_flash_sys_clk_en(),
+        ctrl.reg_flash_pll_clk_en(),
+        ctrl.reg_flash_core_clk_en(),
+    ] {
+        assert_eq!(gate, ClockGate::Enabled, "the flash clock's gates");
+    }
+    let spi0 = Spi0::host(spi0).expect("host memory holds it");
+    let user = spi0.read_spi_mem_user();
+    let times = spi0.read_spi_mem_ctrl2();
+    (
+        ctrl.reg_flash_clk_src_sel().get(),
+        ctrl.reg_flash_core_clk_div_num(),
+        user.spi_mem_cs_setup(),
+        user.spi_mem_cs_hold(),
+        times.spi_mem_cs_setup_time().get(),
+        times.spi_mem_cs_hold_time().get(),
+    )
+}
+
+/// Leave the flash clock and the chip-select words as a stage before the
+/// bootstrap would: `source` and `divider`, both phases on, `setup` and
+/// `hold` SPI clocks less one.
+fn leave_flash_start(
+    clock: &mut ClockMemory,
+    spi0: &mut [u32],
+    (source, divider): (u32, u8),
+    (setup, hold): (u32, u32),
+) {
+    use oer_chips_esp32s31_pac::dictionaries::ClockGate;
+    let mut view = HpSysClkrst::host(&mut clock.clkrst).expect("host memory holds it");
+    view.modify_flash_ctrl0(|w| {
+        w.set_reg_flash_sys_clk_en(ClockGate::Enabled)
+            .set_reg_flash_pll_clk_en(ClockGate::Enabled)
+            .set_reg_flash_core_clk_en(ClockGate::Enabled)
+            .set_reg_flash_clk_src_sel(U32::new(source).expect("a source code"))
+            .set_reg_flash_core_clk_div_num(divider);
+    });
+    let mut spi0 = Spi0::host(spi0).expect("host memory holds it");
+    spi0.modify_spi_mem_user(|w| {
+        w.set_spi_mem_cs_setup().set_spi_mem_cs_hold();
+    });
+    spi0.modify_spi_mem_ctrl2(|w| {
+        w.set_spi_mem_cs_setup_time(U32::new(setup).expect("a setup time"))
+            .set_spi_mem_cs_hold_time(U32::new(hold).expect("a hold time"));
+    });
+}
+
+fn take_flash(clock: &mut ClockMemory, spi0: &mut [u32], fetch: &mut Fetch) -> FlashStart {
+    let mut spi1 = memory(instances::spi1::SIZE, 0);
+    let virtual_clock = VirtualClock::new();
+    let ticking = Ticking(&virtual_clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    take(
+        StartOwners {
+            flash: &mut FlashRegisters::host(spi0, &mut spi1).expect("host memory holds them"),
+            clock: &mut clock.owner(),
+            cache: fetch,
+        },
+        SUSPEND,
+        &deadline,
+    )
+    .expect("the fetch suspends")
+}
+
+#[test]
+fn the_flash_take_moves_the_loaders_pll_clock_to_the_crystal_and_keeps_it_after() {
+    let mut clock = ClockMemory::new(0);
+    let mut spi0 = memory(instances::spi0::SIZE, 0);
+    // The vendor's loader: the CPU PLL / 4, both chip-select times 0.
+    leave_flash_start(&mut clock, &mut spi0, (2, 3), (0, 0));
+    let mut fetch = Fetch::default();
+    assert_eq!(
+        take_flash(&mut clock, &mut spi0, &mut fetch),
+        FlashStart::SetUp
+    );
+    assert_eq!((fetch.suspensions, fetch.shut), (1, false));
+    assert_eq!(
+        flash_start_words(&mut clock, &mut spi0),
+        (0, 0, true, true, 0, 0),
+        "the crystal undivided, one SPI clock of setup and of hold"
+    );
+    assert_eq!(
+        take_flash(&mut clock, &mut spi0, &mut fetch),
+        FlashStart::Kept
+    );
+    assert_eq!(fetch.suspensions, 1, "a kept take suspends nothing");
+}
+
+#[test]
+fn the_flash_take_replaces_the_roms_chip_select_times_with_the_vendors_final_ones() {
+    let mut clock = ClockMemory::new(0);
+    let mut spi0 = memory(instances::spi0::SIZE, 0);
+    // The ROM: the crystal undivided, setup 1 and hold 2.
+    leave_flash_start(&mut clock, &mut spi0, (0, 0), (1, 2));
+    let mut fetch = Fetch::default();
+    assert_eq!(
+        take_flash(&mut clock, &mut spi0, &mut fetch),
+        FlashStart::SetUp
+    );
+    assert_eq!(
+        flash_start_words(&mut clock, &mut spi0),
+        (0, 0, true, true, 0, 0)
+    );
+}
+
+/// Four chip-select fields with no two of a kind equal: the setup phase on
+/// and the hold phase off, or the reverse, and the two times apart.
+fn uneven_chip_selects() -> [super::flash::ChipSelectTimes; 2] {
+    [
+        super::flash::ChipSelectTimes {
+            setup: true,
+            hold: false,
+            setup_time: U32::constant::<1>(),
+            hold_time: U32::constant::<2>(),
+        },
+        super::flash::ChipSelectTimes {
+            setup: false,
+            hold: true,
+            setup_time: U32::constant::<2>(),
+            hold_time: U32::constant::<1>(),
+        },
+    ]
+}
+
+/// The four chip-select fields as the PAC's typed view reads them:
+/// `(setup, hold, setup time, hold time)`.
+fn chip_select_fields(spi0: &mut [u32]) -> (bool, bool, u32, u32) {
+    let spi0 = Spi0::host(spi0).expect("host memory holds it");
+    let user = spi0.read_spi_mem_user();
+    let times = spi0.read_spi_mem_ctrl2();
+    (
+        user.spi_mem_cs_setup(),
+        user.spi_mem_cs_hold(),
+        times.spi_mem_cs_setup_time().get(),
+        times.spi_mem_cs_hold_time().get(),
+    )
+}
+
+#[test]
+fn the_chip_select_owner_reads_each_of_its_four_fields_from_its_own_place() {
+    for times in uneven_chip_selects() {
+        let mut spi0 = memory(instances::spi0::SIZE, 0);
+        {
+            let mut view = Spi0::host(&mut spi0).expect("host memory holds it");
+            view.modify_spi_mem_user(|w| {
+                w.assign_spi_mem_cs_setup(times.setup)
+                    .assign_spi_mem_cs_hold(times.hold);
+            });
+            view.modify_spi_mem_ctrl2(|w| {
+                w.set_spi_mem_cs_setup_time(times.setup_time)
+                    .set_spi_mem_cs_hold_time(times.hold_time);
+            });
+        }
+        let mut spi1 = memory(instances::spi1::SIZE, 0);
+        let owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
+        assert_eq!(owner.read_chip_select(), times);
+    }
+}
+
+#[test]
+fn the_chip_select_owner_writes_each_of_its_four_fields_to_its_own_place() {
+    for times in uneven_chip_selects() {
+        let mut spi0 = memory(instances::spi0::SIZE, 0);
+        let mut spi1 = memory(instances::spi1::SIZE, 0);
+        FlashRegisters::host(&mut spi0, &mut spi1)
+            .expect("host memory holds them")
+            .write_chip_select(times);
+        assert_eq!(
+            chip_select_fields(&mut spi0),
+            (
+                times.setup,
+                times.hold,
+                times.setup_time.get(),
+                times.hold_time.get()
+            )
+        );
+    }
+}
+
+#[test]
+fn a_take_counts_one_nonzero_time_or_one_phase_off_as_not_wanted_and_writes_all_four() {
+    // (setup, hold, setup time, hold time): each differs from the wanted
+    // (on, on, 0, 0) in one field only.
+    for (setup, hold, setup_time, hold_time) in [
+        (true, true, 1, 0),
+        (true, true, 0, 2),
+        (true, false, 0, 0),
+        (false, true, 0, 0),
+    ] {
+        let mut clock = ClockMemory::new(0);
+        let mut spi0 = memory(instances::spi0::SIZE, 0);
+        leave_flash_start(&mut clock, &mut spi0, (0, 0), (setup_time, hold_time));
+        Spi0::host(&mut spi0)
+            .expect("host memory holds it")
+            .modify_spi_mem_user(|w| {
+                w.assign_spi_mem_cs_setup(setup)
+                    .assign_spi_mem_cs_hold(hold);
+            });
+        let mut fetch = Fetch::default();
+        assert_eq!(
+            take_flash(&mut clock, &mut spi0, &mut fetch),
+            FlashStart::SetUp,
+            "found ({setup}, {hold}, {setup_time}, {hold_time})"
+        );
+        assert_eq!(chip_select_fields(&mut spi0), (true, true, 0, 0));
+    }
 }

@@ -10,9 +10,10 @@ use crate::{
     Access, BootFailure, Busy, FlashFailure, WaitFailure,
     cache::{FetchSuspendRegisters, SuspendWaits},
     flash::{
-        FlashClockRegisters, FlashCommandRegisters, FlashGeometry, FlashReadMode, FlashTiming,
-        FlashTimingRegisters, TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TuningOwners, TuningRegion,
-        TuningWaits, XipWindow, page_count, read, select_window, tune,
+        FlashClockRegisters, FlashCommandRegisters, FlashGeometry, FlashReadMode, FlashStart,
+        FlashTiming, FlashTimingRegisters, StartOwners, TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS,
+        TuningOwners, TuningRegion, TuningWaits, XipWindow, page_count, read, select_window, take,
+        tune,
     },
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -84,6 +85,8 @@ enum Op {
     RestoreTiming,
     Suspend,
     Resume,
+    StartClock(u8),
+    StartChipSelect(u8),
 }
 
 /// The flash, its controllers, its clock and the cache's fetch, one model
@@ -112,6 +115,10 @@ struct Model {
     suspends: usize,
     /// Every suspension after the first never sees the cache sync idle.
     fail_resuspend: bool,
+    /// The flash clock's source: 0 is the take's.
+    start_clock: u8,
+    /// The chip-select times: 0 are the take's.
+    chip_select: u8,
 }
 
 impl Model {
@@ -148,6 +155,8 @@ fn model(clock: &Rc<VirtualClock>) -> Shared {
         xip_reads: Vec::new(),
         suspends: 0,
         fail_resuspend: false,
+        start_clock: 0,
+        chip_select: 0,
     }))
 }
 
@@ -222,6 +231,20 @@ impl FlashCommandRegisters for Port {
 }
 
 impl FlashTimingRegisters for Port {
+    type ChipSelect = u8;
+    const START_CHIP_SELECT: u8 = 0;
+    fn chip_select(&self, _: Access<'_>) -> u8 {
+        self.0.borrow().chip_select
+    }
+    fn set_chip_select(&mut self, _: Access<'_>, times: u8) {
+        let mut model = self.0.borrow_mut();
+        assert!(
+            model.fetch_suspended,
+            "the chip-select times change with fetch running"
+        );
+        model.log.push(Op::StartChipSelect(times));
+        model.chip_select = times;
+    }
     type Timing = u8;
     type Saved = ();
     fn save_timing(&self, _: Access<'_>) {}
@@ -251,6 +274,20 @@ impl FlashTimingRegisters for Port {
 struct FlashClock(Shared);
 
 impl FlashClockRegisters for FlashClock {
+    type Start = u8;
+    const START: u8 = 0;
+    fn start_clock(&self, _: Access<'_>) -> u8 {
+        self.0.borrow().start_clock
+    }
+    fn set_start_clock(&mut self, _: Access<'_>, start: u8) {
+        let mut model = self.0.borrow_mut();
+        assert!(
+            model.fetch_suspended,
+            "the clock changes with fetch running"
+        );
+        model.log.push(Op::StartClock(start));
+        model.start_clock = start;
+    }
     type Saved = ();
     fn save_clock(&self, _: Access<'_>) {}
     fn select_tuning_clock(&mut self, _: Access<'_>) {
@@ -738,4 +775,77 @@ fn a_rollback_that_cannot_suspend_fetch_again_leaves_the_clock_and_the_timing_an
     let model = model.borrow();
     assert!(model.tuned_clock, "the clock stays at the sweep's");
     assert!(model.suspends >= 3, "the rollback tried to suspend fetch");
+}
+
+fn take_on(model: &Shared) -> Result<FlashStart, BootFailure> {
+    let clock = Rc::clone(&model.borrow().clock);
+    let ticking = Ticking::new(&clock);
+    let deadline = BootDeadline::start(&ticking, budget());
+    take(
+        StartOwners {
+            flash: &mut Port(Rc::clone(model)),
+            clock: &mut FlashClock(Rc::clone(model)),
+            cache: &mut Fetch(Rc::clone(model)),
+        },
+        SUSPEND,
+        &deadline,
+    )
+}
+
+#[test]
+fn a_take_that_finds_its_clock_and_chip_select_writes_nothing() {
+    let clock = Rc::new(VirtualClock::new());
+    let model = model(&clock);
+    assert_eq!(take_on(&model), Ok(FlashStart::Kept));
+    assert_eq!(ops(&model), []);
+}
+
+#[test]
+fn a_take_that_finds_either_word_otherwise_writes_both_under_a_suspended_fetch() {
+    for (found_clock, found_chip_select) in [(2, 0), (0, 3), (2, 3)] {
+        let clock = Rc::new(VirtualClock::new());
+        let model = model(&clock);
+        {
+            let mut model = model.borrow_mut();
+            model.start_clock = found_clock;
+            model.chip_select = found_chip_select;
+        }
+        assert_eq!(take_on(&model), Ok(FlashStart::SetUp));
+        assert_eq!(
+            ops(&model),
+            [
+                Op::Suspend,
+                Op::StartClock(0),
+                Op::StartChipSelect(0),
+                Op::Resume,
+            ],
+            "found clock {found_clock}, chip select {found_chip_select}"
+        );
+        assert!(!model.borrow().fetch_suspended);
+        assert_eq!(take_on(&model), Ok(FlashStart::Kept), "a second take");
+    }
+}
+
+#[test]
+fn a_take_whose_fetch_will_not_suspend_writes_neither_word_and_fails() {
+    let clock = Rc::new(VirtualClock::new());
+    let model = model(&clock);
+    {
+        let mut model = model.borrow_mut();
+        model.start_clock = 2;
+        // The next suspension counts as a second one, whose sync never ends.
+        model.suspends = 1;
+        model.fail_resuspend = true;
+    }
+    assert_eq!(
+        take_on(&model),
+        Err(BootFailure::Wait(WaitFailure::TimedOut("cache-sync-idle")))
+    );
+    assert!(
+        !ops(&model)
+            .iter()
+            .any(|op| matches!(op, Op::StartClock(_) | Op::StartChipSelect(_)))
+    );
+    assert!(!model.borrow().fetch_suspended);
+    assert_eq!(model.borrow().start_clock, 2);
 }

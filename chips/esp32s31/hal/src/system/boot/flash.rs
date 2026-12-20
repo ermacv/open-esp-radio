@@ -33,6 +33,32 @@ impl FlashRegisters {
     }
 }
 
+impl<P: Placement, Q: Placement> FlashRegisters<P, Q> {
+    /// The cache's controller's chip-select phases and times as they read.
+    pub(super) fn read_chip_select(&self) -> ChipSelectTimes {
+        let user = self.spi0.read_spi_mem_user();
+        let times = self.spi0.read_spi_mem_ctrl2();
+        ChipSelectTimes {
+            setup: user.spi_mem_cs_setup(),
+            hold: user.spi_mem_cs_hold(),
+            setup_time: times.spi_mem_cs_setup_time(),
+            hold_time: times.spi_mem_cs_hold_time(),
+        }
+    }
+
+    /// Write each of `times`' four fields to its own place.
+    pub(super) fn write_chip_select(&mut self, times: ChipSelectTimes) {
+        self.spi0.modify_spi_mem_ctrl2(|w| {
+            w.set_spi_mem_cs_setup_time(times.setup_time)
+                .set_spi_mem_cs_hold_time(times.hold_time);
+        });
+        self.spi0.modify_spi_mem_user(|w| {
+            w.assign_spi_mem_cs_setup(times.setup)
+                .assign_spi_mem_cs_hold(times.hold);
+        });
+    }
+}
+
 /// The SPI1 user command port's read, with the ROM read's effects.
 ///
 /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function records of
@@ -179,6 +205,38 @@ pub struct FlashTimingWords {
     spi1_timing: spi1::timing_cali::R,
 }
 
+/// The cache's controller's chip-select setup and hold: each phase's
+/// enable and its length in SPI clocks less one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChipSelectTimes {
+    pub(super) setup: bool,
+    pub(super) hold: bool,
+    pub(super) setup_time: U32<5>,
+    pub(super) hold_time: U32<5>,
+}
+
+/// The chip-select times the vendor runs the flash with at its final
+/// rate: both phases on, each one SPI clock long.
+///
+/// SOURCE: ESP-IDF 9a97f6c5
+/// `components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:40-45`
+/// (`bootloader_flash_cs_timing_config`: `USER.CS_HOLD` and `USER.CS_SETUP`
+/// set, `CTRL2.CS_HOLD_TIME` and `CTRL2.CS_SETUP_TIME` 0), called by
+/// `bootloader_init_flash_configure` (`:218-222`). The application does not
+/// write them again: `components/esp_system/port/cpu_start.c:679` calls it
+/// only under `CONFIG_IDF_TARGET_ESP32`, and the S31 timing tuning
+/// (`components/esp_hw_support/mspi/mspi_timing_tuning/port/esp32s31/mspi_timing_config.c`)
+/// writes no chip-select word. Stand read
+/// `research/709-what-the-bootstrap-takes-over-2026-12-20.md` §PR 6: the
+/// loader leaves `CTRL2` 0x2c00 and `USER` 0x200000c0 on all three boards;
+/// the ROM leaves setup 1 and hold 2, which the take does not keep.
+const START_CHIP_SELECT: ChipSelectTimes = ChipSelectTimes {
+    setup: true,
+    hold: true,
+    setup_time: U32::constant::<0>(),
+    hold_time: U32::constant::<0>(),
+};
+
 /// The controllers' input timing at the sweep's clock: both controllers on
 /// the undivided system clock with dummy input on it; the shared delay
 /// words latched by `FLASH_SPI0`'s update, the cache's extra dummy changed
@@ -188,6 +246,17 @@ pub struct FlashTimingWords {
 /// (`set_flash_clock_120mhz`, `set_flash_timing`) and `:322-336` (the
 /// rollback, `FLASH_SPI0`'s update last).
 impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
+    type ChipSelect = ChipSelectTimes;
+    const START_CHIP_SELECT: ChipSelectTimes = START_CHIP_SELECT;
+
+    fn chip_select(&self, _: Access<'_>) -> ChipSelectTimes {
+        self.read_chip_select()
+    }
+
+    fn set_chip_select(&mut self, _: Access<'_>, times: ChipSelectTimes) {
+        self.write_chip_select(times);
+    }
+
     type Timing = FlashTimingCandidate;
     type Saved = FlashTimingWords;
 

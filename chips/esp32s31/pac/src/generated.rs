@@ -277785,11 +277785,11 @@ pub mod spi_mem_c {
 
     impl oer_portable_mmio::Registers for Spi0FlashWords {
         type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x8, 0x14, 0x180, 0x184, 0x188, 0x37c, 0x380];
+        const WORDS: &'static [usize] = &[0x8, 0x10, 0x14, 0x18, 0x180, 0x184, 0x188, 0x37c, 0x380];
     }
 
     impl oer_portable_mmio::Words for Spi0FlashWords {
-        const OWNED: &'static [usize] = &[0x8, 0x14, 0x180, 0x184, 0x188, 0x37c, 0x380];
+        const OWNED: &'static [usize] = &[0x8, 0x10, 0x14, 0x18, 0x180, 0x184, 0x188, 0x37c, 0x380];
         const OBSERVED: &'static [usize] = &[];
     }
 
@@ -277829,6 +277829,33 @@ pub mod spi_mem_c {
             self.0.write::<0x8>(value.0);
         }
 
+        /// Read `SPI_MEM_CTRL2`.
+        #[inline]
+        pub fn read_spi_mem_ctrl2(&self) -> spi_mem_ctrl2::R {
+            spi_mem_ctrl2::R(self.0.read::<0x10>())
+        }
+
+        /// Write to the write-trigger field `SPI_MEM_SYNC_RESET` of `SPI_MEM_CTRL2`, starting its
+        /// hardware action once; every other field keeps the value read, every other trigger is zero.
+        #[inline]
+        pub fn trigger_spi_mem_ctrl2_spi_mem_sync_reset(&mut self) {
+            self.0.write::<0x10>(
+                oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0.read::<0x10>())
+                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<31>(0),
+            );
+        }
+
+        /// Read `SPI_MEM_CTRL2`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_ctrl2(&mut self, change: impl FnOnce(&mut spi_mem_ctrl2::W)) {
+            let mut value = spi_mem_ctrl2::W(
+                oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0.read::<0x10>()),
+            );
+            change(&mut value);
+            self.0.write::<0x10>(value.0);
+        }
+
         /// Read `SPI_MEM_CLOCK`.
         #[inline]
         pub fn read_spi_mem_clock(&self) -> spi_mem_clock::R {
@@ -277842,6 +277869,21 @@ pub mod spi_mem_c {
             let mut value = spi_mem_clock::W(self.0.read::<0x14>());
             change(&mut value);
             self.0.write::<0x14>(value.0);
+        }
+
+        /// Read `SPI_MEM_USER`.
+        #[inline]
+        pub fn read_spi_mem_user(&self) -> spi_mem_user::R {
+            spi_mem_user::R(self.0.read::<0x18>())
+        }
+
+        /// Read `SPI_MEM_USER`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_user(&mut self, change: impl FnOnce(&mut spi_mem_user::W)) {
+            let mut value = spi_mem_user::W(self.0.read::<0x18>());
+            change(&mut value);
+            self.0.write::<0x18>(value.0);
         }
 
         /// Read `SPI_MEM_TIMING_CALI`.

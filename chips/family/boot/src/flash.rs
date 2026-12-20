@@ -22,15 +22,21 @@
 //! `components/esp_hal_mspi/esp32s31/include/hal/spimem_flash_ll.h:394-412`
 //! (the data words).
 //!
+//! **Take.** Before any owner sets up a PLL, the flash owner compares the
+//! flash clock and the chip-select times with the ones it wants and,
+//! where one differs, writes both under a suspended fetch ([`take`]): the
+//! sweep then starts from one clock and one chip-select setting, whatever
+//! stage ran before.
+//!
 //! **Timing sweep.** The flash clock moves to the sweep's rate, and each
-//! candidate timing must read back what the boot read at the bootloader's
-//! rate: first a direct 128-byte prefix through the command port, then a
+//! candidate timing must read back what the boot read at the take's
+//! clock: first a direct 128-byte prefix through the command port, then a
 //! whole untouched XIP page through the cache. The candidate in the middle
 //! of the longest run of at least three that pass both (the first on a
 //! tie) is applied; the remaining pages must then read back through the
 //! cache. Any failure restores every timing word and the clock under a
 //! suspended fetch, then fails the boot: nothing falls back to the
-//! bootloader's rate. Where fetch cannot be suspended again, nothing is
+//! take's clock. Where fetch cannot be suspended again, nothing is
 //! restored and the boot fails as `RollbackUnsuspended`. Each XIP page is
 //! read once, cold, because a rejected candidate can leave corrupted lines
 //! in the cache.
@@ -43,7 +49,9 @@ use oer_portable_clock::Clock;
 
 use crate::{
     Access, BootFailure, Busy,
-    cache::{FetchSuspendRegisters, SuspendWaits, resume_fetch, suspend_fetch},
+    cache::{
+        FetchSuspendRegisters, SuspendWaits, resume_fetch, suspend_fetch, with_fetch_suspended,
+    },
     wait::{BootDeadline, BootWait},
 };
 
@@ -201,8 +209,18 @@ where
     Ok(())
 }
 
-/// The flash clock's words the sweep moves and restores.
+/// The flash clock's words the owner's take sets and the sweep moves and
+/// restores.
 pub trait FlashClockRegisters {
+    /// The flash clock's source and divider.
+    type Start: Copy + Eq;
+    /// The clock the take wants: a source no PLL drives, so that the CPU
+    /// clock's set-up does not reach the flash.
+    const START: Self::Start;
+    /// The clock as it reads now.
+    fn start_clock(&self, access: Access<'_>) -> Self::Start;
+    /// Write `start`.
+    fn set_start_clock(&mut self, access: Access<'_>, start: Self::Start);
     /// The words as they read before the sweep.
     type Saved: Copy;
     /// Read the words.
@@ -213,8 +231,17 @@ pub trait FlashClockRegisters {
     fn restore_clock(&mut self, access: Access<'_>, saved: Self::Saved);
 }
 
-/// The controllers' input timing words.
+/// The controllers' input timing words, and the cache's controller's
+/// chip-select times.
 pub trait FlashTimingRegisters {
+    /// The cache's controller's chip-select setup and hold.
+    type ChipSelect: Copy + Eq;
+    /// The chip-select times the take wants.
+    const START_CHIP_SELECT: Self::ChipSelect;
+    /// The chip-select times as they read now.
+    fn chip_select(&self, access: Access<'_>) -> Self::ChipSelect;
+    /// Write `times`.
+    fn set_chip_select(&mut self, access: Access<'_>, times: Self::ChipSelect);
     /// One candidate timing.
     type Timing: Copy;
     /// The words as they read before the sweep.
@@ -229,6 +256,74 @@ pub trait FlashTimingRegisters {
     fn apply_timing(&mut self, access: Access<'_>, timing: Self::Timing, cache: bool);
     /// Write the words back and latch them.
     fn restore_timing(&mut self, access: Access<'_>, saved: Self::Saved);
+}
+
+/// What the flash owner found at its take and did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlashStart {
+    /// The clock and the chip-select times were the wanted ones: nothing
+    /// was written.
+    Kept,
+    /// A word differed: the one set-up wrote both.
+    SetUp,
+}
+
+impl FlashStart {
+    /// The word of the boot line.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Kept => "kept",
+            Self::SetUp => "set-up",
+        }
+    }
+}
+
+/// The owners the flash owner's take reaches.
+pub struct StartOwners<'a, F, K, S> {
+    pub flash: &'a mut F,
+    pub clock: &'a mut K,
+    pub cache: &'a mut S,
+}
+
+/// Take the flash controllers as an earlier stage left them running, with
+/// the cache fetching this image's code through them.
+///
+/// The take compares the flash clock and the chip-select times with the
+/// wanted ones, [`FlashClockRegisters::START`] and
+/// [`FlashTimingRegisters::START_CHIP_SELECT`]. Equal, it writes nothing.
+/// Different, it writes both under a suspended instruction fetch, whichever
+/// differed. The controllers are not reset: the cache fetches through them,
+/// and a reset would drop the read mode and the timing an earlier stage
+/// set (the read mode is read as found by [`read`]).
+///
+/// The caller runs from internal SRAM, before any owner sets up a PLL the
+/// flash clock may come from.
+pub fn take<F, K, S, C>(
+    owners: StartOwners<'_, F, K, S>,
+    waits: SuspendWaits,
+    deadline: &BootDeadline<'_, C>,
+) -> Result<FlashStart, BootFailure>
+where
+    F: FlashTimingRegisters,
+    K: FlashClockRegisters,
+    S: FetchSuspendRegisters,
+    C: Clock + ?Sized,
+{
+    let StartOwners {
+        flash,
+        clock,
+        cache,
+    } = owners;
+    if clock.start_clock(Access::new()) == K::START
+        && flash.chip_select(Access::new()) == F::START_CHIP_SELECT
+    {
+        return Ok(FlashStart::Kept);
+    }
+    with_fetch_suspended(cache, waits, deadline, || {
+        clock.set_start_clock(Access::new(), K::START);
+        flash.set_chip_select(Access::new(), F::START_CHIP_SELECT);
+    })?;
+    Ok(FlashStart::SetUp)
 }
 
 /// The tuning region's mapping, read through the cache.

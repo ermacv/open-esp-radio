@@ -78,6 +78,15 @@ pub fn cpu_clock_started<C: EarlyText>(start: oer_chips_family_boot::clock::Cloc
     print::<C>("\r\n");
 }
 
+/// Print the flash owner's `OER_BOOT` line: whether its take kept the
+/// flash clock and chip-select times it found or wrote its own.
+#[cfg(target_arch = "riscv32")]
+pub fn flash_started<C: EarlyText>(start: oer_chips_family_boot::flash::FlashStart) {
+    print::<C>("OER_BOOT flash-start=");
+    print::<C>(start.word());
+    print::<C>("\r\n");
+}
+
 /// Print the measured slow clock's `OER_BOOT` line: its rate, and the
 /// count it comes from.
 #[cfg(target_arch = "riscv32")]
@@ -85,6 +94,46 @@ pub fn slow_clock_measured<C: EarlyText>(rate: oer_chips_family_boot::slow_clock
     SlowClockRecord(rate).write(|bytes| {
         let _ = C::text(bytes);
     });
+}
+
+/// Print the flash tuning's `OER_BOOT` line: the applied candidate and the
+/// candidates that passed the direct and the cached reads.
+#[cfg(target_arch = "riscv32")]
+pub fn flash_tuned<C: EarlyText>(timing: oer_chips_family_boot::flash::FlashTiming) {
+    FlashTimingRecord(timing).write(|bytes| {
+        let _ = C::text(bytes);
+    });
+}
+
+#[cfg(any(test, target_arch = "riscv32"))]
+struct FlashTimingRecord(oer_chips_family_boot::flash::FlashTiming);
+
+#[cfg(any(test, target_arch = "riscv32"))]
+impl FlashTimingRecord {
+    fn write(self, mut output: impl FnMut(&[u8])) {
+        output(b"OER_BOOT flash-timing index=");
+        decimal(usize::from(self.0.index), &mut output);
+        output(b" direct=0x");
+        hex_u16(self.0.direct_mask, &mut output);
+        output(b" cache=0x");
+        hex_u16(self.0.cache_mask, &mut output);
+        output(b"\r\n");
+    }
+}
+
+/// Four hexadecimal digits of `value`, the most significant first.
+#[cfg(any(test, target_arch = "riscv32"))]
+fn hex_u16(value: u16, output: &mut impl FnMut(&[u8])) {
+    for shift in [12, 8, 4, 0] {
+        let nibble = ((value >> shift) & 0xf) as u8;
+        // A nibble is always an ASCII hexadecimal digit.
+        let digit = if nibble < 10 {
+            b'0' + nibble
+        } else {
+            b'a' + (nibble - 10)
+        };
+        output(core::slice::from_ref(&digit));
+    }
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
