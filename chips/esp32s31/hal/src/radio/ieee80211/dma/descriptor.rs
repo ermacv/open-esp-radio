@@ -226,6 +226,15 @@ impl TxDescriptor {
         self.0.control().write(word0);
     }
 
+    /// Writes the link word alone: the next descriptor, or zero for the
+    /// last. The control and buffer words stay as published.
+    #[inline]
+    pub(crate) fn relink(&self, next: Option<DmaRef<WifiTxDmaDescriptor>>) {
+        self.0
+            .next()
+            .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
+    }
+
     /// Returns all three words to zero: no buffer, no link, not owned.
     #[inline]
     pub(crate) fn clear(&self) {

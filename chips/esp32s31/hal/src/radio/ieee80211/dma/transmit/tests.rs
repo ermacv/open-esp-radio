@@ -736,36 +736,80 @@ fn an_idle_made_twice_meets_a_lent_frame_and_gets_its_proof_back() {
     assert!(chain.give_back(&idle, held).is_ok());
 }
 
-/// TRIAL (tasks/701, the second trial): the queue device over its own key
-/// (three seats) and arena, built on queue two, with the arena's handles.
-mod device_trial {
+/// TRIAL (tasks/701, the third trial): queue devices over an arena whose
+/// buffers each have their own descriptor, linked as chains.
+mod linked {
     use super::*;
-    use crate::radio::ieee80211::dma::transmit::device::{TxLaid, TxQueueDevice, lay_out};
+    use crate::radio::ieee80211::dma::transmit::device::{
+        TxAborted, TxAirNow, TxDescriptorsKey, TxFrameEnd, TxLaid, TxLinks, TxNextNow,
+        TxQueueDevice, lay_out,
+    };
+    use crate::radio::ieee80211::tx_queue::Queue0;
 
-    pub(super) type Device<K, B> = TxQueueDevice<Queue2, K, B, u16, SIZE, SEATS>;
+    /// One test an arena and its descriptors' key, each with its place.
+    macro_rules! linked_brand {
+        ($name:ident) => {
+            #[allow(unsafe_code, reason = "this crate's own expansion of `arena!`")]
+            mod $name {
+                use super::super::{HostPlace, ZeroedStatic};
+                use crate::radio::ieee80211::dma::transmit::device::TxBufferDescriptors;
+                oer_portable_memory::arena! {
+                    pub(crate) Tx: window crate::layouts::DmaWindow, count 4, size 64, floor 0,
+                        placed by host_place as HostPlace in ".dma.bss.transmit_test";
+                }
 
-    /// A built device, its arena and the arena's handles.
-    pub(super) type Built<K, B> = (
-        Occupied<'static, Device<K, B>>,
-        Arena<B, BYTES>,
-        Vec<Handle<B>>,
-    );
+                /// The arena's descriptors.
+                pub(crate) enum Key {}
 
-    pub(super) fn built<K, B>() -> Built<K, B>
+                static TABLE: ZeroedStatic<TxBufferDescriptors<4>> = ZeroedStatic::new();
+
+                // SAFETY: `TABLE` is this module's, which no other key
+                // names, and `try_take` gives its value once.
+                unsafe impl crate::radio::ieee80211::dma::transmit::device::TxDescriptorsKey<4>
+                    for Key
+                {
+                    type Brand = Tx;
+
+                    fn claim()
+                    -> Option<crate::system::memory::dma_static::Placed<TxBufferDescriptors<4>>>
+                    {
+                        TABLE
+                            .try_take()
+                            .map(crate::system::memory::dma_static::Placed::host)
+                    }
+                }
+            }
+        };
+    }
+
+    pub(super) type Device<K> = TxQueueDevice<Queue2, K, COUNT>;
+
+    /// A device of queue two, the arena's descriptors and links, the arena
+    /// and its handles in buffer order.
+    pub(super) struct Linked<K: TxDescriptorsKey<COUNT>> {
+        pub(super) device: Occupied<'static, Device<K>>,
+        pub(super) links: Occupied<'static, TxLinks<K, COUNT>>,
+        pub(super) arena: Arena<K::Brand, BYTES>,
+        pub(super) handles: Vec<Handle<K::Brand>>,
+    }
+
+    pub(super) fn linked<K>() -> Linked<K>
     where
-        K: TxChainKey<SEATS>,
-        B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>,
+        K: TxDescriptorsKey<COUNT>,
+        K::Brand: Brand<Static = HostPlace<ArenaPlace<K::Brand, BYTES>>> + 'static,
     {
-        let (arena, fresh) = Arena::<B, BYTES>::claim().unwrap();
-        let (table, chain) = TxTable::<K, SEATS>::claim::<HostDma>().ok().unwrap();
+        let (arena, fresh) = Arena::<K::Brand, BYTES>::claim().unwrap();
+        let links =
+            TxLinks::<K, COUNT>::claim::<HostDma>(Box::leak(Box::new(MaybeUninit::uninit())))
+                .ok()
+                .unwrap();
         let queue = retire_others(TxQueues::opened());
-        let place: &'static mut MaybeUninit<Device<K, B>> =
-            Box::leak(Box::new(MaybeUninit::uninit()));
-        (
-            TxQueueDevice::build(place, table, chain, queue),
+        Linked {
+            device: TxQueueDevice::build(Box::leak(Box::new(MaybeUninit::uninit())), queue),
+            links,
             arena,
-            fresh.collect(),
-        )
+            handles: fresh.collect(),
+        }
     }
 
     /// The frame of `fill`'s ten bytes at eight, laid out in `handle`.
@@ -781,216 +825,396 @@ mod device_trial {
         }
     }
 
-    /// The fill of each handle given back, with its tag.
+    /// Each handle given back: its fill, its position, its span's length.
     pub(super) fn fills<B: Brand<Window = DmaWindow>>(
         arena: &Arena<B, BYTES>,
-        back: &[(Handle<B>, u16)],
-    ) -> Vec<(u8, u16, usize)> {
+        back: &[(Handle<B>, usize)],
+    ) -> Vec<(u8, usize, usize)> {
         back.iter()
-            .map(|(handle, tag)| (arena.bytes(handle)[8], *tag, handle.span().len()))
+            .map(|(handle, at)| (arena.bytes(handle)[8], *at, handle.span().len()))
             .collect()
     }
-}
 
-/// TRIAL: a chain of two frames goes through the queue device and comes
-/// back: free, on the air, ended, free again; each buffer back with its
-/// span and bytes and its tag, in the chain's order; the queue published
-/// once.
-#[test]
-fn trial_a_chain_goes_through_the_queue_device_and_comes_back() {
-    use super::device::TxQueueNow;
-    brand!(chain_back);
-    let (mut device, arena, mut handles) = device_trial::built::<chain_back::Key, chain_back::Tx>();
-    let first = device_trial::laid(&arena, handles.remove(0), 0x5a);
-    let second = device_trial::laid(&arena, handles.remove(0), 0x6b);
-    let (log, memories) = journal();
-    let queues = log.answers();
-    let mut back = Vec::new();
-    on_mac(&log, memories, |mac| {
-        let TxQueueNow::Free(free) = device.now() else {
-            panic!("a built device's queue is free");
-        };
-        let (on_air, mut rest) = free.send(
-            mac,
-            &arena,
-            (first, 7),
-            [(second, 8)].into_iter(),
-            program(),
-        );
-        assert!(rest.next().is_none(), "the table took both");
-        assert_eq!(queues.is(QUEUE), QueueIs::Published);
-        queues.take_on_air(QUEUE);
-        let Err(_on_air) = on_air.ended(mac) else {
-            panic!("no end while the chain is on the air");
-        };
-        let TxQueueNow::OnAir(on_air) = device.now() else {
-            panic!("asked again: on the air");
-        };
-        queues.end(QUEUE);
-        let Ok(_ended) = on_air.ended(mac) else {
-            panic!("the end is reported");
-        };
-        let TxQueueNow::Ended(ended) = device.now() else {
-            panic!("asked again: ended");
-        };
-        let Ok(_free) = ended.settle(mac, &arena, |handle, tag| back.push((handle, tag))) else {
-            panic!("the detach releases the chain");
-        };
-        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
-    });
-    assert!(matches!(device.now(), TxQueueNow::Free(_)));
-    assert_eq!(queues.publications(QUEUE), 1);
-    assert_eq!(
-        device_trial::fills(&arena, &back),
-        [(0x5a, 7, SIZE), (0x6b, 8, SIZE)]
-    );
-}
+    /// Buffer `buffer`'s address in the arena, as a descriptor holds it.
+    pub(super) fn buffer(buffer: u32) -> u32 {
+        ARENA_BASE + buffer * SIZE as u32
+    }
 
-/// TRIAL: frames beyond the table stay the caller's, in its iterator.
-#[test]
-fn trial_frames_beyond_the_table_stay_the_caller_s() {
-    use super::device::TxQueueNow;
-    brand!(beyond);
-    let (mut device, arena, handles) = device_trial::built::<beyond::Key, beyond::Tx>();
-    let mut frames = handles
-        .into_iter()
-        .zip(1_u8..)
-        .map(|(handle, fill)| (device_trial::laid(&arena, handle, fill), u16::from(fill)));
-    let first = frames.next().expect("four handles");
-    let (log, memories) = journal();
-    let left = on_mac(&log, memories, |mac| {
-        let TxQueueNow::Free(free) = device.now() else {
-            panic!("free");
-        };
-        let (_on_air, rest) = free.send(mac, &arena, first, frames, program());
-        rest.map(|(laid, tag)| (laid.into_handle(), tag))
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(device_trial::fills(&arena, &left), [(4, 4, SIZE)]);
-}
+    /// The descriptor address of buffer `index`.
+    pub(super) fn descriptor<K: TxDescriptorsKey<COUNT>>(
+        links: &TxLinks<K, COUNT>,
+        index: usize,
+    ) -> u32 {
+        links.address(index).unwrap().address().get()
+    }
 
-/// TRIAL: the abort gives the chain back only when it found VALID set; on
-/// the air it gives nothing and the chain stays on the air.
-#[test]
-fn trial_an_abort_gives_the_chain_back_only_when_it_found_the_queue_valid() {
-    use super::device::{TxAbortNow, TxQueueNow};
-    brand!(abort_device);
-    let (mut device, arena, mut handles) =
-        device_trial::built::<abort_device::Key, abort_device::Tx>();
-    let first = device_trial::laid(&arena, handles.remove(0), 0x11);
-    let again = device_trial::laid(&arena, handles.remove(0), 0x22);
-    let (log, memories) = journal();
-    let queues = log.answers();
-    let counter = log.time();
-    let mut back = Vec::new();
-    on_mac(&log, memories, |mac| {
-        let TxQueueNow::Free(free) = device.now() else {
-            panic!("free");
+    /// The prepared chain of `frames` put on the air: the device's views
+    /// as they are after it.
+    pub(super) fn send_all<K: TxDescriptorsKey<COUNT>, M: MacPlacement>(
+        set: &mut Linked<K>,
+        mac: &mut WifiMacHal<'_, M>,
+        frames: Vec<TxLaid<K::Brand, SIZE>>,
+    ) {
+        let mut frames = frames.into_iter();
+        let first = frames.next().unwrap();
+        let (TxAirNow::Free(free), TxNextNow::Empty(empty)) = set.device.now() else {
+            panic!("free, nothing prepared");
         };
-        let (on_air, _) = free.send(mac, &arena, (first, 1), core::iter::empty(), program());
-        let TxAbortNow::NoEdge(on_air) = on_air.abort(
-            mac,
-            &arena,
-            MacTxAbortCause::TimeoutEdge,
-            &counter,
-            |_, _| panic!("nothing back without an edge"),
-        ) else {
-            panic!("no edge");
-        };
-        let TxAbortNow::Released(free) = on_air.abort(
-            mac,
-            &arena,
-            MacTxAbortCause::Forced,
-            &counter,
-            |handle, tag| back.push((handle, tag)),
-        ) else {
-            panic!("published, not yet on the air: released");
-        };
-        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
-        let (on_air, _) = free.send(mac, &arena, (again, 2), core::iter::empty(), program());
-        queues.take_on_air(QUEUE);
-        let TxAbortNow::OnAir(_) =
-            on_air.abort(mac, &arena, MacTxAbortCause::Forced, &counter, |_, _| {
-                panic!("nothing back on the air")
-            })
-        else {
-            panic!("on the air");
-        };
-    });
-    assert!(matches!(device.now(), TxQueueNow::OnAir(_)));
-    assert_eq!(device_trial::fills(&arena, &back), [(0x11, 1, SIZE)]);
-}
+        let ready = empty.prepare(&mut set.links, &set.arena, first, frames);
+        let _ = free.send(ready, mac, &set.links, program());
+    }
 
-/// TRIAL: a stuck detach gives nothing and leaves the queue ended; the
-/// stop after the reset gives the chain back, the table and the chain's
-/// idle, and a device is built again on them.
-#[test]
-fn trial_a_stuck_detach_gives_nothing_until_the_stop() {
-    use super::device::{TxQueueDevice, TxQueueNow};
-    brand!(stuck_device);
-    let (mut device, arena, mut handles) =
-        device_trial::built::<stuck_device::Key, stuck_device::Tx>();
-    let first = device_trial::laid(&arena, handles.remove(0), 0x33);
-    let (log, memories) = journal();
-    let queues = log.answers();
-    on_mac(&log, memories, |mac| {
-        let TxQueueNow::Free(free) = device.now() else {
-            panic!("free");
-        };
-        let (on_air, _) = free.send(mac, &arena, (first, 3), core::iter::empty(), program());
-        queues.take_on_air(QUEUE);
-        queues.end(QUEUE);
-        queues.stick(QUEUE);
-        let Ok(ended) = on_air.ended(mac) else {
-            panic!("ended");
-        };
-        let Err(MacTxDetachStuck) = ended.settle(mac, &arena, |_, _| panic!("nothing back")) else {
-            panic!("stuck");
-        };
-    });
-    assert!(matches!(device.now(), TxQueueNow::Ended(_)));
-    let mut back = Vec::new();
-    let (table, chain, place) =
-        TxQueueDevice::stop(device, &arena, stop_reset().split().two, |handle, tag| {
-            back.push((handle, tag));
+    /// One frame, then a chain of three: each prepared, linked by its
+    /// buffers' own descriptors, published at its first, and back in its
+    /// order with its positions and the buffer's full span.
+    #[test]
+    fn one_frame_then_a_chain_of_three_go_and_come_back_in_order() {
+        linked_brand!(three);
+        let mut set = linked::<three::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        let mut back = Vec::new();
+        let one = laid(&set.arena, handles.remove(0), 0x10);
+        on_mac(&log, memories, |mac| {
+            send_all(&mut set, mac, std::vec![one]);
+            assert_eq!(set.links.words()[0], (buffer(0), 0));
+            queues.take_on_air(QUEUE);
+            queues.end(QUEUE);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let Ok(_) = on_air.ended(mac) else {
+                panic!("ended");
+            };
+            let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                panic!("ended");
+            };
+            let Ok(_) = ended.settle(
+                next,
+                mac,
+                &mut set.links,
+                &set.arena,
+                |_| TxFrameEnd::Released,
+                |handle, at| back.push((handle, at.get())),
+            ) else {
+                panic!("the detach releases the chain");
+            };
         });
-    assert_eq!(device_trial::fills(&arena, &back), [(0x33, 3, SIZE)]);
-    let queue = retire_others(TxQueues::opened());
-    let mut device = TxQueueDevice::build(place, table, chain, queue);
-    assert!(matches!(device.now(), TxQueueNow::Free(_)));
-}
-
-/// TRIAL: the stop with a chain on the air gives every frame back by the
-/// reset's part of the queue.
-#[test]
-fn trial_the_stop_with_a_chain_on_the_air_gives_it_back() {
-    use super::device::{TxQueueDevice, TxQueueNow};
-    brand!(stop_on_air);
-    let (mut device, arena, mut handles) =
-        device_trial::built::<stop_on_air::Key, stop_on_air::Tx>();
-    let first = device_trial::laid(&arena, handles.remove(0), 0x44);
-    let second = device_trial::laid(&arena, handles.remove(0), 0x55);
-    let (log, memories) = journal();
-    let queues = log.answers();
-    on_mac(&log, memories, |mac| {
-        let TxQueueNow::Free(free) = device.now() else {
-            panic!("free");
-        };
-        let (_on_air, _rest) = free.send(
-            mac,
-            &arena,
-            (first, 4),
-            [(second, 5)].into_iter(),
-            program(),
+        assert_eq!(fills(&set.arena, &back), [(0x10, 0, SIZE)]);
+        // The three in the order 3, 1, 2 of their buffers: the chain's
+        // order is its links', not the buffers'.
+        let mut handles: Vec<_> = back
+            .drain(..)
+            .map(|(handle, _)| handle)
+            .chain(handles)
+            .collect();
+        let c = laid(&set.arena, handles.remove(3), 0x33);
+        let a = laid(&set.arena, handles.remove(1), 0x11);
+        let b = laid(&set.arena, handles.remove(1), 0x22);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        on_mac(&log, memories, |mac| {
+            send_all(&mut set, mac, std::vec![c, a, b]);
+            let words = set.links.words();
+            assert_eq!(words[3], (buffer(3), descriptor(&set.links, 1)));
+            assert_eq!(words[1], (buffer(1), descriptor(&set.links, 2)));
+            assert_eq!(words[2], (buffer(2), 0));
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            queues.take_on_air(QUEUE);
+            queues.end(QUEUE);
+            let _ = on_air.ended(mac);
+            let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                panic!("ended");
+            };
+            let Ok(_) = ended.settle(
+                next,
+                mac,
+                &mut set.links,
+                &set.arena,
+                |_| TxFrameEnd::Released,
+                |handle, at| back.push((handle, at.get())),
+            ) else {
+                panic!("released");
+            };
+        });
+        assert_eq!(
+            fills(&set.arena, &back),
+            [(0x33, 0, SIZE), (0x11, 1, SIZE), (0x22, 2, SIZE)]
         );
-        queues.take_on_air(QUEUE);
-    });
-    let mut back = Vec::new();
-    let _parts = TxQueueDevice::stop(device, &arena, stop_reset().split().two, |handle, tag| {
-        back.push((handle, tag));
-    });
-    assert_eq!(
-        device_trial::fills(&arena, &back),
-        [(0x44, 4, SIZE), (0x55, 5, SIZE)]
-    );
+        assert!(matches!(
+            set.device.now(),
+            (TxAirNow::Free(_), TxNextNow::Empty(_))
+        ));
+    }
+
+    /// A send asks the queue for its start at the chain's first
+    /// descriptor alone: the same accesses as the bare start.
+    #[test]
+    fn a_send_asks_the_queue_for_its_start_alone() {
+        linked_brand!(start);
+        let mut set = linked::<start::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let b = laid(&set.arena, handles.remove(1), 0x22);
+        let a = laid(&set.arena, handles.remove(0), 0x11);
+        let head = set.links.address(1).unwrap();
+        let mut frames = Some(std::vec![b, a]);
+        let difference = compare_runs(
+            || MacTransmitQueues::new(AsWritten),
+            |log| {
+                let memories = RadioMemories::new(log, 0);
+                on_mac(log, memories, |mac| {
+                    send_all(&mut set, mac, frames.take().unwrap())
+                });
+            },
+            |log| {
+                let memories = RadioMemories::new(log, 0);
+                on_mac(log, memories, |mac| {
+                    mac.registers().start_chain_mac_tx(QUEUE, head, program());
+                });
+            },
+        );
+        assert_eq!(difference, None);
+    }
+
+    /// A settlement keeps the frames it is told to keep, in their order,
+    /// as the next chain, linked before a chain prepared while the first
+    /// was on the air; the others come back with their positions.
+    #[test]
+    fn kept_frames_stay_linked_first_of_the_next_chain_before_a_prepared_one() {
+        linked_brand!(kept);
+        let mut set = linked::<kept::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let frames: Vec<_> = [0xa0, 0xa1, 0xa2]
+            .into_iter()
+            .map(|fill| laid(&set.arena, handles.remove(0), fill))
+            .collect();
+        let later = laid(&set.arena, handles.remove(0), 0xb0);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        let mut back = Vec::new();
+        on_mac(&log, memories, |mac| {
+            send_all(&mut set, mac, frames);
+            // The next chain, prepared while the first is on the air.
+            let (_, TxNextNow::Empty(empty)) = set.device.now() else {
+                panic!("nothing prepared");
+            };
+            let _ = empty.prepare(&mut set.links, &set.arena, later, core::iter::empty());
+            queues.take_on_air(QUEUE);
+            queues.end(QUEUE);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let _ = on_air.ended(mac);
+            let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                panic!("ended");
+            };
+            let Ok(_) = ended.settle(
+                next,
+                mac,
+                &mut set.links,
+                &set.arena,
+                |at| match at.get() {
+                    0 | 2 => TxFrameEnd::Kept,
+                    _ => TxFrameEnd::Released,
+                },
+                |handle, at| back.push((handle, at.get())),
+            ) else {
+                panic!("released");
+            };
+        });
+        assert_eq!(fills(&set.arena, &back), [(0xa1, 1, SIZE)]);
+        // The next chain: buffer 0, then 2, then the prepared 3.
+        let words = set.links.words();
+        assert_eq!(words[0].1, descriptor(&set.links, 2));
+        assert_eq!(words[2].1, descriptor(&set.links, 3));
+        assert_eq!(words[3].1, 0);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        back.clear();
+        on_mac(&log, memories, |mac| {
+            let (TxAirNow::Free(free), TxNextNow::Ready(ready)) = set.device.now() else {
+                panic!("free, the kept chain ready");
+            };
+            let _ = free.send(ready, mac, &set.links, program());
+            queues.take_on_air(QUEUE);
+            queues.end(QUEUE);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let _ = on_air.ended(mac);
+            let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                panic!("ended");
+            };
+            let Ok(_) = ended.settle(
+                next,
+                mac,
+                &mut set.links,
+                &set.arena,
+                |_| TxFrameEnd::Released,
+                |handle, at| back.push((handle, at.get())),
+            ) else {
+                panic!("released");
+            };
+        });
+        assert_eq!(
+            fills(&set.arena, &back),
+            [(0xa0, 0, SIZE), (0xa2, 1, SIZE), (0xb0, 2, SIZE)]
+        );
+    }
+
+    /// The abort gives the chain back with its positions only when it found
+    /// VALID set; without an edge or on the air it gives nothing.
+    #[test]
+    fn an_abort_gives_the_chain_back_only_when_it_found_the_queue_valid() {
+        linked_brand!(aborts);
+        let mut set = linked::<aborts::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let first = laid(&set.arena, handles.remove(0), 0x11);
+        let second = laid(&set.arena, handles.remove(0), 0x12);
+        let again = laid(&set.arena, handles.remove(0), 0x22);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        let counter = log.time();
+        let mut back = Vec::new();
+        on_mac(&log, memories, |mac| {
+            send_all(&mut set, mac, std::vec![first, second]);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let TxAborted::NoEdge(on_air) = on_air.abort(
+                mac,
+                &mut set.links,
+                &set.arena,
+                MacTxAbortCause::TimeoutEdge,
+                &counter,
+                |_, _| panic!("nothing back without an edge"),
+            ) else {
+                panic!("no edge");
+            };
+            let TxAborted::Released(_) = on_air.abort(
+                mac,
+                &mut set.links,
+                &set.arena,
+                MacTxAbortCause::Forced,
+                &counter,
+                |handle, at| back.push((handle, at.get())),
+            ) else {
+                panic!("published, not yet on the air: released");
+            };
+            assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+            send_all(&mut set, mac, std::vec![again]);
+            queues.take_on_air(QUEUE);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let TxAborted::OnAir(_) = on_air.abort(
+                mac,
+                &mut set.links,
+                &set.arena,
+                MacTxAbortCause::Forced,
+                &counter,
+                |_, _| panic!("nothing back on the air"),
+            ) else {
+                panic!("on the air");
+            };
+        });
+        assert!(matches!(set.device.now(), (TxAirNow::OnAir(_), _)));
+        assert_eq!(fills(&set.arena, &back), [(0x11, 0, SIZE), (0x12, 1, SIZE)]);
+    }
+
+    /// A stuck detach gives nothing and leaves the air ended; the stop by
+    /// the reset gives the ended chain and the prepared one back, each in
+    /// its order, and a device is built again in the place.
+    #[test]
+    fn a_stuck_detach_gives_nothing_until_the_stop_which_gives_both_chains() {
+        linked_brand!(stuck);
+        let mut set = linked::<stuck::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let first = laid(&set.arena, handles.remove(0), 0x33);
+        let second = laid(&set.arena, handles.remove(0), 0x34);
+        let later = laid(&set.arena, handles.remove(0), 0x44);
+        let (log, memories) = journal();
+        let queues = log.answers();
+        on_mac(&log, memories, |mac| {
+            send_all(&mut set, mac, std::vec![first, second]);
+            let (_, TxNextNow::Empty(empty)) = set.device.now() else {
+                panic!("nothing prepared");
+            };
+            let _ = empty.prepare(&mut set.links, &set.arena, later, core::iter::empty());
+            queues.take_on_air(QUEUE);
+            queues.end(QUEUE);
+            queues.stick(QUEUE);
+            let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                panic!("on the air");
+            };
+            let _ = on_air.ended(mac);
+            for _ in 0..2 {
+                let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                    panic!("ended");
+                };
+                let Err((MacTxDetachStuck, _, _)) = ended.settle(
+                    next,
+                    mac,
+                    &mut set.links,
+                    &set.arena,
+                    |_| TxFrameEnd::Released,
+                    |_, _| panic!("nothing back"),
+                ) else {
+                    panic!("stuck");
+                };
+            }
+        });
+        let mut back = Vec::new();
+        let Linked {
+            device,
+            mut links,
+            arena,
+            ..
+        } = set;
+        let place = TxQueueDevice::stop(
+            device,
+            &mut links,
+            &arena,
+            stop_reset().split().two,
+            |handle, at| {
+                back.push((handle, at.get()));
+            },
+        );
+        assert_eq!(
+            fills(&arena, &back),
+            [(0x33, 0, SIZE), (0x34, 1, SIZE), (0x44, 0, SIZE)]
+        );
+        assert_eq!(links.words()[0].1, 0, "a released buffer's link is zero");
+        let queue = retire_others(TxQueues::opened());
+        let mut device = TxQueueDevice::build(place, queue);
+        assert!(matches!(
+            device.now(),
+            (TxAirNow::Free(_), TxNextNow::Empty(_))
+        ));
+    }
+
+    /// One table of descriptors an arena: claimed once; and one device
+    /// type for every queue.
+    #[test]
+    fn an_arena_s_descriptors_are_claimed_once_and_serve_any_queue() {
+        linked_brand!(once);
+        let _set = linked::<once::Key>();
+        assert_eq!(
+            TxLinks::<once::Key, COUNT>::claim::<HostDma>(Box::leak(Box::new(
+                MaybeUninit::uninit()
+            )))
+            .err(),
+            Some(TxTableRefused::Claimed)
+        );
+        let TxQueues { zero, .. } = TxQueues::opened();
+        let mut other: Occupied<'_, TxQueueDevice<Queue0, once::Key, COUNT>> =
+            TxQueueDevice::build(Box::leak(Box::new(MaybeUninit::uninit())), zero);
+        assert!(matches!(
+            other.now(),
+            (TxAirNow::Free(_), TxNextNow::Empty(_))
+        ));
+    }
 }

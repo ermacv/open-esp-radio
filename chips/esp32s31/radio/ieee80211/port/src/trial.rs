@@ -1,15 +1,16 @@
-//! TRIAL (tasks/701, not for merge): the port of one transmit queue over
-//! the HAL's queue device. The port holds the device, lent; its views lend
-//! the device's view with the MAC, the arena and the program its
-//! transitions need. The port keeps no state of the queue. A detach the
-//! hardware did not let go is its indication to the core that owns the
-//! port's life, with the observation in the port's diagnostic record.
+//! TRIAL (tasks/701, the third trial, not for merge): the port of one
+//! transmit queue over the HAL's queue device and the arena's linked
+//! descriptors. The port holds the device and the links, lent; its tools
+//! lend the MAC, the links, the arena and the program the transitions use.
+//! The port keeps no state of the queue. A detach the hardware did not let
+//! go is its indication to the core that owns the port's life, with the
+//! observation in the port's diagnostic record.
 
-use oer_chips_esp32s31_hal::layouts::DmaWindow;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::device::{
-    TxEndedNow, TxFree, TxLaid, TxOnAir, TxQueueDevice, TxQueueNow, lay_out,
+    TxAirNow, TxDescriptorsKey, TxEnded, TxFrameEnd, TxFree, TxLaid, TxLinks, TxNextEmpty,
+    TxNextNow, TxNextReady, TxOnAir, TxQueueDevice, lay_out,
 };
-use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{TxChainKey, TxHoldRefused, TxMpdu};
+use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{TxHoldRefused, TxMpdu};
 use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
     MacPlacement, MacTxDetachStuck, MacTxProgram,
@@ -17,11 +18,11 @@ use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxQueue;
 use oer_portable_hand_over::LatchRaise;
-use oer_portable_memory::arena::{Arena, Brand, Handle};
+use oer_portable_memory::arena::{Arena, Handle};
 use oer_protocols_ieee80211_contracts_port::trial::{
-    EndedQueue, FrameAt, FreeQueue, OnAirQueue, OneQueuePort, QueueNow,
+    AirNow, CHAIN, EmptyNext, EndedChain, FrameAt, FrameEnd, FreeAir, NextNow, OnAirChain,
+    OneQueuePort, Position, QueueNow, QueueOf, Settled,
 };
-use oer_protocols_ieee80211_core_datapath::trial::{InFlight, Turned, Waiting, offer, turn};
 
 use crate::{Indicated, Indication};
 
@@ -35,48 +36,45 @@ pub enum Observed {
     DetachStuck(MacTxDetachStuck),
 }
 
-/// What a view of the port lends its transitions.
-pub struct Borrowed<'p, 'm, B: Brand, M: MacPlacement, const BYTES: usize> {
-    mac: &'p mut WifiMacHal<'m, M>,
-    arena: &'p Arena<B, BYTES>,
-    program: MacTxProgram,
-    observed: &'p mut Observed,
-    indication: &'p LatchRaise<Indication>,
-}
+/// The arena of the descriptors `K`.
+type ArenaOf<K, const N: usize> = <K as TxDescriptorsKey<N>>::Brand;
 
-/// The port of queue `Q` over its device.
-pub struct TrialPort<'d, 'm, Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize>
+/// The port of queue `Q` over its device and the links of `K`.
+pub struct TrialPort<'d, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
 where
     Q: TxQueue,
-    B: Brand,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
 {
-    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE, N>,
+    device: &'d mut TxQueueDevice<Q, K, N>,
+    links: &'d mut TxLinks<K, N>,
     mac: &'d mut WifiMacHal<'m, M>,
-    arena: &'d Arena<B, BYTES>,
+    arena: &'d Arena<ArenaOf<K, N>, BYTES>,
     program: MacTxProgram,
     indication: &'d LatchRaise<Indication>,
     observed: Observed,
 }
 
-impl<'d, 'm, Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize>
-    TrialPort<'d, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+impl<'d, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
+    TrialPort<'d, 'm, Q, K, M, SIZE, N, BYTES>
 where
     Q: TxQueue,
-    B: Brand,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
 {
-    /// The port over `device`, lent the MAC and the arena, its chains sent
-    /// with `program`, its anomaly indicated on `indication`.
+    /// The port over `device` and `links`, lent the MAC and the arena, its
+    /// chains sent with `program`, its anomaly indicated on `indication`.
     pub const fn new(
-        device: &'d mut TxQueueDevice<Q, K, B, T, SIZE, N>,
+        device: &'d mut TxQueueDevice<Q, K, N>,
+        links: &'d mut TxLinks<K, N>,
         mac: &'d mut WifiMacHal<'m, M>,
-        arena: &'d Arena<B, BYTES>,
+        arena: &'d Arena<ArenaOf<K, N>, BYTES>,
         program: MacTxProgram,
         indication: &'d LatchRaise<Indication>,
     ) -> Self {
         Self {
             device,
+            links,
             mac,
             arena,
             program,
@@ -91,87 +89,95 @@ where
     }
 }
 
-/// The free queue's view.
-pub struct PortFree<
+/// What the port lends the transitions.
+pub struct Tools<
     'p,
     'm,
-    Q: TxQueue,
-    K,
-    B: Brand,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
-    T,
     const SIZE: usize,
     const N: usize,
     const BYTES: usize,
 > {
-    hal: TxFree<'p, Q, K, B, T, SIZE, N>,
-    lent: Borrowed<'p, 'm, B, M, BYTES>,
+    mac: &'p mut WifiMacHal<'m, M>,
+    links: &'p mut TxLinks<K, N>,
+    arena: &'p Arena<ArenaOf<K, N>, BYTES>,
+    program: MacTxProgram,
+    observed: &'p mut Observed,
+    indication: &'p LatchRaise<Indication>,
 }
 
-/// The view of the queue with a chain on the air.
-pub struct PortOnAir<
-    'p,
-    'm,
-    Q: TxQueue,
-    K,
-    B: Brand,
-    M: MacPlacement,
-    T,
-    const SIZE: usize,
-    const N: usize,
-    const BYTES: usize,
-> {
-    hal: TxOnAir<'p, Q, K, B, T, SIZE, N>,
-    lent: Borrowed<'p, 'm, B, M, BYTES>,
+/// The free air's view.
+pub struct PortFree<'p, Q: TxQueue, K, const N: usize>(TxFree<'p, Q, K, N>);
+/// The view of a chain on the air.
+pub struct PortOnAir<'p, Q: TxQueue, K, const N: usize>(TxOnAir<'p, Q, K, N>);
+/// The view of the ended chain.
+pub struct PortEnded<'p, Q: TxQueue, K, const N: usize>(TxEnded<'p, Q, K, N>);
+/// The view of no next chain.
+pub struct PortEmpty<'p, Q: TxQueue, K, const N: usize>(TxNextEmpty<'p, Q, K, N>);
+/// The view of the prepared next chain.
+pub struct PortReady<'p, Q: TxQueue, K, const N: usize>(TxNextReady<'p, Q, K, N>);
+
+/// The next chain's view in the contract's shape.
+fn next_of<Q: TxQueue, K, const N: usize>(
+    next: TxNextNow<'_, Q, K, N>,
+) -> NextNow<PortEmpty<'_, Q, K, N>, PortReady<'_, Q, K, N>> {
+    match next {
+        TxNextNow::Empty(empty) => NextNow::Empty(PortEmpty(empty)),
+        TxNextNow::Ready(ready) => NextNow::Ready(PortReady(ready)),
+    }
 }
 
-/// The view of the queue whose chain ended.
-pub struct PortEnded<
-    'p,
-    'm,
-    Q: TxQueue,
-    K,
-    B: Brand,
-    M: MacPlacement,
-    T,
-    const SIZE: usize,
-    const N: usize,
-    const BYTES: usize,
-> {
-    hal: TxEndedNow<'p, Q, K, B, T, SIZE, N>,
-    lent: Borrowed<'p, 'm, B, M, BYTES>,
+/// The next chain's view in the device's shape.
+fn next_from<'p, Q: TxQueue, K, const N: usize>(
+    next: NextNow<PortEmpty<'p, Q, K, N>, PortReady<'p, Q, K, N>>,
+) -> TxNextNow<'p, Q, K, N> {
+    match next {
+        NextNow::Empty(PortEmpty(empty)) => TxNextNow::Empty(empty),
+        NextNow::Ready(PortReady(ready)) => TxNextNow::Ready(ready),
+    }
 }
 
-impl<'d, 'm, Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize> OneQueuePort<T>
-    for TrialPort<'d, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+impl<'d, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize> OneQueuePort
+    for TrialPort<'d, 'm, Q, K, M, SIZE, N, BYTES>
 where
     Q: TxQueue,
-    K: TxChainKey<N>,
-    B: Brand<Window = DmaWindow>,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
-    T: Copy,
 {
-    type Body = Handle<B>;
-    type Laid = TxLaid<B, SIZE>;
+    type Body = Handle<ArenaOf<K, N>>;
+    type Laid = TxLaid<ArenaOf<K, N>, SIZE>;
     type Refused = TxHoldRefused;
+    type Tools<'p>
+        = Tools<'p, 'm, K, M, SIZE, N, BYTES>
+    where
+        Self: 'p;
     type Free<'p>
-        = PortFree<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+        = PortFree<'p, Q, K, N>
     where
         Self: 'p;
     type OnAir<'p>
-        = PortOnAir<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+        = PortOnAir<'p, Q, K, N>
     where
         Self: 'p;
     type Ended<'p>
-        = PortEnded<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+        = PortEnded<'p, Q, K, N>
+    where
+        Self: 'p;
+    type Empty<'p>
+        = PortEmpty<'p, Q, K, N>
+    where
+        Self: 'p;
+    type Ready<'p>
+        = PortReady<'p, Q, K, N>
     where
         Self: 'p;
 
     fn lay(
         &mut self,
-        body: Handle<B>,
+        body: Self::Body,
         frame: FrameAt,
-    ) -> Result<TxLaid<B, SIZE>, (TxHoldRefused, Handle<B>)> {
+    ) -> Result<Self::Laid, (TxHoldRefused, Self::Body)> {
         lay_out(
             self.arena,
             body,
@@ -185,118 +191,126 @@ where
         )
     }
 
-    fn queue(&mut self) -> QueueNow<Self::Free<'_>, Self::OnAir<'_>, Self::Ended<'_>> {
-        let lent = Borrowed {
-            mac: &mut *self.mac,
-            arena: self.arena,
-            program: self.program,
-            observed: &mut self.observed,
-            indication: self.indication,
-        };
-        match self.device.now() {
-            TxQueueNow::Free(hal) => QueueNow::Free(PortFree { hal, lent }),
-            TxQueueNow::OnAir(hal) => QueueNow::OnAir(PortOnAir { hal, lent }),
-            TxQueueNow::Ended(hal) => QueueNow::Ended(PortEnded { hal, lent }),
+    fn queue(&mut self) -> QueueOf<'_, Self> {
+        let (air, next) = self.device.now();
+        QueueNow {
+            tools: Tools {
+                mac: &mut *self.mac,
+                links: &mut *self.links,
+                arena: self.arena,
+                program: self.program,
+                observed: &mut self.observed,
+                indication: self.indication,
+            },
+            air: match air {
+                TxAirNow::Free(free) => AirNow::Free(PortFree(free)),
+                TxAirNow::OnAir(on_air) => AirNow::OnAir(PortOnAir(on_air)),
+                TxAirNow::Ended(ended, _) => AirNow::Ended(PortEnded(ended)),
+            },
+            next: next_of(next),
         }
     }
 }
 
-impl<'p, 'm, Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize> FreeQueue<T>
-    for PortFree<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+impl<'p, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
+    EmptyNext<Tools<'p, 'm, K, M, SIZE, N, BYTES>> for PortEmpty<'p, Q, K, N>
 where
     Q: TxQueue,
-    K: TxChainKey<N>,
-    B: Brand<Window = DmaWindow>,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
-    T: Copy,
 {
-    type Laid = TxLaid<B, SIZE>;
-    type OnAir = PortOnAir<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>;
+    type Laid = TxLaid<ArenaOf<K, N>, SIZE>;
+    type Ready = PortReady<'p, Q, K, N>;
 
-    fn send<I: Iterator<Item = (TxLaid<B, SIZE>, T)>>(
+    fn prepare(
         self,
-        first: (TxLaid<B, SIZE>, T),
-        rest: I,
-    ) -> (Self::OnAir, I) {
-        let Self { hal, lent } = self;
-        let (hal, rest) = hal.send(lent.mac, lent.arena, first, rest, lent.program);
-        (PortOnAir { hal, lent }, rest)
+        tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>,
+        first: Self::Laid,
+        rest: impl Iterator<Item = Self::Laid>,
+    ) -> Self::Ready {
+        PortReady(self.0.prepare(tools.links, tools.arena, first, rest))
     }
 }
 
-impl<'p, 'm, Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize> OnAirQueue
-    for PortOnAir<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>
+impl<'p, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
+    FreeAir<Tools<'p, 'm, K, M, SIZE, N, BYTES>> for PortFree<'p, Q, K, N>
 where
     Q: TxQueue,
-    B: Brand<Window = DmaWindow>,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
-    T: Copy,
 {
-    type Ended = PortEnded<'p, 'm, Q, K, B, M, T, SIZE, N, BYTES>;
+    type Ready = PortReady<'p, Q, K, N>;
+    type OnAir = PortOnAir<'p, Q, K, N>;
+    type Empty = PortEmpty<'p, Q, K, N>;
 
-    fn ended(self) -> Result<Self::Ended, Self> {
-        let Self { hal, lent } = self;
-        match hal.ended(lent.mac) {
-            Ok(hal) => Ok(PortEnded { hal, lent }),
-            Err(hal) => Err(Self { hal, lent }),
+    fn send(
+        self,
+        PortReady(next): Self::Ready,
+        tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>,
+    ) -> (Self::OnAir, Self::Empty) {
+        let (on_air, empty) = self.0.send(next, tools.mac, tools.links, tools.program);
+        (PortOnAir(on_air), PortEmpty(empty))
+    }
+}
+
+impl<'p, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
+    OnAirChain<Tools<'p, 'm, K, M, SIZE, N, BYTES>> for PortOnAir<'p, Q, K, N>
+where
+    Q: TxQueue,
+    K: TxDescriptorsKey<N>,
+    M: MacPlacement,
+{
+    type Ended = PortEnded<'p, Q, K, N>;
+
+    fn ended(self, tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>) -> Result<Self::Ended, Self> {
+        match self.0.ended(tools.mac) {
+            Ok((ended, _)) => Ok(PortEnded(ended)),
+            Err(on_air) => Err(Self(on_air)),
         }
     }
 }
 
-impl<Q, K, B, M, T, const SIZE: usize, const N: usize, const BYTES: usize> EndedQueue<T>
-    for PortEnded<'_, '_, Q, K, B, M, T, SIZE, N, BYTES>
+impl<'p, 'm, Q, K, M, const SIZE: usize, const N: usize, const BYTES: usize>
+    EndedChain<Tools<'p, 'm, K, M, SIZE, N, BYTES>> for PortEnded<'p, Q, K, N>
 where
     Q: TxQueue,
-    B: Brand<Window = DmaWindow>,
+    K: TxDescriptorsKey<N>,
     M: MacPlacement,
-    T: Copy,
 {
-    type Body = Handle<B>;
+    type Body = Handle<ArenaOf<K, N>>;
+    type Free = PortFree<'p, Q, K, N>;
+    type Empty = PortEmpty<'p, Q, K, N>;
+    type Ready = PortReady<'p, Q, K, N>;
 
-    fn settle(self, each: impl FnMut(Handle<B>, T)) {
-        let Self { hal, lent } = self;
-        if let Err(fault) = hal.settle(lent.mac, lent.arena, each) {
-            *lent.observed = Observed::DetachStuck(fault);
-            lent.indication.raise(Indicated::Anomaly.set());
+    fn settle(
+        self,
+        next: NextNow<Self::Empty, Self::Ready>,
+        tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>,
+        mut decide: impl FnMut(Position) -> FrameEnd,
+        mut each: impl FnMut(Self::Body, Position),
+    ) -> Settled<Self::Free, Self, NextNow<Self::Empty, Self::Ready>> {
+        const {
+            if N > CHAIN {
+                panic!("a chain's positions are a frame set's")
+            }
         }
-    }
-}
-
-/// What the engine's one chain came to.
-pub enum OneChain<B: Brand, const SIZE: usize, I> {
-    /// The first frame did not fit its buffer (the network's input): its
-    /// body back, unsent.
-    Refused(TxHoldRefused, Handle<B>),
-    /// The queue held a chain: the frames back, for the next turn.
-    Waits(Waiting<TxLaid<B, SIZE>, I>),
-    /// Sent: what `rest` still holds, and what the turn after it found.
-    Sent(I, Turned),
-}
-
-/// The engine's chain over this port: the first frame laid, the chain
-/// offered and turned once. Its type check is the trial's: the engine
-/// reaches the HAL's device only through the port's views.
-pub fn one_chain<'d, 'm, Q, K, B, M, I, const SIZE: usize, const N: usize, const BYTES: usize>(
-    port: &mut TrialPort<'d, 'm, Q, K, B, M, InFlight, SIZE, N, BYTES>,
-    body: Handle<B>,
-    frame: FrameAt,
-    flight: InFlight,
-    rest: I,
-    each: impl FnMut(Handle<B>, InFlight),
-) -> OneChain<B, SIZE, I>
-where
-    Q: TxQueue,
-    K: TxChainKey<N>,
-    B: Brand<Window = DmaWindow>,
-    M: MacPlacement,
-    I: Iterator<Item = (TxLaid<B, SIZE>, InFlight)>,
-{
-    let laid = match port.lay(body, frame) {
-        Ok(laid) => laid,
-        Err((refused, body)) => return OneChain::Refused(refused, body),
-    };
-    match offer(port, (laid, flight), rest) {
-        Ok(rest) => OneChain::Sent(rest, turn(port, each)),
-        Err(waiting) => OneChain::Waits(waiting),
+        match self.0.settle(
+            next_from(next),
+            tools.mac,
+            tools.links,
+            tools.arena,
+            |position| match decide(position.widen()) {
+                FrameEnd::Released => TxFrameEnd::Released,
+                FrameEnd::Kept => TxFrameEnd::Kept,
+            },
+            |handle, position| each(handle, position.widen()),
+        ) {
+            Ok((free, next)) => Settled::Free(PortFree(free), next_of(next)),
+            Err((fault, ended, next)) => {
+                *tools.observed = Observed::DetachStuck(fault);
+                tools.indication.raise(Indicated::Anomaly.set());
+                Settled::Held(Self(ended), next_of(next))
+            }
+        }
     }
 }

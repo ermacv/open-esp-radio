@@ -338,6 +338,35 @@ pub struct BufferIndex<B: Brand> {
     brand: PhantomData<fn() -> B>,
 }
 
+impl<B: Brand> BufferIndex<B> {
+    /// The buffer's place among the brand's `N = COUNT` buffers: where a
+    /// table of one entry a buffer reads it.
+    pub fn index<const N: usize>(self) -> oer_portable_bounded::Index<N> {
+        const {
+            if N != B::COUNT {
+                panic!("a buffer's index counts the brand's buffers")
+            }
+        }
+        // Below `COUNT` by its making: the residue is the index itself.
+        oer_portable_bounded::Index::residue(usize::from(self.index))
+    }
+
+    /// The buffer at `index` among the brand's `N = COUNT` buffers. Data,
+    /// as every `BufferIndex`: it gives nothing, and only a
+    /// [`Released`] made from it gives the buffer's handle back.
+    pub fn of<const N: usize>(index: oer_portable_bounded::Index<N>) -> Self {
+        const {
+            if N != B::COUNT {
+                panic!("a buffer's index counts the brand's buffers")
+            }
+        }
+        Self {
+            index: index.to_u16(),
+            brand: PhantomData,
+        }
+    }
+}
+
 impl<B: Brand> Clone for BufferIndex<B> {
     fn clone(&self) -> Self {
         *self
