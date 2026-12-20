@@ -19,6 +19,9 @@ oer-portable-hot = { path = "../../../../../portable/hot" }
 oer-portable-memory = { path = "../../../../../portable/memory" }
 oer-portable-hand-over = { path = "../../../../../portable/hand-over" }
 oer-portable-receive-keeper = { workspace = true }
+# TRIAL (tasks/701)
+oer-protocols-ieee80211-contracts-port = { path = "../../../../../protocols/ieee80211/contracts/port" }
+oer-protocols-ieee80211-core-datapath = { path = "../../../../../protocols/ieee80211/core/datapath" }
 
 
 [dev-dependencies]

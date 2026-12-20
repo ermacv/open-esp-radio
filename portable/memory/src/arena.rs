@@ -327,12 +327,23 @@ impl<B: Brand> Handle<B> {
     }
 }
 
-/// The hardware's custody of one buffer: no bytes, neither `Copy` nor
-/// `Clone`; what the HAL keeps while the hardware may read or write it.
+/// The hardware's custody of one buffer: no bytes; what the HAL keeps
+/// while the hardware may read or write it. It is a record, `Copy`: the HAL
+/// device that lent the buffer keeps it as plain data of its own state, and
+/// its one release ([`Released::assume`]) is made once a lending, by that
+/// state's transition.
 pub struct Lent<B: Brand> {
     index: u16,
     brand: PhantomData<fn() -> B>,
 }
+
+impl<B: Brand> Clone for Lent<B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B: Brand> Copy for Lent<B> {}
 
 /// The bytes `[start, end)` of a buffer of `B`, with `FLOOR <= start <= end
 /// <= SIZE`.
@@ -435,7 +446,9 @@ impl<B: Brand> Released<B> {
     /// The hardware no longer reads or writes the buffer `lent` names, and
     /// will not until it is lent again: an observation of the one HAL atom
     /// that made it, citing its stand record. The bytes the hardware may
-    /// still write after that observation lie outside `span`.
+    /// still write after that observation lie outside `span`. No other
+    /// release of this lending was made: `lent` is a record, and the state
+    /// of the HAL device that keeps it makes one release a lending.
     #[expect(unsafe_code, reason = "a release proof is a claim about the hardware")]
     pub unsafe fn assume(lent: Lent<B>, span: Span<B>) -> Self {
         Self {

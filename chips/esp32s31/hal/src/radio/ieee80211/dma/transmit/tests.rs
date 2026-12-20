@@ -95,6 +95,9 @@ const SEATS: usize = 3;
 /// claimed once.
 macro_rules! brand {
     ($name:ident) => {
+        brand!($name, seats 3);
+    };
+    ($name:ident, seats $seats:literal) => {
         #[allow(unsafe_code, reason = "this crate's own expansion of `arena!`")]
         mod $name {
             use super::{HostPlace, ZeroedStatic};
@@ -106,14 +109,15 @@ macro_rules! brand {
             /// The test's chain.
             pub(crate) enum Key {}
 
-            static TABLE: ZeroedStatic<super::super::TxDescriptors<3>> = ZeroedStatic::new();
+            static TABLE: ZeroedStatic<super::super::TxDescriptors<$seats>> =
+                ZeroedStatic::new();
 
             // SAFETY: `TABLE` is this module's, which no other key names,
             // and `try_take` gives its value once.
-            unsafe impl super::TxChainKey<3> for Key {
-                fn claim()
-                -> Option<crate::system::memory::dma_static::Placed<super::super::TxDescriptors<3>>>
-                {
+            unsafe impl super::TxChainKey<$seats> for Key {
+                fn claim() -> Option<
+                    crate::system::memory::dma_static::Placed<super::super::TxDescriptors<$seats>>,
+                > {
                     TABLE
                         .try_take()
                         .map(crate::system::memory::dma_static::Placed::host)
@@ -730,4 +734,70 @@ fn an_idle_made_twice_meets_a_lent_frame_and_gets_its_proof_back() {
     let TxChainIdle { .. } = forged;
     let idle = reclaimed(&mut chain, &arena, busy);
     assert!(chain.give_back(&idle, held).is_ok());
+}
+
+/// TRIAL (tasks/701): one frame through the queue device and back. The
+/// device's views are the only way to its transitions: free, then on the
+/// air, then ended, then free again with the buffer's handle and the tag;
+/// the queue is published once and detached.
+#[test]
+fn trial_a_frame_goes_through_the_queue_device_and_comes_back() {
+    use super::device::{TxQueueDevice, TxQueueNow, TxSettled, lay_out};
+
+    brand!(device_trial, seats 1);
+    let (arena, fresh) = Arena::<device_trial::Tx, BYTES>::claim().unwrap();
+    let mut handles: Vec<_> = fresh.collect();
+    let (table, chain) = TxTable::<device_trial::Key, 1>::claim::<HostDma>()
+        .ok()
+        .unwrap();
+    let queue = retire_others(TxQueues::opened());
+    let place: &'static mut MaybeUninit<
+        TxQueueDevice<Queue2, device_trial::Key, device_trial::Tx, u16, SIZE>,
+    > = Box::leak(Box::new(MaybeUninit::uninit()));
+    let mut device = TxQueueDevice::build(place, table, chain, queue);
+
+    let mut handle = handles.remove(0);
+    let mpdu = write_mpdu(&arena, &mut handle, 8, 10, 0x5a);
+    let Ok(laid) = lay_out::<_, SIZE, BYTES>(
+        &arena,
+        handle,
+        mpdu,
+        TxEntry::default(),
+        TxCapacity::Minimal,
+    ) else {
+        panic!("the frame fits its buffer");
+    };
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let (handle, tag) = on_mac(&log, memories, |mac| {
+        let TxQueueNow::Free(free) = device.now() else {
+            panic!("a built device's queue is free");
+        };
+        let on_air = free.send(mac, &arena, laid, program(), 7);
+        assert_eq!(queues.is(QUEUE), QueueIs::Published);
+        assert_eq!(on_air.tag(), 7);
+        queues.take_on_air(QUEUE);
+        let Err(on_air) = on_air.ended(mac) else {
+            panic!("no end while the frame is on the air");
+        };
+        queues.end(QUEUE);
+        let Ok(ended) = on_air.ended(mac) else {
+            panic!("the end is reported");
+        };
+        let Ok(TxSettled {
+            free: _,
+            handle,
+            tag,
+        }) = ended.settle(mac, &arena)
+        else {
+            panic!("the detach releases the chain");
+        };
+        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+        (handle, tag)
+    });
+    assert_eq!(tag, 7);
+    assert!(matches!(device.now(), TxQueueNow::Free(_)));
+    assert_eq!(queues.publications(QUEUE), 1);
+    assert_eq!(handle.span().len(), SIZE);
+    assert_eq!(&arena.bytes(&handle)[8..18], &[0x5a; 10]);
 }

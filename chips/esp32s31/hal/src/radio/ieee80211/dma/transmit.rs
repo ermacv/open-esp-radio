@@ -61,6 +61,8 @@ use crate::system::memory::dma_static::Placed;
 #[cfg(test)]
 mod tests;
 
+pub mod device;
+
 /// The descriptors of a transmit chain. Placed by [`tx_chain!`](crate::tx_chain!).
 #[repr(C)]
 #[derive(bytemuck::Zeroable)]
@@ -385,7 +387,7 @@ where
     pub fn hold<const BYTES: usize>(
         &mut self,
         arena: &Arena<B, BYTES>,
-        mut handle: Handle<B>,
+        handle: Handle<B>,
         mpdu: TxMpdu,
         entry: TxEntry,
         capacity: TxCapacity,
@@ -398,40 +400,7 @@ where
         let Some(at) = after_last.and_then(|at| Index::<N>::new(at).ok()) else {
             return Err((TxHoldRefused::Full, handle));
         };
-        let Some(entry_at) = mpdu.at.checked_sub(TX_ENTRY_BYTES) else {
-            return Err((TxHoldRefused::NoEntryRoom, handle));
-        };
-        let start = handle.span().start();
-        let laid = match arena.bytes_mut(&mut handle).get_mut(entry_at..) {
-            Some(buffer) => TxFrame::lay_out(
-                buffer,
-                mpdu.length,
-                mpdu.hardware_mic_length,
-                entry,
-                capacity,
-            ),
-            None => Err(TxFrameRefused::BufferTooSmall),
-        };
-        let frame = match laid {
-            Ok(frame) => frame,
-            Err(refused) => return Err((TxHoldRefused::Frame(refused), handle)),
-        };
-        // The frame was laid out from `entry_at`, so that byte is the
-        // buffer's: an index past it would have left no room to lay out.
-        let Some(first) = start
-            .checked_add(entry_at)
-            .and_then(|first| Index::<SIZE>::new(first).ok())
-        else {
-            return Err((TxHoldRefused::Frame(TxFrameRefused::BufferTooSmall), handle));
-        };
-        let Some(word) = tx_owned_word(frame.descriptor_capacity(), frame.transfer_length()) else {
-            return Err((TxHoldRefused::Capacity, handle));
-        };
-        *at.slot(&mut self.seats) = Seat::Held(Laid {
-            handle,
-            first,
-            word,
-        });
+        *at.slot(&mut self.seats) = Seat::Held(lay(arena, handle, mpdu, entry, capacity)?);
         Ok(TxHeld {
             at,
             _chain: PhantomData,
@@ -562,32 +531,17 @@ where
         completed: TxCompleted<Q, K>,
     ) -> Result<TxEnded<Q, K>, TxDetachStuck<Q, K>> {
         let TxCompleted { .. } = completed;
-        if let Err(fault) = mac.registers().detach_completed_mac_tx(Q::INDEX) {
-            return Err(TxDetachStuck { fault, busy });
-        }
+        let detached = match detach_after_completion::<Q, M>(mac) {
+            Ok(detached) => detached,
+            Err(fault) => return Err(TxDetachStuck { fault, busy }),
+        };
         let TxBusy { .. } = busy;
+        // The seats of the chain `K` are lent only by its start, which took
+        // the chain's one idle and `Q`'s one idle right of the opening, and
+        // gave the busy right this detach takes by value: every lent seat
+        // lies on the chain `Q` held, released once here.
         self.release(arena, |lent, span| {
-            #[expect(
-                unsafe_code,
-                reason = "the transmit chain's release proof after its detach"
-            )]
-            // SAFETY: the completion of queue `Q` was taken and its detach
-            // read ENABLE and VALID clear, after which the MAC wrote
-            // nothing into the chain it held and read nothing of it
-            // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). The seats of the
-            // chain `K` are lent only by its start, which took the chain's
-            // one idle (claimed once with `K`'s table) and `Q`'s one idle
-            // right of the opening, and gave the busy right of `Q` and `K`
-            // this detach takes by value; no other right of `K` or of `Q`
-            // exists until an end gives one, so every lent seat lies on the
-            // chain `Q` held, and a right of another chain or queue is
-            // another type. Not held by a type: that the rights are of this
-            // opening of the MAC (the proof of "down" the opening takes,
-            // step 13). The MAC only reads a transmit buffer: its bytes are
-            // the CPU's as they were lent, over the handle's own span.
-            unsafe {
-                Released::assume(lent, span)
-            }
+            released_after_detach(&detached, lent, span)
         });
         Ok((TxIdle::new(), TxChainIdle { _key: PhantomData }))
     }
@@ -702,4 +656,94 @@ where
             };
         }
     }
+}
+
+/// Queue `Q` detached after its completion was taken: its ENABLE and VALID
+/// read clear. Made only by [`detach_after_completion`].
+struct Detached<Q: TxQueue> {
+    _queue: PhantomData<fn() -> Q>,
+}
+
+/// Detach queue `Q` after its completion was taken.
+fn detach_after_completion<Q: TxQueue, M: MacPlacement>(
+    mac: &mut WifiMacHal<'_, M>,
+) -> Result<Detached<Q>, MacTxDetachStuck> {
+    mac.registers().detach_completed_mac_tx(Q::INDEX)?;
+    Ok(Detached {
+        _queue: PhantomData,
+    })
+}
+
+/// The release of a buffer `lent` on queue `Q`'s chain, which `detached`
+/// proves detached. This module's two callers pass a buffer lent on that
+/// chain, once a lending: the chain's busy right, or the queue device's
+/// state.
+fn released_after_detach<Q: TxQueue, B: Brand>(
+    detached: &Detached<Q>,
+    lent: Lent<B>,
+    span: Span<B>,
+) -> Released<B> {
+    let Detached { .. } = detached;
+    #[expect(
+        unsafe_code,
+        reason = "the transmit chain's release proof after its detach"
+    )]
+    // SAFETY: the completion of queue `Q` was taken and its detach read
+    // ENABLE and VALID clear (`detached`), after which the MAC wrote nothing
+    // into the chain it held and read nothing of it
+    // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). `lent` lay on that chain
+    // and is released once: the two callers' own state says so (the chain's
+    // busy right taken by value; the queue device's state written `Free` in
+    // the same transition). Not held by a type: that the lending is of this
+    // opening of the MAC (the proof of "down" the opening takes, step 13).
+    // The MAC only reads a transmit buffer: its bytes are the CPU's as they
+    // were lent, over the handle's own span.
+    unsafe {
+        Released::assume(lent, span)
+    }
+}
+
+/// Lay the frame `mpdu` out in `handle`'s buffer of `arena`: the entry
+/// before it, the MIC and FCS room after it zeroed.
+fn lay<B: Brand<Window = DmaWindow>, const SIZE: usize, const BYTES: usize>(
+    arena: &Arena<B, BYTES>,
+    mut handle: Handle<B>,
+    mpdu: TxMpdu,
+    entry: TxEntry,
+    capacity: TxCapacity,
+) -> Result<Laid<B, SIZE>, (TxHoldRefused, Handle<B>)> {
+    let Some(entry_at) = mpdu.at.checked_sub(TX_ENTRY_BYTES) else {
+        return Err((TxHoldRefused::NoEntryRoom, handle));
+    };
+    let start = handle.span().start();
+    let laid = match arena.bytes_mut(&mut handle).get_mut(entry_at..) {
+        Some(buffer) => TxFrame::lay_out(
+            buffer,
+            mpdu.length,
+            mpdu.hardware_mic_length,
+            entry,
+            capacity,
+        ),
+        None => Err(TxFrameRefused::BufferTooSmall),
+    };
+    let frame = match laid {
+        Ok(frame) => frame,
+        Err(refused) => return Err((TxHoldRefused::Frame(refused), handle)),
+    };
+    // The frame was laid out from `entry_at`, so that byte is the
+    // buffer's: an index past it would have left no room to lay out.
+    let Some(first) = start
+        .checked_add(entry_at)
+        .and_then(|first| Index::<SIZE>::new(first).ok())
+    else {
+        return Err((TxHoldRefused::Frame(TxFrameRefused::BufferTooSmall), handle));
+    };
+    let Some(word) = tx_owned_word(frame.descriptor_capacity(), frame.transfer_length()) else {
+        return Err((TxHoldRefused::Capacity, handle));
+    };
+    Ok(Laid {
+        handle,
+        first,
+        word,
+    })
 }
