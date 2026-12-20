@@ -1,12 +1,13 @@
-//! TRIAL (tasks/701, the form of 9cad984e; not for merge): the transmit
-//! side as the engine sees it, four calls with the engine's logical queue
-//! `Q` and record `R`.
+//! TRIAL (tasks/701, the form of 9cad984e as read in 10e05071; not for
+//! merge): the transmit side as the engine sees it, four calls with the
+//! engine's logical queue `Q`, access category `C` and record `R`, and the
+//! hardware's observation `O` of a chain's end.
 //!
 //! The buffers, their book and the hardware queues are the port's side.
 //! The engine lays a frame (it writes the bytes it is lent for the call),
-//! publishes a single or an aggregate, settles and withdraws; it sees no
-//! buffer, handle, index or view. A record is the engine's: the port
-//! carries it and gives it back, and never reads it.
+//! publishes a single or an aggregate, settles an access category and
+//! withdraws; it sees no buffer, handle, index or view. A record is the
+//! engine's: the port carries it and gives it back, and never reads it.
 
 use oer_portable_bounded::Length;
 
@@ -48,13 +49,33 @@ pub enum Published {
 /// Why a settlement gave nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotSettled {
-    /// The queue's hardware queue has no chain out.
+    /// The access category has no chain out.
     Free,
     /// The chain is still on the air: its end comes.
     OnAir,
     /// The hardware held the ended chain: the port's indication is raised
     /// and its stop comes.
     Held,
+}
+
+/// What the peer did with one frame of an ended chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Delivery {
+    /// The peer acknowledged it: it leaves its queue.
+    Acknowledged,
+    /// It was not acknowledged: it stays at its queue's front, marked Retry.
+    Kept,
+}
+
+/// The engine's settlement of one ended chain, made from the chain's
+/// logical queue and the hardware's observation before any frame is asked
+/// about.
+pub trait Settlement<R> {
+    /// The next frame of the chain, oldest first.
+    fn frame(&mut self, record: &R) -> Delivery;
+    /// The record of a frame [`Delivery::Acknowledged`], after it left its
+    /// queue.
+    fn done(&mut self, record: R);
 }
 
 /// What a withdrawal answered.
@@ -70,8 +91,9 @@ pub enum Withdrawn<R> {
 }
 
 /// The transmit side of a port: frames of the engine's logical queues `Q`,
-/// each with the engine's record `R`, in buffers of `BYTES` bytes.
-pub trait TxPort<Q: Copy, R: Copy, const BYTES: usize> {
+/// each with the engine's record `R`, in buffers of `BYTES` bytes, sent on
+/// the access categories `C`; a chain's end observed as `O`.
+pub trait TxPort<Q: Copy, C: Copy, R: Copy, O, const BYTES: usize> {
     /// Lay a frame at the tail of `queue`: `write` writes its bytes into
     /// the buffer it is lent for the call and answers their length.
     ///
@@ -89,20 +111,21 @@ pub trait TxPort<Q: Copy, R: Copy, const BYTES: usize> {
     /// order: the first alone for a [`Ppdu::Single`].
     fn publish(&mut self, queue: Q, ppdu: Ppdu, decide: impl FnMut(&R) -> Joins) -> Published;
 
-    /// A turn of the end of the chain out on `queue`'s hardware queue: when
-    /// it ended, each of its frames that `delivered` says the peer
-    /// acknowledged leaves its queue, its record to `done`; each other
-    /// stays at its queue's front, marked Retry.
+    /// A turn of the end of the chain out on `category`: when it ended,
+    /// `ended` is given the logical queue the chain went from and the
+    /// hardware's observation, and makes the settlement; each frame of the
+    /// chain is asked of it in order, and one acknowledged leaves its queue,
+    /// its record to [`Settlement::done`], one kept stays at its queue's
+    /// front, marked Retry. The settlement comes back.
     ///
     /// # Errors
     ///
-    /// [`NotSettled`]: nothing given.
-    fn settle(
+    /// [`NotSettled`]: nothing given, `ended` not called.
+    fn settle<S: Settlement<R>>(
         &mut self,
-        queue: Q,
-        delivered: impl FnMut(&R) -> bool,
-        done: impl FnMut(R),
-    ) -> Result<(), NotSettled>;
+        category: C,
+        ended: impl FnOnce(Q, O) -> S,
+    ) -> Result<S, NotSettled>;
 
     /// Withdraw the oldest frame of `queue` that `chosen` names.
     fn withdraw(&mut self, queue: Q, chosen: impl FnMut(&R) -> bool) -> Withdrawn<R>;

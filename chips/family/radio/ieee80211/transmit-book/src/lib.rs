@@ -1,5 +1,5 @@
-//! TRIAL (tasks/701, the form of 9cad984e; not for merge): the book of a
-//! port's transmit buffers.
+//! TRIAL (tasks/701, the form of 9cad984e as read in 10e05071; not for
+//! merge): the book of a port's transmit buffers.
 //!
 //! The port holds `N` buffers for the installation's life. The book keeps
 //! their order in plain data: the engine's record a buffer, carried and
@@ -10,11 +10,12 @@
 //! A lay takes the free list's head, lets the producer write the buffer
 //! through the device and links it at its queue's tail. A publication
 //! gives the device the queue's frames by index from its head, as many as
-//! join; they stay in the list. The device keeps the chain's count and
-//! logical queue and answers both at its settlement: the book walks that
-//! many frames from that queue's head, a delivered one moved to the free
-//! list, a kept one marked Retry where it lies. The device's count is the
-//! one record of the chain.
+//! join; they stay in the list. The book counts them and makes the chain's
+//! value, its [`Chain`]: its logical queue and its count. The device
+//! carries that value as a type it cannot make and gives it back at its
+//! settlement with the hardware's observation: the book walks that many
+//! frames from that queue's head, an acknowledged one moved to the free
+//! list, a kept one marked Retry where it lies.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -38,7 +39,7 @@ mod tests;
 
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::trial::{
-    Joins, NoBuffer, NotSettled, Ppdu, Published, TxPort, Withdrawn,
+    Delivery, Joins, NoBuffer, NotSettled, Ppdu, Published, Settlement, TxPort, Withdrawn,
 };
 
 /// A hardware queue's air now: one view a state.
@@ -51,22 +52,32 @@ pub enum AirNow<F, A, E> {
     Ended(E),
 }
 
-/// What a settlement answers: the free view, how many frames the chain had
-/// and the logical queue it was sent from.
-pub struct Settled<F, const Q: usize> {
-    /// The hardware queue's free view.
-    pub free: F,
-    /// The chain's frames, as the device counted them at the send.
-    pub count: usize,
-    /// The logical queue the chain was sent from.
-    pub queue: Index<Q>,
+/// The book's value of a chain out: the logical queue it went from and
+/// how many frames the book gave. Only the book makes it; a device carries
+/// it as its generic `C` from the send to the settlement.
+pub struct Chain<const Q: usize> {
+    queue: Index<Q>,
+    count: usize,
 }
 
-/// The chip HAL's atoms over `N` buffers of `BYTES` bytes, `H` hardware
-/// queues and the book's `Q` logical queues.
-pub trait Device<const N: usize, const BYTES: usize, const H: usize, const Q: usize> {
+/// What a settlement answers: the free view, the chain's value `C` the
+/// device was given at the send and the hardware's observation `O`.
+pub struct Settled<F, C, O> {
+    /// The hardware queue's free view.
+    pub free: F,
+    /// The chain's value, given back.
+    pub chain: C,
+    /// What the hardware observed of the chain's end.
+    pub observation: O,
+}
+
+/// The chip HAL's atoms over `N` buffers of `BYTES` bytes and `H` hardware
+/// queues, a chain out carried as `C`.
+pub trait Device<const N: usize, const BYTES: usize, const H: usize, C> {
+    /// What the hardware observes of a chain's end.
+    type Observation;
     /// A hardware queue's free view.
-    type Free<'d>: Free<N, Q, OnAir = Self::OnAir<'d>>
+    type Free<'d>: Free<N, C, OnAir = Self::OnAir<'d>>
     where
         Self: 'd;
     /// A chain on the air.
@@ -74,7 +85,7 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, const Q: us
     where
         Self: 'd;
     /// An ended chain.
-    type Ended<'d>: Ended<Q, Free = Self::Free<'d>>
+    type Ended<'d>: Ended<C, Free = Self::Free<'d>, Observation = Self::Observation>
     where
         Self: 'd;
 
@@ -91,7 +102,7 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, const Q: us
 
 /// A hardware queue's free view: it alone writes a waiting frame and
 /// starts a chain.
-pub trait Free<const N: usize, const Q: usize>: Sized {
+pub trait Free<const N: usize, C>: Sized {
     /// The chain on the air.
     type OnAir;
 
@@ -99,14 +110,14 @@ pub trait Free<const N: usize, const Q: usize>: Sized {
     /// send: its Retry bit set (IEEE 802.11-2020 9.2.4.1.6).
     fn mark_retry(&mut self, buffer: Index<N>);
 
-    /// Send `first` alone, from the logical queue `queue`.
-    fn send_single(self, queue: Index<Q>, first: Index<N>) -> Self::OnAir;
+    /// Send `first` alone, carrying `chain` to its settlement.
+    fn send_single(self, chain: C, first: Index<N>) -> Self::OnAir;
 
-    /// Send `first` and `rest`, in their order, as one aggregate from the
-    /// logical queue `queue`; the device counts them.
+    /// Send `first` and `rest`, in their order, as one aggregate, carrying
+    /// `chain` to its settlement.
     fn send_aggregate(
         self,
-        queue: Index<Q>,
+        chain: C,
         first: Index<N>,
         rest: impl Iterator<Item = Index<N>>,
     ) -> Self::OnAir;
@@ -125,16 +136,19 @@ pub trait OnAir: Sized {
 }
 
 /// An ended chain.
-pub trait Ended<const Q: usize>: Sized {
+pub trait Ended<C>: Sized {
     /// The free view.
     type Free;
-    /// The chain detached under the hardware's proof.
+    /// What the hardware observed of the end.
+    type Observation;
+    /// The chain detached under the hardware's proof, its value given back
+    /// with the observation.
     ///
     /// # Errors
     ///
     /// The view back when the hardware held the chain, which it must not
     /// do: the port's indication raised, the air ended until the stop.
-    fn settle(self) -> Result<Settled<Self::Free, Q>, Self>;
+    fn settle(self) -> Result<Settled<Self::Free, C, Self::Observation>, Self>;
 }
 
 /// A list over the buffers: its first and last buffers and its length. The
@@ -230,12 +244,14 @@ impl<R: Copy + Default, const N: usize, const Q: usize, const H: usize> Book<R, 
     }
 
     /// The records of `queue`'s frames, oldest first.
-    pub fn records(&self, queue: Index<Q>) -> impl Iterator<Item = R> + '_ {
+    #[cfg(test)]
+    fn records(&self, queue: Index<Q>) -> impl Iterator<Item = R> + '_ {
         self.frames(queue).map(|(_, record)| *record)
     }
 
     /// The buffers of `queue`'s list, oldest first, and of the free list.
-    pub fn lists(
+    #[cfg(test)]
+    fn lists(
         &self,
     ) -> (
         [impl Iterator<Item = Index<N>> + '_; Q],
@@ -247,6 +263,7 @@ impl<R: Copy + Default, const N: usize, const Q: usize, const H: usize> Book<R, 
         )
     }
 
+    #[cfg(test)]
     fn walk(&self, list: List<N>) -> impl Iterator<Item = Index<N>> + '_ {
         let mut at = list.head;
         (0..list.length).map(move |_| {
@@ -266,10 +283,10 @@ pub struct Port<'a, R, D, const N: usize, const Q: usize, const H: usize> {
 }
 
 impl<R, D, const N: usize, const BYTES: usize, const Q: usize, const H: usize>
-    TxPort<Index<Q>, R, BYTES> for Port<'_, R, D, N, Q, H>
+    TxPort<Index<Q>, Index<H>, R, D::Observation, BYTES> for Port<'_, R, D, N, Q, H>
 where
     R: Copy + Default,
-    D: Device<N, BYTES, H, Q>,
+    D: Device<N, BYTES, H, Chain<Q>>,
 {
     fn lay(
         &mut self,
@@ -301,64 +318,75 @@ where
         let AirNow::Free(free) = self.device.air(queue.read(&book.hardware)) else {
             return Published::Busy;
         };
-        let mut joining = book
+        let most = match ppdu {
+            Ppdu::Single => 1,
+            Ppdu::Aggregate => usize::MAX,
+        };
+        let count = book
             .frames(queue)
+            .take(most)
             .take_while(|(_, record)| decide(record) == Joins::Yes)
-            .map(|(at, _)| at);
-        let Some(first) = joining.next() else {
+            .count();
+        let mut chain = book.frames(queue).take(count).map(|(at, _)| at);
+        let Some(first) = chain.next() else {
             return Published::Nothing;
         };
+        let value = Chain { queue, count };
         match ppdu {
             Ppdu::Single => {
-                free.send_single(queue, first);
+                free.send_single(value, first);
             }
             Ppdu::Aggregate => {
-                free.send_aggregate(queue, first, joining);
+                free.send_aggregate(value, first, chain);
             }
         }
         Published::Sent
     }
 
-    fn settle(
+    fn settle<S: Settlement<R>>(
         &mut self,
-        queue: Index<Q>,
-        mut delivered: impl FnMut(&R) -> bool,
-        mut done: impl FnMut(R),
-    ) -> Result<(), NotSettled> {
+        category: Index<H>,
+        ended: impl FnOnce(Index<Q>, D::Observation) -> S,
+    ) -> Result<S, NotSettled> {
         let book = &mut *self.book;
-        let ended = match self.device.air(queue.read(&book.hardware)) {
+        let end = match self.device.air(category) {
             AirNow::Free(_) => return Err(NotSettled::Free),
             AirNow::OnAir(on_air) => match on_air.ended() {
-                Ok(ended) => ended,
+                Ok(end) => end,
                 Err(_) => return Err(NotSettled::OnAir),
             },
-            AirNow::Ended(ended) => ended,
+            AirNow::Ended(end) => end,
         };
         let Ok(Settled {
             mut free,
-            count,
-            queue: from,
-        }) = ended.settle()
+            chain: Chain { queue, count },
+            observation,
+        }) = end.settle()
         else {
             return Err(NotSettled::Held);
         };
+        let mut settlement = ended(queue, observation);
         let mut before = None;
-        let mut at = from.read(&book.queues).head;
+        let mut at = queue.read(&book.queues).head;
         for _ in 0..count {
             let next = at.read(&book.links);
             let record = at.read(&book.records);
-            if delivered(&record) {
-                from.slot(&mut book.queues)
-                    .unlink(&mut book.links, before, at, next);
-                book.free.push(&mut book.links, at);
-                done(record);
-            } else {
-                free.mark_retry(at);
-                before = Some(at);
+            match settlement.frame(&record) {
+                Delivery::Acknowledged => {
+                    queue
+                        .slot(&mut book.queues)
+                        .unlink(&mut book.links, before, at, next);
+                    book.free.push(&mut book.links, at);
+                    settlement.done(record);
+                }
+                Delivery::Kept => {
+                    free.mark_retry(at);
+                    before = Some(at);
+                }
             }
             at = next;
         }
-        Ok(())
+        Ok(settlement)
     }
 
     fn withdraw(&mut self, queue: Index<Q>, mut chosen: impl FnMut(&R) -> bool) -> Withdrawn<R> {

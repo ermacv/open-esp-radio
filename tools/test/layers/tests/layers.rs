@@ -1159,7 +1159,10 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/hal", Role::Hal),
     ("chips/family/registers/analog-i2c", Role::Facts),
     ("chips/family/drivers/receive-list", Role::HardwareDriver),
-    ("chips/family/radio/ieee80211/transmit-book", Role::HardwareDriver),
+    (
+        "chips/family/radio/ieee80211/transmit-book",
+        Role::HardwareDriver,
+    ),
     ("chips/family/boot", Role::HardwareDriver),
     ("chips/family/radio/coex", Role::HardwareDriver),
     ("chips/family/radio/modem-clock", Role::HardwareDriver),
