@@ -156,6 +156,7 @@ impl<const N: usize, const H: usize, C> Device<N, BYTES, H, C> for Model<N, H, C
 }
 
 impl<'d, const N: usize, const H: usize, C> super::Free<N, C> for Free<'d, N, H, C> {
+    type Linked = LinkedView<'d, N, H, C>;
     type OnAir = OnAirView<'d, N, H, C>;
 
     fn mark_retry(&mut self, buffer: Index<N>) {
@@ -166,44 +167,53 @@ impl<'d, const N: usize, const H: usize, C> super::Free<N, C> for Free<'d, N, H,
         buffer.slot(&mut self.0.buffers).retry = true;
     }
 
-    fn send_single(self, chain: C, first: Index<N>) -> OnAirView<'d, N, H, C> {
+    fn link_single(self, first: Index<N>) -> LinkedView<'d, N, H, C> {
         let going = self.0.going(first);
-        let msdu = Model::<N, H, C>::msdu(&going.1);
-        self.0
-            .sent
-            .push((self.1, Sent::Single((msdu, going.1.retry))));
-        *self.1.slot(&mut self.0.airs) = ModelAir::OnAir(Out {
-            carried: chain,
-            frames: std::vec![going],
-        });
-        OnAirView(self.0, self.1)
+        LinkedView(self.0, self.1, Ppdu::Single, std::vec![going])
     }
 
-    fn send_aggregate(
+    fn link_aggregate(
         self,
-        chain: C,
         first: Index<N>,
         rest: impl Iterator<Item = Index<N>>,
-    ) -> OnAirView<'d, N, H, C> {
+    ) -> LinkedView<'d, N, H, C> {
         let mut frames = std::vec![self.0.going(first)];
         for at in rest {
             let going = self.0.going(at);
             frames.push(going);
         }
-        self.0.sent.push((
-            self.1,
-            Sent::Aggregate(
-                frames
-                    .iter()
-                    .map(|(_, b)| (Model::<N, H, C>::msdu(b), b.retry))
-                    .collect(),
-            ),
-        ));
-        *self.1.slot(&mut self.0.airs) = ModelAir::OnAir(Out {
+        LinkedView(self.0, self.1, Ppdu::Aggregate, frames)
+    }
+}
+
+/// A linked chain in the model: its frames as they were linked.
+struct LinkedView<'d, const N: usize, const H: usize, C>(
+    &'d mut Model<N, H, C>,
+    Index<H>,
+    Ppdu,
+    Vec<(Index<N>, Buffer)>,
+);
+
+impl<'d, const N: usize, const H: usize, C> Linked<C> for LinkedView<'d, N, H, C> {
+    type OnAir = OnAirView<'d, N, H, C>;
+
+    fn start(self, chain: C) -> OnAirView<'d, N, H, C> {
+        let Self(model, hardware, ppdu, frames) = self;
+        let went: Vec<(u16, bool)> = frames
+            .iter()
+            .map(|(_, b)| (Model::<N, H, C>::msdu(b), b.retry))
+            .collect();
+        let sent = match (ppdu, went.as_slice()) {
+            (Ppdu::Single, [one]) => Sent::Single(*one),
+            (Ppdu::Single, _) => panic!("a single is one frame"),
+            (Ppdu::Aggregate, _) => Sent::Aggregate(went),
+        };
+        model.sent.push((hardware, sent));
+        *hardware.slot(&mut model.airs) = ModelAir::OnAir(Out {
             carried: chain,
             frames,
         });
-        OnAirView(self.0, self.1)
+        OnAirView(model, hardware)
     }
 }
 

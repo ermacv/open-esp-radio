@@ -10,8 +10,10 @@
 //! A lay takes the free list's head, lets the producer write the buffer
 //! through the device and links it at its queue's tail. A publication
 //! gives the device the queue's frames by index from its head, as many as
-//! join; they stay in the list. The book counts them and makes the chain's
-//! value, its [`Chain`]: its logical queue and its count. The device
+//! join, in one pass; they stay in the list. The device links them as
+//! they come; the book counts them as it gives them and makes the chain's
+//! value, its [`Chain`]: its logical queue and its count, with which the
+//! linked chain alone starts. The device
 //! carries that value as a type it cannot make and gives it back at its
 //! settlement with the hardware's observation: the book walks that many
 //! frames from that queue's head, an acknowledged one moved to the free
@@ -101,8 +103,10 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C> {
 }
 
 /// A hardware queue's free view: it alone writes a waiting frame and
-/// starts a chain.
+/// links a chain.
 pub trait Free<const N: usize, C>: Sized {
+    /// The chain linked and not yet started.
+    type Linked: Linked<C, OnAir = Self::OnAir>;
     /// The chain on the air.
     type OnAir;
 
@@ -110,17 +114,20 @@ pub trait Free<const N: usize, C>: Sized {
     /// send: its Retry bit set (IEEE 802.11-2020 9.2.4.1.6).
     fn mark_retry(&mut self, buffer: Index<N>);
 
-    /// Send `first` alone, carrying `chain` to its settlement.
-    fn send_single(self, chain: C, first: Index<N>) -> Self::OnAir;
+    /// Link `first` alone, as a single MPDU.
+    fn link_single(self, first: Index<N>) -> Self::Linked;
 
-    /// Send `first` and `rest`, in their order, as one aggregate, carrying
-    /// `chain` to its settlement.
-    fn send_aggregate(
-        self,
-        chain: C,
-        first: Index<N>,
-        rest: impl Iterator<Item = Index<N>>,
-    ) -> Self::OnAir;
+    /// Link `first` and each of `rest`, in their order, as one aggregate.
+    fn link_aggregate(self, first: Index<N>, rest: impl Iterator<Item = Index<N>>) -> Self::Linked;
+}
+
+/// A linked chain: it alone starts, with the book's value of it.
+pub trait Linked<C>: Sized {
+    /// The chain on the air.
+    type OnAir;
+
+    /// Start the chain, carrying `chain` to its settlement.
+    fn start(self, chain: C) -> Self::OnAir;
 }
 
 /// A chain on the air.
@@ -318,28 +325,23 @@ where
         let AirNow::Free(free) = self.device.air(queue.read(&book.hardware)) else {
             return Published::Busy;
         };
-        let most = match ppdu {
-            Ppdu::Single => 1,
-            Ppdu::Aggregate => usize::MAX,
-        };
-        let count = book
+        let mut joining = book
             .frames(queue)
-            .take(most)
             .take_while(|(_, record)| decide(record) == Joins::Yes)
-            .count();
-        let mut chain = book.frames(queue).take(count).map(|(at, _)| at);
-        let Some(first) = chain.next() else {
+            .map(|(at, _)| at);
+        let Some(first) = joining.next() else {
             return Published::Nothing;
         };
-        let value = Chain { queue, count };
-        match ppdu {
-            Ppdu::Single => {
-                free.send_single(value, first);
-            }
+        // The book counts the frames as it gives them: the first, then each
+        // the device takes.
+        let mut count = 1_usize;
+        let linked = match ppdu {
+            Ppdu::Single => free.link_single(first),
             Ppdu::Aggregate => {
-                free.send_aggregate(value, first, chain);
+                free.link_aggregate(first, joining.inspect(|_| count = count.saturating_add(1)))
             }
-        }
+        };
+        linked.start(Chain { queue, count });
         Published::Sent
     }
 
