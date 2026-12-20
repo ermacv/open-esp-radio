@@ -20,8 +20,8 @@ mod soc;
 pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
-    BusDividers, ClockRegisters, CpllDividers, CpuRoot, FlashClockWord, LpFastClock, LpFastSource,
-    MemDivider, PsramSupplyLevel, RuntimeCpuClock, XTAL_HZ,
+    BusDividers, CPU_RATES, ClockRegisters, CpllDividers, CpuRoot, FASTEST_CPU, FlashClockWord,
+    LpFastClock, LpFastSource, MemDivider, PsramSupplyLevel, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
 };
 pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
 pub use oer_chips_family_boot::{
@@ -149,6 +149,19 @@ impl CpuProfile {
     /// clock bring-up bypass).
     pub const DEFAULT: Self = Self::Mhz320;
 
+    /// Every profile, in the order of [`position`](Self::position).
+    pub const ALL: [Self; 2] = [Self::Mhz160, Self::Mhz320];
+
+    /// The profile's place in [`ALL`](Self::ALL). A new profile does not
+    /// compile until it has a place here, and the check below refuses a
+    /// place that [`ALL`](Self::ALL) does not hold.
+    pub const fn position(self) -> usize {
+        match self {
+            Self::Mhz160 => 0,
+            Self::Mhz320 => 1,
+        }
+    }
+
     /// The profile's root, PLL, dividers and rates.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
@@ -222,6 +235,17 @@ const _: () = {
     if CpuProfile::Mhz320.clock().rates.mem_hz > MAX_MEM_HZ {
         panic!("build-time check: CpuProfile::Mhz320.clock().rates.mem_hz <= MAX_MEM_HZ")
     };
+};
+
+// Every profile stands at its place in `CpuProfile::ALL`.
+const _: () = {
+    let mut index = 0;
+    while index < CpuProfile::ALL.len() {
+        if CpuProfile::ALL[index].position() != index {
+            panic!("CpuProfile::ALL holds every profile at its position");
+        }
+        index += 1;
+    }
 };
 
 /// The RTC watchdog's timeout as the ESP-IDF bootloader arms it, counted
