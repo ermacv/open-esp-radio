@@ -25,6 +25,10 @@
 //! - the PSRAM: its controller's clocks and reset, and the memory PLL's
 //!   references.
 //!
+//! A second device, [`CalibrationClock`], holds the word that selects the
+//! clock timer group zero's frequency counter counts; its user is the slow
+//! clock's measurement.
+//!
 //! The root clock has no off: the device is handed over running, and its
 //! owner compares and writes, never resets it.
 
@@ -41,8 +45,11 @@ use oer_chips_esp32s31_pac::{
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{CommandBusy, Fixed, Placement};
 
+mod calibration;
 #[cfg(test)]
 mod tests;
+
+pub use calibration::{CalibrationClock, RcSlowSelected};
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).
 ///

@@ -16,6 +16,7 @@ oer-chips-family-platform-layout.workspace = true
 oer-chips-family-platform-bootstrap = { path = "../../../family/platform/bootstrap" }
 oer-chips-esp32s31-hal = { path = "../../hal" }
 oer-chips-esp32s31-drivers-brownout = { path = "../../drivers/brownout" }
+oer-chips-esp32s31-drivers-slow-clock = { path = "../../drivers/slow-clock" }
 oer-chips-esp32s31-drivers-cpu-clock = { path = "../../drivers/cpu-clock" }
 oer-chips-esp32s31-ip-pmu = { path = "../../ip/pmu" }
 oer-chips-family-boot = { path = "../../../family/boot" }

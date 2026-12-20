@@ -1177,9 +1177,11 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/pmu", Role::Ip),
     ("chips/esp32s31/ip/i2c-ana-mst", Role::Ip),
     ("chips/esp32s31/ip/lp-ana", Role::Ip),
+    ("chips/esp32s31/ip/timg", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/brownout", Role::IpDriver),
+    ("chips/esp32s31/drivers/slow-clock", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
@@ -6987,6 +6989,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/slow-clock", BY_UNOWNED_ROWS),
     ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
@@ -12353,6 +12356,10 @@ mod pac_authority {
     /// partitions over the register journal (a dev-dependency; its code
     /// names no PAC item).
     const BROWNOUT: &str = "chips/esp32s31/drivers/brownout";
+    /// The slow clock driver: its tests place the counter's and its target
+    /// word's partitions over the register journal (a dev-dependency; its
+    /// code names no PAC item).
+    const SLOW_CLOCK: &str = "chips/esp32s31/drivers/slow-clock";
     const PAC: &str = "oer-chips-esp32s31-pac";
 
     fn inspect(
@@ -12387,7 +12394,8 @@ mod pac_authority {
                             super::role(owner),
                             Some(super::Role::Ip | super::Role::ChipModels)
                         )
-                        || (matches!(owner, CPU_CLOCK | BROWNOUT) && key == "dev-dependencies");
+                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK)
+                            && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }

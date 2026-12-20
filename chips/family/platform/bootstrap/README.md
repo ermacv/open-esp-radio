@@ -48,6 +48,13 @@ witness for the fixed HAL owner lends a static mutable slice, retiring every
 remap authority first. Copyable range observations grant no loan. Staging
 retains the payload loan through publication and handoff.
 
+The S31 slow clock is measured by the chip's driver (`drivers/slow-clock`
+on timer group zero's frequency counter, `ip/timg`, and its target word,
+`CalibrationClock` of `ip/hp-sys-clkrst`), called by the binding's
+`BootProfile::slow_clock`; the runner prints the rate and arms the RTC
+watchdog's hold from it. The driver's failure is the boot's
+(`BootFailure::Wait` or `BootFailure::SlowClock`).
+
 The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
 IP block, `ip/lp-ana`), called by the binding's `BootProfile::brownout` with
 the binding's mode 0, threshold 7, reset and flash/RF power-down profile; its

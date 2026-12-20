@@ -59,6 +59,7 @@ regions! {
     modem_pwr,
     modem_syscon,
     pmu,
+    timg0,
     trng,
     wifi_bb,
     wifi_bb_brx,

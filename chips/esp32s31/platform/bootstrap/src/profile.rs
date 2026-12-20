@@ -1,9 +1,10 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_drivers_brownout as brownout;
-use oer_chips_esp32s31_hal::system::boot::{LpFastSource, RC_SLOW_COUNT_TIMEOUT, XTAL_HZ};
+use oer_chips_esp32s31_drivers_slow_clock as slow_clock;
+use oer_chips_esp32s31_hal::system::boot::{LpFastSource, XTAL_HZ};
 use oer_chips_family_boot::{
-    drivers::{clock, entropy, slow_clock},
+    drivers::{clock, entropy},
     psram,
     slow_clock::Hertz,
     wait::BootWait,
@@ -152,45 +153,71 @@ const _: () = {
     }
 };
 
-/// RC_SLOW's measurement against the 40 MHz crystal.
+/// RC_SLOW's measurement against the 40 MHz crystal, over 1024 cycles of
+/// RC_SLOW.
 ///
-/// SOURCE: ESP-IDF 4d80c1b2 `rtc_time.c:103-111,133-144`, which polls both
-/// ends without a limit; the bounds are ours. The periodic calculation's
-/// end follows a threshold of one crystal cycle: 1 ms. The count ends
-/// ready or at the counter's own timeout, `RC_SLOW_COUNT_TIMEOUT` crystal
-/// cycles (26.2144 ms): its bound is that rounded up to the millisecond.
-pub const SLOW_CLOCK: slow_clock::Profile = slow_clock::Profile {
-    crystal: const {
+/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/Kconfig.rtc:14-19`
+/// (`CONFIG_RTC_CLK_CAL_CYCLES`, 1024 for the internal RC by default);
+/// `rtc_time.c:103-111,133-144`, which polls both ends without a limit:
+/// the bounds are ours. The periodic calculation's end follows a threshold
+/// of one crystal cycle: 1 ms. The count ends ready or at the counter's
+/// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
+/// that rounded up to the millisecond.
+pub const SLOW_CLOCK: slow_clock::Profile = slow_clock::Profile::new(
+    const {
         match Hertz::new(XTAL_HZ) {
             Some(rate) => rate,
             None => panic!("the crystal runs"),
         }
     },
-    end_periodic: const {
+    U32::constant::<1024>(),
+    const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
             Ok(wait) => wait,
             Err(_) => panic!("nonzero bound"),
         }
     },
-    count: const {
+    const {
         match BootWait::new("rc-slow-count", Duration::from_millis(27)) {
             Ok(wait) => wait,
             Err(_) => panic!("nonzero bound"),
         }
     },
-};
+);
 
 const _: () = {
-    let timeout_micros = RC_SLOW_COUNT_TIMEOUT.get() as u64 * 1_000_000 / XTAL_HZ as u64;
-    if SLOW_CLOCK.count.bound().as_micros() <= timeout_micros {
+    let timeout_micros = SLOW_CLOCK.timeout().get() as u64 * 1_000_000 / XTAL_HZ as u64;
+    if SLOW_CLOCK.count_wait().bound().as_micros() <= timeout_micros {
         panic!("the count's bound lies past the counter's own timeout");
     }
-    if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.end_periodic)
-        || !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.count)
+    if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.end_periodic_wait())
+        || !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.count_wait())
     {
         panic!("the boot budget admits the slow clock's waits");
     }
 };
+
+/// Measure RC_SLOW with the slow clock's driver over its two devices: a
+/// wait that ran out is the boot's by its name, a count without a rate the
+/// slow clock's.
+///
+/// # Errors
+///
+/// The driver's failure, as the bootstrap reports it.
+pub fn measure_slow_clock<C: oer_portable_clock::Clock + ?Sized>(
+    (counter, clock): &mut SlowClockDevices,
+    deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
+) -> Result<oer_chips_family_boot::slow_clock::SlowClockRate, oer_chips_family_boot::BootFailure> {
+    slow_clock::measure(counter, clock, &SLOW_CLOCK, deadline).map_err(|failure| match failure {
+        slow_clock::MeasureFailure::Wait(wait) => oer_chips_family_boot::BootFailure::Wait(wait),
+        slow_clock::MeasureFailure::Count(count) => {
+            oer_chips_family_boot::BootFailure::SlowClock(count)
+        }
+    })
+}
+
+/// The slow clock driver's two devices: the counter and its target word.
+pub type SlowClockDevices = (slow_clock::FrequencyCounter, slow_clock::CalibrationClock);
 
 const _: () = {
     if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_FAST.settle)

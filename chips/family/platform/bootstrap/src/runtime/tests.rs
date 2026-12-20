@@ -368,7 +368,12 @@ fn the_slow_clock_s_record_prints_its_rate_and_its_count() {
         slow_clock::{Hertz, SlowClockRate},
     };
     let crystal = Hertz::new(40_000_000).expect("the crystal's rate");
-    let rate = SlowClockRate::counted(crystal, 1024, 301_176).expect("a count");
+    let rate = SlowClockRate::counted(
+        crystal,
+        oer_portable_bounded::bits::U32::<15>::constant::<1024>(),
+        oer_portable_bounded::bits::U32::<25>::constant::<301_176>(),
+    )
+    .expect("a count");
     let mut bytes = Vec::new();
     super::SlowClockRecord(rate).write(|chunk| bytes.extend_from_slice(chunk));
     assert_eq!(
