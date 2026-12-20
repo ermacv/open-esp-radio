@@ -1176,8 +1176,10 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/hp-alive-sys", Role::Ip),
     ("chips/esp32s31/ip/pmu", Role::Ip),
     ("chips/esp32s31/ip/i2c-ana-mst", Role::Ip),
+    ("chips/esp32s31/ip/lp-ana", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
+    ("chips/esp32s31/drivers/brownout", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
@@ -6984,6 +6986,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/family/drivers/", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
     ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
@@ -8325,7 +8328,7 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
     ("chips/esp32s31/hal", 14, 6, BY_FIELD_KINDS),
     ("chips/esp32s31/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
     ("chips/esp32s31/radio/phy", 6, 28, BY_PHY_PROGRAMS),
-    ("chips/family/boot", 1, 12, BY_UNOWNED_ROWS),
+    ("chips/family/boot", 0, 12, BY_UNOWNED_ROWS),
     ("chips/family/drivers/pmu", 1, 1, BY_UNOWNED_ROWS),
     (
         "chips/family/drivers/usb-serial-jtag",
@@ -9626,12 +9629,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/family/boot/src/lib.rs",
         "clippy::fn_params_excessive_bools",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/family/boot/src/lib.rs",
-        "clippy::struct_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
     ),
@@ -12352,6 +12349,10 @@ mod pac_authority {
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
     const CPU_CLOCK: &str = "chips/esp32s31/drivers/cpu-clock";
+    /// The brownout driver: its tests place the detector's and the bus's
+    /// partitions over the register journal (a dev-dependency; its code
+    /// names no PAC item).
+    const BROWNOUT: &str = "chips/esp32s31/drivers/brownout";
     const PAC: &str = "oer-chips-esp32s31-pac";
 
     fn inspect(
@@ -12386,7 +12387,7 @@ mod pac_authority {
                             super::role(owner),
                             Some(super::Role::Ip | super::Role::ChipModels)
                         )
-                        || (owner == CPU_CLOCK && key == "dev-dependencies");
+                        || (matches!(owner, CPU_CLOCK | BROWNOUT) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }

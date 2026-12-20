@@ -28,7 +28,7 @@ impl BootProfile for S31 {
     type Monotonic =
         Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
-    type Brownout = boot::BrownoutRegisters;
+    type Brownout = oer_chips_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
     // The interim adapters of tasks/711 slice 1: the flash's and the
@@ -154,7 +154,7 @@ impl BootProfile for S31 {
         owner: &mut Self::Brownout,
         bus: &mut boot::AnalogBusOn<'_>,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), super::BrownoutFault> {
+    ) -> Result<(), oer_chips_family_boot::BootFailure> {
         super::apply_brownout(owner, bus, deadline)
     }
     fn loan_psram(

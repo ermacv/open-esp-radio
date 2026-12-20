@@ -50,8 +50,8 @@ use crate::{
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
-        AnalogBus, BrownoutRegisters, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters,
-        LpFastClock, MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
+        AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock, MmuWindow,
+        PsramRegisters, SlowClockCalibration, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -156,7 +156,7 @@ impl Root {
                 lp_periclkrst_rng_init,
                 CoreControlRegisters::new(core_control),
             ),
-            brownout: BrownoutRegisters::new(lp_ana_brownout),
+            brownout: oer_chips_esp32s31_ip_lp_ana::BrownoutDetector::new(lp_ana_brownout),
             analog: AnalogBus::new(
                 oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
                     analog_bus.i2c_ana_mst,
@@ -352,8 +352,8 @@ pub struct Bootstrap {
     pub timer: BootstrapTimer,
     /// The SoC initialization.
     pub soc: Soc,
-    /// The brownout detector.
-    pub brownout: BrownoutRegisters,
+    /// The brownout detector's IP device.
+    pub brownout: oer_chips_esp32s31_ip_lp_ana::BrownoutDetector,
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,

@@ -48,14 +48,17 @@ witness for the fixed HAL owner lends a static mutable slice, retiring every
 remap authority first. Copyable range observations grant no loan. Staging
 retains the payload loan through publication and handoff.
 
-S31 brownout uses the sourced family `drivers::brownout::apply` and the chip
-binding's mode 0, threshold 7, reset and flash/RF power-down profile. No
-handler is installed and runtime does not reconfigure the detector.
+The S31 brownout is the chip's driver (`drivers/brownout` on the detector's
+IP block, `ip/lp-ana`), called by the binding's `BootProfile::brownout` with
+the binding's mode 0, threshold 7, reset and flash/RF power-down profile; its
+failure is the boot's (`BootFailure`). No handler is installed and runtime
+does not reconfigure the detector.
 
 The analog bus is a device of the runner (`BootProfile::AnalogBus`, the
 family's `analog::AnalogBus`): the runner owns it off. For the brownout's
 threshold it switches the bus on and lends it on, by `&mut`, for that
-statement. To the PSRAM bring-up it lends the bus off; the bring-up
+statement; the chip's binding lends the brownout's driver the master from
+it. To the PSRAM bring-up it lends the bus off; the bring-up
 switches it on for the memory PLL owner's one write, the PLL's analog
 settings before the PLL is powered (`MemoryClockRegisters::set_memory_pll_analog`,
 the values the chip's), so the bus is off for the rest of the PSRAM start.

@@ -185,22 +185,23 @@ Every neighboring field of `ROOT_CLK_CONF` is preserved. The existing
 `LpAonRadioClock` part moves into this bootstrap owner; runtime PHY receives
 its part through the separate runtime root. RC_FAST has no startup profile.
 
-`boot::BrownoutRegisters` implements the family's brownout port: a fixed
-vendor write series, event enable, and individual word samples.
+The brownout detector is the IP block `oer-chips-esp32s31-ip-lp-ana`: the
+split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
+lends it to the chip's brownout driver.
 `boot::AnalogBus` is the bootstrap's analog bus, off: the master, its
 command memory and the master's clock (`boot::AnalogMasterClock`).
 `AnalogBus::on` switches the clock on and lends the master as
 `boot::AnalogBusOn`, whose end switches the clock off; the bootstrap's
-runner lends that to the brownout's threshold and to the memory PLL's
-owner. `AnalogBusOn` (and the master) implement the family's field port
+runner lends that to the brownout's driver, which takes the master from it
+(`AnalogBusOn::master`), and to the memory PLL's owner. `AnalogBusOn` (and the master) implement the family's field port
 (`analog::FieldBus`) by the bus's field write, each of its waits a poll of
 the user's wait under the deadline; the bus itself names nothing of the
 boot. The memory PLL's owner (`boot::BootClockTree`, the interim adapter of the
 clock tree's IP devices to the family's flash and memory-clock ports, until
 the flash's and the PSRAM's own drivers stand on those devices) writes
-`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The threshold's level is the bootstrap profile's const,
-placed on `boot::BROWNOUT_THRESHOLD`. Order and timeout
-live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
+`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The brownout's threshold field is the detector's IP block's
+(`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
+live in `oer-chips-esp32s31-drivers-brownout`; the chip's waits,
 thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
 
 `boot::Soc` owns the core-control, access-filter and TRNG parts and implements

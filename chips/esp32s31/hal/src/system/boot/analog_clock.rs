@@ -10,9 +10,10 @@
 //! The bus is a device of the bootstrap with two types too: [`AnalogBus`],
 //! the master and its clock off, and [`AnalogBusOn`], made by
 //! [`AnalogBus::on`], the master lent with its clock on. The bootstrap's
-//! composition owns the first and lends the second to each of its users
-//! (the brownout's threshold, the memory PLL's owner), so the bus's clock
-//! runs no longer than each lend.
+//! composition owns the first and lends the second to each of its users,
+//! so the bus's clock runs no longer than each lend: the brownout's driver
+//! takes the master from it ([`AnalogBusOn::master`]) for its threshold,
+//! and the memory PLL's owner writes through the family's field port.
 //!
 //! The force (`MODEM_LPCON.CLK_CONF_FORCE_ON.CLK_I2C_MST_FO`) is not
 //! written: the vendor marks it for removal ("TODO: IDF-14678 Remove
@@ -160,6 +161,13 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> analog::AnalogBus
             master: self.bus.master(),
             _clock: clock,
         }
+    }
+}
+
+impl<P: Placement, L: Placement, S: Placement> AnalogBusOn<'_, P, L, S> {
+    /// Lend the master, its clock on, to one transaction of a driver's.
+    pub const fn master(&mut self) -> Master<'_, P> {
+        self.master.renew()
     }
 }
 
