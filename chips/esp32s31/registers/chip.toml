@@ -1957,6 +1957,14 @@ type = "MPLL"
 code = 0x0b
 sources = ["ESP_IDF_4D59230D_S31_REGI2C_MPLL"]
 
+[[analog-i2c.instances.routes]]
+profile = "libphy-normal"
+request-code = 0x0b
+host = 0
+read-select = 4096
+read-mask-bits = 24
+sources = ["ESP_IDF_4D59230D_S31_ANALOG_SLAVE_SELECTION", "BLOB_LIBPHY_PHY_I2C", "HW_S31_MPLL_ROUTE_20261220"]
+
 [[analog-i2c.instances]]
 name = "APLL"
 type = "APLL"

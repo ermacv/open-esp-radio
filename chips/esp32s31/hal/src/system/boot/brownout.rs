@@ -25,7 +25,8 @@ use crate::wait::Wait;
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
-    drivers::brownout::{Mode0, Registers, Settings, ThresholdBus},
+    analog::FieldBus,
+    drivers::brownout::{Mode0, Registers, Settings},
     wait::{BoundedWait, WaitFailure},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
@@ -56,9 +57,9 @@ impl<C: Clock + ?Sized> Wait for BoundedWait<'_, '_, C> {
     }
 }
 
-/// The boot's threshold port: the bus writes the brownout field to its end,
-/// each of its waits a use of `wait`.
-impl<P: Placement> ThresholdBus for Master<'_, P> {
+/// The boot's field port: the bus writes a field to its end, each of its
+/// waits a use of `wait`.
+impl<P: Placement> FieldBus for Master<'_, P> {
     type Value = FieldValue<Request>;
     type Fault = Fault<WaitFailure>;
     fn write_field<C: Clock + ?Sized>(
@@ -67,48 +68,6 @@ impl<P: Placement> ThresholdBus for Master<'_, P> {
         wait: BoundedWait<'_, '_, C>,
     ) -> Result<(), Fault<WaitFailure>> {
         analog_bus::write_field(self.renew(), value, wait)
-    }
-}
-
-/// The analog bus lent to the threshold's driver with its master's clock
-/// on: the clock switches off when the lend ends, after the bus's last
-/// transaction.
-pub struct ClockedBus<'a, P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>> {
-    master: Master<'a, P>,
-    _clock: super::AnalogMasterClockOn<
-        'a,
-        Fixed<{ instances::modem_lpcon::BASE }>,
-        Fixed<{ instances::modem_syscon::BASE }>,
-    >,
-}
-
-impl<'a, P: Placement> ClockedBus<'a, P> {
-    /// Lend `master` while `clock` is on.
-    pub(crate) fn new(
-        master: Master<'a, P>,
-        clock: super::AnalogMasterClockOn<
-            'a,
-            Fixed<{ instances::modem_lpcon::BASE }>,
-            Fixed<{ instances::modem_syscon::BASE }>,
-        >,
-    ) -> Self {
-        Self {
-            master,
-            _clock: clock,
-        }
-    }
-}
-
-/// The threshold port of a bus whose clock is on.
-impl<P: Placement> ThresholdBus for ClockedBus<'_, P> {
-    type Value = FieldValue<Request>;
-    type Fault = Fault<WaitFailure>;
-    fn write_field<C: Clock + ?Sized>(
-        &mut self,
-        value: FieldValue<Request>,
-        wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), Fault<WaitFailure>> {
-        self.master.write_field(value, wait)
     }
 }
 

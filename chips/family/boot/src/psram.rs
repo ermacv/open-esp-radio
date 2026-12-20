@@ -9,7 +9,9 @@
 //! 2. the PHY supply: current limit on, the level, the voltage detector,
 //!    the supply powered, the limit off, then the fixed settle its source
 //!    states;
-//! 3. the memory PLL's reference dividers, its power (the PMU's immediate
+//! 3. the memory PLL's analog settings that precede its power, written by
+//!    its owner over the analog bus the bootstrap lends with its clock on,
+//!    the memory PLL's reference dividers, its power (the PMU's immediate
 //!    ties and its clock gate, then the PMU's active state), the
 //!    controller's function clock;
 //! 4. the bus divider of both controllers, the DLL, the pads and the chip
@@ -42,16 +44,19 @@ use oer_portable_clock::Clock;
 
 use crate::{
     Access, BootFailure, Busy,
+    analog::FieldBus,
     cache::{CacheGeometry, CacheSyncRegisters, invalidate_data},
     clock::ActivePllPower,
     mmu::{self, MappedRange, MmuRegisters, MmuTarget, MmuWindow},
-    wait::{BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait, BoundedWait},
 };
 
 /// The memory PLL, the PHY supply and the controller's clocks and reset.
 pub trait MemoryClockRegisters {
     /// A level of the PHY supply.
     type SupplyLevel: Copy;
+    /// A value in its analog field, as the chip's analog bus writes it.
+    type AnalogValue: Copy;
     /// Open the controller's bus clock.
     fn open_controller_clock(&mut self, access: Access<'_>);
     /// Assert the controller's reset.
@@ -68,6 +73,22 @@ pub trait MemoryClockRegisters {
     fn enable_supply_detector(&mut self, access: Access<'_>);
     /// Power the supply.
     fn power_supply(&mut self, access: Access<'_>);
+    /// Write the memory PLL's analog settings that precede its power, the
+    /// chip's values, through `bus`, lent on; each of the bus's waits is one
+    /// use of `wait`.
+    ///
+    /// # Errors
+    ///
+    /// The bus's write did not end in its wait.
+    fn set_memory_pll_analog<N, C>(
+        &mut self,
+        access: Access<'_>,
+        bus: &mut N,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), N::Fault>
+    where
+        N: FieldBus<Value = Self::AnalogValue>,
+        C: Clock + ?Sized;
     /// Set the dividers of the references the memory PLL feeds.
     fn set_memory_pll_references(&mut self, access: Access<'_>);
     /// Power the memory PLL and open its gates: the PMU's immediate ties
@@ -140,6 +161,8 @@ pub struct OctalPsramProfile<Level> {
 pub struct PsramWaits {
     /// The fixed settle after the supply's current limit ends.
     pub supply_settle: BootWait,
+    /// Each wait of the memory PLL's analog settings on the analog bus.
+    pub memory_pll_analog: BootWait,
     /// One command through the command port.
     pub command: BootWait,
     /// The data cache's invalidation of the mapped window.
@@ -172,9 +195,11 @@ pub trait PsramMemory: PsramControllerRegisters + PsramCommandRegisters + MmuReg
 }
 
 /// The owners the bring-up uses.
-pub struct PsramOwners<'a, K, A, P, S> {
+pub struct PsramOwners<'a, K, A, P, S, N> {
     /// The memory PLL, the supply and the controller's clocks.
     pub clock: &'a mut K,
+    /// The analog bus, lent on, for the memory PLL's analog settings.
+    pub analog: &'a mut N,
     /// The PLLs' power in the PMU's active state.
     pub active: &'a mut A,
     /// The controllers, the command port and the PSRAM's MMU table.
@@ -272,8 +297,8 @@ pub const fn density_bytes(code: u8) -> Option<u32> {
 
 /// Bring the board's octal PSRAM up cold and map it into `window` from its
 /// first page.
-pub fn bring_up<K, A, P, S, C>(
-    owners: PsramOwners<'_, K, A, P, S>,
+pub fn bring_up<K, A, P, S, N, C>(
+    owners: PsramOwners<'_, K, A, P, S, N>,
     profile: OctalPsramProfile<K::SupplyLevel>,
     cache: CacheGeometry<S::Map>,
     waits: PsramWaits,
@@ -284,10 +309,13 @@ where
     A: ActivePllPower,
     P: PsramMemory,
     S: CacheSyncRegisters,
+    N: FieldBus<Value = K::AnalogValue>,
+    N::Fault: Into<BootFailure>,
     C: Clock + ?Sized,
 {
     let PsramOwners {
         clock,
+        analog,
         active,
         mut psram,
         cache: sync,
@@ -295,6 +323,7 @@ where
     let result = initialize(
         PsramOwners {
             clock,
+            analog,
             active,
             psram: &mut psram,
             cache: sync,
@@ -317,8 +346,8 @@ where
     }
 }
 
-fn initialize<K, A, P, S, C>(
-    owners: PsramOwners<'_, K, A, &mut P, S>,
+fn initialize<K, A, P, S, N, C>(
+    owners: PsramOwners<'_, K, A, &mut P, S, N>,
     profile: OctalPsramProfile<K::SupplyLevel>,
     window: MmuWindow,
     cache: CacheGeometry<S::Map>,
@@ -330,10 +359,13 @@ where
     A: ActivePllPower,
     P: PsramControllerRegisters + PsramCommandRegisters + MmuRegisters,
     S: CacheSyncRegisters,
+    N: FieldBus<Value = K::AnalogValue>,
+    N::Fault: Into<BootFailure>,
     C: Clock + ?Sized,
 {
     let PsramOwners {
         clock,
+        analog,
         active,
         psram,
         cache: sync,
@@ -351,6 +383,13 @@ where
     clock.limit_supply_current(Access::new(), false);
     deadline.hold(waits.supply_settle)?;
 
+    clock
+        .set_memory_pll_analog(
+            Access::new(),
+            analog,
+            deadline.bounded(waits.memory_pll_analog),
+        )
+        .map_err(Into::into)?;
     clock.set_memory_pll_references(Access::new());
     clock.power_memory_pll(Access::new());
     active.keep_memory_pll(Access::new());

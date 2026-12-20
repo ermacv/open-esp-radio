@@ -2,7 +2,8 @@
 //! SOURCE: ESP-IDF 4d59230d `esp_brownout_init`, `brownout_hal_config`.
 use crate::{
     Access,
-    wait::{BootDeadline, BootWait, BoundedWait},
+    analog::FieldBus,
+    wait::{BootDeadline, BootWait},
 };
 use oer_portable_clock::Clock;
 
@@ -42,28 +43,6 @@ pub trait Registers {
     fn mode1_reset(&self, access: Access<'_>) -> bool;
 }
 
-/// The analog bus as the threshold takes it: one field written to its end,
-/// every wait of its commands a poll of `wait` under `deadline`.
-pub trait ThresholdBus {
-    /// A field's value in its place.
-    type Value: Copy;
-    /// A write that did not end, with the byte it stopped at.
-    type Fault;
-    /// Write `value` to its end: the byte read, the field replaced, the byte
-    /// written. Each of the write's waits is one use of `wait`
-    /// ([`BootDeadline::poll`]), its bound counted from its own start, under
-    /// the one deadline.
-    ///
-    /// # Errors
-    ///
-    /// A wait passed its bound or the deadline before the write ended.
-    fn write_field<C: Clock + ?Sized>(
-        &mut self,
-        value: Self::Value,
-        wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), Self::Fault>;
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BrownoutFailure<F> {
     /// The threshold's write did not end.
@@ -86,7 +65,7 @@ pub fn apply<R, B, C>(
 ) -> Result<(), BrownoutFailure<B::Fault>>
 where
     R: Registers,
-    B: ThresholdBus,
+    B: FieldBus,
     C: Clock + ?Sized,
 {
     registers.configure_mode0(Access::new(), profile.settings);

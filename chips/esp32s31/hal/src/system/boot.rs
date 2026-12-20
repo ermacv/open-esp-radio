@@ -18,12 +18,13 @@ mod psram;
 mod slow_clock;
 mod soc;
 
-pub use analog_clock::{AnalogMasterClock, AnalogMasterClockOn};
-pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters, ClockedBus};
+pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
+pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
     BusDividers, CPU_RATES, ClockRegisters, CpllDividers, CpuRoot, FASTEST_CPU, FlashClockWord,
-    LpFastClock, LpFastSource, MemDivider, PsramSupplyLevel, RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
+    LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, MemDivider, PsramSupplyLevel,
+    RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
 };
 pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
 pub use oer_chips_family_boot::{
@@ -39,8 +40,6 @@ pub use psram::PsramRegisters;
 pub use slow_clock::{RC_SLOW_COUNT_TIMEOUT, RC_SLOW_CYCLES, SlowClockCalibration};
 pub use soc::Soc;
 
-use crate::peripherals::analog_bus;
-use oer_chips_esp32s31_pac::{lp_ana::LpAnaBrownout, ownership::AnalogBusPeripherals};
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
@@ -80,43 +79,6 @@ pub const PSRAM_MMU_WINDOW: MmuWindow = MmuWindow {
     entries: oer_chips_esp32s31_pac::spi_mem_s::MMU_ENTRIES as u16,
     physical_pages: oer_chips_esp32s31_pac::spi_mem_s::mmu_item_content::PADDR_MAX + 1,
 };
-
-/// The brownout detector, the analog bus whose threshold it writes and the
-/// bus master's clock, owned by the bootstrap.
-#[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Brownout {
-    registers: BrownoutRegisters,
-    analog: AnalogBusPeripherals,
-    clock: AnalogMasterClock,
-}
-
-impl Brownout {
-    /// Own the brownout part, the analog bus and its master's clock for the
-    /// bootstrap.
-    pub(crate) fn new(
-        part: LpAnaBrownout,
-        analog: AnalogBusPeripherals,
-        clock: AnalogMasterClock,
-    ) -> Self {
-        Self {
-            registers: BrownoutRegisters::new(part),
-            analog,
-            clock,
-        }
-    }
-
-    /// Lend disjoint detector atoms and the owned analog bus to its driver,
-    /// the bus's clock switched on until the lend ends.
-    pub fn parts(&mut self) -> (&mut BrownoutRegisters, ClockedBus<'_>) {
-        (
-            &mut self.registers,
-            ClockedBus::new(
-                analog_bus::Master::new(&mut self.analog.i2c_ana_mst),
-                self.clock.on(),
-            ),
-        )
-    }
-}
 
 /// The CPU PLL's rate.
 ///
@@ -496,29 +458,10 @@ const _: () = if !(MPLL_HZ.is_multiple_of(PSRAM_HZ) && MPLL_HZ / PSRAM_HZ <= u8:
     panic!("the PSRAM clock divides the memory PLL's")
 };
 
-/// The PSRAM bring-up's waits.
-pub const PSRAM_WAITS: PsramWaits = PsramWaits {
-    // SOURCE: ESP-IDF 4d80c1b2
-    // `components/esp_hw_support/port/esp32s31/Kconfig.ldo:35-38`
-    // (1000 µs) and `components/esp_hw_support/ldo/esp_ldo_regulator.c:92-119`
-    // (current limit off before the voltage-stable delay).
-    supply_settle: const {
-        match BootWait::new("psram-supply", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    command: COMMAND_WAIT,
-    cache_sync: CACHE_SYNC,
-};
-
 const _: () = {
     let budget = BOOT_BUDGET;
     if !(budget.admits(COMMAND_WAIT)) {
         panic!("build-time check: budget.admits(COMMAND_WAIT)")
-    };
-    if !(budget.admits(PSRAM_WAITS.supply_settle)) {
-        panic!("build-time check: budget.admits(PSRAM_WAITS.supply_settle)")
     };
     if !(budget.admits(CLOCK_WAITS.calibration)) {
         panic!("build-time check: budget.admits(CLOCK_WAITS.calibration)")

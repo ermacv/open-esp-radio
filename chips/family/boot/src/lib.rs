@@ -68,6 +68,7 @@ extern crate self as oer_chips_family_boot;
 extern crate std;
 
 pub mod adoption;
+pub mod analog;
 pub mod cache;
 pub mod clock;
 pub mod drivers;

@@ -65,3 +65,70 @@ fn the_end_writes_the_known_values_whatever_it_found() {
         (ClockGate::Disabled, ClkI2cMstSel160m::Default)
     );
 }
+
+#[test]
+fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
+    use super::AnalogBus;
+    use crate::system::boot::clock::MEMORY_PLL_IR_CAL_EXT_CAP as FIELD;
+    use oer_chips_esp32s31_pac::{
+        i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
+        i2c_ana_mst_mem::PhyI2cCommandRam,
+    };
+    use oer_chips_family_boot::{
+        analog::{AnalogBus as _, FieldBus},
+        wait::{BootBudget, BootDeadline, BootWait},
+    };
+    use oer_portable_time::{Duration, Instant};
+
+    /// The boot's clock over the test's virtual time: each reading one
+    /// microsecond on, so a wait that never ends meets its bound.
+    struct Ticking(oer_portable_time_virtual::VirtualClock);
+    impl oer_portable_clock::Clock for Ticking {
+        fn now(&self) -> Instant {
+            self.0
+                .advance(Duration::from_micros(1))
+                .expect("the test's virtual time does not overflow")
+        }
+    }
+    let mut master = words(instances::i2c_ana_mst::SIZE, 0);
+    let mut command_memory = words(instances::i2c_ana_mst_mem::SIZE, 0);
+    let mut lpcon = words(instances::modem_lpcon::SIZE, 0);
+    let mut syscon = words(instances::modem_syscon::SIZE, 0);
+    let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
+        .expect("the budget lies below the watchdog");
+    let wait = BootWait::new("analog", Duration::from_millis(1)).expect("a nonzero bound");
+    let clock = Ticking(oer_portable_time_virtual::VirtualClock::new());
+    let deadline = BootDeadline::start(&clock, budget);
+    {
+        let mut bus = AnalogBus::new(
+            I2cAnaMst::host(&mut master).expect("memory holds the block"),
+            PhyI2cCommandRam::host(&mut command_memory).expect("memory holds the block"),
+            AnalogMasterClock::new(
+                ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word"),
+                ModemSysconClockReset::host(&mut syscon).expect("memory holds the word"),
+            ),
+        );
+        let mut on = bus.on();
+        assert_eq!(
+            on._clock.fields(),
+            (ClockGate::Enabled, ClkI2cMstSel160m::I2cMst160m)
+        );
+        assert_eq!(on.write_field(FIELD, deadline.bounded(wait)), Ok(()));
+    }
+    let command = I2cAnaMst::host(&mut master)
+        .expect("memory holds the block")
+        .read_i2c0_ctrl();
+    assert_eq!(
+        (
+            command.slave_addr(),
+            command.slave_reg_addr(),
+            command.read_write(),
+            command.data()
+        ),
+        (0x0b, 1, ReadWrite::Write, 3)
+    );
+    assert_eq!(
+        fields(&mut lpcon, &mut syscon),
+        (ClockGate::Disabled, ClkI2cMstSel160m::Default)
+    );
+}
