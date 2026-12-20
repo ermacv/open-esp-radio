@@ -7172,11 +7172,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         BY_UNOWNED_ROWS,
     ),
     (
-        "chips/family/platform/bootstrap/src/startup.rs::_rates",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "chips/family/platform/executor/src/doorbell.rs::_bound",
         1,
         BY_PUMP,

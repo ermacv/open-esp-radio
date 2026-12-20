@@ -31,7 +31,7 @@ pub trait BootProfile: Sized {
     /// How the brownout threshold's write ends when it does not.
     type BrownoutFault;
     type LpFast: drivers::clock::LpFastRegisters;
-    type Clock: clock::CpuClockRegisters
+    type Clock: clock::ResetClock
         + clock::ClockUpdate
         + clock::PllRegisters
         + clock::PllPower
@@ -220,13 +220,14 @@ where
     B::brownout(&mut brownout, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
-    let _rates = checked::<B, _>(clock::bring_up(
+    let brought = checked::<B, _>(clock::bring_up(
         &mut clock,
         &mut active,
         B::CPU,
         B::CLOCK_WAITS,
         &deadline,
     ));
+    crate::cpu_clock_started::<B::Port>(brought.start);
     crate::reached::<B::Port>(BootStage::Init);
     let mapped = psram::bring_up(
         psram::PsramOwners {

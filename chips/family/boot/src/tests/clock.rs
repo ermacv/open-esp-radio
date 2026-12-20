@@ -9,8 +9,8 @@ use super::Ticking;
 use crate::{
     Access, BootFailure, Busy, ClockFailure, WaitFailure,
     clock::{
-        ActivePllPower, ClockRates, ClockUpdate, ClockWaits, CpuClockProfile, CpuClockRegisters,
-        PllPower, PllRegisters, bring_up,
+        ActivePllPower, BroughtUp, ClockRates, ClockStart, ClockUpdate, ClockWaits,
+        CpuClockProfile, CpuClockRegisters, PllPower, PllRegisters, ResetClock, bring_up,
     },
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -206,7 +206,12 @@ impl ActivePllPower for Active {
     }
 }
 
-fn bring_up_on(tree: &mut Tree<'_>, clock: &VirtualClock) -> Result<ClockRates, BootFailure> {
+impl ResetClock for Tree<'_> {
+    const RESET_ROOT: Root = Root::Xtal;
+    const RESET_DIVIDERS: u8 = 0;
+}
+
+fn bring_up_on(tree: &mut Tree<'_>, clock: &VirtualClock) -> Result<BroughtUp, BootFailure> {
     let ticking = Ticking::new(clock);
     let budget = BootBudget::below(Duration::from_millis(10), Duration::from_secs(9))
         .expect("below the watchdog");
@@ -215,83 +220,90 @@ fn bring_up_on(tree: &mut Tree<'_>, clock: &VirtualClock) -> Result<ClockRates, 
     bring_up(tree, &mut active, PROFILE, WAITS, &deadline)
 }
 
-#[test]
-fn a_cold_pll_is_configured_powered_calibrated_settled_and_stopped_before_one_update() {
-    let clock = VirtualClock::new();
-    let mut tree = Tree::new(&clock, Root::Xtal, 0, 15);
-    assert_eq!(bring_up_on(&mut tree, &clock), Ok(RATES));
-    let ops = tree.ops();
+const SET_UP: Result<BroughtUp, BootFailure> = Ok(BroughtUp {
+    rates: RATES,
+    start: ClockStart::SetUp,
+});
+
+/// The set-up's operations: the reset clock through one update, the PLL
+/// configured, powered, calibrated, settled and stopped, then the profile
+/// through one update.
+fn assert_set_up(ops: &[Op]) {
     assert_eq!(
-        &ops[..4],
+        &ops[..6],
         &[
+            Op::Stage(Root::Xtal, 0),
+            Op::StartUpdate,
             Op::SetTarget(8),
             Op::PowerUp,
             Op::KeepCpuPll,
             Op::StartCalibration
-        ]
+        ],
+        "{ops:?}"
     );
-    let Some(Op::StopCalibration { after_done }) = ops.get(4).copied() else {
-        panic!("the calibration stops fifth: {ops:?}");
+    let Some(Op::StopCalibration { after_done }) = ops.get(6).copied() else {
+        panic!("the calibration stops seventh: {ops:?}");
     };
     assert!(
         after_done >= WAITS.calibration_settle.bound(),
         "{after_done:?}"
     );
-    assert_eq!(&ops[5..], &[Op::Stage(Root::Pll, 1), Op::StartUpdate]);
+    assert_eq!(&ops[7..], &[Op::Stage(Root::Pll, 1), Op::StartUpdate]);
 }
 
 #[test]
-fn a_live_pll_is_never_recalibrated() {
-    let clock = VirtualClock::new();
-    let mut tree = Tree::new(&clock, Root::Pll, 3, 8);
-    assert_eq!(bring_up_on(&mut tree, &clock), Ok(RATES));
-    // Only the dividers change, through one update.
-    assert_eq!(tree.ops(), [Op::Stage(Root::Pll, 1), Op::StartUpdate]);
-}
-
-#[test]
-fn a_clock_already_at_its_profile_is_not_written() {
+fn a_clock_already_at_its_profile_is_kept_unwritten() {
     let clock = VirtualClock::new();
     let mut tree = Tree::new(&clock, Root::Pll, 1, 8);
-    assert_eq!(bring_up_on(&mut tree, &clock), Ok(RATES));
-    assert_eq!(tree.ops(), []);
-}
-
-#[test]
-fn a_live_pll_in_another_configuration_stops_the_boot_unwritten() {
-    let clock = VirtualClock::new();
-    let mut tree = Tree::new(&clock, Root::Pll, 1, 15);
     assert_eq!(
         bring_up_on(&mut tree, &clock),
-        Err(BootFailure::Clock(ClockFailure::LivePllMismatch))
+        Ok(BroughtUp {
+            rates: RATES,
+            start: ClockStart::Kept,
+        })
     );
     assert_eq!(tree.ops(), []);
 }
 
 #[test]
-fn an_unknown_root_stops_the_boot_unwritten() {
-    let clock = VirtualClock::new();
-    let mut tree = Tree::new(&clock, Root::Xtal, 0, 15);
-    tree.root = None;
-    assert_eq!(
-        bring_up_on(&mut tree, &clock),
-        Err(BootFailure::Clock(ClockFailure::UnknownRoot))
-    );
-    assert_eq!(tree.ops(), []);
+fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
+    // The crystal as the ROM leaves it; the profile's PLL with other
+    // dividers, as the vendor's loader leaves it; the profile's root and
+    // dividers over a PLL in another configuration; a root the chip does
+    // not name.
+    for (root, divider, target) in [
+        (Some(Root::Xtal), 0, 15),
+        (Some(Root::Pll), 3, 8),
+        (Some(Root::Pll), 1, 15),
+        (None, 1, 8),
+    ] {
+        let clock = VirtualClock::new();
+        let mut tree = Tree::new(&clock, Root::Xtal, divider, target);
+        tree.root = root;
+        assert_eq!(
+            bring_up_on(&mut tree, &clock),
+            SET_UP,
+            "{root:?} {divider} {target}"
+        );
+        assert_set_up(&tree.ops());
+    }
 }
 
 #[test]
-fn a_calibration_that_never_ends_is_a_named_timeout_before_any_divider() {
+fn a_calibration_that_never_ends_is_a_named_timeout_before_the_profile_s_dividers() {
     let clock = VirtualClock::new();
-    let mut tree = Tree::new(&clock, Root::Xtal, 0, 15);
+    let mut tree = Tree::new(&clock, Root::Pll, 3, 8);
     tree.calibration_takes = None;
     assert_eq!(
         bring_up_on(&mut tree, &clock),
         Err(BootFailure::Wait(WaitFailure::TimedOut("pll-calibration")))
     );
+    // The CPU stays on the reset clock: no PLL feeds it.
     assert_eq!(
         tree.ops(),
         [
+            Op::Stage(Root::Xtal, 0),
+            Op::StartUpdate,
             Op::SetTarget(8),
             Op::PowerUp,
             Op::KeepCpuPll,
@@ -327,8 +339,8 @@ fn an_update_starts_once_the_running_one_completes_and_never_over_it() {
     let clock = VirtualClock::new();
     let mut tree = Tree::new(&clock, Root::Pll, 3, 8);
     tree.running_until = Some(clock.now().saturating_add(Duration::from_micros(20)));
-    assert_eq!(bring_up_on(&mut tree, &clock), Ok(RATES));
-    assert_eq!(tree.ops(), [Op::Stage(Root::Pll, 1), Op::StartUpdate]);
+    assert_eq!(bring_up_on(&mut tree, &clock), SET_UP);
+    assert_set_up(&tree.ops());
 }
 
 #[test]
@@ -340,5 +352,11 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout() {
         bring_up_on(&mut tree, &clock),
         Err(BootFailure::Wait(WaitFailure::TimedOut("clock-update")))
     );
-    assert_eq!(tree.ops(), [Op::Stage(Root::Pll, 1)]);
+    assert_eq!(tree.ops(), [Op::Stage(Root::Xtal, 0)]);
+}
+
+#[test]
+fn the_boot_line_names_how_the_clock_started() {
+    assert_eq!(ClockStart::Kept.word(), "kept");
+    assert_eq!(ClockStart::SetUp.word(), "set-up");
 }

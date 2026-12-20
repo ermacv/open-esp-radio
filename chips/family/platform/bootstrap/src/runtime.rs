@@ -69,6 +69,15 @@ pub fn reached<C: EarlyText>(stage: BootStage) {
     print::<C>("\r\n");
 }
 
+/// Print the CPU clock's `OER_BOOT` line: whether its owner kept the clock
+/// it found or ran its set-up from the reset clock.
+#[cfg(target_arch = "riscv32")]
+pub fn cpu_clock_started<C: EarlyText>(start: oer_chips_family_boot::clock::ClockStart) {
+    print::<C>("OER_BOOT cpu-clock=");
+    print::<C>(start.word());
+    print::<C>("\r\n");
+}
+
 /// Print the measured slow clock's `OER_BOOT` line: its rate, and the
 /// count it comes from.
 #[cfg(target_arch = "riscv32")]

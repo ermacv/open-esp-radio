@@ -277,6 +277,27 @@ impl ClockRegisters {
     }
 }
 
+/// The CPU clock as the power-on reset leaves it: the crystal undivided,
+/// the memory clock half of it, the system clock a third and the APB clock
+/// half the system clock (40, 20, 13.3 and 6.7 MHz).
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/port/esp32s31/rtc_clk.c:159-182,535-540`
+/// (`rtc_clk_cpu_freq_to_xtal` with `to_default`: "back to power-on reset
+/// configuration (40 - 20 - 40/3 - 40/6)", dividers 1, 2, 3 and 2, through
+/// `rtc_clk_cpu_set_to_default_config`).
+impl<P: Placement, Q: Placement, R: Placement, S: Placement>
+    oer_chips_family_boot::clock::ResetClock for ClockRegisters<P, Q, R, S>
+{
+    const RESET_ROOT: CpuRoot = CpuRoot::Xtal;
+    const RESET_DIVIDERS: BusDividers = BusDividers {
+        cpu: 0,
+        mem: MemDivider::Half,
+        sys: 2,
+        apb: 1,
+    };
+}
+
 impl<P: Placement, Q: Placement, R: Placement, S: Placement> CpuClockRegisters
     for ClockRegisters<P, Q, R, S>
 {
