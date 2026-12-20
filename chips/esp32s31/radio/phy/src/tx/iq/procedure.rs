@@ -79,7 +79,7 @@ const DCODE_0_BYTE: Byte =
     routed_byte!(analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0.address());
 const DCODE_1_BYTE: Byte =
     routed_byte!(analog_i2c::rfpll::dcode_1_source_select::EXTERNAL_DCODE_1.address());
-const DCODE_SOURCE: RoutedField =
+const DCODE_SOURCE: RoutedField<analog_i2c::rfpll::dcode_0_source_select::Dcode0SourceSelect> =
     routed_field!(analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT);
 const EXTERNAL_DCODE_0: RoutedField =
     routed_field!(analog_i2c::rfpll::dcode_0_source_select::EXTERNAL_DCODE_0);
@@ -711,7 +711,9 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 ) -> Result<Dcodes, PhyFault> {
     use crate::analog::i2c::read_field;
     let (first, second) = if read_field(counter, registers, DCODE_SOURCE, record, site)?
-        == analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT_EXTERNAL
+        == analog_i2c::rfpll::dcode_0_source_select::Dcode0SourceSelect::External
+            .code()
+            .get()
     {
         (EXTERNAL_DCODE_0, EXTERNAL_DCODE_1)
     } else {
@@ -745,10 +747,9 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
         counter,
         registers,
         DCODE_0_BYTE,
-        dcode_0::DCODE_0_SOURCE_SELECT.insert_truncated(
-            dcode_0::EXTERNAL_DCODE_0.insert_truncated(0, first),
-            dcode_0::DCODE_0_SOURCE_SELECT_EXTERNAL,
-        ),
+        dcode_0::DCODE_0_SOURCE_SELECT
+            .place(dcode_0::Dcode0SourceSelect::External.code())
+            .apply(dcode_0::EXTERNAL_DCODE_0.insert_truncated(0, first)),
         record,
         site,
     )?;
@@ -756,10 +757,9 @@ pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
         counter,
         registers,
         DCODE_1_BYTE,
-        dcode_1::DCODE_1_SOURCE_SELECT.insert_truncated(
-            dcode_1::EXTERNAL_DCODE_1.insert_truncated(0, second),
-            dcode_1::DCODE_1_SOURCE_SELECT_EXTERNAL,
-        ),
+        dcode_1::DCODE_1_SOURCE_SELECT
+            .place(dcode_1::Dcode1SourceSelect::External.code())
+            .apply(dcode_1::EXTERNAL_DCODE_1.insert_truncated(0, second)),
         record,
         site,
     )

@@ -118,8 +118,10 @@ const OBSERVATION: u64 = 20;
 fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_, '_>) {
     use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
-        dcode_0_source_select::DCODE_0_SOURCE_SELECT, dcode_1_source_select::DCODE_1_SOURCE_SELECT,
-        dcode_ckgen_reset::DCODE_CKGEN_RESET, internal_dcode_0::INTERNAL_DCODE_0,
+        dcode_0_source_select::{DCODE_0_SOURCE_SELECT, Dcode0SourceSelect},
+        dcode_1_source_select::{DCODE_1_SOURCE_SELECT, Dcode1SourceSelect},
+        dcode_ckgen_reset::DCODE_CKGEN_RESET,
+        internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
     use oer_chips_esp32s31_hal::{
@@ -143,21 +145,19 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
         settle(counter, 10);
         let _ready = sample_frequency_ready(hardware);
         configure_nrx_frequency(hardware, mhz);
-        for (written, value) in [
-            (DCODE_0_SOURCE_SELECT, 0),
-            (DCODE_1_SOURCE_SELECT, 0),
-            (DCODE_CKGEN_RESET, 0),
-            (DCODE_CKGEN_RESET, 1),
+        let reset = routed_field(DCODE_CKGEN_RESET).expect("a host serves the block");
+        for value in [
+            routed_field(DCODE_0_SOURCE_SELECT)
+                .expect("a host serves the block")
+                .place(Dcode0SourceSelect::Internal.code()),
+            routed_field(DCODE_1_SOURCE_SELECT)
+                .expect("a host serves the block")
+                .place(Dcode1SourceSelect::Internal.code()),
+            reset.place(0).expect("one bit"),
+            reset.place(1).expect("one bit"),
         ] {
-            analog_bus::write_field(
-                analog_master(hardware),
-                routed_field(written)
-                    .expect("a host serves the block")
-                    .place(value)
-                    .expect("one bit"),
-                poll(counter, OBSERVATION),
-            )
-            .expect("the bus is idle");
+            analog_bus::write_field(analog_master(hardware), value, poll(counter, OBSERVATION))
+                .expect("the bus is idle");
         }
         for read in [INTERNAL_DCODE_0, INTERNAL_DCODE_1] {
             let _code = analog_bus::read_field(

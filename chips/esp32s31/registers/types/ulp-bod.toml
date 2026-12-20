@@ -43,6 +43,8 @@ width = 8
 name = "I2C_BOD_THRESHOLD"
 bits = "2:0"
 class = "unknown"
+description = "The supply voltage below which the brownout detector trips."
+values = [{ name = "MV_3140", value = 2, description = "About 3.14 V: ESP_BROWNOUT_DET_LVL_SEL_2.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2950", value = 3, description = "About 2.95 V: ESP_BROWNOUT_DET_LVL_SEL_3.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2790", value = 4, description = "About 2.79 V: ESP_BROWNOUT_DET_LVL_SEL_4.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2650", value = 5, description = "About 2.65 V: ESP_BROWNOUT_DET_LVL_SEL_5.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2510", value = 6, description = "About 2.51 V: ESP_BROWNOUT_DET_LVL_SEL_6.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }, { name = "MV_2400", value = 7, description = "About 2.4 V: ESP_BROWNOUT_DET_LVL_SEL_7.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"] }]
 
 [[registers]]
 name = "XTAL_DUTY_CALIBRATION_PATH_ENABLE"

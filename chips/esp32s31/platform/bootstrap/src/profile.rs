@@ -97,15 +97,10 @@ const _: () = {
     }
 };
 
-/// The brownout threshold's level, the code of the detector's field.
-///
-/// SOURCE: ESP-IDF 4d59230d `esp32s31/Kconfig.power`:
-/// `ESP_BROWNOUT_DET_LVL` 7 (about 2.4 V), the S31 default.
-pub const BROWNOUT_LEVEL: u8 = 7;
-
 /// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`,
 /// `esp32s31/brownout_ll.h`, `esp32s31/Kconfig.power`: mode 0 hardware
-/// system reset, flash/RF power-down, waits 2/0x3ff, threshold level 7.
+/// system reset, flash/RF power-down, waits 2/0x3ff, the threshold's
+/// level `ESP_BROWNOUT_DET_LVL_SEL_7` (about 2.4 V), the S31 default.
 /// The 1 ms bound is ours and bounds each of the threshold write's four
 /// waits, under the boot's deadline; the vendor's `regi2c_write_mask` waits
 /// without a bound.
@@ -118,6 +113,7 @@ pub const BROWNOUT: brownout::Profile = brownout::Profile {
         reset: brownout::ResetAction::Reset,
         reset_level: brownout::ResetLevel::System,
     },
+    level: brownout::Level::Mv2400,
     threshold_wait: const {
         match BootWait::new("bod-threshold", Duration::from_millis(1)) {
             Ok(wait) => wait,
@@ -216,7 +212,7 @@ pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
     bus: &mut oer_chips_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<(), oer_chips_family_boot::BootFailure> {
-    brownout::apply::<BROWNOUT_LEVEL, _, _, _>(detector, bus.master(), &BROWNOUT, deadline)
+    brownout::apply(detector, bus.master(), &BROWNOUT, deadline)
         .map_err(|fault| oer_chips_family_boot::BootFailure::Wait(fault.exhausted))
 }
 

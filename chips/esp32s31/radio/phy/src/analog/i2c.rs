@@ -153,8 +153,9 @@ pub(crate) fn write_field<
 /// A byte the PHY reads or writes on the analog bus, routed (`routed_byte!`).
 pub(crate) type Byte = oer_chips_esp32s31_ip_i2c_ana_mst::Request;
 
-/// A field the PHY reads on its routed byte (`routed_field!`).
-pub(crate) type RoutedField = oer_chips_family_registers_analog_i2c::AnalogField<Byte>;
+/// A field the PHY reads on its routed byte (`routed_field!`), whose values
+/// are `V`: a code, or its field's dictionary.
+pub(crate) type RoutedField<V = u8> = oer_chips_family_registers_analog_i2c::AnalogField<Byte, V>;
 
 /// The bus's fault at `site`, written to `record`.
 pub(crate) fn bus_fault(
@@ -223,10 +224,11 @@ pub(crate) fn write_byte<
 /// A wait ran out: the record keeps the byte and `site`.
 pub(crate) fn read_field<
     K: oer_portable_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
+    V,
 >(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    field: RoutedField,
+    field: RoutedField<V>,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<u8, crate::fault::PhyFault> {

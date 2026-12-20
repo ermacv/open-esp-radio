@@ -30,7 +30,8 @@ use super::*;
 const ANSWERED: u8 = 0b1010_0101;
 
 /// The bootstrap's profile: mode 0 with the system reset, flash and RF
-/// power-down, waits 2 and 0x3ff, a 1 ms bound a wait; the level is 7.
+/// power-down, waits 2 and 0x3ff, a 1 ms bound a wait; the level about
+/// 2.4 V, code 7.
 const PROFILE: Profile = Profile {
     settings: Mode0Settings {
         interrupt_wait: U32::constant::<2>(),
@@ -40,6 +41,7 @@ const PROFILE: Profile = Profile {
         reset: ResetAction::Reset,
         reset_level: ResetLevel::System,
     },
+    level: Level::Mv2400,
     threshold_wait: match BootWait::new("bod-threshold", Duration::from_millis(1)) {
         Ok(wait) => wait,
         Err(_) => panic!("nonzero threshold bound"),
@@ -68,6 +70,15 @@ type Log = JournalLog<AnalogMaster<AnalogAsWritten>, Unmarked>;
 /// says, every other word read as written, the boot's deadline started
 /// `spent` before the run.
 fn run(idle: HostIdle, spent: Duration) -> (Log, Result<(), Fault<WaitFailure>>) {
+    run_profile(&PROFILE, idle, spent)
+}
+
+/// [`run`] of `profile`.
+fn run_profile(
+    profile: &Profile,
+    idle: HostIdle,
+    spent: Duration,
+) -> (Log, Result<(), Fault<WaitFailure>>) {
     let mut log = JournalLog::new(AnalogMaster::new(
         HostScript::Idle(idle),
         AnalogAsWritten::new(ANSWERED),
@@ -90,7 +101,7 @@ fn run(idle: HostIdle, spent: Duration) -> (Log, Result<(), Fault<WaitFailure>>)
         let deadline = BootDeadline::start(&clock, budget());
         let spent = u32::try_from(spent.as_micros()).expect("the time spent fits the counter");
         log.time().advance(spent);
-        apply::<7, _, _, _>(&mut detector, bus.master(), &PROFILE, &deadline)
+        apply(&mut detector, bus.master(), profile, &deadline)
     };
     (log, outcome)
 }
@@ -206,6 +217,20 @@ fn the_threshold_writes_the_level_over_the_byte_it_read_on_host_one() {
         ]
     );
     assert_eq!(log.answers().space().byte(byte), Some(0b1010_0111));
+}
+
+#[test]
+fn the_profile_s_level_is_the_code_written() {
+    // About 3.14 V, `ESP_BROWNOUT_DET_LVL_SEL_2`: code 2 in bits 2..0 of
+    // the byte read, 0b1010_0101, written back as 0b1010_0010.
+    let byte = Address::new(0x61, 5);
+    let profile = Profile {
+        level: Level::Mv3140,
+        ..PROFILE
+    };
+    let (log, outcome) = run_profile(&profile, HostIdle::AtFirstRead, Duration::ZERO);
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(log.answers().space().byte(byte), Some(0b1010_0010));
 }
 
 #[test]

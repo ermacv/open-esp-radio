@@ -114,3 +114,83 @@ fn a_placed_value_names_its_field_and_its_register() {
     let twin = AnalogField::new(0x2b_u8, 5, 2).expect("field");
     assert_ne!(twin.place(0b1101).expect("fits"), placed);
 }
+
+/// A two-bit dictionary: codes 0 and 2, as a PAC renders one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rate {
+    High,
+    Low,
+}
+
+impl crate::Dictionary for Rate {
+    const WIDTH: u8 = 2;
+}
+
+impl Rate {
+    const fn code(self) -> crate::Code<Self> {
+        match self {
+            Self::High => {
+                const {
+                    match crate::Code::new(0) {
+                        Some(code) => code,
+                        None => panic!("0 fits two bits"),
+                    }
+                }
+            }
+            Self::Low => {
+                const {
+                    match crate::Code::new(2) {
+                        Some(code) => code,
+                        None => panic!("2 fits two bits"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dictionary_s_value_places_in_its_field_without_a_refusal() {
+    let field = AnalogField::new(0_u8, 3, 2)
+        .expect("field")
+        .typed::<Rate>()
+        .expect("the dictionary is the field's width");
+    let low = field.place(Rate::Low.code());
+    assert_eq!(low.apply(0b1111_0011), 0b1111_1011);
+    assert_eq!(low.value(), 2);
+    assert_eq!(field.place(Rate::High.code()).apply(0xff), 0b1111_0011);
+}
+
+#[test]
+fn a_field_of_another_width_refuses_the_dictionary() {
+    assert!(
+        AnalogField::new(0_u8, 3, 3)
+            .expect("field")
+            .typed::<Rate>()
+            .is_none()
+    );
+    assert!(
+        AnalogField::new(0_u8, 4, 2)
+            .expect("field")
+            .typed::<Rate>()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_code_wider_than_its_dictionary_is_refused() {
+    assert!(crate::Code::<Rate>::new(3).is_some());
+    assert!(crate::Code::<Rate>::new(4).is_none());
+}
+
+#[test]
+fn a_typed_field_keeps_its_values_on_another_address() {
+    let field = AnalogField::new(0_u8, 3, 2)
+        .expect("field")
+        .typed::<Rate>()
+        .expect("the dictionary is the field's width");
+    let routed: AnalogField<u16, Rate> = field.with_address(0x0105_u16);
+    assert_eq!(routed.address(), 0x0105);
+    assert_eq!(routed.bit_range(), (3, 2));
+    assert_eq!(routed.place(Rate::Low.code()).address(), 0x0105);
+}

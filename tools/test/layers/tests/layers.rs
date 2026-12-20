@@ -5732,7 +5732,7 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 206, PHY_DRIVER),
-    ("radio/phy/i2c/commands.rs", 524, PHY_DRIVER),
+    ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
 ];
 
 /// Directories below the HAL's sources whose every production file is an

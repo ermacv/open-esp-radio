@@ -1234,7 +1234,10 @@ The PAC's `analog_i2c` module is the dictionary of these facts and performs
 no access: `blocks` (each code), `Profile`, `route(profile, code)`,
 `Request` (an original request code kept apart from the byte it reaches),
 a module per instance with a module per register holding its `ADDRESS` and
-a `Field` per field and view, `READ_SAFE` (the bytes a finite reviewed
+a `Field` per field and view (a field with named `values` is a
+`Field<D>`, typed with its dictionary `D`: an enum of the values, each
+with its `SOURCE:`, whose `code()` places without a refusal; no bare
+code stands beside it), `READ_SAFE` (the bytes a finite reviewed
 epoch admits to a read) and `CAPTURE` (those with an explicit comparison
 mask), and `Placed`, a value placed in one field: it names its field and
 so the byte register it is written to. The value types are the analog

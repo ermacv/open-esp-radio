@@ -945,7 +945,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
     use oer_chips_esp32s31_hal::radio::phy::frequency::{
         FrequencyMemoryPayload, initialize_registers,
     };
-    let field = |field, value| {
+    let field = |field: analog_i2c::Field, value| {
         routed_field(field)
             .expect("a host serves the block")
             .place(value)

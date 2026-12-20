@@ -376464,8 +376464,9 @@ pub mod analog_i2c {
     pub use oer_chips_family_registers_analog_i2c::{
         BlockCode as Block, ByteAddress as Address, CaptureRegister, Host, Route,
     };
-    /// One field of an analog-I2C byte.
-    pub type Field = oer_chips_family_registers_analog_i2c::AnalogField<Address>;
+    /// One field of an analog-I2C byte, whose values are `V`: a code, or
+    /// the dictionary of its named values.
+    pub type Field<V = u8> = oer_chips_family_registers_analog_i2c::AnalogField<Address, V>;
     /// A value placed in one field of an analog-I2C byte.
     pub type Placed = oer_chips_family_registers_analog_i2c::FieldValue<Address>;
 
@@ -376701,7 +376702,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_EXT_CAP_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_MPLL.
-            pub const IR_CAL_EXT_CAP: Field = match Field::new(Address::new(0xb, 0x1), 1, 0) {
+            pub const IR_CAL_EXT_CAP: Field = match <Field>::new(Address::new(0xb, 0x1), 1, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376710,7 +376711,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_ENX_CAP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_MPLL.
-            pub const IR_CAL_ENX_CAP: Field = match Field::new(Address::new(0xb, 0x1), 2, 2) {
+            pub const IR_CAL_ENX_CAP: Field = match <Field>::new(Address::new(0xb, 0x1), 2, 2) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376719,7 +376720,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_RSTB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_MPLL.
-            pub const IR_CAL_RSTB: Field = match Field::new(Address::new(0xb, 0x1), 5, 5) {
+            pub const IR_CAL_RSTB: Field = match <Field>::new(Address::new(0xb, 0x1), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376739,7 +376740,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DHREF_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_MPLL.
-            pub const DHREF: Field = match Field::new(Address::new(0xb, 0x3), 5, 4) {
+            pub const DHREF: Field = match <Field>::new(Address::new(0xb, 0x3), 5, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376763,7 +376764,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_DELAY_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_DELAY: Field = match Field::new(Address::new(0xc, 0x0), 3, 0) {
+            pub const IR_CAL_DELAY: Field = match <Field>::new(Address::new(0xc, 0x0), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376772,7 +376773,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_RSTB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_RSTB: Field = match Field::new(Address::new(0xc, 0x0), 4, 4) {
+            pub const IR_CAL_RSTB: Field = match <Field>::new(Address::new(0xc, 0x0), 4, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376781,7 +376782,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_START_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_START: Field = match Field::new(Address::new(0xc, 0x0), 5, 5) {
+            pub const IR_CAL_START: Field = match <Field>::new(Address::new(0xc, 0x0), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376790,7 +376791,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_UNSTOP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_UNSTOP: Field = match Field::new(Address::new(0xc, 0x0), 6, 6) {
+            pub const IR_CAL_UNSTOP: Field = match <Field>::new(Address::new(0xc, 0x0), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376799,7 +376800,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_ENB_FCAL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_ENB_FCAL: Field = match Field::new(Address::new(0xc, 0x0), 7, 7) {
+            pub const OC_ENB_FCAL: Field = match <Field>::new(Address::new(0xc, 0x0), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376819,7 +376820,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_EXT_CAP_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_EXT_CAP: Field = match Field::new(Address::new(0xc, 0x1), 4, 0) {
+            pub const IR_CAL_EXT_CAP: Field = match <Field>::new(Address::new(0xc, 0x1), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376828,7 +376829,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_ENX_CAP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_ENX_CAP: Field = match Field::new(Address::new(0xc, 0x1), 5, 5) {
+            pub const IR_CAL_ENX_CAP: Field = match <Field>::new(Address::new(0xc, 0x1), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376837,7 +376838,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_LBW_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_LBW: Field = match Field::new(Address::new(0xc, 0x1), 6, 6) {
+            pub const OC_LBW: Field = match <Field>::new(Address::new(0xc, 0x1), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376857,7 +376858,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_CK_DIV_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const IR_CAL_CK_DIV: Field = match Field::new(Address::new(0xc, 0x2), 3, 0) {
+            pub const IR_CAL_CK_DIV: Field = match <Field>::new(Address::new(0xc, 0x2), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376866,7 +376867,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DCHGP_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_DCHGP: Field = match Field::new(Address::new(0xc, 0x2), 6, 4) {
+            pub const OC_DCHGP: Field = match <Field>::new(Address::new(0xc, 0x2), 6, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376875,7 +376876,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_ENB_VCON_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_ENB_VCON: Field = match Field::new(Address::new(0xc, 0x2), 7, 7) {
+            pub const OC_ENB_VCON: Field = match <Field>::new(Address::new(0xc, 0x2), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376895,7 +376896,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_CAP_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OR_CAL_CAP: Field = match Field::new(Address::new(0xc, 0x3), 4, 0) {
+            pub const OR_CAL_CAP: Field = match <Field>::new(Address::new(0xc, 0x3), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376904,7 +376905,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_UDF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OR_CAL_UDF: Field = match Field::new(Address::new(0xc, 0x3), 5, 5) {
+            pub const OR_CAL_UDF: Field = match <Field>::new(Address::new(0xc, 0x3), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376913,7 +376914,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_OVF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OR_CAL_OVF: Field = match Field::new(Address::new(0xc, 0x3), 6, 6) {
+            pub const OR_CAL_OVF: Field = match <Field>::new(Address::new(0xc, 0x3), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376922,7 +376923,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_END_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OR_CAL_END: Field = match Field::new(Address::new(0xc, 0x3), 7, 7) {
+            pub const OR_CAL_END: Field = match <Field>::new(Address::new(0xc, 0x3), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376942,7 +376943,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_OUTPUT_DIV_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OR_OUTPUT_DIV: Field = match Field::new(Address::new(0xc, 0x4), 4, 0) {
+            pub const OR_OUTPUT_DIV: Field = match <Field>::new(Address::new(0xc, 0x4), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376951,7 +376952,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_TSCHGP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_TSCHGP: Field = match Field::new(Address::new(0xc, 0x4), 6, 6) {
+            pub const OC_TSCHGP: Field = match <Field>::new(Address::new(0xc, 0x4), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376960,7 +376961,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EN_FAST_CAL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const EN_FAST_CAL: Field = match Field::new(Address::new(0xc, 0x4), 7, 7) {
+            pub const EN_FAST_CAL: Field = match <Field>::new(Address::new(0xc, 0x4), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376980,7 +376981,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DHREF_SEL_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_DHREF_SEL: Field = match Field::new(Address::new(0xc, 0x5), 1, 0) {
+            pub const OC_DHREF_SEL: Field = match <Field>::new(Address::new(0xc, 0x5), 1, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376989,7 +376990,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DLREF_SEL_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_DLREF_SEL: Field = match Field::new(Address::new(0xc, 0x5), 3, 2) {
+            pub const OC_DLREF_SEL: Field = match <Field>::new(Address::new(0xc, 0x5), 3, 2) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -376998,7 +376999,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const SDM_DITHER_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const SDM_DITHER: Field = match Field::new(Address::new(0xc, 0x5), 4, 4) {
+            pub const SDM_DITHER: Field = match <Field>::new(Address::new(0xc, 0x5), 4, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377007,7 +377008,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const SDM_STOP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const SDM_STOP: Field = match Field::new(Address::new(0xc, 0x5), 5, 5) {
+            pub const SDM_STOP: Field = match <Field>::new(Address::new(0xc, 0x5), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377016,7 +377017,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const SDM_RSTB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const SDM_RSTB: Field = match Field::new(Address::new(0xc, 0x5), 6, 6) {
+            pub const SDM_RSTB: Field = match <Field>::new(Address::new(0xc, 0x5), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377036,7 +377037,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DVDD_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_DVDD: Field = match Field::new(Address::new(0xc, 0x6), 4, 0) {
+            pub const OC_DVDD: Field = match <Field>::new(Address::new(0xc, 0x6), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377045,7 +377046,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_REF_DIV_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const OC_REF_DIV: Field = match Field::new(Address::new(0xc, 0x6), 7, 5) {
+            pub const OC_REF_DIV: Field = match <Field>::new(Address::new(0xc, 0x6), 7, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377065,7 +377066,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DSDM2_MAX: u8 = 63;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const DSDM2: Field = match Field::new(Address::new(0xc, 0x7), 5, 0) {
+            pub const DSDM2: Field = match <Field>::new(Address::new(0xc, 0x7), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377085,7 +377086,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DSDM1_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const DSDM1: Field = match Field::new(Address::new(0xc, 0x8), 7, 0) {
+            pub const DSDM1: Field = match <Field>::new(Address::new(0xc, 0x8), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377105,7 +377106,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DSDM0_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_APLL.
-            pub const DSDM0: Field = match Field::new(Address::new(0xc, 0x9), 7, 0) {
+            pub const DSDM0: Field = match <Field>::new(Address::new(0xc, 0x9), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377136,11 +377137,104 @@ pub mod analog_i2c {
             pub const I2C_BOD_THRESHOLD_WIDTH: u32 = 3;
             /// Greatest field image.
             pub const I2C_BOD_THRESHOLD_MAX: u8 = 7;
-            /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT.
-            pub const I2C_BOD_THRESHOLD: Field = match Field::new(Address::new(0x61, 0x5), 2, 0) {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            /// The named values of `I2C_BOD_THRESHOLD`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum I2cBodThreshold {
+                /// About 3.14 V: ESP_BROWNOUT_DET_LVL_SEL_2.
+                ///
+                /// Code 2. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv3140,
+                /// About 2.95 V: ESP_BROWNOUT_DET_LVL_SEL_3.
+                ///
+                /// Code 3. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv2950,
+                /// About 2.79 V: ESP_BROWNOUT_DET_LVL_SEL_4.
+                ///
+                /// Code 4. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv2790,
+                /// About 2.65 V: ESP_BROWNOUT_DET_LVL_SEL_5.
+                ///
+                /// Code 5. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv2650,
+                /// About 2.51 V: ESP_BROWNOUT_DET_LVL_SEL_6.
+                ///
+                /// Code 6. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv2510,
+                /// About 2.4 V: ESP_BROWNOUT_DET_LVL_SEL_7.
+                ///
+                /// Code 7. SOURCE: ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS.
+                Mv2400,
+            }
+
+            impl oer_chips_family_registers_analog_i2c::Dictionary for I2cBodThreshold {
+                const WIDTH: u8 = 3;
+            }
+
+            impl I2cBodThreshold {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                    match self {
+                        Self::Mv2400 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(7) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mv2510 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(6) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mv2650 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(5) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mv2790 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(4) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mv2950 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(3) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mv3140 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(2) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BROWNOUT. Its values are [`I2cBodThreshold`]'s.
+            pub const I2C_BOD_THRESHOLD: Field<I2cBodThreshold> =
+                match <Field>::new(Address::new(0x61, 0x5), 2, 0) {
+                    Some(field) => match field.typed() {
+                        Some(field) => field,
+                        None => panic!("the dictionary is the field's width"),
+                    },
+                    None => panic!("the model's field lies in its byte"),
+                };
         }
 
         /// `XTAL_DUTY_CALIBRATION_PATH_ENABLE`.
@@ -377158,7 +377252,7 @@ pub mod analog_i2c {
             pub const XTAL_DUTY_CALIBRATION_PATH_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
             pub const XTAL_DUTY_CALIBRATION_PATH_ENABLE: Field =
-                match Field::new(Address::new(0x61, 0x7), 5, 5) {
+                match <Field>::new(Address::new(0x61, 0x7), 5, 5) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377179,7 +377273,7 @@ pub mod analog_i2c {
             pub const RC_CALIBRATION_DOUT_PATH_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const RC_CALIBRATION_DOUT_PATH_ENABLE: Field =
-                match Field::new(Address::new(0x61, 0x8), 2, 2) {
+                match <Field>::new(Address::new(0x61, 0x8), 2, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377199,7 +377293,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const XTAL_DUTY_INITIAL_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
-            pub const XTAL_DUTY_INITIAL: Field = match Field::new(Address::new(0x61, 0x9), 5, 0) {
+            pub const XTAL_DUTY_INITIAL: Field = match <Field>::new(Address::new(0x61, 0x9), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377208,7 +377302,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_6_7_OPAQUE_MAX: u8 = 3;
             /// SOURCE: HIL_S31_R1_ANALOG_CAPTURE.
-            pub const BITS_6_7_OPAQUE: Field = match Field::new(Address::new(0x61, 0x9), 7, 6) {
+            pub const BITS_6_7_OPAQUE: Field = match <Field>::new(Address::new(0x61, 0x9), 7, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377228,7 +377322,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_XTAL_DUTY_CAL.
-            pub const VALUE: Field = match Field::new(Address::new(0x61, 0xa), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x61, 0xa), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377252,7 +377346,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RESTART_LOW_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const RESTART_LOW: Field = match Field::new(Address::new(0x62, 0x0), 5, 5) {
+            pub const RESTART_LOW: Field = match <Field>::new(Address::new(0x62, 0x0), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377261,7 +377355,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RESTART_HIGH_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const RESTART_HIGH: Field = match Field::new(Address::new(0x62, 0x0), 6, 6) {
+            pub const RESTART_HIGH: Field = match <Field>::new(Address::new(0x62, 0x0), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377281,7 +377375,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const VALUE: Field = match Field::new(Address::new(0x62, 0x1), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x62, 0x1), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377302,7 +377396,7 @@ pub mod analog_i2c {
             pub const INITIAL_CONFIGURATION_LOW_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const INITIAL_CONFIGURATION_LOW: Field =
-                match Field::new(Address::new(0x62, 0x2), 5, 0) {
+                match <Field>::new(Address::new(0x62, 0x2), 5, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377311,7 +377405,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const CAPACITOR_HIGH_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const CAPACITOR_HIGH: Field = match Field::new(Address::new(0x62, 0x2), 6, 6) {
+            pub const CAPACITOR_HIGH: Field = match <Field>::new(Address::new(0x62, 0x2), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377321,7 +377415,7 @@ pub mod analog_i2c {
             pub const INITIAL_CONFIGURATION_HIGH_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const INITIAL_CONFIGURATION_HIGH: Field =
-                match Field::new(Address::new(0x62, 0x2), 7, 7) {
+                match <Field>::new(Address::new(0x62, 0x2), 7, 7) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377341,7 +377435,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DCODE_CKGEN_RESET_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const DCODE_CKGEN_RESET: Field = match Field::new(Address::new(0x62, 0x4), 7, 7) {
+            pub const DCODE_CKGEN_RESET: Field = match <Field>::new(Address::new(0x62, 0x4), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377361,7 +377455,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const VALUE: Field = match Field::new(Address::new(0x62, 0x5), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x62, 0x5), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377381,7 +377475,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const LOCK_STATUS_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const LOCK_STATUS: Field = match Field::new(Address::new(0x62, 0x7), 1, 1) {
+            pub const LOCK_STATUS: Field = match <Field>::new(Address::new(0x62, 0x7), 1, 1) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377391,7 +377485,7 @@ pub mod analog_i2c {
             pub const CALIBRATED_CAPACITOR_HIGH_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CALIBRATED_CAPACITOR_HIGH: Field =
-                match Field::new(Address::new(0x62, 0x7), 2, 2) {
+                match <Field>::new(Address::new(0x62, 0x7), 2, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377412,7 +377506,7 @@ pub mod analog_i2c {
             pub const CAPACITOR_SEARCH_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CAPACITOR_SEARCH_ENABLE: Field =
-                match Field::new(Address::new(0x62, 0xb), 6, 6) {
+                match <Field>::new(Address::new(0x62, 0xb), 6, 6) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377433,7 +377527,7 @@ pub mod analog_i2c {
             pub const CAPACITOR_SEARCH_STATUS_MAX: u8 = 3;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CAPACITOR_SEARCH_STATUS: Field =
-                match Field::new(Address::new(0x62, 0xc), 3, 2) {
+                match <Field>::new(Address::new(0x62, 0xc), 3, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377453,7 +377547,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: VENDOR_PHY_ANALOG_INITIALIZATION_CODES.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x62, 0xd), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x62, 0xd), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377473,7 +377567,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const CHARGE_PUMP_RESULT_MAX: u8 = 31;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const CHARGE_PUMP_RESULT: Field = match Field::new(Address::new(0x62, 0xe), 4, 0) {
+            pub const CHARGE_PUMP_RESULT: Field = match <Field>::new(Address::new(0x62, 0xe), 4, 0)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377483,7 +377578,7 @@ pub mod analog_i2c {
             pub const CHARGE_PUMP_LOCK_STATUS_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CHARGE_PUMP_LOCK_STATUS: Field =
-                match Field::new(Address::new(0x62, 0xe), 7, 7) {
+                match <Field>::new(Address::new(0x62, 0xe), 7, 7) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377503,7 +377598,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const CHARGE_PUMP_VALUE_MAX: u8 = 31;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const CHARGE_PUMP_VALUE: Field = match Field::new(Address::new(0x62, 0xf), 4, 0) {
+            pub const CHARGE_PUMP_VALUE: Field = match <Field>::new(Address::new(0x62, 0xf), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377513,7 +377608,7 @@ pub mod analog_i2c {
             pub const CHARGE_PUMP_CALIBRATION_PULSE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CHARGE_PUMP_CALIBRATION_PULSE: Field =
-                match Field::new(Address::new(0x62, 0xf), 5, 5) {
+                match <Field>::new(Address::new(0x62, 0xf), 5, 5) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377523,7 +377618,7 @@ pub mod analog_i2c {
             pub const CHARGE_PUMP_CALIBRATION_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
             pub const CHARGE_PUMP_CALIBRATION_ENABLE: Field =
-                match Field::new(Address::new(0x62, 0xf), 6, 6) {
+                match <Field>::new(Address::new(0x62, 0xf), 6, 6) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -377543,7 +377638,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const INTERNAL_DCODE_0_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const INTERNAL_DCODE_0: Field = match Field::new(Address::new(0x62, 0x11), 5, 0) {
+            pub const INTERNAL_DCODE_0: Field = match <Field>::new(Address::new(0x62, 0x11), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377563,7 +377658,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const INTERNAL_DCODE_1_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const INTERNAL_DCODE_1: Field = match Field::new(Address::new(0x62, 0x12), 5, 0) {
+            pub const INTERNAL_DCODE_1: Field = match <Field>::new(Address::new(0x62, 0x12), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377583,7 +377678,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXTERNAL_DCODE_0_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const EXTERNAL_DCODE_0: Field = match Field::new(Address::new(0x62, 0x13), 5, 0) {
+            pub const EXTERNAL_DCODE_0: Field = match <Field>::new(Address::new(0x62, 0x13), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377591,14 +377686,54 @@ pub mod analog_i2c {
             pub const DCODE_0_SOURCE_SELECT_WIDTH: u32 = 1;
             /// Greatest field image.
             pub const DCODE_0_SOURCE_SELECT_MAX: u8 = 1;
-            /// Named image of `RFPLL_DCODE_0_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
-            pub const DCODE_0_SOURCE_SELECT_INTERNAL: u8 = 0;
-            /// Named image of `RFPLL_DCODE_0_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT, ROM_REV0_PHY_SET_EXT_DCODE.
-            pub const DCODE_0_SOURCE_SELECT_EXTERNAL: u8 = 1;
-            /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const DCODE_0_SOURCE_SELECT: Field =
-                match Field::new(Address::new(0x62, 0x13), 6, 6) {
-                    Some(field) => field,
+            /// The named values of `RFPLL_DCODE_0_SOURCE_SELECT`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum Dcode0SourceSelect {
+                /// The RFPLL's internal D-codes (registers 0x11 and 0x12) are selected.
+                ///
+                /// Code 0. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
+                Internal,
+                /// The external D-codes (bits 5:0 of registers 0x13 and 0x14) are selected.
+                ///
+                /// Code 1. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT, ROM_REV0_PHY_SET_EXT_DCODE.
+                External,
+            }
+
+            impl oer_chips_family_registers_analog_i2c::Dictionary for Dcode0SourceSelect {
+                const WIDTH: u8 = 1;
+            }
+
+            impl Dcode0SourceSelect {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                    match self {
+                        Self::External => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Internal => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL. Its values are [`Dcode0SourceSelect`]'s.
+            pub const DCODE_0_SOURCE_SELECT: Field<Dcode0SourceSelect> =
+                match <Field>::new(Address::new(0x62, 0x13), 6, 6) {
+                    Some(field) => match field.typed() {
+                        Some(field) => field,
+                        None => panic!("the dictionary is the field's width"),
+                    },
                     None => panic!("the model's field lies in its byte"),
                 };
         }
@@ -377617,7 +377752,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXTERNAL_DCODE_1_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const EXTERNAL_DCODE_1: Field = match Field::new(Address::new(0x62, 0x14), 5, 0) {
+            pub const EXTERNAL_DCODE_1: Field = match <Field>::new(Address::new(0x62, 0x14), 5, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377625,14 +377760,54 @@ pub mod analog_i2c {
             pub const DCODE_1_SOURCE_SELECT_WIDTH: u32 = 1;
             /// Greatest field image.
             pub const DCODE_1_SOURCE_SELECT_MAX: u8 = 1;
-            /// Named image of `RFPLL_DCODE_1_SOURCE_SELECT`. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
-            pub const DCODE_1_SOURCE_SELECT_INTERNAL: u8 = 0;
-            /// Named image of `RFPLL_DCODE_1_SOURCE_SELECT`. SOURCE: ROM_REV0_PHY_SET_EXT_DCODE.
-            pub const DCODE_1_SOURCE_SELECT_EXTERNAL: u8 = 1;
-            /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const DCODE_1_SOURCE_SELECT: Field =
-                match Field::new(Address::new(0x62, 0x14), 6, 6) {
-                    Some(field) => field,
+            /// The named values of `RFPLL_DCODE_1_SOURCE_SELECT`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum Dcode1SourceSelect {
+                /// The RFPLL's internal second D-code (register 0x12) is selected.
+                ///
+                /// Code 0. SOURCE: BLOB_LIBPHY_PHY_TXIQ_CAL_INIT.
+                Internal,
+                /// The external second D-code (bits 5:0 of register 0x14) is selected.
+                ///
+                /// Code 1. SOURCE: ROM_REV0_PHY_SET_EXT_DCODE.
+                External,
+            }
+
+            impl oer_chips_family_registers_analog_i2c::Dictionary for Dcode1SourceSelect {
+                const WIDTH: u8 = 1;
+            }
+
+            impl Dcode1SourceSelect {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                    match self {
+                        Self::External => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Internal => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL. Its values are [`Dcode1SourceSelect`]'s.
+            pub const DCODE_1_SOURCE_SELECT: Field<Dcode1SourceSelect> =
+                match <Field>::new(Address::new(0x62, 0x14), 6, 6) {
+                    Some(field) => match field.typed() {
+                        Some(field) => field,
+                        None => panic!("the dictionary is the field's width"),
+                    },
                     None => panic!("the model's field lies in its byte"),
                 };
         }
@@ -377651,7 +377826,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: VENDOR_PHY_ANALOG_INITIALIZATION_CODES.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x62, 0x15), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x62, 0x15), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377675,7 +377850,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const UPDATE_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const UPDATE_ENABLE: Field = match Field::new(Address::new(0x63, 0x0), 3, 3) {
+            pub const UPDATE_ENABLE: Field = match <Field>::new(Address::new(0x63, 0x0), 3, 3) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377695,7 +377870,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const VALUE: Field = match Field::new(Address::new(0x63, 0x3), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x63, 0x3), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377715,7 +377890,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const VALUE: Field = match Field::new(Address::new(0x63, 0x4), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x63, 0x4), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377735,7 +377910,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const VALUE: Field = match Field::new(Address::new(0x63, 0x5), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x63, 0x5), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377755,7 +377930,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const LOW_MAX: u8 = 7;
             /// SOURCE: BLOB_LIBPHY_PHY_RFPLL_CHANNEL.
-            pub const LOW: Field = match Field::new(Address::new(0x63, 0x6), 2, 0) {
+            pub const LOW: Field = match <Field>::new(Address::new(0x63, 0x6), 2, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377787,7 +377962,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_DELAY_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_DELAY: Field = match Field::new(Address::new(0x66, 0x0), 3, 0) {
+            pub const IR_CAL_DELAY: Field = match <Field>::new(Address::new(0x66, 0x0), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377796,7 +377971,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_CK_DIV_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_CK_DIV: Field = match Field::new(Address::new(0x66, 0x0), 7, 4) {
+            pub const IR_CAL_CK_DIV: Field = match <Field>::new(Address::new(0x66, 0x0), 7, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377816,7 +377991,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_EXT_CAP_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_EXT_CAP: Field = match Field::new(Address::new(0x66, 0x1), 3, 0) {
+            pub const IR_CAL_EXT_CAP: Field = match <Field>::new(Address::new(0x66, 0x1), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377825,7 +378000,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_ENX_CAP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_ENX_CAP: Field = match Field::new(Address::new(0x66, 0x1), 4, 4) {
+            pub const IR_CAL_ENX_CAP: Field = match <Field>::new(Address::new(0x66, 0x1), 4, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377834,7 +378009,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_RSTB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_RSTB: Field = match Field::new(Address::new(0x66, 0x1), 5, 5) {
+            pub const IR_CAL_RSTB: Field = match <Field>::new(Address::new(0x66, 0x1), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377843,7 +378018,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_START_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_START: Field = match Field::new(Address::new(0x66, 0x1), 6, 6) {
+            pub const IR_CAL_START: Field = match <Field>::new(Address::new(0x66, 0x1), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377852,7 +378027,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const IR_CAL_UNSTOP_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const IR_CAL_UNSTOP: Field = match Field::new(Address::new(0x66, 0x1), 7, 7) {
+            pub const IR_CAL_UNSTOP: Field = match <Field>::new(Address::new(0x66, 0x1), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377872,7 +378047,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_REF_DIV_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_REF_DIV: Field = match Field::new(Address::new(0x66, 0x2), 3, 0) {
+            pub const OC_REF_DIV: Field = match <Field>::new(Address::new(0x66, 0x2), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377881,7 +378056,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DCHGP_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DCHGP: Field = match Field::new(Address::new(0x66, 0x2), 6, 4) {
+            pub const OC_DCHGP: Field = match <Field>::new(Address::new(0x66, 0x2), 6, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377901,7 +378076,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DIV_7_0_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DIV_7_0: Field = match Field::new(Address::new(0x66, 0x3), 7, 0) {
+            pub const OC_DIV_7_0: Field = match <Field>::new(Address::new(0x66, 0x3), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377921,7 +378096,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RSTB_DIV_ADC_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const RSTB_DIV_ADC: Field = match Field::new(Address::new(0x66, 0x4), 0, 0) {
+            pub const RSTB_DIV_ADC: Field = match <Field>::new(Address::new(0x66, 0x4), 0, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377930,7 +378105,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const MODE_HF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const MODE_HF: Field = match Field::new(Address::new(0x66, 0x4), 1, 1) {
+            pub const MODE_HF: Field = match <Field>::new(Address::new(0x66, 0x4), 1, 1) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377938,14 +378113,50 @@ pub mod analog_i2c {
             pub const ADC_RATE_CONFIGURATION_WIDTH: u32 = 2;
             /// Greatest field image.
             pub const ADC_RATE_CONFIGURATION_MAX: u8 = 3;
-            /// Named image of `ADC_RATE_CONFIGURATION`. SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const ADC_RATE_CONFIGURATION_HIGH: u8 = 0;
-            /// Named image of `ADC_RATE_CONFIGURATION`. SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const ADC_RATE_CONFIGURATION_LOW: u8 = 2;
-            /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const ADC_RATE_CONFIGURATION: Field =
-                match Field::new(Address::new(0x66, 0x4), 3, 2) {
-                    Some(field) => field,
+            /// The named values of `ADC_RATE_CONFIGURATION`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum AdcRateConfiguration {
+                /// Code 0. SOURCE: BLOB_LIBPHY_PHY_I2C.
+                High,
+                /// Code 2. SOURCE: BLOB_LIBPHY_PHY_I2C.
+                Low,
+            }
+
+            impl oer_chips_family_registers_analog_i2c::Dictionary for AdcRateConfiguration {
+                const WIDTH: u8 = 2;
+            }
+
+            impl AdcRateConfiguration {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                    match self {
+                        Self::High => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Low => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(2) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: BLOB_LIBPHY_PHY_I2C. Its values are [`AdcRateConfiguration`]'s.
+            pub const ADC_RATE_CONFIGURATION: Field<AdcRateConfiguration> =
+                match <Field>::new(Address::new(0x66, 0x4), 3, 2) {
+                    Some(field) => match field.typed() {
+                        Some(field) => field,
+                        None => panic!("the dictionary is the field's width"),
+                    },
                     None => panic!("the model's field lies in its byte"),
                 };
             /// Width of `I2C_BBPLL_DIV_DAC`.
@@ -377953,7 +378164,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DIV_DAC_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const DIV_DAC: Field = match Field::new(Address::new(0x66, 0x4), 4, 4) {
+            pub const DIV_DAC: Field = match <Field>::new(Address::new(0x66, 0x4), 4, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377962,7 +378173,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DIV_CPU_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const DIV_CPU: Field = match Field::new(Address::new(0x66, 0x4), 5, 5) {
+            pub const DIV_CPU: Field = match <Field>::new(Address::new(0x66, 0x4), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377982,7 +378193,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DR1_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DR1: Field = match Field::new(Address::new(0x66, 0x5), 2, 0) {
+            pub const OC_DR1: Field = match <Field>::new(Address::new(0x66, 0x5), 2, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -377991,7 +378202,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DR3_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DR3: Field = match Field::new(Address::new(0x66, 0x5), 6, 4) {
+            pub const OC_DR3: Field = match <Field>::new(Address::new(0x66, 0x5), 6, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378000,7 +378211,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EN_USB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const EN_USB: Field = match Field::new(Address::new(0x66, 0x5), 7, 7) {
+            pub const EN_USB: Field = match <Field>::new(Address::new(0x66, 0x5), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378020,7 +378231,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DHREF_SEL_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DHREF_SEL: Field = match Field::new(Address::new(0x66, 0x6), 5, 4) {
+            pub const OC_DHREF_SEL: Field = match <Field>::new(Address::new(0x66, 0x6), 5, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378029,7 +378240,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_DLREF_SEL_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_DLREF_SEL: Field = match Field::new(Address::new(0x66, 0x6), 7, 6) {
+            pub const OC_DLREF_SEL: Field = match <Field>::new(Address::new(0x66, 0x6), 7, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378049,7 +378260,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_UDF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OR_CAL_UDF: Field = match Field::new(Address::new(0x66, 0x8), 4, 4) {
+            pub const OR_CAL_UDF: Field = match <Field>::new(Address::new(0x66, 0x8), 4, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378058,7 +378269,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_OVF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OR_CAL_OVF: Field = match Field::new(Address::new(0x66, 0x8), 5, 5) {
+            pub const OR_CAL_OVF: Field = match <Field>::new(Address::new(0x66, 0x8), 5, 5) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378067,7 +378278,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_CAL_END_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OR_CAL_END: Field = match Field::new(Address::new(0x66, 0x8), 6, 6) {
+            pub const OR_CAL_END: Field = match <Field>::new(Address::new(0x66, 0x8), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378076,7 +378287,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_LOCK_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OR_LOCK: Field = match Field::new(Address::new(0x66, 0x8), 7, 7) {
+            pub const OR_LOCK: Field = match <Field>::new(Address::new(0x66, 0x8), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378096,7 +378307,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OC_VCO_DBIAS_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const OC_VCO_DBIAS: Field = match Field::new(Address::new(0x66, 0x9), 1, 0) {
+            pub const OC_VCO_DBIAS: Field = match <Field>::new(Address::new(0x66, 0x9), 1, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378116,7 +378327,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ENT_PLL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const ENT_PLL: Field = match Field::new(Address::new(0x66, 0xa), 3, 3) {
+            pub const ENT_PLL: Field = match <Field>::new(Address::new(0x66, 0xa), 3, 3) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378125,7 +378336,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const DTEST_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BBPLL.
-            pub const DTEST: Field = match Field::new(Address::new(0x66, 0xa), 5, 4) {
+            pub const DTEST: Field = match <Field>::new(Address::new(0x66, 0xa), 5, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378149,11 +378360,11 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const TX_IQ_LOOPBACK_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT.
-            pub const TX_IQ_LOOPBACK_ENABLE: Field = match Field::new(Address::new(0x67, 0x0), 6, 6)
-            {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            pub const TX_IQ_LOOPBACK_ENABLE: Field =
+                match <Field>::new(Address::new(0x67, 0x0), 6, 6) {
+                    Some(field) => field,
+                    None => panic!("the model's field lies in its byte"),
+                };
         }
 
         /// `RF_CLOSE_CONTROL`.
@@ -378170,7 +378381,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const VALUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
-            pub const VALUE: Field = match Field::new(Address::new(0x67, 0x2), 7, 0) {
+            pub const VALUE: Field = match <Field>::new(Address::new(0x67, 0x2), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378191,7 +378402,7 @@ pub mod analog_i2c {
             pub const SHARED_RX_GAIN_CALIBRATION_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const SHARED_RX_GAIN_CALIBRATION_ENABLE: Field =
-                match Field::new(Address::new(0x67, 0x3), 2, 2) {
+                match <Field>::new(Address::new(0x67, 0x3), 2, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378211,7 +378422,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x4), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x4), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378231,7 +378442,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x5), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x5), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378251,7 +378462,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x6), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x6), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378271,7 +378482,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x7), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x7), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378291,7 +378502,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0xc), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0xc), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378311,7 +378522,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0xd), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0xd), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378331,7 +378542,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0xe), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0xe), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378351,7 +378562,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0xf), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0xf), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378371,7 +378582,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x14), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x14), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378391,7 +378602,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x15), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x15), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378411,7 +378622,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x16), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x16), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378431,7 +378642,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x17), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x17), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378451,7 +378662,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x18), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x18), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378471,7 +378682,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x19), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x19), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378491,7 +378702,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x1c), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x1c), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378511,7 +378722,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x67, 0x1d), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x1d), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378532,7 +378743,7 @@ pub mod analog_i2c {
             pub const BLUETOOTH_TX_POWER_HIGH_0_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBBLE_PHY_INIT_REGISTERS.
             pub const BLUETOOTH_TX_POWER_HIGH_0: Field =
-                match Field::new(Address::new(0x67, 0x1e), 5, 0) {
+                match <Field>::new(Address::new(0x67, 0x1e), 5, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378541,7 +378752,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BIT_6_OPAQUE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BIT_6_OPAQUE: Field = match Field::new(Address::new(0x67, 0x1e), 6, 6) {
+            pub const BIT_6_OPAQUE: Field = match <Field>::new(Address::new(0x67, 0x1e), 6, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378562,7 +378773,7 @@ pub mod analog_i2c {
             pub const BLUETOOTH_TX_POWER_HIGH_1_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBBLE_PHY_INIT_REGISTERS.
             pub const BLUETOOTH_TX_POWER_HIGH_1: Field =
-                match Field::new(Address::new(0x67, 0x1f), 5, 0) {
+                match <Field>::new(Address::new(0x67, 0x1f), 5, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378591,7 +378802,7 @@ pub mod analog_i2c {
             pub const I2C_SARADC_SAR1_INIT_CODE_LSB_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const I2C_SARADC_SAR1_INIT_CODE_LSB: Field =
-                match Field::new(Address::new(0x69, 0x0), 7, 0) {
+                match <Field>::new(Address::new(0x69, 0x0), 7, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378612,7 +378823,7 @@ pub mod analog_i2c {
             pub const I2C_SARADC_SAR1_INIT_CODE_MSB_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const I2C_SARADC_SAR1_INIT_CODE_MSB: Field =
-                match Field::new(Address::new(0x69, 0x1), 3, 0) {
+                match <Field>::new(Address::new(0x69, 0x1), 3, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378633,7 +378844,7 @@ pub mod analog_i2c {
             pub const ADC_SAR1_SAMPLE_CYCLE_ADDR_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SAR1_SAMPLE_CYCLE_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x2), 2, 0) {
+                match <Field>::new(Address::new(0x69, 0x2), 2, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378642,7 +378853,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ADC_SAR1_DREF_ADDR_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
-            pub const ADC_SAR1_DREF_ADDR: Field = match Field::new(Address::new(0x69, 0x2), 6, 4) {
+            pub const ADC_SAR1_DREF_ADDR: Field = match <Field>::new(Address::new(0x69, 0x2), 6, 4)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378663,7 +378875,7 @@ pub mod analog_i2c {
             pub const ADC_SAR2_INITIAL_CODE_LOW_ADDR_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SAR2_INITIAL_CODE_LOW_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x3), 7, 0) {
+                match <Field>::new(Address::new(0x69, 0x3), 7, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378684,7 +378896,7 @@ pub mod analog_i2c {
             pub const ADC_SAR2_INITIAL_CODE_HIGH_ADDR_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SAR2_INITIAL_CODE_HIGH_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x4), 3, 0) {
+                match <Field>::new(Address::new(0x69, 0x4), 3, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378705,7 +378917,7 @@ pub mod analog_i2c {
             pub const ADC_SAR2_SAMPLE_CYCLE_ADDR_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SAR2_SAMPLE_CYCLE_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x5), 2, 0) {
+                match <Field>::new(Address::new(0x69, 0x5), 2, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378714,7 +378926,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ADC_SAR2_DREF_ADDR_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
-            pub const ADC_SAR2_DREF_ADDR: Field = match Field::new(Address::new(0x69, 0x5), 6, 4) {
+            pub const ADC_SAR2_DREF_ADDR: Field = match <Field>::new(Address::new(0x69, 0x5), 6, 4)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378734,11 +378947,11 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const I2C_SARADC_TSENS_DAC_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
-            pub const I2C_SARADC_TSENS_DAC: Field = match Field::new(Address::new(0x69, 0x6), 3, 0)
-            {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            pub const I2C_SARADC_TSENS_DAC: Field =
+                match <Field>::new(Address::new(0x69, 0x6), 3, 0) {
+                    Some(field) => field,
+                    None => panic!("the model's field lies in its byte"),
+                };
         }
 
         /// `ADC_SARADC_DTEST_RTC_ADDR`.
@@ -378756,7 +378969,7 @@ pub mod analog_i2c {
             pub const ADC_SARADC_DTEST_RTC_ADDR_MAX: u8 = 3;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SARADC_DTEST_RTC_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x7), 1, 0) {
+                match <Field>::new(Address::new(0x69, 0x7), 1, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378766,7 +378979,7 @@ pub mod analog_i2c {
             pub const ADC_SARADC_ENT_TSENS_ADDR_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const ADC_SARADC_ENT_TSENS_ADDR: Field =
-                match Field::new(Address::new(0x69, 0x7), 2, 2) {
+                match <Field>::new(Address::new(0x69, 0x7), 2, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378787,7 +379000,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_XPD_VDET_PERIF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_XPD_VDET_PERIF: Field =
-                match Field::new(Address::new(0x69, 0xa), 0, 0) {
+                match <Field>::new(Address::new(0x69, 0xa), 0, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378797,7 +379010,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_XPD_VDET_VDDPST_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_XPD_VDET_VDDPST: Field =
-                match Field::new(Address::new(0x69, 0xa), 1, 1) {
+                match <Field>::new(Address::new(0x69, 0xa), 1, 1) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378807,7 +379020,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_XPD_VDET_PLLBB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_XPD_VDET_PLLBB: Field =
-                match Field::new(Address::new(0x69, 0xa), 2, 2) {
+                match <Field>::new(Address::new(0x69, 0xa), 2, 2) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378817,7 +379030,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_XPD_VDET_PLL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_XPD_VDET_PLL: Field =
-                match Field::new(Address::new(0x69, 0xa), 3, 3) {
+                match <Field>::new(Address::new(0x69, 0xa), 3, 3) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378827,7 +379040,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_MODE_VDET_PERIF_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_MODE_VDET_PERIF: Field =
-                match Field::new(Address::new(0x69, 0xa), 4, 4) {
+                match <Field>::new(Address::new(0x69, 0xa), 4, 4) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378837,7 +379050,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_MODE_VDET_VDDPST_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_MODE_VDET_VDDPST: Field =
-                match Field::new(Address::new(0x69, 0xa), 5, 5) {
+                match <Field>::new(Address::new(0x69, 0xa), 5, 5) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378847,7 +379060,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_MODE_VDET_PLLBB_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_MODE_VDET_PLLBB: Field =
-                match Field::new(Address::new(0x69, 0xa), 6, 6) {
+                match <Field>::new(Address::new(0x69, 0xa), 6, 6) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378857,7 +379070,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_MODE_VDET_PLL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_MODE_VDET_PLL: Field =
-                match Field::new(Address::new(0x69, 0xa), 7, 7) {
+                match <Field>::new(Address::new(0x69, 0xa), 7, 7) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378878,7 +379091,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_DREF_VDET_PERIF_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_DREF_VDET_PERIF: Field =
-                match Field::new(Address::new(0x69, 0xb), 2, 0) {
+                match <Field>::new(Address::new(0x69, 0xb), 2, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378888,7 +379101,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_DREF_VDET_VDDPST_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_DREF_VDET_VDDPST: Field =
-                match Field::new(Address::new(0x69, 0xb), 6, 4) {
+                match <Field>::new(Address::new(0x69, 0xb), 6, 4) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378909,7 +379122,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_DREF_VDET_PLLBB_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_DREF_VDET_PLLBB: Field =
-                match Field::new(Address::new(0x69, 0xc), 2, 0) {
+                match <Field>::new(Address::new(0x69, 0xc), 2, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378919,7 +379132,7 @@ pub mod analog_i2c {
             pub const POWER_GLITCH_DREF_VDET_PLL_MAX: u8 = 7;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_SARADC.
             pub const POWER_GLITCH_DREF_VDET_PLL: Field =
-                match Field::new(Address::new(0x69, 0xc), 6, 4) {
+                match <Field>::new(Address::new(0x69, 0xc), 6, 4) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -378943,7 +379156,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const I2C_BIAS_DREG_1P6_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BIAS.
-            pub const I2C_BIAS_DREG_1P6: Field = match Field::new(Address::new(0x6a, 0x0), 3, 0) {
+            pub const I2C_BIAS_DREG_1P6: Field = match <Field>::new(Address::new(0x6a, 0x0), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378952,7 +379165,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const I2C_BIAS_DREG_1P1_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BIAS.
-            pub const I2C_BIAS_DREG_1P1: Field = match Field::new(Address::new(0x6a, 0x0), 7, 4) {
+            pub const I2C_BIAS_DREG_1P1: Field = match <Field>::new(Address::new(0x6a, 0x0), 7, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -378972,21 +379185,21 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const I2C_BIAS_DREG_1P1_PVT_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BIAS.
-            pub const I2C_BIAS_DREG_1P1_PVT: Field = match Field::new(Address::new(0x6a, 0x1), 3, 0)
-            {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            pub const I2C_BIAS_DREG_1P1_PVT: Field =
+                match <Field>::new(Address::new(0x6a, 0x1), 3, 0) {
+                    Some(field) => field,
+                    None => panic!("the model's field lies in its byte"),
+                };
             /// Width of `I2C_BIAS_DREG_2P2_PVT`.
             pub const I2C_BIAS_DREG_2P2_PVT_WIDTH: u32 = 4;
             /// Greatest field image.
             pub const I2C_BIAS_DREG_2P2_PVT_MAX: u8 = 15;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_BIAS.
-            pub const I2C_BIAS_DREG_2P2_PVT: Field = match Field::new(Address::new(0x6a, 0x1), 7, 4)
-            {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            pub const I2C_BIAS_DREG_2P2_PVT: Field =
+                match <Field>::new(Address::new(0x6a, 0x1), 7, 4) {
+                    Some(field) => field,
+                    None => panic!("the model's field lies in its byte"),
+                };
         }
     }
 
@@ -379007,7 +379220,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x1), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x1), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379027,7 +379240,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const TX_CAPACITOR_LOW_MAX: u8 = 15;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const TX_CAPACITOR_LOW: Field = match Field::new(Address::new(0x6b, 0x2), 3, 0) {
+            pub const TX_CAPACITOR_LOW: Field = match <Field>::new(Address::new(0x6b, 0x2), 3, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379036,7 +379249,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const TX_CAPACITOR_HIGH_MAX: u8 = 15;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const TX_CAPACITOR_HIGH: Field = match Field::new(Address::new(0x6b, 0x2), 7, 4) {
+            pub const TX_CAPACITOR_HIGH: Field = match <Field>::new(Address::new(0x6b, 0x2), 7, 4) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379057,7 +379270,7 @@ pub mod analog_i2c {
             pub const WIFI_TX_TEMPERATURE_TRACKING_0_MAX: u8 = 15;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const WIFI_TX_TEMPERATURE_TRACKING_0: Field =
-                match Field::new(Address::new(0x6b, 0x3), 3, 0) {
+                match <Field>::new(Address::new(0x6b, 0x3), 3, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -379077,7 +379290,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x4), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x4), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379097,7 +379310,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x5), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x5), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379117,7 +379330,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x6), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x6), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379138,7 +379351,7 @@ pub mod analog_i2c {
             pub const WIFI_TX_TEMPERATURE_TRACKING_1_MAX: u8 = 15;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const WIFI_TX_TEMPERATURE_TRACKING_1: Field =
-                match Field::new(Address::new(0x6b, 0x7), 3, 0) {
+                match <Field>::new(Address::new(0x6b, 0x7), 3, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -379158,7 +379371,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: VENDOR_PHY_ANALOG_INITIALIZATION_CODES.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x8), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x8), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379178,7 +379391,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0x9), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0x9), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379198,7 +379411,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_2_OPAQUE_MAX: u8 = 7;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_2_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xa), 2, 0) {
+            pub const BITS_0_2_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xa), 2, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379206,21 +379419,58 @@ pub mod analog_i2c {
             pub const PHY_SET_RATE_CLASS_WIDTH: u32 = 3;
             /// Greatest field image.
             pub const PHY_SET_RATE_CLASS_MAX: u8 = 7;
-            /// Named image of `PHY_SET_RATE_CLASS`. SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS.
-            pub const PHY_SET_RATE_CLASS_ARGUMENT_BELOW_8: u8 = 0;
-            /// Named image of `PHY_SET_RATE_CLASS`. SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS.
-            pub const PHY_SET_RATE_CLASS_ARGUMENT_AT_LEAST_8: u8 = 1;
-            /// SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS.
-            pub const PHY_SET_RATE_CLASS: Field = match Field::new(Address::new(0x6b, 0xa), 5, 3) {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            /// The named values of `PHY_SET_RATE_CLASS`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum PhySetRateClass {
+                /// Code 0. SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS.
+                ArgumentBelow8,
+                /// Code 1. SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS.
+                ArgumentAtLeast8,
+            }
+
+            impl oer_chips_family_registers_analog_i2c::Dictionary for PhySetRateClass {
+                const WIDTH: u8 = 3;
+            }
+
+            impl PhySetRateClass {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                    match self {
+                        Self::ArgumentAtLeast8 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::ArgumentBelow8 => {
+                            const {
+                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS. Its values are [`PhySetRateClass`]'s.
+            pub const PHY_SET_RATE_CLASS: Field<PhySetRateClass> =
+                match <Field>::new(Address::new(0x6b, 0xa), 5, 3) {
+                    Some(field) => match field.typed() {
+                        Some(field) => field,
+                        None => panic!("the dictionary is the field's width"),
+                    },
+                    None => panic!("the model's field lies in its byte"),
+                };
             /// Width of `BITS_6_7_OPAQUE`.
             pub const BITS_6_7_OPAQUE_WIDTH: u32 = 2;
             /// Greatest field image.
             pub const BITS_6_7_OPAQUE_MAX: u8 = 3;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_6_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xa), 7, 6) {
+            pub const BITS_6_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xa), 7, 6) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379240,7 +379490,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xb), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xb), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379260,7 +379510,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xc), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xc), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379280,7 +379530,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: VENDOR_PHY_ANALOG_INITIALIZATION_CODES.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xd), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xd), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379300,7 +379550,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const BITS_0_7_OPAQUE_MAX: u8 = 255;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const BITS_0_7_OPAQUE: Field = match Field::new(Address::new(0x6b, 0xe), 7, 0) {
+            pub const BITS_0_7_OPAQUE: Field = match <Field>::new(Address::new(0x6b, 0xe), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379320,7 +379570,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RC_CONFIGURATION_1_MAX: u8 = 31;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const RC_CONFIGURATION_1: Field = match Field::new(Address::new(0x6b, 0xf), 7, 3) {
+            pub const RC_CONFIGURATION_1: Field = match <Field>::new(Address::new(0x6b, 0xf), 7, 3)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379340,7 +379591,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RC_CONFIGURATION_0_MAX: u8 = 3;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const RC_CONFIGURATION_0: Field = match Field::new(Address::new(0x6b, 0x11), 5, 4) {
+            pub const RC_CONFIGURATION_0: Field = match <Field>::new(Address::new(0x6b, 0x11), 5, 4)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379361,7 +379613,7 @@ pub mod analog_i2c {
             pub const RC_CALIBRATION_ENABLE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const RC_CALIBRATION_ENABLE: Field =
-                match Field::new(Address::new(0x6b, 0x13), 0, 0) {
+                match <Field>::new(Address::new(0x6b, 0x13), 0, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -379370,17 +379622,18 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const RC_CALIBRATION_PULSE_MAX: u8 = 1;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const RC_CALIBRATION_PULSE: Field = match Field::new(Address::new(0x6b, 0x13), 1, 1)
-            {
-                Some(field) => field,
-                None => panic!("the model's field lies in its byte"),
-            };
+            pub const RC_CALIBRATION_PULSE: Field =
+                match <Field>::new(Address::new(0x6b, 0x13), 1, 1) {
+                    Some(field) => field,
+                    None => panic!("the model's field lies in its byte"),
+                };
             /// Width of `RC_CONFIGURATION_2`.
             pub const RC_CONFIGURATION_2_WIDTH: u32 = 4;
             /// Greatest field image.
             pub const RC_CONFIGURATION_2_MAX: u8 = 15;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
-            pub const RC_CONFIGURATION_2: Field = match Field::new(Address::new(0x6b, 0x13), 5, 2) {
+            pub const RC_CONFIGURATION_2: Field = match <Field>::new(Address::new(0x6b, 0x13), 5, 2)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379401,7 +379654,7 @@ pub mod analog_i2c {
             pub const RC_CALIBRATION_RESULT_MAX: u8 = 63;
             /// SOURCE: BLOB_LIBPHY_PHY_I2C.
             pub const RC_CALIBRATION_RESULT: Field =
-                match Field::new(Address::new(0x6b, 0x14), 5, 0) {
+                match <Field>::new(Address::new(0x6b, 0x14), 5, 0) {
                     Some(field) => field,
                     None => panic!("the model's field lies in its byte"),
                 };
@@ -379429,7 +379682,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXT_RTC_DREG_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const EXT_RTC_DREG: Field = match Field::new(Address::new(0x6d, 0x4), 4, 0) {
+            pub const EXT_RTC_DREG: Field = match <Field>::new(Address::new(0x6d, 0x4), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379438,7 +379691,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ENX_RTC_DREG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const ENX_RTC_DREG: Field = match Field::new(Address::new(0x6d, 0x4), 7, 7) {
+            pub const ENX_RTC_DREG: Field = match <Field>::new(Address::new(0x6d, 0x4), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379458,7 +379711,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXT_RTC_DREG_SLEEP_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const EXT_RTC_DREG_SLEEP: Field = match Field::new(Address::new(0x6d, 0x5), 4, 0) {
+            pub const EXT_RTC_DREG_SLEEP: Field = match <Field>::new(Address::new(0x6d, 0x5), 4, 0)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379467,7 +379721,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ENIF_RTC_DREG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const ENIF_RTC_DREG: Field = match Field::new(Address::new(0x6d, 0x5), 7, 7) {
+            pub const ENIF_RTC_DREG: Field = match <Field>::new(Address::new(0x6d, 0x5), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379487,7 +379741,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXT_DIG_DREG_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const EXT_DIG_DREG: Field = match Field::new(Address::new(0x6d, 0x6), 4, 0) {
+            pub const EXT_DIG_DREG: Field = match <Field>::new(Address::new(0x6d, 0x6), 4, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379496,7 +379750,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ENX_DIG_DREG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const ENX_DIG_DREG: Field = match Field::new(Address::new(0x6d, 0x6), 7, 7) {
+            pub const ENX_DIG_DREG: Field = match <Field>::new(Address::new(0x6d, 0x6), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379516,7 +379770,8 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const EXT_DIG_DREG_SLEEP_MAX: u8 = 31;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const EXT_DIG_DREG_SLEEP: Field = match Field::new(Address::new(0x6d, 0x7), 4, 0) {
+            pub const EXT_DIG_DREG_SLEEP: Field = match <Field>::new(Address::new(0x6d, 0x7), 4, 0)
+            {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379525,7 +379780,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const ENIF_DIG_DREG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const ENIF_DIG_DREG: Field = match Field::new(Address::new(0x6d, 0x7), 7, 7) {
+            pub const ENIF_DIG_DREG: Field = match <Field>::new(Address::new(0x6d, 0x7), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379545,7 +379800,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const OR_EN_CONT_CAL_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const OR_EN_CONT_CAL: Field = match Field::new(Address::new(0x6d, 0x9), 7, 7) {
+            pub const OR_EN_CONT_CAL: Field = match <Field>::new(Address::new(0x6d, 0x9), 7, 7) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379565,7 +379820,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const XPD_RTC_REG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const XPD_RTC_REG: Field = match Field::new(Address::new(0x6d, 0xd), 2, 2) {
+            pub const XPD_RTC_REG: Field = match <Field>::new(Address::new(0x6d, 0xd), 2, 2) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379574,7 +379829,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const XPD_DIG_REG_MAX: u8 = 1;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const XPD_DIG_REG: Field = match Field::new(Address::new(0x6d, 0xd), 3, 3) {
+            pub const XPD_DIG_REG: Field = match <Field>::new(Address::new(0x6d, 0xd), 3, 3) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };
@@ -379594,7 +379849,7 @@ pub mod analog_i2c {
             /// Greatest field image.
             pub const SCK_DCAP_MAX: u8 = 255;
             /// SOURCE: ESP_IDF_4D59230D_S31_REGI2C_DIG_REG.
-            pub const SCK_DCAP: Field = match Field::new(Address::new(0x6d, 0xe), 7, 0) {
+            pub const SCK_DCAP: Field = match <Field>::new(Address::new(0x6d, 0xe), 7, 0) {
                 Some(field) => field,
                 None => panic!("the model's field lies in its byte"),
             };

@@ -1059,8 +1059,9 @@ mod analog_bus {
         );
     }
 
-    const FIELD: Field = analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD;
-    const ROUTED_FIELD: AnalogField<Request> = match routed_field(FIELD) {
+    use analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold;
+    const FIELD: Field<I2cBodThreshold> = analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD;
+    const ROUTED_FIELD: AnalogField<Request, I2cBodThreshold> = match routed_field(FIELD) {
         Some(field) => field,
         None => panic!("a host serves the field's block"),
     };
@@ -1068,10 +1069,7 @@ mod analog_bus {
         Some(byte) => byte,
         None => panic!("a host serves the byte's block"),
     };
-    const ROUTED_PLACED: FieldValue<Request> = match ROUTED_FIELD.place(7) {
-        Some(value) => value,
-        None => panic!("the value fits the field"),
-    };
+    const ROUTED_PLACED: FieldValue<Request> = ROUTED_FIELD.place(I2cBodThreshold::Mv2400.code());
 
     /// A transaction on the bus.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]

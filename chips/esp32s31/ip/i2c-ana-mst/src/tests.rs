@@ -7,6 +7,7 @@
 
 use core::cell::Cell;
 
+use oer_chips_esp32s31_pac::analog_i2c::txrf::byte_0a_opaque::PhySetRateClass;
 use oer_chips_esp32s31_pac::{
     analog_i2c::{self, Address, Host, Request, Route},
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
@@ -85,8 +86,8 @@ fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
 }
 
 /// A field of the analog space, on its routed byte: TXRF (block 0x6b),
-/// register 0x0a, bits 5..3, on host 1.
-const FIELD: AnalogField<Request> =
+/// register 0x0a, bits 5..3, on host 1; its values are the rate classes.
+const FIELD: AnalogField<Request, PhySetRateClass> =
     match routed_field(analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS) {
         Some(field) => field,
         None => panic!("a host serves the TXRF block"),
@@ -571,7 +572,7 @@ fn a_field_write_reads_the_byte_and_writes_it_back_with_the_field_replaced() {
         |master, counter| {
             write_field(
                 Master::new(master),
-                FIELD.place(1).expect("one fits the field"),
+                FIELD.place(PhySetRateClass::ArgumentAtLeast8.code()),
                 settle(counter),
             )
         },
@@ -684,7 +685,7 @@ fn written(script: HostScript) -> (Result<(), Fault<Unsettled>>, Log) {
         let mut master = master(log, memory);
         write_field(
             Master::new(&mut master),
-            FIELD.place(1).expect("one fits the field"),
+            FIELD.place(PhySetRateClass::ArgumentAtLeast8.code()),
             settle(log.time()),
         )
     };
@@ -704,7 +705,9 @@ fn a_field_write_gives_each_command_its_own_waits() {
     assert_eq!(model.commands(), 2);
     // The read of the byte, then its write with the field replaced.
     let address = FIELD.address().address();
-    let byte = FIELD.place(1).expect("one fits the field").apply(ANSWERED);
+    let byte = FIELD
+        .place(PhySetRateClass::ArgumentAtLeast8.code())
+        .apply(ANSWERED);
     assert_eq!(
         commands(&log),
         [
@@ -794,10 +797,12 @@ impl Transaction {
         let result = match self {
             Self::ReadByte => read_byte(master, BYTE, settle).map(Some),
             Self::WriteByte => write_byte(master, BYTE, ANSWERED, settle).map(|()| None),
-            Self::WriteField => {
-                write_field(master, FIELD.place(1).expect("one fits the field"), settle)
-                    .map(|()| None)
-            }
+            Self::WriteField => write_field(
+                master,
+                FIELD.place(PhySetRateClass::ArgumentAtLeast8.code()),
+                settle,
+            )
+            .map(|()| None),
         };
         (result, log.accesses())
     }

@@ -79,6 +79,20 @@ macro_rules! routed {
     };
 }
 
+/// `$value` of its field's dictionary on the field's routed byte, built at
+/// compile time: it fits its field, so only a field of a block no host
+/// serves fails the build.
+macro_rules! routed_value {
+    ($field:expr, $value:expr) => {
+        const {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field($field) {
+                Some(field) => field.place($value.code()),
+                None => panic!("a host serves the field's block"),
+            }
+        }
+    };
+}
+
 /// The byte `$address` as the analog bus routes it, built at compile time:
 /// a byte of a block no host serves fails the build.
 macro_rules! routed_byte {
