@@ -126,6 +126,9 @@ pub enum BootFailure {
     SlowClock(SlowClockFailure),
     /// A PMA write of the entry's chain did not read back.
     Pma(PmaReadback),
+    /// The measured slow clock gives the RTC watchdog's timeout no hold
+    /// its word can carry.
+    RtcWatchdogHold,
 }
 
 /// A PMA CSR write of the entry's chain that read back another value: the
@@ -156,6 +159,7 @@ impl BootFailure {
             Self::Psram(failure) => failure.reason(),
             Self::SlowClock(failure) => failure.reason(),
             Self::Pma(_) => "pma-readback",
+            Self::RtcWatchdogHold => "rtc-watchdog-hold",
         }
     }
 

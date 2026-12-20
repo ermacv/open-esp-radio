@@ -65,6 +65,25 @@ pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
     startup_samples: 1024,
 };
 
+/// The RTC watchdog's timeout while the bootstrap runs: the reset follows
+/// this long after the bootstrap arms it, unless the hand-off disables it
+/// first. A value of the owner's policy.
+pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
+
+// The watchdog resets the chip only after the boot's deadline and the
+// failure line that reports it: the deadline's budget plus the longest an
+// early console record waits for room. A faster CPU waits shorter.
+const _: () = {
+    let deadline = oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET
+        .duration()
+        .as_micros();
+    let record =
+        oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::EARLY_RECORD_LONGEST.as_micros();
+    if RTC_WATCHDOG_TIMEOUT.as_micros() <= deadline + record {
+        panic!("the RTC watchdog's timeout lies past the boot's deadline and its failure line");
+    }
+};
+
 /// RC_SLOW's measurement against the 40 MHz crystal.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `rtc_time.c:103-111,133-144`, which polls both

@@ -116,6 +116,15 @@ impl BootProfile for S31 {
     fn hand_off_watchdogs(watchdogs: Watchdogs) {
         let _stopped = watchdogs.hand_off();
     }
+    fn arm_rtc_watchdog(
+        watchdogs: &mut Watchdogs,
+        rate: oer_chips_family_boot::slow_clock::SlowClockRate,
+    ) -> Result<(), oer_chips_family_boot::BootFailure> {
+        let hold = watchdog::rtc_watchdog_stage0_hold(rate.rate(), super::RTC_WATCHDOG_TIMEOUT)
+            .ok_or(oer_chips_family_boot::BootFailure::RtcWatchdogHold)?;
+        watchdogs.arm_rtc(hold);
+        Ok(())
+    }
     fn brownout(
         owner: &mut Self::Brownout,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,

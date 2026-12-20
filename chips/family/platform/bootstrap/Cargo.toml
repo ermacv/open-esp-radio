@@ -23,5 +23,8 @@ oer-chips-family-platform-port = { path = "../port" }
 oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
 oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
+[dev-dependencies]
+oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+
 [lints]
 workspace = true

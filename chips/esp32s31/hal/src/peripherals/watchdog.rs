@@ -66,6 +66,29 @@ const RTC_SLOW_CLOCK_HZ: u32 = 136_000;
 pub const RTC_WATCHDOG_STAGE0_HOLD: u32 =
     ((RTC_WATCHDOG_BUDGET_MS as u64 * RTC_SLOW_CLOCK_HZ as u64 / 1_000) >> 1) as u32;
 
+const MICROS_PER_SECOND: u128 = 1_000_000;
+
+/// Stage 0's hold word for a reset `timeout` after the last feed, counted
+/// on a slow clock measured at `rate`: the timeout's ticks, rounded up,
+/// shifted right by one, as [`RTC_WATCHDOG_STAGE0_HOLD`] makes its word. On
+/// a chip whose eFuse selects the longer delay the reset follows twice the
+/// timeout. `None` when the word cannot carry it.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:117-123` and `efuse_reg.h:650-659`,
+/// as for [`RTC_WATCHDOG_STAGE0_HOLD`].
+pub fn rtc_watchdog_stage0_hold(
+    rate: oer_chips_family_boot::slow_clock::Hertz,
+    timeout: oer_portable_time::Duration,
+) -> Option<u32> {
+    // A timeout of u64 microseconds times a u32 rate fits 128 bits, and
+    // adding less than a million to it cannot overflow them.
+    let product = u128::from(timeout.as_micros()).wrapping_mul(u128::from(rate.get()));
+    let ticks = product
+        .wrapping_add(MICROS_PER_SECOND - 1)
+        .checked_div(MICROS_PER_SECOND)?;
+    u32::try_from(ticks >> 1).ok()
+}
+
 /// The watchdogs' register owners, split from the root's partition.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct WatchdogRegisters {
@@ -106,3 +129,42 @@ pub type DeadlineWatchdog<C> =
 /// An armed system deadline on timer group 1's main watchdog.
 pub type DeadlineLease<C> =
     oer_chips_family_drivers_watchdog::deadline::DeadlineLease<Mwdt1Registers, C>;
+
+#[cfg(test)]
+mod hold_tests {
+    use oer_chips_family_boot::slow_clock::Hertz;
+    use oer_portable_time::Duration;
+
+    use super::{RTC_WATCHDOG_STAGE0_HOLD, rtc_watchdog_stage0_hold};
+
+    fn rate(hz: u32) -> Hertz {
+        Hertz::new(hz).expect("a rate")
+    }
+
+    #[test]
+    fn the_hold_is_the_timeout_s_ticks_at_the_measured_rate_halved() {
+        // s31-a's RC_SLOW: nine seconds are 1 365 795 ticks of 151 755 Hz.
+        assert_eq!(
+            rtc_watchdog_stage0_hold(rate(151_755), Duration::from_secs(9)),
+            Some(1_365_795 >> 1)
+        );
+        // At the vendor's approximate rate it is the runtime's constant.
+        assert_eq!(
+            rtc_watchdog_stage0_hold(rate(136_000), Duration::from_secs(9)),
+            Some(RTC_WATCHDOG_STAGE0_HOLD)
+        );
+        // A part of a tick rounds up: the reset never comes early.
+        assert_eq!(
+            rtc_watchdog_stage0_hold(rate(3), Duration::from_micros(1_000_000 / 3 * 4 + 1)),
+            Some(5 >> 1)
+        );
+    }
+
+    #[test]
+    fn a_hold_the_word_cannot_carry_is_refused() {
+        assert_eq!(
+            rtc_watchdog_stage0_hold(rate(u32::MAX), Duration::from_secs(9)),
+            None
+        );
+    }
+}

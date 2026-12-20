@@ -80,6 +80,16 @@ pub trait BootProfile: Sized {
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
     fn hand_off_watchdogs(watchdogs: Self::Watchdogs);
+    /// Arm the RTC watchdog as the bootstrap's backstop, its hold counted
+    /// on the slow clock measured at `rate`.
+    ///
+    /// # Errors
+    /// [`BootFailure::RtcWatchdogHold`](oer_chips_family_boot::BootFailure::RtcWatchdogHold)
+    /// when the rate gives the timeout no hold the chip's word carries.
+    fn arm_rtc_watchdog(
+        watchdogs: &mut Self::Watchdogs,
+        rate: oer_chips_family_boot::slow_clock::SlowClockRate,
+    ) -> Result<(), oer_chips_family_boot::BootFailure>;
     fn brownout(
         owner: &mut Self::Brownout,
         deadline: &BootDeadline<'_, Self::Monotonic>,
@@ -199,13 +209,14 @@ where
     ));
     drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
-    let watchdogs = B::take_watchdogs(watchdogs);
+    let mut watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(drivers::slow_clock::measure(
         &mut slow_clock,
         &B::SLOW_CLOCK,
         &deadline,
     ));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
+    checked::<B, _>(B::arm_rtc_watchdog(&mut watchdogs, slow_clock_rate));
     B::brownout(&mut brownout, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
@@ -250,6 +261,7 @@ where
         resources.layout,
         resources.payload,
         memory,
+        &deadline,
         |progress| match progress {
             crate::StageProgress::Psram => {
                 crate::reached::<B::Port>(BootStage::Psram);

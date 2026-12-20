@@ -532,16 +532,22 @@ impl<R: RtcWatchdogArm> RtcWatchdog<R> {
     /// then `wdt_hal_enable`, which feeds and sets `WDT_EN`,
     /// `wdt_hal_iram.c`).
     pub fn arm_rtc_reset(mut self, hold: u32) -> ArmedRtcWatchdog<R> {
-        {
-            let unlocked = Unlocked::new(&mut self.0);
-            unlocked.registers.set_stage0_hold(Access::new(), hold);
-            unlocked
-                .registers
-                .set_stage0_action(Access::new(), RtcStageAction::ResetRtc);
-            unlocked.registers.feed(Access::new());
-            unlocked.registers.set_running(Access::new(), true, false);
-        }
+        self.arm(hold);
         ArmedRtcWatchdog(self.0)
+    }
+
+    /// Arm the RTC watchdog in place, with the words and the order of
+    /// [`arm_rtc_reset`](Self::arm_rtc_reset): for an owner that keeps it
+    /// and disables it at its end, such as the bootstrap, which arms its
+    /// own backstop over the one the bootloader left.
+    pub fn arm(&mut self, hold: u32) {
+        let unlocked = Unlocked::new(&mut self.0);
+        unlocked.registers.set_stage0_hold(Access::new(), hold);
+        unlocked
+            .registers
+            .set_stage0_action(Access::new(), RtcStageAction::ResetRtc);
+        unlocked.registers.feed(Access::new());
+        unlocked.registers.set_running(Access::new(), true, false);
     }
 }
 
