@@ -1,19 +1,20 @@
-//! TRIAL (tasks/701, the form of 1ed01683; not for merge): one transmit
-//! queue as the port gives it.
+//! TRIAL (tasks/701, the form of a133f75f; not for merge): one transmit
+//! queue as the port gives it, the frame staying in its slot.
 //!
-//! The port's device holds the chain on the air and nothing else. A frame
-//! waits above the port with its record and its buffer's handle; a send
-//! gives the device the frames by value, each with its record (a small
-//! `Copy` value the engine chooses), the first by type; a settlement gives
-//! every frame back by value with its record. The queue's state is asked
-//! once, as a view of the air. A frame's buffer has its place among the
-//! port's buffers ([`Placed`]), so what is kept of a frame above the port
-//! is kept by that place.
+//! A buffer is lent to the queue once, when its frame is filled: the
+//! lending's receipt ([`FreeQueue::Receipt`]) is not copyable and lies with
+//! the frame above the port until the frame is delivered or withdrawn. A
+//! receipt has its place among the port's buffers ([`Placed`]), so a frame
+//! lies in its buffer's slot. The free queue's view alone writes into a
+//! waiting frame (Retry) and releases a buffer; a send takes the frames by
+//! reference, one at a time, and starts. While a chain is on the air no
+//! such view exists. The device keeps the chain's count and the logical
+//! queue `L` it was sent from, and answers both at its settlement.
 
 use oer_portable_bounded::Index;
 
-/// A frame's buffer and its place among the port's `N` buffers: two
-/// frames held at once have two places, a buffer having one handle.
+/// A lent buffer's receipt and its place among the port's `N` buffers:
+/// two receipts held at once have two places, a buffer being lent once.
 pub trait Placed<const N: usize> {
     /// The buffer's place.
     fn place(&self) -> Index<N>;
@@ -21,7 +22,7 @@ pub trait Placed<const N: usize> {
 
 /// The queue's air now: one view a state.
 pub enum AirNow<F, A, E> {
-    /// No chain on the air: a send may go.
+    /// No chain on the air: the free queue's view.
     Free(F),
     /// A chain on the air.
     OnAir(A),
@@ -30,23 +31,17 @@ pub enum AirNow<F, A, E> {
 }
 
 /// The air of the port `P` now, its views lent for `'p`.
-pub type AirOf<'p, P, R> = AirNow<
-    <P as OneQueuePort<R>>::Free<'p>,
-    <P as OneQueuePort<R>>::OnAir<'p>,
-    <P as OneQueuePort<R>>::Ended<'p>,
+pub type AirOf<'p, P, L> = AirNow<
+    <P as QueuePort<L>>::Free<'p>,
+    <P as QueuePort<L>>::OnAir<'p>,
+    <P as QueuePort<L>>::Ended<'p>,
 >;
 
-/// A port of one transmit queue whose frames carry the record `R`.
-pub trait OneQueuePort<R: Copy> {
-    /// A frame's buffer, laid out: its handle.
-    type Frame;
-    /// What the engine may write in a frame it holds, beside the air's
-    /// view.
-    type Access<'p>: FrameAccess<Self::Frame>
-    where
-        Self: 'p;
-    /// The free air.
-    type Free<'p>: FreeAir<R, Frame = Self::Frame, OnAir = Self::OnAir<'p>>
+/// A port of one transmit queue whose chains are sent from a logical
+/// queue named `L`.
+pub trait QueuePort<L: Copy> {
+    /// The free queue.
+    type Free<'p>: FreeQueue<L, OnAir = Self::OnAir<'p>>
     where
         Self: 'p;
     /// A chain on the air.
@@ -54,37 +49,46 @@ pub trait OneQueuePort<R: Copy> {
     where
         Self: 'p;
     /// The ended chain.
-    type Ended<'p>: EndedChain<R, Frame = Self::Frame, Free = Self::Free<'p>>
+    type Ended<'p>: EndedChain<L, Free = Self::Free<'p>>
     where
         Self: 'p;
 
-    /// The frames' access and the air now.
-    fn queue(&mut self) -> (Self::Access<'_>, AirOf<'_, Self, R>);
+    /// The air now.
+    fn queue(&mut self) -> AirOf<'_, Self, L>;
 }
 
-/// What the engine writes in a frame it holds.
-pub trait FrameAccess<H> {
-    /// Ready a frame the hardware sent for another send: its Retry bit set
-    /// (IEEE 802.11-2020 9.2.4.1.6), its descriptor given back to the
-    /// hardware.
-    fn mark_retry(&self, frame: &mut H);
-}
-
-/// The free air's transitions.
-pub trait FreeAir<R> {
-    /// A frame's buffer.
-    type Frame;
+/// The free queue's view: what writes into a waiting frame, releases a
+/// buffer and starts a chain.
+pub trait FreeQueue<L>: Sized {
+    /// The receipt of a buffer lent to this queue.
+    type Receipt;
+    /// A buffer the CPU holds.
+    type Handle;
     /// The chain on the air.
     type OnAir;
-    /// Send `first` alone, as a single.
-    fn send_single(self, first: (Self::Frame, R)) -> Self::OnAir;
+
+    /// Ready a frame the hardware sent for another send: its Retry bit set
+    /// (IEEE 802.11-2020 9.2.4.1.6).
+    fn mark_retry(&mut self, frame: &Self::Receipt);
+
+    /// The buffer of a frame that leaves the queue (delivered or
+    /// withdrawn) back to the CPU: no chain runs, so the hardware does not
+    /// read it.
+    fn release(&mut self, frame: Self::Receipt) -> Self::Handle;
+
+    /// Send `first` alone, as a single, from the logical queue `queue`.
+    fn send_single(self, queue: L, first: &Self::Receipt) -> Self::OnAir;
+
     /// Send `first` and every frame of `rest`, in their order, as one
-    /// aggregate PPDU.
-    fn send_aggregate(
+    /// aggregate PPDU from the logical queue `queue`.
+    fn send_aggregate<'f>(
         self,
-        first: (Self::Frame, R),
-        rest: impl Iterator<Item = (Self::Frame, R)>,
-    ) -> Self::OnAir;
+        queue: L,
+        first: &'f Self::Receipt,
+        rest: impl Iterator<Item = &'f Self::Receipt>,
+    ) -> Self::OnAir
+    where
+        Self::Receipt: 'f;
 }
 
 /// A chain on the air.
@@ -99,19 +103,27 @@ pub trait OnAirChain: Sized {
     fn ended(self) -> Result<Self::Ended, Self>;
 }
 
+/// What a settlement answers: the free queue, how many frames the chain
+/// had and the logical queue it was sent from.
+pub struct Settled<F, L> {
+    /// The free queue's view.
+    pub free: F,
+    /// The chain's frames.
+    pub count: usize,
+    /// The logical queue the chain was sent from.
+    pub queue: L,
+}
+
 /// The ended chain.
-pub trait EndedChain<R>: Sized {
-    /// A frame's buffer.
-    type Frame;
-    /// The free air.
+pub trait EndedChain<L>: Sized {
+    /// The free queue.
     type Free;
-    /// Every frame of the chain back to `each` with its record, in an
-    /// order of the port's, under the hardware's proof; the air free.
+    /// The chain detached under the hardware's proof: the free queue, the
+    /// chain's count and its logical queue.
     ///
     /// # Errors
     ///
     /// The view back when the hardware held the chain, which it must not
-    /// do: nothing given, every record kept with its frame, the port's
-    /// indication raised, the air ended until the stop.
-    fn settle(self, each: impl FnMut(Self::Frame, R)) -> Result<Self::Free, Self>;
+    /// do: the port's indication raised, the air ended until the stop.
+    fn settle(self) -> Result<Settled<Self::Free, L>, Self>;
 }

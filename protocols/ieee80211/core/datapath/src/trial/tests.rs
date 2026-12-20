@@ -1,61 +1,70 @@
-//! The book over a model of one transmit queue's port, which gives a
-//! chain's frames back in their buffers' order, as the device does.
+//! The book over a model of one transmit queue's port: the frames stay in
+//! their slots and the device keeps only the chain's count and logical
+//! queue.
 
 use super::*;
+use oer_protocols_ieee80211_contracts_port::trial::AirOf;
 use std::collections::VecDeque;
 use std::vec::Vec;
 
-const CAP: usize = 6;
 const Q: usize = 2;
-type R = Record<Q>;
-
 const A: Index<Q> = Index::constant::<0>();
 const B: Index<Q> = Index::constant::<1>();
 
-/// A frame's buffer in the model: its place, which MSDU, and whether its
-/// Retry bit was set.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Body<const N: usize> {
-    place: Index<N>,
-    msdu: u16,
-    retry: bool,
-}
+/// A lending's receipt in the model: not copyable, its buffer's place.
+#[derive(Debug, Eq, PartialEq)]
+struct Lent<const N: usize>(Index<N>);
 
-impl<const N: usize> Placed<N> for Body<N> {
+impl<const N: usize> Placed<N> for Lent<N> {
     fn place(&self) -> Index<N> {
-        self.place
+        self.0
     }
 }
 
-/// What a send gave the port: the MSDUs and whether each was a retry.
+/// A buffer the CPU holds in the model.
+#[derive(Debug, Eq, PartialEq)]
+struct Held<const N: usize>(Index<N>);
+
+/// What a buffer holds in the model: its MSDU, its Retry bit and how many
+/// times it went since it was lent.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Bytes {
+    msdu: u16,
+    retry: bool,
+    sends: u8,
+}
+
+/// What a send gave the device: each frame's MSDU and Retry bit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Sent {
     Single((u16, bool)),
     Aggregate(Vec<(u16, bool)>),
 }
 
+/// The device's air: the chain's count and logical queue, and what the
+/// model keeps to check that nothing changes on the air.
 enum ModelAir<const N: usize> {
     Free,
-    OnAir(Vec<(Body<N>, R)>),
-    Ended(Vec<(Body<N>, R)>),
+    OnAir(usize, Index<Q>, Vec<(Index<N>, Bytes)>),
+    Ended(usize, Index<Q>, Vec<(Index<N>, Bytes)>),
 }
 
-/// Whether the hardware ends the chain on the next look.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Ending {
     Now,
     Later,
 }
 
-/// Whether the hardware lets the ended chain go at a settlement.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Detach {
     Lets,
     Holds,
 }
 
-/// The port's model.
 struct Model<const N: usize> {
+    buffers: [Bytes; N],
+    /// Which buffers are lent: the model's check of the receipts.
+    lent: [bool; N],
     air: ModelAir<N>,
     sent: Vec<Sent>,
     ending: Ending,
@@ -63,67 +72,111 @@ struct Model<const N: usize> {
 }
 
 impl<const N: usize> Model<N> {
-    const fn new() -> Self {
+    fn new() -> Self {
         Self {
+            buffers: [Bytes::default(); N],
+            lent: [false; N],
             air: ModelAir::Free,
             sent: Vec::new(),
             ending: Ending::Now,
             detach: Detach::Lets,
         }
     }
+
+    /// A held buffer laid out with `msdu` and lent: its receipt.
+    fn lend(&mut self, held: Held<N>, msdu: u16) -> Lent<N> {
+        let at = held.0;
+        assert!(!at.read(&self.lent), "a held buffer is not lent");
+        *at.slot(&mut self.buffers) = Bytes {
+            msdu,
+            retry: false,
+            sends: 0,
+        };
+        *at.slot(&mut self.lent) = true;
+        Lent(at)
+    }
+
+    /// A frame of the chain going on the air: it was sent before exactly
+    /// when its Retry bit is set.
+    fn going(&mut self, frame: &Lent<N>) -> (Index<N>, Bytes) {
+        let at = frame.0;
+        assert!(at.read(&self.lent), "a sent frame's buffer is lent");
+        let bytes = at.slot(&mut self.buffers);
+        assert_eq!(
+            bytes.retry,
+            bytes.sends > 0,
+            "Retry only on a frame sent again"
+        );
+        bytes.sends = bytes.sends.saturating_add(1);
+        (at, *bytes)
+    }
+
+    /// The chain's buffers unchanged since the send.
+    fn unchanged(&self, chain: &[(Index<N>, Bytes)]) {
+        for (at, bytes) in chain {
+            assert_eq!(at.read(&self.buffers), *bytes, "no byte changes on the air");
+        }
+    }
 }
 
-struct Access;
 struct Free<'p, const N: usize>(&'p mut Model<N>);
 struct OnAir<'p, const N: usize>(&'p mut Model<N>);
 struct Ended<'p, const N: usize>(&'p mut Model<N>);
 
-impl<const N: usize> OneQueuePort<R> for Model<N> {
-    type Frame = Body<N>;
-    type Access<'p> = Access;
+impl<const N: usize> QueuePort<Index<Q>> for Model<N> {
     type Free<'p> = Free<'p, N>;
     type OnAir<'p> = OnAir<'p, N>;
     type Ended<'p> = Ended<'p, N>;
 
-    fn queue(&mut self) -> (Access, AirNow<Free<'_, N>, OnAir<'_, N>, Ended<'_, N>>) {
-        let air = match self.air {
+    fn queue(&mut self) -> AirOf<'_, Self, Index<Q>> {
+        match self.air {
             ModelAir::Free => AirNow::Free(Free(self)),
-            ModelAir::OnAir(_) => AirNow::OnAir(OnAir(self)),
-            ModelAir::Ended(_) => AirNow::Ended(Ended(self)),
-        };
-        (Access, air)
+            ModelAir::OnAir(..) => AirNow::OnAir(OnAir(self)),
+            ModelAir::Ended(..) => AirNow::Ended(Ended(self)),
+        }
     }
 }
 
-impl<const N: usize> FrameAccess<Body<N>> for Access {
-    fn mark_retry(&self, frame: &mut Body<N>) {
-        frame.retry = true;
-    }
-}
-
-impl<'p, const N: usize> FreeAir<R> for Free<'p, N> {
-    type Frame = Body<N>;
+impl<'p, const N: usize> FreeQueue<Index<Q>> for Free<'p, N> {
+    type Receipt = Lent<N>;
+    type Handle = Held<N>;
     type OnAir = OnAir<'p, N>;
 
-    fn send_single(self, first: (Body<N>, R)) -> OnAir<'p, N> {
+    fn mark_retry(&mut self, frame: &Lent<N>) {
+        assert!(frame.0.read(&self.0.lent));
+        frame.0.slot(&mut self.0.buffers).retry = true;
+    }
+
+    fn release(&mut self, frame: Lent<N>) -> Held<N> {
+        let lent = frame.0.slot(&mut self.0.lent);
+        assert!(*lent, "a released buffer was lent");
+        *lent = false;
+        Held(frame.0)
+    }
+
+    fn send_single(self, queue: Index<Q>, first: &Lent<N>) -> OnAir<'p, N> {
+        let going = self.0.going(first);
         self.0
             .sent
-            .push(Sent::Single((first.0.msdu, first.0.retry)));
-        self.0.air = ModelAir::OnAir(std::vec![first]);
+            .push(Sent::Single((going.1.msdu, going.1.retry)));
+        self.0.air = ModelAir::OnAir(1, queue, std::vec![going]);
         OnAir(self.0)
     }
 
-    fn send_aggregate(
+    fn send_aggregate<'f>(
         self,
-        first: (Body<N>, R),
-        rest: impl Iterator<Item = (Body<N>, R)>,
+        queue: Index<Q>,
+        first: &'f Lent<N>,
+        rest: impl Iterator<Item = &'f Lent<N>>,
     ) -> OnAir<'p, N> {
-        let mut chain = std::vec![first];
-        chain.extend(rest);
+        let mut chain = std::vec![self.0.going(first)];
+        for frame in rest {
+            chain.push(self.0.going(frame));
+        }
         self.0.sent.push(Sent::Aggregate(
-            chain.iter().map(|(b, _)| (b.msdu, b.retry)).collect(),
+            chain.iter().map(|(_, b)| (b.msdu, b.retry)).collect(),
         ));
-        self.0.air = ModelAir::OnAir(chain);
+        self.0.air = ModelAir::OnAir(chain.len(), queue, chain);
         OnAir(self.0)
     }
 }
@@ -132,151 +185,147 @@ impl<'p, const N: usize> OnAirChain for OnAir<'p, N> {
     type Ended = Ended<'p, N>;
 
     fn ended(self) -> Result<Ended<'p, N>, Self> {
-        if let Ending::Later = self.0.ending {
+        if self.0.ending == Ending::Later {
             return Err(self);
         }
-        let ModelAir::OnAir(chain) = &mut self.0.air else {
-            return Err(self);
-        };
-        let chain = core::mem::take(chain);
-        self.0.air = ModelAir::Ended(chain);
-        Ok(Ended(self.0))
+        match core::mem::replace(&mut self.0.air, ModelAir::Free) {
+            ModelAir::OnAir(count, queue, chain) => {
+                self.0.unchanged(&chain);
+                self.0.air = ModelAir::Ended(count, queue, chain);
+                Ok(Ended(self.0))
+            }
+            other => {
+                self.0.air = other;
+                Err(self)
+            }
+        }
     }
 }
 
-impl<'p, const N: usize> EndedChain<R> for Ended<'p, N> {
-    type Frame = Body<N>;
+impl<'p, const N: usize> EndedChain<Index<Q>> for Ended<'p, N> {
     type Free = Free<'p, N>;
 
-    fn settle(self, mut each: impl FnMut(Body<N>, R)) -> Result<Free<'p, N>, Self> {
-        if let Detach::Holds = self.0.detach {
+    fn settle(self) -> Result<Settled<Free<'p, N>, Index<Q>>, Self> {
+        if self.0.detach == Detach::Holds {
             return Err(self);
         }
-        let ModelAir::Ended(chain) = &mut self.0.air else {
-            return Err(self);
-        };
-        let mut chain = core::mem::take(chain);
-        self.0.air = ModelAir::Free;
-        // The device's order: the buffers'.
-        chain.sort_by_key(|(body, _)| body.place.get());
-        for (frame, record) in chain {
-            each(frame, record);
+        match core::mem::replace(&mut self.0.air, ModelAir::Free) {
+            ModelAir::Ended(count, queue, chain) => {
+                self.0.unchanged(&chain);
+                Ok(Settled {
+                    free: Free(self.0),
+                    count,
+                    queue,
+                })
+            }
+            other => {
+                self.0.air = other;
+                Err(self)
+            }
         }
-        Ok(Free(self.0))
     }
 }
 
-/// The buffers and the MSDUs a test fills from.
+/// The CPU's buffers and the next MSDU of each queue.
 struct Feed<const N: usize> {
-    free: Vec<Index<N>>,
+    held: Vec<Held<N>>,
     next: [u16; Q],
 }
 
 impl<const N: usize> Feed<N> {
-    /// Every buffer free, in the order given.
+    /// Every buffer held, taken in the order given.
     fn new(order: impl IntoIterator<Item = usize>) -> Self {
-        let mut free: Vec<Index<N>> = order
+        let mut held: Vec<Held<N>> = order
             .into_iter()
-            .map(|at| Index::new(at).expect("a buffer of the arena"))
+            .map(|at| Held(Index::new(at).expect("a buffer of the arena")))
             .collect();
-        free.reverse();
-        Self { free, next: [0; Q] }
+        held.reverse();
+        Self { held, next: [0; Q] }
     }
 
-    /// The next MSDU of `queue` filled into its next free buffer, if one is
-    /// free: its number.
-    fn fill(&mut self, book: &mut Book<Body<N>, N, Q>, queue: Index<Q>) -> Option<u16> {
-        let place = self.free.pop()?;
+    /// The next MSDU of `queue` laid out in the next held buffer, lent and
+    /// filled, if a buffer is held: its number.
+    fn fill(
+        &mut self,
+        model: &mut Model<N>,
+        book: &mut Book<Lent<N>, N, Q>,
+        queue: Index<Q>,
+    ) -> Option<u16> {
+        let held = self.held.pop()?;
         let msdu = queue.read(&self.next);
         *queue.slot(&mut self.next) = msdu + 1;
+        let receipt = model.lend(held, msdu);
         book.fill(
             queue,
-            msdu,
-            msdu,
-            Body {
-                place,
+            Record {
                 msdu,
-                retry: false,
+                sequence: msdu,
             },
+            receipt,
         );
         Some(msdu)
     }
 }
 
-fn waiting<const N: usize>(book: &Book<Body<N>, N, Q>, queue: Index<Q>) -> Vec<u16> {
-    book.waiting(queue).map(|r| r.msdu).collect()
+fn records<const N: usize>(book: &Book<Lent<N>, N, Q>, queue: Index<Q>) -> Vec<u16> {
+    book.records(queue).map(|r| r.msdu).collect()
 }
 
 /// A settlement where `delivered` names the delivered MSDUs: the MSDUs
-/// done, the buffers home.
+/// done, their buffers back to `feed`.
 fn settle_with<const N: usize>(
     model: &mut Model<N>,
-    book: &mut Book<Body<N>, N, Q>,
+    book: &mut Book<Lent<N>, N, Q>,
     feed: &mut Feed<N>,
-    out: Out<Q>,
     delivered: impl Fn(u16) -> bool,
-) -> Result<Vec<u16>, NotSettled<Q>> {
+) -> Result<Vec<u16>, NotSettled> {
     let mut done = Vec::new();
     settle(
         model,
         book,
-        out,
         |r| delivered(r.msdu),
-        // A settlement ends a frame only as delivered: the others count
-        // as missing from `done`.
-        |r, outcome| {
-            if outcome == Outcome::Delivered {
-                done.push(r.msdu);
-            }
+        |r, held| {
+            done.push(r.msdu);
+            feed.held.push(held);
         },
-        |frame| feed.free.push(frame.place),
     )?;
     Ok(done)
 }
 
-fn sent<const Q2: usize>(published: Published<Q2>) -> Out<Q2> {
-    match published {
-        Published::Sent(out) => out,
-        other => panic!("nothing went: {other:?}"),
-    }
-}
-
 #[test]
 fn a_fill_answers_nothing_and_each_queue_keeps_its_own_order() {
-    let mut model = Model::<CAP>::new();
+    let mut model = Model::<6>::new();
     let mut book = Book::new();
     let mut feed = Feed::new([5, 0, 3, 1, 4, 2]);
     for queue in [A, B, A, A, B, A] {
-        assert!(feed.fill(&mut book, queue).is_some());
+        assert!(feed.fill(&mut model, &mut book, queue).is_some());
     }
-    assert_eq!(waiting(&book, A), [0, 1, 2, 3]);
-    assert_eq!(waiting(&book, B), [0, 1]);
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |_| Joins::Yes));
-    assert_eq!(out.count(), 4);
-    assert_eq!(waiting(&book, A), Vec::<u16>::new());
-    assert_eq!(waiting(&book, B), [0, 1]);
+    assert_eq!(records(&book, A), [0, 1, 2, 3]);
+    assert_eq!(records(&book, B), [0, 1]);
 }
 
 #[test]
-fn kept_frames_go_back_in_front_in_the_order_they_went_not_the_buffers() {
-    let mut model = Model::<CAP>::new();
+fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
+    let mut model = Model::<6>::new();
     let mut book = Book::new();
     // MSDU 0 in buffer 4, 1 in 2, 2 in 0, 3 in 5, 4 in 1.
     let mut feed = Feed::new([4, 2, 0, 5, 1, 3]);
     for _ in 0..5 {
-        assert!(feed.fill(&mut book, A).is_some());
+        assert!(feed.fill(&mut model, &mut book, A).is_some());
     }
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |r| {
+    let published = publish_aggregate(&mut model, &book, A, |r| {
         if r.msdu < 4 { Joins::Yes } else { Joins::No }
-    }));
+    });
+    assert_eq!(published, Published::Sent);
     // A younger frame comes while the chain is on the air.
-    assert_eq!(feed.fill(&mut book, A), Some(5));
-    // The device gives back 2 (buffer 0), 1 (buffer 2), 0 (buffer 4), 3
-    // (buffer 5); 1 is delivered.
-    let done = settle_with(&mut model, &mut book, &mut feed, out, |m| m == 1).unwrap();
+    assert_eq!(feed.fill(&mut model, &mut book, A), Some(5));
+    let done = settle_with(&mut model, &mut book, &mut feed, |m| m == 1).unwrap();
     assert_eq!(done, [1]);
-    assert_eq!(waiting(&book, A), [0, 2, 3, 4, 5]);
-    let _out = sent(publish_aggregate(&mut model, &mut book, A, |_| Joins::Yes));
+    assert_eq!(records(&book, A), [0, 2, 3, 4, 5]);
+    assert_eq!(
+        publish_aggregate(&mut model, &book, A, |_| Joins::Yes),
+        Published::Sent
+    );
     assert_eq!(
         model.sent.last(),
         Some(&Sent::Aggregate(std::vec![
@@ -291,34 +340,44 @@ fn kept_frames_go_back_in_front_in_the_order_they_went_not_the_buffers() {
 
 #[test]
 fn a_queue_that_cannot_go_holds_no_other() {
+    const CAP: usize = 6;
     let mut model = Model::<CAP>::new();
     let mut book = Book::new();
     let mut feed = Feed::new(0..CAP);
     // Queue A: two frames, the first sent and kept; A is never sent again.
-    assert_eq!(feed.fill(&mut book, A), Some(0));
-    assert_eq!(feed.fill(&mut book, A), Some(1));
-    let out = sent(publish_single(&mut model, &mut book, A));
-    let done = settle_with(&mut model, &mut book, &mut feed, out, |_| false).unwrap();
-    assert!(done.is_empty());
+    assert_eq!(feed.fill(&mut model, &mut book, A), Some(0));
+    assert_eq!(feed.fill(&mut model, &mut book, A), Some(1));
+    assert_eq!(publish_single(&mut model, &book, A), Published::Sent);
+    assert!(
+        settle_with(&mut model, &mut book, &mut feed, |_| false)
+            .unwrap()
+            .is_empty()
+    );
     // Queue B: every other buffer, filled, published and settled, more
-    // rounds than there are places.
+    // rounds than there are slots.
     let mut delivered = Vec::new();
     for _ in 0..3 * CAP {
-        while feed.fill(&mut book, B).is_some() {}
-        let out = sent(publish_aggregate(&mut model, &mut book, B, |_| Joins::Yes));
-        assert_eq!(out.count(), CAP - 2);
-        delivered.extend(settle_with(&mut model, &mut book, &mut feed, out, |_| true).unwrap());
+        while feed.fill(&mut model, &mut book, B).is_some() {}
+        assert_eq!(
+            publish_aggregate(&mut model, &book, B, |_| Joins::Yes),
+            Published::Sent
+        );
+        let Some(Sent::Aggregate(chain)) = model.sent.last() else {
+            panic!("an aggregate went")
+        };
+        assert_eq!(chain.len(), CAP - 2);
+        delivered.extend(settle_with(&mut model, &mut book, &mut feed, |_| true).unwrap());
     }
-    // Delivered in the buffers' order a round, every MSDU of B once.
-    delivered.sort_unstable();
     assert_eq!(
         delivered,
         (0..(3 * CAP * (CAP - 2)) as u16).collect::<Vec<_>>()
     );
-    assert_eq!(waiting(&book, A), [0, 1]);
-    assert!(waiting(&book, B).is_empty());
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |_| Joins::Yes));
-    assert_eq!(out.count(), 2);
+    assert_eq!(records(&book, A), [0, 1]);
+    assert!(records(&book, B).is_empty());
+    assert_eq!(
+        publish_aggregate(&mut model, &book, A, |_| Joins::Yes),
+        Published::Sent
+    );
     assert_eq!(
         model.sent.last(),
         Some(&Sent::Aggregate(std::vec![(0, true), (1, false)]))
@@ -326,76 +385,67 @@ fn a_queue_that_cannot_go_holds_no_other() {
 }
 
 #[test]
-fn a_chain_still_on_the_air_or_held_returns_its_out_and_takes_nothing() {
-    let mut model = Model::<CAP>::new();
+fn a_chain_out_refuses_a_send_a_withdrawal_and_its_settlement_until_it_is_free() {
+    let mut model = Model::<6>::new();
     let mut book = Book::new();
-    let mut feed = Feed::new(0..CAP);
+    let mut feed = Feed::new(0..6);
     for _ in 0..3 {
-        assert!(feed.fill(&mut book, A).is_some());
+        assert!(feed.fill(&mut model, &mut book, A).is_some());
     }
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |_| Joins::Yes));
-    assert_eq!(publish_single(&mut model, &mut book, B), Published::Busy);
+    assert_eq!(
+        settle_with(&mut model, &mut book, &mut feed, |_| true),
+        Err(NotSettled::Free)
+    );
+    assert_eq!(
+        publish_aggregate(&mut model, &book, A, |_| Joins::Yes),
+        Published::Sent
+    );
+    assert_eq!(publish_single(&mut model, &book, B), Published::Busy);
+    assert_eq!(
+        withdraw(&mut model, &mut book, A, |r| r.msdu == 2),
+        Withdrawn::Busy
+    );
     model.ending = Ending::Later;
-    let Err(NotSettled::OnAir(out)) = settle_with(&mut model, &mut book, &mut feed, out, |_| true)
-    else {
-        panic!("on the air")
-    };
+    assert_eq!(
+        settle_with(&mut model, &mut book, &mut feed, |_| true),
+        Err(NotSettled::OnAir)
+    );
     model.ending = Ending::Now;
     model.detach = Detach::Holds;
-    let Err(NotSettled::Held(out)) = settle_with(&mut model, &mut book, &mut feed, out, |_| true)
-    else {
-        panic!("held")
-    };
+    assert_eq!(
+        settle_with(&mut model, &mut book, &mut feed, |_| true),
+        Err(NotSettled::Held)
+    );
     model.detach = Detach::Lets;
-    let done = settle_with(&mut model, &mut book, &mut feed, out, |_| true).unwrap();
-    assert_eq!(done, [0, 1, 2]);
+    assert_eq!(
+        settle_with(&mut model, &mut book, &mut feed, |_| true),
+        Ok(std::vec![0, 1, 2])
+    );
+    assert!(records(&book, A).is_empty());
 }
 
 #[test]
-fn an_abort_gives_its_frames_back_through_a_settlement() {
-    let mut book = Book::<Body<CAP>, CAP, Q>::new();
-    let mut feed = Feed::new(0..CAP);
-    let mut model = Model::<CAP>::new();
-    for _ in 0..3 {
-        assert!(feed.fill(&mut book, A).is_some());
-    }
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |_| Joins::Yes));
-    let ModelAir::OnAir(chain) = core::mem::replace(&mut model.air, ModelAir::Free) else {
-        panic!("on the air")
-    };
-    let mut settlement = book.settlement(out);
-    for (frame, record) in chain {
-        settlement.keep(frame, record);
-    }
-    settlement.finish();
-    assert_eq!(waiting(&book, A), [0, 1, 2]);
-}
-
-#[test]
-fn a_withdrawal_takes_a_waiting_frame_and_leaves_the_chain_on_the_air_in_front() {
-    let mut model = Model::<CAP>::new();
+fn a_withdrawal_takes_a_waiting_frame_through_the_free_queue_and_keeps_the_tail() {
+    let mut model = Model::<6>::new();
     let mut book = Book::new();
-    let mut feed = Feed::new(0..CAP);
+    let mut feed = Feed::new(0..6);
     for _ in 0..5 {
-        assert!(feed.fill(&mut book, A).is_some());
+        assert!(feed.fill(&mut model, &mut book, A).is_some());
     }
-    let out = sent(publish_aggregate(&mut model, &mut book, A, |r| {
-        if r.msdu < 2 { Joins::Yes } else { Joins::No }
-    }));
-    let (record, frame) = book.withdraw(A, |r| r.msdu == 3).unwrap();
-    assert_eq!((record.msdu, frame.msdu), (3, 3));
-    assert!(book.withdraw(A, |r| r.msdu == 0).is_none());
-    assert_eq!(waiting(&book, A), [2, 4]);
-    let done = settle_with(&mut model, &mut book, &mut feed, out, |m| m == 1).unwrap();
-    assert_eq!(done, [1]);
-    assert_eq!(waiting(&book, A), [0, 2, 4]);
-    let mut all = Vec::new();
-    book.withdraw_all(A, |r, _| all.push(r.msdu));
-    assert_eq!(all, [0, 2, 4]);
-    assert!(waiting(&book, A).is_empty());
-    // The tail is right after a withdrawal: a fill goes after the rest.
-    assert_eq!(feed.fill(&mut book, A), Some(5));
-    assert_eq!(waiting(&book, A), [5]);
+    let Withdrawn::Taken(record, held) = withdraw(&mut model, &mut book, A, |r| r.msdu == 4) else {
+        panic!("taken")
+    };
+    assert_eq!((record.msdu, &held), (4, &Held(Index::constant::<4>())));
+    assert_eq!(
+        withdraw(&mut model, &mut book, A, |r| r.msdu == 9),
+        Withdrawn::None
+    );
+    assert_eq!(records(&book, A), [0, 1, 2, 3]);
+    // The tail is right after a withdrawal of the last: a fill goes after
+    // the rest.
+    feed.held.push(held);
+    assert_eq!(feed.fill(&mut model, &mut book, A), Some(5));
+    assert_eq!(records(&book, A), [0, 1, 2, 3, 5]);
 }
 
 /// One operation of the enumeration.
@@ -426,19 +476,21 @@ const STEPS: [Step; 12] = [
     Step::HoldDetach,
 ];
 
+/// Four buffers in the enumeration.
+const E: usize = 4;
+
 /// The enumeration's world: the book and its port, and what the frames
 /// should be, kept apart from the book.
 struct World {
-    model: Model<4>,
-    book: Book<Body<4>, 4, Q>,
-    feed: Feed<4>,
-    out: Option<Out<Q>>,
-    /// Each queue's waiting MSDUs, oldest first.
+    model: Model<E>,
+    book: Book<Lent<E>, E, Q>,
+    feed: Feed<E>,
+    /// Each queue's frames in the book, oldest first.
     expected: [VecDeque<u16>; Q],
-    /// The queue and MSDUs on the air, in the order they went.
-    on_air: Option<(Index<Q>, Vec<u16>)>,
-    /// Every MSDU that ended, by queue.
-    ended: [Vec<u16>; Q],
+    /// The queue and count of the chain out.
+    out: Option<(Index<Q>, usize)>,
+    /// Every MSDU that left the book, by queue.
+    left: [Vec<u16>; Q],
 }
 
 impl World {
@@ -446,89 +498,96 @@ impl World {
         Self {
             model: Model::new(),
             book: Book::new(),
-            feed: Feed::new(0..4),
-            out: None,
+            feed: Feed::new(0..E),
             expected: [VecDeque::new(), VecDeque::new()],
-            on_air: None,
-            ended: [Vec::new(), Vec::new()],
+            out: None,
+            left: [Vec::new(), Vec::new()],
         }
     }
 
     fn publish(&mut self, queue: Index<Q>, most: usize) {
-        let published = match most {
-            1 => publish_single(&mut self.model, &mut self.book, queue),
-            _ => {
-                let mut joined = 0;
-                publish_aggregate(&mut self.model, &mut self.book, queue, |_| {
-                    joined += 1;
-                    if joined <= most {
-                        Joins::Yes
-                    } else {
-                        Joins::No
-                    }
-                })
-            }
+        let published = if most == 1 {
+            publish_single(&mut self.model, &self.book, queue)
+        } else {
+            let mut joined = 0;
+            publish_aggregate(&mut self.model, &self.book, queue, |_| {
+                joined += 1;
+                if joined <= most {
+                    Joins::Yes
+                } else {
+                    Joins::No
+                }
+            })
         };
-        let waiting = queue.slot(&mut self.expected);
-        match (published, &self.on_air) {
+        let frames = queue.entry(&self.expected);
+        match (published, self.out) {
             (Published::Busy, Some(_)) => {}
-            (Published::Nothing, None) => assert!(waiting.is_empty()),
-            (Published::Sent(out), None) => {
-                assert_eq!(out.queue(), queue);
-                let went: Vec<u16> = waiting.drain(..out.count()).collect();
-                assert_eq!(went.len(), out.count().min(most));
-                self.on_air = Some((queue, went));
-                self.out = Some(out);
+            (Published::Nothing, None) => assert!(frames.is_empty()),
+            (Published::Sent, None) => {
+                let count = frames.len().min(most);
+                let went: Vec<(u16, bool)> = match self.model.sent.last() {
+                    Some(Sent::Single(one)) => std::vec![*one],
+                    Some(Sent::Aggregate(chain)) => chain.clone(),
+                    None => panic!("a send went"),
+                };
+                let msdus: Vec<u16> = went.iter().map(|(m, _)| *m).collect();
+                assert_eq!(
+                    msdus,
+                    frames.iter().take(count).copied().collect::<Vec<_>>()
+                );
+                self.out = Some((queue, count));
             }
-            (published, on_air) => panic!("{published:?} with {on_air:?}"),
+            (published, out) => panic!("{published:?} with {out:?}"),
         }
     }
 
     fn settle(&mut self, kept: impl Fn(usize) -> bool) {
-        let Some(out) = self.out.take() else {
+        let Some((queue, count)) = self.out else {
+            assert_eq!(
+                settle_with(&mut self.model, &mut self.book, &mut self.feed, |_| true),
+                Err(NotSettled::Free)
+            );
             return;
         };
-        let Some((queue, went)) = self.on_air.take() else {
-            panic!("an out without a chain")
-        };
-        let order: Vec<u16> = went.clone();
-        let feed = &mut self.feed;
-        let mut done = Vec::new();
-        let settled = settle(
-            &mut self.model,
-            &mut self.book,
-            out,
-            |r| {
-                let position = order.iter().position(|m| *m == r.msdu).unwrap();
-                !kept(position)
-            },
-            |r, _| done.push(r.msdu),
-            |frame| feed.free.push(frame.place),
-        );
-        match settled {
-            Ok(()) => {
-                let waiting = queue.slot(&mut self.expected);
-                for (position, msdu) in went.iter().enumerate().rev() {
-                    if kept(position) {
-                        waiting.push_front(*msdu);
-                    }
-                }
-                done.sort_unstable();
-                queue.slot(&mut self.ended).extend(done);
-            }
-            Err(NotSettled::Held(out)) => {
-                self.model.detach = Detach::Lets;
-                self.out = Some(out);
-                self.on_air = Some((queue, went));
-            }
-            Err(other) => panic!("{other:?}"),
+        let chain: Vec<u16> = queue
+            .entry(&self.expected)
+            .iter()
+            .take(count)
+            .copied()
+            .collect();
+        let held = self.model.detach == Detach::Holds;
+        let settled = settle_with(&mut self.model, &mut self.book, &mut self.feed, |msdu| {
+            let position = chain.iter().position(|m| *m == msdu).expect("of the chain");
+            !kept(position)
+        });
+        if held {
+            assert_eq!(settled, Err(NotSettled::Held));
+            self.model.detach = Detach::Lets;
+            return;
         }
+        let done = settled.expect("the chain ended");
+        let frames = queue.slot(&mut self.expected);
+        let mut position = 0;
+        frames.retain(|_| {
+            let keep = position >= count || kept(position);
+            position += 1;
+            keep
+        });
+        let expected_done: Vec<u16> = chain
+            .iter()
+            .enumerate()
+            .filter(|(p, _)| !kept(*p))
+            .map(|(_, m)| *m)
+            .collect();
+        assert_eq!(done, expected_done);
+        queue.slot(&mut self.left).extend(done);
+        self.out = None;
     }
 
     fn step(&mut self, step: Step) {
         match step {
             Step::Fill(queue) => {
-                if let Some(msdu) = self.feed.fill(&mut self.book, queue) {
+                if let Some(msdu) = self.feed.fill(&mut self.model, &mut self.book, queue) {
                     queue.slot(&mut self.expected).push_back(msdu);
                 }
             }
@@ -538,19 +597,21 @@ impl World {
             Step::SettleKept => self.settle(|_| true),
             Step::SettleFirstKept => self.settle(|position| position == 0),
             Step::Withdraw(queue) => {
-                let odd = |r: &R| r.msdu % 2 == 1;
-                let taken = self.book.withdraw(queue, odd);
-                let waiting = queue.slot(&mut self.expected);
-                let expected = waiting.iter().position(|m| m % 2 == 1);
-                match (taken, expected) {
-                    (Some((record, frame)), Some(at)) => {
-                        assert_eq!(waiting.remove(at), Some(record.msdu));
-                        assert_eq!(frame.msdu, record.msdu);
-                        self.feed.free.push(frame.place);
-                        queue.slot(&mut self.ended).push(record.msdu);
+                let taken = withdraw(&mut self.model, &mut self.book, queue, |r| r.msdu % 2 == 1);
+                let frames = queue.slot(&mut self.expected);
+                match (taken, self.out) {
+                    (Withdrawn::Busy, Some(_)) => {}
+                    (Withdrawn::Taken(record, held), None) => {
+                        let at = frames
+                            .iter()
+                            .position(|m| m % 2 == 1)
+                            .expect("an odd frame");
+                        assert_eq!(frames.remove(at), Some(record.msdu));
+                        self.feed.held.push(held);
+                        queue.slot(&mut self.left).push(record.msdu);
                     }
-                    (None, None) => {}
-                    (taken, expected) => panic!("{:?} against {expected:?}", taken.map(|t| t.0)),
+                    (Withdrawn::None, None) => assert!(frames.iter().all(|m| m % 2 == 0)),
+                    (taken, out) => panic!("{taken:?} with {out:?}"),
                 }
             }
             Step::HoldDetach => self.model.detach = Detach::Holds,
@@ -559,34 +620,22 @@ impl World {
 
     /// No frame lost or doubled, each queue's order kept.
     fn check(&self) {
-        let mut held = 0;
+        let mut in_book = 0;
         for queue in [A, B] {
-            let expected: Vec<u16> = queue.read_ref(&self.expected).iter().copied().collect();
-            assert_eq!(waiting(&self.book, queue), expected);
-            held += expected.len();
-            let mut all: Vec<u16> = expected.clone();
-            all.extend(queue.read_ref(&self.ended));
-            if let Some((on, went)) = &self.on_air
-                && *on == queue
-            {
-                all.extend(went);
-            }
+            let frames: Vec<u16> = queue.entry(&self.expected).iter().copied().collect();
+            assert_eq!(records(&self.book, queue), frames);
+            in_book += frames.len();
+            let mut all = frames.clone();
+            all.extend(queue.entry(&self.left));
             all.sort_unstable();
-            let filled = queue.read(&self.feed.next);
-            assert_eq!(all, (0..filled).collect::<Vec<_>>());
+            assert_eq!(all, (0..queue.read(&self.feed.next)).collect::<Vec<_>>());
         }
-        let on_air = self.on_air.as_ref().map_or(0, |(_, went)| went.len());
-        assert_eq!(held + on_air + self.feed.free.len(), 4);
-    }
-}
-
-trait ReadRef<T> {
-    fn read_ref(self, table: &[T; Q]) -> &T;
-}
-
-impl<T> ReadRef<T> for Index<Q> {
-    fn read_ref(self, table: &[T; Q]) -> &T {
-        self.entry(table)
+        assert_eq!(in_book + self.feed.held.len(), E);
+        let lent = self.model.lent.iter().filter(|l| **l).count();
+        assert_eq!(
+            lent, in_book,
+            "a frame's buffer is lent from its fill to its end"
+        );
     }
 }
 
@@ -595,8 +644,7 @@ impl<T> ReadRef<T> for Index<Q> {
 fn every_order_of_operations_over_two_queues_keeps_every_frame_and_each_order() {
     const DEPTH: u32 = 6;
     let mut orders = 0_u64;
-    let total = STEPS.len().pow(DEPTH);
-    for number in 0..total {
+    for number in 0..STEPS.len().pow(DEPTH) {
         let mut world = World::new();
         let mut rest = number;
         for _ in 0..DEPTH {
@@ -608,4 +656,132 @@ fn every_order_of_operations_over_two_queues_keeps_every_frame_and_each_order() 
     }
     std::println!("orders: {orders}");
     assert_eq!(orders, 2_985_984);
+}
+
+/// Four hardware queues over one arena, one slot a buffer: the slot holds
+/// the receipt of the queue its buffer is lent to, a variant a queue.
+mod four {
+    use super::*;
+    use core::marker::PhantomData;
+    use core::mem::size_of;
+
+    /// The hardware queues, as the HAL's markers.
+    enum Hw0 {}
+    enum Hw1 {}
+    enum Hw2 {}
+    enum Hw3 {}
+
+    /// A receipt as `Arena::lend` would give it: the buffer's number and
+    /// the queue it is lent to, by type; not copyable.
+    struct Receipt<K> {
+        buffer: u16,
+        queue: PhantomData<fn() -> K>,
+    }
+
+    /// One slot a buffer of the arena, whichever queue the buffer is lent
+    /// to.
+    enum Slot4 {
+        Free,
+        Q0(Record, Receipt<Hw0>),
+        Q1(Record, Receipt<Hw1>),
+        Q2(Record, Receipt<Hw2>),
+        Q3(Record, Receipt<Hw3>),
+    }
+
+    /// The receipt a hardware queue's free view takes, read from a slot of
+    /// a list that queue sends from.
+    trait Of<K> {
+        fn of(&self) -> Option<(&Record, &Receipt<K>)>;
+    }
+
+    /// Each queue's reading: its own variant, the three others and `Free`
+    /// excluded.
+    macro_rules! of {
+        ($($hw:ident => $variant:ident),+) => {$(
+            impl Of<$hw> for Slot4 {
+                fn of(&self) -> Option<(&Record, &Receipt<$hw>)> {
+                    match self {
+                        Self::$variant(record, receipt) => Some((record, receipt)),
+                        // EXCLUDED: a list a hardware queue sends from holds
+                        // frames lent to that queue, and a slot of a list is
+                        // not free.
+                        _ => None,
+                    }
+                }
+            }
+        )+};
+    }
+    of!(Hw0 => Q0, Hw1 => Q1, Hw2 => Q2, Hw3 => Q3);
+
+    #[test]
+    fn a_slot_holds_any_of_four_queues_receipts_in_eight_bytes() {
+        let slot = Slot4::Q2(
+            Record {
+                msdu: 7,
+                sequence: 7,
+            },
+            Receipt {
+                buffer: 3,
+                queue: PhantomData,
+            },
+        );
+        assert_eq!(
+            Of::<Hw2>::of(&slot).map(|(r, l)| (r.msdu, l.buffer)),
+            Some((7, 3))
+        );
+        assert!(Of::<Hw0>::of(&slot).is_none());
+        let others = [
+            Slot4::Free,
+            Slot4::Q0(
+                Record {
+                    msdu: 0,
+                    sequence: 0,
+                },
+                Receipt {
+                    buffer: 0,
+                    queue: PhantomData,
+                },
+            ),
+            Slot4::Q1(
+                Record {
+                    msdu: 1,
+                    sequence: 1,
+                },
+                Receipt {
+                    buffer: 1,
+                    queue: PhantomData,
+                },
+            ),
+            Slot4::Q3(
+                Record {
+                    msdu: 3,
+                    sequence: 3,
+                },
+                Receipt {
+                    buffer: 2,
+                    queue: PhantomData,
+                },
+            ),
+        ];
+        let read: Vec<Option<u16>> = others
+            .iter()
+            .map(|slot| {
+                Of::<Hw0>::of(slot)
+                    .map(|(r, _)| r.msdu)
+                    .or(Of::<Hw1>::of(slot).map(|(r, _)| r.msdu))
+                    .or(Of::<Hw3>::of(slot).map(|(r, _)| r.msdu))
+            })
+            .collect();
+        assert_eq!(read, [None, Some(0), Some(1), Some(3)]);
+        // A slot: record 4, receipt 2, the variant's tag 2 (alignment 2).
+        assert_eq!(size_of::<Slot4>(), 8);
+        assert_eq!(size_of::<Slot<Receipt<Hw0>>>(), 8);
+        // A buffer: its slot and its link (an index: the target's word).
+        assert_eq!(
+            size_of::<Slot4>() + size_of::<Index<32>>(),
+            8 + size_of::<usize>()
+        );
+        // A logical queue: head, tail and length, three words.
+        assert_eq!(size_of::<List<32>>(), 3 * size_of::<usize>());
+    }
 }

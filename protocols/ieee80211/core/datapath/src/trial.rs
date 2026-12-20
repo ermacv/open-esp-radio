@@ -1,63 +1,46 @@
-//! TRIAL (tasks/701, the forms of 41dca665 and 13585425; not for merge):
-//! the engine's book of transmit frames, a list a logical queue over one
-//! set of places.
+//! TRIAL (tasks/701, the form of a133f75f with the lists of 41dca665; not
+//! for merge): the engine's book of transmit frames, the frame staying in
+//! its slot.
 //!
-//! A place is a buffer's ([`Placed`]): `Free`, or the frame that waits in
-//! it with its record and its buffer's handle. A frame in hand has its
-//! place, so a fill, a return and a put-back answer nothing but done. A
-//! logical queue is a list over the places: its head, its tail and its
-//! length, and a link a place, read only within the list's length. A queue
-//! costs its list and no place.
+//! A slot is its buffer's: `Free`, or the frame that lies in it from its
+//! fill to its delivery or withdrawal, its record and its lending's
+//! receipt. A logical queue is a list over the slots: its head, its tail
+//! and its length, and a link a slot, read only within the list's length.
+//! A queue costs its list and no slot.
 //!
-//! A publication is of one queue: its frames from the head, as many as
-//! join; their places become free and keep their links, and the queue
-//! keeps them at its front while they are on the air. The publication
-//! gives an [`Out`] that names the queue and the count; its settlement
-//! takes it. A settlement puts each kept frame back in its own place;
-//! then a walk of the count from the head drops the places that stayed
-//! free (the frames that ended) and keeps the others in the order they
-//! went, before every waiting frame. No sort and no table is made.
+//! A publication of one queue lends the port its frames by reference from
+//! the head, as many as join; they stay where they lie. The device answers
+//! at the settlement how many went and from which queue: the book goes over
+//! that many frames from that queue's head, a delivered frame leaving its
+//! slot through the free queue's release, a kept one marked Retry where it
+//! lies. Nothing of the chain is recorded here: the device's answer is its
+//! one record.
 
 use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_contracts_port::trial::{
-    AirNow, EndedChain, FrameAccess, FreeAir, OnAirChain, OneQueuePort, Placed,
+    AirNow, EndedChain, FreeQueue, OnAirChain, Placed, QueuePort, Settled,
 };
 
 #[cfg(test)]
 mod tests;
 
-/// What the engine keeps of a frame while it lives, and what goes down
-/// with its buffer.
+/// What the engine keeps of a frame while it lives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Record<const Q: usize> {
-    /// The logical queue the frame is in.
-    pub queue: Index<Q>,
+pub struct Record {
     /// The MSDU the frame carries.
     pub msdu: u16,
     /// The sequence number it goes with.
     pub sequence: u16,
 }
 
-impl<const Q: usize> Default for Record<Q> {
-    /// The record of the first queue's MSDU zero: the value a device's
-    /// table holds before its first send.
-    fn default() -> Self {
-        Self {
-            queue: Index::FIRST,
-            msdu: 0,
-            sequence: 0,
-        }
-    }
-}
-
-/// A place of the book.
-enum Slot<H, const Q: usize> {
+/// A slot of the book.
+enum Slot<R> {
     Free,
-    Frame(Record<Q>, H),
+    Frame(Record, R),
 }
 
-/// A logical queue's list: its first and last places and its length. The
-/// two places are read only while the length is not zero.
+/// A logical queue's list: its first and last slots and its length. The
+/// two slots are read only while the length is not zero.
 #[derive(Clone, Copy)]
 struct List<const CAP: usize> {
     head: Index<CAP>,
@@ -65,34 +48,13 @@ struct List<const CAP: usize> {
     length: usize,
 }
 
-/// The book of `CAP` places, a buffer's each, for `Q` logical queues, the
-/// buffers' handles `H`.
-pub struct Book<H, const CAP: usize, const Q: usize> {
-    slots: [Slot<H, Q>; CAP],
-    /// Each place's next in its list: read only within the list's length.
+/// The book of `CAP` slots, a buffer's each, for `Q` logical queues, the
+/// lendings' receipts `R`.
+pub struct Book<R, const CAP: usize, const Q: usize> {
+    slots: [Slot<R>; CAP],
+    /// Each slot's next in its list: read only within the list's length.
     links: [Index<CAP>; CAP],
     queues: [List<CAP>; Q],
-}
-
-/// A publication's frames on the air: their queue and their count, which
-/// keep their places at the queue's front until the settlement takes this.
-#[must_use]
-#[derive(Debug, Eq, PartialEq)]
-pub struct Out<const Q: usize> {
-    queue: Index<Q>,
-    count: usize,
-}
-
-impl<const Q: usize> Out<Q> {
-    /// The queue the frames are of.
-    pub fn queue(&self) -> Index<Q> {
-        self.queue
-    }
-
-    /// How many frames went.
-    pub fn count(&self) -> usize {
-        self.count
-    }
 }
 
 /// Whether a frame joins a publication.
@@ -105,44 +67,48 @@ pub enum Joins {
 }
 
 /// What a publication did.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Published<const Q: usize> {
-    /// These frames went: one as a single, or more as one aggregate.
-    Sent(Out<Q>),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Published {
+    /// A chain went.
+    Sent,
     /// No frame of the queue joined: nothing went.
     Nothing,
-    /// A chain is on the air or ended: nothing went.
+    /// A chain is on the air or ended: nothing went; the settlement comes
+    /// first.
     Busy,
 }
 
-/// How a frame's life ended.
+/// Why a settlement did nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Outcome {
-    /// The peer acknowledged it.
-    Delivered,
-    /// The engine withdrew it before it was sent.
-    Withdrawn,
+pub enum NotSettled {
+    /// No chain was out.
+    Free,
+    /// The chain is still on the air: its end comes.
+    OnAir,
+    /// The hardware held the ended chain: the port's indication is raised
+    /// and its stop comes.
+    Held,
 }
 
-/// Why a settlement took nothing back: the publication's [`Out`] returned.
+/// What a withdrawal answered.
 #[derive(Debug, Eq, PartialEq)]
-pub enum NotSettled<const Q: usize> {
-    /// The chain is still on the air.
-    OnAir(Out<Q>),
-    /// The hardware held the ended chain: nothing came back.
-    Held(Out<Q>),
-    /// The air is free: the chain came back another way (an abort), whose
-    /// frames go back through [`Book::settlement`].
-    Free(Out<Q>),
+pub enum Withdrawn<H> {
+    /// The frame left its slot, its buffer released.
+    Taken(Record, H),
+    /// No frame of the queue was chosen.
+    None,
+    /// A chain is on the air or ended: the acceptance point is the next
+    /// free queue, after the settlement.
+    Busy,
 }
 
-impl<H, const CAP: usize, const Q: usize> Default for Book<H, CAP, Q> {
+impl<R, const CAP: usize, const Q: usize> Default for Book<R, CAP, Q> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<H, const CAP: usize, const Q: usize> Book<H, CAP, Q> {
+impl<R, const CAP: usize, const Q: usize> Book<R, CAP, Q> {
     /// No frame; every queue empty.
     pub fn new() -> Self {
         Self {
@@ -156,22 +122,15 @@ impl<H, const CAP: usize, const Q: usize> Book<H, CAP, Q> {
         }
     }
 
-    /// `frame` waits at the tail of `queue`, in its own place, its record
-    /// made here.
-    pub fn fill(&mut self, queue: Index<Q>, msdu: u16, sequence: u16, frame: H)
+    /// The frame of `record` whose buffer `receipt` lent waits at the tail
+    /// of `queue`, in its buffer's slot. A receipt in hand has its slot
+    /// free: a buffer is lent once.
+    pub fn fill(&mut self, queue: Index<Q>, record: Record, receipt: R)
     where
-        H: Placed<CAP>,
+        R: Placed<CAP>,
     {
-        let at = frame.place();
-        // A frame in hand has its place free: a buffer has one handle.
-        *at.slot(&mut self.slots) = Slot::Frame(
-            Record {
-                queue,
-                msdu,
-                sequence,
-            },
-            frame,
-        );
+        let at = receipt.place();
+        *at.slot(&mut self.slots) = Slot::Frame(record, receipt);
         let list = queue.slot(&mut self.queues);
         if list.length == 0 {
             list.head = at;
@@ -182,100 +141,30 @@ impl<H, const CAP: usize, const Q: usize> Book<H, CAP, Q> {
         list.length = list.length.saturating_add(1);
     }
 
-    /// The waiting frames of `queue`, oldest first: a step a place of its
-    /// list, the places of its frames on the air passed over.
-    pub fn waiting(&self, queue: Index<Q>) -> impl Iterator<Item = Record<Q>> + '_ {
+    /// The frames of `queue`, oldest first: a step a slot of its list.
+    fn frames(&self, queue: Index<Q>) -> impl Iterator<Item = (&Record, &R)> + '_ {
         let list = queue.read(&self.queues);
         let mut at = list.head;
         (0..list.length).filter_map(move |_| {
             let here = at;
             at = here.read(&self.links);
             match here.entry(&self.slots) {
-                Slot::Frame(record, _) => Some(*record),
+                Slot::Frame(record, receipt) => Some((record, receipt)),
+                // EXCLUDED: a slot of a list holds a frame (`fill` links
+                // only the slot it filled; `settle` and `withdraw` unlink
+                // a slot before they free it).
                 Slot::Free => None,
             }
         })
     }
 
-    /// How many of the oldest waiting frames of `queue` `decide` lets
-    /// join, in order, up to the first that does not.
-    pub fn joining(&self, queue: Index<Q>, mut decide: impl FnMut(&Record<Q>) -> Joins) -> usize {
-        self.waiting(queue)
-            .take_while(|record| decide(record) == Joins::Yes)
-            .count()
+    /// The records of `queue`'s frames, oldest first.
+    pub fn records(&self, queue: Index<Q>) -> impl Iterator<Item = Record> + '_ {
+        self.frames(queue).map(|(record, _)| *record)
     }
 
-    /// Take the `count` oldest waiting frames of `queue` from its head, in
-    /// order: each place freed, its link kept, the frames staying at the
-    /// queue's front while they are on the air. The walk stops at the
-    /// first place that holds no frame.
-    fn take_front(&mut self, queue: Index<Q>, count: usize) -> TakeFront<'_, H, CAP, Q> {
-        let list = queue.read(&self.queues);
-        TakeFront {
-            book: self,
-            at: list.head,
-            left: count.min(list.length),
-            taken: 0,
-        }
-    }
-
-    /// A settlement of `out`'s frames: each kept frame given back in its
-    /// own place by [`Settlement::keep`], then [`Settlement::finish`].
-    pub fn settlement(&mut self, out: Out<Q>) -> Settlement<'_, H, CAP, Q> {
-        Settlement { book: self, out }
-    }
-
-    /// Withdraw the oldest waiting frame of `queue` that `chosen` names:
-    /// the walk from the head, a step a place, up to it.
-    pub fn withdraw(
-        &mut self,
-        queue: Index<Q>,
-        mut chosen: impl FnMut(&Record<Q>) -> bool,
-    ) -> Option<(Record<Q>, H)> {
-        let list = queue.read(&self.queues);
-        let mut before: Option<Index<CAP>> = None;
-        let mut at = list.head;
-        for _ in 0..list.length {
-            let next = at.read(&self.links);
-            match core::mem::replace(at.slot(&mut self.slots), Slot::Free) {
-                Slot::Frame(record, frame) if chosen(&record) => {
-                    self.unlink(queue, before, at, next);
-                    return Some((record, frame));
-                }
-                other => *at.slot(&mut self.slots) = other,
-            }
-            before = Some(at);
-            at = next;
-        }
-        None
-    }
-
-    /// Withdraw every waiting frame of `queue` to `each`, oldest first; its
-    /// frames on the air keep their places at its front.
-    pub fn withdraw_all(&mut self, queue: Index<Q>, mut each: impl FnMut(Record<Q>, H)) {
-        let list = queue.read(&self.queues);
-        let mut kept = None;
-        let mut at = list.head;
-        for _ in 0..list.length {
-            let next = at.read(&self.links);
-            match core::mem::replace(at.slot(&mut self.slots), Slot::Free) {
-                Slot::Frame(record, frame) => each(record, frame),
-                Slot::Free => kept = Some(Run::after(kept, &mut self.links, at)),
-            }
-            at = next;
-        }
-        *queue.slot(&mut self.queues) = match kept {
-            Some(run) => List {
-                head: run.first,
-                tail: run.last,
-                length: run.length,
-            },
-            None => List { length: 0, ..list },
-        };
-    }
-
-    /// Unlink `at`, whose list place before is `before` and after is
-    /// `next`, from `queue`.
+    /// Unlink the slot `at` of `queue`, whose list slot before is `before`
+    /// and after is `next`.
     fn unlink(
         &mut self,
         queue: Index<Q>,
@@ -297,212 +186,143 @@ impl<H, const CAP: usize, const Q: usize> Book<H, CAP, Q> {
     }
 }
 
-/// The places a walk keeps, in order: the list they make.
-#[derive(Clone, Copy)]
-struct Run<const CAP: usize> {
-    first: Index<CAP>,
-    last: Index<CAP>,
-    length: usize,
-}
-
-impl<const CAP: usize> Run<CAP> {
-    /// `at` kept after the places of `run`, if any.
-    fn after(run: Option<Self>, links: &mut [Index<CAP>; CAP], at: Index<CAP>) -> Self {
-        match run {
-            None => Self {
-                first: at,
-                last: at,
-                length: 1,
-            },
-            Some(run) => {
-                *run.last.slot(links) = at;
-                Self {
-                    first: run.first,
-                    last: at,
-                    length: run.length.saturating_add(1),
-                }
-            }
-        }
-    }
-}
-
-/// The oldest waiting frames of a queue, taken in order.
-struct TakeFront<'b, H, const CAP: usize, const Q: usize> {
-    book: &'b mut Book<H, CAP, Q>,
-    at: Index<CAP>,
-    left: usize,
-    taken: usize,
-}
-
-impl<H, const CAP: usize, const Q: usize> Iterator for TakeFront<'_, H, CAP, Q> {
-    type Item = (H, Record<Q>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.left = self.left.checked_sub(1)?;
-        let here = self.at;
-        match core::mem::replace(here.slot(&mut self.book.slots), Slot::Free) {
-            Slot::Frame(record, frame) => {
-                self.at = here.read(&self.book.links);
-                self.taken = self.taken.saturating_add(1);
-                Some((frame, record))
-            }
-            Slot::Free => {
-                self.left = 0;
-                None
-            }
-        }
-    }
-}
-
-/// A settlement of a publication's frames: the kept ones back in their own
-/// places, then the walk that relinks the queue's front.
-#[must_use]
-pub struct Settlement<'b, H, const CAP: usize, const Q: usize> {
-    book: &'b mut Book<H, CAP, Q>,
-    out: Out<Q>,
-}
-
-impl<H: Placed<CAP>, const CAP: usize, const Q: usize> Settlement<'_, H, CAP, Q> {
-    /// A frame of the chain kept for another send: back in its own place,
-    /// which its link still holds at the queue's front.
-    pub fn keep(&mut self, frame: H, record: Record<Q>) {
-        let at = frame.place();
-        *at.slot(&mut self.book.slots) = Slot::Frame(record, frame);
-    }
-
-    /// The queue's front relinked: of the `count` places from its head,
-    /// those that stayed free (their frames ended) leave the list, the
-    /// others stay in the order they went, before every waiting frame. A
-    /// step a frame of the chain.
-    pub fn finish(self) {
-        let Self { book, out } = self;
-        let list = out.queue.read(&book.queues);
-        let mut kept = None;
-        let mut at = list.head;
-        for _ in 0..out.count {
-            let next = at.read(&book.links);
-            if let Slot::Frame(..) = at.entry(&book.slots) {
-                kept = Some(Run::after(kept, &mut book.links, at));
-            }
-            at = next;
-        }
-        // `at` is the first place after the chain, read only if the list
-        // goes on past it.
-        let rest = list.length.saturating_sub(out.count);
-        let relinked = match kept {
-            Some(run) => {
-                *run.last.slot(&mut book.links) = at;
-                List {
-                    head: run.first,
-                    tail: if rest == 0 { run.last } else { list.tail },
-                    length: run.length.saturating_add(rest),
-                }
-            }
-            None => List {
-                head: at,
-                tail: list.tail,
-                length: rest,
-            },
-        };
-        *out.queue.slot(&mut book.queues) = relinked;
-    }
-}
-
-/// Send the oldest waiting frame of `queue` as a single on the free air.
-pub fn publish_single<P, const CAP: usize, const Q: usize>(
+/// Send the oldest frame of `queue` as a single on the free queue.
+pub fn publish_single<P, R, const CAP: usize, const Q: usize>(
     port: &mut P,
-    book: &mut Book<P::Frame, CAP, Q>,
+    book: &Book<R, CAP, Q>,
     queue: Index<Q>,
-) -> Published<Q>
+) -> Published
 where
-    P: OneQueuePort<Record<Q>>,
+    P: QueuePort<Index<Q>>,
+    for<'p> P::Free<'p>: FreeQueue<Index<Q>, Receipt = R>,
 {
-    let (_access, air) = port.queue();
-    let AirNow::Free(free) = air else {
+    let AirNow::Free(free) = port.queue() else {
         return Published::Busy;
     };
-    let mut frames = book.take_front(queue, 1);
-    match frames.next() {
-        Some(first) => {
-            free.send_single(first);
-            Published::Sent(Out { queue, count: 1 })
+    match book.frames(queue).next() {
+        Some((_, first)) => {
+            free.send_single(queue, first);
+            Published::Sent
         }
         None => Published::Nothing,
     }
 }
 
-/// Send the oldest waiting frames of `queue` that `decide` lets join, in
-/// their order, as one aggregate on the free air.
-pub fn publish_aggregate<P, const CAP: usize, const Q: usize>(
+/// Send the oldest frames of `queue` that `decide` lets join, in their
+/// order, as one aggregate on the free queue.
+pub fn publish_aggregate<P, R, const CAP: usize, const Q: usize>(
     port: &mut P,
-    book: &mut Book<P::Frame, CAP, Q>,
+    book: &Book<R, CAP, Q>,
     queue: Index<Q>,
-    decide: impl FnMut(&Record<Q>) -> Joins,
-) -> Published<Q>
+    mut decide: impl FnMut(&Record) -> Joins,
+) -> Published
 where
-    P: OneQueuePort<Record<Q>>,
+    P: QueuePort<Index<Q>>,
+    for<'p> P::Free<'p>: FreeQueue<Index<Q>, Receipt = R>,
 {
-    let (_access, air) = port.queue();
-    let AirNow::Free(free) = air else {
+    let AirNow::Free(free) = port.queue() else {
         return Published::Busy;
     };
-    let joining = book.joining(queue, decide);
-    let mut frames = book.take_front(queue, joining);
-    match frames.next() {
+    let mut joining = book
+        .frames(queue)
+        .take_while(|(record, _)| decide(record) == Joins::Yes)
+        .map(|(_, receipt)| receipt);
+    match joining.next() {
         Some(first) => {
-            free.send_aggregate(first, &mut frames);
-            let count = frames.taken;
-            Published::Sent(Out { queue, count })
+            free.send_aggregate(queue, first, joining);
+            Published::Sent
         }
         None => Published::Nothing,
     }
 }
 
-/// A turn of the end of `out`'s chain: when it ended, every frame back;
-/// each `delivered` says the peer acknowledged ends with `done` and its
-/// handle goes `home`; each other is readied for another send and put back
-/// in its own place, at its queue's front in the order it went.
+/// A turn of the end of the chain out: when it ended, the device's count of
+/// frames from the head of its logical queue are gone over in order; each
+/// `delivered` says the peer acknowledged leaves its slot, its buffer
+/// released `home`; each other is marked Retry where it lies, at its
+/// queue's front.
 ///
 /// # Errors
 ///
-/// [`NotSettled`] with `out`: the chain still on the air, held by the
-/// hardware, or gone another way.
-pub fn settle<P, const CAP: usize, const Q: usize>(
+/// [`NotSettled`]: no chain was out, or it is not free yet.
+pub fn settle<P, R, H, const CAP: usize, const Q: usize>(
     port: &mut P,
-    book: &mut Book<P::Frame, CAP, Q>,
-    out: Out<Q>,
-    mut delivered: impl FnMut(&Record<Q>) -> bool,
-    mut done: impl FnMut(Record<Q>, Outcome),
-    mut home: impl FnMut(P::Frame),
-) -> Result<(), NotSettled<Q>>
+    book: &mut Book<R, CAP, Q>,
+    mut delivered: impl FnMut(&Record) -> bool,
+    mut home: impl FnMut(Record, H),
+) -> Result<(), NotSettled>
 where
-    P: OneQueuePort<Record<Q>>,
-    P::Frame: Placed<CAP>,
+    P: QueuePort<Index<Q>>,
+    for<'p> P::Free<'p>: FreeQueue<Index<Q>, Receipt = R, Handle = H>,
 {
-    let (access, air) = port.queue();
-    let ended = match air {
-        AirNow::Free(_) => return Err(NotSettled::Free(out)),
+    let ended = match port.queue() {
+        AirNow::Free(_) => return Err(NotSettled::Free),
         AirNow::OnAir(on_air) => match on_air.ended() {
             Ok(ended) => ended,
-            Err(_) => return Err(NotSettled::OnAir(out)),
+            Err(_) => return Err(NotSettled::OnAir),
         },
         AirNow::Ended(ended) => ended,
     };
-    let mut settlement = book.settlement(out);
-    let each = |mut frame: P::Frame, record: Record<Q>| {
-        if delivered(&record) {
-            done(record, Outcome::Delivered);
-            home(frame);
-            return;
-        }
-        access.mark_retry(&mut frame);
-        settlement.keep(frame, record);
+    let Ok(Settled {
+        mut free,
+        count,
+        queue,
+    }) = ended.settle()
+    else {
+        return Err(NotSettled::Held);
     };
-    match ended.settle(each) {
-        Ok(_) => {
-            settlement.finish();
-            Ok(())
+    let list = queue.read(&book.queues);
+    let mut before = None;
+    let mut at = list.head;
+    for _ in 0..count.min(list.length) {
+        let next = at.read(&book.links);
+        match core::mem::replace(at.slot(&mut book.slots), Slot::Free) {
+            Slot::Frame(record, receipt) if delivered(&record) => {
+                book.unlink(queue, before, at, next);
+                home(record, free.release(receipt));
+            }
+            Slot::Frame(record, receipt) => {
+                free.mark_retry(&receipt);
+                *at.slot(&mut book.slots) = Slot::Frame(record, receipt);
+                before = Some(at);
+            }
+            // EXCLUDED: a slot of a list holds a frame, as in `frames`.
+            Slot::Free => before = Some(at),
         }
-        Err(_) => Err(NotSettled::Held(settlement.out)),
+        at = next;
     }
+    Ok(())
+}
+
+/// Withdraw the oldest frame of `queue` that `chosen` names, through the
+/// free queue.
+pub fn withdraw<P, R, H, const CAP: usize, const Q: usize>(
+    port: &mut P,
+    book: &mut Book<R, CAP, Q>,
+    queue: Index<Q>,
+    mut chosen: impl FnMut(&Record) -> bool,
+) -> Withdrawn<H>
+where
+    P: QueuePort<Index<Q>>,
+    for<'p> P::Free<'p>: FreeQueue<Index<Q>, Receipt = R, Handle = H>,
+{
+    let AirNow::Free(mut free) = port.queue() else {
+        return Withdrawn::Busy;
+    };
+    let list = queue.read(&book.queues);
+    let mut before = None;
+    let mut at = list.head;
+    for _ in 0..list.length {
+        let next = at.read(&book.links);
+        match core::mem::replace(at.slot(&mut book.slots), Slot::Free) {
+            Slot::Frame(record, receipt) if chosen(&record) => {
+                book.unlink(queue, before, at, next);
+                return Withdrawn::Taken(record, free.release(receipt));
+            }
+            other => *at.slot(&mut book.slots) = other,
+        }
+        before = Some(at);
+        at = next;
+    }
+    Withdrawn::None
 }
