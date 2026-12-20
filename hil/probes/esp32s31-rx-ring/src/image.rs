@@ -652,7 +652,6 @@ impl Counts {
             indications: self.indications,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
-            patterns_retried: self.patterns_retried,
             interrupts: self.interrupts,
             keeper: self.keeper,
             rates: self.rates,
@@ -2773,6 +2772,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                     })
                                     .collect(),
                                 foreign: counts.named.clone(),
+                                patterns_retried: counts.patterns_retried,
                             }),
                             Err((phase, index)) => {
                                 answer(id, || {

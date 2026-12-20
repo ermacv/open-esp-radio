@@ -48,7 +48,11 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
     let sent: Bursted = cx.device(SENDER)?.wait(posted, burst_bound(frames))?;
     let verdict = match (&windowed, &sent) {
         (
-            Windowed::Counted { counts, .. },
+            Windowed::Counted {
+                counts,
+                patterns_retried,
+                ..
+            },
             Bursted::Sent {
                 ended,
                 acknowledged,
@@ -62,8 +66,8 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
             // One MSDU withdrawn, one sent twice.
             let sends = frames;
             let duplicate_dropped =
-                counts.patterns + 1 == u32::from(sends) && counts.patterns_retried == 0;
-            let all_seen = counts.patterns == u32::from(sends) && counts.patterns_retried == 1;
+                counts.patterns.checked_add(1) == Some(u32::from(sends)) && *patterns_retried == 0;
+            let all_seen = counts.patterns == u32::from(sends) && *patterns_retried == 1;
             if *ended == sends
                 && *acknowledged == sends
                 && *reclaimed == 0
@@ -77,7 +81,7 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
             } else {
                 Err(format!(
                     "burst of {frames}: sent {sent:?}, patterns {} ({} retried), indications {}",
-                    counts.patterns, counts.patterns_retried, counts.indications
+                    counts.patterns, *patterns_retried, counts.indications
                 ))
             }
         }

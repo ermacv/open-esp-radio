@@ -1124,6 +1124,9 @@ pub enum Windowed {
         chains: heapless::Vec<ChainCase, CASES>,
         /// The window's first foreign units, named.
         foreign: heapless::Vec<ForeignUnit, FOREIGN>,
+        /// TRIAL (tasks/701): of the counts' `patterns`, those with the
+        /// Retry bit set.
+        patterns_retried: u32,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -1172,8 +1175,6 @@ pub struct Counts {
     /// The last such unit's bytes after its header, its frame rounded up to
     /// a word.
     pub pattern_written: u32,
-    /// TRIAL (tasks/701): of `patterns`, those with the Retry bit set.
-    pub patterns_retried: u32,
     /// What the MAC handler saw over the window.
     pub interrupts: Interrupts,
     /// The keeper's run over the window, by the receiver's stamps.

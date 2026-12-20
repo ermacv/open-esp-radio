@@ -94,7 +94,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         indications: u32::MAX,
         patterns: u32::MAX,
         pattern_written: u32::MAX,
-        patterns_retried: u32::MAX,
         interrupts: Interrupts {
             entries: u32::MAX,
             with_receive: u32::MAX,
@@ -163,6 +162,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         spares: u8::MAX,
         chains: core::iter::repeat_n(chain, CASES).collect(),
         foreign: core::iter::repeat_n(foreign, FOREIGN).collect(),
+        patterns_retried: u32::MAX,
     };
     let keeper = KeeperRecord {
         entries: u32::MAX,

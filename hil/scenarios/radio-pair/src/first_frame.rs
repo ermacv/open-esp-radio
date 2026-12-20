@@ -445,6 +445,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            patterns_retried: 0,
         };
         let reason = more_than_one(252, &sent(1, 2), 0, &windowed);
         assert!(reason.starts_with("the keeper sent 3 units down for one frame of 252"));
@@ -463,7 +464,6 @@ mod tests {
             chains: 1,
             patterns: 1,
             pattern_written: 252,
-            patterns_retried: 0,
             ..service::Counts::default()
         };
         let ring = ring_after(Some(1));
@@ -486,7 +486,6 @@ mod tests {
         );
         let short = service::Counts {
             pattern_written: 192,
-            patterns_retried: 0,
             ..counts
         };
         assert!(
@@ -518,7 +517,6 @@ mod tests {
         let single = service::Counts {
             chains: 0,
             pattern_written: 100,
-            patterns_retried: 0,
             ..counts
         };
         assert_eq!(
