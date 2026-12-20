@@ -55,7 +55,7 @@ fn on_mac<R>(
 const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Two;
 const ARENA_BASE: u32 = HOST_ARENA_BASE + 0x2_0000;
 const SIZE: usize = 64;
-const COUNT: usize = 64;
+const COUNT: usize = 32;
 const BYTES: usize = COUNT * SIZE;
 const MPDU: usize = 24;
 
@@ -86,22 +86,22 @@ macro_rules! brand {
         mod $name {
             use super::{HostPlace, ZeroedStatic};
             oer_portable_memory::arena! {
-                pub(crate) Tx: window crate::layouts::DmaWindow, count 64, size 64, floor 0,
+                pub(crate) Tx: window crate::layouts::DmaWindow, count 32, size 64, floor 0,
                     placed by host_place as HostPlace in ".dma.bss.transmit_test";
             }
 
             pub(crate) enum Key {}
 
-            static TABLE: ZeroedStatic<super::super::TxBufferDescriptors<64>> = ZeroedStatic::new();
+            static TABLE: ZeroedStatic<super::super::TxBufferDescriptors<32>> = ZeroedStatic::new();
 
             // SAFETY: `TABLE` is this module's, which no other key names,
             // and `try_take` gives its value once.
-            unsafe impl super::TxDescriptorsKey<64> for Key {
+            unsafe impl super::TxDescriptorsKey<32> for Key {
                 type Brand = Tx;
 
                 fn claim() -> Option<
                     crate::system::memory::dma_static::Placed<
-                        super::super::TxBufferDescriptors<64>,
+                        super::super::TxBufferDescriptors<32>,
                     >,
                 > {
                     TABLE
@@ -116,7 +116,7 @@ macro_rules! brand {
 /// A frame's record as the sender keeps it: its number.
 type Record = u16;
 type Lanes<K> = TxLanes<K, Record, COUNT>;
-type Device = TxQueueDevice<Queue2, Record>;
+type Device = TxQueueDevice<Queue2, COUNT>;
 
 struct Bench<K: TxDescriptorsKey<COUNT>> {
     lanes: Occupied<'static, Lanes<K>>,
@@ -219,14 +219,14 @@ fn reset() -> TxStopReset {
 use oer_portable_mmio::LayoutWord;
 
 #[test]
-fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_each_back() {
-    brand!(sixty_four);
+fn a_send_of_32_frames_writes_one_link_word_a_frame_and_the_settlement_gives_each_back() {
+    brand!(thirty_two);
     let Bench {
         mut lanes,
         mut device,
         arena,
         handles,
-    } = bench::<sixty_four::Key>();
+    } = bench::<thirty_two::Key>();
     // The claim wrote each descriptor's buffer word, its buffer's floor,
     // once for the table's life.
     for (at, (control, buffer, next)) in words(&lanes).iter().enumerate() {
@@ -292,7 +292,7 @@ fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_eac
         }
         assert!(
             ended
-                .settle(mac, &mut lanes, &arena, |laid, record| back
+                .settle(mac, &lanes, &arena, |laid, record| back
                     .push((laid.into_handle(), record)))
                 .is_ok()
         );
@@ -354,14 +354,14 @@ fn a_stuck_detach_gives_nothing_back_and_the_stop_gives_every_frame_with_its_rec
         };
         let (ended, _) = on_air.ended(mac).ok().expect("ended");
         let Err((MacTxDetachStuck, _ended)) =
-            ended.settle(mac, &mut lanes, &arena, |_, record| back.push(record))
+            ended.settle(mac, &lanes, &arena, |_, record| back.push(record))
         else {
             panic!("stuck")
         };
         assert!(back.is_empty(), "nothing given back");
         assert!(matches!(device.now(), TxAirNow::Ended(..)), "still ended");
     });
-    let (_place, idle) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset(), |_, record| {
+    let (_place, idle) = TxQueueDevice::stop(device, &lanes, &arena, &reset(), |_, record| {
         back.push(record)
     });
     let TxIdle { .. } = idle;
@@ -401,7 +401,7 @@ fn a_stop_gives_back_only_the_chain_on_the_air() {
         );
     });
     let mut back = Vec::new();
-    let (_place, idle) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset(), |_, record| {
+    let (_place, idle) = TxQueueDevice::stop(device, &lanes, &arena, &reset(), |_, record| {
         back.push(record)
     });
     let TxIdle { .. } = idle;
@@ -443,7 +443,7 @@ fn an_abort_that_found_valid_set_gives_every_frame_back() {
         let counter = log.time();
         match on_air.abort(
             mac,
-            &mut lanes,
+            &lanes,
             &arena,
             MacTxAbortCause::Forced,
             counter,
@@ -469,7 +469,7 @@ fn a_release_takes_the_lanes_of_its_own_queue_and_leaves_the_others() {
     } = bench::<two_queues::Key>();
     handles.truncate(4);
     let mut frames = laid(&lanes, &arena, handles).into_iter();
-    let place: &'static mut MaybeUninit<TxQueueDevice<Queue1, Record>> =
+    let place: &'static mut MaybeUninit<TxQueueDevice<Queue1, COUNT>> =
         Box::leak(Box::new(MaybeUninit::uninit()));
     let TxQueues { one, .. } = TxQueues::opened();
     let mut other = TxQueueDevice::build(place, one);
@@ -499,11 +499,10 @@ fn a_release_takes_the_lanes_of_its_own_queue_and_leaves_the_others() {
                 rest: [two].into_iter(),
             },
         );
-        assert_eq!(on_air.first(), 0);
         let TxAirNow::Free(free) = other.now() else {
             panic!("free")
         };
-        let other_on_air = free.send(
+        let _other_on_air = free.send(
             mac,
             &mut lanes,
             &arena,
@@ -514,7 +513,6 @@ fn a_release_takes_the_lanes_of_its_own_queue_and_leaves_the_others() {
                 rest: [three].into_iter(),
             },
         );
-        assert_eq!(other_on_air.first(), 1);
         // The links follow each send's order, across the other's buffer.
         let after = words(&lanes);
         assert_eq!(after[0].2, lanes.addresses[2].address().get());
@@ -523,17 +521,16 @@ fn a_release_takes_the_lanes_of_its_own_queue_and_leaves_the_others() {
         queues.take_on_air(QUEUE);
         queues.end(QUEUE);
         let (ended, _) = on_air.ended(mac).ok().expect("ended");
-        assert_eq!(ended.first(), 0);
         assert!(
             ended
-                .settle(mac, &mut lanes, &arena, |_, record| back.push(record))
+                .settle(mac, &lanes, &arena, |_, record| back.push(record))
                 .is_ok()
         );
     });
     assert_eq!(back, [0, 2]);
     assert!(matches!(other.now(), TxAirNow::OnAir(_)));
     let mut rest = Vec::new();
-    let (_place, idle) = TxQueueDevice::stop(other, &mut lanes, &arena, &reset(), |_, record| {
+    let (_place, idle) = TxQueueDevice::stop(other, &lanes, &arena, &reset(), |_, record| {
         rest.push(record)
     });
     let TxIdle { .. } = idle;
@@ -576,7 +573,7 @@ fn a_frame_back_is_laid_as_it_was_and_reown_gives_its_descriptor_to_the_hardware
         let (ended, _) = on_air.ended(mac).ok().expect("ended");
         assert!(
             ended
-                .settle(mac, &mut lanes, &arena, |laid, record| back
+                .settle(mac, &lanes, &arena, |laid, record| back
                     .push((laid, record)))
                 .is_ok()
         );

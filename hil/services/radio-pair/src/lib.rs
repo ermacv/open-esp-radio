@@ -990,9 +990,6 @@ pub enum Bursted {
         retried: u16,
         /// TRIAL (tasks/701): frames withdrawn before they were sent.
         withdrawn: u16,
-        /// TRIAL (tasks/701): kept frames whose own slot held a younger
-        /// frame.
-        no_room: u16,
     },
     Failed(Failure),
     Refused(Refusal),

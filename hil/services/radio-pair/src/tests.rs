@@ -415,7 +415,6 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 owned_after_end: u16::MAX,
                 retried: u16::MAX,
                 withdrawn: u16::MAX,
-                no_room: u16::MAX,
             }),
         ),
     ] {

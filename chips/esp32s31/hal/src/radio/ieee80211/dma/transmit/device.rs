@@ -10,23 +10,25 @@
 //! frame's descriptor gets one word, its link, from the order the frames
 //! come in. The CPU keeps no link.
 //!
-//! Beside each descriptor the CPU keeps the buffer's lane: `Off`, or on a
-//! queue's chain with the frame's record (`R`, the sender's small `Copy`
-//! value that goes down with the buffer and comes back with it) and the
-//! span its handle had. A release walks every lane and takes those of its
-//! queue. A queue's device ([`TxQueueDevice`]) holds one fact, its air:
-//! free, a chain on the air, or that chain ended with its completion; a
-//! chain is named by its first frame's record. Frames that wait are not
-//! here: their laid frames and records are the sender's.
+//! Beside the descriptors the CPU keeps, by the buffer's index, what came
+//! down with a frame: its record (`R`, the sender's small `Copy` value) and
+//! the span its handle had. Plain data, written at the send and read only
+//! for a buffer of a chain. A queue's device ([`TxQueueDevice`]) holds one
+//! fact, its air: free, the set of the buffers it lent on the air, or that
+//! set ended with its completion. A settlement and a stop go over the
+//! set's members: a step a frame of the chain, none for another buffer.
+//! Frames that wait are not here: their laid frames and records are the
+//! sender's.
 //!
-//! What only this module holds, not a type: a lane is on a queue's chain
-//! exactly while its buffer is lent by a send on that queue; each
-//! descriptor's link word names the next frame of the send that lent it.
+//! What only this module holds, not a type: a buffer is in a queue's set
+//! exactly while a send on that queue lent it; its record and span are the
+//! ones that send wrote; each descriptor's link word names the next frame
+//! of that send.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use oer_portable_bounded::Index;
+use oer_portable_bounded::{Index, Set};
 use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Released, Span};
 use oer_portable_settle::SettleCounter;
@@ -41,7 +43,7 @@ use crate::radio::ieee80211::dma::space::DmaSpace;
 use crate::radio::ieee80211::mac::WifiMacHal;
 use crate::radio::ieee80211::registers::{
     MacPlacement, MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation, MacTxDetachStuck,
-    MacTxProgram, MacTxQueueIndex,
+    MacTxProgram,
 };
 use crate::radio::ieee80211::tx_frame::{TX_ENTRY_BYTES, TxCapacity, TxEntry, TxFrame};
 use crate::radio::ieee80211::tx_queue::{TxIdle, TxQueue, TxStopReset};
@@ -129,25 +131,6 @@ macro_rules! tx_descriptors {
     };
 }
 
-/// A buffer's lane: on no chain, or on a queue's chain with what came
-/// down with it. Data: read whole, written whole.
-enum Lane<B: Brand, R> {
-    Off,
-    On {
-        queue: MacTxQueueIndex,
-        record: R,
-        span: Span<B>,
-    },
-}
-
-impl<B: Brand, R: Copy> Clone for Lane<B, R> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<B: Brand, R: Copy> Copy for Lane<B, R> {}
-
 /// The descriptors of the arena of `K` and the lanes beside them: one owner
 /// for every queue, lent to each step.
 pub struct TxLanes<K: TxDescriptorsKey<N>, R, const N: usize> {
@@ -155,7 +138,12 @@ pub struct TxLanes<K: TxDescriptorsKey<N>, R, const N: usize> {
     /// Each descriptor's address, as the MAC follows a link: constants,
     /// made once at the claim from the table's projection, not a state.
     addresses: [DmaRef<WifiTxDmaDescriptor>; N],
-    lanes: [Lane<K::Brand, R>; N],
+    /// Each buffer's record, written at the send that lends it: read only
+    /// for a member of a queue's set.
+    records: [R; N],
+    /// Each buffer's span as its handle had it, written at the send: read
+    /// only for a member of a queue's set.
+    spans: [Span<K::Brand>; N],
 }
 
 /// A frame laid out in its buffer: the buffer's handle, which only a
@@ -165,6 +153,12 @@ pub struct TxLaid<B: Brand> {
 }
 
 impl<B: Brand> TxLaid<B> {
+    /// The buffer's index among the arena's `N = COUNT` buffers: the place
+    /// of what is kept of it by index.
+    pub fn index<const N: usize>(&self) -> Index<N> {
+        self.handle.index::<N>()
+    }
+
     /// The buffer's handle back: the frame is no longer laid.
     pub fn into_handle(self) -> Handle<B> {
         self.handle
@@ -234,10 +228,11 @@ pub struct TxLaidMpdu {
     pub hardware_mic_length: usize,
 }
 
-impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
+impl<K: TxDescriptorsKey<N>, R: Copy + Default, const N: usize> TxLanes<K, R, N> {
     /// The key's table, projected in the space `S`, built in `place`:
     /// every descriptor zero but its buffer word, the floor address of its
-    /// buffer in `arena`; every lane off.
+    /// buffer in `arena`; the records and spans at their first values,
+    /// which no settlement reads before a send writes them.
     ///
     /// # Errors
     ///
@@ -275,7 +270,8 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
             Self {
                 descriptors,
                 addresses,
-                lanes: core::array::from_fn(|_| Lane::Off),
+                records: [R::default(); N],
+                spans: [Span::FULL; N],
             },
         ))
     }
@@ -335,11 +331,10 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
     }
 
     /// Write `publication`'s fields into a laid frame's entry, lend its
-    /// buffer and put its lane on `queue`'s chain with `record`: its index.
+    /// buffer and keep its record and span at its index: its index.
     fn lend<const BYTES: usize>(
         &mut self,
         arena: &Arena<K::Brand, BYTES>,
-        queue: MacTxQueueIndex,
         frame: (TxLaid<K::Brand>, R),
         publication: TxPublication,
     ) -> Index<N> {
@@ -352,12 +347,8 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
         let span = handle.span();
         let (index, _address) = arena.lend(handle);
         let at = index.index::<N>();
-        // A held buffer's lane is off; it goes on with the lending.
-        *at.slot(&mut self.lanes) = Lane::On {
-            queue,
-            record,
-            span,
-        };
+        *at.slot(&mut self.records) = record;
+        *at.slot(&mut self.spans) = span;
         at
     }
 
@@ -370,30 +361,19 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
             .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
     }
 
-    /// Every buffer on `queue`'s chain back by `observation`'s release to
-    /// `each`, laid as it was, with its record, in the buffers' order; each
-    /// lane off. The walk takes the arena's count of steps.
+    /// Every buffer of `chain` back by `observation`'s release to `each`,
+    /// laid as it was, with its record, in the buffers' order: a step a
+    /// member.
     fn release<const BYTES: usize>(
-        &mut self,
+        &self,
         arena: &Arena<K::Brand, BYTES>,
         observation: Ended,
-        queue: MacTxQueueIndex,
+        chain: Set<Index<N>>,
         mut each: impl FnMut(TxLaid<K::Brand>, R),
     ) {
-        for at in Index::<N>::every() {
-            let lane = at.slot(&mut self.lanes);
-            let Lane::On {
-                queue: on,
-                record,
-                span,
-            } = *lane
-            else {
-                continue;
-            };
-            if on != queue {
-                continue;
-            }
-            *lane = Lane::Off;
+        for at in chain.members() {
+            let record = at.read(&self.records);
+            let span = at.read(&self.spans);
             let index = BufferIndex::of(at);
             #[expect(unsafe_code, reason = "the transmit chain's one release proof")]
             // SAFETY: `observation` names how `queue` let its chain go, each
@@ -405,12 +385,12 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
             // MAC block's reset after a stop ended every queue's chain
             // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`,
             // `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`). Each is
-            // made only where that was observed, from the view of `queue`. A
-            // lane is on `queue`'s chain only while its buffer is lent by a
-            // send on `queue`, and it goes off here, so each lending is
-            // released once. The MAC only reads a transmit buffer: its bytes
+            // made only where that was observed, from the view of the queue
+            // whose air holds `chain`. A buffer is in that set only while a
+            // send on the queue lent it, and the air leaves the set here, so
+            // each lending is released once. The MAC only reads a transmit buffer: its bytes
             // are the CPU's as they were lent, over the span the handle had.
-            // Not held by a type: the lanes (this module's) and that the
+            // Not held by a type: the sets (this module's) and that the
             // observation is of the opening the chain was sent in (step 13).
             let released = unsafe { Released::assume(index, span) };
             let (Ended::Detached | Ended::Aborted | Ended::Reset) = observation;
@@ -432,58 +412,58 @@ enum Ended {
     Reset,
 }
 
-/// The queue's air: the chain named by its first frame's record.
+/// The queue's air: the set of the buffers it lent.
 #[derive(Clone, Copy)]
-enum Air<R> {
+enum Air<const N: usize> {
     Free,
-    Sending(R),
-    Ended(R, MacTxCompletionObservation),
+    Sending(Set<Index<N>>),
+    Ended(Set<Index<N>>, MacTxCompletionObservation),
 }
 
-/// Queue `Q` whose frames carry the record `R`: its air alone.
-pub struct TxQueueDevice<Q: TxQueue, R> {
-    air: Air<R>,
+/// Queue `Q` of an arena of `N` buffers: its air alone.
+pub struct TxQueueDevice<Q: TxQueue, const N: usize> {
+    air: Air<N>,
     _queue: PhantomData<fn() -> Q>,
 }
 
 /// The device's air now: one view a state.
-pub enum TxAirNow<'d, Q: TxQueue, R> {
+pub enum TxAirNow<'d, Q: TxQueue, const N: usize> {
     /// No chain on the air.
-    Free(TxFree<'d, Q, R>),
+    Free(TxFree<'d, Q, N>),
     /// A chain on the air.
-    OnAir(TxOnAir<'d, Q, R>),
+    OnAir(TxOnAir<'d, Q, N>),
     /// The chain ended, with its completion.
-    Ended(TxEnded<'d, Q, R>, MacTxCompletionObservation),
+    Ended(TxEnded<'d, Q, N>, MacTxCompletionObservation),
 }
 
 /// The free air's view.
-pub struct TxFree<'d, Q: TxQueue, R> {
-    air: &'d mut Air<R>,
+pub struct TxFree<'d, Q: TxQueue, const N: usize> {
+    air: &'d mut Air<N>,
     _queue: PhantomData<fn() -> Q>,
 }
 
-/// The view of a chain on the air: the air and its first frame's record.
-pub struct TxOnAir<'d, Q: TxQueue, R> {
-    air: &'d mut Air<R>,
-    first: R,
+/// The view of a chain on the air: the air and the chain's buffers.
+pub struct TxOnAir<'d, Q: TxQueue, const N: usize> {
+    air: &'d mut Air<N>,
+    chain: Set<Index<N>>,
     _queue: PhantomData<fn() -> Q>,
 }
 
 /// The view of the ended chain.
-pub struct TxEnded<'d, Q: TxQueue, R> {
-    air: &'d mut Air<R>,
-    first: R,
+pub struct TxEnded<'d, Q: TxQueue, const N: usize> {
+    air: &'d mut Air<N>,
+    chain: Set<Index<N>>,
     _queue: PhantomData<fn() -> Q>,
 }
 
 /// What the abort of the chain on the air gave.
-pub enum TxAborted<'d, Q: TxQueue, R> {
+pub enum TxAborted<'d, Q: TxQueue, const N: usize> {
     /// VALID was set: the queue disabled, every frame back, the air free.
-    Released(TxFree<'d, Q, R>),
+    Released(TxFree<'d, Q, N>),
     /// VALID was clear: the chain is on the air; its completion ends it.
-    OnAir(TxOnAir<'d, Q, R>),
+    OnAir(TxOnAir<'d, Q, N>),
     /// A timeout-edge abort found no edge: nothing was written.
-    NoEdge(TxOnAir<'d, Q, R>),
+    NoEdge(TxOnAir<'d, Q, N>),
 }
 
 /// What a send writes into each frame's entry: the publication's fields.
@@ -503,7 +483,7 @@ pub struct TxFrames<B: Brand, R, I> {
     pub rest: I,
 }
 
-impl<Q: TxQueue, R: Copy> TxQueueDevice<Q, R> {
+impl<Q: TxQueue, const N: usize> TxQueueDevice<Q, N> {
     /// The device, built in its place from the queue's idle right of the
     /// MAC's opening, which ends here: the air free.
     pub fn build(place: &mut MaybeUninit<Self>, queue: TxIdle<Q>) -> Occupied<'_, Self> {
@@ -518,22 +498,22 @@ impl<Q: TxQueue, R: Copy> TxQueueDevice<Q, R> {
     }
 
     /// The air now: the view of its one state.
-    pub fn now(&mut self) -> TxAirNow<'_, Q, R> {
+    pub fn now(&mut self) -> TxAirNow<'_, Q, N> {
         let Self { air, .. } = self;
         match *air {
             Air::Free => TxAirNow::Free(TxFree {
                 air,
                 _queue: PhantomData,
             }),
-            Air::Sending(first) => TxAirNow::OnAir(TxOnAir {
+            Air::Sending(chain) => TxAirNow::OnAir(TxOnAir {
                 air,
-                first,
+                chain,
                 _queue: PhantomData,
             }),
-            Air::Ended(first, completion) => TxAirNow::Ended(
+            Air::Ended(chain, completion) => TxAirNow::Ended(
                 TxEnded {
                     air,
-                    first,
+                    chain,
                     _queue: PhantomData,
                 },
                 completion,
@@ -544,9 +524,9 @@ impl<Q: TxQueue, R: Copy> TxQueueDevice<Q, R> {
     /// The device's stop after the MAC block's reset: the chain on the air
     /// or ended, if any, back to `each` with its records; the place empty
     /// and the queue's idle right, for its part of the reset.
-    pub fn stop<'p, K: TxDescriptorsKey<N>, const N: usize, const BYTES: usize>(
+    pub fn stop<'p, K: TxDescriptorsKey<N>, R: Copy + Default, const BYTES: usize>(
         device: Occupied<'p, Self>,
-        lanes: &mut TxLanes<K, R, N>,
+        lanes: &TxLanes<K, R, N>,
         arena: &Arena<K::Brand, BYTES>,
         reset: &TxStopReset,
         each: impl FnMut(TxLaid<K::Brand>, R),
@@ -555,21 +535,21 @@ impl<Q: TxQueue, R: Copy> TxQueueDevice<Q, R> {
         let (device, place) = Occupied::vacate(device);
         match device.air {
             Air::Free => {}
-            Air::Sending(_) | Air::Ended(..) => {
-                lanes.release(arena, Ended::Reset, Q::INDEX, each);
+            Air::Sending(chain) | Air::Ended(chain, _) => {
+                lanes.release(arena, Ended::Reset, chain, each);
             }
         }
         (place, TxIdle::new())
     }
 }
 
-impl<'d, Q: TxQueue, R: Copy> TxFree<'d, Q, R> {
+impl<'d, Q: TxQueue, const N: usize> TxFree<'d, Q, N> {
     /// Put `frames` on the air as one PPDU with `program`: each frame's
-    /// entry given `publication`'s fields, its buffer lent, its lane on the
-    /// queue's chain with its record, the link word of the frame before it
-    /// written (zero for the last), then the queue published at the first
-    /// frame's descriptor.
-    pub fn send<K, M, const N: usize, const BYTES: usize>(
+    /// entry given `publication`'s fields, its buffer lent, its record and
+    /// span kept at its index, the link word of the frame before it written
+    /// (zero for the last), then the queue published at the first frame's
+    /// descriptor; the air holds the set of the buffers lent.
+    pub fn send<K, M, R, const BYTES: usize>(
         self,
         mac: &mut WifiMacHal<'_, M>,
         lanes: &mut TxLanes<K, R, N>,
@@ -577,38 +557,35 @@ impl<'d, Q: TxQueue, R: Copy> TxFree<'d, Q, R> {
         program: MacTxProgram,
         publication: TxPublication,
         frames: TxFrames<K::Brand, R, impl Iterator<Item = (TxLaid<K::Brand>, R)>>,
-    ) -> TxOnAir<'d, Q, R>
+    ) -> TxOnAir<'d, Q, N>
     where
         K: TxDescriptorsKey<N>,
         M: MacPlacement,
+        R: Copy + Default,
     {
         let TxFrames { first, rest } = frames;
-        let record = first.1;
-        let head = lanes.lend(arena, Q::INDEX, first, publication);
+        let head = lanes.lend(arena, first, publication);
+        let mut chain = Set::of(head);
         let mut before = head;
         for frame in rest {
-            let at = lanes.lend(arena, Q::INDEX, frame, publication);
+            let at = lanes.lend(arena, frame, publication);
             lanes.link_word(before, Some(at));
+            chain = chain.union(Set::of(at));
             before = at;
         }
         lanes.link_word(before, None);
         mac.registers()
             .start_chain_mac_tx(Q::INDEX, *head.entry(&lanes.addresses), program);
-        *self.air = Air::Sending(record);
+        *self.air = Air::Sending(chain);
         TxOnAir {
             air: self.air,
-            first: record,
+            chain,
             _queue: PhantomData,
         }
     }
 }
 
-impl<'d, Q: TxQueue, R: Copy> TxOnAir<'d, Q, R> {
-    /// The chain's first frame's record.
-    pub fn first(&self) -> R {
-        self.first
-    }
-
+impl<'d, Q: TxQueue, const N: usize> TxOnAir<'d, Q, N> {
     /// The chain's end, if the MAC reports it: the queue's completion
     /// taken and acknowledged.
     ///
@@ -618,15 +595,15 @@ impl<'d, Q: TxQueue, R: Copy> TxOnAir<'d, Q, R> {
     pub fn ended<M: MacPlacement>(
         self,
         mac: &mut WifiMacHal<'_, M>,
-    ) -> Result<(TxEnded<'d, Q, R>, MacTxCompletionObservation), Self> {
+    ) -> Result<(TxEnded<'d, Q, N>, MacTxCompletionObservation), Self> {
         let Some(observation) = mac.registers().take_mac_tx_completion(Q::INDEX) else {
             return Err(self);
         };
-        *self.air = Air::Ended(self.first, observation);
+        *self.air = Air::Ended(self.chain, observation);
         Ok((
             TxEnded {
                 air: self.air,
-                first: self.first,
+                chain: self.chain,
                 _queue: PhantomData,
             },
             observation,
@@ -635,26 +612,27 @@ impl<'d, Q: TxQueue, R: Copy> TxOnAir<'d, Q, R> {
 
     /// The vendor's abort of the queue for `cause`: when it found VALID set,
     /// every frame back to `each` with its record, the air free.
-    pub fn abort<K, M, C, const N: usize, const BYTES: usize>(
+    pub fn abort<K, M, C, R, const BYTES: usize>(
         self,
         mac: &mut WifiMacHal<'_, M>,
-        lanes: &mut TxLanes<K, R, N>,
+        lanes: &TxLanes<K, R, N>,
         arena: &Arena<K::Brand, BYTES>,
         cause: MacTxAbortCause,
         counter: &C,
         each: impl FnMut(TxLaid<K::Brand>, R),
-    ) -> TxAborted<'d, Q, R>
+    ) -> TxAborted<'d, Q, N>
     where
         K: TxDescriptorsKey<N>,
         M: MacPlacement,
         C: SettleCounter + ?Sized,
+        R: Copy + Default,
     {
         match mac
             .registers()
             .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
         {
             MacTxAbortOutcome::Aborted(()) => {
-                lanes.release(arena, Ended::Aborted, Q::INDEX, each);
+                lanes.release(arena, Ended::Aborted, self.chain, each);
                 *self.air = Air::Free;
                 TxAborted::Released(TxFree {
                     air: self.air,
@@ -667,37 +645,32 @@ impl<'d, Q: TxQueue, R: Copy> TxOnAir<'d, Q, R> {
     }
 }
 
-impl<'d, Q: TxQueue, R: Copy> TxEnded<'d, Q, R> {
-    /// The chain's first frame's record.
-    pub fn first(&self) -> R {
-        self.first
-    }
-
+impl<'d, Q: TxQueue, const N: usize> TxEnded<'d, Q, N> {
     /// Detach the queue, then give every frame of the chain back to `each`,
     /// laid as it was, with its record, in the buffers' order; the air free.
     ///
     /// # Errors
     ///
     /// [`MacTxDetachStuck`] with the view: ENABLE or VALID still set after
-    /// the detach, which the hardware must not do; nothing given back, every
-    /// record kept on its lane, the air still ended (a later settlement
-    /// detaches again), for the caller's indication; the stop's reset gives
-    /// the chain back.
-    pub fn settle<K, M, const N: usize, const BYTES: usize>(
+    /// the detach, which the hardware must not do; nothing given back, the
+    /// air still ended (a later settlement detaches again), for the caller's
+    /// indication; the stop's reset gives the chain back.
+    pub fn settle<K, M, R, const BYTES: usize>(
         self,
         mac: &mut WifiMacHal<'_, M>,
-        lanes: &mut TxLanes<K, R, N>,
+        lanes: &TxLanes<K, R, N>,
         arena: &Arena<K::Brand, BYTES>,
         each: impl FnMut(TxLaid<K::Brand>, R),
-    ) -> Result<TxFree<'d, Q, R>, (MacTxDetachStuck, Self)>
+    ) -> Result<TxFree<'d, Q, N>, (MacTxDetachStuck, Self)>
     where
         K: TxDescriptorsKey<N>,
         M: MacPlacement,
+        R: Copy + Default,
     {
         if let Err(stuck) = mac.registers().detach_completed_mac_tx(Q::INDEX) {
             return Err((stuck, self));
         }
-        lanes.release(arena, Ended::Detached, Q::INDEX, each);
+        lanes.release(arena, Ended::Detached, self.chain, each);
         *self.air = Air::Free;
         Ok(TxFree {
             air: self.air,

@@ -7,7 +7,7 @@
 //! frames.
 //!
 //! The expectation, written before the run: the sender answers one
-//! withdrawn, one retried, none without room, every send ended and
+//! withdrawn, one retried, every send ended and
 //! acknowledged, `FRAMES` sends (one withdrawn, one twice); the receiver counts as many
 //! patterns as sends, one with Retry. A receiver that counts one fewer
 //! with no Retry drops the duplicate in its MAC: a fact, recorded, not a
@@ -59,7 +59,6 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
                 reclaimed,
                 retried,
                 withdrawn,
-                no_room,
                 ..
             },
         ) => {
@@ -73,7 +72,6 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
                 && *reclaimed == 0
                 && *retried == 1
                 && *withdrawn == 1
-                && *no_room == 0
                 && (all_seen || duplicate_dropped)
                 && counts.indications == 0
             {

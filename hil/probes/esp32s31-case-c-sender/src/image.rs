@@ -1047,7 +1047,6 @@ async fn worker(
                             owned_after_end: burst.owned_after_end,
                             retried: burst.retried,
                             withdrawn: burst.withdrawn,
-                            no_room: burst.no_room,
                         }),
                         Err((phase, index)) => {
                             answer(id, || {
@@ -1123,7 +1122,6 @@ async fn worker(
                         owned_after_end: 0,
                         retried: 0,
                         withdrawn: 0,
-                        no_room: 0,
                     }),
                     Some((phase, index)) => {
                         answer(id, || {

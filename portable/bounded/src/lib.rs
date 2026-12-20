@@ -111,6 +111,20 @@ impl<const COUNT: usize> Index<COUNT> {
         u32::from_le_bytes([b0, b1, b2, b3])
     }
 
+    /// Every index below `COUNT`, in order, as a constant: a set's members
+    /// when the index is one.
+    pub(crate) const EVERY: [Self; COUNT] = {
+        let mut every = [Self(0); COUNT];
+        let mut rest: &mut [Self] = &mut every;
+        let mut number = 0;
+        while let [first, tail @ ..] = rest {
+            *first = Self(number);
+            number += 1;
+            rest = tail;
+        }
+        every
+    };
+
     /// Every index below `COUNT`, in order: each is the array position
     /// `from_fn` gives, which is below its length.
     pub fn every() -> [Self; COUNT] {

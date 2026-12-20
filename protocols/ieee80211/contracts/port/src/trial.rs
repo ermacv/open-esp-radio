@@ -6,8 +6,18 @@
 //! gives the device the frames by value, each with its record (a small
 //! `Copy` value the engine chooses), the first by type; a settlement gives
 //! every frame back by value with its record. The queue's state is asked
-//! once, as a view of the air, which names its chain by the first frame's
-//! record.
+//! once, as a view of the air. A frame's buffer has its place among the
+//! port's buffers ([`Placed`]), so what is kept of a frame above the port
+//! is kept by that place.
+
+use oer_portable_bounded::Index;
+
+/// A frame's buffer and its place among the port's `N` buffers: two
+/// frames held at once have two places, a buffer having one handle.
+pub trait Placed<const N: usize> {
+    /// The buffer's place.
+    fn place(&self) -> Index<N>;
+}
 
 /// The queue's air now: one view a state.
 pub enum AirNow<F, A, E> {
@@ -40,7 +50,7 @@ pub trait OneQueuePort<R: Copy> {
     where
         Self: 'p;
     /// A chain on the air.
-    type OnAir<'p>: OnAirChain<R, Ended = Self::Ended<'p>>
+    type OnAir<'p>: OnAirChain<Ended = Self::Ended<'p>>
     where
         Self: 'p;
     /// The ended chain.
@@ -78,11 +88,9 @@ pub trait FreeAir<R> {
 }
 
 /// A chain on the air.
-pub trait OnAirChain<R>: Sized {
+pub trait OnAirChain: Sized {
     /// The ended chain.
     type Ended;
-    /// The record of the chain's first frame.
-    fn first(&self) -> R;
     /// The end, if the hardware reports it; the view back if not.
     ///
     /// # Errors
@@ -97,8 +105,6 @@ pub trait EndedChain<R>: Sized {
     type Frame;
     /// The free air.
     type Free;
-    /// The record of the chain's first frame.
-    fn first(&self) -> R;
     /// Every frame of the chain back to `each` with its record, in an
     /// order of the port's, under the hardware's proof; the air free.
     ///

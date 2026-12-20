@@ -1,9 +1,10 @@
-//! TRIAL (tasks/701, the form of 94fd658e and the singles' run of
-//! bdb4b86e; feature `linked-chain`): the sender's frames to the receiver
-//! through the engine's book over the HAL's queue device on queue one,
-//! each buffer with its own descriptor beside the arena. The book holds up
-//! to [`CHAIN`] laid frames, one a buffer; each is sent as a single, its
-//! end awaited and settled through the book. The probe's policy: the frame
+//! TRIAL (tasks/701, the forms of 41dca665 and 13585425; feature
+//! `linked-chain`): the sender's frames to the receiver through the
+//! engine's book (one logical queue over the buffers' places) over the
+//! HAL's queue device on queue one, each buffer with its own descriptor
+//! beside the arena. The book holds up to [`CHAIN`] laid frames, one a
+//! buffer; each is sent as a single, its end awaited and settled through
+//! the book. The probe's policy: the frame
 //! [`KEPT`] is kept once, whatever its status, and goes again with Retry;
 //! the frame [`WITHDRAWN`] is withdrawn from the first set of waiting
 //! frames; a delivered frame's descriptor control word is read when it
@@ -25,14 +26,13 @@ use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{
 };
 use oer_chips_esp32s31_hal::system::owner::RadioAccess;
 use oer_chips_esp32s31_hal::types::{MacLegacyTxProgram, MacTxAbortCause};
+use oer_portable_bounded::Index;
 use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::{Arena, Handle};
 use oer_protocols_ieee80211_contracts_port::trial::{
-    AirNow, AirOf, EndedChain, FrameAccess, FreeAir, OnAirChain, OneQueuePort,
+    AirNow, AirOf, EndedChain, FrameAccess, FreeAir, OnAirChain, OneQueuePort, Placed,
 };
-use oer_protocols_ieee80211_core_datapath::trial::{
-    self as book, Book, Filled, Outcome, Published, Settled,
-};
+use oer_protocols_ieee80211_core_datapath::trial::{self as book, Book, Out, Published};
 
 /// The frames that wait at most: the arena's buffers.
 pub(super) const CHAIN: usize = 3;
@@ -65,10 +65,21 @@ const _: () = {
     }
 };
 
+/// The book's one logical queue.
+const QUEUES: usize = 1;
+const QUEUE: Index<QUEUES> = Index::FIRST;
 /// A frame's record: the book's.
-type Record = book::Record<CHAIN>;
-type Laid = TxLaid<SenderTx>;
-type Device = TxQueueDevice<Queue1, Record>;
+type Record = book::Record<QUEUES>;
+type Device = TxQueueDevice<Queue1, CHAIN>;
+
+/// A laid frame as the book holds it: its place is its buffer's.
+struct Laid(TxLaid<SenderTx>);
+
+impl Placed<CHAIN> for Laid {
+    fn place(&self) -> Index<CHAIN> {
+        self.0.index::<CHAIN>()
+    }
+}
 type Lanes = TxLanes<SenderTxLinks, Record, CHAIN>;
 static DEVICE_PLACE: static_cell::StaticCell<MaybeUninit<Device>> = static_cell::StaticCell::new();
 static LANES_PLACE: static_cell::StaticCell<MaybeUninit<Lanes>> = static_cell::StaticCell::new();
@@ -91,7 +102,7 @@ pub(super) struct Held {
     lanes: Occupied<'static, Lanes>,
     arena: Arena<SenderTx, BYTES>,
     free: heapless::Vec<Handle<SenderTx>, CHAIN>,
-    book: Book<Laid, CHAIN>,
+    book: Book<Laid, CHAIN, QUEUES>,
 }
 
 /// Queue one's device built on its idle right, the lanes claimed, the
@@ -132,16 +143,16 @@ pub(super) fn retire(held: Held, reset: TxStopReset) {
         two,
         three,
         device,
-        mut lanes,
+        lanes,
         arena,
         mut free,
         mut book,
     } = held;
-    let (_place, one) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset, |laid, _| {
+    let (_place, one) = TxQueueDevice::stop(device, &lanes, &arena, &reset, |laid, _| {
         let _kept = free.push(laid.into_handle());
     });
-    book.withdraw_all(|_, laid| {
-        let _kept = free.push(laid.into_handle());
+    book.withdraw_all(QUEUE, |_, laid| {
+        let _kept = free.push(laid.0.into_handle());
     });
     let resets = reset.split();
     resets.zero.retire(zero);
@@ -168,7 +179,7 @@ struct RetryAccess<'a> {
 }
 
 struct PortFree<'p, 'm> {
-    free: TxFree<'p, Queue1, Record>,
+    free: TxFree<'p, Queue1, CHAIN>,
     lanes: &'p mut Lanes,
     arena: &'p Arena<SenderTx, BYTES>,
     mac: &'p mut WifiMacHal<'m>,
@@ -176,7 +187,7 @@ struct PortFree<'p, 'm> {
 }
 
 struct PortOnAir<'p, 'm> {
-    on_air: TxOnAir<'p, Queue1, Record>,
+    on_air: TxOnAir<'p, Queue1, CHAIN>,
     lanes: &'p mut Lanes,
     arena: &'p Arena<SenderTx, BYTES>,
     mac: &'p mut WifiMacHal<'m>,
@@ -184,7 +195,7 @@ struct PortOnAir<'p, 'm> {
 }
 
 struct PortEnded<'p, 'm> {
-    ended: TxEnded<'p, Queue1, Record>,
+    ended: TxEnded<'p, Queue1, CHAIN>,
     lanes: &'p mut Lanes,
     arena: &'p Arena<SenderTx, BYTES>,
     mac: &'p mut WifiMacHal<'m>,
@@ -252,9 +263,9 @@ impl<'m> OneQueuePort<Record> for Port<'_, 'm> {
 
 impl FrameAccess<Laid> for RetryAccess<'_> {
     fn mark_retry(&self, frame: &mut Laid) {
-        let head = self.laid.mpdu_head::<2, BYTES>(self.arena, frame);
+        let head = self.laid.mpdu_head::<2, BYTES>(self.arena, &mut frame.0);
         head[1] |= RETRY;
-        self.laid.reown(frame);
+        self.laid.reown(&frame.0);
     }
 }
 
@@ -286,7 +297,10 @@ impl<'p, 'm> FreeAir<Record> for PortFree<'p, 'm> {
             arena,
             program,
             TxPublication::default(),
-            TxFrames { first, rest },
+            TxFrames {
+                first: (first.0.0, first.1),
+                rest: rest.map(|(laid, record)| (laid.0, record)),
+            },
         );
         PortOnAir {
             on_air,
@@ -298,12 +312,8 @@ impl<'p, 'm> FreeAir<Record> for PortFree<'p, 'm> {
     }
 }
 
-impl<'p, 'm> OnAirChain<Record> for PortOnAir<'p, 'm> {
+impl<'p, 'm> OnAirChain for PortOnAir<'p, 'm> {
     type Ended = PortEnded<'p, 'm>;
-
-    fn first(&self) -> Record {
-        self.on_air.first()
-    }
 
     fn ended(self) -> Result<PortEnded<'p, 'm>, Self> {
         let Self {
@@ -336,11 +346,7 @@ impl<'p, 'm> EndedChain<Record> for PortEnded<'p, 'm> {
     type Frame = Laid;
     type Free = PortFree<'p, 'm>;
 
-    fn first(&self) -> Record {
-        self.ended.first()
-    }
-
-    fn settle(self, each: impl FnMut(Laid, Record)) -> Result<PortFree<'p, 'm>, Self> {
+    fn settle(self, mut each: impl FnMut(Laid, Record)) -> Result<PortFree<'p, 'm>, Self> {
         let Self {
             ended,
             lanes,
@@ -348,7 +354,7 @@ impl<'p, 'm> EndedChain<Record> for PortEnded<'p, 'm> {
             mac,
             program,
         } = self;
-        match ended.settle(mac, lanes, arena, each) {
+        match ended.settle(mac, lanes, arena, |laid, record| each(Laid(laid), record)) {
             Ok(free) => Ok(PortFree {
                 free,
                 lanes,
@@ -380,15 +386,22 @@ pub(super) struct Burst {
     pub(super) retried: u16,
     /// Frames withdrawn from the book before they were sent.
     pub(super) withdrawn: u16,
-    /// Frames kept whose own slot held a younger frame: zero by the fill's
-    /// rule.
-    pub(super) no_room: u16,
+}
+
+/// How a chain's wait ended.
+enum End {
+    /// The completion came, with its status: the chain ended, `out` for its
+    /// settlement.
+    Completed(u32, Out<QUEUES>),
+    /// Past the bound the abort released the chain: so many frames back to
+    /// the free.
+    Reclaimed(u16),
 }
 
 /// `frames` non-QoS Data frames of `length` octets to `addresses.receiver`
-/// through the book: filled while a buffer is free and the book takes it,
-/// the oldest sent as a single, its end awaited and settled before the
-/// next; a frame's body after its header each byte its offset's low byte.
+/// through the book: filled while a buffer is free, the oldest sent as a
+/// single, its end awaited and settled before the next; a frame's body
+/// after its header each byte its offset's low byte.
 #[expect(
     clippy::too_many_arguments,
     reason = "TRIAL: the probe's burst over the queue device"
@@ -410,7 +423,6 @@ pub(super) async fn burst(
         owned_after_end: 0,
         retried: 0,
         withdrawn: 0,
-        no_room: 0,
     };
     let program = MacTxProgram::Legacy(
         MacLegacyTxProgram::new(transmit::parameters(length, air, TIMEOUT))
@@ -418,27 +430,12 @@ pub(super) async fn burst(
     );
     let mut offered = 0_u16;
     loop {
-        fill(
-            held,
-            access,
-            program,
-            addresses,
-            length,
-            sequence,
-            frames,
-            &mut offered,
-        )?;
-        let withdraw = held
-            .book
-            .waiting()
-            .find(|record| record.msdu == WITHDRAWN)
-            .map(|record| record.slot);
+        fill(held, addresses, length, sequence, frames, &mut offered)?;
         if burst.withdrawn == 0
-            && let Some(at) = withdraw
-            && let Some((_, laid)) = held.book.withdraw(at)
+            && let Some((_, laid)) = held.book.withdraw(QUEUE, |record| record.msdu == WITHDRAWN)
         {
             burst.withdrawn = 1;
-            let _kept = held.free.push(laid.into_handle());
+            let _kept = held.free.push(laid.0.into_handle());
         }
         let published = {
             let Held {
@@ -456,36 +453,30 @@ pub(super) async fn burst(
                 mac: &mut mac,
                 program,
             };
-            book::publish_single(&mut port, book)
+            book::publish_single(&mut port, book, QUEUE)
         };
-        match published {
-            Published::Single => {}
+        let out = match published {
+            Published::Sent(out) => out,
             Published::Nothing => return Ok(burst),
-            Published::Aggregate(_) | Published::Busy => return Err((phase::SEND, 2)),
-        }
-        match end(held, access, timer).await? {
-            Some(status) => {
+            Published::Busy => return Err((phase::SEND, 2)),
+        };
+        match end(held, access, timer, out).await? {
+            End::Completed(status, out) => {
                 burst.ended = burst.ended.saturating_add(1);
                 if status == 0 {
                     burst.acknowledged = burst.acknowledged.saturating_add(1);
                 }
-                settle(held, access, program, &mut burst)?;
+                settle(held, access, program, out, &mut burst)?;
             }
-            None => burst.reclaimed = burst.reclaimed.saturating_add(1),
+            End::Reclaimed(count) => burst.reclaimed = burst.reclaimed.saturating_add(count),
         }
     }
 }
 
-/// Frames laid out and filled into the book while a buffer is free, the
-/// burst has frames left and the book takes them.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "TRIAL: the probe's burst over the queue device"
-)]
+/// Frames laid out and filled into the book while a buffer is free and
+/// the burst has frames left.
 fn fill(
     held: &mut Held,
-    access: &mut RadioAccess,
-    program: MacTxProgram,
     addresses: Addresses,
     length: usize,
     sequence: &mut u16,
@@ -498,29 +489,8 @@ fn fill(
         };
         let number = super::next(sequence);
         let laid = lay(held, handle, addresses, length, number)?;
-        let Held {
-            device,
-            lanes,
-            arena,
-            free,
-            book,
-            ..
-        } = &mut *held;
-        let mut mac = access.wifi_mac_hal();
-        let mut port = Port {
-            device,
-            lanes,
-            arena,
-            mac: &mut mac,
-            program,
-        };
-        match book.fill(&mut port, *offered, number, laid) {
-            Filled::Waits(_) => *offered = offered.saturating_add(1),
-            Filled::Full(laid) | Filled::OnAir(laid) => {
-                let _kept = free.push(laid.into_handle());
-                return Ok(());
-            }
-        }
+        held.book.fill(QUEUE, *offered, number, Laid(laid));
+        *offered = offered.saturating_add(1);
     }
     Ok(())
 }
@@ -533,7 +503,7 @@ fn lay(
     addresses: Addresses,
     length: usize,
     number: u16,
-) -> Result<Laid, Failure> {
+) -> Result<TxLaid<SenderTx>, Failure> {
     /// Where the MPDU begins in its buffer: after the metadata entry.
     const MPDU_AT: usize = 8;
     let header = header(addresses, number);
@@ -565,13 +535,14 @@ fn lay(
 
 /// The chain's end awaited for at most [`COMPLETION_MS`]: its completion's
 /// status, the chain left ended for the book's settlement. Past the bound
-/// the queue is aborted: `None` when that released the chain, its frames
-/// back to the free.
+/// the queue is aborted; when that released the chain, its frames go back
+/// to the free through the book's settlement of `out`, none kept.
 async fn end(
     held: &mut Held,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
-) -> Result<Option<u32>, Failure> {
+    out: Out<QUEUES>,
+) -> Result<End, Failure> {
     let deadline = timer
         .now()
         .checked_add(Duration::from_millis(COMPLETION_MS))
@@ -583,6 +554,7 @@ async fn end(
             lanes,
             arena,
             free,
+            book,
             ..
         } = &mut *held;
         let mut mac = access.wifi_mac_hal();
@@ -600,6 +572,7 @@ async fn end(
                     return Err((phase::END, 1));
                 }
                 aborted = true;
+                let mut back = 0_u16;
                 match on_air.abort(
                     &mut mac,
                     lanes,
@@ -607,15 +580,21 @@ async fn end(
                     MacTxAbortCause::Forced,
                     timer,
                     |laid, _| {
+                        back = back.saturating_add(1);
                         let _kept = free.push(laid.into_handle());
                     },
                 ) {
-                    TxAborted::Released(_) => return Ok(None),
+                    TxAborted::Released(_) => {
+                        book.settlement(out).finish();
+                        return Ok(End::Reclaimed(back));
+                    }
                     TxAborted::OnAir(_) => {}
                     TxAborted::NoEdge(_) => return Err((phase::END, 2)),
                 }
             }
-            TxAirNow::Ended(_, observation) => return Ok(Some(u32::from(observation.status()))),
+            TxAirNow::Ended(_, observation) => {
+                return Ok(End::Completed(u32::from(observation.status()), out));
+            }
             TxAirNow::Free(_) => return Err((phase::END, 3)),
         }
     }
@@ -628,6 +607,7 @@ fn settle(
     held: &mut Held,
     access: &mut RadioAccess,
     program: MacTxProgram,
+    out: Out<QUEUES>,
     burst: &mut Burst,
 ) -> Result<(), Failure> {
     let Held {
@@ -648,11 +628,11 @@ fn settle(
         program,
     };
     let mut retried = burst.retried;
-    let mut no_room = 0_u16;
     let mut owned = 0_u16;
     let settled = book::settle(
         &mut port,
         book,
+        out,
         |record| {
             if record.msdu == KEPT && retried == 0 {
                 retried = 1;
@@ -660,28 +640,19 @@ fn settle(
             }
             true
         },
-        |_, outcome| {
-            if outcome == Outcome::NoRoom {
-                no_room = no_room.saturating_add(1);
-            }
-        },
+        |_, _| {},
         |laid| {
             // What the MAC left in the frame's control word after its
             // completion, read before the frame goes back to the free.
-            if laid_access.control_word(&laid).tx_owned() {
+            if laid_access.control_word(&laid.0).tx_owned() {
                 owned = owned.saturating_add(1);
             }
-            let _kept = free.push(laid.into_handle());
+            let _kept = free.push(laid.0.into_handle());
         },
     );
     burst.retried = retried;
-    burst.no_room = burst.no_room.saturating_add(no_room);
     burst.owned_after_end = burst.owned_after_end.saturating_add(owned);
-    match settled {
-        Settled::Ended => Ok(()),
-        Settled::Held => Err((phase::SETTLE, 1)),
-        Settled::Idle | Settled::OnAir => Err((phase::SETTLE, 2)),
-    }
+    settled.map_err(|_| (phase::SETTLE, 1))
 }
 
 /// A non-QoS Data frame's header (IEEE 802.11-2020 9.3.2.1): Frame Control
