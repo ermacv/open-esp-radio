@@ -7,6 +7,7 @@
 
 use std::{vec, vec::Vec};
 
+use oer_chips_family_boot::analog::AnalogBus as _;
 use oer_chips_family_boot::{
     Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
     cache::{CacheGeometry, SuspendWaits, publish_code, with_fetch_suspended},
@@ -648,7 +649,57 @@ const PSRAM_PROFILE: OctalPsramProfile<PsramSupplyLevel> = OctalPsramProfile {
     size: 16 * 1024 * 1024,
 };
 
+/// The analog bus over host memory: every host idle, so each of its
+/// commands ends at its first observation, and every byte reads zero.
+struct AnalogMemory {
+    master: Vec<u32>,
+    command_memory: Vec<u32>,
+    lpcon: Vec<u32>,
+    syscon: Vec<u32>,
+}
+
+impl AnalogMemory {
+    fn new() -> Self {
+        Self {
+            master: memory(instances::i2c_ana_mst::SIZE, 0),
+            command_memory: memory(instances::i2c_ana_mst_mem::SIZE, 0),
+            lpcon: memory(instances::modem_lpcon::SIZE, 0),
+            syscon: memory(instances::modem_syscon::SIZE, 0),
+        }
+    }
+
+    fn bus(
+        &mut self,
+    ) -> super::AnalogBus<
+        oer_portable_mmio::Host<'_>,
+        oer_portable_mmio::Host<'_>,
+        oer_portable_mmio::Host<'_>,
+        oer_portable_mmio::Host<'_>,
+    > {
+        super::AnalogBus::new(
+            oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst::host(&mut self.master)
+                .expect("host memory holds it"),
+            oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam::host(
+                &mut self.command_memory,
+            )
+            .expect("host memory holds it"),
+            super::AnalogMasterClock::new(
+                oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::host(&mut self.lpcon)
+                    .expect("host memory holds it"),
+                oer_chips_esp32s31_pac::modem_syscon::ModemSysconClockReset::host(&mut self.syscon)
+                    .expect("host memory holds it"),
+            ),
+        )
+    }
+}
+
 const PSRAM_WAITS: PsramWaits = PsramWaits {
+    memory_pll_analog: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_micros(1000)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
     supply_settle: const {
         match BootWait::new("psram-supply", Duration::from_micros(1000)) {
             Ok(wait) => wait,
@@ -669,9 +720,36 @@ const PSRAM_WAITS: PsramWaits = PsramWaits {
     },
 };
 
+/// The memory PLL's analog step wrote `I2C_MPLL_IR_CAL_EXT_CAP` = 3 to
+/// MPLL byte 1 on host 0, the byte's other bits as read (zero), and the
+/// bus's clock is off again.
+fn assert_memory_pll_analog_written(analog: &mut AnalogMemory) {
+    use oer_chips_esp32s31_pac::{
+        dictionaries::ClockGate, i2c_ana_mst::I2cAnaMst, i2c_ana_mst::dictionaries::ReadWrite,
+        modem_lpcon::ModemLpconChipClocks,
+    };
+    let master = I2cAnaMst::host(&mut analog.master).expect("host memory holds it");
+    let command = master.read_i2c0_ctrl();
+    assert_eq!(command.slave_addr(), 0x0b, "the memory PLL's block");
+    assert_eq!(command.slave_reg_addr(), 1, "its byte 1");
+    assert_eq!(command.read_write(), ReadWrite::Write);
+    assert_eq!(
+        command.data(),
+        0b11,
+        "the field's 3, every other bit as read"
+    );
+    let gate = ModemLpconChipClocks::host(&mut analog.lpcon).expect("host memory holds it");
+    assert_eq!(
+        gate.read_clk_conf().clk_i2c_mst_en(),
+        ClockGate::Disabled,
+        "the bus's clock is off after its lend"
+    );
+}
+
 #[test]
 fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
     let mut clock = ClockMemory::new(0);
+    let mut analog = AnalogMemory::new();
     let mut psram = PsramMemory::new();
     let mut cache_words = memory(instances::cache::SIZE, 0);
     let mut active_words = memory(instances::pmu::SIZE, 0);
@@ -690,6 +768,7 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
+                analog: &mut analog.bus().on(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -723,6 +802,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
         });
     }
     let mut psram = PsramMemory::new();
+    let mut analog = AnalogMemory::new();
     let mut cache_words = memory(instances::cache::SIZE, 0);
     let virtual_clock = VirtualClock::new();
     let ticking = Ticking(&virtual_clock);
@@ -741,6 +821,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
+                analog: &mut analog.bus().on(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -757,6 +838,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     drop((clock_owner, cache_owner));
     drop(active);
     assert_active_power(&mut active_words, &active_before, false);
+    assert_memory_pll_analog_written(&mut analog);
 
     let view = HpSysClkrst::host(&mut clock.clkrst).expect("host memory holds it");
     let ctrl = view.read_psram_ctrl0();
@@ -1232,9 +1314,11 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
         >::host(&mut active_words)
         .expect("host memory holds it");
         let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
+        let mut analog = AnalogMemory::new();
         let outcome = psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
+                analog: &mut analog.bus().on(),
                 active: &mut active,
                 psram: psram.owner(),
                 cache: &mut cache_owner,

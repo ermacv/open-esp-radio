@@ -4,14 +4,19 @@
 mod lp_fast;
 pub use lp_fast::{LpFastClock, LpFastSource};
 
+use crate::peripherals::analog_bus::{Request, routed_field};
 use oer_chips_family_boot::adoption::CpuHz;
 use oer_chips_family_boot::{
     Access, Busy,
+    analog::FieldBus,
     clock::{ClockUpdate, CpuClockRegisters, PllPower, PllRegisters},
     flash::FlashClockRegisters,
     psram::MemoryClockRegisters,
+    wait::BoundedWait,
 };
+use oer_chips_family_registers_analog_i2c::FieldValue;
 use oer_portable_bounded::bits::U32;
+use oer_portable_clock::Clock;
 
 use super::CpuProfile;
 use oer_portable_mmio::{Fixed, Placement};
@@ -531,10 +536,44 @@ const REFERENCE_50M_DIVIDER: u8 = 9;
 /// fields) and `esp-hal/src/psram/esp32s31.rs:173-187`,
 /// `esp-hal/src/soc/esp32s31/clocks.rs:746-768` (the controller's gates and
 /// reset).
+/// The memory PLL's `I2C_MPLL_IR_CAL_EXT_CAP`, 3, written before the PLL
+/// is powered. Its meaning is not known: the vendor's loader writes it
+/// without a comment, and the ROM leaves 1 (three boards read in the ROM's
+/// download mode); kept until a stand run shows the PSRAM's clock without
+/// it.
+///
+/// SOURCE: ESP-IDF 9a97f6c5
+/// `components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:61`
+/// (`bootloader_hardware_init`, before the memory PLL is configured);
+/// the read of 1: `HW_S31_MPLL_ROUTE_20261220`.
+pub const MEMORY_PLL_IR_CAL_EXT_CAP: FieldValue<Request> = const {
+    match routed_field(oer_chips_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP) {
+        Some(field) => match field.place(3) {
+            Some(value) => value,
+            None => panic!("3 fits the field"),
+        },
+        None => panic!("a host serves the memory PLL's block"),
+    }
+};
+
 impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegisters
     for ClockRegisters<P, Q, R, S>
 {
     type SupplyLevel = PsramSupplyLevel;
+    type AnalogValue = FieldValue<Request>;
+
+    fn set_memory_pll_analog<N, C>(
+        &mut self,
+        _: Access<'_>,
+        bus: &mut N,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), N::Fault>
+    where
+        N: FieldBus<Value = FieldValue<Request>>,
+        C: Clock + ?Sized,
+    {
+        bus.write_field(MEMORY_PLL_IR_CAL_EXT_CAP, wait)
+    }
 
     fn open_controller_clock(&mut self, _: Access<'_>) {
         self.hp_sys_clkrst.modify_psram_ctrl0(|w| {

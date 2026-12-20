@@ -5,6 +5,7 @@ use oer_chips_esp32s31_hal::system::boot::{
 };
 use oer_chips_family_boot::{
     drivers::{brownout, clock, entropy, slow_clock},
+    psram,
     slow_clock::Hertz,
     wait::BootWait,
 };
@@ -23,6 +24,38 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
             Err(_) => panic!("nonzero LP-fast settle"),
         }
     },
+};
+
+/// The PSRAM bring-up's waits.
+pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
+    // SOURCE: ESP-IDF 4d80c1b2
+    // `components/esp_hw_support/port/esp32s31/Kconfig.ldo:35-38`
+    // (1000 µs) and `components/esp_hw_support/ldo/esp_ldo_regulator.c:92-119`
+    // (current limit off before the voltage-stable delay).
+    supply_settle: const {
+        match BootWait::new("psram-supply", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    // Ours: the vendor's `regi2c_write_mask` waits without a bound; 1 ms
+    // bounds each of the memory PLL's analog write's four waits, as the
+    // brownout threshold's bounds its own.
+    memory_pll_analog: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    command: oer_chips_esp32s31_hal::system::boot::COMMAND_WAIT,
+    cache_sync: oer_chips_esp32s31_hal::system::boot::CACHE_SYNC,
+};
+
+const _: () = {
+    let budget = oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET;
+    if !budget.admits(PSRAM_WAITS.supply_settle) || !budget.admits(PSRAM_WAITS.memory_pll_analog) {
+        panic!("the boot budget admits the PSRAM bring-up's waits");
+    }
 };
 
 /// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`,
@@ -138,13 +171,14 @@ pub type BrownoutFault = oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<
     oer_chips_family_boot::wait::WaitFailure,
 >;
 
-/// Lend the detector and its analog bus together, using the chip profile.
+/// Apply the chip's brownout profile, its threshold over the analog bus,
+/// lent on.
 pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
-    owner: &mut oer_chips_esp32s31_hal::system::boot::Brownout,
+    registers: &mut oer_chips_esp32s31_hal::system::boot::BrownoutRegisters,
+    bus: &mut oer_chips_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<(), brownout::BrownoutFailure<BrownoutFault>> {
-    let (registers, mut bus) = owner.parts();
-    brownout::apply(registers, &mut bus, &BROWNOUT, deadline)
+    brownout::apply(registers, bus, &BROWNOUT, deadline)
 }
 
 #[cfg(target_arch = "riscv32")]

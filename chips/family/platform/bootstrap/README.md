@@ -48,6 +48,14 @@ S31 brownout uses the sourced family `drivers::brownout::apply` and the chip
 binding's mode 0, threshold 7, reset and flash/RF power-down profile. No
 handler is installed and runtime does not reconfigure the detector.
 
+The analog bus is a device of the runner (`BootProfile::AnalogBus`, the
+family's `analog::AnalogBus`): the runner owns it off, switches it on for
+each of its users and lends it on, by `&mut`, for that user's statement;
+its end switches it off. Its users are the brownout's threshold and the
+memory PLL's owner in the PSRAM bring-up, which writes the PLL's analog
+settings before the PLL is powered (`MemoryClockRegisters::set_memory_pll_analog`,
+the values the chip's). No user switches the bus on.
+
 All executable bootstrap code and ordinary constants stay in internal SRAM,
 including out-of-line callees. Only explicit payload and tuning-reference
 sections stay in flash. The linked-image audit enforces that placement;

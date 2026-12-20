@@ -46,8 +46,8 @@ use crate::{
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
-        Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock,
-        MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
+        AnalogBus, BrownoutRegisters, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW,
+        FlashRegisters, LpFastClock, MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -152,9 +152,10 @@ impl Root {
                 lp_periclkrst_rng_init,
                 CoreControlRegisters::new(core_control),
             ),
-            brownout: Brownout::new(
-                lp_ana_brownout,
-                analog_bus,
+            brownout: BrownoutRegisters::new(lp_ana_brownout),
+            analog: AnalogBus::new(
+                analog_bus.i2c_ana_mst,
+                analog_bus.phy_i2c_command_ram,
                 crate::system::boot::AnalogMasterClock::new(
                     chip_clocks.modem_lpcon_chip_clocks,
                     radio_phy.modem_syscon_clock_reset,
@@ -334,7 +335,7 @@ impl Root {
 }
 
 /// The bootstrap's unstarted owners: console, timer, the SoC initializer,
-/// the brownout detector, the three watchdogs the bootstrap takes over, the
+/// the brownout detector, the analog bus, the three watchdogs the bootstrap takes over, the
 /// clock, PLL power, PSRAM, cache and flash owners, and the MMU windows.
 #[must_use = "the bootstrap's owners bring the chip up"]
 pub struct Bootstrap {
@@ -344,8 +345,11 @@ pub struct Bootstrap {
     pub timer: BootstrapTimer,
     /// The SoC initialization.
     pub soc: Soc,
-    /// The brownout detector and the analog bus of its threshold.
-    pub brownout: Brownout,
+    /// The brownout detector.
+    pub brownout: BrownoutRegisters,
+    /// The analog bus with its master's clock, off, for the bootstrap's
+    /// users of the analog registers.
+    pub analog: AnalogBus,
     /// Timer group 0's main watchdog.
     pub main_watchdog0: Mwdt0Registers,
     /// The RTC watchdog.

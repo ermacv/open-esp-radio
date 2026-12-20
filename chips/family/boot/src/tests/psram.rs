@@ -8,6 +8,7 @@ use oer_portable_time_virtual::VirtualClock;
 use super::Ticking;
 use crate::{
     Access, BootFailure, Busy, PsramFailure, WaitFailure,
+    analog::FieldBus,
     cache::{CacheGeometry, CacheSyncRegisters, LineRange, SyncCommand},
     clock::ActivePllPower,
     mmu::{MappedRange, MmuEntry, MmuRegisters, MmuTarget, MmuWindow},
@@ -15,7 +16,7 @@ use crate::{
         MappedPsram, MemoryClockRegisters, OctalPsramProfile, PsramCommand, PsramCommandRegisters,
         PsramControllerRegisters, PsramError, PsramOwners, PsramWaits, bring_up, density_bytes,
     },
-    wait::{BootBudget, BootDeadline, BootWait},
+    wait::{BootBudget, BootDeadline, BootWait, BoundedWait},
 };
 
 const MIB: u32 = 1024 * 1024;
@@ -38,6 +39,12 @@ const CACHE: CacheGeometry<()> = CacheGeometry {
 const WAITS: PsramWaits = PsramWaits {
     supply_settle: const {
         match BootWait::new("psram-supply", Duration::from_micros(1000)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    memory_pll_analog: const {
+        match BootWait::new("psram-mpll-analog", Duration::from_micros(1000)) {
             Ok(wait) => wait,
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
@@ -74,6 +81,7 @@ enum Op {
     SupplyLevel(u8),
     Detector,
     PowerSupply { at: Instant },
+    AnalogField(u8),
     References { at: Instant },
     PowerPll,
     KeepCpuPll,
@@ -109,6 +117,7 @@ struct Model {
     sync_until: Option<Instant>,
     sync_stuck: bool,
     discard_mapping: bool,
+    analog_stuck: bool,
 }
 
 type Shared = Rc<RefCell<Model>>;
@@ -129,6 +138,7 @@ fn model(clock: &Rc<VirtualClock>, density: u8) -> Shared {
         sync_until: None,
         sync_stuck: false,
         discard_mapping: false,
+        analog_stuck: false,
     }))
 }
 
@@ -143,8 +153,32 @@ impl Owner {
     }
 }
 
+/// The memory PLL's analog value the model's owner writes.
+const MEMORY_PLL_ANALOG: u8 = 3;
+
+/// The analog bus, on: a field written once its one poll sees the model's
+/// bus end.
+struct Bus(Shared);
+
+impl FieldBus for Bus {
+    type Value = u8;
+    type Fault = WaitFailure;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: u8,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), WaitFailure> {
+        let model = &self.0;
+        wait.poll(|| {
+            let mut model = model.borrow_mut();
+            (!model.analog_stuck).then(|| model.log.push(Op::AnalogField(value)))
+        })
+    }
+}
+
 impl MemoryClockRegisters for Owner {
     type SupplyLevel = u8;
+    type AnalogValue = u8;
     fn open_controller_clock(&mut self, _: Access<'_>) {
         self.record(Op::ControllerClock);
     }
@@ -169,6 +203,18 @@ impl MemoryClockRegisters for Owner {
     fn power_supply(&mut self, _: Access<'_>) {
         let at = self.now();
         self.record(Op::PowerSupply { at });
+    }
+    fn set_memory_pll_analog<N, C>(
+        &mut self,
+        _: Access<'_>,
+        bus: &mut N,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), N::Fault>
+    where
+        N: FieldBus<Value = u8>,
+        C: Clock + ?Sized,
+    {
+        bus.write_field(MEMORY_PLL_ANALOG, wait)
     }
     fn set_memory_pll_references(&mut self, _: Access<'_>) {
         let at = self.now();
@@ -316,9 +362,11 @@ fn mapped_on(model: &Shared) -> Result<MappedPsram<Owner>, PsramError<Owner>> {
     let mut active = Owner(Rc::clone(model));
     let psram = Owner(Rc::clone(model));
     let mut cache = Owner(Rc::clone(model));
+    let mut analog = Bus(Rc::clone(model));
     bring_up(
         PsramOwners {
             clock: &mut clock_owner,
+            analog: &mut analog,
             active: &mut active,
             psram,
             cache: &mut cache,
@@ -384,6 +432,26 @@ fn success_and_every_failure_retain_the_exact_controller_owner() {
     }
 }
 
+#[test]
+fn an_analog_write_that_does_not_end_fails_before_the_memory_pll_is_set_or_powered() {
+    let clock = Rc::new(VirtualClock::new());
+    let model = model(&clock, 0x5);
+    model.borrow_mut().analog_stuck = true;
+    let error = mapped_on(&model).err().expect("the bring-up fails");
+    assert_eq!(
+        error.failure(),
+        BootFailure::Wait(WaitFailure::TimedOut("psram-mpll-analog"))
+    );
+    let (owner, _) = error.into_parts();
+    assert!(Rc::ptr_eq(&owner.0, &model));
+    let ops = ops(&model);
+    assert_eq!(ops.last(), Some(&Op::LimitCurrent(false)));
+    assert!(!ops.iter().any(|op| matches!(
+        op,
+        Op::AnalogField(_) | Op::References { .. } | Op::PowerPll | Op::KeepMemoryPll
+    )));
+}
+
 fn ops(model: &Shared) -> Vec<Op> {
     model.borrow().log.clone()
 }
@@ -412,7 +480,8 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
     let Some(Op::PowerSupply { at: powered }) = ops.get(7).copied() else {
         panic!("the supply is powered eighth: {ops:?}");
     };
-    let Some(Op::References { at: references }) = ops.get(9).copied() else {
+    assert_eq!(ops[9], Op::AnalogField(MEMORY_PLL_ANALOG));
+    let Some(Op::References { at: references }) = ops.get(10).copied() else {
         panic!("the references follow the settle: {ops:?}");
     };
     assert!(references.saturating_duration_since(powered) >= WAITS.supply_settle.bound());
@@ -430,7 +499,7 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
     );
     assert_eq!(ops[8], Op::LimitCurrent(false));
     assert_eq!(
-        ops[10..17],
+        ops[11..18],
         [
             Op::PowerPll,
             Op::KeepMemoryPll,
@@ -442,7 +511,7 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
         ]
     );
     // Each command: octal mode, phases, (output), chip select, start.
-    let commands: Vec<Op> = ops[17..]
+    let commands: Vec<Op> = ops[18..]
         .iter()
         .copied()
         .filter(|op| matches!(op, Op::Configure(_) | Op::Output(_)))

@@ -5055,7 +5055,7 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
 const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("chips/esp32s31/hal/src/system/boot.rs", 16),
+    ("chips/esp32s31/hal/src/system/boot.rs", 15),
     ("chips/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",

@@ -184,11 +184,17 @@ Every neighboring field of `ROOT_CLK_CONF` is preserved. The existing
 its part through the separate runtime root. RC_FAST has no startup profile.
 
 `boot::BrownoutRegisters` implements the family's brownout port: a fixed
-vendor write series, event enable, and individual word samples. Its owner
-lends that port and the analog bus's master together. `system::boot::brownout`
-joins the family's driver to the bus: the master implements the threshold
-port (`ThresholdBus`) by the bus's field write, each of its waits a poll of
-the boot's threshold wait under the deadline; the bus itself names nothing of the boot. The threshold's level is the bootstrap profile's const,
+vendor write series, event enable, and individual word samples.
+`boot::AnalogBus` is the bootstrap's analog bus, off: the master, its
+command memory and the master's clock (`boot::AnalogMasterClock`).
+`AnalogBus::on` switches the clock on and lends the master as
+`boot::AnalogBusOn`, whose end switches the clock off; the bootstrap's
+runner lends that to the brownout's threshold and to the memory PLL's
+owner. `AnalogBusOn` (and the master) implement the family's field port
+(`analog::FieldBus`) by the bus's field write, each of its waits a poll of
+the user's wait under the deadline; the bus itself names nothing of the
+boot. The memory PLL's owner (`boot::ClockRegisters`) writes
+`boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The threshold's level is the bootstrap profile's const,
 placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
 live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
 thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.

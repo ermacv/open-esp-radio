@@ -27,8 +27,8 @@ impl BootProfile for S31 {
     type Monotonic =
         Monotonic<system_timer::SystimerCounter, { system_timer::TICKS_PER_MICROSECOND }>;
     type Soc = boot::Soc;
-    type Brownout = boot::Brownout;
-    type BrownoutFault = super::BrownoutFault;
+    type Brownout = boot::BrownoutRegisters;
+    type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
     type Clock = boot::ClockRegisters;
     type Active = oer_chips_esp32s31_hal::power::active_power::ActivePower<
@@ -51,7 +51,7 @@ impl BootProfile for S31 {
     const CPU: boot::CpuClockProfile<boot::CpuRoot, boot::BusDividers, boot::CpllDividers> =
         boot::CpuProfile::DEFAULT.clock();
     const CLOCK_WAITS: boot::ClockWaits = boot::CLOCK_WAITS;
-    const PSRAM_WAITS: boot::PsramWaits = boot::PSRAM_WAITS;
+    const PSRAM_WAITS: boot::PsramWaits = super::PSRAM_WAITS;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
     const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
@@ -76,6 +76,7 @@ impl BootProfile for S31 {
             timer,
             soc,
             brownout,
+            analog,
             main_watchdog0,
             rtc_watchdog,
             super_watchdog,
@@ -93,6 +94,7 @@ impl BootProfile for S31 {
             timer,
             soc,
             brownout,
+            analog,
             lp_fast: lp_fast_clock,
             clock,
             active: active_power,
@@ -127,10 +129,11 @@ impl BootProfile for S31 {
     }
     fn brownout(
         owner: &mut Self::Brownout,
+        bus: &mut boot::AnalogBusOn<'_>,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), oer_chips_family_boot::drivers::brownout::BrownoutFailure<Self::BrownoutFault>>
+    ) -> Result<(), oer_chips_family_boot::drivers::brownout::BrownoutFailure<super::BrownoutFault>>
     {
-        super::apply_brownout(owner, deadline)
+        super::apply_brownout(owner, bus, deadline)
     }
     fn loan_psram(
         mapped: oer_chips_family_boot::psram::MappedPsram<boot::PsramRegisters>,

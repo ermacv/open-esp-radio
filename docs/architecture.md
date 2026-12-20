@@ -1309,7 +1309,11 @@ brownout threshold is the bus's field write.
 that is off and the one that is on, the second made from the first and
 switching it off at its end. The chip's split gives a device to the
 image's composition, which lends it to an operation; a user holds no
-record that a device is on. Two stand so today. The analog bus
+record that a device is on. Three stand so today. The bootstrap's
+analog bus (`system::boot::AnalogBus`: the master, its command memory
+and the master's clock) is owned by the bootstrap's runner, which
+switches it on for each user (the brownout's threshold, the memory
+PLL's owner) and lends it on; its end switches the clock off. The analog bus
 (`AnalogBus`: the master and the PHY's command memory) lies outside the
 radio's partitions (`ProtocolPartitions::analog`); a registration is
 lent it for its whole life, because the PHY's take-down, a destructor,

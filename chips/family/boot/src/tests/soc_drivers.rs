@@ -163,7 +163,7 @@ struct Bus {
     byte: u8,
     threshold: Threshold,
 }
-impl brownout::ThresholdBus for Bus {
+impl crate::analog::FieldBus for Bus {
     type Value = u8;
     type Fault = WaitFailure;
     fn write_field<C: Clock + ?Sized>(

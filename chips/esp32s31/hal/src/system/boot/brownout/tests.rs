@@ -9,7 +9,7 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::dictionaries::ReadWrite,
 };
 use oer_chips_family_boot::{
-    drivers::brownout::ThresholdBus,
+    analog::FieldBus,
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_portable_clock::Clock;

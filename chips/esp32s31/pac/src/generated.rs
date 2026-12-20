@@ -376385,6 +376385,14 @@ pub mod analog_i2c {
     /// resolved before any command-code alias.
     pub const fn route(profile: Profile, request_code: u8) -> Option<Route> {
         match (profile, request_code) {
+            // SOURCE: ESP_IDF_4D59230D_S31_ANALOG_SLAVE_SELECTION, BLOB_LIBPHY_PHY_I2C, HW_S31_MPLL_ROUTE_20261220.
+            (Profile::LibphyNormal, 0xb) => Some(Route {
+                request_code: 0xb,
+                command_code: 0xb,
+                host: Host::Host0,
+                read_select: 0x1000,
+                read_mask_bits: 24,
+            }),
             // SOURCE: BLOB_LIBPHY_PHY_I2C.
             (Profile::LibphyNormal, 0x61) => Some(Route {
                 request_code: 0x61,

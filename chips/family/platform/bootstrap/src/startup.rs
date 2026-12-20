@@ -1,6 +1,7 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
 use oer_chips_family_boot::{
+    analog::AnalogBus,
     cache, clock,
     drivers::{self, access_control, cores, entropy},
     flash, mmu, psram,
@@ -28,14 +29,15 @@ pub trait BootProfile: Sized {
     type Monotonic: Clock;
     type Soc: cores::Registers + access_control::Registers + entropy::Registers;
     type Brownout;
-    /// How the brownout threshold's write ends when it does not.
-    type BrownoutFault;
+    /// The analog bus with its master's clock, off; the composition switches
+    /// it on for each of its users and lends it to them.
+    type AnalogBus: AnalogBus<Fault: Into<oer_chips_family_boot::BootFailure>>;
     type LpFast: drivers::clock::LpFastRegisters;
     type Clock: clock::ResetClock
         + clock::ClockUpdate
         + clock::PllRegisters
         + clock::PllPower
-        + psram::MemoryClockRegisters
+        + psram::MemoryClockRegisters<AnalogValue = <Self::AnalogBus as AnalogBus>::Value>
         + flash::FlashClockRegisters;
     type Active: clock::ActivePllPower;
     type Psram: psram::PsramMemory;
@@ -90,10 +92,12 @@ pub trait BootProfile: Sized {
         watchdogs: &mut Self::Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
     ) -> Result<(), oer_chips_family_boot::BootFailure>;
+    /// Apply the brownout policy, its threshold written over `bus`, lent on.
     fn brownout(
         owner: &mut Self::Brownout,
+        bus: &mut <Self::AnalogBus as AnalogBus>::On<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), drivers::brownout::BrownoutFailure<Self::BrownoutFault>>;
+    ) -> Result<(), drivers::brownout::BrownoutFailure<<Self::AnalogBus as AnalogBus>::Fault>>;
     /// Consume the successful affine witness through the HAL loan primitive.
     fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
 }
@@ -104,6 +108,7 @@ pub struct Owners<B: BootProfile> {
     pub timer: B::Timer,
     pub soc: B::Soc,
     pub brownout: B::Brownout,
+    pub analog: B::AnalogBus,
     pub lp_fast: B::LpFast,
     pub clock: B::Clock,
     pub active: B::Active,
@@ -179,6 +184,7 @@ where
         timer,
         mut soc,
         mut brownout,
+        mut analog,
         mut lp_fast,
         mut clock,
         mut active,
@@ -217,7 +223,7 @@ where
     ));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     checked::<B, _>(B::arm_rtc_watchdog(&mut watchdogs, slow_clock_rate));
-    B::brownout(&mut brownout, &deadline)
+    B::brownout(&mut brownout, &mut analog.on(), &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
     let brought = checked::<B, _>(clock::bring_up(
@@ -232,6 +238,7 @@ where
     let mapped = psram::bring_up(
         psram::PsramOwners {
             clock: &mut clock,
+            analog: &mut analog.on(),
             active: &mut active,
             psram,
             cache: &mut cache,
