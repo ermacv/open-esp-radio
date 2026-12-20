@@ -9419,8 +9419,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/transmit.rs",
         "unsafe_code",
-        4,
-        "a transmit chain's key names its one table / the transmit chain's release proof after its abort / the transmit chain's release proof after its detach / the transmit chain's release proof after the MAC's reset",
+        2,
+        "a transmit chain's key names its one table / the transmit chain's release proof at its end",
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",

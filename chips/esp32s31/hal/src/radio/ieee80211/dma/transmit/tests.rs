@@ -736,68 +736,261 @@ fn an_idle_made_twice_meets_a_lent_frame_and_gets_its_proof_back() {
     assert!(chain.give_back(&idle, held).is_ok());
 }
 
-/// TRIAL (tasks/701): one frame through the queue device and back. The
-/// device's views are the only way to its transitions: free, then on the
-/// air, then ended, then free again with the buffer's handle and the tag;
-/// the queue is published once and detached.
+/// TRIAL (tasks/701, the second trial): the queue device over its own key
+/// (three seats) and arena, built on queue two, with the arena's handles.
+mod device_trial {
+    use super::*;
+    use crate::radio::ieee80211::dma::transmit::device::{TxLaid, TxQueueDevice, lay_out};
+
+    pub(super) type Device<K, B> = TxQueueDevice<Queue2, K, B, u16, SIZE, SEATS>;
+
+    /// A built device, its arena and the arena's handles.
+    pub(super) type Built<K, B> = (
+        Occupied<'static, Device<K, B>>,
+        Arena<B, BYTES>,
+        Vec<Handle<B>>,
+    );
+
+    pub(super) fn built<K, B>() -> Built<K, B>
+    where
+        K: TxChainKey<SEATS>,
+        B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>,
+    {
+        let (arena, fresh) = Arena::<B, BYTES>::claim().unwrap();
+        let (table, chain) = TxTable::<K, SEATS>::claim::<HostDma>().ok().unwrap();
+        let queue = retire_others(TxQueues::opened());
+        let place: &'static mut MaybeUninit<Device<K, B>> =
+            Box::leak(Box::new(MaybeUninit::uninit()));
+        (
+            TxQueueDevice::build(place, table, chain, queue),
+            arena,
+            fresh.collect(),
+        )
+    }
+
+    /// The frame of `fill`'s ten bytes at eight, laid out in `handle`.
+    pub(super) fn laid<B: Brand<Window = DmaWindow>>(
+        arena: &Arena<B, BYTES>,
+        mut handle: Handle<B>,
+        fill: u8,
+    ) -> TxLaid<B, SIZE> {
+        let mpdu = write_mpdu(arena, &mut handle, 8, 10, fill);
+        match lay_out(arena, handle, mpdu, TxEntry::default(), TxCapacity::Minimal) {
+            Ok(laid) => laid,
+            Err((refused, _)) => panic!("{refused:?}"),
+        }
+    }
+
+    /// The fill of each handle given back, with its tag.
+    pub(super) fn fills<B: Brand<Window = DmaWindow>>(
+        arena: &Arena<B, BYTES>,
+        back: &[(Handle<B>, u16)],
+    ) -> Vec<(u8, u16, usize)> {
+        back.iter()
+            .map(|(handle, tag)| (arena.bytes(handle)[8], *tag, handle.span().len()))
+            .collect()
+    }
+}
+
+/// TRIAL: a chain of two frames goes through the queue device and comes
+/// back: free, on the air, ended, free again; each buffer back with its
+/// span and bytes and its tag, in the chain's order; the queue published
+/// once.
 #[test]
-fn trial_a_frame_goes_through_the_queue_device_and_comes_back() {
-    use super::device::{TxQueueDevice, TxQueueNow, TxSettled, lay_out};
-
-    brand!(device_trial, seats 1);
-    let (arena, fresh) = Arena::<device_trial::Tx, BYTES>::claim().unwrap();
-    let mut handles: Vec<_> = fresh.collect();
-    let (table, chain) = TxTable::<device_trial::Key, 1>::claim::<HostDma>()
-        .ok()
-        .unwrap();
-    let queue = retire_others(TxQueues::opened());
-    let place: &'static mut MaybeUninit<
-        TxQueueDevice<Queue2, device_trial::Key, device_trial::Tx, u16, SIZE>,
-    > = Box::leak(Box::new(MaybeUninit::uninit()));
-    let mut device = TxQueueDevice::build(place, table, chain, queue);
-
-    let mut handle = handles.remove(0);
-    let mpdu = write_mpdu(&arena, &mut handle, 8, 10, 0x5a);
-    let Ok(laid) = lay_out::<_, SIZE, BYTES>(
-        &arena,
-        handle,
-        mpdu,
-        TxEntry::default(),
-        TxCapacity::Minimal,
-    ) else {
-        panic!("the frame fits its buffer");
-    };
+fn trial_a_chain_goes_through_the_queue_device_and_comes_back() {
+    use super::device::TxQueueNow;
+    brand!(chain_back);
+    let (mut device, arena, mut handles) = device_trial::built::<chain_back::Key, chain_back::Tx>();
+    let first = device_trial::laid(&arena, handles.remove(0), 0x5a);
+    let second = device_trial::laid(&arena, handles.remove(0), 0x6b);
     let (log, memories) = journal();
     let queues = log.answers();
-    let (handle, tag) = on_mac(&log, memories, |mac| {
+    let mut back = Vec::new();
+    on_mac(&log, memories, |mac| {
         let TxQueueNow::Free(free) = device.now() else {
             panic!("a built device's queue is free");
         };
-        let on_air = free.send(mac, &arena, laid, program(), 7);
+        let (on_air, mut rest) = free.send(
+            mac,
+            &arena,
+            (first, 7),
+            [(second, 8)].into_iter(),
+            program(),
+        );
+        assert!(rest.next().is_none(), "the table took both");
         assert_eq!(queues.is(QUEUE), QueueIs::Published);
-        assert_eq!(on_air.tag(), 7);
         queues.take_on_air(QUEUE);
-        let Err(on_air) = on_air.ended(mac) else {
-            panic!("no end while the frame is on the air");
+        let Err(_on_air) = on_air.ended(mac) else {
+            panic!("no end while the chain is on the air");
+        };
+        let TxQueueNow::OnAir(on_air) = device.now() else {
+            panic!("asked again: on the air");
         };
         queues.end(QUEUE);
-        let Ok(ended) = on_air.ended(mac) else {
+        let Ok(_ended) = on_air.ended(mac) else {
             panic!("the end is reported");
         };
-        let Ok(TxSettled {
-            free: _,
-            handle,
-            tag,
-        }) = ended.settle(mac, &arena)
-        else {
+        let TxQueueNow::Ended(ended) = device.now() else {
+            panic!("asked again: ended");
+        };
+        let Ok(_free) = ended.settle(mac, &arena, |handle, tag| back.push((handle, tag))) else {
             panic!("the detach releases the chain");
         };
         assert_eq!(queues.is(QUEUE), QueueIs::Idle);
-        (handle, tag)
     });
-    assert_eq!(tag, 7);
     assert!(matches!(device.now(), TxQueueNow::Free(_)));
     assert_eq!(queues.publications(QUEUE), 1);
-    assert_eq!(handle.span().len(), SIZE);
-    assert_eq!(&arena.bytes(&handle)[8..18], &[0x5a; 10]);
+    assert_eq!(
+        device_trial::fills(&arena, &back),
+        [(0x5a, 7, SIZE), (0x6b, 8, SIZE)]
+    );
+}
+
+/// TRIAL: frames beyond the table stay the caller's, in its iterator.
+#[test]
+fn trial_frames_beyond_the_table_stay_the_caller_s() {
+    use super::device::TxQueueNow;
+    brand!(beyond);
+    let (mut device, arena, handles) = device_trial::built::<beyond::Key, beyond::Tx>();
+    let mut frames = handles
+        .into_iter()
+        .zip(1_u8..)
+        .map(|(handle, fill)| (device_trial::laid(&arena, handle, fill), u16::from(fill)));
+    let first = frames.next().expect("four handles");
+    let (log, memories) = journal();
+    let left = on_mac(&log, memories, |mac| {
+        let TxQueueNow::Free(free) = device.now() else {
+            panic!("free");
+        };
+        let (_on_air, rest) = free.send(mac, &arena, first, frames, program());
+        rest.map(|(laid, tag)| (laid.into_handle(), tag))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(device_trial::fills(&arena, &left), [(4, 4, SIZE)]);
+}
+
+/// TRIAL: the abort gives the chain back only when it found VALID set; on
+/// the air it gives nothing and the chain stays on the air.
+#[test]
+fn trial_an_abort_gives_the_chain_back_only_when_it_found_the_queue_valid() {
+    use super::device::{TxAbortNow, TxQueueNow};
+    brand!(abort_device);
+    let (mut device, arena, mut handles) =
+        device_trial::built::<abort_device::Key, abort_device::Tx>();
+    let first = device_trial::laid(&arena, handles.remove(0), 0x11);
+    let again = device_trial::laid(&arena, handles.remove(0), 0x22);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let counter = log.time();
+    let mut back = Vec::new();
+    on_mac(&log, memories, |mac| {
+        let TxQueueNow::Free(free) = device.now() else {
+            panic!("free");
+        };
+        let (on_air, _) = free.send(mac, &arena, (first, 1), core::iter::empty(), program());
+        let TxAbortNow::NoEdge(on_air) = on_air.abort(
+            mac,
+            &arena,
+            MacTxAbortCause::TimeoutEdge,
+            &counter,
+            |_, _| panic!("nothing back without an edge"),
+        ) else {
+            panic!("no edge");
+        };
+        let TxAbortNow::Released(free) = on_air.abort(
+            mac,
+            &arena,
+            MacTxAbortCause::Forced,
+            &counter,
+            |handle, tag| back.push((handle, tag)),
+        ) else {
+            panic!("published, not yet on the air: released");
+        };
+        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+        let (on_air, _) = free.send(mac, &arena, (again, 2), core::iter::empty(), program());
+        queues.take_on_air(QUEUE);
+        let TxAbortNow::OnAir(_) =
+            on_air.abort(mac, &arena, MacTxAbortCause::Forced, &counter, |_, _| {
+                panic!("nothing back on the air")
+            })
+        else {
+            panic!("on the air");
+        };
+    });
+    assert!(matches!(device.now(), TxQueueNow::OnAir(_)));
+    assert_eq!(device_trial::fills(&arena, &back), [(0x11, 1, SIZE)]);
+}
+
+/// TRIAL: a stuck detach gives nothing and leaves the queue ended; the
+/// stop after the reset gives the chain back, the table and the chain's
+/// idle, and a device is built again on them.
+#[test]
+fn trial_a_stuck_detach_gives_nothing_until_the_stop() {
+    use super::device::{TxQueueDevice, TxQueueNow};
+    brand!(stuck_device);
+    let (mut device, arena, mut handles) =
+        device_trial::built::<stuck_device::Key, stuck_device::Tx>();
+    let first = device_trial::laid(&arena, handles.remove(0), 0x33);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    on_mac(&log, memories, |mac| {
+        let TxQueueNow::Free(free) = device.now() else {
+            panic!("free");
+        };
+        let (on_air, _) = free.send(mac, &arena, (first, 3), core::iter::empty(), program());
+        queues.take_on_air(QUEUE);
+        queues.end(QUEUE);
+        queues.stick(QUEUE);
+        let Ok(ended) = on_air.ended(mac) else {
+            panic!("ended");
+        };
+        let Err(MacTxDetachStuck) = ended.settle(mac, &arena, |_, _| panic!("nothing back")) else {
+            panic!("stuck");
+        };
+    });
+    assert!(matches!(device.now(), TxQueueNow::Ended(_)));
+    let mut back = Vec::new();
+    let (table, chain, place) =
+        TxQueueDevice::stop(device, &arena, stop_reset().split().two, |handle, tag| {
+            back.push((handle, tag));
+        });
+    assert_eq!(device_trial::fills(&arena, &back), [(0x33, 3, SIZE)]);
+    let queue = retire_others(TxQueues::opened());
+    let mut device = TxQueueDevice::build(place, table, chain, queue);
+    assert!(matches!(device.now(), TxQueueNow::Free(_)));
+}
+
+/// TRIAL: the stop with a chain on the air gives every frame back by the
+/// reset's part of the queue.
+#[test]
+fn trial_the_stop_with_a_chain_on_the_air_gives_it_back() {
+    use super::device::{TxQueueDevice, TxQueueNow};
+    brand!(stop_on_air);
+    let (mut device, arena, mut handles) =
+        device_trial::built::<stop_on_air::Key, stop_on_air::Tx>();
+    let first = device_trial::laid(&arena, handles.remove(0), 0x44);
+    let second = device_trial::laid(&arena, handles.remove(0), 0x55);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    on_mac(&log, memories, |mac| {
+        let TxQueueNow::Free(free) = device.now() else {
+            panic!("free");
+        };
+        let (_on_air, _rest) = free.send(
+            mac,
+            &arena,
+            (first, 4),
+            [(second, 5)].into_iter(),
+            program(),
+        );
+        queues.take_on_air(QUEUE);
+    });
+    let mut back = Vec::new();
+    let _parts = TxQueueDevice::stop(device, &arena, stop_reset().split().two, |handle, tag| {
+        back.push((handle, tag));
+    });
+    assert_eq!(
+        device_trial::fills(&arena, &back),
+        [(0x44, 4, SIZE), (0x55, 5, SIZE)]
+    );
 }

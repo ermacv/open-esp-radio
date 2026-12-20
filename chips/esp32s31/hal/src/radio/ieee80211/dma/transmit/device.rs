@@ -1,41 +1,45 @@
-//! TRIAL (tasks/701, not for merge): one transmit queue as a device whose
-//! state is its own plain data.
+//! TRIAL (tasks/701, the second trial, not for merge): one transmit queue
+//! and its chain's table as a device whose state is its own plain data.
 //!
-//! The device owns queue `Q`'s chain of one seat, the table of the key `K`,
-//! and the queue's state: free, a frame on the air, or that frame ended.
-//! The state is a sum of plain data (`Copy`), written by assignment in this
-//! module only. Nothing else holds a right of the queue or of the chain:
-//! the build takes the two idle rights of the opening and they become the
-//! state `Free`.
+//! The device is queue `Q` with the table of the key `K`, `N` descriptors:
+//! a chain of up to `N` frames goes on that queue, and the table on no
+//! other. Its build takes the queue's idle right of the opening, the
+//! table and the chain's idle; its stop takes the queue's part of the MAC
+//! block's reset and gives the table and the chain's idle back.
+//!
+//! The queue's state is a sum of plain data, written by assignment in this
+//! module only: free, a chain on the air, or that chain ended. No right
+//! rests in it between two events: a chain's lanes hold data (which
+//! buffer, the span its handle gave, the caller's tag). The right to take
+//! the buffers back is made by the hardware's observation (the detach, the
+//! abort that found VALID set, the reset) and spent on the chain whole in
+//! the same call, by value.
 //!
 //! A transition is reached through a view the device lends
 //! ([`TxQueueDevice::now`]): the view copies, when it is made, what its
 //! transitions need, and each transition writes the next state by
 //! assignment and gives the next view. No transition reads the state again,
 //! and no view exists for a state the device is not in.
-//!
-//! The body's custody while it is on the air is a record of the arena
-//! ([`Lent`], `Copy`) inside the state. Its release is made once a lending:
-//! by [`TxEndedNow::settle`], which writes `Free` in the same transition.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use oer_portable_bounded::Index;
 use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Span};
+use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Span};
+use oer_portable_settle::SettleCounter;
 
 use super::{
-    Laid, TxChainIdle, TxChainKey, TxHoldRefused, TxMpdu, TxTable, detach_after_completion, lay,
-    released_after_detach,
+    AbortIs, ChainEnded, Laid, TxChainIdle, TxChainKey, TxHoldRefused, TxMpdu, TxTable,
+    abort_queue, detach_after_completion, lay,
 };
-use crate::layouts::DmaWindow;
+use crate::layouts::{DmaWindow, DmaWindowAddress, WifiTxDmaDescriptorControl};
 use crate::radio::ieee80211::mac::WifiMacHal;
 use crate::radio::ieee80211::registers::{
-    MacPlacement, MacTxCompletionObservation, MacTxDetachStuck, MacTxProgram,
+    MacPlacement, MacTxAbortCause, MacTxCompletionObservation, MacTxDetachStuck, MacTxProgram,
 };
 use crate::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
-use crate::radio::ieee80211::tx_queue::{TxIdle, TxQueue};
+use crate::radio::ieee80211::tx_queue::{TxIdle, TxQueue, TxReset};
 
 /// A frame laid out in its buffer, the CPU's: what a send takes.
 pub struct TxLaid<B: Brand, const SIZE: usize>(Laid<B, SIZE>);
@@ -64,58 +68,93 @@ pub fn lay_out<B: Brand<Window = DmaWindow>, const SIZE: usize, const BYTES: usi
     lay(arena, handle, mpdu, entry, capacity).map(TxLaid)
 }
 
-/// A frame on the air: its buffer's custody record, the span its handle
-/// gave, and the caller's tag.
-struct Flight<B: Brand, T> {
-    lent: Lent<B>,
-    span: Span<B>,
-    tag: T,
+/// One descriptor's lane of a chain on the air.
+enum Lane<B: Brand, T> {
+    /// No frame: the chain is shorter than the table.
+    Unused,
+    /// A frame: which buffer was lent, the span its handle gave, the
+    /// caller's tag.
+    Lent {
+        index: BufferIndex<B>,
+        span: Span<B>,
+        tag: T,
+    },
 }
 
-impl<B: Brand, T: Copy> Clone for Flight<B, T> {
+impl<B: Brand, T: Copy> Clone for Lane<B, T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B: Brand, T: Copy> Copy for Flight<B, T> {}
+impl<B: Brand, T: Copy> Copy for Lane<B, T> {}
+
+/// A chain on the queue, its frames in their lanes in the chain's order,
+/// the first lane always a frame.
+struct Chain<B: Brand, T, const N: usize> {
+    lanes: [Lane<B, T>; N],
+}
+
+impl<B: Brand, T: Copy, const N: usize> Clone for Chain<B, T, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B: Brand, T: Copy, const N: usize> Copy for Chain<B, T, N> {}
+
+impl<B: Brand, T: Copy, const N: usize> Chain<B, T, N> {
+    /// Every frame's buffer back to `each`, with its tag, in the chain's
+    /// order: the end `ended` spent on the chain whole.
+    fn give_back<const BYTES: usize>(
+        self,
+        ended: &ChainEnded<'_, B, BYTES>,
+        mut each: impl FnMut(Handle<B>, T),
+    ) {
+        for lane in self.lanes {
+            if let Lane::Lent { index, span, tag } = lane {
+                each(ended.reclaim(index, span), tag);
+            }
+        }
+    }
+}
 
 /// The queue's state.
-enum QueueIs<B: Brand, T> {
+enum QueueIs<B: Brand, T, const N: usize> {
     Free,
-    OnAir(Flight<B, T>),
-    Ended(Flight<B, T>, MacTxCompletionObservation),
+    OnAir(Chain<B, T, N>),
+    Ended(Chain<B, T, N>, MacTxCompletionObservation),
 }
 
-impl<B: Brand, T: Copy> Clone for QueueIs<B, T> {
+impl<B: Brand, T: Copy, const N: usize> Clone for QueueIs<B, T, N> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B: Brand, T: Copy> Copy for QueueIs<B, T> {}
+impl<B: Brand, T: Copy, const N: usize> Copy for QueueIs<B, T, N> {}
 
-/// Queue `Q` with the chain of one seat of key `K`, over the arena `B`
-/// whose buffers are `SIZE` bytes; `T` is what its caller keeps with a
-/// frame on the air.
-pub struct TxQueueDevice<Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    table: TxTable<K, 1>,
-    air: QueueIs<B, T>,
+/// Queue `Q` with the table of the key `K`, `N` descriptors, over buffers
+/// of `B` of `SIZE` bytes; `T` is the caller's tag of a frame.
+pub struct TxQueueDevice<Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    table: TxTable<K, N>,
+    air: QueueIs<B, T, N>,
     _queue: PhantomData<fn() -> Q>,
 }
 
-impl<Q, K, B, T, const SIZE: usize> TxQueueDevice<Q, K, B, T, SIZE>
+impl<Q, K, B, T, const SIZE: usize, const N: usize> TxQueueDevice<Q, K, B, T, SIZE, N>
 where
     Q: TxQueue,
-    K: TxChainKey<1>,
+    K: TxChainKey<N>,
     B: Brand<Window = DmaWindow>,
     T: Copy,
 {
-    /// The device, built in its place from the key's table and the two
-    /// idle rights of the opening: the queue free.
+    /// The device, built in its place from the queue's idle right of the
+    /// opening, the table and the chain's idle: every descriptor zero, the
+    /// queue free. The rights end here: the device's state says the rest.
     pub fn build(
         place: &mut MaybeUninit<Self>,
-        table: TxTable<K, 1>,
+        table: TxTable<K, N>,
         chain: TxChainIdle<K>,
         queue: TxIdle<Q>,
     ) -> Occupied<'_, Self> {
@@ -134,191 +173,243 @@ where
         )
     }
 
-    /// The queue now, as a view with its transitions.
-    pub fn now(&mut self) -> TxQueueNow<'_, Q, K, B, T, SIZE> {
-        let air = self.air;
-        match air {
+    /// The queue now: the view of its one state.
+    pub fn now(&mut self) -> TxQueueNow<'_, Q, K, B, T, SIZE, N> {
+        match self.air {
             QueueIs::Free => TxQueueNow::Free(TxFree { device: self }),
-            QueueIs::OnAir(flight) => TxQueueNow::OnAir(TxOnAir {
+            QueueIs::OnAir(chain) => TxQueueNow::OnAir(TxOnAir {
                 device: self,
-                flight,
+                chain,
             }),
-            QueueIs::Ended(flight, observation) => TxQueueNow::Ended(TxEndedNow {
+            QueueIs::Ended(chain, observation) => TxQueueNow::Ended(TxEndedNow {
                 device: self,
-                flight,
+                chain,
                 observation,
             }),
         }
     }
+
+    /// The device's stop after the MAC block's reset: a chain on the air or
+    /// ended goes back to `each`, frame by frame, by the reset's part of
+    /// this queue; the table and the chain's idle back, and the place,
+    /// empty. The reset's part ends the queue's right of the opening, which
+    /// the build took.
+    pub fn stop<'p, const BYTES: usize>(
+        device: Occupied<'p, Self>,
+        arena: &Arena<B, BYTES>,
+        reset: TxReset<Q>,
+        each: impl FnMut(Handle<B>, T),
+    ) -> (TxTable<K, N>, TxChainIdle<K>, &'p mut MaybeUninit<Self>) {
+        let (Self { table, air, .. }, place) = device.vacate();
+        let ended = ChainEnded::queue_reset(arena, reset);
+        match air {
+            QueueIs::Free => {}
+            QueueIs::OnAir(chain) | QueueIs::Ended(chain, _) => chain.give_back(&ended, each),
+        }
+        (table, TxChainIdle { _key: PhantomData }, place)
+    }
 }
 
-/// The queue's state as a view: one variant a state, each with only its
-/// transitions.
-pub enum TxQueueNow<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    /// No frame: a send.
-    Free(TxFree<'d, Q, K, B, T, SIZE>),
-    /// A frame on the air: its end, when the MAC reports it.
-    OnAir(TxOnAir<'d, Q, K, B, T, SIZE>),
-    /// The frame ended: its settlement.
-    Ended(TxEndedNow<'d, Q, K, B, T, SIZE>),
+/// The view of the queue in its one state.
+pub enum TxQueueNow<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    /// No chain: a send.
+    Free(TxFree<'d, Q, K, B, T, SIZE, N>),
+    /// A chain on the air.
+    OnAir(TxOnAir<'d, Q, K, B, T, SIZE, N>),
+    /// The chain ended: its settlement.
+    Ended(TxEndedNow<'d, Q, K, B, T, SIZE, N>),
 }
 
-/// The free queue.
-pub struct TxFree<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE>,
+/// The free queue's view.
+pub struct TxFree<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE, N>,
 }
 
-/// The queue with a frame on the air.
-pub struct TxOnAir<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE>,
-    flight: Flight<B, T>,
+/// The view of the queue with a chain on the air.
+pub struct TxOnAir<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE, N>,
+    chain: Chain<B, T, N>,
 }
 
-/// The queue whose frame ended.
-pub struct TxEndedNow<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE>,
-    flight: Flight<B, T>,
+/// The view of the queue whose chain ended.
+pub struct TxEndedNow<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    device: &'d mut TxQueueDevice<Q, K, B, T, SIZE, N>,
+    chain: Chain<B, T, N>,
     observation: MacTxCompletionObservation,
 }
 
-/// A settled frame: the queue free, the buffer's handle and the tag.
-pub struct TxSettled<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    /// The queue, free.
-    pub free: TxFree<'d, Q, K, B, T, SIZE>,
-    /// The buffer, the CPU's again.
-    pub handle: Handle<B>,
-    /// The frame's tag.
-    pub tag: T,
+/// What the abort of the chain on the air gave.
+pub enum TxAbortNow<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize, const N: usize> {
+    /// VALID was set: the queue disabled, every frame given back, the queue
+    /// free.
+    Released(TxFree<'d, Q, K, B, T, SIZE, N>),
+    /// VALID was clear: the chain is on the air; its completion ends it.
+    OnAir(TxOnAir<'d, Q, K, B, T, SIZE, N>),
+    /// A timeout-edge abort found no edge: nothing was written.
+    NoEdge(TxOnAir<'d, Q, K, B, T, SIZE, N>),
 }
 
-/// A settlement: the frame settled, or the queue stuck.
-pub type TxSettlement<'d, Q, K, B, T, const SIZE: usize> =
-    Result<TxSettled<'d, Q, K, B, T, SIZE>, TxStuck<'d, Q, K, B, T, SIZE>>;
-
-/// A detach that found the queue still holding its chain: the hardware's
-/// fault, and the view of the ended queue, as it was.
-pub struct TxStuck<'d, Q: TxQueue, K, B: Brand, T, const SIZE: usize> {
-    /// ENABLE or VALID still read set.
-    pub fault: MacTxDetachStuck,
-    /// The queue, still ended: nothing was released.
-    pub ended: TxEndedNow<'d, Q, K, B, T, SIZE>,
+/// A lent frame waiting for its descriptor: its lane, the descriptor's
+/// word and the buffer's address.
+struct Pending<const N: usize> {
+    at: Index<N>,
+    word: WifiTxDmaDescriptorControl,
+    address: DmaWindowAddress,
 }
 
-impl<'d, Q, K, B, T, const SIZE: usize> TxFree<'d, Q, K, B, T, SIZE>
+impl<'d, Q, K, B, T, const SIZE: usize, const N: usize> TxFree<'d, Q, K, B, T, SIZE, N>
 where
     Q: TxQueue,
-    K: TxChainKey<1>,
+    K: TxChainKey<N>,
     B: Brand<Window = DmaWindow>,
     T: Copy,
 {
-    /// Lend the frame `laid` to the MAC and start the queue on it with
-    /// `program`; `tag` stays with the frame until its settlement.
-    pub fn send<M: MacPlacement, const BYTES: usize>(
+    /// Put `first` and the frames of `rest`, as many as the table has
+    /// descriptors after it, on the air as one chain with `program`, each
+    /// with its tag. What `rest` still holds stays the caller's.
+    pub fn send<M, I, const BYTES: usize>(
         self,
         mac: &mut WifiMacHal<'_, M>,
         arena: &Arena<B, BYTES>,
-        laid: TxLaid<B, SIZE>,
+        first: (TxLaid<B, SIZE>, T),
+        mut rest: I,
         program: MacTxProgram,
-        tag: T,
-    ) -> TxOnAir<'d, Q, K, B, T, SIZE> {
-        let TxLaid(Laid {
-            handle,
-            first,
-            word,
-        }) = laid;
-        let span = handle.span();
-        let (lent, address) = arena.lend_at(handle, first);
-        let seat = Index::<1>::FIRST;
+    ) -> (TxOnAir<'d, Q, K, B, T, SIZE, N>, I)
+    where
+        M: MacPlacement,
+        I: Iterator<Item = (TxLaid<B, SIZE>, T)>,
+    {
         let table = &self.device.table;
-        seat.entry(&table.descriptors.chain)
-            .publish_owned(word, address, None);
-        mac.registers()
-            .start_chain_mac_tx(Q::INDEX, *seat.entry(&table.links), program);
-        let flight = Flight { lent, span, tag };
-        self.device.air = QueueIs::OnAir(flight);
-        TxOnAir {
+        let mut lanes = [Lane::Unused; N];
+        let mut lend = |at: Index<N>, (TxLaid(laid), tag): (TxLaid<B, SIZE>, T)| {
+            let Laid {
+                handle,
+                first,
+                word,
+            } = laid;
+            let span = handle.span();
+            let (index, address) = arena.lend_at(handle, first);
+            *at.slot(&mut lanes) = Lane::Lent { index, span, tag };
+            Pending { at, word, address }
+        };
+        // Each descriptor is written once its successor is known: the last
+        // one's link zero.
+        let mut pending = lend(Index::FIRST, first);
+        for (at, frame) in Index::<N>::every().into_iter().skip(1).zip(rest.by_ref()) {
+            let next = lend(at, frame);
+            pending.at.entry(&table.descriptors.chain).publish_owned(
+                pending.word,
+                pending.address,
+                Some(*at.entry(&table.links)),
+            );
+            pending = next;
+        }
+        pending.at.entry(&table.descriptors.chain).publish_owned(
+            pending.word,
+            pending.address,
+            None,
+        );
+        let head = *Index::<N>::FIRST.entry(&table.links);
+        mac.registers().start_chain_mac_tx(Q::INDEX, head, program);
+        let chain = Chain { lanes };
+        self.device.air = QueueIs::OnAir(chain);
+        (
+            TxOnAir {
+                device: self.device,
+                chain,
+            },
+            rest,
+        )
+    }
+}
+
+impl<'d, Q, K, B, T, const SIZE: usize, const N: usize> TxOnAir<'d, Q, K, B, T, SIZE, N>
+where
+    Q: TxQueue,
+    B: Brand<Window = DmaWindow>,
+    T: Copy,
+{
+    /// The chain's end, if the MAC reports it: its completion taken.
+    ///
+    /// # Errors
+    ///
+    /// The view back: no end yet.
+    pub fn ended<M: MacPlacement>(
+        self,
+        mac: &mut WifiMacHal<'_, M>,
+    ) -> Result<TxEndedNow<'d, Q, K, B, T, SIZE, N>, Self> {
+        let Some(observation) = mac.registers().take_mac_tx_completion(Q::INDEX) else {
+            return Err(self);
+        };
+        self.device.air = QueueIs::Ended(self.chain, observation);
+        Ok(TxEndedNow {
             device: self.device,
-            flight,
+            chain: self.chain,
+            observation,
+        })
+    }
+
+    /// The vendor's abort of the queue for `cause`: when it found VALID set,
+    /// every frame back to `each`, the queue free.
+    pub fn abort<M, C, const BYTES: usize>(
+        self,
+        mac: &mut WifiMacHal<'_, M>,
+        arena: &Arena<B, BYTES>,
+        cause: MacTxAbortCause,
+        counter: &C,
+        each: impl FnMut(Handle<B>, T),
+    ) -> TxAbortNow<'d, Q, K, B, T, SIZE, N>
+    where
+        M: MacPlacement,
+        C: SettleCounter + ?Sized,
+    {
+        match abort_queue::<Q, M, C>(mac, cause, counter) {
+            AbortIs::Released(aborted) => {
+                self.chain
+                    .give_back(&ChainEnded::aborted(arena, aborted), each);
+                self.device.air = QueueIs::Free;
+                TxAbortNow::Released(TxFree {
+                    device: self.device,
+                })
+            }
+            AbortIs::OnAir => TxAbortNow::OnAir(self),
+            AbortIs::NoEdge => TxAbortNow::NoEdge(self),
         }
     }
 }
 
-impl<'d, Q, K, B, T, const SIZE: usize> TxOnAir<'d, Q, K, B, T, SIZE>
-where
-    Q: TxQueue,
-    B: Brand,
-    T: Copy,
-{
-    /// The frame's tag.
-    pub const fn tag(&self) -> T {
-        self.flight.tag
-    }
-
-    /// The frame's end, if the MAC reports it: the completion taken.
-    ///
-    /// # Errors
-    ///
-    /// The view back: the MAC reports no end yet.
-    pub fn ended<M: MacPlacement>(
-        self,
-        mac: &mut WifiMacHal<'_, M>,
-    ) -> Result<TxEndedNow<'d, Q, K, B, T, SIZE>, Self> {
-        let Some(observation) = mac.registers().take_mac_tx_completion(Q::INDEX) else {
-            return Err(self);
-        };
-        self.device.air = QueueIs::Ended(self.flight, observation);
-        Ok(TxEndedNow {
-            device: self.device,
-            flight: self.flight,
-            observation,
-        })
-    }
-}
-
-impl<'d, Q, K, B, T, const SIZE: usize> TxEndedNow<'d, Q, K, B, T, SIZE>
+impl<'d, Q, K, B, T, const SIZE: usize, const N: usize> TxEndedNow<'d, Q, K, B, T, SIZE, N>
 where
     Q: TxQueue,
     B: Brand<Window = DmaWindow>,
     T: Copy,
 {
-    /// The frame's tag.
-    pub const fn tag(&self) -> T {
-        self.flight.tag
-    }
-
-    /// What the MAC reported of the frame's end.
+    /// What the completion reported.
     pub const fn observation(&self) -> MacTxCompletionObservation {
         self.observation
     }
 
-    /// Detach the queue: the buffer's handle back, as its span was before
-    /// the lending, with the tag, and the queue free.
+    /// Detach the queue and give every frame back to `each`, with its tag:
+    /// the queue free.
     ///
     /// # Errors
     ///
-    /// [`TxStuck`]: ENABLE or VALID still read set, which the hardware must
-    /// not do; the queue stays ended and its buffer lent, for the stop.
+    /// The detach found ENABLE or VALID still set, which the hardware must
+    /// not do: nothing is given back, the state stays ended and the view is
+    /// spent. The caller indicates it to the core that owns its life; the
+    /// MAC block's reset at the stop gives the chain back.
     pub fn settle<M: MacPlacement, const BYTES: usize>(
         self,
         mac: &mut WifiMacHal<'_, M>,
         arena: &Arena<B, BYTES>,
-    ) -> TxSettlement<'d, Q, K, B, T, SIZE> {
-        let detached = match detach_after_completion::<Q, M>(mac) {
-            Ok(detached) => detached,
-            Err(fault) => return Err(TxStuck { fault, ended: self }),
-        };
-        let Flight { lent, span, tag } = self.flight;
-        // The state was `Ended(flight)` when this view was made and is
-        // written `Free` here, in the release's transition: one release a
-        // lending.
-        let handle = arena.reclaim(released_after_detach(&detached, lent, span));
+        each: impl FnMut(Handle<B>, T),
+    ) -> Result<TxFree<'d, Q, K, B, T, SIZE, N>, MacTxDetachStuck> {
+        let detached = detach_after_completion::<Q, M>(mac)?;
+        self.chain
+            .give_back(&ChainEnded::detached(arena, detached), each);
         self.device.air = QueueIs::Free;
-        Ok(TxSettled {
-            free: TxFree {
-                device: self.device,
-            },
-            handle,
-            tag,
+        Ok(TxFree {
+            device: self.device,
         })
     }
 }

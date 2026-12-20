@@ -28,10 +28,10 @@
 //! cursor read of the service (`HW_RX_REBIND_BEFORE_LAST_20261118`,
 //! `HW_RX_REBIND_AT_LAST_20261118`, `HW_RX_WITHHELD_LAST_LEAVES_ZERO_20261127`).
 
-use core::mem::{MaybeUninit, replace};
+use core::mem::MaybeUninit;
 
 use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Quiet, Released, Span};
+use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Quiet, Released, Span};
 use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 
 use oer_chips_family_drivers_receive_list::{
@@ -296,7 +296,9 @@ where
 {
     table: RxTable<N>,
     arena: Arena<B, BYTES>,
-    slots: [Lent<B>; N],
+    /// Which buffer each descriptor holds: data, written by the lending
+    /// and by each exchange; the releases are the proofs'.
+    slots: [BufferIndex<B>; N],
     walker: W,
     /// The ring's order: the oldest descriptor not consumed and the tail.
     list: ReceiveList<N>,
@@ -357,11 +359,11 @@ where
         let mut descriptor = descriptors.ring.iter();
         let mut next = table.links.iter().skip(1).take(N.saturating_sub(2));
         let slots = ring.map(|handle| {
-            let (lent, buffer) = arena.lend(handle);
+            let (index, buffer) = arena.lend(handle);
             if let Some(descriptor) = descriptor.next() {
                 descriptor.publish_owned(Self::ARMED, buffer, next.next().copied());
             }
-            lent
+            index
         });
         walker.fence();
         // SOURCE: HW_RX_BASE_HEAD_20261122: the walker begins at BASE after
@@ -416,7 +418,7 @@ where
             walker,
             ..
         } = ring;
-        let release = |lent: Lent<B>| {
+        let release = |index: BufferIndex<B>| {
             #[expect(
                 unsafe_code,
                 reason = "the receive ring's release proof: the block's reset"
@@ -431,8 +433,9 @@ where
             // (`HW_RST_WIFIMAC_AFTER_STOP_PORT_ORDER_20261119`,
             // `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
             // `HW_RST_WIFIMAC_RUNNING_RX_20261119`): the walker writes none
-            // of these buffers again.
-            let released = unsafe { Released::assume(lent, Span::FULL) };
+            // of these buffers again. Each slot's index is released once: the
+            // ring is taken by value and its slots mapped once.
+            let released = unsafe { Released::assume(index, Span::FULL) };
             arena.reclaim(released)
         };
         let parts = RxRingParts {
@@ -538,7 +541,7 @@ where
     links: &'r [DmaRef<WifiRxDmaDescriptor>; N],
     base: u32,
     arena: Arena<B, BYTES>,
-    slots: &'r mut [Lent<B>; N],
+    slots: &'r mut [BufferIndex<B>; N],
     walker: &'r mut W,
     counter: &'r K,
 }
@@ -569,7 +572,7 @@ where
     /// The unit's run: its slots from `first` to the ring's end, then from
     /// its start; `None` is not a case (an `Index<N>` is below `N` and a
     /// unit's count is at most `N`), the language cannot see that.
-    fn run(&self, unit: &Completed<N>) -> Option<[&[Lent<B>]; 2]> {
+    fn run(&self, unit: &Completed<N>) -> Option<[&[BufferIndex<B>]; 2]> {
         let (b, a) = self.slots.split_at_checked(unit.first().get())?;
         let in_a = a.len().min(unit.count());
         let (run_a, _) = a.split_at_checked(in_a)?;
@@ -667,7 +670,8 @@ where
             return spare;
         };
         let (spare, buffer) = self.arena.lend(spare);
-        let lent = replace(slot, spare);
+        let index = *slot;
+        *slot = spare;
         descriptor.publish_owned(RxRing::<B, BYTES, N, W>::ARMED, buffer, None);
         #[expect(
             unsafe_code,
@@ -682,8 +686,11 @@ where
         // buffer again (`HW_RX_REBIND_BEFORE_LAST_20261118`,
         // `HW_RX_REBIND_AT_LAST_20261118`). The span begins at the floor: the
         // header's late bytes 48 to 52 lie under no span
-        // (`HW_RX_HEADER_LATE_WRITE_20261118`).
-        let released = unsafe { Released::assume(lent, unit.frame()) };
+        // (`HW_RX_HEADER_LATE_WRITE_20261118`). `unit` is taken by value, one
+        // exchange a completion; `index` is the slot's, the buffer the
+        // descriptor held, and the slot holds the spare's from this call on,
+        // so the lending is released once (the ring's own data, not a type).
+        let released = unsafe { Released::assume(index, unit.frame()) };
         self.arena.reclaim(released)
     }
 
@@ -761,7 +768,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     arena: &'f Arena<B, BYTES>,
-    lents: [&'f [Lent<B>]; 2],
+    lents: [&'f [BufferIndex<B>]; 2],
     /// The first buffer's span: the unit's frame for a single unit, the
     /// whole buffer above the floor for a chain.
     first: Span<B>,

@@ -37,7 +37,7 @@ oer_portable_memory::arena! {
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
-pub fn copied(arena: RxArena, handle: Handle<Rx>) -> Lent<Rx> {
+pub fn copied(arena: RxArena, handle: Handle<Rx>) -> BufferIndex<Rx> {
     let (lent, _) = arena.lend(handle);
     #[cfg(ui_reject)]
     let _ = arena.bytes(&handle); // ui-error: E0382

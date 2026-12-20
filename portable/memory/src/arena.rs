@@ -7,12 +7,14 @@
 //!
 //! - a [`Handle`] is the CPU's: it gives the buffer's CPU bytes and nothing
 //!   else;
-//! - [`Arena::lend`] takes the handle and gives a [`Lent`], which gives no
-//!   bytes, and the buffer's address for the hardware;
+//! - [`Arena::lend`] takes the handle and answers data: the buffer's address
+//!   for the hardware and its [`BufferIndex`], which gives no bytes and is no
+//!   right: no receipt of the lending rests anywhere;
 //! - only a [`Released`], the claim that the hardware no longer reads or
 //!   writes the buffer, gives a handle back ([`Arena::reclaim`]). Its one
-//!   constructor, [`Released::assume`], is `unsafe`: each kind of release is
-//!   one HAL atom that observed it and cites its stand record.
+//!   constructor, [`Released::assume`], is `unsafe` and made from the index
+//!   and the span: each kind of release is one HAL atom that observed it,
+//!   cites its stand record and spends its observation by value.
 //!
 //! The CPU's bytes of a buffer are the [`Span`] its handle holds: the
 //! release's (where the hardware's unit begins and how long it is) or, for a
@@ -23,8 +25,8 @@
 //! ([`Arena::floor`]), and the HAL reads its fields from the copy through its
 //! generated layouts.
 //!
-//! A dropped [`Handle`] or [`Lent`] leaves its buffer out of the arena for
-//! good: the owners keep theirs. Nothing here is a pool: which buffer goes
+//! A dropped [`Handle`], or a lent buffer whose index nobody keeps, leaves
+//! its buffer out of the arena for good: the owners keep theirs. Nothing here is a pool: which buffer goes
 //! where, spares and pressure are the owners'.
 
 use core::{cell::UnsafeCell, marker::PhantomData};
@@ -186,10 +188,10 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// Lend a held buffer to the hardware: the handle goes, and the buffer's
     /// address (its first byte, below the floor included) is the HAL's to
     /// publish.
-    pub fn lend(&self, handle: Handle<B>) -> (Lent<B>, DmaWindowAddress<B::Window>) {
+    pub fn lend(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
         let offset = buffer_offset::<B>(handle.index);
         (
-            Lent {
+            BufferIndex {
                 index: handle.index,
                 brand: PhantomData,
             },
@@ -207,7 +209,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         &self,
         handle: Handle<B>,
         first: oer_portable_bounded::Index<SIZE>,
-    ) -> (Lent<B>, DmaWindowAddress<B::Window>) {
+    ) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
         const {
             if SIZE != B::SIZE {
                 panic!("a byte's index counts the bytes of the brand's buffer")
@@ -215,7 +217,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         }
         let offset = buffer_offset::<B>(handle.index).wrapping_add(first.to_u32());
         (
-            Lent {
+            BufferIndex {
                 index: handle.index,
                 brand: PhantomData,
             },
@@ -245,11 +247,11 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
 
     /// `f` gets the `Handle` of a lent buffer the hardware does not touch
     /// while `quiet` lives, by shared reference, for the call: its bytes and
-    /// its floor can be read, nothing can be written or moved. The `Lent`
-    /// stays where it is; nothing changes owner.
+    /// its floor can be read, nothing can be written or moved. The buffer
+    /// stays lent; nothing changes owner.
     pub fn inspect<R>(&self, quiet: &Quiet<'_, B>, f: impl FnOnce(&Handle<B>) -> R) -> R {
         let handle = Handle {
-            index: quiet.lent.index,
+            index: quiet.index.index,
             span: quiet.span,
         };
         f(&handle)
@@ -327,23 +329,30 @@ impl<B: Brand> Handle<B> {
     }
 }
 
-/// The hardware's custody of one buffer: no bytes; what the HAL keeps
-/// while the hardware may read or write it. It is a record, `Copy`: the HAL
-/// device that lent the buffer keeps it as plain data of its own state, and
-/// its one release ([`Released::assume`]) is made once a lending, by that
-/// state's transition.
-pub struct Lent<B: Brand> {
+/// Which buffer of `B` a lending lent: data, no right. It gives no bytes;
+/// the HAL keeps it beside what it published, and the one release of the
+/// lending ([`Released::assume`]) is made from it by the atom that observed
+/// the hardware let the buffer go.
+pub struct BufferIndex<B: Brand> {
     index: u16,
     brand: PhantomData<fn() -> B>,
 }
 
-impl<B: Brand> Clone for Lent<B> {
+impl<B: Brand> Clone for BufferIndex<B> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<B: Brand> Copy for Lent<B> {}
+impl<B: Brand> Copy for BufferIndex<B> {}
+
+impl<B: Brand> PartialEq for BufferIndex<B> {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index
+    }
+}
+
+impl<B: Brand> Eq for BufferIndex<B> {}
 
 /// The bytes `[start, end)` of a buffer of `B`, with `FLOOR <= start <= end
 /// <= SIZE`.
@@ -439,20 +448,20 @@ pub struct Released<B: Brand> {
 }
 
 impl<B: Brand> Released<B> {
-    /// The release of `lent`, its CPU bytes `span`.
+    /// The release of the buffer `index`, its CPU bytes `span`.
     ///
     /// # Safety
     ///
-    /// The hardware no longer reads or writes the buffer `lent` names, and
-    /// will not until it is lent again: an observation of the one HAL atom
-    /// that made it, citing its stand record. The bytes the hardware may
-    /// still write after that observation lie outside `span`. No other
-    /// release of this lending was made: `lent` is a record, and the state
-    /// of the HAL device that keeps it makes one release a lending.
+    /// The buffer `index` names is lent, and the hardware no longer reads or
+    /// writes it and will not until it is lent again: an observation of the
+    /// one HAL atom that made it, citing its stand record. The bytes the
+    /// hardware may still write after that observation lie outside `span`.
+    /// No other release of this lending was made: the index is data, so the
+    /// caller's own state says the lending is released once.
     #[expect(unsafe_code, reason = "a release proof is a claim about the hardware")]
-    pub unsafe fn assume(lent: Lent<B>, span: Span<B>) -> Self {
+    pub unsafe fn assume(index: BufferIndex<B>, span: Span<B>) -> Self {
         Self {
-            index: lent.index,
+            index: index.index,
             span,
         }
     }
@@ -462,22 +471,23 @@ impl<B: Brand> Released<B> {
 /// one lent buffer while this lives, with the span of what it wrote there.
 /// Read through [`Arena::inspect`]; the buffer stays lent.
 pub struct Quiet<'q, B: Brand> {
-    lent: &'q Lent<B>,
+    index: &'q BufferIndex<B>,
     span: Span<B>,
 }
 
 impl<'q, B: Brand> Quiet<'q, B> {
-    /// The borrowed release of `lent`, for as long as the borrow lives.
+    /// The borrowed release of the lent buffer `index`, for as long as the
+    /// borrow lives.
     ///
     /// # Safety
     ///
-    /// The hardware neither reads nor writes `lent`'s buffer from the call
+    /// The hardware neither reads nor writes `index`'s buffer from the call
     /// until the returned value is dropped, and `span` lies inside what it
     /// wrote. The HAL atom that observed this calls it, citing its stand
     /// record, as for [`Released::assume`].
     #[expect(unsafe_code, reason = "the borrowed release proof's one constructor")]
-    pub const unsafe fn assume(lent: &'q Lent<B>, span: Span<B>) -> Self {
-        Self { lent, span }
+    pub const unsafe fn assume(index: &'q BufferIndex<B>, span: Span<B>) -> Self {
+        Self { index, span }
     }
 }
 

@@ -40,7 +40,7 @@ use core::mem::{MaybeUninit, replace};
 
 use oer_portable_bounded::Index;
 use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Released, Span};
+use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Released, Span};
 use oer_portable_settle::SettleCounter;
 
 use crate::layouts::{DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorControl};
@@ -54,7 +54,7 @@ use crate::radio::ieee80211::registers::{
 use crate::radio::ieee80211::tx_frame::{
     TX_ENTRY_BYTES, TxCapacity, TxEntry, TxFrame, TxFrameRefused,
 };
-use crate::radio::ieee80211::tx_queue::{TxBusy, TxIdle, TxQueue, TxStopReset};
+use crate::radio::ieee80211::tx_queue::{TxBusy, TxIdle, TxQueue, TxReset, TxStopReset};
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
@@ -217,7 +217,8 @@ struct Laid<B: Brand, const SIZE: usize> {
 
 /// A frame lent to the MAC: what it was before its lending.
 struct OnLoan<B: Brand, const SIZE: usize> {
-    lent: Lent<B>,
+    /// Which buffer was lent: data, released by the chain's end.
+    index: BufferIndex<B>,
     /// The handle's span before the lending, which its release gives back.
     span: Span<B>,
     first: Index<SIZE>,
@@ -473,11 +474,11 @@ where
                     word,
                 }) => {
                     let span = handle.span();
-                    let (lent, address) = arena.lend_at(handle, first);
+                    let (index, address) = arena.lend_at(handle, first);
                     descriptor.publish_owned(word, address, next);
                     next = Some(*link);
                     Seat::Lent(OnLoan {
-                        lent,
+                        index,
                         span,
                         first,
                         word,
@@ -536,13 +537,7 @@ where
             Err(fault) => return Err(TxDetachStuck { fault, busy }),
         };
         let TxBusy { .. } = busy;
-        // The seats of the chain `K` are lent only by its start, which took
-        // the chain's one idle and `Q`'s one idle right of the opening, and
-        // gave the busy right this detach takes by value: every lent seat
-        // lies on the chain `Q` held, released once here.
-        self.release(arena, |lent, span| {
-            released_after_detach(&detached, lent, span)
-        });
+        self.release(&ChainEnded::detached(arena, detached));
         Ok((TxIdle::new(), TxChainIdle { _key: PhantomData }))
     }
 
@@ -556,37 +551,14 @@ where
         cause: MacTxAbortCause,
         counter: &C,
     ) -> TxAborted<Q, K> {
-        match mac
-            .registers()
-            .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
-        {
-            MacTxAbortOutcome::Aborted(()) => {
-                self.release(arena, |lent, span| {
-                    #[expect(
-                        unsafe_code,
-                        reason = "the transmit chain's release proof after its abort"
-                    )]
-                    // SAFETY: the vendor's abort of queue `Q` found VALID set
-                    // and disabled the queue, after which the MAC wrote
-                    // nothing into the chain it held and read nothing of it
-                    // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). The
-                    // seats of the chain `K` are lent only by its start,
-                    // which took the chain's one idle and `Q`'s one idle
-                    // right and gave the busy right of `Q` and `K` this abort
-                    // takes by value, so every lent seat lies on the chain
-                    // `Q` held. Not held by a type: as at `detach`, the
-                    // opening (step 13). The MAC only reads a transmit
-                    // buffer: its bytes are the CPU's as they were lent,
-                    // over the handle's own span.
-                    unsafe {
-                        Released::assume(lent, span)
-                    }
-                });
+        match abort_queue::<Q, M, C>(mac, cause, counter) {
+            AbortIs::Released(aborted) => {
+                self.release(&ChainEnded::aborted(arena, aborted));
                 let TxBusy { .. } = busy;
                 TxAborted::Released(TxIdle::new(), TxChainIdle { _key: PhantomData })
             }
-            MacTxAbortOutcome::OnAir => TxAborted::OnAir(busy),
-            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge(busy),
+            AbortIs::OnAir => TxAborted::OnAir(busy),
+            AbortIs::NoEdge => TxAborted::NoEdge(busy),
         }
     }
 
@@ -603,52 +575,23 @@ where
         reset: &TxStopReset,
         busy: TxBusy<Q, K>,
     ) -> TxEnded<Q, K> {
-        let TxStopReset { .. } = reset;
         let TxBusy { .. } = busy;
-        self.release(arena, |lent, span| {
-            #[expect(
-                unsafe_code,
-                reason = "the transmit chain's release proof after the MAC's reset"
-            )]
-            // SAFETY: the MAC block's reset after a stop ended the chain of
-            // every one of the four queues, and the MAC writes nothing into
-            // a chain it held at the reset and reads nothing of it
-            // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, a chain of
-            // one; `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`, a
-            // chain of three with the stop request before the reset). A seat
-            // is lent only by a start, which publishes it on one of those
-            // queues, so every lent seat lies on a chain the reset ended,
-            // whichever queue: no pairing of the chain with a queue's right
-            // is asked for. `TxStopReset` is made only by the radio domain's
-            // reset after a stop and spent by its split. Not held by a type:
-            // that the reset is of the opening the seats were lent in (a
-            // reset kept, unsplit, past the next opening is not refused; the
-            // proof of "down" the opening takes, step 13). The MAC only
-            // reads a transmit buffer: its bytes are the CPU's as they were
-            // lent, over the handle's own span.
-            unsafe {
-                Released::assume(lent, span)
-            }
-        });
+        self.release(&ChainEnded::stop_reset(arena, reset));
         (TxIdle::new(), TxChainIdle { _key: PhantomData })
     }
 
     /// Every lent seat held again, its handle's span as before its lending,
-    /// by the release proof of the end that calls it.
-    fn release<const BYTES: usize>(
-        &mut self,
-        arena: &Arena<B, BYTES>,
-        mut proof: impl FnMut(Lent<B>, Span<B>) -> Released<B>,
-    ) {
+    /// by the end that calls it.
+    fn release<const BYTES: usize>(&mut self, ended: &ChainEnded<'_, B, BYTES>) {
         for seat in &mut self.seats {
             *seat = match replace(seat, Seat::Empty) {
                 Seat::Lent(OnLoan {
-                    lent,
+                    index,
                     span,
                     first,
                     word,
                 }) => Seat::Held(Laid {
-                    handle: arena.reclaim(proof(lent, span)),
+                    handle: ended.reclaim(index, span),
                     first,
                     word,
                 }),
@@ -659,7 +602,8 @@ where
 }
 
 /// Queue `Q` detached after its completion was taken: its ENABLE and VALID
-/// read clear. Made only by [`detach_after_completion`].
+/// read clear. Made only by [`detach_after_completion`], spent by
+/// [`ChainEnded::detached`].
 struct Detached<Q: TxQueue> {
     _queue: PhantomData<fn() -> Q>,
 }
@@ -674,32 +618,103 @@ fn detach_after_completion<Q: TxQueue, M: MacPlacement>(
     })
 }
 
-/// The release of a buffer `lent` on queue `Q`'s chain, which `detached`
-/// proves detached. This module's two callers pass a buffer lent on that
-/// chain, once a lending: the chain's busy right, or the queue device's
-/// state.
-fn released_after_detach<Q: TxQueue, B: Brand>(
-    detached: &Detached<Q>,
-    lent: Lent<B>,
-    span: Span<B>,
-) -> Released<B> {
-    let Detached { .. } = detached;
-    #[expect(
-        unsafe_code,
-        reason = "the transmit chain's release proof after its detach"
-    )]
-    // SAFETY: the completion of queue `Q` was taken and its detach read
-    // ENABLE and VALID clear (`detached`), after which the MAC wrote nothing
-    // into the chain it held and read nothing of it
-    // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). `lent` lay on that chain
-    // and is released once: the two callers' own state says so (the chain's
-    // busy right taken by value; the queue device's state written `Free` in
-    // the same transition). Not held by a type: that the lending is of this
-    // opening of the MAC (the proof of "down" the opening takes, step 13).
-    // The MAC only reads a transmit buffer: its bytes are the CPU's as they
-    // were lent, over the handle's own span.
-    unsafe {
-        Released::assume(lent, span)
+/// Queue `Q` aborted by the vendor's abort, which found VALID set and
+/// disabled it. Made only by [`abort_queue`], spent by
+/// [`ChainEnded::aborted`].
+struct Aborted<Q: TxQueue> {
+    _queue: PhantomData<fn() -> Q>,
+}
+
+/// What the vendor's abort of queue `Q` found.
+enum AbortIs<Q: TxQueue> {
+    /// VALID set: the queue disabled, its chain ended.
+    Released(Aborted<Q>),
+    /// VALID clear: the chain is on the air.
+    OnAir,
+    /// A timeout-edge abort found no edge: nothing was written.
+    NoEdge,
+}
+
+/// The vendor's abort of queue `Q` for `cause`.
+fn abort_queue<Q: TxQueue, M: MacPlacement, C: SettleCounter + ?Sized>(
+    mac: &mut WifiMacHal<'_, M>,
+    cause: MacTxAbortCause,
+    counter: &C,
+) -> AbortIs<Q> {
+    match mac
+        .registers()
+        .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
+    {
+        MacTxAbortOutcome::Aborted(()) => AbortIs::Released(Aborted {
+            _queue: PhantomData,
+        }),
+        MacTxAbortOutcome::OnAir => AbortIs::OnAir,
+        MacTxAbortOutcome::NoEdge => AbortIs::NoEdge,
+    }
+}
+
+/// A chain's end, observed: the MAC reads no buffer of the chain it held
+/// any more. Made from one end's observation, taken by value, and lent to
+/// the release of that chain, whole, in the same call of this module: one
+/// observation, one release of the chain. Not returned and not stored.
+struct ChainEnded<'a, B: Brand, const BYTES: usize> {
+    arena: &'a Arena<B, BYTES>,
+}
+
+impl<'a, B: Brand, const BYTES: usize> ChainEnded<'a, B, BYTES> {
+    /// The end after a completion: queue `Q` detached.
+    fn detached<Q: TxQueue>(arena: &'a Arena<B, BYTES>, detached: Detached<Q>) -> Self {
+        let Detached { .. } = detached;
+        Self { arena }
+    }
+
+    /// The end by the vendor's abort that found VALID set.
+    fn aborted<Q: TxQueue>(arena: &'a Arena<B, BYTES>, aborted: Aborted<Q>) -> Self {
+        let Aborted { .. } = aborted;
+        Self { arena }
+    }
+
+    /// The end by the MAC block's reset after a stop: queue `Q`'s part.
+    fn queue_reset<Q: TxQueue>(arena: &'a Arena<B, BYTES>, reset: TxReset<Q>) -> Self {
+        let TxReset { .. } = reset;
+        Self { arena }
+    }
+
+    /// The end by the MAC block's reset after a stop, lent whole.
+    fn stop_reset(arena: &'a Arena<B, BYTES>, reset: &TxStopReset) -> Self {
+        let TxStopReset { .. } = reset;
+        Self { arena }
+    }
+
+    /// The handle of the buffer `index` that lay on the ended chain, its
+    /// span as before its lending.
+    fn reclaim(&self, index: BufferIndex<B>, span: Span<B>) -> Handle<B> {
+        #[expect(unsafe_code, reason = "the transmit chain's release proof at its end")]
+        // SAFETY: a `ChainEnded` is made only by one of the chain's ends,
+        // each from its own observation taken by value, and lent to the
+        // release of that chain in the same call:
+        // - the detach after the completion read ENABLE and VALID clear
+        //   (`Detached`, `HW_WIFIMAC_TX_DETACH_RELEASES_20261218`);
+        // - the vendor's abort found VALID set and disabled the queue
+        //   (`Aborted`, `HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`);
+        // - the MAC block's reset after a stop, which ended every queue's
+        //   chain (`TxReset<Q>` or the whole `TxStopReset`,
+        //   `HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, a chain of one;
+        //   `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`, a chain of
+        //   three with the stop request before the reset).
+        // After each the MAC writes nothing into the chain it held and reads
+        // nothing of it. `index` lay on that chain: the caller passes a
+        // buffer its own state records as lent on it (a chain's seat `Lent`,
+        // whose busy right the end took by value; a lane of the queue
+        // device's chain in its state on the air or ended), and once: each
+        // caller writes that state anew in the same call (the seat `Held`;
+        // the device `Free`, or vacated at its stop). That is the callers'
+        // state, not a type; nor is it a type that the lending is of this
+        // opening of the MAC (the proof of "down" the opening takes, step
+        // 13). The MAC only reads a transmit buffer: its bytes are the CPU's
+        // as they were lent, over the handle's own span.
+        let released = unsafe { Released::assume(index, span) };
+        self.arena.reclaim(released)
     }
 }
 
