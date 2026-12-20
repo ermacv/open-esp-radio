@@ -44,6 +44,7 @@ use oer_chips_esp32s31_hal::{
         },
         init::MacColdStartConfig,
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
+        tx_queue::TxQueues,
     },
     system::owner::{MacInterruptEventRegisters, MacPowerInterruptRegisters, RadioAccess},
     system::root::Root,
@@ -2346,7 +2347,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             arena,
             ring: handles,
         };
-        let (ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST>(
+        let (ring, enabled, queues) = begin::<_, BYTES, RING, RING_LONGEST>(
             &mut access,
             &mut power_irq,
             prepared,
@@ -2365,6 +2366,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
             clocks_on,
             ring,
             enabled,
+            queues,
             sources,
             mac,
             channel,
@@ -2379,6 +2381,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
         clocks_on,
         ring,
         enabled,
+        queues,
         mut sources,
         mac,
         channel,
@@ -2432,6 +2435,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
         running,
         open,
         sensor: powered,
+        queues,
         steps: Steps::Open,
     };
     loop {
@@ -2472,6 +2476,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         running,
                         open,
                         sensor,
+                        queues,
                         steps,
                     } => {
                         let (words, running) = receive.report(running, own.hart(), own).await;
@@ -2480,6 +2485,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                 running,
                                 open,
                                 sensor,
+                                queues,
                                 steps,
                             },
                             Some(words),
@@ -2503,6 +2509,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         running,
                         mut open,
                         sensor,
+                        queues,
                         ..
                     },
                     Some((mut access, clocks_on)),
@@ -2519,6 +2526,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     &clocks_on,
                     stopped.ring.into_ring(),
                     stopped.edge,
+                    queues,
                     cycles,
                 );
                 // The PHY is taken down after the MAC's stop, the sensor
@@ -2547,6 +2555,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                         running,
                         mut open,
                         sensor: sensor_on,
+                        queues,
                         ..
                     },
                     Some((mut access, clocks_on)),
@@ -2583,6 +2592,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     &clocks_on,
                     ring.into_ring(),
                     edge,
+                    queues,
                     cycles,
                 );
                 let domain = open.radio();
@@ -2774,6 +2784,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                 running,
                                 open,
                                 sensor,
+                                queues,
                                 steps,
                             } => {
                                 let (words, running) =
@@ -2783,6 +2794,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                                         running,
                                         open,
                                         sensor,
+                                        queues,
                                         steps,
                                     },
                                     Some(words),
@@ -2960,13 +2972,14 @@ async fn turn<'h, 'q, 'p, 'e>(
         answer(id, || service::Turned::Refused(Refusal::NoSender));
         return receiving;
     };
-    let (running, mut open, sensor) = match receiving {
+    let (running, mut open, sensor, queues) = match receiving {
         Receiving::Up {
             running,
             open,
             sensor,
+            queues,
             steps: Steps::Open,
-        } => (running, open, sensor),
+        } => (running, open, sensor, queues),
         held => {
             let refusal = match held {
                 Receiving::Up { .. } => Refusal::StepFailed,
@@ -3007,6 +3020,7 @@ async fn turn<'h, 'q, 'p, 'e>(
                 running,
                 open,
                 sensor,
+                queues,
                 steps: Steps::Failed,
             },
             phase,
@@ -3020,6 +3034,7 @@ async fn turn<'h, 'q, 'p, 'e>(
                 running,
                 open,
                 sensor,
+                queues,
                 steps: Steps::Failed,
             },
             phase::RING,
@@ -3041,6 +3056,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         &clocks_on,
         ring.into_ring(),
         edge,
+        queues,
         cycles,
     );
     // What the keeper sent down before its end, given back up.
@@ -3173,7 +3189,7 @@ async fn turn<'h, 'q, 'p, 'e>(
     let phy_record = phy_record_of(open.state().record());
     let (mut access, clocks_on) = clocked.into_running();
     let parts = Parts { walker, ..parts };
-    let (ring, enabled) =
+    let (ring, enabled, queues) =
         begin::<_, BYTES, RING, RING_LONGEST>(&mut access, turns.power_irq, prepared, place, parts);
     let running = receive.start(
         at,
@@ -3205,6 +3221,7 @@ async fn turn<'h, 'q, 'p, 'e>(
                 running,
                 open,
                 sensor,
+                queues,
                 steps: Steps::Failed,
             },
             phase,
@@ -3227,6 +3244,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         running,
         open,
         sensor,
+        queues,
         steps: Steps::Open,
     }
 }
@@ -3240,6 +3258,9 @@ enum Receiving<'h, 'q, 'p, 'e> {
         open: RfOpen<'h, 'q, 'p>,
         /// The temperature sensor, powered while RF is open.
         sensor: PoweredTemperature<'h>,
+        /// The transmit queues' rights of the MAC's opening: no chain is on
+        /// them, and the stop's reset takes them back.
+        queues: TxQueues,
         steps: Steps,
     },
     /// A failed turn's stop took the ring down: the radio is stopped.

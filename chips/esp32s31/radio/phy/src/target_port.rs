@@ -75,8 +75,17 @@ impl<G: PhyGrantProtectPort + ?Sized> PhyGrantProtectPort for &mut G {
     }
 }
 
-/// The polls of the MAC's idle state after its stop, 1 µs apart: 100 ms
-/// at most. Ours: no source names the vendor's bound of this wait.
+/// The polls of the MAC's idle state after its stop, at least 1 µs apart,
+/// each pause a [`Kind::Completion`] wait on the timer. Ours: no source
+/// names the vendor's bound of this wait.
+///
+/// The poll's longest length: 20 µs of stop settle, then 100 000 periods
+/// of at least 1 µs each, so at least 100 ms before the polls run out, and
+/// longer by each period's wake (the timer's interrupt, the executor's
+/// turn, and what the levels above take meanwhile), which this site does
+/// not bound. The longest stretch it holds its level off is one run
+/// between two waits: one read of the MAC's state and its compare; the
+/// last one adds the 5 µs idle settle (spun), `select` and the restart.
 const MAC_IDLE_POLLS: u32 = 100_000;
 const MAC_CHANNEL_SETTLE_US: u64 = 20;
 const MAC_CHANNEL_IDLE_SETTLE_US: u64 = 5;

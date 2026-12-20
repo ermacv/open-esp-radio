@@ -891,7 +891,7 @@ async fn worker(
             ring,
         };
         mac_irq.mask_all_mac_interrupts();
-        let (ring, enabled) =
+        let (ring, enabled, queues) =
             begin::<_, BYTES, RING, SERVED>(&mut access, &mut power_irq, prepared, place, parts);
         // No line routes the sender's MAC source: its mask is published
         // with the router's proof that none does.
@@ -911,6 +911,7 @@ async fn worker(
             clocks_on,
             ring,
             enabled,
+            queues,
             mac_irq,
             power_irq,
             station,
@@ -925,6 +926,7 @@ async fn worker(
         clocks_on,
         mut ring,
         enabled,
+        queues,
         mut mac_irq,
         _power_irq,
         station,
@@ -1191,6 +1193,7 @@ async fn worker(
                     &clocks_on,
                     ring,
                     enabled,
+                    queues,
                     cycles,
                 );
                 let micros = u32::try_from(

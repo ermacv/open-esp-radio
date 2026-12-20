@@ -72,7 +72,7 @@ where
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor};
 use crate::radio::ieee80211::dma::descriptor::rx_landed_word;
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
-use crate::radio::ieee80211::init::MacStopReset;
+use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::system::memory::dma_static::Placed;
 
@@ -845,7 +845,7 @@ fn a_stopped_ring_s_release_gives_every_buffer_back_and_publishes_again() {
     assert!(!bench.ring.walker.enabled, "the walker's edge");
     let crate::radio::ieee80211::dma::receive::WalkerEdge { .. } = edge;
     let Bench { ring, spares, .. } = bench;
-    let (parts, place) = RxRing::release(ring, MacStopReset { _private: () });
+    let (parts, place) = RxRing::release(ring, RxStopReset { _private: () });
     assert_eq!(
         parts
             .ring

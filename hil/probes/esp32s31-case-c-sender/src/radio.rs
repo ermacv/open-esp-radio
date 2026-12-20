@@ -24,6 +24,7 @@ use oer_chips_esp32s31_hal::{
             MacSlowClockCalibrationSource, MacTxPowerSource, initialize_wifi_mac,
         },
         registers::WifiRxDmaRegisters,
+        tx_queue::TxQueues,
     },
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     types::MacTxPowerPair,
@@ -950,18 +951,19 @@ pub(crate) fn begin<'p, B, const BYTES: usize, const N: usize, const LONGEST: us
 ) -> (
     Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     WalkerEnabled,
+    TxQueues,
 )
 where
     B: Brand<Window = DmaWindow>,
 {
-    let core = access.wifi_mac_hal().open_core(prepared);
+    let (core, queues) = access.wifi_mac_hal().open_core(prepared);
     let (mut ring, start) = RxRing::publish_cold::<LONGEST>(place, parts, core);
     access.wifi_mac_hal().configure_open_promiscuous_receive();
     station_policy(access);
     open_epoch(power_irq);
     let enabled = ring.enable_walker(start);
     access.wifi_mac_hal().start_receive(&enabled);
-    (ring, enabled)
+    (ring, enabled, queues)
 }
 
 /// The stop in its order (T1 to T4): the MAC bank masked, the walker's
@@ -973,6 +975,7 @@ pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
     clocks_on: &WifiClocksOn,
     mut ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     enabled: WalkerEnabled,
+    queues: TxQueues,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (
     MacBlockReset,
@@ -984,18 +987,21 @@ where
 {
     mac_irq.mask_all_mac_interrupts();
     let edge = ring.stop_walker(enabled);
-    stop_after_edge(radio, access, clocks_on, ring, edge, cycles)
+    stop_after_edge(radio, access, clocks_on, ring, edge, queues, cycles)
 }
 
 /// The stop after the walker's edge (T2 to T4): the stop request and its
 /// hold, the reset after a stop, the release. The reset's proof the next
-/// cold preparation takes, every handle back, and the empty place.
+/// cold preparation takes, every handle back, and the empty place. No
+/// chain is on a transmit queue of this path: the reset's transmit part
+/// takes the four idle rights of the opening.
 pub(crate) fn stop_after_edge<'p, B, const BYTES: usize, const N: usize>(
     radio: &mut Radio,
     access: &mut RadioAccess,
     clocks_on: &WifiClocksOn,
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
+    queues: TxQueues,
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (
     MacBlockReset,
@@ -1007,7 +1013,8 @@ where
 {
     let requested = access.wifi_mac_hal().request_stop(edge, &cycles);
     let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, WIDTH);
-    let (parts, place) = RxRing::release(ring, stopped);
+    stopped.transmit.retire(queues);
+    let (parts, place) = RxRing::release(ring, stopped.receive);
     (reset, parts, place)
 }
 

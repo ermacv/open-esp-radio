@@ -9,4 +9,5 @@ pub mod descriptor;
 mod descriptor_publish_tests;
 pub mod receive;
 pub mod space;
+pub mod transmit;
 pub mod tx_storage;

@@ -29,7 +29,9 @@ use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
 use oer_portable_memory::PreparedTxDma;
 use oer_portable_settle::SettleLimit;
 
-use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::{
+    Chip, MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters,
+};
 
 /// Complete identity of one hardware MAC interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -243,9 +245,14 @@ impl MacRuntimePort for WifiRadioRegisters {
 }
 
 /// Register transaction of [`WifiMacHal::open_core`].
-pub(crate) fn open_core(port: &mut impl MacRuntimePort) -> MacCoreOpen {
+pub(crate) fn open_core(
+    port: &mut impl MacRuntimePort,
+) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
     port.open_core();
-    MacCoreOpen { _private: () }
+    (
+        MacCoreOpen { _private: () },
+        crate::radio::ieee80211::tx_queue::TxQueues::opened(),
+    )
 }
 
 /// Register transaction of [`WifiMacHal::start_receive`]: the resume, then
@@ -272,15 +279,23 @@ pub(crate) fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
 /// It borrows the Wi-Fi MAC registers alone and exposes neither them nor
 /// `Deref`. LMAC code can request only the finite operations defined here;
 /// shared radio registers are reached through the radio domain instead.
-pub struct WifiMacHal<'registers> {
-    registers: &'registers mut WifiRadioRegisters,
+pub struct WifiMacHal<'registers, M: MacPlacement = Chip> {
+    registers: &'registers mut WifiRadioRegisters<M>,
 }
 
-impl<'registers> WifiMacHal<'registers> {
-    pub(crate) fn from_mac(registers: &'registers mut WifiRadioRegisters) -> Self {
+impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
+    pub(crate) fn from_mac(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
         Self { registers }
     }
 
+    /// The MAC's registers, for an operation of this crate that the HAL
+    /// is lent (a transmit chain's start and ends).
+    pub(crate) fn registers(&mut self) -> &mut WifiRadioRegisters<M> {
+        self.registers
+    }
+}
+
+impl<'registers> WifiMacHal<'registers> {
     fn pac(&self) -> &WifiRadioRegisters {
         self.registers
     }
@@ -291,11 +306,12 @@ impl<'registers> WifiMacHal<'registers> {
 
     /// Clock the MAC core with its runtime stop held, after a completed cold
     /// preparation (`prepared`, one an opening) and before the receive ring's
-    /// cold publication writes BASE.
+    /// cold publication writes BASE. The opening makes the four transmit
+    /// queues' idle rights, which the reset after its stop takes back.
     pub fn open_core(
         &mut self,
         prepared: crate::radio::ieee80211::init::MacPrepared,
-    ) -> MacCoreOpen {
+    ) -> (MacCoreOpen, crate::radio::ieee80211::tx_queue::TxQueues) {
         let crate::radio::ieee80211::init::MacPrepared { _private: () } = prepared;
         open_core(self.pac_mut())
     }

@@ -43,7 +43,7 @@ use oer_portable_bounded::Index;
 use crate::layouts::{DmaRef, DmaWindow, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl};
 use crate::radio::ieee80211::dma::descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
 use crate::radio::ieee80211::dma::space::DmaSpace;
-use crate::radio::ieee80211::init::MacStopReset;
+use crate::radio::ieee80211::init::RxStopReset;
 use crate::radio::ieee80211::mac::MacCoreOpen;
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
 use crate::system::memory::dma_address::PlacementProjection;
@@ -405,9 +405,9 @@ where
     /// place, empty. The handles' spans are the whole buffer above the floor.
     pub fn release<'p>(
         ring: Occupied<'p, Self>,
-        reset: MacStopReset,
+        reset: RxStopReset,
     ) -> (RxRingParts<B, BYTES, N, W>, &'p mut MaybeUninit<Self>) {
-        let MacStopReset { .. } = reset;
+        let RxStopReset { .. } = reset;
         let (ring, place) = ring.vacate();
         let RxRing {
             table,
@@ -421,8 +421,8 @@ where
                 unsafe_code,
                 reason = "the receive ring's release proof: the block's reset"
             )]
-            // SAFETY: `reset` is made only by the radio domain's reset of the
-            // MAC block after a stop (`reset_stopped_wifi_mac_block`), which
+            // SAFETY: `reset` is made only as the receive part of the radio
+            // domain's reset of the MAC block after a stop (`reset_stopped_wifi_mac_block`), which
             // takes the MAC's stop request, which takes the walker's edge,
             // which takes the walker's one start of a publication: the reset
             // followed this ring's edge and stop request. The ring holds the

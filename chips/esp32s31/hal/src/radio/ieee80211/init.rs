@@ -114,19 +114,40 @@ pub struct MacPrepared {
     pub(crate) _private: (),
 }
 
-/// The proof that the MAC block's reset followed a stop: the walker's edge,
-/// then the MAC's stop request and its hold. Only
-/// [`RadioDomain::reset_stopped_wifi_mac_block`] makes one, beside the
-/// block's [`MacBlockReset`]; the receive ring's release takes it.
+/// The MAC block's reset after a stop, in its two parts: the walker's edge,
+/// then the MAC's stop request and its hold, preceded it. Only
+/// [`RadioDomain::reset_stopped_wifi_mac_block`] makes it, beside the
+/// block's [`MacBlockReset`]. The receive ring's release takes the receive
+/// part, the transmit queues' rights the transmit part; the stop's
+/// procedure takes both.
 ///
 /// [`RadioDomain::reset_stopped_wifi_mac_block`]: crate::radio::domain::RadioDomain::reset_stopped_wifi_mac_block
+#[must_use = "the receive ring's release and the transmit queues take its parts"]
+pub struct MacStopReset {
+    pub receive: RxStopReset,
+    pub transmit: crate::radio::ieee80211::tx_queue::TxStopReset,
+}
+
+impl MacStopReset {
+    pub(crate) const fn after_stop() -> Self {
+        Self {
+            receive: RxStopReset { _private: () },
+            transmit: crate::radio::ieee80211::tx_queue::TxStopReset { _private: () },
+        }
+    }
+}
+
+/// The receive part of the MAC block's reset after a stop: no buffer or
+/// descriptor of the receive ring changes after it
+/// (`HW_RST_WIFIMAC_AFTER_STOP_PORT_ORDER_20261119`). The receive ring's
+/// release takes it.
 ///
 /// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::ieee80211::init::MacStopReset;
-/// let _made = MacStopReset { _private: () };
+/// use oer_chips_esp32s31_hal::radio::ieee80211::init::RxStopReset;
+/// let _made = RxStopReset { _private: () };
 /// ```
 #[must_use = "the receive ring's release takes it"]
-pub struct MacStopReset {
+pub struct RxStopReset {
     pub(crate) _private: (),
 }
 

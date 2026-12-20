@@ -197,6 +197,32 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
+    /// Lend a held buffer to the hardware from its byte `first`: the
+    /// handle goes, and that byte's address is the HAL's to publish. A
+    /// transmit buffer whose frame starts inside it (a front written flush
+    /// against its body) is read from there. `first` names a byte of the
+    /// buffer by its type (`SIZE` is the brand's buffer, checked when this
+    /// is built), so the address lies in the buffer's place.
+    pub fn lend_at<const SIZE: usize>(
+        &self,
+        handle: Handle<B>,
+        first: oer_portable_bounded::Index<SIZE>,
+    ) -> (Lent<B>, DmaWindowAddress<B::Window>) {
+        const {
+            if SIZE != B::SIZE {
+                panic!("a byte's index counts the bytes of the brand's buffer")
+            }
+        }
+        let offset = buffer_offset::<B>(handle.index).wrapping_add(first.to_u32());
+        (
+            Lent {
+                index: handle.index,
+                brand: PhantomData,
+            },
+            self.at.byte_within(offset),
+        )
+    }
+
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
         Handle {
