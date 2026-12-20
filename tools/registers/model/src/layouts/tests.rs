@@ -494,7 +494,7 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
         "pub const fn without_owner(self) -> Self",
         "pub const fn with_owner_assigned(self, value: bool) -> Self",
         "pub const fn length(self) -> u16",
-        "pub const fn with_length(self, value: u16) -> Option<Self>",
+        "pub const fn with_length(self, value: oer_portable_bounded::bits::U16::<14>) -> Self",
         "pub const fn address(self) -> u32 { self.0 }",
         "pub const fn with_address(self, value: Option<DmaRef<Node>>) -> Self { Self(match value { Some(reference) => reference.address().get(), None => 0 }) }",
         "impl oer_portable_memory::DmaWindow for DmaWindow {",
@@ -561,7 +561,7 @@ fn a_cpu_written_byte_layout_renders_a_typed_writer() {
         "pub const fn with_ready(self) -> Self",
         "pub const fn without_ready(self) -> Self",
         "pub const fn with_ready_assigned(self, value: bool) -> Self",
-        "pub const fn with_state(self, value: u8) -> Option<Self>",
+        "pub const fn with_state(self, value: oer_portable_bounded::bits::U8::<4>) -> Self",
     ] {
         assert!(rust.contains(item), "{item}\n{rust}");
     }

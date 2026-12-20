@@ -11,6 +11,7 @@ use oer_chips_esp32s31_pac::fe::{
     power_detector_sar_result,
 };
 use oer_chips_esp32s31_pac::instances;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Read, Write, offset};
 
 use super::pbus::Pbus;
@@ -171,15 +172,25 @@ impl Sar {
                 };
                 self.since_trigger
                     .set(since.map(|reads| reads.saturating_add(1)));
-                let mask = power_detector_sar_control_status::SAR_READY_MASK;
-                Some(read.written() & !mask | if ready { mask } else { 0 })
+                use power_detector_sar_control_status::{SAR_READY_START, SAR_READY_WIDTH};
+                Some(
+                    if ready {
+                        U32::<SAR_READY_WIDTH>::ONES
+                    } else {
+                        U32::<SAR_READY_WIDTH>::ZERO
+                    }
+                    .place::<SAR_READY_START>(read.written()),
+                )
             }
             at if at == offset!(power_detector_sar_result::OFFSET) => {
                 let earlier = self.samples.get();
                 self.samples.set(earlier.saturating_add(1));
-                let mask = power_detector_sar_result::SAR_SAMPLE_MASK;
-                let sample = u32::from(self.script.samples.at(earlier, pbus));
-                Some(read.written() & !mask | (sample << mask.trailing_zeros()) & mask)
+                use power_detector_sar_result::{SAR_SAMPLE_START, SAR_SAMPLE_WIDTH};
+                // The sample's low bits that the field holds.
+                let sample = U32::<SAR_SAMPLE_WIDTH>::field::<0>(u32::from(
+                    self.script.samples.at(earlier, pbus),
+                ));
+                Some(sample.place::<SAR_SAMPLE_START>(read.written()))
             }
             _ => None,
         }

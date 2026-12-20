@@ -179,9 +179,15 @@ impl FrequencySynthesizer {
         let mut words = [0; FE_WORDS];
         let block = Self::over(&mut words, offset!(frequency_control::OFFSET), control)?;
         let control = block.read_frequency_control();
-        let low = u16::try_from(control.memory_address_low().get()).ok()?;
-        let high = u16::from(control.memory_address_high());
-        Some(low | high << frequency_control::MEMORY_ADDRESS_LOW_WIDTH)
+        // The high bit stands above the low field in the address.
+        use frequency_control::{MEMORY_ADDRESS_HIGH_WIDTH, MEMORY_ADDRESS_LOW_WIDTH};
+        let high = if control.memory_address_high() {
+            U32::<MEMORY_ADDRESS_HIGH_WIDTH>::ONES
+        } else {
+            U32::<MEMORY_ADDRESS_HIGH_WIDTH>::ZERO
+        };
+        let address = high.place::<MEMORY_ADDRESS_LOW_WIDTH>(control.memory_address_low().get());
+        u16::try_from(address).ok()
     }
 
     /// Told of `write`: a write of the control, the data, the number
@@ -208,14 +214,10 @@ impl FrequencySynthesizer {
                 }
             }
             at if at == offset!(frequency_memory_data::OFFSET) => {
-                let field = |mask: u32| (write.word & mask) >> mask.trailing_zeros();
-                // The mode's field is eight bits wide: it fits.
-                let Ok(mode) = u8::try_from(field(frequency_memory_data::MODE_MASK)) else {
-                    return;
-                };
+                use frequency_memory_data::{DATA_START, DATA_WIDTH, MODE_START, MODE_WIDTH};
                 self.data.set(MemoryWord {
-                    data: field(frequency_memory_data::DATA_MASK),
-                    mode,
+                    data: U32::<DATA_WIDTH>::field::<DATA_START>(write.word).get(),
+                    mode: U32::<MODE_WIDTH>::field::<MODE_START>(write.word).to_u8(),
                 });
             }
             at if at == offset!(i2c_number_control::OFFSET) => self.number.set(write.word),
@@ -261,9 +263,16 @@ impl FrequencySynthesizer {
                     FrequencyReadiness::Never => false,
                     FrequencyReadiness::Unanswered => return None,
                 };
-                // The field is read-only: placed by its generated mask.
-                let mask = frequency_parameter_1_status::FREQUENCY_READY_MASK;
-                Some(read.written() & !mask | if ready { mask } else { 0 })
+                // The field is read-only: placed at its generated start.
+                use frequency_parameter_1_status::{FREQUENCY_READY_START, FREQUENCY_READY_WIDTH};
+                Some(
+                    if ready {
+                        U32::<FREQUENCY_READY_WIDTH>::ONES
+                    } else {
+                        U32::<FREQUENCY_READY_WIDTH>::ZERO
+                    }
+                    .place::<FREQUENCY_READY_START>(read.written()),
+                )
             }
             _ => None,
         }

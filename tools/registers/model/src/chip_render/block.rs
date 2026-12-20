@@ -1210,10 +1210,13 @@ pub(super) fn render_register_module(output: &mut String, template: &Template<'_
         let _ = writeln!(
             output,
             "/// Width of `{}` in bits.\npub const {constant}_WIDTH: u32 = {};\n\
+             /// Lowest bit of `{}` in the register's word.\npub const {constant}_START: u32 = {};\n\
              /// Greatest unsigned image of `{}`.\npub const {constant}_MAX: u32 = 0x{:x};\n\
              /// Positioned bits of `{}`.\npub const {constant}_MASK: u32 = 0x{:x};\n",
             field.field.name,
             bits(field.width),
+            field.field.name,
+            field.low.to_u32(),
             field.field.name,
             field.ones(),
             field.field.name,

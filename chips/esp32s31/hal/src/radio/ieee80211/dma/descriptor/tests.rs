@@ -11,18 +11,16 @@ fn last_at_exhaustion() -> WifiRxDmaDescriptorControl {
     WifiRxDmaDescriptorControl::ZERO
         .with_owner()
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(1664))
-        .expect("the stand's fields fit")
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<1664>())
 }
 
 /// `0x4043_0680`: the same image with the owner clear.
 fn done_without_owner() -> WifiRxDmaDescriptorControl {
     WifiRxDmaDescriptorControl::ZERO
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(1664))
-        .expect("the stand's fields fit")
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<1664>())
 }
 
 #[test]
@@ -71,9 +69,8 @@ fn rearming_restores_the_armed_image_and_keeps_unrelated_bits() {
     let empty_buffer = WifiRxDmaDescriptorControl::ZERO
         .with_owner()
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(0))
-        .expect("the fields fit");
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<0>());
     assert_eq!(rx_rearm_word(empty_buffer), None);
 }
 
@@ -113,16 +110,8 @@ fn a_tx_word_is_size_length_last_and_owned() {
 #[test]
 fn the_mpdu_length_bound_is_the_length_field_width() {
     let bound = u16::try_from(MAX_ENCODED_MPDU_LEN).unwrap_or(u16::MAX);
-    assert!(
-        WifiRxDmaDescriptorControl::ZERO
-            .with_length(bound)
-            .is_some()
-    );
-    assert!(
-        WifiRxDmaDescriptorControl::ZERO
-            .with_length(bound + 1)
-            .is_none()
-    );
+    assert!(DescriptorBytes::new(bound).is_ok());
+    assert!(DescriptorBytes::new(bound + 1).is_err());
 }
 
 #[test]
@@ -155,4 +144,41 @@ fn a_descriptor_address_names_a_ring_index_only_inside_the_ring() {
         None
     );
     assert_eq!(descriptor_ring_index(base + 1, base, 4), None);
+}
+
+/// A count wider than sixteen bits whose low bits fit the field: 0x1_0000
+/// above a count every word below takes.
+const WIDE: u32 = 0x1_0000 + 64;
+
+#[test]
+fn an_armed_rx_word_refuses_a_capacity_wider_than_sixteen_bits() {
+    assert!(rx_armed_word(64).is_some());
+    assert_eq!(rx_armed_word(WIDE), None);
+}
+
+#[test]
+fn a_rearmed_rx_word_takes_its_capacity_from_the_word_and_refuses_a_zero_size() {
+    // The capacity is the word's own size field, fourteen bits: a wider
+    // count cannot reach it. A word with no size has nothing to rearm to.
+    let armed = rx_armed_word(64).expect("a capacity the field holds");
+    assert!(rx_rearm_word(armed).is_some());
+    assert_eq!(
+        rx_rearm_word(WifiRxDmaDescriptorControl::ZERO.with_owner()),
+        None
+    );
+}
+
+#[test]
+fn a_completed_rx_word_refuses_a_length_wider_than_sixteen_bits() {
+    let armed = rx_armed_word(1600).expect("a capacity the field holds");
+    assert!(rx_completed_word(armed, 64, true).is_some());
+    assert_eq!(rx_completed_word(armed, WIDE, true), None);
+}
+
+#[test]
+fn a_tx_word_refuses_a_capacity_or_a_length_wider_than_sixteen_bits() {
+    assert!(tx_owned_word(1600, 64).is_some());
+    // The capacity's low bits (64) would hold a transfer of 32.
+    assert_eq!(tx_owned_word(WIDE, 32), None);
+    assert_eq!(tx_owned_word(1600, WIDE), None);
 }

@@ -13,6 +13,7 @@
 //! maintenance.
 
 use oer_chips_esp32s31_pac::{axi_dma, hp_sys_clkrst, ownership::AxiDmaPeripherals};
+use oer_portable_bounded::bits::U16;
 use oer_portable_memory::DmaBytes;
 
 use crate::layouts::{
@@ -194,6 +195,9 @@ enum Pair {
 }
 
 /// The placed storage with the DMA addresses of its parts, and the length
+/// A number of an AXI-DMA descriptor's SIZE or LENGTH field, of one width.
+type DescriptorBytes = U16<{ AxiDmaDescriptorControl::SIZE_WIDTH }>;
+
 /// of the input it holds.
 pub struct AesDma {
     storage: &'static mut AesDmaStorage,
@@ -201,7 +205,7 @@ pub struct AesDma {
     output_descriptor: DmaRef<AxiDmaDescriptor>,
     /// Input and output buffer addresses of the small, middle and large pair.
     buffers: [[DmaWindowAddress; 2]; 3],
-    loaded: Option<(Pair, u16)>,
+    loaded: Option<(Pair, DescriptorBytes)>,
 }
 
 impl AesDma {
@@ -262,7 +266,10 @@ impl AesDma {
             self.loaded = None;
             return Err(DmaLengthError(bytes));
         }
-        let length = u16::try_from(bytes).map_err(|_| DmaLengthError(bytes))?;
+        let length = u16::try_from(bytes)
+            .ok()
+            .and_then(|length| DescriptorBytes::new(length).ok())
+            .ok_or(DmaLengthError(bytes))?;
         let pair = if bytes <= AES_DMA_SMALL_BYTES {
             let [buffer, _] = &mut self.storage.small;
             buffer.write(input);
@@ -314,11 +321,11 @@ impl AesDma {
             Pair::Large => large,
         };
         let input = AxiDmaDescriptorControl::ZERO
-            .with_size(bytes)?
-            .with_length(bytes)?
+            .with_size(bytes)
+            .with_length(bytes)
             .with_suc_eof()
             .with_owner();
-        let output = AxiDmaDescriptorControl::ZERO.with_size(bytes)?.with_owner();
+        let output = AxiDmaDescriptorControl::ZERO.with_size(bytes).with_owner();
         for (descriptor, buffer) in [
             (&self.storage.input_descriptor, input_buffer),
             (&self.storage.output_descriptor, output_buffer),
@@ -334,7 +341,7 @@ impl AesDma {
         self.storage.output_descriptor.control().write(output);
         // The descriptor and buffer stores precede the channel's start.
         oer_portable_riscv::fence();
-        Some(bytes)
+        Some(bytes.get())
     }
 
     /// Whether the DMA has handed the output descriptor back.

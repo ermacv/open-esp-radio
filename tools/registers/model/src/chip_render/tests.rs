@@ -784,3 +784,32 @@ fn the_source_words_hold_a_bit_per_interrupt_source() {
         assert_eq!(super::source_words(count), words, "{count}");
     }
 }
+
+#[test]
+fn a_field_s_start_is_rendered_beside_its_width() {
+    let rendered = rendered();
+    // RAD_CONFIG.MODE holds bits 9:8; LEVEL bits 6:4.
+    for (width, start, mask) in [
+        (
+            "pub const MODE_WIDTH: u32 = 2;",
+            "pub const MODE_START: u32 = 8;",
+            "pub const MODE_MASK: u32 = 0x300;",
+        ),
+        (
+            "pub const LEVEL_WIDTH: u32 = 3;",
+            "pub const LEVEL_START: u32 = 4;",
+            "pub const LEVEL_MASK: u32 = 0x70;",
+        ),
+    ] {
+        let at = rendered
+            .find(width)
+            .unwrap_or_else(|| panic!("{width}\n{rendered}"));
+        let rest = rendered.get(at..).unwrap_or_default();
+        let start_at = rest.find(start).unwrap_or_else(|| panic!("{start}"));
+        let mask_at = rest.find(mask).unwrap_or_else(|| panic!("{mask}"));
+        assert!(
+            start_at < mask_at,
+            "the start lies between the width and the mask"
+        );
+    }
+}
