@@ -1667,18 +1667,41 @@ root = "ROOT"
 }
 
 #[test]
-fn a_root_that_reaches_forbidden_rom_fails() {
-    const ROM: u32 = 0x3000;
+fn a_root_that_reaches_the_rom_s_code_fails() {
+    // The ROM's code is the tracked chip's address map row: a function
+    // just below it, one at its start and one inside it.
+    let forbidden = oer_tools_chip_profile::Profile::tracked("esp32s31")
+        .expect("the tracked profile")
+        .facts
+        .rom_code();
+    let Some(code) = forbidden else {
+        panic!("the tracked chip has the ROM's code");
+    };
+    const BELOW: u32 = 4;
+    let rom_start = code
+        .origin()
+        .checked_sub(BELOW)
+        .expect("an address below the ROM");
+    // The root's code lies within a direct call's reach of the ROM.
+    let text = code
+        .origin()
+        .checked_sub(0x1_0000)
+        .expect("room below the ROM");
     let rom = executable_at(
-        ROM,
+        rom_start,
         &[
             Code {
-                name: "rom_allowed",
+                name: "rom_below",
                 words: vec![RET],
                 frame: Some(0),
             },
             Code {
-                name: "rom_radio",
+                name: "rom_first",
+                words: vec![RET],
+                frame: Some(0),
+            },
+            Code {
+                name: "rom_inside",
                 words: vec![RET],
                 frame: Some(0),
             },
@@ -1687,13 +1710,14 @@ fn a_root_that_reaches_forbidden_rom_fails() {
     );
     let calling = |target: u32| {
         fixture(
-            executable(
+            executable_at(
+                text,
                 &[Code {
                     name: "runtime_main",
                     words: vec![
                         SP_DOWN_16,
                         SAVE_RA,
-                        call(TEXT + 8, target),
+                        call(text + 8, target),
                         LOAD_RA,
                         SP_UP_16,
                         RET,
@@ -1707,25 +1731,25 @@ fn a_root_that_reaches_forbidden_rom_fails() {
         )
         .expect("the synthetic image is valid")
     };
-    let forbidden = [oer_tools_chip_facts::RomRange {
-        name: "radio".into(),
-        start: ROM + 4,
-        end: ROM + 8,
-    }];
     let (reviews, policy) = policy_with(BASE, "");
-    let allowed = calling(ROM);
-    let audit = audit_of(&reviews, &policy, &allowed);
-    rom::audit_forbidden(&allowed, &forbidden, audit.roots(&policy)).unwrap();
-    let radio = calling(ROM + 4);
-    let audit = audit_of(&reviews, &policy, &radio);
-    let error = rom::audit_forbidden(&radio, &forbidden, audit.roots(&policy))
-        .unwrap_err()
-        .to_string();
-    assert!(
-        error.contains(&format!("CPU{} reaches forbidden ROM `radio`", 0))
-            && error.contains("runtime_main -> rom_radio"),
-        "{error}"
-    );
+    let below = calling(rom_start);
+    let audit = audit_of(&reviews, &policy, &below);
+    rom::audit_forbidden(&below, forbidden, audit.roots(&policy)).unwrap();
+    for (target, name) in [
+        (code.origin(), "rom_first"),
+        (code.origin() + BELOW, "rom_inside"),
+    ] {
+        let reaching = calling(target);
+        let audit = audit_of(&reviews, &policy, &reaching);
+        let error = rom::audit_forbidden(&reaching, forbidden, audit.roots(&policy))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("CPU0 reaches the ROM's code")
+                && error.contains(&format!("runtime_main -> {name}")),
+            "{error}"
+        );
+    }
 }
 
 #[test]

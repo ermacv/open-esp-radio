@@ -1,31 +1,31 @@
-//! The mask ROM no image may call into (`[rom].forbidden` of the chip's
-//! `chip.toml`): no root's walk, which follows calls into the ROM, reaches a
-//! function that overlaps a forbidden range. Like the bound, the check covers
+//! The mask ROM no image may call into (the `rom` row of the chip's address
+//! map, `[pma-chain]` of `chip.toml`): no root's walk, which follows calls
+//! into the ROM, reaches a function that overlaps the ROM's code. Like the bound, the check covers
 //! what the walk resolved; a root's unresolved sites stay in its report.
 
-use oer_tools_chip_facts::RomRange;
+use oer_tools_chip_facts::Region;
 use oer_tools_image_stack::Bound;
 
 use crate::stack::{Image, Result};
 
-/// Fails naming, for each root of `roots` (a label and its bound) and each
-/// range of `forbidden` it reaches, the first function it reaches there and
-/// the path that reached it.
+/// Fails naming, for each root of `roots` (a label and its bound) that
+/// reaches the ROM's code `forbidden`, the first function it reaches there
+/// and the path that reached it.
 pub fn audit_forbidden<'a>(
     image: &Image,
-    forbidden: &[RomRange],
+    forbidden: Option<Region>,
     roots: impl IntoIterator<Item = (String, &'a Bound)>,
 ) -> Result<()> {
     let mut reached = Vec::new();
     for (label, bound) in roots {
-        for range in forbidden {
+        if let Some(range) = forbidden {
             let Some(&function) = bound.reached.iter().find(|&&function| {
                 let size = image
                     .analysis
                     .functions
                     .get(&function)
                     .map_or(1, |facts| facts.function.size.get().max(1));
-                function.get() < range.end && function.get().saturating_add(size) > range.start
+                function.get() < range.end() && function.get().saturating_add(size) > range.origin()
             }) else {
                 continue;
             };
@@ -38,10 +38,9 @@ pub fn audit_forbidden<'a>(
                     .map(|(callee, _)| image.function_at(callee)),
             );
             reached.push(format!(
-                "{label} reaches forbidden ROM `{}` ({:#010x}..{:#010x}): {}",
-                range.name,
-                range.start,
-                range.end,
+                "{label} reaches the ROM's code ({:#010x}..{:#010x}): {}",
+                range.origin(),
+                range.end(),
                 path.join(" -> ")
             ));
         }

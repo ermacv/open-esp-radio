@@ -191,6 +191,8 @@ ranges = [
     { name = "internal-sram", region = "internal-sram" },
     # SOURCE: ESP-IDF 4d80c1b2 `components/soc/esp32s31/include/soc/soc.h:147-150`
     # (`SOC_IROM_MASK_LOW 0x2F800000`..`SOC_IROM_MASK_HIGH 0x2F850000`).
+    # The ROM's code: the image checks fail a root whose walk reaches it
+    # (`Facts::rom_code`).
     { name = "rom", start = 0x2f800000, end = 0x2f850000, access = "rx", cached = false },
     { name = "flash", region = "flash-xip" },
     { name = "psram", region = "psram" },
