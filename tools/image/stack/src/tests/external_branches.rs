@@ -26,7 +26,7 @@ fn an_external_conditional_branch_cannot_hide_the_destinations_frame() {
             },
             leaf(None),
         ]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(
             bound.bytes,
@@ -58,7 +58,7 @@ fn an_external_conditional_branch_can_reach_an_earlier_function() {
             frame: None,
         },
     ]);
-    let analysis = analyze(&image, &[], &[]).unwrap();
+    let analysis = analyze(&image, &[]).unwrap();
     let bound = analysis.bound(at(TEXT + 12)).unwrap();
     assert_eq!(bound.bytes, Some(Offset::new(48)));
     assert_eq!(
@@ -93,7 +93,7 @@ fn an_external_conditional_branch_does_not_hide_an_invalid_or_unframed_target() 
             },
             destination,
         ]);
-        let analysis = analyze(&image, &[], &[]).unwrap();
+        let analysis = analyze(&image, &[]).unwrap();
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{reason:?}");
         assert!(bound.reasons().contains_key(&reason), "{reason:?}");
@@ -137,7 +137,7 @@ fn a_transfer_to_code_in_no_function_is_told_from_one_into_a_function_s_middle()
         // TEXT + 24: the label, after `leaf` ends.
         (20, Reason::OutsideFunctions),
     ] {
-        let analysis = analyze(&image(delta), &[], &[]).unwrap();
+        let analysis = analyze(&image(delta), &[]).unwrap();
         let bound = analysis.bound(at(TEXT)).unwrap();
         assert_eq!(bound.bytes, None, "{reason:?}");
         assert_eq!(bound.reasons(), BTreeMap::from([(reason, 1)]), "{reason:?}");

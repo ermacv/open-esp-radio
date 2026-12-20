@@ -228,7 +228,7 @@ pub fn rom_bootloader(bytes: &[u8]) -> Result<&[u8]> {
 }
 
 /// Count mapped records in an encoded ESP image, after the packer has
-/// merged ELF sections. The shared D/I loader identifies them by load
+/// merged ELF sections, each placed at its window offset in the image. The shared D/I loader identifies them by load
 /// address, not executable flags; ELF cache-off placement is checked first.
 /// SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
 /// bootloader_support/src/bootloader_utility.c:814-839 and esp_app_format.h
@@ -277,6 +277,14 @@ pub(crate) fn mapped_segment_count(
                 || !flash.contains_range(u64::from(address), u64::from(address) + u64::from(length))
             {
                 return Err("empty or out-of-window mapped ESP segment".into());
+            }
+            // The bootstrap maps the window's base to the image's place in
+            // flash: each mapped segment's data lies at its window offset.
+            if u64::from(address - flash.origin()) != u64::try_from(data_start)? {
+                return Err(format!(
+                    "mapped ESP segment at {address:#x} lies at image offset {data_start:#x}, not at its window offset"
+                )
+                .into());
             }
             mapped += 1;
         }

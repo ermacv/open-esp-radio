@@ -28,7 +28,7 @@ const MASK: u32 = (0x300 << 20) | (8 << 15) | (7 << 12) | 0x73;
 const UNMASK: u32 = (0x300 << 20) | (8 << 15) | (6 << 12) | 0x73;
 
 fn stretch_of(symbols: &[Symbol]) -> Stretch {
-    let analysis = analyze(&executable(symbols), &[], &[]).unwrap();
+    let analysis = analyze(&executable(symbols), &[]).unwrap();
     analysis.stretch(at(TEXT), &Resolutions::new())
 }
 
@@ -122,7 +122,6 @@ fn a_masked_stretch_runs_from_the_mask_across_a_call_to_the_unmask() {
             },
             plain("leaf", vec![NOP, NOP, RET]),
         ]),
-        &[],
         &[],
     )
     .unwrap();

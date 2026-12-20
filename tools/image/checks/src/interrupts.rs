@@ -1572,7 +1572,6 @@ pub(crate) mod tests {
                         ),
                     ]),
                     code: Vec::new(),
-                    summaries: BTreeSet::new(),
                 };
                 let names = BTreeMap::from([
                     (Address::new(root), entry.to_owned()),

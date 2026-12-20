@@ -145,7 +145,6 @@ fn hardware_code_neither_polls_tasks_nor_calls_wakers_and_its_data_is_reported()
         traps: Default::default(),
         functions: BTreeMap::new(),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     };
     let mut dequeue_facts = crate::interrupts::placement::tests::facts(
         Address::new(dequeue),

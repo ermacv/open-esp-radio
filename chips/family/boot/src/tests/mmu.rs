@@ -2,7 +2,10 @@ use std::vec::Vec;
 
 use crate::{
     Access, BootFailure, MmuFailure,
-    mmu::{MmuEntry, MmuRegisters, MmuTarget, MmuWindow, map, physical_address},
+    mmu::{
+        FlashImage, ImageRegion, MmuEntry, MmuRegisters, MmuTarget, MmuWindow, map,
+        physical_address,
+    },
 };
 
 const WINDOW: MmuWindow = MmuWindow {
@@ -311,4 +314,140 @@ fn invalid_page_sizes_and_address_overflow_are_refused_unwritten() {
         Err(BootFailure::Mmu(MmuFailure::OutsideWindow))
     );
     assert!(table.log.is_empty());
+}
+
+const FLASH: MmuWindow = MmuWindow {
+    virtual_base: 0x4000_0000,
+    page_bytes: 0x1_0000,
+    first_entry: 0,
+    entries: 1024,
+    physical_pages: 2048,
+};
+
+const fn flash(page: u32) -> MmuEntry {
+    MmuEntry {
+        target: MmuTarget::Flash,
+        page,
+    }
+}
+
+#[test]
+fn an_image_shows_its_offset_plus_the_distance_from_the_window_s_base() {
+    let image = FlashImage {
+        window: FLASH,
+        offset: 0x1_0000,
+    };
+    assert_eq!(image.physical(0x4000_0000), Ok(0x1_0000));
+    assert_eq!(image.physical(0x4004_0020), Ok(0x5_0020));
+    assert_eq!(image.physical(0x3fff_ffff), Err(MmuFailure::OutsideWindow));
+    assert_eq!(image.physical(0x4400_0000), Err(MmuFailure::OutsideWindow));
+    let far = FlashImage {
+        window: FLASH,
+        offset: u32::MAX - 0xf,
+    };
+    assert_eq!(far.physical(0x4000_0010), Err(MmuFailure::PhysicalRange));
+}
+
+#[test]
+fn an_image_maps_every_page_its_span_touches_at_its_offset() {
+    let mut table = Table::new();
+    let image = FlashImage {
+        window: FLASH,
+        offset: 0x1_0000,
+    };
+    // A span from inside page 0 to inside page 4 of the window.
+    let mapped = image.map(&mut table, 0x4000_0020, 0x4004_0021).unwrap();
+    assert_eq!(mapped.range().virtual_start, 0x4000_0000);
+    assert_eq!(mapped.range().len, 0x5_0000);
+    for (index, page) in (0_u16..5).zip(1_u32..6) {
+        assert_eq!(table.entries[usize::from(index)], Some(flash(page)));
+    }
+    assert_eq!(
+        table.entries[5], None,
+        "the page past the span stays unmapped"
+    );
+    assert_eq!(table.writes(), 5);
+}
+
+#[test]
+fn an_image_keeps_the_loader_s_equal_entries_and_refuses_another_page() {
+    let image = FlashImage {
+        window: FLASH,
+        offset: 0x1_0000,
+    };
+    let mut table = Table::new();
+    table.entries[0] = Some(flash(1));
+    table.entries[1] = Some(flash(2));
+    assert_eq!(
+        image
+            .map(&mut table, 0x4000_0020, 0x4001_ffff)
+            .map(|m| m.range().len),
+        Ok(0x2_0000)
+    );
+    let mut table = Table::new();
+    table.entries[1] = Some(flash(7));
+    assert_eq!(
+        image.map(&mut table, 0x4000_0020, 0x4001_ffff),
+        Err(BootFailure::Mmu(MmuFailure::Occupied))
+    );
+    assert_eq!(table.writes(), 0, "a refused span writes nothing");
+}
+
+#[test]
+fn an_image_refuses_an_empty_reversed_or_outside_span_unwritten() {
+    let image = FlashImage {
+        window: FLASH,
+        offset: 0x1_0000,
+    };
+    let mut table = Table::new();
+    for (start, end, failure) in [
+        (0x4001_0000, 0x4001_0000, MmuFailure::Misaligned),
+        (0x4002_0000, 0x4001_0000, MmuFailure::Misaligned),
+        (0x3fff_0000, 0x4000_0010, MmuFailure::OutsideWindow),
+        (0x43ff_0000, 0x4400_0010, MmuFailure::OutsideWindow),
+        (0x4000_0000, u32::MAX, MmuFailure::OutsideWindow),
+    ] {
+        assert_eq!(
+            image.map(&mut table, start, end),
+            Err(BootFailure::Mmu(failure)),
+            "{start:#x}..{end:#x}"
+        );
+    }
+    assert_eq!(table.writes(), 0);
+}
+
+#[test]
+fn a_reader_takes_a_region_inside_the_mapped_span_with_its_flash_address() {
+    let mut table = Table::new();
+    let image = FlashImage {
+        window: FLASH,
+        offset: 0x1_0000,
+    };
+    // Pages 1 and 2 of the window: 0x4001_0000..0x4003_0000.
+    let mapped = image.map(&mut table, 0x4001_0020, 0x4002_0021).unwrap();
+    assert_eq!(
+        mapped.region(0x4001_0000, 0x2_0000),
+        Ok(ImageRegion {
+            virtual_start: 0x4001_0000,
+            physical_start: 0x2_0000,
+            bytes: 0x2_0000,
+        })
+    );
+    assert_eq!(
+        mapped.region(0x4002_0010, 0x10).map(|r| r.physical_start),
+        Ok(0x3_0010)
+    );
+    for (start, bytes, failure) in [
+        // Below the span, though inside the window.
+        (0x4000_fffc, 0x8, MmuFailure::Unmapped),
+        // Past the span's end by one byte.
+        (0x4002_0000, 0x1_0001, MmuFailure::Unmapped),
+        (0x4001_0000, u32::MAX, MmuFailure::OutsideWindow),
+    ] {
+        assert_eq!(
+            mapped.region(start, bytes),
+            Err(failure),
+            "{start:#x}+{bytes:#x}"
+        );
+    }
 }

@@ -86,7 +86,6 @@ fn analysis(dispatcher: Dispatcher) -> Analysis {
             (at(OTHER), facts(OTHER, "other", linear())),
         ]),
         code: Vec::new(),
-        summaries: BTreeSet::new(),
     }
 }
 

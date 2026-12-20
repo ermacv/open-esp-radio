@@ -168,6 +168,14 @@ impl GroupKeys {
         }
     }
 
+    /// The port stopped: every place is vacant and no key is current.
+    pub(super) fn rest(&mut self) {
+        self.entries = [const { None }; 8];
+        self.vacant = Pool::new(Index::ALL.map(StaGroupPlace));
+        self.order = Index::ALL;
+        self.current = None;
+    }
+
     /// Whether no place is installed or reserved.
     pub(super) fn is_empty(&self) -> bool {
         self.vacant.len() == Index::ALL.len()

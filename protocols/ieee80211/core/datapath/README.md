@@ -20,8 +20,9 @@ its own: every instant and every arena is its caller's. It holds today:
   offer only the transitions their variant admits. `StoppedData::flows`
   lends the opening's idle queue rights; `FlowingData::stop` answers at
   once with the port's closing: every link ends, what waits goes up,
-  what the reorder retains goes back, the data's key ends (its removal
-  told, the port's key installed until the rest), and each frame on the
+  what the reorder retains goes back, the data's key ends (no end is
+  told: the stop is the end of the run's keys, a write that waited is
+  dropped, and the port's key stays installed until the rest), and each frame on the
   air is reported lost with its fate unknown (`DataLoss::Indeterminate`)
   and stays the port's. Stopped data reads no receive unit: what lands is
   the port's until its stop. `StoppedData::rest` rests every place at
@@ -34,7 +35,9 @@ its own: every instant and every arena is its caller's. It holds today:
   the port's key is installed, with the engine's own wait for the air
   (`KeyWriteIs::{Quiet, Waits}`): a key is written only while nothing
   written under the installed key is on the air, and a write that waits
-  stops the intake. An access point's places are `ApKeys`, a pairwise
+  stops the intake. A write is a change (`IdleKey::change`: the installed
+  key removed, the new one installed) or a removal in a running link
+  (`IdleKey::remove`, a leave's); each ends in `Told::key_ended`. An access point's places are `ApKeys`, a pairwise
   place a client held idle (its clients' keys are its controller's until
   step 16 installs them through the engine); the interface's receive
   rule's right is held off (`ReceiveOff`), its controller asking for its

@@ -36,7 +36,7 @@
 //! - [`GatePlace`]: [`ShutGate::open`]; [`OpenGate::close`]; the closing
 //!   ends in the port, and the closed gate goes to the controller
 //!   ([`Told::gate_closed`]);
-//! - [`KeyPlace`]: [`IdleKey::change`]. A key, a receive agreement and
+//! - [`KeyPlace`]: [`IdleKey::change`], [`IdleKey::remove`]. A key, a receive agreement and
 //!   the receive rule are written through the port at once, in the
 //!   engine's step; a key only while nothing protected is on the air,
 //!   which the engine waits for itself: its intake stands until the write
@@ -70,10 +70,12 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 
 use oer_portable_events::{EventSink, report};
 use oer_portable_time::{Duration, Instant};
+#[cfg(test)]
+use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint as AccessPointRole, AgreementSlot, ByCategory, DataPlanePort, First, FreeQueue,
     GateClosed, GateIs, GateNow, GateOpen, GroupPlace, GroupSlot, HEADROOM, HeaderLen,
-    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyIs, KeyNow,
+    Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole, KeyNow,
     KeyPlace as PortKeyPlace, LinkCommands, LongPlace, MpduLength, OneFrame, OnePpdu, PLACES,
     PairwiseSlot, PortRate, PortSink, QueueIs, QueueNow, QueuePlaces, QueuesClosed, RadioLayout,
     RadioPort, RadioRights, ReceiveOff, Received, RetryPlan, RulePlace, RxHeader, RxMetadata,
@@ -503,6 +505,17 @@ enum KeyWrite<T> {
     /// This key is installed once the air is quiet: the installed key's
     /// removal first, then its installation.
     Change(KeyChange<T>),
+    /// The installed key is removed once the air is quiet.
+    Removal,
+}
+
+/// The station key's air, as the intake reads it.
+enum KeyAir<'a, T> {
+    /// No write waits: the intake goes, protected with the link's transmit
+    /// key while the port's key is installed.
+    Quiet(Option<&'a mut T>),
+    /// A change or a removal waits for the air: nothing goes.
+    Waits,
 }
 
 /// An access point's pairwise key places, a place a client, all empty:
@@ -523,7 +536,7 @@ impl<const PEERS: usize> keys_sealed::Sealed for ApKeys<'_, PEERS> {}
 pub enum KeyWriteIs {
     /// No write waits.
     Quiet,
-    /// A change waits for the air.
+    /// A change or a removal waits for the air.
     Waits,
 }
 
@@ -535,15 +548,12 @@ pub trait KeyPlaces<'id>: keys_sealed::Sealed {
     /// written.
     fn write_is(&self) -> KeyWriteIs;
 
-    /// The data stops, at once: a change that waits is dropped, and no key
-    /// goes for the data from now. The end the controller is told, when a
-    /// key was installed or waited: [`KeyEnd::Removed`]. The port's key
-    /// stays installed until the radio's stop; its place rests then
-    /// ([`KeyPlaces::rest`]).
-    fn stop(&mut self) -> Option<KeyEnd>;
-
     /// The radio stopped: each place rests empty, the link's transmit key
-    /// with its installed key.
+    /// with its installed key, and a write that waited is dropped. The
+    /// data's stop writes nothing here: stopped data writes no key and
+    /// tells no key's end, the stop being the end of every key of the run,
+    /// which the controller forgets at its own end of it; the port's key
+    /// stays installed until the radio's stop.
     fn rest(&mut self, stopped: &Stopped<'id>);
 
     /// The places, as the search that merges equal states names them.
@@ -555,16 +565,8 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
     fn write_is(&self) -> KeyWriteIs {
         match self.write {
             KeyWrite::Quiet => KeyWriteIs::Quiet,
-            KeyWrite::Change(_) => KeyWriteIs::Waits,
+            KeyWrite::Change(_) | KeyWrite::Removal => KeyWriteIs::Waits,
         }
-    }
-
-    fn stop(&mut self) -> Option<KeyEnd> {
-        // A change that waits is the stopped link's: it is not installed,
-        // and the removal is told in its place.
-        let owes = self.write_is() == KeyWriteIs::Waits || self.place.is() == KeyIs::Installed;
-        self.write = KeyWrite::Quiet;
-        owes.then_some(KeyEnd::Removed)
     }
 
     fn rest(&mut self, stopped: &Stopped<'id>) {
@@ -579,6 +581,8 @@ impl<'id, T> KeyPlaces<'id> for StationKey<'id, T> {
             (KeyWrite::Quiet, KeyIs::Installed) => "installed",
             (KeyWrite::Change(_), KeyIs::Empty) => "empty, installing",
             (KeyWrite::Change(_), KeyIs::Installed) => "installed, changing",
+            (KeyWrite::Removal, KeyIs::Empty) => "empty, removing",
+            (KeyWrite::Removal, KeyIs::Installed) => "installed, removing",
         }
     }
 }
@@ -610,15 +614,24 @@ impl<'id, T> StationKey<'id, T> {
                 empty.install(port, peer, &key, spp, transmit);
                 Some(KeyEnd::Installed)
             }
+            KeyWrite::Removal => {
+                // The removal writes the empty slot in the place; the empty
+                // view it answers is the place's, read again at its next
+                // write.
+                if let KeyNow::Installed(live) = self.place.now() {
+                    live.remove(port, |_old| {});
+                }
+                Some(KeyEnd::Removed)
+            }
         }
     }
 
-    /// The link's transmit key, while the port's key is installed and no
-    /// write waits: a write that waits stops the intake.
-    fn transmit(&mut self) -> Option<&mut T> {
+    /// The key's air, read: quiet, with the link's transmit key while the
+    /// port's key is installed, or a write waits, which stops the intake.
+    fn air(&mut self) -> KeyAir<'_, T> {
         match self.write {
-            KeyWrite::Quiet => self.place.live_mut(),
-            KeyWrite::Change(_) => None,
+            KeyWrite::Quiet => KeyAir::Quiet(self.place.live_mut()),
+            KeyWrite::Change(_) | KeyWrite::Removal => KeyAir::Waits,
         }
     }
 }
@@ -626,11 +639,6 @@ impl<'id, T> StationKey<'id, T> {
 impl<'id, const PEERS: usize> KeyPlaces<'id> for ApKeys<'id, PEERS> {
     fn write_is(&self) -> KeyWriteIs {
         KeyWriteIs::Quiet
-    }
-
-    /// Nothing is installed: the clients' keys are the controller's.
-    fn stop(&mut self) -> Option<KeyEnd> {
-        None
     }
 
     /// Nothing is installed: the places are empty.
@@ -1119,18 +1127,6 @@ impl<
         }
     }
 
-    /// Whether the places admit the intake: a key's write that waits for
-    /// the air and the gate's closing stop it.
-    fn admits_intake(&self) -> bool {
-        match self.data {
-            Data::Flowing => {
-                self.places.keys.write_is() == KeyWriteIs::Quiet
-                    && self.places.gate.is() != GateIs::Closing
-            }
-            Data::Stopped(_) => false,
-        }
-    }
-
     /// The receive refusals counted so far, for the crate's search.
     #[cfg(test)]
     pub(crate) fn rx_refusals(&self) -> RxRefusals {
@@ -1186,8 +1182,8 @@ impl<
 pub enum KeyEnd {
     /// The key is installed: protected data goes under it.
     Installed,
-    /// The installed key is removed, or a change that waited dropped (the
-    /// data's stop): the slot is empty.
+    /// The installed key is removed ([`IdleKey::remove`]): the slot is
+    /// empty.
     Removed,
 }
 
@@ -1584,7 +1580,8 @@ pub struct ClosingGate<'a, E>(PhantomData<&'a mut E>);
 pub enum KeyPlace<'a, E> {
     /// No write waits: a key may be installed.
     Idle(IdleKey<'a, E>),
-    /// A key's write waits for the air; it ends in [`Told::key_ended`].
+    /// A key's write (a change or a removal) waits for the air; it ends in
+    /// [`Told::key_ended`].
     Changing(ChangingKey<'a, E>),
 }
 
@@ -1671,9 +1668,6 @@ where
             if let Entry::Linked(_) = peer.entry(&engine.entries) {
                 engine.unlink(peer, turn.port, turn.events);
             }
-        }
-        if let Some(end) = engine.places.keys.stop() {
-            turn.told.key_ended(end);
         }
         // What waited for the network and what the reorder retains go back;
         // the ring's units stay the port's, for its stop.
@@ -2328,6 +2322,28 @@ where
         engine.advance_places(turn);
         engine.intake(turn)
     }
+
+    /// Remove the link's key: the intake stands, and once nothing protected
+    /// is on the air the installed key is removed, when there is one; then
+    /// what the arenas hold unpublished goes home and the slot is empty
+    /// ([`Told::key_ended`] with [`KeyEnd::Removed`]). Protected data finds
+    /// no key from then on and is refused, never sent open.
+    pub fn remove<
+        N: Network<P::Memory, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+    >(
+        self,
+        turn: &mut Turn<'_, P, N, R, E, C>,
+    ) -> Rest {
+        let engine = self.0;
+        if let Some(running) = engine.running_mut() {
+            running.keys.write = KeyWrite::Removal;
+        }
+        engine.advance_places(turn);
+        engine.intake(turn)
+    }
 }
 
 /// A station's named TID begins its transmit agreement: the arenas' form
@@ -2538,15 +2554,13 @@ where
         turn: &mut Turn<'_, P, N, R, E, C>,
         taken: &mut u8,
     ) -> u8 {
-        if !self.admits_intake() {
-            return 0;
-        }
         let Self {
             data: Data::Flowing,
             places:
                 Places {
                     form: StationPlaces { plane, .. },
                     keys,
+                    gate,
                     ..
                 },
             entries:
@@ -2566,9 +2580,15 @@ where
         else {
             return 0;
         };
-        // The link's transmit key exists while the port's key is
-        // installed; a key's write that waits stops the intake.
-        let mut key = keys.transmit();
+        // The gate's closing and a key's write that waits for the air stop
+        // the intake; the link's transmit key exists while the port's key
+        // is installed.
+        if gate.is() == GateIs::Closing {
+            return 0;
+        }
+        let KeyAir::Quiet(mut key) = keys.air() else {
+            return 0;
+        };
         let hold = hold.tid().map(QueueId::of_tid);
         let mut moved: u8 = 0;
         while *taken < *budget {

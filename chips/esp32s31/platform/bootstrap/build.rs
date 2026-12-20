@@ -28,6 +28,11 @@ fn main() {
         oer_tools_chip_render::flash_capacity(&facts).expect("the module's flash capacity"),
     )
     .expect("write flash capacity from module facts");
+    let (offset, table) =
+        oer_tools_chip_render::flash_image(&facts).expect("the image's flash offset");
+    println!("cargo:rerun-if-changed={}", root.join(table).display());
+    std::fs::write(out.join("flash-image.rs"), offset)
+        .expect("write the image's flash offset from the partition table");
     oer_tools_chip_render::link::configure_bootstrap(
         "esp32s31",
         "oer-chips-esp32s31-platform-bootstrap",

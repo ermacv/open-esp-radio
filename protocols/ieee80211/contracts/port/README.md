@@ -299,7 +299,10 @@ successor in the place. Nothing of a slot is begun and polled, and no
 right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a
 write runs is its holder's order: the engine writes a link's key only
 while nothing written under the installed key is on the air. Values
-(EDCA, the BSS color, HE) are written by `set_values`.
+(EDCA, the BSS color, HE) are written by `set_values`; a stop leaves them
+as they were before the start, as it leaves every key place empty and
+every receive rule off: the radio's stop is the end of what a run wrote,
+and nothing of it is told or taken down by the run's controller.
 
 **The gate is a place** (`TransmitGate`): shut (the radio's controller
 holds the closed gate), open, or closing. `ShutGate::open` takes the
