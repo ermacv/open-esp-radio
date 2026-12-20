@@ -37,7 +37,7 @@ oer_portable_memory::arena! {
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
-pub fn lent_bytes(arena: RxArena, lent: &Lent<Rx>) {
+pub fn lent_bytes(arena: RxArena, lent: &BufferIndex<Rx>) {
     #[cfg(ui_reject)]
     let _ = arena.bytes(lent); // ui-error: E0308
     let _ = (arena, lent);

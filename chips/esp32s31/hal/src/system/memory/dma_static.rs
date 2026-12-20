@@ -448,14 +448,14 @@ mod tests {
 
     #[test]
     // As above: the macro's key is unsafe code in this crate only.
-    #[allow(unsafe_code, reason = "a transmit chain's key over a DMA static")]
-    fn a_transmit_chain_s_key_over_a_dma_static_is_claimed_once() {
+    #[allow(unsafe_code, reason = "a transmit table's key over a DMA static")]
+    fn a_transmit_table_s_key_over_a_dma_static_is_claimed_once() {
         use crate::radio::ieee80211::dma::space::HostDma;
-        use crate::radio::ieee80211::dma::transmit::{TxChainIdle, TxTable, TxTableRefused};
-        crate::tx_chain! {
-            KeyCheck: seats 2 in block "transmit_key_check";
+        use crate::radio::ieee80211::dma::transmit::{TxTable, TxTableRefused};
+        crate::tx_table! {
+            KeyCheck: descriptors 2 in block "transmit_key_check";
         }
-        let Ok((_table, TxChainIdle { .. })) = TxTable::<KeyCheck, 2>::claim::<HostDma>() else {
+        let Ok(_table) = TxTable::<KeyCheck, 2>::claim::<HostDma>() else {
             panic!("the first claim")
         };
         assert_eq!(

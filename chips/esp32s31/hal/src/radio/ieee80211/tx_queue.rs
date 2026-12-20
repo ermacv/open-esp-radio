@@ -1,21 +1,20 @@
 //! The rights of the MAC's four ordinary transmit queues.
 //!
-//! A queue's right is a value of its type: idle ([`TxIdle`]), the proof the
-//! queue holds no chain, or busy ([`TxBusy`]), the chain `K` on it. The MAC
-//! core's opening makes the four idle rights once ([`TxQueues`]); a chain's
-//! start takes an idle right and gives the busy one
-//! ([`TxChain::start`](crate::radio::ieee80211::dma::transmit::TxChain::start)),
-//! which names the chain; an end takes the busy right and gives the idle one
-//! back with the chain's release. No queue's state is read to learn whether
-//! it is free: the right is that proof.
+//! A queue's idle right ([`TxIdle`]) is the proof the queue holds no chain.
+//! The MAC core's opening makes the four once ([`TxQueues`]); a queue's
+//! device takes its queue's right at its build
+//! ([`TxQueueDevice::build`](crate::radio::ieee80211::dma::transmit::TxQueueDevice::build)),
+//! and from then on the device's own state says whether a chain is on the
+//! queue: no right rests between two events.
 //!
 //! The MAC's reset after a stop ends every queue's chain
 //! (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): its transmit part
-//! ([`TxStopReset`]) is lent whole to each lent chain's reclaim, which gives
-//! the idle right of the queue it was on, then splits into one part a queue
-//! ([`TxReset`]), which takes that queue's idle right back. A
-//! queue's right never outlives its opening: the next opening makes four new
-//! ones.
+//! ([`TxStopReset`]) splits into one part a queue ([`TxReset`]), which
+//! either a queue's device's stop takes
+//! ([`TxQueueDevice::stop`](crate::radio::ieee80211::dma::transmit::TxQueueDevice::stop)),
+//! giving back what the chain lent, or takes the queue's idle right back
+//! ([`TxReset::retire`]). A queue's right never outlives its opening: the
+//! next opening makes four new ones.
 
 use core::marker::PhantomData;
 
@@ -61,9 +60,9 @@ impl TxQueue for Queue3 {
     const INDEX: MacTxQueueIndex = MacTxQueueIndex::Three;
 }
 
-/// The proof that queue `Q` holds no chain: what a chain's start takes.
+/// The proof that queue `Q` holds no chain: what its device's build takes.
 ///
-/// Only the MAC core's opening and a chain's end make one:
+/// Only the MAC core's opening makes one:
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxIdle};
@@ -79,29 +78,6 @@ impl<Q: TxQueue> TxIdle<Q> {
         Self {
             _queue: PhantomData,
         }
-    }
-}
-
-/// Queue `Q` holds the chain `K`: what that chain's ends take, by value.
-///
-/// Only the start of chain `K` on `Q` makes one, and each end takes it or
-/// gives it back, so while chain `K` is lent exactly one exists, on the
-/// queue the chain's seats were lent on. A right of another chain or of
-/// another queue is another type.
-///
-/// ```compile_fail,E0451
-/// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxBusy};
-/// enum Mine {}
-/// let _made = TxBusy::<Queue0, Mine> { _on: core::marker::PhantomData };
-/// ```
-#[must_use = "a chain on the air ends by its completion, an abort or the reset"]
-pub struct TxBusy<Q: TxQueue, K> {
-    pub(crate) _on: PhantomData<fn() -> (Q, K)>,
-}
-
-impl<Q: TxQueue, K> TxBusy<Q, K> {
-    pub(crate) const fn new() -> Self {
-        Self { _on: PhantomData }
     }
 }
 
@@ -184,9 +160,9 @@ impl TxStopReset {
 }
 
 /// The reset's part for queue `Q`: the queue's chain, if it held one, ended
-/// at the reset. A chain lent on the queue was reclaimed before the split
-/// ([`TxChain::reclaim`](crate::radio::ieee80211::dma::transmit::TxChain::reclaim)),
-/// which gave the queue's idle right; the idle right comes back here.
+/// at the reset. A queue's device takes it at its stop
+/// ([`TxQueueDevice::stop`](crate::radio::ieee80211::dma::transmit::TxQueueDevice::stop));
+/// a queue without a device gives its idle right back here.
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxReset};

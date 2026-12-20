@@ -37,7 +37,7 @@ oer_portable_memory::arena! {
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
-pub fn release(lent: Lent<Rx>) -> Option<Released<Rx>> {
+pub fn release(lent: BufferIndex<Rx>) -> Option<Released<Rx>> {
     #[cfg(ui_reject)]
     return Some(Released::assume(lent, Span::FULL)); // ui-error: E0133
     #[cfg(not(ui_reject))]

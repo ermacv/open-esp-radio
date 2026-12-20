@@ -91,7 +91,7 @@ use brands::{Fl, In, Rx, Tx};
 const RX_BASE: u32 = 0x4000_1000;
 const TX_BASE: u32 = 0x4000_2000;
 
-fn release<B: Brand>(lent: Lent<B>, start: usize, len: usize) -> Released<B> {
+fn release<B: Brand>(lent: BufferIndex<B>, start: usize, len: usize) -> Released<B> {
     #[allow(unsafe_code, reason = "the test is the hardware")]
     // SAFETY: no hardware touches the model's buffers.
     unsafe {
