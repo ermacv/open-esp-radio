@@ -3,20 +3,20 @@
 | File | Holds | Read by |
 | --- | --- | --- |
 | `chip.toml` | the chip layer of the [chip facts](../../family/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause, the interrupt layout | `oer-tools-chip-facts`, `oer-tools-chip-profile` and everything that loads a profile |
-| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin, forbidden code), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
+| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-tools-chip-facts` |
 | `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-tools-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`) and the flash fitted on it | `oer-tools-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-tools-chip-facts` |
 | `stack.toml` | the chip's stack policy, which the HIL policy extends | `oer-tools-chip-profile` (`policy`), the image stack check |
 
-No image calls into the ROM: the part script declares no ROM symbol, and
-the ROM layer names no entry point and no function summary. What the ROM
+No image calls into the ROM: the part script declares no ROM symbol, the
+ROM layer names no entry point and no function summary, and the image's
+stack and interrupt checks fail a root whose walk reaches the ROM's code,
+the `rom` row of `chip.toml`'s address map (`[pma-chain]`). What the ROM
 layer keeps, and why:
 
 - `elf`: the pinned ROM ELF, the stack analysis's companion, so that a
   walk that would enter the ROM is seen.
-- `forbidden`: the vendor radio ROM; a root's walk that reaches it fails
-  the image's stack and interrupt checks.
 - `sram`: what the ROM uses of the internal SRAM, which the link and the
   bootstrap keep clear of.
 - `[rom.boot]`: how the ROM loads the first image.

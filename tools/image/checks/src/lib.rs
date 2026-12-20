@@ -222,9 +222,11 @@ impl CheckOutcome {
     }
 }
 
-/// The ROM ranges of `profile`'s chip no image may call into.
-fn forbidden_rom(profile: &oer_tools_chip_profile::Profile) -> &[oer_tools_chip_facts::RomRange] {
-    profile.facts.rom.as_ref().map_or(&[], |rom| &rom.forbidden)
+/// The ROM's code of `profile`'s chip, which no image calls into.
+fn forbidden_rom(
+    profile: &oer_tools_chip_profile::Profile,
+) -> Option<oer_tools_chip_facts::Region> {
+    profile.facts.rom_code()
 }
 
 /// An audit of the runtime ELF that the caller adds to the checks.

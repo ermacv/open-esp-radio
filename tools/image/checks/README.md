@@ -52,8 +52,10 @@ secondary hart has no secondary entries' review
 review none of them applied.
 
 The stack and interrupt checks also fail when a root's walk, which follows
-calls into the ROM, reaches a function overlapping a `[rom].forbidden` range
-of `chip.toml`, naming the path that reached it.
+calls into the ROM, reaches a function overlapping the ROM's code, naming
+the path that reached it. The ROM's code is the `rom` row of the chip's
+address map (`[pma-chain]` of `chip.toml`, `Facts::rom_code`); a chip whose
+facts name a mask ROM (`[rom]`) without that row does not load.
 
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`

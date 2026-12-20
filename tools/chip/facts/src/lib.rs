@@ -289,7 +289,25 @@ struct StatedMemory {
     attributes: alloc::collections::BTreeMap<RegionName, Attributes>,
 }
 
+/// The name of the address map's row that holds the mask ROM's code.
+pub const ROM_ROW: &str = "rom";
+
 impl Facts {
+    /// The mask ROM's code, which no image calls into: the `rom` row of the
+    /// address map (`[pma-chain]`); none for a chip without that row.
+    pub fn rom_code(&self) -> Option<Region> {
+        self.pma_chain
+            .as_ref()?
+            .ranges
+            .iter()
+            .find_map(|range| match range {
+                PmaRange::Bounds(bounds) if bounds.name == ROM_ROW => {
+                    Region::new(bounds.start, bounds.end.checked_sub(bounds.start)?).ok()
+                }
+                _ => None,
+            })
+    }
+
     /// The facts of chip `id` from its resolved `table` (whose top layer is
     /// `origin`, for messages): every fact key, and no other.
     pub fn from_table(id: &str, origin: &str, mut table: Table) -> Result<Self> {
@@ -526,6 +544,12 @@ impl Facts {
             return Err(format!(
                 "the ROM of revision `{}` is not of a revision the chip names",
                 rom.revision
+            )
+            .into());
+        }
+        if self.rom.is_some() && self.rom_code().is_none() {
+            return Err(format!(
+                "`[rom]` names a mask ROM, and `[pma-chain]` has no `{ROM_ROW}` row with its code"
             )
             .into());
         }
@@ -911,15 +935,59 @@ pub(crate) mod tests {
         );
     }
 
+    /// The tracked chip's resolved table, without its registry.
+    fn tracked_table(id: &str) -> Table {
+        let mut table = load(&mut tracked::Tracked, id).unwrap().table;
+        for registry in REGISTRY {
+            table.remove(*registry);
+        }
+        table
+    }
+
     #[test]
     fn the_rom_is_of_a_revision_the_chip_names() {
-        let rom = "[rom]\nrevision = 'rev1'\nelf = 'rom'\nforbidden = []\nsram = []\n\
-             boot = { first-image = 0x2000, first-image-mode = 'dio', header = 'esp-image', \
-             start-after-write = 'reset' }\n";
-        let error = facts(&format!("{CHIP}{rom}")).expect_err("no such revision");
-        assert!(error.to_string().contains("`rev1`"), "{error}");
-        let named = CHIP.replace("revisions = []", "revisions = ['rev1']");
-        assert!(facts(&format!("{named}{rom}")).is_ok());
+        let mut table = tracked_table("esp32s31");
+        table["rom"]["revision"] = Value::String("rev9".into());
+        let error =
+            Facts::from_table("esp32s31", "chip.toml", table).expect_err("no such revision");
+        assert!(error.to_string().contains("`rev9`"), "{error}");
+    }
+
+    #[test]
+    fn a_mask_rom_without_its_address_map_row_is_refused() {
+        let mut table = tracked_table("esp32s31");
+        let ranges = table["pma-chain"]["ranges"]
+            .as_array_mut()
+            .expect("the chain's ranges");
+        let before = ranges.len();
+        ranges.retain(|range| range.get("name").and_then(Value::as_str) != Some(ROM_ROW));
+        assert_eq!(
+            ranges.len(),
+            before - 1,
+            "the tracked chain has its `rom` row"
+        );
+        let error = Facts::from_table("esp32s31", "chip.toml", table).expect_err("no ROM row");
+        assert!(error.to_string().contains("`rom` row"), "{error}");
+    }
+
+    #[test]
+    fn the_rom_s_code_is_its_address_map_row() {
+        let s31 = tracked("esp32s31");
+        let row = s31
+            .pma_chain
+            .as_ref()
+            .expect("the chain")
+            .ranges
+            .iter()
+            .find_map(|range| match range {
+                PmaRange::Bounds(bounds) if bounds.name == ROM_ROW => {
+                    Some((bounds.start, bounds.end))
+                }
+                _ => None,
+            })
+            .expect("the `rom` row");
+        let code = s31.rom_code().expect("the ROM's code");
+        assert_eq!((code.origin(), code.end()), row);
     }
 
     #[test]

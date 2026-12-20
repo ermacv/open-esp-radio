@@ -5,17 +5,13 @@ schema = 2
 extends = "chip.toml"
 
 # The mask ROM the stack analyses read: the pinned ROM ELF
-# (chips/esp32s31/vendor/artifacts.toml), the vendor radio ROM no image may
-# call into (the stack and interrupt checks
-# fail when a root's walk reaches it) and what the ROM uses of the internal
-# SRAM.
+# (chips/esp32s31/vendor/artifacts.toml) and what the ROM uses of the
+# internal SRAM. Its code, which no image calls into, is the `rom` row of
+# chip.toml's address map (`[pma-chain]`): the stack and interrupt checks
+# fail when a root's walk reaches it.
 [rom]
 revision = "rev0"
 elf = "rom"
-forbidden = [
-    { name = "eco0-radio-api", start = 0x2f800bf0, end = 0x2f8016bc },
-    { name = "eco0-radio-body", start = 0x2f823c12, end = 0x2f83e6d0 },
-]
 # The ROM's SRAM, from its ELF's symbols: no ROM symbol lies in
 # 0x2f000000..0x2f068d00. The boot stacks are the span between the download
 # buffers and the first data symbol, where ESP-IDF places the two cores'

@@ -2,7 +2,7 @@
 //! `[[sections]]` (`oer_tools_chip_render::sections::bootstrap_entry`), and
 //! its PMA program (`pma.s`) from the chain of the chip the HAL selects
 //! through the platform port (`DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP`,
-//! `oer_tools_chip_render::pma`), into the build directory, where the entry
+//! `oer_tools_chip_render::pma::tracked`), into the build directory, where the entry
 //! includes them. Without a chip the program does not assemble.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -14,20 +14,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.join("entry.s"),
         oer_tools_chip_render::sections::bootstrap_entry(&layout)?,
     )?;
-    let pma = match std::env::var_os("DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP") {
-        None => oer_tools_chip_render::pma::WITHOUT_CHIP.into(),
-        Some(id) => {
-            let id = id
-                .into_string()
-                .map_err(|id| format!("the port's chip id {id:?} is not UTF-8"))?;
-            let (facts, files) = oer_tools_chip_facts::tracked::facts(&id)?;
-            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
-            for file in files {
-                println!("cargo:rerun-if-changed={}", root.join(file).display());
-            }
-            oer_tools_chip_render::pma::assembly(&oer_tools_chip_facts::Pma::of(&facts)?)
-        }
-    };
+    let chip = std::env::var_os("DEP_OER_CHIPS_FAMILY_PLATFORM_PORT_CHIP")
+        .map(|id| {
+            id.into_string()
+                .map_err(|id| format!("the port's chip id {id:?} is not UTF-8"))
+        })
+        .transpose()?;
+    let (pma, files) = oer_tools_chip_render::pma::tracked(chip.as_deref())?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    for file in files {
+        println!("cargo:rerun-if-changed={}", root.join(file).display());
+    }
     std::fs::write(out.join("pma.s"), pma)?;
     Ok(())
 }

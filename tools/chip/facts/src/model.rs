@@ -948,8 +948,6 @@ pub struct Rom {
     /// The id of the pinned ROM ELF in `chips/<id>/vendor/artifacts.toml`
     /// (`oer-vendor-pins`) the stack analyses run with.
     pub elf: String,
-    /// ROM code no shipped image may call into.
-    pub forbidden: Vec<RomRange>,
     /// What the ROM uses of the internal SRAM, `start..end`, and while it
     /// keeps each range.
     pub sram: Vec<RomSram>,
@@ -1021,15 +1019,6 @@ pub enum Kept {
     /// boot chain's ROM calls use. Stage two calls no ROM function and owns
     /// the whole internal SRAM.
     Bootstrap,
-}
-
-/// A named ROM address range, `start..end`.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct RomRange {
-    pub name: String,
-    pub start: u32,
-    pub end: u32,
 }
 
 /// The `[placement]` table: where an image's linked symbols must lie in the
