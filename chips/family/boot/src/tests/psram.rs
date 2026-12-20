@@ -8,7 +8,7 @@ use oer_portable_time_virtual::VirtualClock;
 use super::Ticking;
 use crate::{
     Access, BootFailure, Busy, PsramFailure, WaitFailure,
-    analog::FieldBus,
+    analog::{AnalogBus, FieldBus},
     cache::{CacheGeometry, CacheSyncRegisters, LineRange, SyncCommand},
     clock::ActivePllPower,
     mmu::{MappedRange, MmuEntry, MmuRegisters, MmuTarget, MmuWindow},
@@ -81,7 +81,9 @@ enum Op {
     SupplyLevel(u8),
     Detector,
     PowerSupply { at: Instant },
+    BusOn,
     AnalogField(u8),
+    BusOff,
     References { at: Instant },
     PowerPll,
     KeepCpuPll,
@@ -156,9 +158,28 @@ impl Owner {
 /// The memory PLL's analog value the model's owner writes.
 const MEMORY_PLL_ANALOG: u8 = 3;
 
+/// The analog bus, off; switched on, it logs both ends.
+struct Device(Shared);
+
+impl AnalogBus for Device {
+    type Value = u8;
+    type Fault = WaitFailure;
+    type On<'a> = Bus;
+    fn on(&mut self) -> Bus {
+        self.0.borrow_mut().log.push(Op::BusOn);
+        Bus(Rc::clone(&self.0))
+    }
+}
+
 /// The analog bus, on: a field written once its one poll sees the model's
 /// bus end.
 struct Bus(Shared);
+
+impl Drop for Bus {
+    fn drop(&mut self) {
+        self.0.borrow_mut().log.push(Op::BusOff);
+    }
+}
 
 impl FieldBus for Bus {
     type Value = u8;
@@ -362,7 +383,7 @@ fn mapped_on(model: &Shared) -> Result<MappedPsram<Owner>, PsramError<Owner>> {
     let mut active = Owner(Rc::clone(model));
     let psram = Owner(Rc::clone(model));
     let mut cache = Owner(Rc::clone(model));
-    let mut analog = Bus(Rc::clone(model));
+    let mut analog = Device(Rc::clone(model));
     bring_up(
         PsramOwners {
             clock: &mut clock_owner,
@@ -445,7 +466,11 @@ fn an_analog_write_that_does_not_end_fails_before_the_memory_pll_is_set_or_power
     let (owner, _) = error.into_parts();
     assert!(Rc::ptr_eq(&owner.0, &model));
     let ops = ops(&model);
-    assert_eq!(ops.last(), Some(&Op::LimitCurrent(false)));
+    assert_eq!(
+        ops[ops.len() - 3..],
+        [Op::LimitCurrent(false), Op::BusOn, Op::BusOff],
+        "the bus switches off after the failed write"
+    );
     assert!(!ops.iter().any(|op| matches!(
         op,
         Op::AnalogField(_) | Op::References { .. } | Op::PowerPll | Op::KeepMemoryPll
@@ -480,8 +505,12 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
     let Some(Op::PowerSupply { at: powered }) = ops.get(7).copied() else {
         panic!("the supply is powered eighth: {ops:?}");
     };
-    assert_eq!(ops[9], Op::AnalogField(MEMORY_PLL_ANALOG));
-    let Some(Op::References { at: references }) = ops.get(10).copied() else {
+    assert_eq!(
+        ops[9..12],
+        [Op::BusOn, Op::AnalogField(MEMORY_PLL_ANALOG), Op::BusOff],
+        "the bus is on for the memory PLL's analog write alone"
+    );
+    let Some(Op::References { at: references }) = ops.get(12).copied() else {
         panic!("the references follow the settle: {ops:?}");
     };
     assert!(references.saturating_duration_since(powered) >= WAITS.supply_settle.bound());
@@ -499,7 +528,7 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
     );
     assert_eq!(ops[8], Op::LimitCurrent(false));
     assert_eq!(
-        ops[11..18],
+        ops[13..20],
         [
             Op::PowerPll,
             Op::KeepMemoryPll,
@@ -511,7 +540,7 @@ fn a_cold_psram_is_powered_clocked_configured_and_mapped_in_order() {
         ]
     );
     // Each command: octal mode, phases, (output), chip select, start.
-    let commands: Vec<Op> = ops[18..]
+    let commands: Vec<Op> = ops[20..]
         .iter()
         .copied()
         .filter(|op| matches!(op, Op::Configure(_) | Op::Output(_)))

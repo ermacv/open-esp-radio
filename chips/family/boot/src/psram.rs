@@ -10,7 +10,8 @@
 //!    the supply powered, the limit off, then the fixed settle its source
 //!    states;
 //! 3. the memory PLL's analog settings that precede its power, written by
-//!    its owner over the analog bus the bootstrap lends with its clock on,
+//!    its owner over the analog bus the bootstrap lends, switched on for
+//!    that write alone,
 //!    the memory PLL's reference dividers, its power (the PMU's immediate
 //!    ties and its clock gate, then the PMU's active state), the
 //!    controller's function clock;
@@ -44,7 +45,7 @@ use oer_portable_clock::Clock;
 
 use crate::{
     Access, BootFailure, Busy,
-    analog::FieldBus,
+    analog::{AnalogBus, FieldBus},
     cache::{CacheGeometry, CacheSyncRegisters, invalidate_data},
     clock::ActivePllPower,
     mmu::{self, MappedRange, MmuRegisters, MmuTarget, MmuWindow},
@@ -198,7 +199,8 @@ pub trait PsramMemory: PsramControllerRegisters + PsramCommandRegisters + MmuReg
 pub struct PsramOwners<'a, K, A, P, S, N> {
     /// The memory PLL, the supply and the controller's clocks.
     pub clock: &'a mut K,
-    /// The analog bus, lent on, for the memory PLL's analog settings.
+    /// The analog bus, lent off; the bring-up switches it on for the
+    /// memory PLL's analog settings alone.
     pub analog: &'a mut N,
     /// The PLLs' power in the PMU's active state.
     pub active: &'a mut A,
@@ -309,7 +311,7 @@ where
     A: ActivePllPower,
     P: PsramMemory,
     S: CacheSyncRegisters,
-    N: FieldBus<Value = K::AnalogValue>,
+    N: AnalogBus<Value = K::AnalogValue>,
     N::Fault: Into<BootFailure>,
     C: Clock + ?Sized,
 {
@@ -359,7 +361,7 @@ where
     A: ActivePllPower,
     P: PsramControllerRegisters + PsramCommandRegisters + MmuRegisters,
     S: CacheSyncRegisters,
-    N: FieldBus<Value = K::AnalogValue>,
+    N: AnalogBus<Value = K::AnalogValue>,
     N::Fault: Into<BootFailure>,
     C: Clock + ?Sized,
 {
@@ -386,7 +388,7 @@ where
     clock
         .set_memory_pll_analog(
             Access::new(),
-            analog,
+            &mut analog.on(),
             deadline.bounded(waits.memory_pll_analog),
         )
         .map_err(Into::into)?;

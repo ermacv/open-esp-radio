@@ -249,7 +249,7 @@ where
     let mapped = psram::bring_up(
         psram::PsramOwners {
             clock: &mut clock,
-            analog: &mut analog.on(),
+            analog: &mut analog,
             active: &mut active,
             psram,
             cache: &mut cache,

@@ -53,12 +53,13 @@ binding's mode 0, threshold 7, reset and flash/RF power-down profile. No
 handler is installed and runtime does not reconfigure the detector.
 
 The analog bus is a device of the runner (`BootProfile::AnalogBus`, the
-family's `analog::AnalogBus`): the runner owns it off, switches it on for
-each of its users and lends it on, by `&mut`, for that user's statement;
-its end switches it off. Its users are the brownout's threshold and the
-memory PLL's owner in the PSRAM bring-up, which writes the PLL's analog
+family's `analog::AnalogBus`): the runner owns it off. For the brownout's
+threshold it switches the bus on and lends it on, by `&mut`, for that
+statement. To the PSRAM bring-up it lends the bus off; the bring-up
+switches it on for the memory PLL owner's one write, the PLL's analog
 settings before the PLL is powered (`MemoryClockRegisters::set_memory_pll_analog`,
-the values the chip's). No user switches the bus on.
+the values the chip's), so the bus is off for the rest of the PSRAM start.
+The bus's end switches it off. No user switches the bus on.
 
 All executable bootstrap code and ordinary constants stay in internal SRAM,
 including out-of-line callees. Only explicit payload and tuning-reference

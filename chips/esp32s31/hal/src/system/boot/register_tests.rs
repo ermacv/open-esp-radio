@@ -7,7 +7,6 @@
 
 use std::{vec, vec::Vec};
 
-use oer_chips_family_boot::analog::AnalogBus as _;
 use oer_chips_family_boot::{
     Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
     cache::{
@@ -770,7 +769,7 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -823,7 +822,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
         psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram_owner,
                 cache: &mut cache_owner,
@@ -1320,7 +1319,7 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
         let outcome = psram::bring_up(
             PsramOwners {
                 clock: &mut clock_owner,
-                analog: &mut analog.bus().on(),
+                analog: &mut analog.bus(),
                 active: &mut active,
                 psram: psram.owner(),
                 cache: &mut cache_owner,
