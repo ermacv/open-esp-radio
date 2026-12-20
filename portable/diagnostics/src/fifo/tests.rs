@@ -16,6 +16,8 @@ struct State {
     /// emptied the FIFO (none: it never does).
     polls: std::cell::Cell<u32>,
     drains_at: Option<u32>,
+    /// The cycle counter: each sample advances it by one cycle.
+    cycle: std::cell::Cell<u32>,
     bytes: Vec<u8>,
     flushes: usize,
 }
@@ -57,6 +59,13 @@ impl Fifo for Fake {
 
     fn flush(&mut self) {
         self.0.borrow_mut().flushes += 1;
+    }
+
+    fn cycles(&self) -> u32 {
+        let state = self.0.borrow();
+        let now = state.cycle.get();
+        state.cycle.set(now.wrapping_add(1));
+        now
     }
 }
 
@@ -161,7 +170,8 @@ fn a_writer_with_patience_gets_the_whole_note_when_room_appears_in_time() {
     let fifo = Fake::with_room(0);
     fifo.0.borrow_mut().drains_at = Some(500);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::polls(1_000)).note(&Note::fatal_terminal(1, 42));
+    FifoWriter::new(fifo.clone(), &lost, Patience::cycles(1_000))
+        .note(&Note::fatal_terminal(1, 42));
     assert_eq!(lost.pending(), 0);
     let written = fifo.drain(0);
     assert_eq!(decoded(&lines(&written)[0]).0, Topic::FatalTerminal);
@@ -171,13 +181,44 @@ fn a_writer_with_patience_gets_the_whole_note_when_room_appears_in_time() {
 fn a_writer_with_patience_drops_and_counts_when_room_never_comes_and_stops_polling() {
     let fifo = Fake::with_room(0);
     let lost = Lost::new();
-    FifoWriter::new(fifo.clone(), &lost, Patience::polls(100))
+    FifoWriter::new(fifo.clone(), &lost, Patience::cycles(100))
         .note(&Note::fatal_irq_pending(1, 2, 3, 4, 5, 6));
     assert!(lost.pending() > 0);
-    // The budget is per record: the polls of the one record are bounded by
-    // it, plus one plain check per byte.
+    // The patience is per record: the polls of the one record are bounded
+    // by its cycles (one sample a poll here) and the one after they were
+    // spent, plus one plain check per byte.
     let polls = fifo.0.borrow().polls.get();
-    assert!(polls <= 100 + lost.pending(), "{polls} polls");
+    assert!(polls <= 100 + 1 + lost.pending(), "{polls} polls");
+}
+
+#[test]
+fn the_patience_counts_across_the_counter_s_wrap() {
+    let fifo = Fake::with_room(0);
+    fifo.0.borrow().cycle.set(u32::MAX - 10);
+    let lost = Lost::new();
+    let dropped = FifoWriter::new(fifo.clone(), &lost, Patience::cycles(100)).text(b"OER_BOOT\r\n");
+    assert_eq!(dropped, 10);
+    // The record waited its 100 cycles across the wrap, not 10 nor 2^32.
+    let polls = fifo.0.borrow().polls.get();
+    assert!((100..=100 + 1 + 10).contains(&polls), "{polls} polls");
+}
+
+#[test]
+fn room_that_comes_as_the_patience_is_spent_is_taken() {
+    // A sample a poll: the poll that sees 100 cycles spent is the 101st, and
+    // it still asks for room before giving up.
+    let fifo = Fake::with_room(0);
+    fifo.0.borrow_mut().drains_at = Some(101);
+    let lost = Lost::new();
+    let dropped = FifoWriter::new(fifo.clone(), &lost, Patience::cycles(100)).text(b"OER\r\n");
+    assert_eq!(dropped, 0);
+    assert_eq!(fifo.drain(0), b"OER\r\n");
+}
+
+#[test]
+fn a_patience_s_cycles_are_its_own() {
+    assert_eq!(Patience::cycles(800_000).get(), 800_000);
+    assert_eq!(Patience::NONE.get(), 0);
 }
 
 #[test]
