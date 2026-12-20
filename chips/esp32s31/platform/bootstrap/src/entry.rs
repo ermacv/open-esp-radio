@@ -28,6 +28,9 @@ const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RU
 // instruction bus to the cache before the handoff.
 const RUNTIME_HARTS: u32 = staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 const FLASH_CAPACITY_BYTES: u32 = include!(concat!(env!("OUT_DIR"), "/flash-capacity.rs"));
+// The flash offset the XIP window's base shows: the application
+// partition the vendor's second stage writes this image to.
+const FLASH_IMAGE: u32 = include!(concat!(env!("OUT_DIR"), "/flash-image.rs"));
 
 // The link section is sound: the linker owns this immutable payload
 // section in flash.
@@ -66,6 +69,7 @@ extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> !
         payload: &RUNTIME_PAYLOAD,
         tuning_reference: &FLASH_TUNING_REFERENCE,
         flash_capacity: FLASH_CAPACITY_BYTES,
+        flash_image: FLASH_IMAGE,
         pma: startup::pma_outcome(pma, index, written, read),
         scratch: || FLASH_TUNING_SCRATCH.try_take().map(|words| words.as_mut_slice()),
     })
