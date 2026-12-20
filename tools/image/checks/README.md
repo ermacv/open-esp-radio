@@ -53,7 +53,8 @@ review none of them applied.
 
 The stack and interrupt checks also fail when a root's walk, which follows
 calls into the ROM, reaches a function overlapping a `[rom].forbidden` range
-of `chip.toml`, naming the path that reached it.
+of the chip's ROM layer (`rom-<revision>.toml`; on the S31 the whole of the
+ROM's code), naming the path that reached it.
 
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`

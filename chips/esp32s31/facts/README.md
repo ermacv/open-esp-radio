@@ -15,8 +15,9 @@ layer keeps, and why:
 
 - `elf`: the pinned ROM ELF, the stack analysis's companion, so that a
   walk that would enter the ROM is seen.
-- `forbidden`: the vendor radio ROM; a root's walk that reaches it fails
-  the image's stack and interrupt checks.
+- `forbidden`: the whole of the ROM's code; a root's walk that reaches it
+  fails the image's stack and interrupt checks, so every image's checks
+  hold that no image calls into the ROM.
 - `sram`: what the ROM uses of the internal SRAM, which the link and the
   bootstrap keep clear of.
 - `[rom.boot]`: how the ROM loads the first image.
