@@ -179,8 +179,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   A word that serves several blocks has one writing
   context: its owner gives each block's owner an operation, and does in it
   what the word's other users need. A port holds state about its hardware
-  only: no count or delay of a policy, no plan for later, nothing that
-  outlives a stop. A value that is split has its reunion: it takes every
+  only: no count or delay of a policy, no plan for later, nothing of a
+  run that outlives its stop. What a port owns for the installation's
+  life (its devices, its claimed memory and the rights to them) rests in
+  it between runs, in the variants of its one state. A value that is split has its reunion: it takes every
   part, and holding the parts is its proof, so it cannot refuse. This holds
   up to the chip's root: what the code itself runs on (its clock, its cache
   and mapping, its memory) is set up and taken down by code placed in
