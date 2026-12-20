@@ -23,19 +23,22 @@ use crate::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_chips_esp32s31_hal::{
-    radio::phy::{
-        baseband,
-        devices::{
-            Accumulators, Activity, Estimator, EstimatorScript, FrequencyReadiness,
-            FrequencySynthesizer, PhyDevices, Readiness, Signal,
-        },
-        i2c::Address,
-        iq_estimator, pbus, rx_dco,
-    },
-    system::owner::SharedPhyAccess,
-    types::PhyClockPair,
-};
+use oer_chips_esp32s31_hal::radio::phy::baseband;
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::iq_estimator;
+use oer_chips_esp32s31_hal::radio::phy::pbus;
+use oer_chips_esp32s31_hal::radio::phy::rx_dco;
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::types::PhyClockPair;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
 use oer_tools_test_journal::{Answers, AsWritten};
 use std::vec::Vec;
 
@@ -1043,9 +1046,10 @@ fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
-    use oer_chips_esp32s31_hal::{radio::phy::devices::PbusScript, radio::phy::pbus::model::Pbus};
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+    use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
+    use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.
@@ -1205,7 +1209,8 @@ fn every_fault_of_the_root_takes_its_levels_down() {
 /// offset's at the offset's.
 #[test]
 fn every_force_fault_of_the_search_keeps_its_site() {
-    use oer_chips_esp32s31_hal::radio::phy::{devices::PbusScript, pbus::model::Pbus};
+    use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
+    use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
     // The loopback's gain seven, the DC offset's four and its round's two,
     // the tone's two.
     for stuck in 0..15 {
@@ -1271,7 +1276,7 @@ mod bounds {
             accumulators: Accumulators::Constant([0, 0, 0x0200_0000]),
             ..estimating(0, Signal::InPairs(A, words(261, 2)))
         });
-        devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(slow_pbus());
+        devices.fe.pbus = oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(slow_pbus());
         devices
     }
 

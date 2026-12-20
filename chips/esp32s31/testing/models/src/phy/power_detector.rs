@@ -13,7 +13,8 @@ use oer_chips_esp32s31_pac::fe::{
 use oer_chips_esp32s31_pac::instances;
 use oer_tools_test_journal::{Read, Write, offset};
 
-use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
+use super::pbus::Pbus;
+use oer_chips_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -52,10 +53,7 @@ impl Samples {
     fn at(self, earlier: u32, pbus: &Pbus) -> u16 {
         match self {
             Self::OfDcos(power) => {
-                let code = |selector| {
-                    pbus.forced(PbusPoint::new(selector, PbusPath::Second))
-                        .unwrap_or(0)
-                };
+                let code = |selector| pbus.forced(selector, PbusPath::Second).unwrap_or(0);
                 power([code(Selector::DcoA), code(Selector::DcoB)])
             }
             Self::Constant(sample) => sample,

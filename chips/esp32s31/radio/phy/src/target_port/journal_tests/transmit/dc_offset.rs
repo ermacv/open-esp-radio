@@ -7,7 +7,7 @@ use crate::record::ExhaustedWait;
 use crate::tx::dc_offset::{PhyTxDcMode, TxDc};
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus;
+use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
 
 const RX_PATH: u8 = crate::analog::pbus::RX_PATH;
 const BLUETOOTH: PhyTxDcMode = PhyTxDcMode::Bluetooth;

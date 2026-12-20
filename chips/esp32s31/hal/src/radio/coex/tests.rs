@@ -80,7 +80,7 @@ fn writes(
     log.accesses()
         .into_iter()
         .filter(|access| {
-            access.region == crate::regions::coex::REGION
+            access.region == oer_chips_esp32s31_testing_models::regions::coex::REGION
                 && access.direction == oer_tools_test_journal::Direction::Write
         })
         .map(|access| (access.offset.get(), access.value))
@@ -98,7 +98,7 @@ fn the_grant_protect_guard_s_life_is_the_request_then_the_release_in_the_journal
     use oer_tools_test_journal::{AsWritten, JournalLog};
 
     let mut vendor = JournalLog::new(AsWritten);
-    let block = vendor.block(crate::regions::coex::REGION, 0);
+    let block = vendor.block(oer_chips_esp32s31_testing_models::regions::coex::REGION, 0);
     let mut timer = PhyGrantProtectTimer::new(
         oer_portable_mmio::Block::hooked(&vendor, block).expect("the block holds timer 5"),
     );

@@ -8,16 +8,17 @@
 //! expectation writes it out from the override's source, as one named item
 //! (`idf_tsens_power_on`).
 
-use oer_chips_esp32s31_hal::{
-    peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE, radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices, radio::phy::devices::WifiBaseband,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_temperature_device, radio::phy::registers::journal::words,
-};
+use oer_chips_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_temperature_device;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::{Asked, Mark, Time};
 use oer_tools_analysis_riscv_execute::Reg;

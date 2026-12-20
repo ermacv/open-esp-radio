@@ -15,7 +15,8 @@ use oer_chips_esp32s31_pac::fe::{
 use oer_chips_esp32s31_pac::instances;
 use oer_tools_test_journal::{Read, Write, offset};
 
-use crate::radio::phy::pbus::{PbusPath, PbusPoint, Selector, model::Pbus};
+use super::pbus::Pbus;
+use oer_chips_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -111,7 +112,9 @@ impl Signal {
                 from,
                 count,
             } => {
-                if earlier >= from && earlier - from < count {
+                if let Some(since) = earlier.checked_sub(from)
+                    && since < count
+                {
                     low
                 } else {
                     words
@@ -360,7 +363,7 @@ impl Estimator {
     /// The accumulators at a word's read that follows `earlier` ones.
     fn accumulators(&self, earlier: u32, pbus: &Pbus) -> [i32; 3] {
         let level = || {
-            pbus.forced(PbusPoint::new(Selector::Bb, PbusPath::Second))
+            pbus.forced(Selector::Bb, PbusPath::Second)
                 .is_some_and(|level| level != 0)
         };
         match self.script.accumulators {
@@ -391,7 +394,7 @@ impl Estimator {
             } => {
                 let side = |selector: Selector, cancel: [u16; 2], side: usize| {
                     let offset = |path: PbusPath, cancel: u16| {
-                        pbus.forced(PbusPoint::new(selector, path))
+                        pbus.forced(selector, path)
                             .map_or(0, |code| i32::from(code).wrapping_sub(i32::from(cancel)))
                     };
                     let mut codes =

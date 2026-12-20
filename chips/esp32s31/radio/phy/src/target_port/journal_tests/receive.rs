@@ -16,13 +16,16 @@ use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        Accumulators, Activity, Estimator, EstimatorScript, PbusScript, PhyDevices, Readiness,
-        Signal, WifiBaseband,
-    },
-    pbus::model::Pbus,
-};
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 use crate::journal_runs::{self as runs, marked, poll, same, settle, vendor_force};
 use crate::{

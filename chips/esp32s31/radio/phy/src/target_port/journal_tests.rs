@@ -7,18 +7,20 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::i2c::Address, radio::phy::i2c::analog_i2c,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_time::Instant;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
@@ -956,12 +958,10 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
 /// the PHY's observation settle.
 mod analog_bus {
 
-    use oer_chips_esp32s31_hal::{
-        radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-        radio::phy::devices::WifiBaseband, radio::phy::i2c::Field,
-        radio::phy::registers::analog_master, radio::phy::registers::journal::RadioMemories,
-        radio::phy::registers::journal::with_sensed_hardware,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::i2c::Field;
+    use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+    use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
     use oer_chips_esp32s31_ip_i2c_ana_mst as bus;
     use oer_chips_esp32s31_ip_i2c_ana_mst::Fault;
     use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
@@ -972,6 +972,9 @@ mod analog_bus {
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
     use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+    use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+    use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+    use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
     use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
     use oer_portable_settle::Unsettled;
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};

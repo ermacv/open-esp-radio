@@ -1,21 +1,30 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::Accumulators, radio::phy::devices::Activity,
-    radio::phy::devices::Comparator, radio::phy::devices::Conversion,
-    radio::phy::devices::Estimator, radio::phy::devices::EstimatorScript,
-    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::Measurement, radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices, radio::phy::devices::Readiness, radio::phy::devices::Samples,
-    radio::phy::devices::Sar, radio::phy::devices::SarScript, radio::phy::devices::Signal,
-    radio::phy::devices::TxDcMeasurement, radio::phy::devices::TxDcScript,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::baseband::Comparator;
+use oer_chips_esp32s31_testing_models::phy::baseband::Measurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcScript;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
@@ -705,7 +714,7 @@ fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     for from in 0..400 {
         let mut devices = models();
         devices.fe.pbus =
-            oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(PbusScript::StuckFrom(from));
+            oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(PbusScript::StuckFrom(from));
         if let Some((site, _)) = bluetooth_gain_last(devices) {
             sites.insert(std::format!("{site:?}"));
         }

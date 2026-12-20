@@ -20,9 +20,15 @@ use oer_chips_esp32s31_pac::{
     instances,
 };
 use oer_portable_address_space::Offset;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Read, Write, offset};
 
-use super::ops::RF_MEMORY_READ_MODE;
+/// The mode in which a read of the memory latches its word: the device's
+/// rule, stated here apart from the driver's constant, so that a driver
+/// that wrote another mode fails the model.
+///
+/// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
+const LATCHING_READ_MODE: U32<2> = U32::constant::<2>();
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -228,7 +234,7 @@ impl FrequencySynthesizer {
                 ) else {
                     return;
                 };
-                if numbers.read_i2c_number_control().memory_read_mode() != RF_MEMORY_READ_MODE {
+                if numbers.read_i2c_number_control().memory_read_mode() != LATCHING_READ_MODE {
                     return;
                 }
                 let Some(address) = self.address() else {

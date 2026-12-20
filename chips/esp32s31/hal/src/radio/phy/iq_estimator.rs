@@ -8,9 +8,6 @@ use crate::{phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
-
 /// Saved software configuration; restoring it preserves all other lanes.
 #[derive(Debug)]
 pub struct Configuration {

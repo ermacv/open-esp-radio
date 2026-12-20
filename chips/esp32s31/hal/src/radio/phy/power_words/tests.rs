@@ -181,7 +181,9 @@ fn observed(baseband: Baseband) -> (Result<(), BasebandClosed>, usize, usize) {
     let after = &log.accesses()[first..];
     let wifi_bb = after
         .iter()
-        .filter(|access| access.region == crate::regions::wifi_bb::REGION)
+        .filter(|access| {
+            access.region == oer_chips_esp32s31_testing_models::regions::wifi_bb::REGION
+        })
         .count();
     let writes = after
         .iter()

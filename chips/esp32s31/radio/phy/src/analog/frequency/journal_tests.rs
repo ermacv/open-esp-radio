@@ -4,19 +4,20 @@
 //! frequency publication cold and at the wake, and the channel frequency's
 //! initialization with its record, its bound and the fault at each command.
 
+use oer_chips_esp32s31_hal::layouts::PhyFrequencyI2cCommandCommand;
+use oer_chips_esp32s31_hal::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+use oer_chips_esp32s31_hal::layouts::PhyFrequencyMemoryRecordSdmHigh;
+use oer_chips_esp32s31_hal::layouts::PhyFrequencyMemoryRecordXtalDuty;
+use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryAddress;
+use oer_chips_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
+use oer_chips_esp32s31_hal::radio::phy::frequency::PhyFrequencyI2cNumberAddresses;
+use oer_chips_esp32s31_hal::radio::phy::frequency::configure_i2c_number_addresses;
+use oer_chips_esp32s31_hal::radio::phy::frequency::write_memory;
+use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    layouts::PhyFrequencyI2cCommandCommand, layouts::PhyFrequencyMemoryRecordCapAndSdm,
-    layouts::PhyFrequencyMemoryRecordSdmHigh, layouts::PhyFrequencyMemoryRecordXtalDuty,
-    radio::phy::devices::FrequencySynthesizer, radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices, radio::phy::devices::WifiBaseband,
-    radio::phy::frequency::FrequencyMemoryAddress, radio::phy::frequency::FrequencyMemoryPayload,
-    radio::phy::frequency::PhyFrequencyI2cNumberAddresses,
-    radio::phy::frequency::configure_i2c_number_addresses, radio::phy::frequency::write_memory,
-    radio::phy::registers::analog_master, radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
 use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
 use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
@@ -26,6 +27,10 @@ use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_mmio::LayoutWord;
 use oer_tools_test_journal::{
     Access, AsWritten, JournalLog, Unmarked, compare_runs, compare_runs_by,

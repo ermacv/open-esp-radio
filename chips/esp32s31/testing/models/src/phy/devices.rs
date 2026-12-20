@@ -13,20 +13,18 @@
 
 use oer_tools_test_journal::{Answers, Read, Region, Write, offset};
 
+use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 use crate::regions;
-use oer_chips_esp32s31_testing_models::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 
-pub use super::{
-    baseband::model::{Comparator, Measurement, TxDcMeasurement, TxDcScript},
-    frequency::model::{FrequencyReadiness, FrequencySynthesizer, MemoryWord},
-    iq_estimator::model::{Accumulators, Activity, Estimator, EstimatorScript, Readiness, Signal},
-    memory::model::PbusTable,
-    pbus::model::{ModemEnables, Pbus, PbusScript, Published, WifiBaseband},
-    power_detector::model::{Conversion, Samples, Sar, SarScript},
+use super::{
+    baseband::{TxDcMeasurement, TxDcScript},
+    frequency::FrequencySynthesizer,
+    iq_estimator::{Estimator, EstimatorScript},
+    memory::PbusTable,
+    pbus::{ModemEnables, Pbus, PbusScript, WifiBaseband},
+    power_detector::{Sar, SarScript},
+    temperature::{SensorOutput, TemperatureSensor},
 };
-pub use temperature::{SensorOutput, TemperatureSensor};
-
-mod temperature;
 
 /// The device models of a run, one a region, and `rest`, the answers of
 /// every other word.
@@ -229,8 +227,8 @@ mod tests {
     use oer_tools_test_journal::{Answers, Read, Region, Width, Write};
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
+    use crate::host_idle::HostIdle;
     use crate::regions;
-    use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
     /// The rest, counting the writes it is told of.
     #[derive(Default)]

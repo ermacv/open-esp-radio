@@ -21,15 +21,17 @@ use crate::tx::sar::ReadyPoll;
 use PbusPath::{First, Second};
 use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
-use oer_chips_esp32s31_hal::{
-    radio::phy::baseband::model::without_tone_word_reads,
-    radio::phy::baseband::read_txiq_tone_control,
-    radio::phy::baseband::write_back_txiq_tone_control, radio::phy::i2c::Address, radio::phy::pbus,
-    radio::phy::registers::analog_master, system::owner::SharedPhyAccess, types::PhyClockPair,
-    types::TxIqMismatchPolarity,
-};
+use oer_chips_esp32s31_hal::radio::phy::baseband::read_txiq_tone_control;
+use oer_chips_esp32s31_hal::radio::phy::baseband::write_back_txiq_tone_control;
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::pbus;
+use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::types::PhyClockPair;
+use oer_chips_esp32s31_hal::types::TxIqMismatchPolarity;
 use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_chips_esp32s31_testing_models::phy::baseband::without_tone_word_reads;
 use std::vec::Vec;
 
 /// The SAR sample whose linear power's pass, against [`REFERENCE_CODES`]
@@ -658,7 +660,7 @@ fn every_fault_of_the_calibration_takes_its_levels_down() {
             let (result, record) = calibrated(
                 || {
                     let mut devices = on_target();
-                    devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
+                    devices.fe.pbus = oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(
                         PbusScript::StuckFrom(stuck),
                     );
                     devices
@@ -716,7 +718,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
         || {
             let mut devices = models(Samples::Constant(at_power(0x40)));
             devices.fe.pbus =
-                oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(PbusScript::Idle(
+                oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(PbusScript::Idle(
                     HostIdle::After(oer_portable_time::Duration::from_micros(40)),
                 ));
             devices
@@ -757,9 +759,8 @@ fn the_exit_s_fault_answers_before_the_loopback_s() {
             let mut devices = models(found_at_once_then_moving());
             // The exit's force tests, after the gain's seven; the
             // disabling's two commands, after the enabling's two.
-            devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
-                PbusScript::StuckFrom(7),
-            );
+            devices.fe.pbus =
+                oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(PbusScript::StuckFrom(7));
             devices.analog = AnalogMaster::new(HostScript::StuckFrom(2), AnalogAsWritten::new(0));
             devices
         },
@@ -793,7 +794,7 @@ fn parameters(initial_attenuation: i8, channel_6_dcode: [u8; 2]) -> PhyTxIqInitP
 fn root_models<S: AnalogSpace>(
     space: S,
     samples: Samples,
-) -> oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices<AsWritten, S> {
+) -> oer_chips_esp32s31_testing_models::phy::devices::PhyDevices<AsWritten, S> {
     let mut devices = crate::analog::rfpll::journal_tests::models(AT_ONCE, space);
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
     devices.fe.sar = Sar::new(SarScript {

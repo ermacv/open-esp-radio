@@ -1,11 +1,8 @@
+use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::analog_master,
-    radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
 use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
@@ -13,6 +10,9 @@ use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs_by};
 
 use super::*;

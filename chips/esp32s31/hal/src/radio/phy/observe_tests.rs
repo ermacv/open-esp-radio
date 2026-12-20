@@ -7,7 +7,7 @@ use oer_tools_test_journal::{Answers, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
 use crate::radio::phy::{baseband, rx_dco};
-use crate::regions;
+use oer_chips_esp32s31_testing_models::regions;
 
 /// What the three observers read over a journal that answers every bit set
 /// in the fe word at `offset` alone, every other word clear; and whether

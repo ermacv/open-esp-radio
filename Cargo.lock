@@ -1566,6 +1566,8 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
  "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
  "oer-tools-test-journal",

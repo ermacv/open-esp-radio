@@ -7,19 +7,24 @@
 //! procedure's writes, its tables and thresholds and its faults
 //! ([`order`]).
 
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::Comparator, radio::phy::devices::Conversion,
-    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::Measurement, radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices, radio::phy::devices::Samples, radio::phy::devices::Sar,
-    radio::phy::devices::SarScript, radio::phy::devices::TxDcMeasurement,
-    radio::phy::devices::TxDcScript, radio::phy::devices::WifiBaseband,
-    radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::baseband::Comparator;
+use oer_chips_esp32s31_testing_models::phy::baseband::Measurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcScript;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};

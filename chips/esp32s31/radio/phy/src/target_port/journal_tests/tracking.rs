@@ -5,23 +5,30 @@
 //! compensation's restore and the grant's release last.
 
 use crate::record::Cause;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::Accumulators, radio::phy::devices::Activity,
-    radio::phy::devices::Conversion, radio::phy::devices::Estimator,
-    radio::phy::devices::EstimatorScript, radio::phy::devices::FrequencyReadiness,
-    radio::phy::devices::FrequencySynthesizer, radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices, radio::phy::devices::Readiness, radio::phy::devices::Samples,
-    radio::phy::devices::Sar, radio::phy::devices::SarScript, radio::phy::devices::Signal,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
@@ -132,9 +139,10 @@ fn models(change: impl FnOnce(&mut PhyDevices<AsWritten>)) -> PhyDevices<AsWritt
             period: 211,
         },
     });
-    devices.temperature = oer_chips_esp32s31_hal::radio::phy::devices::TemperatureSensor::new(
-        oer_chips_esp32s31_hal::radio::phy::devices::SensorOutput::Code(WARM_CODE),
-    );
+    devices.temperature =
+        oer_chips_esp32s31_testing_models::phy::temperature::TemperatureSensor::new(
+            oer_chips_esp32s31_testing_models::phy::temperature::SensorOutput::Code(WARM_CODE),
+        );
     change(&mut devices);
     devices
 }
@@ -799,7 +807,7 @@ fn each_fault_is_recorded_at_the_tracking_s_site() {
         (
             || {
                 models(|devices| {
-                    devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus::new(
+                    devices.fe.pbus = oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(
                         PbusScript::StuckFrom(0),
                     );
                 })

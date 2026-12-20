@@ -5,9 +5,6 @@ use crate::{phy_blocks, phy_blocks_mut, system::owner::SharedPhyAccess};
 
 pub mod ops;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
-
 pub use ops::{
     PbusMemoryCommand, PbusMemoryGroupBoundary, PhyGainMemoryEntry, pbus_memory_parameter_002_data,
     pbus_memory_parameter_014_data,

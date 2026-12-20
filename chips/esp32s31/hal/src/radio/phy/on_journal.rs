@@ -4,14 +4,14 @@
 
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, Unmarked, compare_runs};
 
-use crate::radio::{
-    domain::PhyHardware,
-    phy::{
-        devices::{PbusScript, PhyDevices, WifiBaseband},
-        registers::journal::{JournalPlacement, RadioMemories, with_hardware},
-    },
-};
+use crate::radio::domain::PhyHardware;
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_hardware;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 /// The models with every script at its default, over registers that read
 /// as written.

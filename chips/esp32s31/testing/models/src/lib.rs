@@ -7,12 +7,27 @@
 //! - [`host_idle`]: a host's busy script over the run's time, read by the
 //!   analog master's model and the HAL's PBUS model.
 //! - [`counter`]: a settle counter that jumps, as a preemption makes it.
+//! - [`phy`]: the PHY's blocks (PBUS, the frequency synthesizer, the
+//!   DC/IQ estimator, the power detector's SAR, the baseband's
+//!   measurements, the PBUS table memory, the temperature sensor) and the
+//!   router of a run's accesses to them, read by the HAL, the PHY and
+//!   the vendor's runs.
+//! - [`regions`]: the journal's region of each PAC instance a test places.
 #![no_std]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_macros,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 
 extern crate alloc;
 
 pub mod analog_bus;
 pub mod counter;
 pub mod host_idle;
+pub mod phy;
 pub mod regions;

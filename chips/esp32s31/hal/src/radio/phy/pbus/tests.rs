@@ -15,20 +15,20 @@ use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 use super::{Fault, ForceTest, PbusPath, PbusPoint, PhyClockPair, Selector, force_test};
-use crate::regions;
-use crate::{
-    phy_blocks, phy_blocks_mut,
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{PbusScript, PhyDevices, Published, WifiBaseband},
-            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
-        },
-    },
-    types::PhyForceTxRxPhase,
-};
+use crate::phy_blocks;
+use crate::phy_blocks_mut;
+use crate::radio::domain::PhyHardware;
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_hardware;
+use crate::types::PhyForceTxRxPhase;
 use oer_chips_esp32s31_testing_models::counter::Jumping;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::Published;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::regions;
 
 /// The tests' wait: its bound.
 const BOUND: Duration = Duration::from_micros(20);
@@ -127,9 +127,9 @@ fn a_force_test_ends_done_or_with_its_command_and_its_exhaustion() {
             0xfe42 => Published {
                 path: U32::constant::<3>(),
                 value: 0x42,
-                ..Published::at(command.point, 0)
+                ..Published::at(command.point.selector, command.point.path, 0)
             },
-            value => Published::at(command.point, value),
+            value => Published::at(command.point.selector, command.point.path, value),
         };
         assert_eq!(pbus.published(), [expected], "{idle:?}");
         match forced {
@@ -309,8 +309,8 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
     assert_eq!(
         log.answers().fe.pbus.published(),
         [
-            Published::at(first.point, 1),
-            Published::at(second.point, 2)
+            Published::at(first.point.selector, first.point.path, 1),
+            Published::at(second.point.selector, second.point.path, 2)
         ]
     );
     let mut log = JournalLog::new(devices(PbusScript::StuckFrom(0), WifiBaseband::Enabled));
@@ -319,7 +319,10 @@ fn a_force_test_is_published_on_the_transaction_bit_s_rise_alone() {
         super::port(hardware).set_debug_mode(false);
     });
     let pbus = &log.answers().fe.pbus;
-    assert_eq!(pbus.published(), [Published::at(first.point, 1)]);
+    assert_eq!(
+        pbus.published(),
+        [Published::at(first.point.selector, first.point.path, 1)]
+    );
     assert!(pbus.open());
 }
 
@@ -348,9 +351,9 @@ fn a_command_busy_alone_runs_out_and_the_next_finds_it_idle_once_it_passed() {
     assert_eq!(
         pbus.published(),
         [
-            Published::at(tests[0].point, 0),
-            Published::at(tests[1].point, 1),
-            Published::at(tests[3].point, 3)
+            Published::at(tests[0].point.selector, tests[0].point.path, 0),
+            Published::at(tests[1].point.selector, tests[1].point.path, 1),
+            Published::at(tests[3].point.selector, tests[3].point.path, 3)
         ]
     );
 }

@@ -12,7 +12,8 @@ use crate::rx::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_chips_esp32s31_hal::radio::phy::devices::{FrequencyReadiness, Published};
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::pbus::Published;
 
 mod memory;
 
@@ -111,10 +112,10 @@ enum Fault {
 
 /// The models of [`models`] but for `fault`.
 fn faulty(receiver: Receiver, fault: Fault) -> Devices {
-    use oer_chips_esp32s31_hal::radio::phy::devices::FrequencySynthesizer;
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
     use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+    use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
             Fault::Estimator(ready) => Readiness::For(ready),
@@ -1025,7 +1026,7 @@ fn the_tables_hold_the_codes_each_search_found() {
 
 /// The test of `value` at `selector` on `path`, as PBUS sees it.
 fn test(selector: Selector, path: PbusPath, value: u16) -> Published {
-    Published::at(PbusPoint::new(selector, path), value)
+    Published::at(selector, path, value)
 }
 
 /// A later gain's search starts from the codes its bank's first gain

@@ -29,8 +29,8 @@ use oer_tools_test_journal::{Entry, JournalLog, Unmarked};
 use std::vec::Vec;
 
 use super::{BROWNOUT_THRESHOLD, BrownoutLevel};
-use crate::regions;
 use crate::system::boot::{AnalogBus, AnalogFault, AnalogMasterClock};
+use oer_chips_esp32s31_testing_models::regions;
 
 /// The byte an analog read is answered with before any write.
 const ANSWERED: u8 = 0b1010_0101;

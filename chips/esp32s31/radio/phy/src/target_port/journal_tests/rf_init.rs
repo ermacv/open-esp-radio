@@ -2,37 +2,35 @@
 //! calls in the vendor's order, the SAR2's branch, the results written once
 //! at its end, a fault that ends it.
 
+use oer_chips_esp32s31_hal::radio::phy::analog_i2c as hal_analog_i2c;
+use oer_chips_esp32s31_hal::radio::phy::i2c as hal_i2c;
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation as Configuration;
+use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_chips_esp32s31_hal::radio::phy::power_detector;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    radio::phy::analog_i2c as hal_analog_i2c,
-    radio::phy::devices::Accumulators,
-    radio::phy::devices::Activity,
-    radio::phy::devices::Estimator,
-    radio::phy::devices::EstimatorScript,
-    radio::phy::devices::FrequencyReadiness,
-    radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices,
-    radio::phy::devices::Readiness,
-    radio::phy::devices::Signal,
-    radio::phy::devices::WifiBaseband,
-    radio::phy::i2c::Address,
-    radio::phy::i2c::PhyAdcRate,
-    radio::phy::i2c::PhyI2cConfigurationOperation as Configuration,
-    radio::phy::i2c::analog_i2c,
-    radio::phy::i2c::{self as hal_i2c},
-    radio::phy::power_detector,
-    radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-    system::owner::SharedPhyAccess,
-    types::PhyBbpllCalibration,
-};
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use crate::{
@@ -324,9 +322,9 @@ fn the_sar2_is_initialized_on_a_zero_code_alone() {
 fn a_fault_ends_the_procedure_and_leaves_the_results_unmeasured() {
     let stuck = || {
         let mut devices = models(Sar2::Zero);
-        devices.fe.pbus = oer_chips_esp32s31_hal::radio::phy::devices::Pbus::new(PbusScript::Idle(
-            HostIdle::NeverAfterCommand,
-        ));
+        devices.fe.pbus = oer_chips_esp32s31_testing_models::phy::pbus::Pbus::new(
+            PbusScript::Idle(HostIdle::NeverAfterCommand),
+        );
         devices
     };
     let difference = compare_runs(
