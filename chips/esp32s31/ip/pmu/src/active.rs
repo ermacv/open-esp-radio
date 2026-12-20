@@ -6,19 +6,18 @@
 //! the one place that names its accessor. Its owner has one of two stages,
 //! each giving its own fields and nothing else:
 //!
-//! - [`Plls`]: the bootstrap's (`Root::into_bootstrap`), which keeps the
-//!   PLLs it runs on powered;
-//! - [`Radio`]: the radio domain's (`Root::into_runtime`), which powers the
-//!   front end and its baseband's analog I²C.
+//! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), which
+//!   keeps the PLLs it runs on powered;
+//! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
+//!   powers the front end and its baseband's analog I²C.
 //!
 //! So the radio cannot change the PLLs' power: its stage has no operation
 //! that reaches their fields.
 //!
-//! ```compile_fail,E0277
-//! use oer_chips_esp32s31_hal::power::active_power::{ActivePower, Radio};
-//! use oer_chips_family_boot::{Access, clock::ActivePllPower};
-//! fn keep(power: &mut ActivePower<Radio>, access: Access<'_>) {
-//!     power.keep_memory_pll(access);
+//! ```compile_fail,E0599
+//! use oer_chips_esp32s31_ip_pmu::{ActivePower, Radio};
+//! fn keep(power: &mut ActivePower<Radio>) {
+//!     power.keep_memory_pll();
 //! }
 //! ```
 //!
@@ -28,7 +27,6 @@
 use core::marker::PhantomData;
 
 use oer_chips_esp32s31_pac::{instances, pmu::PmuActiveCkPower};
-use oer_chips_family_boot::{Access, clock::ActivePllPower};
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -43,17 +41,37 @@ pub enum Plls {}
 #[derive(Debug)]
 pub enum Radio {}
 
+/// One power field of the active state.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Power {
+    #[default]
+    Off,
+    On,
+}
+
+impl From<bool> for Power {
+    fn from(on: bool) -> Self {
+        if on { Self::On } else { Self::Off }
+    }
+}
+
+impl Power {
+    const fn on(self) -> bool {
+        matches!(self, Self::On)
+    }
+}
+
 /// The CPLL and MPLL power fields, as the word holds them.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct PllPower {
-    /// The CPLL is powered.
-    cpll: bool,
-    /// The CPLL's analog-I2C interface is powered.
-    cpll_i2c: bool,
-    /// The MPLL is powered.
-    mpll: bool,
-    /// The MPLL's analog-I2C interface is powered.
-    mpll_i2c: bool,
+    /// The CPLL's power.
+    cpll: Power,
+    /// The CPLL's analog-I2C interface's power.
+    cpll_i2c: Power,
+    /// The MPLL's power.
+    mpll: Power,
+    /// The MPLL's analog-I2C interface's power.
+    mpll_i2c: Power,
 }
 
 /// The owner of the active-state clock power in stage `S`.
@@ -65,7 +83,7 @@ pub struct ActivePower<S, P: Placement = Fixed<{ instances::pmu::BASE }>> {
 
 impl<S, P: Placement> ActivePower<S, P> {
     /// Own the word for stage `S`.
-    pub(crate) const fn new(part: PmuActiveCkPower<P>) -> Self {
+    pub const fn new(part: PmuActiveCkPower<P>) -> Self {
         Self {
             part,
             _stage: PhantomData,
@@ -74,7 +92,7 @@ impl<S, P: Placement> ActivePower<S, P> {
 
     /// The word as the hardware has it, for a diagnostic record. Writes
     /// nothing.
-    pub(crate) fn record_word(&self) -> u32 {
+    pub fn record_word(&self) -> u32 {
         self.part.read_hp_active_hp_ck_power().record_word()
     }
 }
@@ -95,10 +113,10 @@ impl<P: Placement> ActivePower<Plls, P> {
     fn pll_power(&self) -> PllPower {
         let word = self.part.read_hp_active_hp_ck_power();
         PllPower {
-            cpll: word.hp_active_xpd_cpll(),
-            cpll_i2c: word.hp_active_xpd_cpll_i2c(),
-            mpll: word.hp_active_xpd_mpll(),
-            mpll_i2c: word.hp_active_xpd_mpll_i2c(),
+            cpll: Power::from(word.hp_active_xpd_cpll()),
+            cpll_i2c: Power::from(word.hp_active_xpd_cpll_i2c()),
+            mpll: Power::from(word.hp_active_xpd_mpll()),
+            mpll_i2c: Power::from(word.hp_active_xpd_mpll_i2c()),
         }
     }
 
@@ -106,27 +124,31 @@ impl<P: Placement> ActivePower<Plls, P> {
     /// bit of the word keeps the value read.
     fn set_pll_power(&mut self, power: PllPower) {
         self.part.modify_hp_active_hp_ck_power(|w| {
-            w.assign_hp_active_xpd_cpll(power.cpll)
-                .assign_hp_active_xpd_cpll_i2c(power.cpll_i2c)
-                .assign_hp_active_xpd_mpll(power.mpll)
-                .assign_hp_active_xpd_mpll_i2c(power.mpll_i2c);
+            w.assign_hp_active_xpd_cpll(power.cpll.on())
+                .assign_hp_active_xpd_cpll_i2c(power.cpll_i2c.on())
+                .assign_hp_active_xpd_mpll(power.mpll.on())
+                .assign_hp_active_xpd_mpll_i2c(power.mpll_i2c.on());
         });
     }
 }
 
-impl<P: Placement> ActivePllPower for ActivePower<Plls, P> {
-    fn keep_cpu_pll(&mut self, _: Access<'_>) {
+impl<P: Placement> ActivePower<Plls, P> {
+    /// Keep the CPU PLL and its analog-I²C interface powered in the active
+    /// state, which the PMU applies again on every state change.
+    pub fn keep_cpu_pll(&mut self) {
         self.set_pll_power(PllPower {
-            cpll: true,
-            cpll_i2c: true,
+            cpll: Power::On,
+            cpll_i2c: Power::On,
             ..self.pll_power()
         });
     }
 
-    fn keep_memory_pll(&mut self, _: Access<'_>) {
+    /// Keep the memory PLL and its analog-I²C interface powered in the
+    /// active state.
+    pub fn keep_memory_pll(&mut self) {
         self.set_pll_power(PllPower {
-            mpll: true,
-            mpll_i2c: true,
+            mpll: Power::On,
+            mpll_i2c: Power::On,
             ..self.pll_power()
         });
     }
@@ -138,7 +160,7 @@ impl<P: Placement> ActivePower<Radio, P> {
     /// the word as read.
     ///
     /// SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4, S31_PMU_HEADERS.
-    pub(crate) fn enable_frontend_baseband_power(&mut self) {
+    pub fn enable_frontend_baseband_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
             // SOURCE: BLOB_ROM_S31_PMU_ACTIVE_CK_LOW4; observed configuration image.
             w.set_bits_0_3_opaque(U32::constant::<0xf>());
@@ -154,15 +176,14 @@ impl<P: Placement> ActivePower<Radio, P> {
     ///
     /// SOURCE: S31_PMU_HEADERS; HW_S31_RADIO_POWER_ON_WORDS_20261128 (the
     /// word's power-on image `0x44000000`, the bit clear).
-    pub(crate) fn disable_frontend_baseband_i2c_power(&mut self) {
+    pub fn disable_frontend_baseband_i2c_power(&mut self) {
         self.part.modify_hp_active_hp_ck_power(|w| {
             w.clear_hp_active_xpd_bb_i2c();
         });
     }
 
-    /// Whether the baseband's analog-I²C power is on: a test's reading.
-    #[cfg(test)]
-    pub(crate) fn frontend_baseband_i2c_powered(&self) -> bool {
+    /// Whether the baseband's analog-I²C power is on. Writes nothing.
+    pub fn frontend_baseband_i2c_powered(&self) -> bool {
         self.part
             .read_hp_active_hp_ck_power()
             .hp_active_xpd_bb_i2c()

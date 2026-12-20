@@ -1,0 +1,28 @@
+[package]
+name = "oer-chips-esp32s31-drivers-cpu-clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 CPU clock: its one set-up from the reset clock, over the clock tree's IP blocks"
+
+[dependencies]
+oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../../ip/hp-sys-clkrst" }
+oer-chips-esp32s31-ip-lp-aon-clkrst = { path = "../../ip/lp-aon-clkrst" }
+oer-chips-esp32s31-ip-hp-alive-sys = { path = "../../ip/hp-alive-sys" }
+oer-chips-esp32s31-ip-pmu = { path = "../../ip/pmu" }
+oer-chips-family-boot = { path = "../../../family/boot" }
+oer-portable-clock = { path = "../../../../portable/clock" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+
+[dev-dependencies]
+oer-chips-esp32s31-pac = { path = "../../pac" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+
+[lints]
+workspace = true

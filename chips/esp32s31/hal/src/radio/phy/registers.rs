@@ -176,7 +176,7 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) pmu_radio: oer_chips_esp32s31_pac::pmu::PmuRadio<P::Pmu>,
     /// The active state's clock power, in the radio's stage.
     pub(crate) active_power:
-        crate::power::active_power::ActivePower<crate::power::active_power::Radio, P::Pmu>,
+        oer_chips_esp32s31_ip_pmu::ActivePower<oer_chips_esp32s31_ip_pmu::Radio, P::Pmu>,
     pub(crate) modem_syscon_radio:
         oer_chips_esp32s31_pac::modem_syscon::ModemSysconRadio<P::ModemSyscon>,
     pub(crate) modem_syscon_clock_reset:
@@ -295,7 +295,7 @@ impl RadioPhyRegisters {
                 },
                 hp_sys_clkrst_radio: parts.hp_sys_clkrst_radio,
                 pmu_radio: parts.pmu_radio,
-                active_power: crate::power::active_power::ActivePower::new(
+                active_power: oer_chips_esp32s31_ip_pmu::ActivePower::new(
                     parts.pmu_active_ck_power,
                 ),
                 modem_syscon_radio: parts.modem_syscon_radio,

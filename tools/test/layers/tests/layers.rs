@@ -1087,6 +1087,13 @@ enum Role {
     Pac,
     /// Owners, partitions, typestate and single hardware atoms over the PAC.
     Hal,
+    /// `chips/<chip>/ip/*`: one IP block's devices and their atoms, each
+    /// device over one PAC partition. It names no other block.
+    Ip,
+    /// A chip driver on `ip` alone: its sequence, waits and failure over its
+    /// blocks' devices, given every wanted value by its caller. It names no
+    /// HAL item.
+    IpDriver,
     /// The operations of a block or subsystem: sequences, waits, errors and
     /// recovery, over a register port or HAL atoms. Family or chip.
     HardwareDriver,
@@ -1159,6 +1166,11 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
     ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
     ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
+    ("chips/esp32s31/ip/hp-sys-clkrst", Role::Ip),
+    ("chips/esp32s31/ip/lp-aon-clkrst", Role::Ip),
+    ("chips/esp32s31/ip/hp-alive-sys", Role::Ip),
+    ("chips/esp32s31/ip/pmu", Role::Ip),
+    ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
@@ -1256,6 +1268,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     let below_a_driver = matches!(
         to,
         Role::Hal
+            | Role::Ip
             | Role::HardwareDriver
             | Role::PlatformContract
             | Role::Facts
@@ -1295,6 +1308,13 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::Protocol(Wire | Port)
         ),
         Role::Pac => matches!(to, Role::Facts | Role::Portable | Role::HardwareAccess),
+        // A block stands on its PAC partitions alone: no other block, no HAL.
+        Role::Ip => matches!(to, Role::Pac | Role::Portable | Role::HardwareAccess),
+        // A driver on blocks: their devices and their placements, the family's
+        // waits, and values.
+        Role::IpDriver => {
+            family_driver || matches!(to, Role::Ip | Role::Portable | Role::HardwareAccess)
+        }
         Role::PlatformContract => matches!(
             to,
             Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
@@ -1307,6 +1327,7 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Pac
+                        | Role::Ip
                         | Role::PlatformContract
                         | Role::Facts
                         | Role::Portable
@@ -1410,6 +1431,8 @@ fn keeps_the_backend_rule(role: Role) -> bool {
         Role::Facts
             | Role::Pac
             | Role::Hal
+            | Role::Ip
+            | Role::IpDriver
             | Role::HardwareDriver
             | Role::ChipAdapter
             | Role::PlatformContract
@@ -5055,7 +5078,7 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
 const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("chips/esp32s31/hal/src/system/boot.rs", 15),
+    ("chips/esp32s31/hal/src/system/boot.rs", 12),
     ("chips/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
@@ -5986,7 +6009,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Alarm::alarm_at", SAMPLED_BIT),
     ("Alarm::start", SAMPLED_BIT),
     ("CacheSyncRegisters::done", SAMPLED_BIT),
-    ("ClockUpdate::update_pending", SAMPLED_BIT),
     ("Count::on", "predicate: the switchable diagnostics are on"),
     ("CounterLatch::valid", SAMPLED_BIT),
     (
@@ -6026,7 +6048,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ),
     ("OwnedTransmit::notice_waiting", PHASE_C),
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
-    ("PllRegisters::calibration_done", SAMPLED_BIT),
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
     ("PsramCommandRegisters::busy", SAMPLED_BIT),
@@ -6935,6 +6956,8 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/family/boot", BY_UNOWNED_ROWS),
     ("chips/family/drivers/", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
     ("hil/scenarios/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/knowledge", BY_UNOWNED_ROWS),
     ("chips/esp32s31/app", BY_PUMP),
@@ -8182,7 +8205,8 @@ fn silences_a_bool_lint(source: &str) -> bool {
 /// register model gives a read value. A word decides nothing, so a new
 /// caller fails here; the developer's tools are aside.
 const RECORD_WORD_CALLERS: &[&str] = &[
-    "chips/esp32s31/hal/src/power/active_power.rs",
+    // The active state's clock power word, for the PHY's power records.
+    "chips/esp32s31/ip/pmu/src/active.rs",
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
@@ -12285,3 +12309,127 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "read once and split by the survey",
     ),
 ];
+
+/// Direct PAC authority is admitted by exact package path or by the role
+/// [`ROLES`] gives a package, never by suffix.
+mod pac_authority {
+    use std::path::Path;
+
+    /// The timer facts probe: its one second claim of the system timer
+    /// (`tasks/380`) names the PAC's part types.
+    const TIMER_FACTS: &str = "hil/probes/esp32s31-timer-facts";
+    /// The receive ring's probe: its one claim of the modem's bus clock word,
+    /// opened behind the HAL to read the modem's words at rest, names the PAC's
+    /// part type.
+    const RX_RING: &str = "hil/probes/esp32s31-rx-ring";
+    /// The CPU clock driver: its tests place its blocks' partitions over the
+    /// register journal (a dev-dependency; its code names no PAC item).
+    const CPU_CLOCK: &str = "chips/esp32s31/drivers/cpu-clock";
+    const PAC: &str = "oer-chips-esp32s31-pac";
+
+    fn inspect(
+        owner: &str,
+        value: &toml::Value,
+        workspace: Option<&toml::Value>,
+        found: &mut Vec<String>,
+    ) {
+        let Some(table) = value.as_table() else {
+            return;
+        };
+        for (key, value) in table {
+            if matches!(
+                key.as_str(),
+                "dependencies" | "dev-dependencies" | "build-dependencies"
+            ) {
+                for (alias, spec) in value.as_table().expect("dependency table") {
+                    let spec = if spec.get("workspace").and_then(toml::Value::as_bool) == Some(true)
+                    {
+                        workspace
+                            .and_then(|values| values.get(alias))
+                            .unwrap_or(spec)
+                    } else {
+                        spec
+                    };
+                    let name = spec
+                        .get("package")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or(alias);
+                    let admitted = matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING)
+                        || super::role(owner) == Some(super::Role::Ip)
+                        || (owner == CPU_CLOCK && key == "dev-dependencies");
+                    if name == PAC && !admitted {
+                        found.push(format!("{owner}: direct PAC dependency"));
+                    }
+                }
+            } else {
+                inspect(owner, value, workspace, found);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_hal_the_ip_blocks_the_timer_facts_and_the_rx_ring_probes_may_depend_on_the_pac() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let workspace: toml::Value =
+            toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+        let mut found = Vec::new();
+        for member in workspace["workspace"]["members"].as_array().unwrap() {
+            let member = member.as_str().unwrap();
+            let manifest: toml::Value = toml::from_str(
+                &std::fs::read_to_string(root.join(member).join("Cargo.toml")).unwrap(),
+            )
+            .unwrap();
+            inspect(
+                member,
+                &manifest,
+                workspace["workspace"].get("dependencies"),
+                &mut found,
+            );
+        }
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn aliases_targets_and_other_facts_suffixes_do_not_expand_the_exception() {
+        let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-chips-esp32s31-pac', path = 'pac' }\n").unwrap();
+        for owner in [
+            TIMER_FACTS,
+            RX_RING,
+            "chips/esp32s31/hal",
+            "chips/esp32s31/ip/pmu",
+        ] {
+            let mut found = Vec::new();
+            inspect(owner, &spec, None, &mut found);
+            assert!(found.is_empty());
+        }
+        for owner in [
+            "hil/probes/esp32s31-case-c-sender",
+            "hil/probes/other-facts",
+            "hil/probes/esp32s31-rx-ring-2",
+            "examples/x",
+            "chips/esp32s31/ip/unlisted",
+            CPU_CLOCK,
+        ] {
+            let mut found = Vec::new();
+            inspect(owner, &spec, None, &mut found);
+            assert_eq!(found.len(), 1);
+        }
+    }
+
+    #[test]
+    fn workspace_aliases_are_resolved_at_the_actual_consumer() {
+        let workspace: toml::Value =
+            toml::from_str("renamed = { package = 'oer-chips-esp32s31-pac', path = 'pac' }")
+                .unwrap();
+        let consumer: toml::Value =
+            toml::from_str("[dependencies]\nrenamed = { workspace = true }").unwrap();
+        let mut found = Vec::new();
+        inspect(
+            "hil/probes/other-facts",
+            &consumer,
+            Some(&workspace),
+            &mut found,
+        );
+        assert_eq!(found.len(), 1);
+    }
+}

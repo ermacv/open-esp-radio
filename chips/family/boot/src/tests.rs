@@ -7,7 +7,6 @@ use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 mod cache;
-mod clock;
 mod flash;
 mod mmu;
 mod psram;

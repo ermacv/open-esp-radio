@@ -45,6 +45,10 @@ oer-portable-hand-over = { path = "../../../portable/hand-over" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-portable-settle = { path = "../../../portable/settle" }
 oer-chips-esp32s31-pac = { path = "../pac" }
+oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../ip/hp-sys-clkrst" }
+oer-chips-esp32s31-ip-lp-aon-clkrst = { path = "../ip/lp-aon-clkrst" }
+oer-chips-esp32s31-ip-hp-alive-sys = { path = "../ip/hp-alive-sys" }
+oer-chips-esp32s31-ip-pmu = { path = "../ip/pmu" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }

@@ -28,8 +28,8 @@
 //! ```
 //!
 //! - [`drivers`]: LP-fast, brownout, core control, SYSTIMER reading, APM and TRNG;
-//! - [`clock`]: the CPU clock profile, its PLL calibrated only when the CPU
-//!   does not already run from it, every divider applied by one update;
+//! - [`clock`]: the CPU clock's failure, a chip driver's to report, and the
+//!   PLLs' active-state power the PSRAM start keeps;
 //! - [`cache`]: code published to instruction fetch (data written back, the
 //!   instruction caches invalidated) and instruction fetch suspended around a
 //!   flash access;
@@ -42,8 +42,8 @@
 //! - [`watchdog`]: the boot's watchdogs, the RTC watchdog kept armed as the
 //!   boot's backstop until the boot hands off.
 //!
-//! A command the hardware clears when it completes (a clock update, a
-//! cache sync, an SPI user command) starts only while none runs: its start
+//! A command the hardware clears when it completes (a cache sync, an SPI
+//! user command) starts only while none runs: its start
 //! returns [`Busy`] otherwise, writing nothing, and a sequence retries it
 //! under the command's boot wait.
 #![no_std]

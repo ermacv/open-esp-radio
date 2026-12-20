@@ -1316,11 +1316,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-cpu-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-hp-alive-sys",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst",
+ "oer-chips-esp32s31-ip-lp-aon-clkrst",
+ "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-family-boot",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-hal"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
  "critical-section",
+ "oer-chips-esp32s31-ip-hp-alive-sys",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst",
+ "oer-chips-esp32s31-ip-lp-aon-clkrst",
+ "oer-chips-esp32s31-ip-pmu",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-family-boot",
@@ -1362,6 +1385,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-hp-alive-sys"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-hp-sys-clkrst"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-lp-aon-clkrst"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-pmu"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -1393,7 +1452,9 @@ dependencies = [
 name = "oer-chips-esp32s31-platform-bootstrap"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-drivers-cpu-clock",
  "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-ip-pmu",
  "oer-chips-esp32s31-platform-layout",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-system-timer",

@@ -86,7 +86,6 @@ enum Op {
     BusOff,
     References { at: Instant },
     PowerPll,
-    KeepCpuPll,
     KeepMemoryPll,
     FunctionClock,
     Divider(u8),
@@ -250,9 +249,6 @@ impl MemoryClockRegisters for Owner {
 }
 
 impl ActivePllPower for Owner {
-    fn keep_cpu_pll(&mut self, _: Access<'_>) {
-        self.record(Op::KeepCpuPll);
-    }
     fn keep_memory_pll(&mut self, _: Access<'_>) {
         self.record(Op::KeepMemoryPll);
     }

@@ -103,8 +103,9 @@ clock adoption, installation order and watchdog arming; the runtime binding
 connects its `PlatformParts` to the staged runner. `PlatformParts` also serves
 isolated verifier sessions, without a staged handoff or runtime dependency.
 A ready staged `Runtime` exists only after driver arming and board/context adoption.
-The split's `RuntimeCpuClock` exposes only a read/publish adoption port, with no
-CPU-clock programming port. PSRAM controller, cache and MMU owners are retired.
+The split's `RuntimeCpuClock` holds the clock tree's and the CPLL divider's
+IP devices privately and implements only the family's read/publish adoption
+port over their read atoms, with no CPU-clock programming port. PSRAM controller, cache and MMU owners are retired.
 Refused console and core-control installation keep their existing reason names.
 
 The PSRAM driver owns the controller/MMU adapter and returns affine
@@ -193,7 +194,9 @@ runner lends that to the brownout's threshold and to the memory PLL's
 owner. `AnalogBusOn` (and the master) implement the family's field port
 (`analog::FieldBus`) by the bus's field write, each of its waits a poll of
 the user's wait under the deadline; the bus itself names nothing of the
-boot. The memory PLL's owner (`boot::ClockRegisters`) writes
+boot. The memory PLL's owner (`boot::BootClockTree`, the interim adapter of the
+clock tree's IP devices to the family's flash and memory-clock ports, until
+the flash's and the PSRAM's own drivers stand on those devices) writes
 `boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The threshold's level is the bootstrap profile's const,
 placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
 live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
@@ -245,7 +248,7 @@ holds:
 | User | Holds | What dies without it | After a chip reset | `SOURCE:` |
 |---|---|---|---|---|
 | The USB Serial/JTAG console | the 48 MHz from the BBPLL (`CNNT_SYS.SYS_HP_USB_DEVICE_CTRL`, analog `0x66/05` `I2C_BBPLL_EN_USB`), and the 160 MHz reference's gate being open | the console: in a power turn that closed `REF_160M_CTRL0.REG_REF_160M_CLK_EN` among its writes, the console went down and the gate's opening did not bring it back; which write took it down is not established. A closure of about 1 ms alone, with the radio down, kept it (`HW_S31_REF160M_SHORT_CLOSURE_CONSOLE_20261129`) | back: a reset over RTS (`CHIP_USB_UART_RESET`) brings the console back; a reset of the core alone was not tried | `HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128` (`registers/evidence/hw-radio-rest.toml`); the gates from `research/s31-clock-irq-block-linkage.md` and `research/analog-i2c-model.md` |
-| PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`power::active_power::ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the writers of `research/449-report-2026-11-28.md`, §2 |
+| PSRAM | the MPLL, for the image's whole life: the bootstrap maps PSRAM over it and never unmaps it, and nothing writes its power fields at run time: `PMU.HP_ACTIVE_HP_CK_POWER` is a part of its own, whose owner (`oer-chips-esp32s31-ip-pmu`'s `ActivePower`) gives the bootstrap's stage the PLLs' power and the radio's stage the front end's alone | stage two's code and stacks, which run from PSRAM | set up again by the bootstrap | ESP-IDF 4d80c1b2 `esp_clk_tree.c` `esp_clk_tree_mpll_acquire`; esp-hal 1f646c5 `soc/esp32s31/clocks.rs:265-321`; the writers of `research/449-report-2026-11-28.md`, §2 |
 | The radio | the 160 MHz reference's gate (opened at its hold, never closed by it) and the analog-I2C master's clock (opened at its hold, closed at its release); both were open at boot (cold snapshot `0x102` and `0x5`) | the modem PLL source and the PHY's analog I2C | — | `power::platform`; the cold snapshot of `tasks/450` |
 
 The modem's code during sleep (`PMU.HP_SLEEP_ICG_MODEM`) is the one word a

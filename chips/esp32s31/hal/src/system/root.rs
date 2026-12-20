@@ -22,6 +22,10 @@
 //! ```
 
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
+use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
+use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::ownership::{
     BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
     SocPeripherals,
@@ -46,8 +50,8 @@ use crate::{
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
-        AnalogBus, BrownoutRegisters, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW,
-        FlashRegisters, LpFastClock, MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
+        AnalogBus, BrownoutRegisters, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters,
+        LpFastClock, MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -164,15 +168,15 @@ impl Root {
             main_watchdog0: main0,
             rtc_watchdog: rtc,
             super_watchdog,
-            clock: ClockRegisters::new(
-                hp_sys_clkrst_boot_clock,
-                lp_aon_clkrst_cpll,
-                pmu_boot_clock,
-                hp_alive_sys_pll_clock,
-            ),
-            active_power: crate::power::active_power::ActivePower::new(
+            clock: crate::system::boot::BootClockTree {
+                clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
+                divider: CpllDivider::new(lp_aon_clkrst_cpll),
+                gates: PllGates::new(hp_alive_sys_pll_clock),
+                power: BootPower::new(pmu_boot_clock),
+            },
+            active_power: crate::system::boot::ActivePlls(ActivePower::new(
                 radio_phy.pmu_active_ck_power,
-            ),
+            )),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramRegisters::new(memspi2_psram, memspi3_psram, iomux_mspi_psram_pins),
             cache: CacheRegisters::new(cache_boot),
@@ -271,13 +275,14 @@ impl Root {
             interrupt_core0_status,
             interrupt_core1_status,
         };
+        // The runtime writes neither the PLLs' immediate ties and PSRAM
+        // supply nor the PLLs' gates: their partitions end here.
+        let _ = (boot.pmu_boot_clock, boot.hp_alive_sys_pll_clock);
         oer_chips_family_boot::adoption::Owners {
-            cpu_clock: crate::system::boot::RuntimeCpuClock::new(ClockRegisters::new(
-                boot.hp_sys_clkrst_boot_clock,
-                boot.lp_aon_clkrst_cpll,
-                boot.pmu_boot_clock,
-                boot.hp_alive_sys_pll_clock,
-            )),
+            cpu_clock: crate::system::boot::RuntimeCpuClock::new(
+                BootClocks::new(boot.hp_sys_clkrst_boot_clock),
+                CpllDivider::new(boot.lp_aon_clkrst_cpll),
+            ),
             console: ConsoleRegisters::new(usb_serial_jtag),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
@@ -356,13 +361,14 @@ pub struct Bootstrap {
     pub rtc_watchdog: RwdtRegisters,
     /// The super watchdog.
     pub super_watchdog: SwdRegisters,
-    /// The CPU clock, its PLL and update, the flash clock, the memory PLL
-    /// and the PSRAM supply.
-    pub clock: ClockRegisters,
+    /// The clock tree's boot devices: the CPU clock's root, dividers,
+    /// update and PLL, the flash clock, the memory PLL and the PSRAM
+    /// supply.
+    pub clock: crate::system::boot::BootClockTree,
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
     /// The PLLs' active-state power.
-    pub active_power: crate::power::active_power::ActivePower<crate::power::active_power::Plls>,
+    pub active_power: crate::system::boot::ActivePlls,
     /// The PSRAM controllers, command port, pads and MMU.
     pub psram: PsramRegisters,
     /// The L1 cache's fetch suspension and sync engine.

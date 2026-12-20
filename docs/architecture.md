@@ -64,7 +64,10 @@ image                boot (chosen peripherals and services), application tasks
   platform           startup order, staged boot, entry and traps, interrupt
                      table, executor, panic record, linker layout
   HAL                owners and hardware atoms over the PAC: root,
-                     partitions, typestate, routing, the DMA memory core
+                     partitions, typestate, routing, the DMA memory core;
+                     the chip's composition of its IP blocks
+  IP blocks          one block's devices and their atoms over its PAC
+                     partitions (`chips/<chip>/ip/`)
   PAC                the exact hardware model, generated: blocks, field
                      accessors, value domains, DMA pointers, ownership parts
   facts              chip, module and board facts, the register model,
@@ -78,7 +81,9 @@ S31 profiles, including the generated LP-fast source. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
 claim/console/time startup through the deadline, LP-fast and SoC, watchdog
-takeover and brownout, the flash take, CPU PLL, PSRAM, staging/CRC, flash tuning and publication
+takeover and brownout, the flash take, the CPU clock (the chip's
+`drivers/cpu-clock` on its IP blocks, given the profile's root, dividers and
+CPLL dividers by the chip binding), PSRAM, staging/CRC, flash tuning and publication
 through the final RTC disable and jump. The S31 boot binding supplies its
 `BootProfile` as a chip composition; the bootstrap image declares resources.
 The order, reports and common deadline remain unchanged.

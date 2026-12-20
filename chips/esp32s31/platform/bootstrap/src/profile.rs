@@ -26,6 +26,46 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
     },
 };
 
+/// The CPU clock's set-up's waits.
+pub const CLOCK_WAITS: oer_chips_esp32s31_drivers_cpu_clock::ClockWaits =
+    oer_chips_esp32s31_drivers_cpu_clock::ClockWaits {
+        // ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_clk.c:144`
+        // polls `clk_ll_cpll_calibration_is_done` without a limit.
+        calibration: const {
+            match BootWait::new("cpll-calibration", Duration::from_millis(1)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // SOURCE: ESP-IDF 4d80c1b2
+        // `components/esp_hw_support/port/esp32s31/rtc_clk.c:145`:
+        // 10 µs after calibration completes ("wait for true stop").
+        calibration_settle: const {
+            match BootWait::new("cpll-settle", Duration::from_micros(10)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // ESP-IDF 4d80c1b2 `clk_tree_ll.h:602-606` (`clk_ll_bus_update`) polls
+        // `SOC_CLK_UPDATE` without a limit.
+        update: const {
+            match BootWait::new("clock-update", Duration::from_micros(100)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+    };
+
+const _: () = {
+    let budget = oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET;
+    if !budget.admits(CLOCK_WAITS.calibration)
+        || !budget.admits(CLOCK_WAITS.calibration_settle)
+        || !budget.admits(CLOCK_WAITS.update)
+    {
+        panic!("the boot budget admits the CPU clock's waits");
+    }
+};
+
 /// The PSRAM bring-up's waits.
 pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
     // SOURCE: ESP-IDF 4d80c1b2

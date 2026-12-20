@@ -14,6 +14,7 @@ mod brownout;
 mod cache;
 mod clock;
 mod flash;
+mod interim;
 mod psram;
 mod slow_clock;
 mod soc;
@@ -22,15 +23,14 @@ pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterCl
 pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
-    BusDividers, CPU_RATES, ClockRegisters, CpllDividers, CpuRoot, FASTEST_CPU, FlashClockWord,
-    LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, MemDivider, PsramSupplyLevel,
-    RuntimeCpuClock, SLOWEST_CPU, XTAL_HZ,
+    CPU_RATES, FASTEST_CPU, LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock,
+    SLOWEST_CPU, XTAL_HZ,
 };
 pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
+pub use interim::{ActivePlls, BootClockTree};
 pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
-    clock::{ClockRates, ClockWaits, CpuClockProfile},
     flash::{FlashGeometry, TuningWaits},
     mmu::MmuWindow,
     psram::{OctalPsramProfile, PsramWaits},
@@ -40,6 +40,9 @@ pub use psram::PsramRegisters;
 pub use slow_clock::{RC_SLOW_COUNT_TIMEOUT, RC_SLOW_CYCLES, SlowClockCalibration};
 pub use soc::Soc;
 
+use oer_chips_esp32s31_ip_hp_sys_clkrst::{BusDividers, CpuRoot, MemDivider};
+use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;
+use oer_chips_esp32s31_ip_pmu::PsramSupplyLevel;
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
@@ -97,6 +100,29 @@ pub const CPLL_320: CpllDividers = CpllDividers {
     reference: U32::constant::<1>(),
 };
 
+/// The rates of a profile's branches, in hertz.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClockRates {
+    pub cpu_hz: u32,
+    pub mem_hz: u32,
+    pub sys_hz: u32,
+    pub apb_hz: u32,
+}
+
+/// One CPU clock profile: what the bootstrap gives the CPU clock driver,
+/// each value in its block's type, and the rates they give.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CpuClockProfile {
+    /// The root the CPU runs from.
+    pub root: CpuRoot,
+    /// The CPU PLL's pair, when the root is that PLL.
+    pub pll: Option<CpllDividers>,
+    /// The divider of every branch.
+    pub dividers: BusDividers,
+    /// The rates the root and the dividers give.
+    pub rates: ClockRates,
+}
+
 /// An image's CPU clock profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CpuProfile {
@@ -135,7 +161,7 @@ impl CpuProfile {
     /// (`rtc_clk_cpu_freq_to_cpll_mhz`: 160 MHz divisors 2/1/2/2;
     /// 320 MHz divisors 1/2/3/2). The register codes are divisor minus one
     /// (`components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-750`).
-    pub const fn clock(self) -> CpuClockProfile<CpuRoot, BusDividers, CpllDividers> {
+    pub const fn clock(self) -> CpuClockProfile {
         let dividers = match self {
             Self::Mhz160 => BusDividers {
                 cpu: 1,
@@ -229,35 +255,6 @@ pub const BOOT_BUDGET: BootBudget =
         Some(budget) => budget,
         None => panic!("the boot budget lies below the bootloader's RTC watchdog"),
     };
-
-/// The clock bring-up's waits.
-pub const CLOCK_WAITS: ClockWaits = ClockWaits {
-    // ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_clk.c:144`
-    // polls `clk_ll_cpll_calibration_is_done` without a limit.
-    calibration: const {
-        match BootWait::new("cpll-calibration", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    // SOURCE: ESP-IDF 4d80c1b2
-    // `components/esp_hw_support/port/esp32s31/rtc_clk.c:145`:
-    // 10 µs after calibration completes ("wait for true stop").
-    calibration_settle: const {
-        match BootWait::new("cpll-settle", Duration::from_micros(10)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    // ESP-IDF 4d80c1b2 `clk_tree_ll.h:602-606` (`clk_ll_bus_update`) polls
-    // `SOC_CLK_UPDATE` without a limit.
-    update: const {
-        match BootWait::new("clock-update", Duration::from_micros(100)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-};
 
 /// The L1 cache's publication geometry: 64-byte lines, the data cache
 /// written back twice, both instruction caches invalidated.
@@ -462,15 +459,6 @@ const _: () = {
     let budget = BOOT_BUDGET;
     if !(budget.admits(COMMAND_WAIT)) {
         panic!("build-time check: budget.admits(COMMAND_WAIT)")
-    };
-    if !(budget.admits(CLOCK_WAITS.calibration)) {
-        panic!("build-time check: budget.admits(CLOCK_WAITS.calibration)")
-    };
-    if !(budget.admits(CLOCK_WAITS.calibration_settle)) {
-        panic!("build-time check: budget.admits(CLOCK_WAITS.calibration_settle)")
-    };
-    if !(budget.admits(CLOCK_WAITS.update)) {
-        panic!("build-time check: budget.admits(CLOCK_WAITS.update)")
     };
     if !(budget.admits(CACHE_SYNC)) {
         panic!("build-time check: budget.admits(CACHE_SYNC)")

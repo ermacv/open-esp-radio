@@ -1,4 +1,5 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
+use oer_chips_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_chips_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag, watchdog},
     system::boot,
@@ -30,10 +31,10 @@ impl BootProfile for S31 {
     type Brownout = boot::BrownoutRegisters;
     type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
-    type Clock = boot::ClockRegisters;
-    type Active = oer_chips_esp32s31_hal::power::active_power::ActivePower<
-        oer_chips_esp32s31_hal::power::active_power::Plls,
-    >;
+    // The interim adapters of tasks/711 slice 1: the flash's and the
+    // PSRAM's slices remove them.
+    type Clock = boot::BootClockTree;
+    type Active = boot::ActivePlls;
     type Psram = boot::PsramRegisters;
     type Cache = boot::CacheRegisters;
     type Flash = boot::FlashRegisters;
@@ -48,9 +49,6 @@ impl BootProfile for S31 {
         oer_portable_bounded::bits::U32<5>,
         oer_portable_bounded::bits::U32<9>,
     > = super::ENTROPY;
-    const CPU: boot::CpuClockProfile<boot::CpuRoot, boot::BusDividers, boot::CpllDividers> =
-        boot::CpuProfile::DEFAULT.clock();
-    const CLOCK_WAITS: boot::ClockWaits = boot::CLOCK_WAITS;
     const PSRAM_WAITS: boot::PsramWaits = super::PSRAM_WAITS;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
@@ -61,7 +59,9 @@ impl BootProfile for S31 {
     fn timings() -> &'static [boot::FlashTimingCandidate] {
         &boot::FLASH_TIMING_CANDIDATES
     }
-    fn psram_profile(size: u32) -> boot::OctalPsramProfile<boot::PsramSupplyLevel> {
+    fn psram_profile(
+        size: u32,
+    ) -> boot::OctalPsramProfile<oer_chips_esp32s31_ip_pmu::PsramSupplyLevel> {
         boot::octal_psram(size)
     }
     fn flash_geometry(capacity: u32) -> boot::FlashGeometry {
@@ -126,6 +126,28 @@ impl BootProfile for S31 {
             .ok_or(oer_chips_family_boot::BootFailure::RtcWatchdogHold)?;
         watchdogs.arm_rtc(hold);
         Ok(())
+    }
+    fn cpu_clock(
+        clock: &mut Self::Clock,
+        active: &mut Self::Active,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static str, oer_chips_family_boot::BootFailure> {
+        let profile = boot::CpuProfile::DEFAULT.clock();
+        let start = cpu_clock::bring_up(
+            cpu_clock::CpuClockDevices {
+                clocks: &mut clock.clocks,
+                divider: &mut clock.divider,
+                gates: &mut clock.gates,
+                power: &mut clock.power,
+                active: &mut active.0,
+            },
+            profile.root,
+            profile.dividers,
+            profile.pll,
+            super::CLOCK_WAITS,
+            deadline,
+        )?;
+        Ok(start.word())
     }
     fn brownout(
         owner: &mut Self::Brownout,
