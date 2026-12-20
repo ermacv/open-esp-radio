@@ -32,7 +32,10 @@ use oer_chips_esp32s31_pac::{
 pub use oer_chips_family_drivers_usb_serial_jtag::ownership::RetireError;
 use oer_chips_family_drivers_usb_serial_jtag::ownership::{Console, Ownership};
 use oer_chips_family_drivers_usb_serial_jtag::{EndpointRegisters, Events, InterruptRegisters};
-use oer_portable_diagnostics::{Note, Written};
+use oer_portable_diagnostics::{Note, Patience, Written};
+use oer_portable_time::Duration;
+
+use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_mmio::{Fixed, InterruptSource, Placement};
 
 #[cfg(test)]
@@ -76,11 +79,56 @@ pub struct ConsoleRegisters<
 /// borrow.
 pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>);
 
+/// What an early record may wait for room in the FIFO, at the CPU's
+/// fastest rate ([`FASTEST_CPU`]): the host takes a packet in about a millisecond, so ten
+/// leave it time for some packets. At a slower CPU the same cycles last
+/// longer, up to [`EARLY_RECORD_LONGEST`]; at the fastest the wait is this.
+const EARLY_WAIT: Duration = Duration::from_millis(10);
+
+const MICROS_PER_SECOND: u64 = 1_000_000;
+
+/// The early writer's patience: [`EARLY_WAIT`] in cycles of the fastest
+/// CPU, rounded up.
+pub const EARLY_PATIENCE: Patience = const {
+    let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU.get() as u64).div_ceil(MICROS_PER_SECOND);
+    if cycles > u32::MAX as u64 {
+        panic!("the early wait's cycles fit the 32-bit counter");
+    }
+    // The counter's difference is read modulo 2^32: the wait must stay well
+    // below one wrap at the fastest rate.
+    if cycles > (u32::MAX / 2) as u64 {
+        panic!("the early wait lies within half the counter's wrap");
+    }
+    Patience::cycles(cycles as u32)
+};
+
+/// The longest an early record waits for room: [`EARLY_PATIENCE`]'s cycles
+/// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
+/// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
+/// deadline.
+pub const EARLY_RECORD_LONGEST: Duration = Duration::from_micros(
+    (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_CPU.get() as u64),
+);
+
 impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
     type Endpoint = Endpoint<P>;
+    const PATIENCE: Patience = EARLY_PATIENCE;
 
     fn endpoint(&mut self) -> &mut Endpoint<P> {
         &mut self.task
+    }
+
+    fn cycles() -> u32 {
+        #[cfg(target_arch = "riscv32")]
+        {
+            oer_portable_riscv::cycle32()
+        }
+        // The host writes no early record over installed parts: its tests
+        // install them only. The arm lets host builds type-check the writer.
+        #[cfg(not(target_arch = "riscv32"))]
+        {
+            0
+        }
     }
 }
 

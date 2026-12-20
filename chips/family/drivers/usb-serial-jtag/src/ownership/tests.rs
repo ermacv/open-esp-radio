@@ -6,7 +6,7 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::vec::Vec;
 
-use oer_portable_diagnostics::{Note, Written};
+use oer_portable_diagnostics::{Note, Patience, Written};
 
 use super::{Console, Ownership, RetireError};
 use crate::EndpointRegisters;
@@ -21,11 +21,30 @@ fn sent(block: &Shared) -> Vec<u8> {
 /// The console's parts of the tests: an endpoint alone.
 struct Parts<R>(R);
 
+std::thread_local! {
+    /// The test thread's cycle counter: each sample advances it by one.
+    static CYCLE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The cycles this thread's counter has given so far.
+fn cycles_now() -> u32 {
+    CYCLE.with(std::cell::Cell::get)
+}
+
 impl<R: EndpointRegisters> Console for Parts<R> {
     type Endpoint = R;
+    const PATIENCE: Patience = Patience::cycles(1_000);
 
     fn endpoint(&mut self) -> &mut R {
         &mut self.0
+    }
+
+    fn cycles() -> u32 {
+        CYCLE.with(|cycle| {
+            let now = cycle.get();
+            cycle.set(now.wrapping_add(1));
+            now
+        })
     }
 }
 
@@ -167,10 +186,16 @@ fn what_finds_no_room_is_dropped_and_counted_after_the_wait() {
     let early = installed(&block);
     // The host never reads: after one packet the FIFO stays full.
     let record = [b'x'; 100];
+    let before = cycles_now();
     assert_eq!(
         early.write(|writer| writer.text(&record)),
         Written::Partial { dropped: 36 },
         "a prefix acknowledges nothing"
+    );
+    let waited = cycles_now().wrapping_sub(before);
+    assert!(
+        (1_000..1_000 + 3).contains(&waited),
+        "the record waited the console's patience once: {waited} cycles"
     );
     assert_eq!(block.lock().fifo.len(), 64, "the FIFO took what fit");
     assert_eq!(early.take_lost(), 36, "the rest is counted");

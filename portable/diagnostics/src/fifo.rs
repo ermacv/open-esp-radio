@@ -1,9 +1,10 @@
 //! A synchronous byte writer for a small hardware FIFO: it writes while the
 //! FIFO has room, drops the rest and counts what it dropped. A writer with a
-//! [`Patience`] waits for room first, up to a budget of polls per record, for
-//! the time before an executor exists and there is nothing to yield to; a
-//! writer without it never waits. The chip supplies the [`Fifo`]; the logic is
-//! host-testable.
+//! [`Patience`] waits for room first, up to a number of the CPU's cycles per
+//! record, for the time before an executor exists and there is nothing to
+//! yield to; a writer without it never waits. The chip supplies the [`Fifo`]
+//! and its cycle counter, and turns a duration into the patience's cycles;
+//! the logic is host-testable.
 //!
 //! A loss is never silent: the next note is preceded by a
 //! [`Note::diag_lost`] carrying the dropped bytes, and the count is cleared
@@ -22,6 +23,9 @@ pub trait Fifo {
     fn push(&mut self, byte: u8);
     /// Hands the bytes pushed so far to the receiver; never waits.
     fn flush(&mut self);
+    /// A sample of the CPU's free-running cycle counter, which wraps: the
+    /// writer's [`Patience`] counts its difference.
+    fn cycles(&self) -> u32;
 }
 
 /// Bytes dropped by the writers of one chip, shared by every writer that
@@ -67,8 +71,11 @@ impl Default for Lost {
     }
 }
 
-/// How long a writer may wait for room in a full FIFO: polls of
-/// [`Fifo::has_room`] per record, shared by all the bytes of the record.
+/// How long a writer may wait for room in a full FIFO: cycles of the CPU's
+/// counter ([`Fifo::cycles`]) per record, counted from the record's start
+/// and shared by all its bytes. A cycle count is a time only at a CPU rate:
+/// the chip makes the count of a duration at its fastest rate, so at a
+/// slower one the same count lasts longer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Patience(u32);
 
@@ -76,8 +83,14 @@ impl Patience {
     /// Never waits: a byte without room is dropped at once.
     pub const NONE: Self = Self(0);
 
-    pub const fn polls(polls: u32) -> Self {
-        Self(polls)
+    /// A wait of `cycles` of the CPU per record.
+    pub const fn cycles(cycles: u32) -> Self {
+        Self(cycles)
+    }
+
+    /// The cycles of the wait.
+    pub const fn get(self) -> u32 {
+        self.0
     }
 }
 
@@ -123,13 +136,23 @@ impl Written {
     }
 }
 
+/// Where the record being written stands with its patience.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Wait {
+    /// The writer has no patience, or the record's patience is spent: a
+    /// byte without room is dropped at once.
+    Over,
+    /// The record may wait until its patience is spent, counted from the
+    /// cycle counter's sample at its start.
+    Since(u32),
+}
+
 /// The one writer of a FIFO at a time.
 pub struct FifoWriter<'a, F> {
     fifo: F,
     lost: &'a Lost,
     patience: Patience,
-    /// Polls this record may still spend.
-    budget: u32,
+    wait: Wait,
 }
 
 impl<'a, F: Fifo> FifoWriter<'a, F> {
@@ -138,25 +161,43 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
             fifo,
             lost,
             patience,
-            budget: patience.0,
+            wait: Wait::Over,
         }
     }
 
-    /// Waits for room within the record's budget; `false` when none came.
+    /// Starts a record: its patience counts from here.
+    fn start_record(&mut self) {
+        self.wait = if self.patience == Patience::NONE {
+            Wait::Over
+        } else {
+            Wait::Since(self.fifo.cycles())
+        };
+    }
+
+    /// Waits for room until the record's patience is spent; `false` when
+    /// none came. The cycles are sampled before room is asked, so the last
+    /// answer comes after the patience was spent: a FIFO that frees room
+    /// just in time is not missed.
     fn wait_for_room(&mut self) -> bool {
-        if self.budget == 0 {
+        let Wait::Since(started) = self.wait else {
             return false;
-        }
+        };
         // What is in the FIFO must be on its way to the host before room can
         // appear.
         self.fifo.flush();
-        while let Some(remaining) = self.budget.checked_sub(1) {
-            self.budget = remaining;
+        loop {
+            // The counter wraps; the difference is the cycles since the
+            // record's start while it is below 2^32 cycles.
+            let spent = self.fifo.cycles().wrapping_sub(started) >= self.patience.0;
             if self.fifo.has_room() {
                 return true;
             }
+            if spent {
+                // The rest of the record is dropped without waiting.
+                self.wait = Wait::Over;
+                return false;
+            }
         }
-        false
     }
 
     /// Writes `bytes` as far as the FIFO has room and returns how many it
@@ -179,7 +220,7 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
     /// Writes `bytes` and flushes, counting what did not fit: for text that
     /// is not a note. Returns the bytes dropped.
     pub fn text(&mut self, bytes: &[u8]) -> usize {
-        self.budget = self.patience.0;
+        self.start_record();
         let dropped = self.push_all(bytes);
         self.lost.add(dropped);
         self.fifo.flush();
@@ -203,7 +244,7 @@ impl<'a, F: Fifo> FifoWriter<'a, F> {
 
     /// Emits `note` and returns the bytes dropped.
     fn emit(&mut self, note: &Note<'_>) -> usize {
-        self.budget = self.patience.0;
+        self.start_record();
         let mut dropped = 0_usize;
         let Ok(()) = emit_note(note, |bytes: &[u8]| {
             // One emission has at most MAX_NOTE_LINE bytes, so this sum fits.

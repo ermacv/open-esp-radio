@@ -24,8 +24,8 @@
 //!
 //! The early writer writes while the FIFO has room, drops the rest and
 //! counts it ([`oer_portable_diagnostics::FifoWriter`]); before an executor exists
-//! there is nothing to yield to, so it waits for room within
-//! [`EARLY_PATIENCE`] per record. A fatal note never waits.
+//! there is nothing to yield to, so it waits for room within the chip's
+//! [`Console::PATIENCE`] per record. A fatal note never waits.
 
 use oer_portable_diagnostics::{FifoWriter, Lost, Note, Patience, Written};
 use oer_portable_memory::{Claim, ClaimCell};
@@ -35,20 +35,20 @@ use crate::EndpointRegisters;
 #[cfg(test)]
 mod tests;
 
-/// What the early writer may wait for room in the 64-byte FIFO, per record,
-/// in polls of the room flag: the host takes a packet in about a millisecond,
-/// and a poll is a register read of well under a microsecond, so the budget is
-/// some milliseconds up to tens of them at the early boot's slow clock. Before
-/// an executor exists there is nothing to yield to.
-pub const EARLY_PATIENCE: Patience = Patience::polls(100_000);
-
 /// The console's parts as the chip's root installs them: the early and
 /// fatal writers reach only their endpoint.
 pub trait Console {
     /// The task's registers of the block.
     type Endpoint: EndpointRegisters;
+    /// What the early writer may wait for room in the FIFO, per record, in
+    /// cycles of [`cycles`](Self::cycles): the chip's duration at its
+    /// fastest CPU rate. Before an executor exists there is nothing to
+    /// yield to.
+    const PATIENCE: Patience;
     /// The endpoint, for one record.
     fn endpoint(&mut self) -> &mut Self::Endpoint;
+    /// A sample of the CPU's free-running cycle counter, which wraps.
+    fn cycles() -> u32;
 }
 
 /// The driver could not take the block.
@@ -69,11 +69,12 @@ pub struct Ownership<T> {
     lost: Lost,
 }
 
-/// The FIFO of a lent endpoint for the diagnostic writer; without one it
-/// never has room and a record written to it is only counted.
-pub struct Fifo<'a, R>(Option<&'a mut R>);
+/// The FIFO of a lent endpoint of the console's parts `T` for the
+/// diagnostic writer; without one it never has room and a record written to
+/// it is only counted.
+pub struct Fifo<'a, T: Console>(Option<&'a mut T::Endpoint>);
 
-impl<R: EndpointRegisters> oer_portable_diagnostics::Fifo for Fifo<'_, R> {
+impl<T: Console> oer_portable_diagnostics::Fifo for Fifo<'_, T> {
     fn has_room(&self) -> bool {
         self.0.as_deref().is_some_and(EndpointRegisters::has_room)
     }
@@ -88,6 +89,10 @@ impl<R: EndpointRegisters> oer_portable_diagnostics::Fifo for Fifo<'_, R> {
         if let Some(registers) = &mut self.0 {
             registers.send();
         }
+    }
+
+    fn cycles(&self) -> u32 {
+        T::cycles()
     }
 }
 
@@ -115,10 +120,7 @@ impl<T: Console> Ownership<T> {
     /// bytes are counted. Once the driver or the fatal path took the block,
     /// nothing is called and nothing counted. Only [`Written::Whole`]
     /// acknowledges the record; [`Written::Retired`] hands it to the driver.
-    pub fn write(
-        &self,
-        write: impl FnOnce(&mut FifoWriter<'_, Fifo<'_, T::Endpoint>>) -> usize,
-    ) -> Written {
+    pub fn write(&self, write: impl FnOnce(&mut FifoWriter<'_, Fifo<'_, T>>) -> usize) -> Written {
         let mut write = Some(write);
         let mut dropped = 0;
         let lent = self.parts.lend(|parts| {
@@ -126,7 +128,7 @@ impl<T: Console> Ownership<T> {
                 dropped = write(&mut FifoWriter::new(
                     Fifo(Some(parts.endpoint())),
                     &self.lost,
-                    EARLY_PATIENCE,
+                    T::PATIENCE,
                 ));
             }
         });
@@ -150,8 +152,12 @@ impl<T: Console> Ownership<T> {
     pub fn write_fatal(&self, note: &Note<'_>) -> bool {
         self.parts
             .seal(|parts| {
-                FifoWriter::new(Fifo(Some(parts.endpoint())), &self.lost, Patience::NONE)
-                    .note(note);
+                FifoWriter::new(
+                    Fifo::<T>(Some(parts.endpoint())),
+                    &self.lost,
+                    Patience::NONE,
+                )
+                .note(note);
             })
             .is_ok()
     }
