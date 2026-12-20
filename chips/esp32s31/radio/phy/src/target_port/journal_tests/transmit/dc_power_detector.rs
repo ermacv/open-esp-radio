@@ -10,7 +10,7 @@ use crate::tx::dc_power_detector::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
-use oer_chips_esp32s31_hal::radio::phy::pbus::model::Pbus;
+use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
 use std::{vec, vec::Vec};
 
 const INITIAL: [u16; 4] = [0x100; 4];

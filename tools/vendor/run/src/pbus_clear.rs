@@ -4,17 +4,17 @@
 //! scripts them: both basebands, PBUS idle at its first read and 5 µs
 //! after each command.
 
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_radio_phy::{
     fault::PhyFault,
     pbus_clear,
     record::{PhyRecord, WaitSite},
 };
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_address_space::{Address, Image as Space};
 use oer_portable_mmio::HostTooSmall;
 use oer_portable_time::Duration;

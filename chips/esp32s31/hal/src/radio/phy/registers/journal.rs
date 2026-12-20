@@ -3,8 +3,8 @@
 //! every part of the block over it, as the parts stand over the device's
 //! words.
 
-use crate::regions;
 use oer_chips_esp32s31_pac as pac;
+use oer_chips_esp32s31_testing_models::regions;
 use oer_portable_mmio::{Block, HostTooSmall, hook::Hooked};
 use oer_tools_test_journal::{Answers, JournalBlock, JournalLog};
 

@@ -2,13 +2,14 @@
 //! words answer what was written (`AsWritten`), the rest of the PHY's
 //! devices as the other journal tests model them.
 
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::RegModemClkEn, radio::phy::registers::journal::modem_bus_clock,
-    radio::phy::registers::journal::with_phy_module,
-};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RegModemClkEn;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::modem_bus_clock;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_phy_module;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
 /// The core's destructor's take-down, from RF open: the module's clock

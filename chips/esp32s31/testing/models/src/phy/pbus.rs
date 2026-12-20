@@ -8,6 +8,7 @@ use core::cell::Cell;
 
 use alloc::vec::Vec;
 
+use oer_chips_esp32s31_pac::fe::pbus_command::{Path, Selector};
 use oer_chips_esp32s31_pac::{
     fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
     instances,
@@ -17,7 +18,7 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 use oer_tools_test_journal::{Read, RunInstant, Write, offset};
 
-use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use crate::host_idle::HostIdle;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -51,11 +52,12 @@ pub struct Published {
 }
 
 impl Published {
-    /// The test of `value` at `point`, as published.
-    pub fn at(point: super::PbusPoint, value: u16) -> Self {
+    /// The test of `value` at the point of `selector` on `path`, as
+    /// published.
+    pub fn at(selector: Selector, path: Path, value: u16) -> Self {
         Self {
-            selector: U32::from(point.selector),
-            path: U32::from(point.path),
+            selector: U32::from(selector),
+            path: U32::from(path),
             value,
         }
     }
@@ -158,10 +160,10 @@ impl Pbus {
         self.busy_at_last_read.get()
     }
 
-    /// The value the last force test of `point` held there; none before
-    /// its first.
-    pub fn forced(&self, point: super::PbusPoint) -> Option<u16> {
-        let at = Published::at(point, 0);
+    /// The value the last force test of the point of `selector` on `path`
+    /// held there; none before its first.
+    pub fn forced(&self, selector: Selector, path: Path) -> Option<u16> {
+        let at = Published::at(selector, path, 0);
         let published = self.published.take();
         let held = published
             .iter()

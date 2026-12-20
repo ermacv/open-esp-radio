@@ -25,7 +25,7 @@ use oer_tools_analysis_journal_run::{
 use oer_tools_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
 use oer_tools_test_journal::{Access, AsWritten, Entry, EntryIndex, JournalLog};
 
-use oer_chips_esp32s31_hal::radio::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
 
 use crate::ours::Counting;
 

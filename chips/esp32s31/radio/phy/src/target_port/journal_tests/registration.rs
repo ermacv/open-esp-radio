@@ -2,45 +2,43 @@
 //! models: it ends done, and each way out takes down the levels it is
 //! inside of, in the reverse of their set-up, and none it did not reach.
 
+use oer_chips_esp32s31_hal::radio::phy::frequency;
+use oer_chips_esp32s31_hal::radio::phy::i2c as hal_i2c;
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::i2c::Host;
+use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::Accumulators,
-    radio::phy::devices::Activity,
-    radio::phy::devices::Comparator,
-    radio::phy::devices::Conversion,
-    radio::phy::devices::Estimator,
-    radio::phy::devices::EstimatorScript,
-    radio::phy::devices::FrequencyReadiness,
-    radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::Measurement,
-    radio::phy::devices::Pbus,
-    radio::phy::devices::PbusScript,
-    radio::phy::devices::PhyDevices,
-    radio::phy::devices::Readiness,
-    radio::phy::devices::Samples,
-    radio::phy::devices::Sar,
-    radio::phy::devices::SarScript,
-    radio::phy::devices::Signal,
-    radio::phy::devices::TxDcMeasurement,
-    radio::phy::devices::TxDcScript,
-    radio::phy::devices::WifiBaseband,
-    radio::phy::frequency,
-    radio::phy::i2c::Address,
-    radio::phy::i2c::Host,
-    radio::phy::i2c::analog_i2c,
-    radio::phy::i2c::{self as hal_i2c},
-    radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-    system::owner::SharedPhyAccess,
-    types::PhyBbpllCalibration,
-    types::PhyFrequencyControl,
-};
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
+use oer_chips_esp32s31_hal::types::PhyFrequencyControl;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::baseband::Comparator;
+use oer_chips_esp32s31_testing_models::phy::baseband::Measurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcScript;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Region};
 use std::vec::Vec;
 

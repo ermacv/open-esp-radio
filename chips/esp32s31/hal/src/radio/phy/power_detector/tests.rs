@@ -11,21 +11,24 @@ use super::{
     configure_txdc_sar, prepare_txdc_calibration, restore_txdc_calibration, sample_ready,
     sample_sar, trigger_sar, write_reference,
 };
-use crate::{
-    phy_blocks_mut,
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                Comparator, Conversion, Measurement, PbusScript, PhyDevices, Samples, Sar,
-                SarScript, TxDcMeasurement, TxDcScript, WifiBaseband,
-            },
-            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
-        },
-    },
-    system::owner::SharedPhyAccess,
-};
+use crate::phy_blocks_mut;
+use crate::radio::domain::PhyHardware;
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_hardware;
+use crate::system::owner::SharedPhyAccess;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::baseband::Comparator;
+use oer_chips_esp32s31_testing_models::phy::baseband::Measurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcMeasurement;
+use oer_chips_esp32s31_testing_models::phy::baseband::TxDcScript;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;

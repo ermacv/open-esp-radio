@@ -72,7 +72,7 @@ pub(crate) fn master<'l, A: Answers, M: Copy>(
 
 /// The master's memory on `log`.
 pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> JournalBlock {
-    log.block(regions::I2C_ANA_MST, 0)
+    log.block(regions::i2c_ana_mst::REGION, 0)
 }
 
 /// A settle on a counter that moves a microsecond at each sample.
@@ -470,7 +470,7 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
 ) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block(regions::I2C_ANA_MST_MEM, 0);
+    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
     PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
 }
 
@@ -867,7 +867,7 @@ fn a_control_word_s_access_holds_its_command_alone() {
     );
     // The same word of another block (the command memory) holds none.
     let elsewhere = publishing.map(|access| oer_tools_test_journal::Access {
-        region: regions::I2C_ANA_MST_MEM,
+        region: regions::i2c_ana_mst_mem::REGION,
         ..*access
     });
     assert_eq!(elsewhere.as_ref().and_then(command_of), None);
@@ -961,7 +961,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         match (entry, entries.get(at.get())) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
-                assert!(source.region == regions::I2C_ANA_MST && control(source.offset));
+                assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
                 assert_eq!(source.direction, Direction::Write);
             }
             (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
@@ -977,7 +977,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         .enumerate()
         .filter_map(|(at, entry)| match entry {
             Entry::Access(access)
-                if access.region == regions::I2C_ANA_MST
+                if access.region == regions::i2c_ana_mst::REGION
                     && control(access.offset)
                     && access.direction == Direction::Write =>
             {
@@ -1009,7 +1009,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.region == regions::I2C_ANA_MST && control(access.offset)))
+        .filter(|access| !(access.region == regions::i2c_ana_mst::REGION && control(access.offset)))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()

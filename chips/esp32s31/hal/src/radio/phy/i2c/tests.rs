@@ -118,12 +118,14 @@ fn configure_and_restore_are_the_vendor_s_bytes_in_the_vendor_s_order_unread() {
 
 #[test]
 fn a_bus_wait_that_runs_out_names_its_byte() {
-    let mut log = JournalLog::new(crate::radio::phy::devices::PhyDevices::with_analog(
-        crate::radio::phy::pbus::model::PbusScript::Idle(HostIdle::AtFirstRead),
-        crate::radio::phy::devices::WifiBaseband::Enabled,
-        AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
-        oer_tools_test_journal::AsWritten,
-    ));
+    let mut log = JournalLog::new(
+        oer_chips_esp32s31_testing_models::phy::devices::PhyDevices::with_analog(
+            oer_chips_esp32s31_testing_models::phy::pbus::PbusScript::Idle(HostIdle::AtFirstRead),
+            oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband::Enabled,
+            AnalogMaster::new(HostScript::Idle(HostIdle::Never), AnalogAsWritten::new(0)),
+            oer_tools_test_journal::AsWritten,
+        ),
+    );
     let outcome = run(&mut log, &[], &[ConfigureCalibration]);
     assert_eq!(
         outcome

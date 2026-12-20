@@ -375,13 +375,12 @@ mod operations {
         use oer_tools_test_journal::JournalLog;
 
         use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
-        use crate::{
-            layouts::{
-                PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
-                PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
-            },
-            radio::phy::{devices::MemoryWord, on_journal::on_journal},
-        };
+        use crate::layouts::PhyFrequencyI2cCommandCommand;
+        use crate::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+        use crate::layouts::PhyFrequencyMemoryRecordSdmHigh;
+        use crate::layouts::PhyFrequencyMemoryRecordXtalDuty;
+        use crate::radio::phy::on_journal::on_journal;
+        use oer_chips_esp32s31_testing_models::phy::frequency::MemoryWord;
         for (payload, data) in [
             (
                 FrequencyMemoryPayload::CapAndSdm(

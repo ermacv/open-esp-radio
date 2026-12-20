@@ -13,17 +13,18 @@ use super::{
     read_memory_mode0, restore_channel_index, sample_frequency_ready, start_channel_switch,
     write_memory,
 };
-use crate::{
-    phy_blocks, phy_blocks_mut,
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{FrequencySynthesizer, MemoryWord, PbusScript, PhyDevices, WifiBaseband},
-            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
-        },
-    },
-};
+use crate::phy_blocks;
+use crate::phy_blocks_mut;
+use crate::radio::domain::PhyHardware;
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_hardware;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::frequency::MemoryWord;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
@@ -274,7 +275,7 @@ fn the_ready_sample_is_one_read_of_the_status() {
 /// unanswered, as written.
 #[test]
 fn the_frequency_reads_ready_as_its_readiness_says() {
-    use crate::radio::phy::devices::FrequencyReadiness;
+    use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
     for (readiness, expected) in [
         (FrequencyReadiness::After(0), [true, true, true]),
         (FrequencyReadiness::After(2), [false, false, true]),
@@ -299,7 +300,7 @@ fn the_frequency_reads_ready_as_its_readiness_says() {
 /// after it or any later one.
 #[test]
 fn the_frequency_sticks_from_the_switch_its_readiness_names() {
-    use crate::radio::phy::devices::FrequencyReadiness;
+    use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
     let mut d = devices(0);
     d.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::StuckFrom(1));
     let mut log = JournalLog::new(d);

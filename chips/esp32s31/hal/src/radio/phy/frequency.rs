@@ -12,9 +12,6 @@ use crate::{
 
 pub mod ops;
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
-
 pub use ops::FrequencyMemoryAddress;
 
 /// Software fields modified by a held frequency-memory read transaction.

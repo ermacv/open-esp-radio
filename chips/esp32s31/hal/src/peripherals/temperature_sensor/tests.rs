@@ -3,11 +3,15 @@
 //! blocks, and the state its switch-off leaves.
 
 use super::*;
-use crate::radio::phy::{
-    devices::{PbusScript, PhyDevices, SensorOutput, TemperatureSensor, WifiBaseband},
-    registers::journal::{JournalPlacement, RadioMemories, with_temperature_device},
-};
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_temperature_device;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::temperature::SensorOutput;
+use oer_chips_esp32s31_testing_models::phy::temperature::TemperatureSensor;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 type Devices = PhyDevices<AsWritten>;

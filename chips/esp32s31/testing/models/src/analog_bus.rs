@@ -35,7 +35,7 @@ use oer_tools_test_journal::{
 
 use oer_portable_time::Duration;
 
-use crate::{host_idle::HostIdle, regions::I2C_ANA_MST};
+use crate::{host_idle::HostIdle, regions::i2c_ana_mst::REGION as I2C_ANA_MST};
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;

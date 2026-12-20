@@ -8,16 +8,16 @@ use core::cell::{Cell, RefCell};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use std::vec::Vec;
 
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyAdcRate;
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyFilterDcapInputs;
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cConfigurationOperation;
+use oer_chips_esp32s31_hal::radio::phy::i2c::PhyI2cInitializationStageOneInputs;
+use oer_chips_esp32s31_hal::radio::phy::i2c::RoutedCommand;
+use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::i2c::PhyAdcRate,
-    radio::phy::i2c::PhyFilterDcapInputs, radio::phy::i2c::PhyI2cConfigurationOperation,
-    radio::phy::i2c::PhyI2cInitializationStageOneInputs, radio::phy::i2c::RoutedCommand,
-    radio::phy::registers::analog_master, radio::phy::registers::journal::JournalPlacement,
-    radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware,
-};
 use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
 use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
 use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
@@ -27,6 +27,9 @@ use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs_by};
@@ -46,7 +49,7 @@ use crate::{
     journal_runs::{Mark, Marking, poll, settle, wait},
     record::{PhyRecord, Transaction, WaitSite},
 };
-use oer_chips_esp32s31_hal::regions;
+use oer_chips_esp32s31_testing_models::regions;
 
 /// A timer over a run's time: each sample of its settle counter moves it
 /// a microsecond, and its waits end at once at their deadline, the time

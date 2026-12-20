@@ -2,14 +2,9 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::i2c::Address, radio::phy::i2c::analog_i2c,
-    radio::phy::power_detector::model::Conversion, radio::phy::power_detector::model::Samples,
-    radio::phy::power_detector::model::Sar, radio::phy::power_detector::model::SarScript,
-    radio::phy::registers::journal::RadioMemories,
-};
+use oer_chips_esp32s31_hal::radio::phy::i2c::Address;
+use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_chips_esp32s31_hal::{
     radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
     system::owner::PhyInitializationAccess,
@@ -22,6 +17,15 @@ use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
+use oer_chips_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Conversion;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Samples;
+use oer_chips_esp32s31_testing_models::phy::power_detector::Sar;
+use oer_chips_esp32s31_testing_models::phy::power_detector::SarScript;
 use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
 use oer_tools_analysis_journal_run::{
@@ -128,7 +132,7 @@ impl AnalogSpace for Settled {
 /// address: on the journal, reading zero, a block never programmed. The
 /// address is a per-chip value; the run keeps what it read and compares
 /// nothing that follows from it.
-const EFUSE: Region = oer_chips_esp32s31_hal::regions::efuse::REGION;
+const EFUSE: Region = oer_chips_esp32s31_testing_models::regions::efuse::REGION;
 
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;

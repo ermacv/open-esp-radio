@@ -1,11 +1,9 @@
 //! The pair of `phy_open_i2c_xpd_new`: the library's opening of the analog
 //! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
 
-use oer_chips_esp32s31_hal::{
-    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
-    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::RadioMemories,
-    radio::phy::registers::journal::with_sensed_hardware, radio::phy::registers::journal::words,
-};
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_chips_esp32s31_hal::radio::phy::registers::journal::words;
 use oer_chips_esp32s31_radio_phy::{
     open_i2c_power, open_i2c_xpd,
     record::{PhyRecord, WaitSite},
@@ -14,6 +12,9 @@ use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
 use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;

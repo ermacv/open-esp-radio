@@ -1073,7 +1073,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
     use oer_portable_mmio::Block;
     use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
-    use crate::regions;
+    use oer_chips_esp32s31_testing_models::regions;
 
     for fill in [0, u32::MAX] {
         let mut log = JournalLog::new(AsWritten);
@@ -1152,7 +1152,7 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
     use oer_portable_mmio::Block;
     use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
-    use crate::regions;
+    use oer_chips_esp32s31_testing_models::regions;
 
     let mut log = JournalLog::new(AsWritten);
     let clkrst = log.block(regions::hp_sys_clkrst::REGION, 0);
@@ -1241,7 +1241,7 @@ fn a_suspension_shuts_the_fetch_bus_and_opens_it_again() {
     use oer_portable_mmio::Block;
     use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
-    use crate::regions;
+    use oer_chips_esp32s31_testing_models::regions;
 
     // All ones: autoload runs and every idle and done flag reads set.
     let mut log = JournalLog::new(AsWritten);

@@ -29,8 +29,8 @@ use oer_chips_esp32s31_pac::{
 use oer_portable_bounded::Index;
 use oer_tools_test_journal::{Answers, Read, Write, offset};
 
-use crate::regions;
 use crate::types::MacTxQueueIndex;
+use oer_chips_esp32s31_testing_models::regions;
 
 /// The words of the block a copy holds: the block's window.
 const WIFI_MAC_WORDS: usize = instances::wifi_mac::SIZE / 4;

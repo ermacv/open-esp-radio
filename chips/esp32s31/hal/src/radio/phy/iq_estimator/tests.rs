@@ -12,22 +12,28 @@ use super::{
     read_signal_power, read_total_power, restore_configuration, sample_activity,
     sample_indications, sample_readiness, set_measurement_enabled, set_start_enabled,
 };
-use crate::{
-    phy_blocks, phy_blocks_mut,
-    radio::{
-        domain::PhyHardware,
-        phy::{
-            devices::{
-                Accumulators, Activity, Estimator, EstimatorScript, PbusScript, PhyDevices,
-                Readiness, Signal, WifiBaseband,
-            },
-            pbus::{ForceTest, PbusPath, PbusPoint, Selector, model::Pbus},
-            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
-        },
-    },
-};
+use crate::phy_blocks;
+use crate::phy_blocks_mut;
+use crate::radio::domain::PhyHardware;
+use crate::radio::phy::pbus::ForceTest;
+use crate::radio::phy::pbus::PbusPath;
+use crate::radio::phy::pbus::PbusPoint;
+use crate::radio::phy::pbus::Selector;
+use crate::radio::phy::registers::journal::JournalPlacement;
+use crate::radio::phy::registers::journal::RadioMemories;
+use crate::radio::phy::registers::journal::with_hardware;
 use oer_chips_esp32s31_testing_models::counter::Jumping;
 use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
+use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Accumulators;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Activity;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Estimator;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Readiness;
+use oer_chips_esp32s31_testing_models::phy::iq_estimator::Signal;
+use oer_chips_esp32s31_testing_models::phy::pbus::Pbus;
+use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
+use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
@@ -512,7 +518,10 @@ fn pbus_holds_each_point_s_last_value_and_its_scripted_results() {
     });
     let pbus: &Pbus = &log.answers().fe.pbus;
     assert_eq!(
-        (pbus.forced(LEVEL), pbus.forced(other)),
+        (
+            pbus.forced(LEVEL.selector, LEVEL.path),
+            pbus.forced(other.selector, other.path)
+        ),
         (Some(0x1a5), None)
     );
     // Unscripted, the results read as written.
