@@ -1,24 +1,24 @@
 //! The CPU clock profile of an image, brought up once by the bootstrap.
 //!
 //! A profile names the CPU root clock, the PLL that root needs (if any), the
-//! divider of every branch the root feeds and the rates they give. Bringing
-//! it up:
+//! divider of every branch the root feeds and the rates they give. The
+//! clock's owner takes the clock as an earlier stage left it running (the
+//! ROM, or the vendor's loader), and compares every word it owns with the
+//! profile: the root, the dividers and the PLL's configuration.
 //!
-//! 1. reads the live root. When the CPU already runs from the profile's root
-//!    the PLL is never recalibrated, since that would disturb the clock the
-//!    CPU runs on; its configuration must read back as the profile's, or the
-//!    boot fails. Otherwise the PLL is configured, powered (the immediate
-//!    ties and gate, then the PMU's active state), calibrated (a
-//!    boot wait for its calibration's end, then the fixed settle its source
-//!    states) and its calibration stopped;
-//! 2. stages the root selection and every divider, then applies them all
-//!    with one update (started once no update runs) and waits for it to
-//!    complete, so no branch
-//!    runs over its limit between two partial updates;
-//! 3. reads the root and the dividers back.
-//!
-//! When the root and the dividers already read as the profile's, nothing is
-//! written.
+//! - Equal: nothing is written.
+//! - Different: the one set-up runs from its start, whatever was found:
+//!   1. the CPU to the chip's reset clock (its root and dividers as the
+//!      reset leaves them, the crystal undivided on this family), applied
+//!      with one update, so that no PLL feeds the CPU while it is set up;
+//!   2. the PLL configured, powered (the immediate ties and gate, then the
+//!      PMU's active state), calibrated (a boot wait for its calibration's
+//!      end, then the fixed settle its source states) and its calibration
+//!      stopped;
+//!   3. the profile's root and every divider staged and applied with one
+//!      update (started once no update runs), waited for to complete, so
+//!      no branch runs over its limit between two partial updates;
+//!   4. the root and the dividers read back.
 //!
 //! SOURCE: ESP-IDF 4d80c1b2
 //! `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:175-195,422-478,599-605`
@@ -131,11 +131,6 @@ pub struct ClockWaits {
 /// Why the CPU clock did not reach its profile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ClockFailure {
-    /// The root selector holds a code the chip does not name.
-    UnknownRoot,
-    /// The CPU runs from the profile's PLL, but the PLL reads another
-    /// configuration; recalibrating it under the CPU is refused.
-    LivePllMismatch,
     /// The root or the dividers read back otherwise after the update.
     Readback,
 }
@@ -144,51 +139,105 @@ impl ClockFailure {
     /// The `reason=` word of the failure line.
     pub const fn reason(self) -> &'static str {
         match self {
-            Self::UnknownRoot => "clock-root-unknown",
-            Self::LivePllMismatch => "clock-live-pll",
             Self::Readback => "clock-readback",
         }
     }
 }
 
-/// Bring the CPU clock to `profile` under `deadline` and return its rates.
+/// What the clock's owner found and did.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockStart {
+    /// Every word was the profile's: nothing was written.
+    Kept,
+    /// A word differed: the one set-up ran from the reset clock.
+    SetUp,
+}
+
+impl ClockStart {
+    /// The word of the boot line.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Kept => "kept",
+            Self::SetUp => "set-up",
+        }
+    }
+}
+
+/// The CPU clock brought to its profile: its rates and how.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BroughtUp {
+    pub rates: ClockRates,
+    pub start: ClockStart,
+}
+
+/// The chip's CPU clock as its reset leaves it: the root and the dividers
+/// the set-up starts from.
+pub trait ResetClock: CpuClockRegisters {
+    /// The reset's root.
+    const RESET_ROOT: Self::Root;
+    /// The reset's dividers.
+    const RESET_DIVIDERS: Self::Dividers;
+}
+
+/// Bring the CPU clock to `profile` under `deadline`: nothing written when
+/// every word is the profile's, else the one set-up from the reset clock.
 pub fn bring_up<R, A, C>(
     registers: &mut R,
     active: &mut A,
     profile: CpuClockProfile<R::Root, R::Dividers, R::Target>,
     waits: ClockWaits,
     deadline: &BootDeadline<'_, C>,
-) -> Result<ClockRates, BootFailure>
+) -> Result<BroughtUp, BootFailure>
 where
-    R: CpuClockRegisters + ClockUpdate + PllRegisters + PllPower,
+    R: ResetClock + ClockUpdate + PllRegisters + PllPower,
     A: ActivePllPower,
     C: Clock + ?Sized,
 {
-    let live = registers
-        .root(Access::new())
-        .ok_or(ClockFailure::UnknownRoot)?;
+    let wanted = registers.root(Access::new()) == Some(profile.root)
+        && registers.dividers(Access::new()) == profile.dividers
+        && profile
+            .pll
+            .is_none_or(|target| registers.target(Access::new()) == target);
+    if wanted {
+        return Ok(BroughtUp {
+            rates: profile.rates,
+            start: ClockStart::Kept,
+        });
+    }
+    apply(registers, R::RESET_ROOT, R::RESET_DIVIDERS, waits, deadline)?;
     if let Some(target) = profile.pll {
-        if live == profile.root {
-            if registers.target(Access::new()) != target {
-                return Err(ClockFailure::LivePllMismatch.into());
-            }
-        } else {
-            calibrate(registers, active, target, waits, deadline)?;
-        }
+        calibrate(registers, active, target, waits, deadline)?;
     }
-    if live != profile.root || registers.dividers(Access::new()) != profile.dividers {
-        registers.stage(Access::new(), profile.root, profile.dividers);
-        deadline.poll(waits.update, || registers.start_update(Access::new()).ok())?;
-        deadline.poll(waits.update, || {
-            (!registers.update_pending(Access::new())).then_some(())
-        })?;
-    }
+    apply(registers, profile.root, profile.dividers, waits, deadline)?;
     if registers.root(Access::new()) != Some(profile.root)
         || registers.dividers(Access::new()) != profile.dividers
     {
         return Err(ClockFailure::Readback.into());
     }
-    Ok(profile.rates)
+    Ok(BroughtUp {
+        rates: profile.rates,
+        start: ClockStart::SetUp,
+    })
+}
+
+/// Stage `root` and `dividers` and apply them with one update, waited for.
+fn apply<R, C>(
+    registers: &mut R,
+    root: R::Root,
+    dividers: R::Dividers,
+    waits: ClockWaits,
+    deadline: &BootDeadline<'_, C>,
+) -> Result<(), BootFailure>
+where
+    R: CpuClockRegisters + ClockUpdate,
+    C: Clock + ?Sized,
+{
+    registers.stage(Access::new(), root, dividers);
+    deadline.poll(waits.update, || registers.start_update(Access::new()).ok())?;
+    deadline.poll(waits.update, || {
+        (!registers.update_pending(Access::new())).then_some(())
+    })?;
+    Ok(())
 }
 
 fn calibrate<R, A, C>(
