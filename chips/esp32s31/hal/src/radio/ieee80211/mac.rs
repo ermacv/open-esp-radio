@@ -29,7 +29,9 @@ use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
 use oer_portable_memory::PreparedTxDma;
 use oer_portable_settle::SettleLimit;
 
-use crate::radio::ieee80211::registers::{WifiRadioRegisters, WifiRxDmaRegisters};
+use crate::radio::ieee80211::registers::{
+    Chip, MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters,
+};
 
 /// Complete identity of one hardware MAC interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,15 +279,23 @@ pub(crate) fn request_stop<K: oer_portable_settle::SettleCounter + ?Sized>(
 /// It borrows the Wi-Fi MAC registers alone and exposes neither them nor
 /// `Deref`. LMAC code can request only the finite operations defined here;
 /// shared radio registers are reached through the radio domain instead.
-pub struct WifiMacHal<'registers> {
-    registers: &'registers mut WifiRadioRegisters,
+pub struct WifiMacHal<'registers, M: MacPlacement = Chip> {
+    registers: &'registers mut WifiRadioRegisters<M>,
 }
 
-impl<'registers> WifiMacHal<'registers> {
-    pub(crate) fn from_mac(registers: &'registers mut WifiRadioRegisters) -> Self {
+impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
+    pub(crate) fn from_mac(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
         Self { registers }
     }
 
+    /// The MAC's registers, for an operation of this crate that the HAL
+    /// is lent (a transmit chain's start and ends).
+    pub(crate) fn registers(&mut self) -> &mut WifiRadioRegisters<M> {
+        self.registers
+    }
+}
+
+impl<'registers> WifiMacHal<'registers> {
     fn pac(&self) -> &WifiRadioRegisters {
         self.registers
     }

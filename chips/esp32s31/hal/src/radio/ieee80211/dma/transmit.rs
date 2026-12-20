@@ -39,9 +39,10 @@ use oer_portable_settle::SettleCounter;
 use crate::layouts::{DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorControl};
 use crate::radio::ieee80211::dma::descriptor::{TxDescriptor, tx_owned_word};
 use crate::radio::ieee80211::dma::space::DmaSpace;
+use crate::radio::ieee80211::mac::WifiMacHal;
 use crate::radio::ieee80211::registers::{
     MacHtAmpduCompletionObservation, MacPlacement, MacTxAbortCause, MacTxAbortOutcome,
-    MacTxCompletionObservation, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters,
+    MacTxCompletionObservation, MacTxDetachStuck, MacTxProgram,
 };
 use crate::radio::ieee80211::tx_frame::{
     TX_ENTRY_BYTES, TxCapacity, TxEntry, TxFrame, TxFrameRefused,
@@ -365,7 +366,7 @@ where
     /// the queue is idle), so the chain's head is that seat's descriptor.
     pub fn start<M: MacPlacement>(
         &mut self,
-        registers: &mut WifiRadioRegisters<M>,
+        mac: &mut WifiMacHal<'_, M>,
         idle: &TxIdle<Q>,
         first: &TxHeld<B, Q, N>,
         program: MacTxProgram,
@@ -400,7 +401,7 @@ where
             };
         }
         let head = *first.at.entry(&self.table.links);
-        registers.start_chain_mac_tx(Q::INDEX, head, program);
+        mac.registers().start_chain_mac_tx(Q::INDEX, head, program);
         TxBusy::new()
     }
 
@@ -408,11 +409,11 @@ where
     /// the proof the detach takes.
     pub fn completion<M: MacPlacement>(
         &mut self,
-        registers: &mut WifiRadioRegisters<M>,
+        mac: &mut WifiMacHal<'_, M>,
         busy: &TxBusy<Q>,
     ) -> Option<(MacTxCompletionObservation, TxCompleted<Q>)> {
         let TxBusy { .. } = busy;
-        let observation = registers.take_mac_tx_completion(Q::INDEX)?;
+        let observation = mac.registers().take_mac_tx_completion(Q::INDEX)?;
         Some((
             observation,
             TxCompleted {
@@ -425,11 +426,11 @@ where
     /// if its edge is pending, with the proof the detach takes.
     pub fn block_ack_completion<M: MacPlacement>(
         &mut self,
-        registers: &mut WifiRadioRegisters<M>,
+        mac: &mut WifiMacHal<'_, M>,
         busy: &TxBusy<Q>,
     ) -> Option<(MacHtAmpduCompletionObservation, TxCompleted<Q>)> {
         let TxBusy { .. } = busy;
-        let observation = registers.take_mac_block_ack_completion(Q::INDEX)?;
+        let observation = mac.registers().take_mac_block_ack_completion(Q::INDEX)?;
         Some((
             observation,
             TxCompleted {
@@ -448,13 +449,13 @@ where
     /// reset, and the caller keeps the busy right.
     pub fn detach<M: MacPlacement>(
         &mut self,
-        registers: &mut WifiRadioRegisters<M>,
+        mac: &mut WifiMacHal<'_, M>,
         busy: &TxBusy<Q>,
         completed: TxCompleted<Q>,
     ) -> Result<TxIdle<Q>, MacTxDetachStuck> {
         let TxCompleted { .. } = completed;
         let TxBusy { .. } = busy;
-        registers.detach_completed_mac_tx(Q::INDEX)?;
+        mac.registers().detach_completed_mac_tx(Q::INDEX)?;
         self.release(|lent, span| {
             #[expect(
                 unsafe_code,
@@ -481,13 +482,16 @@ where
     /// seat held again and the idle right.
     pub fn abort<M: MacPlacement, K: SettleCounter + ?Sized>(
         &mut self,
-        registers: &mut WifiRadioRegisters<M>,
+        mac: &mut WifiMacHal<'_, M>,
         busy: &TxBusy<Q>,
         cause: MacTxAbortCause,
         counter: &K,
     ) -> TxAborted<Q> {
         let TxBusy { .. } = busy;
-        match registers.abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ()) {
+        match mac
+            .registers()
+            .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
+        {
             MacTxAbortOutcome::Aborted(()) => {
                 self.release(|lent, span| {
                     #[expect(

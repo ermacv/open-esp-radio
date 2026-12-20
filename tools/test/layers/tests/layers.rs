@@ -5674,7 +5674,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/descriptor.rs", 363, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
-    ("radio/ieee80211/dma/transmit.rs", 592, TX_CHAIN_ATOMS),
+    ("radio/ieee80211/dma/transmit.rs", 596, TX_CHAIN_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 213, PHY_DRIVER),

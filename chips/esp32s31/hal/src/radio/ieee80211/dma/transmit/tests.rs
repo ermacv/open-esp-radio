@@ -14,12 +14,13 @@ use super::{
 };
 use crate::layouts::{DmaRef, DmaWindow};
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
+use crate::radio::ieee80211::mac::WifiMacHal;
 use crate::radio::ieee80211::registers::journal::with_mac;
 use crate::radio::ieee80211::registers::tx::model::{MacTransmitQueues, QueueIs};
 use crate::radio::ieee80211::registers::{
     MacInterface, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
     MacPlacement, MacTxAbortCause, MacTxControlFrame, MacTxDetachStuck, MacTxProgram,
-    MacTxProtection, WifiRadioRegisters,
+    MacTxProtection,
 };
 use crate::radio::ieee80211::tx_frame::{TxCapacity, TxEntry, TxFrameRefused};
 use crate::radio::ieee80211::tx_queue::{
@@ -40,21 +41,23 @@ fn journal() -> (Log, RadioMemories) {
     (log, memories)
 }
 
-/// `run` over the MAC's registers on `log`.
+/// The journal's MAC placement over the queues' model.
+type OnJournal<'a> = crate::radio::phy::registers::journal::JournalPlacement<
+    'a,
+    Queues,
+    oer_tools_test_journal::Unmarked,
+>;
+
+/// `run` over the MAC on `log`, lent as the HAL lends it.
 fn on_mac<R>(
     log: &Log,
     memories: RadioMemories,
-    run: impl FnOnce(
-        &mut WifiRadioRegisters<
-            crate::radio::phy::registers::journal::JournalPlacement<
-                '_,
-                Queues,
-                oer_tools_test_journal::Unmarked,
-            >,
-        >,
-    ) -> R,
+    run: impl FnOnce(&mut WifiMacHal<'_, OnJournal<'_>>) -> R,
 ) -> R {
-    with_mac(log, memories, run).expect("each memory holds its block's window")
+    with_mac(log, memories, |registers| {
+        run(&mut WifiMacHal::from_mac(registers))
+    })
+    .expect("each memory holds its block's window")
 }
 
 const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Two;
@@ -216,14 +219,14 @@ fn started<B: Brand<Window = DmaWindow>>(
         || MacTransmitQueues::new(AsWritten),
         |log| {
             let memories = RadioMemories::new(log, 0);
-            busy = Some(on_mac(log, memories, |registers| {
-                chain.start(registers, idle, first, program())
+            busy = Some(on_mac(log, memories, |mac| {
+                chain.start(mac, idle, first, program())
             }));
         },
         |log| {
             let memories = RadioMemories::new(log, 0);
-            on_mac(log, memories, |registers| {
-                registers.start_chain_mac_tx(QUEUE, head, program());
+            on_mac(log, memories, |mac| {
+                mac.registers().start_chain_mac_tx(QUEUE, head, program());
             });
         },
     );
@@ -231,14 +234,14 @@ fn started<B: Brand<Window = DmaWindow>>(
     busy.expect("started")
 }
 
-/// The chain's start on `registers`.
+/// The chain's start on `mac`.
 fn start<B: Brand<Window = DmaWindow>, M: MacPlacement>(
     chain: &mut Chain<B>,
-    registers: &mut WifiRadioRegisters<M>,
+    mac: &mut WifiMacHal<'_, M>,
     idle: &TxIdle<Queue2>,
     first: &Held<B>,
 ) -> TxBusy<Queue2> {
-    chain.start(registers, idle, first, program())
+    chain.start(mac, idle, first, program())
 }
 
 /// The three other queues' rights retired with their parts of the reset.
@@ -430,24 +433,24 @@ fn the_detach_after_a_completion_holds_every_frame_again_for_another_start() {
     let held = hold(&mut chain, handle, 8, 10, 0x5a);
     let (log, memories) = journal();
     let queues = log.answers();
-    let idle = on_mac(&log, memories, |registers| {
-        let busy = start(&mut chain, registers, &idle, &held);
+    let idle = on_mac(&log, memories, |mac| {
+        let busy = start(&mut chain, mac, &idle, &held);
         assert_eq!(queues.is(QUEUE), QueueIs::Published);
         queues.take_on_air(QUEUE);
         // No completion while the chain is on the air.
-        assert!(chain.completion(registers, &busy).is_none());
+        assert!(chain.completion(mac, &busy).is_none());
         queues.end(QUEUE);
-        let (_, completed) = chain.completion(registers, &busy).expect("ended");
-        let idle = chain.detach(registers, &busy, completed).expect("let go");
+        let (_, completed) = chain.completion(mac, &busy).expect("ended");
+        let idle = chain.detach(mac, &busy, completed).expect("let go");
         assert_eq!(queues.is(QUEUE), QueueIs::Idle);
         // Held again: a second start lends the same frame from the same
         // entry.
-        let busy = start(&mut chain, registers, &idle, &held);
+        let busy = start(&mut chain, mac, &idle, &held);
         assert_eq!(words(&chain)[0].0, ARENA_BASE);
         queues.take_on_air(QUEUE);
         queues.end(QUEUE);
-        let (_, completed) = chain.completion(registers, &busy).expect("ended");
-        chain.detach(registers, &busy, completed).expect("let go")
+        let (_, completed) = chain.completion(mac, &busy).expect("ended");
+        chain.detach(mac, &busy, completed).expect("let go")
     });
     assert_eq!(queues.publications(QUEUE), 2);
     // Given back, the handle is the one held: its span and its bytes.
@@ -470,14 +473,14 @@ fn a_stuck_detach_keeps_the_chain_lent_and_its_right_busy() {
     let held = hold(&mut chain, handle, 8, 10, 0x5a);
     let (log, memories) = journal();
     let queues = log.answers();
-    let busy = on_mac(&log, memories, |registers| {
-        let busy = start(&mut chain, registers, &idle, &held);
+    let busy = on_mac(&log, memories, |mac| {
+        let busy = start(&mut chain, mac, &idle, &held);
         queues.take_on_air(QUEUE);
         queues.end(QUEUE);
         queues.stick(QUEUE);
-        let (_, completed) = chain.completion(registers, &busy).expect("ended");
+        let (_, completed) = chain.completion(mac, &busy).expect("ended");
         assert_eq!(
-            chain.detach(registers, &busy, completed).err(),
+            chain.detach(mac, &busy, completed).err(),
             Some(MacTxDetachStuck)
         );
         busy
@@ -504,18 +507,16 @@ fn an_abort_releases_only_when_it_found_the_queue_valid() {
     // The run's time: each sample a microsecond on, so the abort's settle
     // ends.
     let counter = log.time();
-    let (busy, held) = on_mac(&log, memories, |registers| {
-        let busy = start(&mut chain, registers, &idle, &held);
+    let (busy, held) = on_mac(&log, memories, |mac| {
+        let busy = start(&mut chain, mac, &idle, &held);
         // A timeout-edge abort without its edge writes nothing.
-        let TxAborted::NoEdge =
-            chain.abort(registers, &busy, MacTxAbortCause::TimeoutEdge, &counter)
+        let TxAborted::NoEdge = chain.abort(mac, &busy, MacTxAbortCause::TimeoutEdge, &counter)
         else {
             panic!("no edge")
         };
         assert_eq!(queues.is(QUEUE), QueueIs::Published);
         // Published and not yet on the air: VALID set, the abort releases.
-        let TxAborted::Released(idle) =
-            chain.abort(registers, &busy, MacTxAbortCause::Forced, &counter)
+        let TxAborted::Released(idle) = chain.abort(mac, &busy, MacTxAbortCause::Forced, &counter)
         else {
             panic!("aborted")
         };
@@ -535,10 +536,9 @@ fn an_abort_releases_only_when_it_found_the_queue_valid() {
             Err((refused, _)) => panic!("{refused:?}"),
         };
         // On the air: VALID clear, the abort leaves the chain lent.
-        let busy = start(&mut chain, registers, &idle, &held);
+        let busy = start(&mut chain, mac, &idle, &held);
         queues.take_on_air(QUEUE);
-        let TxAborted::OnAir = chain.abort(registers, &busy, MacTxAbortCause::Forced, &counter)
-        else {
+        let TxAborted::OnAir = chain.abort(mac, &busy, MacTxAbortCause::Forced, &counter) else {
             panic!("on the air")
         };
         assert_eq!(queues.is(QUEUE), QueueIs::OnAir);
@@ -562,9 +562,7 @@ fn taken_apart_after_the_reset_every_frame_goes_home() {
     let second = handles.remove(0);
     let first = hold(&mut chain, first, 8, 4, 0x01);
     let (log, memories) = journal();
-    let busy = on_mac(&log, memories, |registers| {
-        start(&mut chain, registers, &idle, &first)
-    });
+    let busy = on_mac(&log, memories, |mac| start(&mut chain, mac, &idle, &first));
     // A frame held after the start stays the CPU's, beside the lent one.
     let second = hold(&mut chain, second, 8, 4, 0x02);
     let mut home = Vec::new();
