@@ -13,8 +13,7 @@
 //! - [`system_timer`]: the SYSTIMER counter and comparators;
 //! - [`timg0_alarm`]: TIMG0 timer 0 as a one-shot alarm;
 //! - [`timg1_alarm`]: TIMG1 timer 0 as a one-shot alarm;
-//! - [`usb_serial_jtag`]: the USB Serial/JTAG console;
-//! - [`watchdog`]: the timer groups' and RTC watchdogs.
+//! - [`usb_serial_jtag`]: the USB Serial/JTAG console.
 
 pub mod aes;
 pub mod aes_dma;
@@ -28,4 +27,3 @@ pub mod temperature_sensor;
 pub mod timg0_alarm;
 pub mod timg1_alarm;
 pub mod usb_serial_jtag;
-pub mod watchdog;

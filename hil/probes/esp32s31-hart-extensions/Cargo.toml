@@ -20,6 +20,7 @@ oer-chips-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/board" }
+oer-chips-esp32s31-drivers-watchdog = { path = "../../../chips/esp32s31/drivers/watchdog" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-family-platform-runtime = { path = "../../../chips/family/platform/runtime" }
 oer-chips-esp32s31-platform-runtime = { path = "../../../chips/esp32s31/platform/runtime" }

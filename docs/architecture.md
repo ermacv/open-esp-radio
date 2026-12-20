@@ -80,8 +80,9 @@ over register ports implemented by the HAL's owned boot parts. `oer-chips-esp32s
 S31 profiles, including the generated LP-fast source. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
-claim/console/time startup through the deadline, LP-fast and SoC, watchdog
-takeover, the slow clock's measurement (the chip's `drivers/slow-clock` on
+claim/console/time startup through the deadline, LP-fast and SoC, the
+watchdogs' takeover (the chip's `drivers/watchdog` on the timer groups' and
+the LP watchdog block's IP devices), the slow clock's measurement (the chip's `drivers/slow-clock` on
 timer group zero's frequency counter and its target word) and brownout
 (the chip's `drivers/brownout` on the detector's IP
 block and the analog bus's master), the flash take, the CPU clock (the chip's
@@ -92,8 +93,9 @@ through the final RTC disable and jump. The S31 boot binding supplies its
 The order, reports and common deadline remain unchanged.
 
 The family boot adoption driver accepts the existing CPU rate and permanent
-MPLL reference, installs the console/core/debug owners and arms the runtime
-watchdogs before publishing interrupt owners. Both HAL root splits return
+MPLL reference, installs the console/core/debug owners and runs the chip's
+arming step of the runtime watchdogs, which the chip composition's binding
+gives (the chip's `drivers/watchdog`), before publishing interrupt owners. Both HAL root splits return
 unstarted owners without startup effects. The platform-runtime adoption runner
 uses that driver through the chip composition's binding, then reports retained
 records, adopts the board's existing mapping through the platform-layout contract
@@ -368,11 +370,7 @@ platform, interrupt table) besides it; `oer-tools-test-layers`
 checks these direct dependencies. Every HIL image is an image on the entry;
 `oer-tools-test-layers` checks that each depends on it. Probes select their
 entries, priorities and task spawning through the compositions directly.
-These crates are outside the sans-IO layer. `oer-chips-family-drivers-watchdog` is
-also a platform owner: it owns hardware reset arming and the affine
-system-deadline lease. Its `policy` contains only the deadline's policy,
-taking time observations and returning typed completion errors; it owns no
-hardware or reset callback. The sans-IO rules forbid unsafe
+These crates are outside the sans-IO layer. The sans-IO rules forbid unsafe
 code, runtime panic paths and dependencies on fatal, reset, retained-record,
 HAL, PAC or mmio owners. Errors cross the boundary as typed values; the
 image or HAL owner decides when to reset ([unsafe boundaries](unsafe.md)).

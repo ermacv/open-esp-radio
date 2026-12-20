@@ -1,11 +1,6 @@
 //! Adoption of an already initialized platform, without cold boot or a
 //! platform-runtime dependency. Isolated verifier sessions use this same API.
 
-use oer_chips_family_drivers_watchdog::{
-    ArmedRtcWatchdog, MainWatchdog, MainWatchdogEnable, MainWatchdogRegisters, MicrosecondTick,
-    RtcWatchdog, RtcWatchdogArm, StoppedMainWatchdog, SuperWatchdog, SuperWatchdogRegisters,
-};
-
 /// Accept only the mapping the staged entry proves is already in use.
 /// The board implementation performs no reset, remap or clock programming.
 /// This contract belongs to platform-layout, not to the staged runtime.
@@ -84,72 +79,6 @@ pub fn adopt_cpu_clock<C: CpuClock>(clock: C) -> Result<CpuHz, UnsupportedCpuClo
     }
 }
 
-/// The clock of TIMG0 T0, independent of its watchdog clock and group reset.
-pub trait Timer0Clock: MainWatchdogEnable {
-    fn start_timer0_clock(&mut self);
-}
-
-/// The owned clock/reset words of the runtime's system-deadline watchdog.
-pub trait Main1Clock: MainWatchdogRegisters {
-    fn start_clock(&mut self);
-}
-
-/// Chip settings, unchanged from the runtime's watchdog configuration.
-#[derive(Clone, Copy)]
-pub struct WatchdogProfile {
-    pub tick: MicrosecondTick,
-    pub rtc_stage0_hold: u32,
-}
-
-/// Unstarted watchdog owners; constructing this performs no writes.
-pub struct WatchdogParts<M0, M1, R, S> {
-    pub main0: M0,
-    pub main1: M1,
-    pub rtc: R,
-    pub super_watchdog: S,
-}
-
-/// Runtime watchdog owners, with the RTC reset backstop armed.
-pub struct Watchdogs<
-    M0: MainWatchdogEnable,
-    M1: MainWatchdogRegisters,
-    R: RtcWatchdogArm,
-    S: SuperWatchdogRegisters,
-> {
-    pub main0: StoppedMainWatchdog<M0>,
-    pub main1: MainWatchdog<M1>,
-    pub rtc: ArmedRtcWatchdog<R>,
-    pub super_watchdog: SuperWatchdog<S>,
-}
-
-/// Start the existing timer clocks, stop both main watchdogs and arm the RTC.
-/// The super watchdog remains as the bootstrap left it, fed by hardware.
-pub fn arm_watchdogs<M0, M1, R, S>(
-    parts: WatchdogParts<M0, M1, R, S>,
-    profile: WatchdogProfile,
-) -> Watchdogs<M0, M1, R, S>
-where
-    M0: Timer0Clock,
-    M1: Main1Clock,
-    R: RtcWatchdogArm,
-    S: SuperWatchdogRegisters,
-{
-    let WatchdogParts {
-        mut main0,
-        mut main1,
-        rtc,
-        super_watchdog,
-    } = parts;
-    main0.start_timer0_clock();
-    main1.start_clock();
-    Watchdogs {
-        main0: StoppedMainWatchdog::new(main0),
-        main1: MainWatchdog::new(main1, profile.tick),
-        rtc: RtcWatchdog::new(rtc).arm_rtc_reset(profile.rtc_stage0_hold),
-        super_watchdog: SuperWatchdog::new(super_watchdog),
-    }
-}
-
 /// Hardware adapters supplied by the chip. Each method transfers its exact
 /// affine owners; this driver owns the order, including the watchdog window.
 pub trait Port: Sized {
@@ -158,13 +87,11 @@ pub trait Port: Sized {
     type CoreControl;
     type Debug;
     type Resources;
-    type Main0: Timer0Clock;
-    type Main1: Main1Clock;
-    type Rtc: RtcWatchdogArm;
-    type Super: SuperWatchdogRegisters;
+    /// The watchdogs as the reset's claim splits them, not yet written.
+    type Watchdogs;
+    /// The watchdogs as the arming step gives them.
+    type ArmedWatchdogs;
     type Output;
-
-    const WATCHDOGS: WatchdogProfile;
 
     fn install_console(console: Self::Console) -> Result<(), InitError>;
     fn install_core_control(core: Self::CoreControl) -> Result<(), InitError>;
@@ -173,7 +100,7 @@ pub trait Port: Sized {
     /// owners after watchdog arming. No cold-start register owner is returned.
     fn finish(
         resources: Self::Resources,
-        watchdogs: Watchdogs<Self::Main0, Self::Main1, Self::Rtc, Self::Super>,
+        watchdogs: Self::ArmedWatchdogs,
         cpu: CpuHz,
     ) -> Self::Output;
 }
@@ -185,7 +112,7 @@ pub struct Owners<P: Port> {
     pub console: P::Console,
     pub core_control: P::CoreControl,
     pub debug: P::Debug,
-    pub watchdogs: WatchdogParts<P::Main0, P::Main1, P::Rtc, P::Super>,
+    pub watchdogs: P::Watchdogs,
     pub resources: P::Resources,
 }
 
@@ -211,10 +138,16 @@ impl InitError {
     }
 }
 
-/// Adopt existing clocks and install runtime owners in the original order.
-/// This neither resets/remaps PSRAM nor starts a second cold boot. The output
-/// is hardware for a session or a staged runner, not a staged `Runtime`.
-pub fn initialize<P: Port>(owners: Owners<P>) -> Result<P::Output, InitError> {
+/// Adopt existing clocks and install runtime owners in the original order:
+/// the CPU clock's sample, the console, the core control and the debug
+/// status, then `arm_watchdogs`, the chip's arming step, then the port's
+/// finish. This neither resets/remaps PSRAM nor starts a second cold boot.
+/// The output is hardware for a session or a staged runner, not a staged
+/// `Runtime`. A refusal before the arming leaves the watchdogs unwritten.
+pub fn initialize<P: Port>(
+    owners: Owners<P>,
+    arm_watchdogs: impl FnOnce(P::Watchdogs) -> P::ArmedWatchdogs,
+) -> Result<P::Output, InitError> {
     let Owners {
         cpu_clock,
         console,
@@ -227,7 +160,7 @@ pub fn initialize<P: Port>(owners: Owners<P>) -> Result<P::Output, InitError> {
     P::install_console(console)?;
     P::install_core_control(core_control)?;
     P::publish_debug_status(debug)?;
-    let watchdogs = arm_watchdogs(watchdogs, P::WATCHDOGS);
+    let watchdogs = arm_watchdogs(watchdogs);
     Ok(P::finish(resources, watchdogs, cpu))
 }
 

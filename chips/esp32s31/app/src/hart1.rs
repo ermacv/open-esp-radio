@@ -76,9 +76,7 @@ const BOOTED_WAIT: BootWait = const {
 /// watchdog the runtime armed.
 const BOOTED_BUDGET: BootBudget = match BootBudget::below(
     oer_portable_time::Duration::from_millis(100),
-    oer_portable_time::Duration::from_millis(
-        oer_chips_esp32s31_hal::peripherals::watchdog::RTC_WATCHDOG_BUDGET_MS,
-    ),
+    oer_chips_esp32s31_drivers_watchdog::RTC_WATCHDOG_BUDGET,
 ) {
     Some(budget) => budget,
     None => panic!("the group's budget lies below the RTC watchdog"),

@@ -212967,6 +212967,49 @@ pub mod rtc_wdt {
         /// Positioned bits of `WDT_STG0`.
         pub const WDT_STG0_MASK: u32 = 0x70000000;
 
+        /// The declared values of the `WDT_STG0` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum WdtStg0 {
+            Off = 0x0,
+            Interrupt = 0x1,
+            ResetCpu = 0x2,
+            ResetSystem = 0x3,
+            ResetRtc = 0x4,
+        }
+
+        impl WdtStg0 {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<3> {
+                match self {
+                    WdtStg0::Off => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    WdtStg0::Interrupt => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    WdtStg0::ResetCpu => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    WdtStg0::ResetSystem => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    WdtStg0::ResetRtc => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<28>(0)
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<3>) -> Option<Self> {
+                match bits.get() {
+                    0x0 => Some(Self::Off),
+                    0x1 => Some(Self::Interrupt),
+                    0x2 => Some(Self::ResetCpu),
+                    0x3 => Some(Self::ResetSystem),
+                    0x4 => Some(Self::ResetRtc),
+                    _ => None,
+                }
+            }
+        }
+
         /// Width of `WDT_EN` in bits.
         pub const WDT_EN_WIDTH: u32 = 1;
         /// Lowest bit of `WDT_EN` in the register's word.
@@ -213043,6 +213086,12 @@ pub mod rtc_wdt {
                 oer_portable_bounded::bits::U32::<3>::field::<28>(self.0)
             }
 
+            /// The `WDT_STG0` field as its declared value, if it is one.
+            #[inline]
+            pub const fn wdt_stg0_variant(self) -> Option<WdtStg0> {
+                WdtStg0::from_bits(oer_portable_bounded::bits::U32::<3>::field::<28>(self.0))
+            }
+
             /// RTC watchdog enable.
             #[inline]
             pub const fn wdt_en(self) -> bool {
@@ -213114,6 +213163,12 @@ pub mod rtc_wdt {
             #[inline]
             pub const fn wdt_stg0(&self) -> oer_portable_bounded::bits::U32<3> {
                 oer_portable_bounded::bits::U32::<3>::field::<28>(self.0)
+            }
+
+            /// The `WDT_STG0` field as its declared value, if it is one.
+            #[inline]
+            pub const fn wdt_stg0_variant(&self) -> Option<WdtStg0> {
+                WdtStg0::from_bits(oer_portable_bounded::bits::U32::<3>::field::<28>(self.0))
             }
 
             /// RTC watchdog enable.
@@ -213253,8 +213308,8 @@ pub mod rtc_wdt {
 
             /// Set `WDT_STG0`.
             #[inline]
-            pub fn set_wdt_stg0(&mut self, value: oer_portable_bounded::bits::U32<3>) -> &mut Self {
-                self.0 = value.place::<28>(self.0);
+            pub fn set_wdt_stg0(&mut self, value: WdtStg0) -> &mut Self {
+                self.0 = value.bits().place::<28>(self.0);
                 self
             }
 
@@ -213579,14 +213634,6 @@ pub mod rtc_wdt {
             }
         }
 
-        /// A named value of the `WDT_WKEY` field, written as the field's value.
-        impl From<WdtWkey> for u32 {
-            #[inline]
-            fn from(value: WdtWkey) -> Self {
-                value.bits().get()
-            }
-        }
-
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
@@ -213623,8 +213670,8 @@ pub mod rtc_wdt {
 
             /// Set `WDT_WKEY`.
             #[inline]
-            pub fn set_wdt_wkey(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
+            pub fn set_wdt_wkey(&mut self, value: WdtWkey) -> &mut Self {
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -213847,15 +213894,55 @@ pub mod rtc_wdt {
         /// Positioned bits of `SWD_WKEY`.
         pub const SWD_WKEY_MASK: u32 = 0xffffffff;
 
+        /// The declared values of the `SWD_WKEY` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum SwdWkey {
+            Unlock = 0x50d83aa1,
+            Lock = 0x0,
+        }
+
+        impl SwdWkey {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    SwdWkey::Unlock => oer_portable_bounded::bits::U32::constant::<0x50d83aa1>(),
+                    SwdWkey::Lock => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<0>(0)
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
+                    0x50d83aa1 => Some(Self::Unlock),
+                    0x0 => Some(Self::Lock),
+                    _ => None,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Write key; 0x50D83AA1 unlocks.
+            /// Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_RTC_WDT, rwdt_ll.h:25-27,275-278.
             #[inline]
             pub const fn swd_wkey(self) -> u32 {
                 self.0
+            }
+
+            /// The `SWD_WKEY` field as its declared value, if it is one.
+            #[inline]
+            pub const fn swd_wkey_variant(self) -> Option<SwdWkey> {
+                SwdWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -213863,16 +213950,22 @@ pub mod rtc_wdt {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Write key; 0x50D83AA1 unlocks.
+            /// Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_RTC_WDT, rwdt_ll.h:25-27,275-278.
             #[inline]
             pub const fn swd_wkey(&self) -> u32 {
                 self.0
             }
 
+            /// The `SWD_WKEY` field as its declared value, if it is one.
+            #[inline]
+            pub const fn swd_wkey_variant(&self) -> Option<SwdWkey> {
+                SwdWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
+            }
+
             /// Set `SWD_WKEY`.
             #[inline]
-            pub fn set_swd_wkey(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
+            pub fn set_swd_wkey(&mut self, value: SwdWkey) -> &mut Self {
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -314244,15 +314337,55 @@ pub mod timg {
         /// Positioned bits of `WDT_WKEY`.
         pub const WDT_WKEY_MASK: u32 = 0xffffffff;
 
+        /// The declared values of the `WDT_WKEY` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum WdtWkey {
+            Unlock = 0x50d83aa1,
+            Lock = 0x0,
+        }
+
+        impl WdtWkey {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<32> {
+                match self {
+                    WdtWkey::Unlock => oer_portable_bounded::bits::U32::constant::<0x50d83aa1>(),
+                    WdtWkey::Lock => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<0>(0)
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<32>) -> Option<Self> {
+                match bits.get() {
+                    0x50d83aa1 => Some(Self::Unlock),
+                    0x0 => Some(Self::Lock),
+                    _ => None,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks.
+            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT, mwdt_ll.h:233,243.
             #[inline]
             pub const fn wdt_wkey(self) -> u32 {
                 self.0
+            }
+
+            /// The `WDT_WKEY` field as its declared value, if it is one.
+            #[inline]
+            pub const fn wdt_wkey_variant(self) -> Option<WdtWkey> {
+                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
             }
         }
 
@@ -314260,16 +314393,22 @@ pub mod timg {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks.
+            /// Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT, mwdt_ll.h:233,243.
             #[inline]
             pub const fn wdt_wkey(&self) -> u32 {
                 self.0
             }
 
+            /// The `WDT_WKEY` field as its declared value, if it is one.
+            #[inline]
+            pub const fn wdt_wkey_variant(&self) -> Option<WdtWkey> {
+                WdtWkey::from_bits(oer_portable_bounded::bits::U32::<32>::field::<0>(self.0))
+            }
+
             /// Set `WDT_WKEY`.
             #[inline]
-            pub fn set_wdt_wkey(&mut self, value: u32) -> &mut Self {
-                self.0 = value;
+            pub fn set_wdt_wkey(&mut self, value: WdtWkey) -> &mut Self {
+                self.0 = value.bits().get();
                 self
             }
         }
@@ -315264,6 +315403,8 @@ pub mod timg {
     }
 
     /// The `Timg0Wdt` part of `TIMG0`.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct Timg0Wdt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20580000>>(
         oer_portable_mmio::Block<P, Timg0WdtWords>,
@@ -315396,6 +315537,8 @@ pub mod timg {
     }
 
     /// The `Timg1Wdt` part of `TIMG1`.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT.
     #[must_use = "dropping a register owner permanently loses its register authority"]
     pub struct Timg1Wdt<P: oer_portable_mmio::Placement = oer_portable_mmio::Fixed<0x20581000>>(
         oer_portable_mmio::Block<P, Timg1WdtWords>,
@@ -394350,7 +394493,7 @@ pub mod ownership {
         pub lp_aon_reset_cause: super::lp_aonclkrst::LpAonResetCause,
     }
 
-    /// The main watchdogs and clock/reset words of both timer groups, and the RTC and super watchdogs, owned by the watchdog owners. Group reset cannot escape the watchdog owner's lifetime.
+    /// The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/timg), the RTC and super watchdogs (ip/lp-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop.
     pub struct WatchdogPeripherals {
         /// The `Timg0Wdt` part.
         pub timg0_wdt: super::timg::Timg0Wdt,
@@ -394366,7 +394509,7 @@ pub mod ownership {
         pub lp_wdt_swd: super::rtc_wdt::LpWdtSwd,
     }
 
-    /// Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals retains the group clock/reset word.
+    /// Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word.
     pub struct TimerGroup0Peripherals {
         /// The `Timg0Timer0` part.
         pub timg0_timer0: super::timg::Timg0Timer0,
@@ -394374,7 +394517,7 @@ pub mod ownership {
         pub timg0_interrupt_bank: super::timg::Timg0InterruptBank,
     }
 
-    /// Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals retains the group clock/reset word and the group's main watchdog.
+    /// Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word and the group's main watchdog.
     pub struct TimerGroup1Peripherals {
         /// The `Timg1Timer0` part.
         pub timg1_timer0: super::timg::Timg1Timer0,

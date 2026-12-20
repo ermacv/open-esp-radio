@@ -536,7 +536,9 @@ reset = { value = 0x50d83aa1 }
 name = "WDT_WKEY"
 bits = "31:0"
 class = "plain"
-description = "Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks."
+description = "Configures a different value than its reset value to enable write protection. Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_TIMG_WDT, mwdt_ll.h:233,243."
+values = [{ name = "UNLOCK", value = 0x50d83aa1, sources = ["ESP_IDF_4D59230D_S31_TIMG_WDT"] }, { name = "LOCK", value = 0, sources = ["ESP_IDF_4D59230D_S31_TIMG_WDT"] }]
+write-values-only = true
 
 [[registers]]
 name = "RTCCALICFG"

@@ -9,12 +9,10 @@ use oer_portable_embassy_time::EmbassyClock;
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_esp32s31_platform_runtime::crypto::AesEngine;
+use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::system::cores::Cores;
 use oer_chips_esp32s31_hal::peripherals::aes::{AesInterrupt, AesParts};
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag;
-use oer_chips_esp32s31_hal::peripherals::watchdog::{
-    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters,
-};
 use oer_chips_esp32s31_hal::peripherals::{
     software_interrupt::{FromCpu0Irq, FromCpu1Irq},
     system_timer::{SystimerAlarm0, SystimerAlarm1},
@@ -54,7 +52,7 @@ type Hart1Executor = InterruptExecutor<Esp32s31, 1>;
 oer_chips_family_platform_executor::tasks! {
     /// The boot hart's tasks.
     Tasks: Executor<Esp32s31, 0> {
-        rtc_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_rtc_watchdog;
+        rtc_watchdog(watchdog: ArmedRtcWatchdog) = feed_rtc_watchdog;
         supervise(supervisor: LivenessSupervisor) = supervise_hart1;
         check(peers: Peers) = check_hart1;
     }
@@ -611,9 +609,8 @@ const AES_KIND: u32 = 0x0ae5;
 
 /// Feed the RTC watchdog for good: the image resets when this executor
 /// stops polling.
-async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) {
-    let period = oer_portable_time::Duration::from_millis(RTC_WATCHDOG_FEED_PERIOD_MS);
-    match watchdog.feed_every(&EmbassyClock, period).await {}
+async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog) {
+    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
 /// Retain and report a failed boot step before explicitly resetting the image.

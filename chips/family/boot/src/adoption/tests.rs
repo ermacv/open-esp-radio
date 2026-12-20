@@ -6,16 +6,16 @@ use std::vec;
     reason = "the staged runner uses the shared fake mapping events"
 )]
 mod support;
-use oer_chips_family_drivers_watchdog::{LOCK, WRITE_KEY};
 use oer_portable_time::Duration;
-use support::{Log, Op};
+use support::{Log, Op, arm};
 
 #[test]
-fn adoption_preserves_order_owners_watchdog_words_and_the_unarmed_window() {
+fn adoption_preserves_order_owners_and_the_unarmed_window() {
     let log = Log::new(None);
-    let mut ready = initialize(log.owners()).unwrap();
+    let ready = initialize(log.owners(), arm).unwrap();
     assert_eq!(ready.resources.id, 15);
     assert!(core::ptr::eq(ready.resources.log, &log));
+    assert_eq!(ready.watchdogs.id, 0);
     assert_eq!(
         log.operations(),
         [
@@ -23,42 +23,15 @@ fn adoption_preserves_order_owners_watchdog_words_and_the_unarmed_window() {
             Op::Console,
             Op::Cores,
             Op::Debug,
-            Op::Timer0Clock,
-            Op::Main1Clock,
-            Op::Key(0, WRITE_KEY),
-            Op::Running(0, false, false),
-            Op::Latch(0),
-            Op::Key(0, LOCK),
-            Op::Key(1, WRITE_KEY),
-            Op::Running(1, false, false),
-            Op::Latch(1),
-            Op::Key(1, LOCK),
-            Op::Key(2, WRITE_KEY),
-            Op::Hold(612_000),
-            Op::Action(oer_chips_family_drivers_watchdog::RtcStageAction::ResetRtc),
-            Op::Feed,
-            Op::Running(2, true, false),
-            Op::Key(2, LOCK),
+            Op::Arm,
             Op::Finish,
         ]
     );
     let events = log.events.borrow();
-    let console = events.iter().find(|(_, op)| *op == Op::Console).unwrap().0;
-    let rtc_enable = events
-        .iter()
-        .find(|(_, op)| *op == Op::Running(2, true, false))
-        .unwrap()
-        .0;
+    let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
     assert_eq!(
-        rtc_enable.checked_duration_since(console),
-        Some(Duration::from_micros(17))
-    );
-    drop(events);
-    log.events.borrow_mut().clear();
-    ready.watchdogs.rtc.feed();
-    assert_eq!(
-        log.operations(),
-        [Op::Key(2, WRITE_KEY), Op::Feed, Op::Key(2, LOCK)]
+        at(Op::Arm).checked_duration_since(at(Op::Console)),
+        Some(Duration::from_micros(3))
     );
 }
 
@@ -76,7 +49,7 @@ fn refused_installation_stops_at_its_original_step_before_any_watchdog_write() {
         ),
     ] {
         let log = Log::new(Some(error));
-        assert!(matches!(initialize(log.owners()), Err(actual) if actual == error));
+        assert!(matches!(initialize(log.owners(), arm), Err(actual) if actual == error));
         assert_eq!(log.operations(), prefix);
     }
     assert_eq!(InitError::ConsoleInstalled.reason(), "console-installed");
@@ -121,7 +94,9 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
 fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
     let log = Log::new(None);
     assert_eq!(
-        initialize(log.owners()).map(|ready| ready.cpu.get()).ok(),
+        initialize(log.owners(), arm)
+            .map(|ready| ready.cpu.get())
+            .ok(),
         Some(160_000_000),
         "the adopted rate reaches the port's output"
     );
@@ -131,7 +106,7 @@ fn an_unsupported_cpu_clock_stops_the_adoption_before_the_console() {
         ..Log::new(None)
     };
     let failure = InitError::CpuClock(UnsupportedCpuClock::UnknownRate);
-    assert!(matches!(initialize(log.owners()), Err(error) if error == failure));
+    assert!(matches!(initialize(log.owners(), arm), Err(error) if error == failure));
     assert_eq!(
         log.operations(),
         [Op::Cpu],

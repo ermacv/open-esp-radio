@@ -1,11 +1,13 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::{
     CacheCounters, ConsoleRegisters, CoreControlRegisters, EfuseRegisters, EntropyRegisters,
-    InterruptBlocks, Mwdt0Registers, RadioHardware, ResetCauseRegisters, RwdtRegisters,
-    SoftwareInterrupts, SwdRegisters, SystemTimer, Timg0AlarmParts, Timg1AlarmParts,
-    Uart0ClockRegisters, WifiInterruptBanks,
+    InterruptBlocks, RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer,
+    Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
 };
 use crate::system::cores;
+use oer_chips_esp32s31_ip_hp_sys_clkrst::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
+use oer_chips_esp32s31_ip_lp_wdt::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
+use oer_chips_esp32s31_ip_timg::{MainWatchdog0, MainWatchdog1};
 use oer_chips_esp32s31_pac::ownership::DebugPeripherals;
 use oer_chips_family_boot::adoption::{self, InitError, Port};
 
@@ -19,6 +21,29 @@ pub struct CoreParts {
 }
 /// Unpublished per-hart debug observers.
 pub struct DebugParts(pub(super) DebugPeripherals);
+
+/// The watchdogs and the timer groups' clock words as the runtime's split
+/// gives them, unwritten: the composition's arming step takes them.
+pub struct WatchdogParts {
+    pub main0: MainWatchdog0,
+    pub main1: MainWatchdog1,
+    pub group0: TimerGroup0Clock,
+    pub group1: TimerGroup1Clock,
+    pub rtc: RtcWatchdog,
+    pub super_watchdog: SuperWatchdog,
+}
+
+/// The watchdogs as the runtime's arming leaves them: both main watchdogs
+/// stopped, timer group one running from its reset, the RTC watchdog
+/// armed, the super watchdog fed by the hardware.
+pub struct Watchdogs {
+    pub main0: MainWatchdog0,
+    pub main1: MainWatchdog1,
+    pub group0: TimerGroup0Clock,
+    pub group1: TimerGroup1Running,
+    pub rtc: ArmedRtcWatchdog,
+    pub super_watchdog: SuperWatchdog,
+}
 
 /// Remaining unstarted resources. Interrupt publication stays after arming.
 pub struct RuntimeResources {
@@ -52,12 +77,7 @@ pub struct PlatformParts {
 pub struct Hardware {
     /// The CPU AES block and its exclusive crypto clock/reset word.
     pub aes: crate::peripherals::aes::AesParts,
-    pub watchdogs: adoption::Watchdogs<
-        Mwdt0Registers,
-        crate::peripherals::watchdog::Mwdt1Registers,
-        RwdtRegisters,
-        SwdRegisters,
-    >,
+    pub watchdogs: Watchdogs,
     pub system_timer: SystemTimer,
     pub timg0_alarm: Timg0AlarmParts,
     pub timg1_alarm: Timg1AlarmParts,
@@ -92,16 +112,9 @@ impl Port for RuntimePort {
     type CoreControl = CoreParts;
     type Debug = DebugParts;
     type Resources = RuntimeResources;
-    type Main0 = Mwdt0Registers;
-    type Main1 = crate::peripherals::watchdog::Mwdt1Registers;
-    type Rtc = RwdtRegisters;
-    type Super = SwdRegisters;
+    type Watchdogs = WatchdogParts;
+    type ArmedWatchdogs = Watchdogs;
     type Output = PlatformParts;
-
-    const WATCHDOGS: adoption::WatchdogProfile = adoption::WatchdogProfile {
-        tick: crate::peripherals::watchdog::MAIN_WATCHDOG_TICK,
-        rtc_stage0_hold: crate::peripherals::watchdog::RTC_WATCHDOG_STAGE0_HOLD,
-    };
 
     fn install_console(console: ConsoleRegisters) -> Result<(), InitError> {
         crate::peripherals::usb_serial_jtag::install(console)
@@ -116,7 +129,7 @@ impl Port for RuntimePort {
     }
     fn finish(
         resources: RuntimeResources,
-        watchdogs: adoption::Watchdogs<Self::Main0, Self::Main1, Self::Rtc, Self::Super>,
+        watchdogs: Watchdogs,
         cpu: adoption::CpuHz,
     ) -> PlatformParts {
         let RuntimeResources {

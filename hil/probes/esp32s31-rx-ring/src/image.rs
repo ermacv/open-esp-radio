@@ -23,13 +23,13 @@ use crate::radio::{
 use crate::restore::Restore as _;
 use crate::usb;
 use core::mem::MaybeUninit;
+use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::peripherals::temperature_sensor::{
     PoweredTemperature, SAR_I2C_RESET_SETTLE, TemperatureDevice,
 };
 use oer_chips_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
-    peripherals::watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
     peripherals::{
         efuse::{FactoryIdentity, Interface},
         software_interrupt::FromCpu0Irq,
@@ -318,7 +318,7 @@ pub fn wifi_interrupt(
 
 oer_chips_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_watchdog;
+        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
         host(host: Host) = host_task;
     }
 }
@@ -605,13 +605,8 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) {
-    match watchdog
-        .feed_every(
-            &EmbassyClock,
-            Duration::from_millis(RTC_WATCHDOG_FEED_PERIOD_MS),
-        )
-        .await {}
+async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
 // ---------------------------------------------------------------- counts

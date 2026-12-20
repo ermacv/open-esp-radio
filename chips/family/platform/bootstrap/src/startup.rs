@@ -39,7 +39,10 @@ pub trait BootProfile: Sized {
         + cache::SecondaryFetchRegisters;
     type Flash: flash::FlashCommandRegisters + flash::FlashTimingRegisters + mmu::MmuRegisters;
     type WatchdogParts;
+    /// The watchdogs as the bootstrap takes them over.
     type Watchdogs;
+    /// The watchdogs with the bootstrap's own RTC backstop armed.
+    type ArmedWatchdogs;
     /// The devices the chip's slow clock driver measures with.
     type SlowClock;
 
@@ -71,17 +74,19 @@ pub trait BootProfile: Sized {
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
     fn start_timer(timer: Self::Timer) -> Result<Self::Monotonic, LatchStuck>;
     fn take_watchdogs(parts: Self::WatchdogParts) -> Self::Watchdogs;
-    fn hand_off_watchdogs(watchdogs: Self::Watchdogs);
+    /// The boot's last write before the jump: the RTC backstop disarmed.
+    fn hand_off_watchdogs(watchdogs: Self::ArmedWatchdogs);
     /// Arm the RTC watchdog as the bootstrap's backstop, its hold counted
     /// on the slow clock measured at `rate`.
     ///
     /// # Errors
     /// [`BootFailure::RtcWatchdogHold`](oer_chips_family_boot::BootFailure::RtcWatchdogHold)
-    /// when the rate gives the timeout no hold the chip's word carries.
+    /// when the rate gives the timeout no hold the chip's word carries;
+    /// nothing is written, and the RTC watchdog stays as the loader left it.
     fn arm_rtc_watchdog(
-        watchdogs: &mut Self::Watchdogs,
+        watchdogs: Self::Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
-    ) -> Result<(), oer_chips_family_boot::BootFailure>;
+    ) -> Result<Self::ArmedWatchdogs, oer_chips_family_boot::BootFailure>;
     /// Bring the CPU clock to the image's profile with the chip's CPU clock
     /// driver, over the devices of `clock` and `active`: the driver's word
     /// for how it started.
@@ -229,10 +234,10 @@ where
     ));
     drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
-    let mut watchdogs = B::take_watchdogs(watchdogs);
+    let watchdogs = B::take_watchdogs(watchdogs);
     let slow_clock_rate = checked::<B, _>(B::slow_clock(&mut slow_clock, &deadline));
     crate::slow_clock_measured::<B::Port>(slow_clock_rate);
-    checked::<B, _>(B::arm_rtc_watchdog(&mut watchdogs, slow_clock_rate));
+    let watchdogs = checked::<B, _>(B::arm_rtc_watchdog(watchdogs, slow_clock_rate));
     B::brownout(&mut brownout, &mut analog.on(), &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);

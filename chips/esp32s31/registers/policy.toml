@@ -159,17 +159,19 @@ registers = ["LP_AONCLKRST_HPCORE%s_RESET_CAUSE"]
 [[partitions]]
 name = "WatchdogPeripherals"
 member = "watchdog"
-description = "The main watchdogs and clock/reset words of both timer groups, and the RTC and super watchdogs, owned by the watchdog owners. Group reset cannot escape the watchdog owner's lifetime."
+description = "The watchdogs' blocks, split into their devices: each timer group's main watchdog (ip/timg), the RTC and super watchdogs (ip/lp-wdt), and each group's clock/reset word (ip/hp-sys-clkrst) for the clock keeper. A group reset restores flash boot protection (WDT_FLASHBOOT_MOD_EN resets to one), so group zero's word has no reset, and group one runs from its reset once, by type, before its main watchdog's stop: no reset can follow the stop."
 
 [[partitions.parts]]
 name = "Timg0Wdt"
 instance = "TIMG0"
 registers = ["WDTCONFIG0", "WDTCONFIG1", "WDTCONFIG2", "WDTFEED", "WDTWPROTECT"]
+sources = ["ESP_IDF_4D59230D_S31_TIMG_WDT"]
 
 [[partitions.parts]]
 name = "Timg1Wdt"
 instance = "TIMG1"
 registers = ["WDTCONFIG0", "WDTCONFIG1", "WDTCONFIG2", "WDTFEED", "WDTWPROTECT"]
+sources = ["ESP_IDF_4D59230D_S31_TIMG_WDT"]
 
 [[partitions.parts]]
 name = "HpSysClkrstTimg0"
@@ -195,7 +197,7 @@ registers = ["SWD_CONFIG", "SWD_WPROTECT"]
 [[partitions]]
 name = "TimerGroup0Peripherals"
 member = "timer_group0"
-description = "Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals retains the group clock/reset word."
+description = "Timer group zero's movable T0 program owner (counter, alarm, load and whole ENA word) and permanent interrupt owner (whole RAW/ST words and only T0 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word."
 
 [[partitions.parts]]
 name = "Timg0Timer0"
@@ -216,7 +218,7 @@ sources = ["ESP_IDF_4D59230D_S31_TIMER0_LL", "HW7_S31_TIMG0_20261026"]
 [[partitions]]
 name = "TimerGroup1Peripherals"
 member = "timer_group1"
-description = "Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals retains the group clock/reset word and the group's main watchdog."
+description = "Timer group one's movable T0 program owner (counter, alarm, load and whole ENA word, T1's enable lane included), its permanent interrupt owner (whole RAW/ST words and only T0 CLR), T1's movable program owner (counter, alarm and load) and T1's interrupt owner (only T1 CLR). Each word has one owner. WatchdogPeripherals holds the group clock/reset word and the group's main watchdog."
 
 [[partitions.parts]]
 name = "Timg1Timer0"

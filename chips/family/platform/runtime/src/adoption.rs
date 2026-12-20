@@ -15,6 +15,12 @@ pub trait Binding {
     type Interrupts;
     type Controller: Controller;
 
+    /// The chip's arming step of its watchdogs, which the driver runs in
+    /// its order, after the debug status and before the port's finish.
+    fn arm_watchdogs(
+        watchdogs: <Self::Driver as Port>::Watchdogs,
+    ) -> <Self::Driver as Port>::ArmedWatchdogs;
+
     fn split(parts: <Self::Driver as Port>::Output) -> (Self::Hardware, Self::Interrupts);
 
     /// Make the boot hart's controller from its grant, on the boot hart.
@@ -42,7 +48,7 @@ pub struct Prepared<B: Binding> {
 pub fn prepare<B: Binding>(
     owners: driver::Owners<B::Driver>,
 ) -> Result<Prepared<B>, driver::InitError> {
-    driver::initialize(owners).map(|parts| Prepared { parts })
+    driver::initialize(owners, B::arm_watchdogs).map(|parts| Prepared { parts })
 }
 
 impl<B: Binding> Prepared<B> {
