@@ -78,7 +78,7 @@ S31 profiles, including the generated LP-fast source. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
 claim/console/time startup through the deadline, LP-fast and SoC, watchdog
-takeover and brownout, CPU PLL, PSRAM, staging/CRC, flash tuning and publication
+takeover and brownout, the flash take, CPU PLL, PSRAM, staging/CRC, flash tuning and publication
 through the final RTC disable and jump. The S31 boot binding supplies its
 `BootProfile` as a chip composition; the bootstrap image declares resources.
 The order, reports and common deadline remain unchanged.

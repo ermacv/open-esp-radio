@@ -27,8 +27,12 @@ the image supplies its layout, payload, tuning reference and SRAM scratch.
 The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
-takes over watchdogs with RTC still armed, applies brownout policy, brings up
-the CPU PLL and PSRAM, stages and checks CRCs, tunes flash, publishes code,
+takes over watchdogs with RTC still armed, applies brownout policy, takes
+the flash controllers (`flash::take`: the flash clock and the chip-select
+times compared with the chip's wanted ones and, where one differs, both
+written under a suspended fetch, so the flash leaves any PLL before one is
+set up), brings up the CPU PLL and PSRAM, stages and checks CRCs, tunes
+flash from the take's clock, publishes code,
 opens the instruction bus of each secondary hart the runtime's header names
 as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)

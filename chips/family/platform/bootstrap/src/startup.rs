@@ -226,6 +226,17 @@ where
     B::brownout(&mut brownout, &mut analog.on(), &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
+    // The flash leaves any PLL before the CPU clock's set-up calibrates one.
+    let flash_start = checked::<B, _>(flash::take(
+        flash::StartOwners {
+            flash: &mut flash,
+            clock: &mut clock,
+            cache: &mut cache,
+        },
+        B::TUNING_WAITS.suspend,
+        &deadline,
+    ));
+    crate::flash_started::<B::Port>(flash_start);
     let brought = checked::<B, _>(clock::bring_up(
         &mut clock,
         &mut active,

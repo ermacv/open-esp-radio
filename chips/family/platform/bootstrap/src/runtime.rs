@@ -78,6 +78,15 @@ pub fn cpu_clock_started<C: EarlyText>(start: oer_chips_family_boot::clock::Cloc
     print::<C>("\r\n");
 }
 
+/// Print the flash owner's `OER_BOOT` line: whether its take kept the
+/// flash clock and chip-select times it found or wrote its own.
+#[cfg(target_arch = "riscv32")]
+pub fn flash_started<C: EarlyText>(start: oer_chips_family_boot::flash::FlashStart) {
+    print::<C>("OER_BOOT flash-start=");
+    print::<C>(start.word());
+    print::<C>("\r\n");
+}
+
 /// Print the measured slow clock's `OER_BOOT` line: its rate, and the
 /// count it comes from.
 #[cfg(target_arch = "riscv32")]

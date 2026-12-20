@@ -22,6 +22,7 @@ use super::CpuProfile;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
+    dictionaries::ClockGate,
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::{HpSysClkrstBootClock, flash_ctrl0},
     instances,
@@ -463,9 +464,29 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> PllPower
     }
 }
 
-/// The flash clock as the bootloader left it, restored after a failed sweep.
+/// The flash clock as the take left it, restored after a failed sweep.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FlashClockWord(flash_ctrl0::R);
+
+/// The flash clock's three gates, source and divider.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlashClockSource {
+    system: ClockGate,
+    pll: ClockGate,
+    core: ClockGate,
+    source: U32<2>,
+    divider: u8,
+}
+
+/// The crystal, the flash clock's source the take wants.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:256-265`
+/// (`FLASH_CLK_SRC_SEL`: 0 XTAL, 1 BBPLL, 2 CPLL); stand read
+/// `research/709-what-the-bootstrap-takes-over-2026-12-20.md` §PR 6 (the
+/// ROM leaves 0 with divider 0 after a DIO/80-MHz header, all three
+/// boards).
+const FLASH_START_SOURCE: U32<2> = U32::constant::<0>();
 
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:73-90`:
 /// SPLL / 4, the 120 MHz flash tuning clock.
@@ -478,9 +499,43 @@ const FLASH_TUNING_DIVIDER: u8 = 3;
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:73-90`
 /// (`set_flash_clock_120mhz`: source 1, divider field 3).
+///
+/// The take's clock is the crystal undivided, 40 MHz, which depends on no
+/// PLL: the ROM leaves it, and the vendor's loader leaves the CPLL / 4,
+/// which the CPU clock's set-up calibrates again.
 impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
     for ClockRegisters<P, Q, R, S>
 {
+    type Start = FlashClockSource;
+    const START: FlashClockSource = FlashClockSource {
+        system: ClockGate::Enabled,
+        pll: ClockGate::Enabled,
+        core: ClockGate::Enabled,
+        source: FLASH_START_SOURCE,
+        divider: 0,
+    };
+
+    fn start_clock(&self, _: Access<'_>) -> FlashClockSource {
+        let word = self.hp_sys_clkrst.read_flash_ctrl0();
+        FlashClockSource {
+            system: word.reg_flash_sys_clk_en(),
+            pll: word.reg_flash_pll_clk_en(),
+            core: word.reg_flash_core_clk_en(),
+            source: word.reg_flash_clk_src_sel(),
+            divider: word.reg_flash_core_clk_div_num(),
+        }
+    }
+
+    fn set_start_clock(&mut self, _: Access<'_>, start: FlashClockSource) {
+        self.hp_sys_clkrst.modify_flash_ctrl0(|w| {
+            w.set_reg_flash_sys_clk_en(start.system)
+                .set_reg_flash_pll_clk_en(start.pll)
+                .set_reg_flash_core_clk_en(start.core)
+                .set_reg_flash_clk_src_sel(start.source)
+                .set_reg_flash_core_clk_div_num(start.divider);
+        });
+    }
+
     type Saved = FlashClockWord;
 
     fn save_clock(&self, _: Access<'_>) -> FlashClockWord {
