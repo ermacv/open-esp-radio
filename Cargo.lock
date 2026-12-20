@@ -1797,6 +1797,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-family-radio-ieee80211-transmit-book"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-protocols-ieee80211-contracts-port",
+]
+
+[[package]]
 name = "oer-chips-family-radio-modem-clock"
 version = "0.1.0"
 dependencies = [

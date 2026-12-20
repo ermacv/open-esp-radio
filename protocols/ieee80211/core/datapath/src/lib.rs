@@ -85,7 +85,6 @@ pub mod events;
 pub mod numbers;
 pub mod plane;
 pub mod queues;
-pub mod trial;
 
 #[cfg(test)]
 mod model;
