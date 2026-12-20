@@ -139,17 +139,18 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   one layer answers each: its place (a fixed address in the chip's DMA
   window, a fact of the link: `portable/memory`), its layout (what the
   hardware reads there: the PAC's generated layouts) and its custody (who
-  may touch the bytes now: the HAL's atoms). Custody is a value, never an
-  inspected state: a buffer's handle is held by the CPU and gives slices, or
-  is lent and gives nothing; lending takes the handle and only a release
+  may touch the bytes now: the HAL's atoms). A buffer's custody is a value,
+  never an inspected state: its handle is held by the CPU and gives slices,
+  or is lent and gives nothing; lending takes the handle and only a release
   proof gives it back. A release proof is a claim about the hardware (it
   no longer reads or writes this memory), made by the one HAL atom that
   observed it and citing its stand record. Words the hardware shares for
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the HAL there is no
   address: pools, spares and what to do under pressure are policy there. An
-  existing pool or state machine in `portable/memory` or in the HAL's DMA
-  modules is debt to remove, never a precedent to repeat.
+  existing pool or state machine of a buffer's custody in `portable/memory`
+  or in the HAL's DMA modules is debt to remove, never a precedent to
+  repeat.
 - **A state is a sum.** A state is an enum whose variant holds
   exactly what exists in it: two fields that are not independent are one
   enum, and a fact that can be derived is not stored. An `Option` is a
@@ -217,7 +218,10 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   first, switches it off at its end, and alone has the operations
   that need it on. The image's composition owns a device and lends it
   to an operation by reference: its user neither switches on a device
-  that is not its own nor keeps a record that it is on. A device that
+  that is not its own nor keeps a record that it is on. A device's
+  state lies in the device: its user is lent the view of the state it
+  is in, with that state's operations alone, and holds no value that
+  stands for that state. A device that
   must be on for another is borrowed by that other's guard. Where the
   order of its users cannot be known at compile time, one owner holds
   the set of its named holders, each with a proof it gives back; when
@@ -226,8 +230,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   decision is a driver's, never the HAL's. A field of a shared word
   has one writer. A device reached only through its user's partition,
   a user that switches on a device it does not own, a field with two
-  writers and a record that a device is on are debt to remove, never
-  a precedent to repeat.
+  writers, a record that a device is on and a value outside a device
+  that stands for its state are debt to remove, never a precedent to
+  repeat.
 - **Runtime panics.** Runtime code has zero panics; a change adds no runtime
   panic site. Compile-time panics and test assertions are allowed; a
   compile-time check is `const { if !cond { panic!("…") } }` as a const item
