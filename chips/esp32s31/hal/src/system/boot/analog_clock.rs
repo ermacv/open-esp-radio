@@ -29,11 +29,10 @@
 //! (`_regi2c_ctrl_ll_master_enable_clock`,
 //! `regi2c_ctrl_ll_master_configure_clock`).
 
-use crate::peripherals::analog_bus::{self, Fault, Master, Request};
+use oer_chips_esp32s31_ip_i2c_ana_mst::{self as analog_bus, Fault, Master, Request};
 use oer_chips_esp32s31_pac::{
-    dictionaries::ClockGate, i2c_ana_mst::I2cAnaMst, i2c_ana_mst_mem::PhyI2cCommandRam, instances,
-    modem_lpcon::ModemLpconChipClocks, modem_syscon::ModemSysconClockReset,
-    modem_syscon::clk_conf::ClkI2cMstSel160m,
+    dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
+    modem_syscon::ModemSysconClockReset, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
 use oer_chips_family_boot::{
     BootFailure,
@@ -109,8 +108,9 @@ impl<P: Placement, Q: Placement> Drop for AnalogMasterClockOn<'_, P, Q> {
     }
 }
 
-/// The analog bus of the bootstrap, off: its master, its command memory and
-/// its master's clock.
+/// The analog bus of the bootstrap, off: the bus's IP device (its master
+/// and its command memory, which no user in the bootstrap writes) and its
+/// master's clock.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogBus<
     P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>,
@@ -118,26 +118,17 @@ pub struct AnalogBus<
     L: Placement = Fixed<{ instances::modem_lpcon::BASE }>,
     S: Placement = Fixed<{ instances::modem_syscon::BASE }>,
 > {
-    master: I2cAnaMst<P>,
-    /// The bus's command memory: no user in the bootstrap writes it; the
-    /// bus holds it so that its partition stays whole.
-    _command_memory: PhyI2cCommandRam<R>,
+    bus: analog_bus::AnalogBus<P, R>,
     clock: AnalogMasterClock<L, S>,
 }
 
 impl<P: Placement, R: Placement, L: Placement, S: Placement> AnalogBus<P, R, L, S> {
-    /// Own the bus's master and command memory and the master's clock for
-    /// the bootstrap.
+    /// Own the bus's device and the master's clock for the bootstrap.
     pub(crate) const fn new(
-        master: I2cAnaMst<P>,
-        command_memory: PhyI2cCommandRam<R>,
+        bus: analog_bus::AnalogBus<P, R>,
         clock: AnalogMasterClock<L, S>,
     ) -> Self {
-        Self {
-            master,
-            _command_memory: command_memory,
-            clock,
-        }
+        Self { bus, clock }
     }
 }
 
@@ -157,7 +148,7 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> analog::AnalogBus
     for AnalogBus<P, R, L, S>
 {
     type Value = FieldValue<Request>;
-    type Fault = Fault<WaitFailure>;
+    type Fault = AnalogFault;
     type On<'a>
         = AnalogBusOn<'a, P, L, S>
     where
@@ -166,7 +157,7 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> analog::AnalogBus
     fn on(&mut self) -> AnalogBusOn<'_, P, L, S> {
         let clock = self.clock.on();
         AnalogBusOn {
-            master: Master::new(&mut self.master),
+            master: self.bus.master(),
             _clock: clock,
         }
     }
@@ -175,20 +166,26 @@ impl<P: Placement, R: Placement, L: Placement, S: Placement> analog::AnalogBus
 /// The boot's field port of a bus whose clock is on.
 impl<P: Placement, L: Placement, S: Placement> FieldBus for AnalogBusOn<'_, P, L, S> {
     type Value = FieldValue<Request>;
-    type Fault = Fault<WaitFailure>;
+    type Fault = AnalogFault;
     fn write_field<C: Clock + ?Sized>(
         &mut self,
         value: FieldValue<Request>,
         wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), Fault<WaitFailure>> {
-        analog_bus::write_field(self.master.renew(), value, wait)
+    ) -> Result<(), AnalogFault> {
+        analog_bus::write_field(self.master.renew(), value, wait).map_err(AnalogFault)
     }
 }
 
+/// A bus write of the boot that did not end: the bus's fault, the byte it
+/// stopped at and the boot wait that ran out. The boot's own type, so that
+/// the boot's failure is made from it here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AnalogFault(pub Fault<WaitFailure>);
+
 /// A bus write that did not end fails the boot by its named wait; the byte
 /// it stopped at is the wait's: each wait names the one field it serves.
-impl From<Fault<WaitFailure>> for BootFailure {
-    fn from(fault: Fault<WaitFailure>) -> Self {
-        Self::Wait(fault.exhausted)
+impl From<AnalogFault> for BootFailure {
+    fn from(fault: AnalogFault) -> Self {
+        Self::Wait(fault.0.exhausted)
     }
 }

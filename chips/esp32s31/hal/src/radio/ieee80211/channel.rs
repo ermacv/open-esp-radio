@@ -13,7 +13,7 @@ struct ChannelRegisters<'radio> {
     mac: &'radio mut WifiRadioRegisters,
     phy: &'radio mut RadioPhyRegisters,
     restore: &'radio mut PhyRouteState,
-    bus: &'radio mut crate::radio::phy::registers::AnalogBus,
+    bus: &'radio mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
     sensor: crate::peripherals::temperature_sensor::TemperatureReader<'radio>,
 }
 
@@ -49,7 +49,7 @@ impl<'radio, P> RadioChannelHal<'radio, P> {
         mac: &'radio mut WifiRadioRegisters,
         phy: &'radio mut RadioPhyRegisters,
         restore: &'radio mut PhyRouteState,
-        bus: &'radio mut crate::radio::phy::registers::AnalogBus,
+        bus: &'radio mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
         sensor: crate::peripherals::temperature_sensor::TemperatureReader<'radio>,
     ) -> Self {
         Self {
@@ -80,11 +80,11 @@ impl<P> crate::sealed::SharedPhyAccess for RadioChannelHal<'_, P> {
         self.registers.phy_parts_mut()
     }
 
-    fn bus(&self) -> &crate::radio::phy::registers::AnalogBus {
+    fn bus(&self) -> &oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus {
         self.registers.bus
     }
 
-    fn bus_mut(&mut self) -> &mut crate::radio::phy::registers::AnalogBus {
+    fn bus_mut(&mut self) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus {
         self.registers.bus
     }
 }
@@ -96,26 +96,23 @@ impl<P> crate::system::owner::SensorAccess for RadioChannelHal<'_, P> {
         self.registers.sensor.code()
     }
 
-    fn read_temperature_dac<W: crate::wait::Wait>(
+    fn read_temperature_dac<W: oer_portable_settle::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<u8, crate::peripherals::analog_bus::Fault<W::Exhausted>> {
-        self.registers.sensor.read_dac(
-            crate::peripherals::analog_bus::Master::new(&mut self.registers.bus.master),
-            wait,
-        )
+    ) -> Result<u8, oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>> {
+        self.registers
+            .sensor
+            .read_dac(self.registers.bus.master(), wait)
     }
 
-    fn write_temperature_dac<W: crate::wait::Wait>(
+    fn write_temperature_dac<W: oer_portable_settle::Wait>(
         &mut self,
         dac: crate::peripherals::temperature_sensor::SensorDac,
         wait: W,
-    ) -> Result<(), crate::peripherals::analog_bus::Fault<W::Exhausted>> {
-        self.registers.sensor.write_dac(
-            crate::peripherals::analog_bus::Master::new(&mut self.registers.bus.master),
-            dac,
-            wait,
-        )
+    ) -> Result<(), oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>> {
+        self.registers
+            .sensor
+            .write_dac(self.registers.bus.master(), dac, wait)
     }
 }
 

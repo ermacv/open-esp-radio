@@ -149,7 +149,8 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_chips_esp32s31_hal::radio::phy::{devices::AnalogSpace, i2c::analog_i2c};
+    use oer_chips_esp32s31_hal::radio::phy::i2c::analog_i2c;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
     use oer_portable_time::Duration;
     use oer_tools_test_journal::Entry;
 

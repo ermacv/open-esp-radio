@@ -1043,10 +1043,9 @@ fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
-    use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::model::{AnalogMaster, HostScript},
-        radio::phy::{devices::PbusScript, pbus::model::Pbus},
-    };
+    use oer_chips_esp32s31_hal::{radio::phy::devices::PbusScript, radio::phy::pbus::model::Pbus};
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+    use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.
@@ -1183,7 +1182,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         (result.map(|_| ()), record)
     };
     let (alone, record) = loopback(PbusScript::Idle(
-        oer_chips_esp32s31_hal::radio::phy::registers::journal::HostIdle::AtFirstRead,
+        oer_chips_esp32s31_testing_models::host_idle::HostIdle::AtFirstRead,
     ));
     assert_eq!(alone, Err(PhyFault));
     assert_eq!(record.count(), 1);

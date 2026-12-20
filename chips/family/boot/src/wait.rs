@@ -212,6 +212,15 @@ impl<C: Clock + ?Sized> Clone for BoundedWait<'_, '_, C> {
 
 impl<C: Clock + ?Sized> Copy for BoundedWait<'_, '_, C> {}
 
+/// The boot's wait as a device's: each use one poll of this wait under the
+/// deadline, counted from its own start.
+impl<C: Clock + ?Sized> oer_portable_settle::Wait for BoundedWait<'_, '_, C> {
+    type Exhausted = WaitFailure;
+    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
+        self.poll(|| idle().then_some(()))
+    }
+}
+
 impl<C: Clock + ?Sized> BoundedWait<'_, '_, C> {
     /// One wait: [`BootDeadline::poll`] of this wait, from now.
     ///

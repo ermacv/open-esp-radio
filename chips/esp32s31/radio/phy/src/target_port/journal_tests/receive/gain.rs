@@ -111,9 +111,10 @@ enum Fault {
 
 /// The models of [`models`] but for `fault`.
 fn faulty(receiver: Receiver, fault: Fault) -> Devices {
-    use oer_chips_esp32s31_hal::radio::phy::devices::{
-        AnalogAsWritten, AnalogMaster, FrequencySynthesizer, HostScript,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::devices::FrequencySynthesizer;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+    use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
     let mut devices = devices(EstimatorScript {
         ready: match fault {
             Fault::Estimator(ready) => Readiness::For(ready),
@@ -239,10 +240,9 @@ fn shared_field<A: Answers>(
     value: u8,
 ) -> Run {
     use crate::analog::i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE as FIELD;
-    use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{self, routed_field},
-        radio::phy::registers::analog_master,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
     analog_bus::write_field(
         analog_master(hardware),
         routed_field(FIELD)

@@ -29,7 +29,7 @@ use super::{
 };
 use crate::channel::ChannelRequest;
 use crate::owner::{ChipPhy, Core, Parts, PhyStateRight};
-use oer_chips_esp32s31_hal::radio::phy::registers::AnalogBus;
+use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
 
 /// The PHY's one place in its owner's frame: its module (the radio's
 /// domain, the PHY's right and the analog bus), its state and the timer.

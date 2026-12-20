@@ -22,11 +22,12 @@ use crate::{
                 Readiness, Signal, WifiBaseband,
             },
             pbus::{ForceTest, PbusPath, PbusPoint, Selector, model::Pbus},
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
         },
     },
-    wait::tests::Jumping,
 };
+use oer_chips_esp32s31_testing_models::counter::Jumping;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;

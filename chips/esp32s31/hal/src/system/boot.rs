@@ -19,7 +19,9 @@ mod psram;
 mod slow_clock;
 mod soc;
 
-pub use analog_clock::{AnalogBus, AnalogBusOn, AnalogMasterClock, AnalogMasterClockOn};
+pub use analog_clock::{
+    AnalogBus, AnalogBusOn, AnalogFault, AnalogMasterClock, AnalogMasterClockOn,
+};
 pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{

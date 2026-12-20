@@ -20,11 +20,12 @@ use crate::{
                 Comparator, Conversion, Measurement, PbusScript, PhyDevices, Samples, Sar,
                 SarScript, TxDcMeasurement, TxDcScript, WifiBaseband,
             },
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
         },
     },
     system::owner::SharedPhyAccess,
 };
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;

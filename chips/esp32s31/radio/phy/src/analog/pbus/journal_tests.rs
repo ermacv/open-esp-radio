@@ -4,15 +4,17 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    agc,
-    devices::{PbusScript, PhyDevices, WifiBaseband},
-    memory::PbusMemoryGroupBoundary,
-    pbus::{configure_force_txrx, force_test, port},
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::PhyForceTxRxPhase;
+use oer_chips_esp32s31_hal::{
+    radio::phy::agc, radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::memory::PbusMemoryGroupBoundary,
+    radio::phy::pbus::configure_force_txrx, radio::phy::pbus::force_test, radio::phy::pbus::port,
+    radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_chips_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};

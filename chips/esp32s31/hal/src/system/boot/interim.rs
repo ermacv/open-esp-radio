@@ -10,9 +10,11 @@
 //! Each method is one atom of a device, or two in the order the trait's
 //! sequence wrote them before; no method decides.
 
-use crate::peripherals::analog_bus::Request;
 use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{BootClocks, FlashClock};
+use oer_chips_esp32s31_ip_hp_sys_clkrst::{
+    BootClocks, FlashClock, ReferenceDivider, ReferenceDividers,
+};
+use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
 use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, CurrentLimit, Plls, PsramSupplyLevel};
 use oer_chips_esp32s31_pac::{
@@ -81,14 +83,14 @@ const FLASH_TUNING: FlashClock = FlashClock {
     divider: 3,
 };
 
-/// The memory PLL's 25-MHz reference divider (divisor minus one).
+/// The memory PLL's 25-MHz and 50-MHz reference dividers (codes 19 and 9:
+/// divisors 20 and 10).
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
-const REFERENCE_25M_DIVIDER: u8 = 19;
-/// The memory PLL's 50-MHz reference divider (divisor minus one).
-///
-/// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
-const REFERENCE_50M_DIVIDER: u8 = 9;
+const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
+    reference_25m: ReferenceDivider::from_code(19),
+    reference_50m: ReferenceDivider::from_code(9),
+};
 
 impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
     for BootClockTree<P, Q, R, S>
@@ -181,8 +183,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegister
     }
 
     fn set_memory_pll_references(&mut self, _: Access<'_>) {
-        self.clocks
-            .set_memory_pll_references(REFERENCE_25M_DIVIDER, REFERENCE_50M_DIVIDER);
+        self.clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
     }
 
     fn power_memory_pll(&mut self, _: Access<'_>) {

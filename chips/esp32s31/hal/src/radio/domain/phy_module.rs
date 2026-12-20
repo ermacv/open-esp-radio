@@ -33,7 +33,8 @@
 //! ```
 use super::RadioDomain;
 use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
-use crate::radio::phy::registers::{AnalogBus, ChipPlacement, RadioPlacement};
+use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
+use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
 
 /// The proof that the PHY module's modem clocks are held: made only by
 /// the module's take and by [`PhyModule::open_clock`], taken by
@@ -50,7 +51,7 @@ pub struct PhyClockOn {
 pub struct PhyModule<'a, P: RadioPlacement = ChipPlacement> {
     radio: &'a mut RadioDomain<P>,
     _right: &'a mut PhyStateRight<ChipPhy>,
-    bus: &'a mut AnalogBus<P>,
+    bus: &'a mut AnalogBus<P::I2c, P::I2cRam>,
 }
 
 impl<P: RadioPlacement> RadioDomain<P> {
@@ -60,7 +61,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     pub const fn phy_module<'a>(
         &'a mut self,
         right: &'a mut PhyStateRight<ChipPhy>,
-        bus: &'a mut AnalogBus<P>,
+        bus: &'a mut AnalogBus<P::I2c, P::I2cRam>,
     ) -> PhyModule<'a, P> {
         PhyModule {
             radio: self,
@@ -170,7 +171,7 @@ impl<'a, P: RadioPlacement> PhyModule<'a, P> {
     ) -> (
         &mut crate::radio::phy::RadioPhyRegisters<P>,
         &mut super::PhyRouteState,
-        &mut AnalogBus<P>,
+        &mut AnalogBus<P::I2c, P::I2cRam>,
     ) {
         let (registers, restore) = self.radio.phy_parts_mut();
         (registers, restore, self.bus)

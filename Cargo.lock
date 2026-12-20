@@ -1342,10 +1342,12 @@ dependencies = [
  "critical-section",
  "oer-chips-esp32s31-ip-hp-alive-sys",
  "oer-chips-esp32s31-ip-hp-sys-clkrst",
+ "oer-chips-esp32s31-ip-i2c-ana-mst",
  "oer-chips-esp32s31-ip-lp-aon-clkrst",
  "oer-chips-esp32s31-ip-pmu",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
  "oer-chips-family-drivers-efuse",
  "oer-chips-family-drivers-pmu",
@@ -1400,6 +1402,22 @@ dependencies = [
  "oer-chips-esp32s31-pac",
  "oer-portable-bounded",
  "oer-portable-mmio",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-i2c-ana-mst"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-chips-family-registers-analog-i2c",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
 ]
 
 [[package]]
@@ -1522,6 +1540,8 @@ name = "oer-chips-esp32s31-radio-phy"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-testing-models",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
  "oer-chips-family-registers-analog-i2c",
@@ -1538,6 +1558,17 @@ dependencies = [
  "oer-tools-test-ui-cases",
  "pin-project-lite",
  "tempfile",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-testing-models"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-address-space",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-tools-test-journal",
 ]
 
 [[package]]
@@ -1558,6 +1589,7 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-portable-bounded",
  "oer-portable-clock",
+ "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",
 ]
@@ -1808,6 +1840,7 @@ dependencies = [
  "embedded-io-async",
  "heapless",
  "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-ip-i2c-ana-mst",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
  "oer-chips-esp32s31-radio-phy",
@@ -3519,6 +3552,7 @@ dependencies = [
  "clap",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-radio-phy",
+ "oer-chips-esp32s31-testing-models",
  "oer-portable-address-space",
  "oer-portable-clock",
  "oer-portable-mmio",

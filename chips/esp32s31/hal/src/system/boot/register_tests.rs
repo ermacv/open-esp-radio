@@ -553,12 +553,14 @@ impl AnalogMemory {
         oer_portable_mmio::Host<'_>,
     > {
         super::AnalogBus::new(
-            oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst::host(&mut self.master)
+            oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+                oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst::host(&mut self.master)
+                    .expect("host memory holds it"),
+                oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam::host(
+                    &mut self.command_memory,
+                )
                 .expect("host memory holds it"),
-            oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam::host(
-                &mut self.command_memory,
-            )
-            .expect("host memory holds it"),
+            ),
             super::AnalogMasterClock::new(
                 oer_chips_esp32s31_pac::modem_lpcon::ModemLpconChipClocks::host(&mut self.lpcon)
                     .expect("host memory holds it"),

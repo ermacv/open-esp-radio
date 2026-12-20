@@ -240,7 +240,7 @@ where
         .await?;
         // The final read's value: nothing reads it, as nothing reads the
         // vendor's. One poll, an observation settle (20 µs at most).
-        oer_chips_esp32s31_hal::peripherals::analog_bus::read_byte(
+        oer_chips_esp32s31_ip_i2c_ana_mst::read_byte(
             oer_chips_esp32s31_hal::radio::phy::registers::analog_master(held.registers),
             FINAL_BYTE,
             crate::wait::poll::observed(timer, crate::wait::Polled::BusCommand),

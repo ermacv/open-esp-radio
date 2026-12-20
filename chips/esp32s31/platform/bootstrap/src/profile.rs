@@ -207,9 +207,7 @@ const _: () = {
 
 /// How the threshold's write ends when it does not: the byte and the
 /// window's exhaustion.
-pub type BrownoutFault = oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<
-    oer_chips_family_boot::wait::WaitFailure,
->;
+pub type BrownoutFault = oer_chips_esp32s31_hal::system::boot::AnalogFault;
 
 /// Apply the chip's brownout profile, its threshold over the analog bus,
 /// lent on.
@@ -220,6 +218,22 @@ pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
 ) -> Result<(), brownout::BrownoutFailure<BrownoutFault>> {
     brownout::apply(registers, bus, &BROWNOUT, deadline)
 }
+
+/// The boot's failure of the CPU clock's: a wait by its name, a readback
+/// as the clock's.
+pub const fn cpu_clock_failure(
+    failure: oer_chips_esp32s31_drivers_cpu_clock::CpuClockFailure,
+) -> oer_chips_family_boot::BootFailure {
+    use oer_chips_esp32s31_drivers_cpu_clock::CpuClockFailure;
+    use oer_chips_family_boot::{BootFailure, ClockFailure};
+    match failure {
+        CpuClockFailure::Wait(wait) => BootFailure::Wait(wait),
+        CpuClockFailure::Readback => BootFailure::Clock(ClockFailure::Readback),
+    }
+}
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(target_arch = "riscv32")]
 mod startup;

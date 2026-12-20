@@ -5,10 +5,13 @@
 //! reads, its analog commands) and its result and record, against what the
 //! vendor's procedure does, written out here.
 
-use oer_chips_esp32s31_hal::radio::phy::registers::journal::{
-    HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware,
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
+use oer_chips_esp32s31_hal::{
+    radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_portable_time::Instant;
 use oer_portable_time_virtual::VirtualCounter;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
@@ -873,7 +876,8 @@ mod crystal_duty {
     };
     use PbusPath::{First, Second};
     use Selector::{Bb, Rfrx, RftxA, RftxB};
-    use oer_chips_esp32s31_hal::radio::phy::devices::{AnalogAsWritten, AnalogSpace};
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 
     /// The analog bytes of a run: the initial duty's field reads `initial`,
     /// the RFPLL's bytes read as [`Synthesizer::SHORT`] gives them, every
@@ -1000,10 +1004,9 @@ mod crystal_duty {
         hardware: &mut Marked<'_, '_, A>,
         duty: u8,
     ) {
-        use oer_chips_esp32s31_hal::{
-            peripherals::analog_bus::{self, routed},
-            radio::phy::registers::analog_master,
-        };
+        use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
         analog_bus::write_byte(
             analog_master(hardware),
             routed(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS).expect("a host serves it"),
@@ -1014,10 +1017,9 @@ mod crystal_duty {
     }
 
     fn path_off<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
-        use oer_chips_esp32s31_hal::{
-            peripherals::analog_bus::{self, routed_field},
-            radio::phy::registers::analog_master,
-        };
+        use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(
@@ -1138,11 +1140,11 @@ mod crystal_duty {
         end: End,
     ) {
         use oer_chips_esp32s31_hal::{
-            peripherals::analog_bus::{self, routed_field},
-            radio::phy::{pbus, registers::analog_master, rx_dco},
-            system::owner::SharedPhyAccess,
-            types::PhyClockPair::Enabled,
+            radio::phy::pbus, radio::phy::registers::analog_master, radio::phy::rx_dco,
+            system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
         };
+        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
         let _initial = analog_bus::read_field(
             analog_master(hardware),
             routed_field(analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL)
@@ -1333,7 +1335,7 @@ mod crystal_duty {
                     oer_tools_test_journal::Entry::Access(access)
                         if access.direction == oer_tools_test_journal::Direction::Write =>
                     {
-                        oer_chips_esp32s31_hal::radio::phy::devices::command_of(access)
+                        oer_chips_esp32s31_testing_models::analog_bus::command_of(access)
                     }
                     _ => None,
                 })
@@ -1346,7 +1348,7 @@ mod crystal_duty {
                 .copied()
                 .flatten()
                 .map(|command| command.direction),
-            Some(oer_chips_esp32s31_hal::peripherals::analog_bus::model::ReadWrite::Read)
+            Some(oer_chips_esp32s31_testing_models::analog_bus::ReadWrite::Read)
         );
     }
 

@@ -2,14 +2,13 @@
 //! given ESP-IDF's default `init_data` and a zeroed `cal_data`, against our
 //! `register_state`, each on a journal of its own over the same models.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
-        HostScript, PbusScript, PhyDevices, WifiBaseband,
-    },
-    i2c::{Address, analog_i2c},
-    power_detector::model::{Conversion, Samples, Sar, SarScript},
-    registers::journal::{HostIdle, RadioMemories},
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::i2c::Address, radio::phy::i2c::analog_i2c,
+    radio::phy::power_detector::model::Conversion, radio::phy::power_detector::model::Samples,
+    radio::phy::power_detector::model::Sar, radio::phy::power_detector::model::SarScript,
+    radio::phy::registers::journal::RadioMemories,
 };
 use oer_chips_esp32s31_hal::{
     radio::phy::registers::journal::{SensorPower, with_powered_sensed_hardware},
@@ -18,6 +17,11 @@ use oer_chips_esp32s31_hal::{
 use oer_chips_esp32s31_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
 };
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_portable_address_space::{Address as ImageAddress, Image as Space};
 use oer_portable_mmio::HostTooSmall;
 use oer_tools_analysis_journal_run::{

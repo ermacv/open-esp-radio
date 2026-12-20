@@ -7,14 +7,19 @@
 //! procedure's writes, its tables and thresholds and its faults
 //! ([`order`]).
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        Comparator, Conversion, FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript,
-        PhyDevices, Samples, Sar, SarScript, TxDcMeasurement, TxDcScript, WifiBaseband,
-    },
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::Comparator, radio::phy::devices::Conversion,
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::Measurement, radio::phy::devices::PbusScript,
+    radio::phy::devices::PhyDevices, radio::phy::devices::Samples, radio::phy::devices::Sar,
+    radio::phy::devices::SarScript, radio::phy::devices::TxDcMeasurement,
+    radio::phy::devices::TxDcScript, radio::phy::devices::WifiBaseband,
+    radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::journal_runs::{self as runs, marked, same, settle, vendor_force, work_mode};
@@ -256,7 +261,7 @@ fn vendor_field<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     value: crate::analog::i2c::FieldValue,
 ) -> bool {
-    oer_chips_esp32s31_hal::peripherals::analog_bus::write_field(
+    oer_chips_esp32s31_ip_i2c_ana_mst::write_field(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
         value,
         runs::poll(counter, 20),
@@ -271,7 +276,7 @@ pub(super) fn vendor_byte<A: Answers>(
     hardware: &mut Marked<'_, '_, A>,
     value: u8,
 ) -> bool {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
     analog_bus::write_byte(
         oer_chips_esp32s31_hal::radio::phy::registers::analog_master(hardware),
         analog_bus::routed(crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::ADDRESS)
@@ -348,7 +353,7 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
     use crate::analog::i2c::analog_i2c::txrf::tx_capacitor_low::{
         TX_CAPACITOR_HIGH, TX_CAPACITOR_LOW,
     };
-    oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(if bank == 0 {
+    oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(if bank == 0 {
         TX_CAPACITOR_LOW
     } else {
         TX_CAPACITOR_HIGH

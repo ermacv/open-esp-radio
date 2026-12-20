@@ -1,6 +1,6 @@
 //! The brownout detector's register port for the family driver, and the
-//! analog bus as the driver's threshold port, with the boot's wait as the
-//! bus's: where the HAL joins the family's driver to the bus.
+//! detector's threshold field on the analog bus, which the bootstrap lends
+//! on to the driver (`AnalogBusOn`).
 //! The application policy: ESP-IDF's application replaces the
 //! bootloader's analog mode-1 reset with the software-controlled mode-0
 //! detector, once, before the application runs, and the boot stops unless
@@ -20,18 +20,14 @@
 //! the same order. The interrupt enables (`LP_ANA.INT_ENA`) are left as
 //! found: no handler is installed.
 
-use crate::peripherals::analog_bus::{self, Fault, Master, Request, routed_field};
-use crate::wait::Wait;
+use oer_chips_esp32s31_ip_i2c_ana_mst::{Request, routed_field};
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
-    analog::FieldBus,
     drivers::brownout::{Mode0, Registers, Settings},
-    wait::{BoundedWait, WaitFailure},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::bits::U32;
-use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -47,29 +43,6 @@ pub const BROWNOUT_THRESHOLD: AnalogField<Request> =
 /// A threshold level in its field, made by [`AnalogField::place`] on
 /// [`BROWNOUT_THRESHOLD`].
 pub type BrownoutLevel = FieldValue<Request>;
-
-/// The boot's wait for the bus: a named boot wait under the boot's
-/// deadline, each use one poll counted from its own start.
-impl<C: Clock + ?Sized> Wait for BoundedWait<'_, '_, C> {
-    type Exhausted = WaitFailure;
-    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), WaitFailure> {
-        self.poll(|| idle().then_some(()))
-    }
-}
-
-/// The boot's field port: the bus writes a field to its end, each of its
-/// waits a use of `wait`.
-impl<P: Placement> FieldBus for Master<'_, P> {
-    type Value = FieldValue<Request>;
-    type Fault = Fault<WaitFailure>;
-    fn write_field<C: Clock + ?Sized>(
-        &mut self,
-        value: FieldValue<Request>,
-        wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), Fault<WaitFailure>> {
-        analog_bus::write_field(self.renew(), value, wait)
-    }
-}
 
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]

@@ -22,12 +22,13 @@ use crate::{
         domain::PhyHardware,
         phy::{
             devices::{PbusScript, PhyDevices, Published, WifiBaseband},
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
         },
     },
     types::PhyForceTxRxPhase,
-    wait::tests::Jumping,
 };
+use oer_chips_esp32s31_testing_models::counter::Jumping;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 /// The tests' wait: its bound.
 const BOUND: Duration = Duration::from_micros(20);

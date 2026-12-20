@@ -146,7 +146,8 @@ impl BootProfile for S31 {
             profile.pll,
             super::CLOCK_WAITS,
             deadline,
-        )?;
+        )
+        .map_err(super::cpu_clock_failure)?;
         Ok(start.word())
     }
     fn brownout(

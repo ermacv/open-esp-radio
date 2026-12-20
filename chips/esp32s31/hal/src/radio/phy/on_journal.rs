@@ -8,9 +8,10 @@ use crate::radio::{
     domain::PhyHardware,
     phy::{
         devices::{PbusScript, PhyDevices, WifiBaseband},
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+        registers::journal::{JournalPlacement, RadioMemories, with_hardware},
     },
 };
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 /// The models with every script at its default, over registers that read
 /// as written.

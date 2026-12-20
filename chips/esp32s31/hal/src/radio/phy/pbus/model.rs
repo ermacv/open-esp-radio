@@ -17,7 +17,7 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 use oer_tools_test_journal::{Read, RunInstant, Write, offset};
 
-use crate::radio::phy::registers::journal::HostIdle;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;

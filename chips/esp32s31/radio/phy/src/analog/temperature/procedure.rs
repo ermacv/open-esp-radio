@@ -187,8 +187,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     site: WaitSite,
 ) -> Result<PhyTemperatureOutcome, PhyFault> {
     let wait = || observed(counter, Polled::BusCommand);
-    let bus = |record: &mut PhyRecord,
-               fault: oer_chips_esp32s31_hal::peripherals::analog_bus::Fault<_>| {
+    let bus = |record: &mut PhyRecord, fault: oer_chips_esp32s31_ip_i2c_ana_mst::Fault<_>| {
         crate::analog::i2c::bus_fault(record, site, fault.address)
     };
     let dac = registers

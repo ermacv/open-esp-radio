@@ -9,10 +9,10 @@ use crate::tx::calibration::{
     PhyPowerAttenuationOutcome, PhyPowerAttenuationRequest, PhyTxCapOutcome, PhyTxCapParameters,
     PhyTxCapSearchOutcome, PhyTxCapSearchRequest, enter_tx_calibration, exit_tx_calibration,
 };
-use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus::model::{AnalogAsWritten, AnalogMaster, HostScript},
-    system::owner::SharedPhyAccess,
-};
+use oer_chips_esp32s31_hal::system::owner::SharedPhyAccess;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
 
 /// A force test the record keeps at `site`.
 fn ran_out(site: WaitSite, (selector, path, value): (Selector, PbusPath, u16)) -> ExhaustedWait {

@@ -11,17 +11,18 @@
 //! functions on `pin:esp32s31/rom`.
 
 use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus::model::{
-        AnalogAsWritten, AnalogMaster, Command, HostScript, ReadWrite,
-    },
-    radio::phy::{
-        devices::{PbusScript, PhyDevices, SensorOutput, TemperatureSensor, WifiBaseband},
-        i2c::analog_i2c,
-        registers::journal::HostIdle,
-    },
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::SensorOutput, radio::phy::devices::TemperatureSensor,
+    radio::phy::devices::WifiBaseband, radio::phy::i2c::analog_i2c,
 };
 use oer_chips_esp32s31_radio_phy::{PhyConfig, PhyState, observe_temperature_with_hal};
 use oer_chips_esp32s31_radio_phy::{TemperatureRange, selected_from};
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::Command;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::AsWritten;
 
 use super::{Devices, Pair, Start, Step};

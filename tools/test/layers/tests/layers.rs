@@ -1141,6 +1141,11 @@ enum Role {
     /// gives is reached through that package's `test-support` feature
     /// ([`test_support_breaches`]).
     TestSupport,
+    /// `chips/<chip>/testing/models`: a chip's device models over the
+    /// register journal, read by the tests of more than one crate. Like
+    /// test support, a product package takes it only as a dev-dependency or
+    /// the HAL under its `test-support` feature ([`test_support_breaches`]).
+    ChipModels,
     Image,
     Tool,
 }
@@ -1170,6 +1175,8 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/lp-aon-clkrst", Role::Ip),
     ("chips/esp32s31/ip/hp-alive-sys", Role::Ip),
     ("chips/esp32s31/ip/pmu", Role::Ip),
+    ("chips/esp32s31/ip/i2c-ana-mst", Role::Ip),
+    ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
@@ -1309,7 +1316,12 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         ),
         Role::Pac => matches!(to, Role::Facts | Role::Portable | Role::HardwareAccess),
         // A block stands on its PAC partitions alone: no other block, no HAL.
-        Role::Ip => matches!(to, Role::Pac | Role::Portable | Role::HardwareAccess),
+        // A block's device, and the family's register vocabulary its
+        // transactions are typed by (the analog bus's fields).
+        Role::Ip => matches!(
+            to,
+            Role::Pac | Role::Facts | Role::Portable | Role::HardwareAccess
+        ),
         // A driver on blocks: their devices and their placements, the family's
         // waits, and values.
         Role::IpDriver => {
@@ -1333,10 +1345,16 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::Portable
                         | Role::HardwareAccess
                         | Role::TestSupport
+                        | Role::ChipModels
                 )
         }
         // Test support records what hooked placements load and store.
         Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
+        // A chip's models answer the journal over the PAC's words.
+        Role::ChipModels => matches!(
+            to,
+            Role::Pac | Role::Portable | Role::HardwareAccess | Role::TestSupport
+        ),
         Role::HardwareDriver => below_a_driver,
         Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(
@@ -1778,10 +1796,13 @@ fn workspace_dependency_graph() -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// Who may make the one busy-wait of a driver: hardware code. The chip's
-/// HAL, drivers and radio crates, the family's drivers and radio crates, the
-/// probes, and virtual time for its counter.
+/// HAL, IP blocks, drivers and radio crates, the family's boot (its bounded
+/// wait is a device's wait), drivers and radio crates, the probes, and
+/// virtual time for its counter.
 fn may_settle(path: &str) -> bool {
     path == "chips/esp32s31/hal"
+        || path == "chips/family/boot"
+        || role(path) == Some(Role::Ip)
         || path.starts_with("chips/esp32s31/drivers/")
         || path.starts_with("chips/esp32s31/radio/")
         || path.starts_with("chips/family/drivers/")
@@ -1789,8 +1810,9 @@ fn may_settle(path: &str) -> bool {
         || path.starts_with("hil/probes/")
         || path == "portable/time-virtual"
         // A host tool lends a settle counter to the hardware code it runs on
-        // the host (`tools/vendor/run`); it reaches no image.
-        || role(path) == Some(Role::Tool)
+        // the host (`tools/vendor/run`), and a chip's models lend one to its
+        // tests; neither reaches an image.
+        || matches!(role(path), Some(Role::Tool | Role::ChipModels))
 }
 
 /// The packages whose normal or build dependencies name the settle and may
@@ -4140,7 +4162,11 @@ fn test_support_breaches(
     for (alias, package, entry) in &entries {
         // A host tool reaches no image: it takes test support as a normal
         // dependency (`tools/vendor/run` runs the HAL's models).
-        if role_of_package(package) != Some(Role::TestSupport) || role(path) == Some(Role::Tool) {
+        if !matches!(
+            role_of_package(package),
+            Some(Role::TestSupport | Role::ChipModels)
+        ) || matches!(role(path), Some(Role::Tool | Role::ChipModels))
+        {
             continue;
         }
         if role(path) != Some(Role::Hal) {
@@ -4161,7 +4187,10 @@ fn test_support_breaches(
             breaches.push(format!("{path}: {TEST_SUPPORT} does not name dep:{alias}"));
         }
     }
-    if matches!(role(path), Some(Role::Tool | Role::TestSupport)) {
+    if matches!(
+        role(path),
+        Some(Role::Tool | Role::TestSupport | Role::ChipModels)
+    ) {
         return breaches;
     }
     for (alias, _, entry) in &entries {
@@ -5700,8 +5729,8 @@ const HAL_DECISIONS: &[(&str, usize, &str)] = &[
     ("radio/ieee80211/dma/transmit.rs", 705, TX_CHAIN_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
     ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
-    ("radio/phy/i2c.rs", 213, PHY_DRIVER),
-    ("radio/phy/i2c/commands.rs", 528, PHY_DRIVER),
+    ("radio/phy/i2c.rs", 206, PHY_DRIVER),
+    ("radio/phy/i2c/commands.rs", 524, PHY_DRIVER),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
@@ -12355,7 +12384,10 @@ mod pac_authority {
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
                     let admitted = matches!(owner, "chips/esp32s31/hal" | TIMER_FACTS | RX_RING)
-                        || super::role(owner) == Some(super::Role::Ip)
+                        || matches!(
+                            super::role(owner),
+                            Some(super::Role::Ip | super::Role::ChipModels)
+                        )
                         || (owner == CPU_CLOCK && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
@@ -12368,7 +12400,8 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_ip_blocks_the_timer_facts_and_the_rx_ring_probes_may_depend_on_the_pac() {
+    fn only_the_hal_the_ip_blocks_the_chip_models_the_timer_facts_and_the_rx_ring_probes_may_depend_on_the_pac()
+     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
             toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();

@@ -161,24 +161,21 @@ type TxCapWrite = crate::analog::i2c::FieldValue;
 const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
     // Each bank's sixteen places in turn, walked as slices; every place is
     // written, bank 0's zero fills them first.
-    let filler =
-        match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(tx_cap_field(0)) {
-            Some(field) => match field.place(0) {
-                Some(zero) => zero,
-                None => panic!("zero fits every field"),
-            },
-            None => panic!("a host serves the capacitance's block"),
-        };
+    let filler = match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(tx_cap_field(0)) {
+        Some(field) => match field.place(0) {
+            Some(zero) => zero,
+            None => panic!("zero fits every field"),
+        },
+        None => panic!("a host serves the capacitance's block"),
+    };
     let mut banks = [[filler; 16]; 2];
     let mut rest: &mut [[TxCapWrite; 16]] = &mut banks;
     let mut bank = 0;
     while let [writes, later @ ..] = rest {
-        let field =
-            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field(tx_cap_field(bank))
-            {
-                Some(field) => field,
-                None => panic!("a host serves the capacitance's block"),
-            };
+        let field = match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(tx_cap_field(bank)) {
+            Some(field) => field,
+            None => panic!("a host serves the capacitance's block"),
+        };
         let mut places: &mut [TxCapWrite] = writes;
         let mut value = 0;
         while let [place, more @ ..] = places {

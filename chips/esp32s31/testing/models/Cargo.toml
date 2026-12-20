@@ -1,0 +1,19 @@
+[package]
+name = "oer-chips-esp32s31-testing-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the analog bus master, a host's busy script and a counter that jumps"
+
+[dependencies]
+oer-chips-esp32s31-pac = { path = "../../pac" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-portable-settle = { path = "../../../../portable/settle" }
+oer-portable-time = { path = "../../../../portable/time" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+
+[lints]
+workspace = true

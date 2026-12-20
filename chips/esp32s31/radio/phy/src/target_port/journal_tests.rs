@@ -7,14 +7,18 @@ use core::{
     task::{Context, Poll, Waker},
 };
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
-        HostScript, PbusScript, PhyDevices, WifiBaseband,
-    },
-    i2c::{Address, analog_i2c},
-    registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::i2c::Address, radio::phy::i2c::analog_i2c,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
 };
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_portable_time::Instant;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
@@ -539,7 +543,7 @@ impl<A: Answers> crate::wait::WaitTally for AtEnd<'_, A> {
 /// later, at the frequency wait's deadline.
 #[test]
 fn the_wake_s_second_i2c_stage_reads_no_timer() {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{OnTheBus, ReadWrite, bus_view};
+    use oer_chips_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
     let mut log = JournalLog::marked(with_frequency(
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -661,7 +665,7 @@ fn wake_set_ups() -> std::vec::Vec<Place> {
 /// it (both nibbles of the group).
 #[test]
 fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{OnTheBus, ReadWrite, bus_view};
+    use oer_chips_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
     let mut log = JournalLog::marked(ready_at_once());
     let state = PhyState::new(PhyConfig::production());
     let capacitance = state.tx_results().capacitance().capacitance;
@@ -953,18 +957,21 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
 mod analog_bus {
 
     use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{self as bus, Fault, Request, read_byte, routed, routed_field},
-        radio::phy::{
-            devices::{
-                AnalogMaster, AnalogSpace, HostScript, PbusScript, PhyDevices, WifiBaseband,
-            },
-            i2c::Field,
-            registers::{
-                analog_master,
-                journal::{HostIdle, RadioMemories, with_sensed_hardware},
-            },
-        },
+        radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+        radio::phy::devices::WifiBaseband, radio::phy::i2c::Field,
+        radio::phy::registers::analog_master, radio::phy::registers::journal::RadioMemories,
+        radio::phy::registers::journal::with_sensed_hardware,
     };
+    use oer_chips_esp32s31_ip_i2c_ana_mst as bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::Fault;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::read_byte;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+    use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+    use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+    use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
     use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
     use oer_portable_settle::Unsettled;
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};

@@ -3,8 +3,8 @@
 use crate::{
     phy_blocks, phy_blocks_mut,
     system::owner::{SharedPhyAccess, SharedPhyContext},
-    wait::Wait,
 };
+use oer_portable_settle::Wait;
 
 /// The debug group a command selects: the register model's names.
 pub use oer_chips_esp32s31_pac::fe::pbus_command::Selector;

@@ -5,9 +5,10 @@ Owners and hardware atoms over the thin PAC (docs/architecture.md,
 fixed sourced vendor write series, interrupt routing, implementations of the
 family drivers' register ports and of the platform contracts, and the DMA
 memory core. A sequence that waits, polls, retries or decides on a read value
-is driver code, with one exception: the analog bus's whole transactions
-(`peripherals::analog_bus`). Each is a plain function lent the master by
-`&mut` and given its caller's wait by value; each of its waits (an idle
+is driver code. The analog bus is the IP block
+`oer-chips-esp32s31-ip-i2c-ana-mst`: its device (the master and the
+command memory) and its whole transactions. Each transaction is a plain
+function lent the master by `&mut` and given its caller's wait by value; each of its waits (an idle
 host before a command's start, the command's completion) is a copy of it,
 counted from its own start, so a byte takes two and a field write four. The
 wait's kind and bound stay the caller's (the PHY's 20 µs observation
@@ -77,8 +78,8 @@ stays open. The registration's epoch and Wi-Fi's low-power clock choice live in
 `oer-chips-family-radio-power`.
 `oer-chips-family-radio-phy` owns analog-I2C power/reset readback decisions,
 PBus mode/completion order and short settles. The analog bus's whole
-transactions, the retained wake's parallel pairs among them, are
-`peripherals::analog_bus`: each byte is routed at compile time, a byte of a
+transactions, the retained wake's parallel pairs among them, are the
+analog bus's IP block (`oer-chips-esp32s31-ip-i2c-ana-mst`): each byte is routed at compile time, a byte of a
 block no host serves failing the build. PHY calibration
 configuration/restore machines and other cross-block calibration operations
 remain here; the no-wait scan does not classify them as atoms.

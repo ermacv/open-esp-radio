@@ -148,3 +148,44 @@ fn an_exhausted_time_domain_still_runs_the_final_poll_attempt() {
         Err(WaitFailure::DeadlineExceeded("test-wait"))
     );
 }
+
+#[test]
+fn a_device_s_wait_counts_its_bound_from_its_own_start() {
+    use oer_portable_settle::Wait;
+    // The device's wait of the boot: each use one poll of the bounded wait,
+    // its bound counted from its own start, so a second use is not spent by
+    // the first's time.
+    const SHORT: BootWait = match BootWait::new("short", Duration::from_micros(2)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("nonzero bound"),
+    };
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let wait = deadline.bounded(SHORT);
+    // The start is idle only at the attempt that sees the bound.
+    let mut starts = 0;
+    assert_eq!(
+        wait.until_idle(|| {
+            starts += 1;
+            starts == 2
+        }),
+        Ok(())
+    );
+    // The completion's wait begins with its own bound: its first sample
+    // runs and ends it.
+    let samples = Cell::new(0);
+    assert_eq!(
+        wait.until_idle(|| {
+            samples.set(samples.get() + 1);
+            true
+        }),
+        Ok(())
+    );
+    assert_eq!(samples.get(), 1);
+    // Never idle: the wait's bound ends it with its name.
+    assert_eq!(
+        wait.until_idle(|| false),
+        Err(WaitFailure::TimedOut("short"))
+    );
+}

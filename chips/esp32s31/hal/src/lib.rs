@@ -74,7 +74,6 @@ pub mod power;
 pub mod radio;
 pub mod system;
 pub mod types;
-pub mod wait;
 
 pub(crate) use system::owner::phy_pac_mut;
 pub(crate) use system::owner::{phy_blocks, phy_blocks_mut, sealed};
