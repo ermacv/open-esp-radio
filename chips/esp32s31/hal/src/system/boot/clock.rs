@@ -4,6 +4,7 @@
 mod lp_fast;
 pub use lp_fast::{LpFastClock, LpFastSource};
 
+use oer_chips_family_boot::adoption::CpuHz;
 use oer_chips_family_boot::{
     Access, Busy,
     clock::{ClockUpdate, CpuClockRegisters, PllPower, PllRegisters},
@@ -11,6 +12,8 @@ use oer_chips_family_boot::{
     psram::MemoryClockRegisters,
 };
 use oer_portable_bounded::bits::U32;
+
+use super::CpuProfile;
 use oer_portable_mmio::{Fixed, Placement};
 
 use oer_chips_esp32s31_pac::{
@@ -25,6 +28,68 @@ use oer_chips_esp32s31_pac::{
 /// calculation and the PHY's RFPLL read it.
 /// SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clk_tree_defs.h:125-127`.
 pub const XTAL_HZ: u32 = 40_000_000;
+
+/// The rates the CPU runs at on this chip, while the bootstrap runs and
+/// after it:
+///
+/// - the crystal undivided: the ROM's rate after a power-on reset, on which
+///   the bootstrap starts before the clock owner switches the CPU to its
+///   profile;
+/// - every [`CpuProfile`]'s rate: what the clock owner sets.
+///
+/// The CPU's two other roots (`SOC_CLK_SEL`) are not among them: the clock
+/// owner admits neither for the CPU. RC_FAST's rate is not measured and the
+/// PLL_F240M is not brought up by it, so no rate of theirs is known
+/// (`CpuFrequency::from_dividers` refuses both). A new profile or root
+/// moves [`SLOWEST_CPU`] and [`FASTEST_CPU`] or fails the build.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/bootloader_support/src/bootloader_clock_init.c:23-25` ("the
+/// ROM bootloader is running at 40 MHz" on a power-on reset) and
+/// [`XTAL_HZ`].
+pub const CPU_RATES: [CpuHz; 1 + CpuProfile::ALL.len()] = const {
+    let mut rates = [hertz(XTAL_HZ); 1 + CpuProfile::ALL.len()];
+    let mut index = 0;
+    while index < CpuProfile::ALL.len() {
+        rates[index + 1] = hertz(CpuProfile::ALL[index].clock().rates.cpu_hz);
+        index += 1;
+    }
+    rates
+};
+
+/// The slowest of [`CPU_RATES`].
+pub const SLOWEST_CPU: CpuHz = const {
+    let mut slowest = CPU_RATES[0];
+    let mut index = 1;
+    while index < CPU_RATES.len() {
+        if CPU_RATES[index].get() < slowest.get() {
+            slowest = CPU_RATES[index];
+        }
+        index += 1;
+    }
+    slowest
+};
+
+/// The fastest of [`CPU_RATES`].
+pub const FASTEST_CPU: CpuHz = const {
+    let mut fastest = CPU_RATES[0];
+    let mut index = 1;
+    while index < CPU_RATES.len() {
+        if CPU_RATES[index].get() > fastest.get() {
+            fastest = CPU_RATES[index];
+        }
+        index += 1;
+    }
+    fastest
+};
+
+/// A rate of [`CPU_RATES`]; zero fails the build.
+const fn hertz(hz: u32) -> CpuHz {
+    match CpuHz::new(hz) {
+        Some(rate) => rate,
+        None => panic!("a CPU rate is nonzero"),
+    }
+}
 
 /// A stable CPU rate, derived from the owned clock registers, never ROM state.
 #[cfg(any(target_arch = "riscv32", test))]
@@ -638,5 +703,13 @@ mod frequency_tests {
         assert_eq!(CpuFrequency::from_dividers(CpuRoot::RcFast, 0, pll), None);
         pll.reference = U32::constant::<0>();
         assert_eq!(CpuFrequency::from_dividers(CpuRoot::Cpll, 0, pll), None);
+    }
+
+    #[test]
+    fn the_cpu_s_rates_are_the_crystal_and_every_profile_and_their_ends_follow() {
+        let rates: std::vec::Vec<u32> = super::CPU_RATES.iter().map(|rate| rate.get()).collect();
+        assert_eq!(rates, [40_000_000, 160_000_000, 320_000_000]);
+        assert_eq!(super::SLOWEST_CPU.get(), 40_000_000);
+        assert_eq!(super::FASTEST_CPU.get(), 320_000_000);
     }
 }

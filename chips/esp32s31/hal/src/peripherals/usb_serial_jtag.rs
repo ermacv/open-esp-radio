@@ -35,7 +35,7 @@ use oer_chips_family_drivers_usb_serial_jtag::{EndpointRegisters, Events, Interr
 use oer_portable_diagnostics::{Note, Patience, Written};
 use oer_portable_time::Duration;
 
-use crate::system::boot::{CpuProfile, XTAL_HZ};
+use crate::system::boot::{FASTEST_CPU, SLOWEST_CPU};
 use oer_portable_mmio::{Fixed, InterruptSource, Placement};
 
 #[cfg(test)]
@@ -80,34 +80,17 @@ pub struct ConsoleRegisters<
 pub struct Endpoint<P: Placement = UsbSerialJtagPlacement>(UsbSerialJtagTask<P>);
 
 /// What an early record may wait for room in the FIFO, at the CPU's
-/// fastest rate: the host takes a packet in about a millisecond, so ten
+/// fastest rate ([`FASTEST_CPU`]): the host takes a packet in about a millisecond, so ten
 /// leave it time for some packets. At a slower CPU the same cycles last
 /// longer, up to [`EARLY_RECORD_LONGEST`]; at the fastest the wait is this.
 const EARLY_WAIT: Duration = Duration::from_millis(10);
-
-/// The CPU's fastest rate on this chip: the 320 MHz profile, the most any
-/// image of ours or the vendor's runs at.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_system/port/soc/esp32s31/Kconfig.cpu` (the CPU's
-/// frequencies: 40, 240 and 320 MHz) and [`CpuProfile::Mhz320`].
-const FASTEST_CPU_HZ: u32 = CpuProfile::Mhz320.clock().rates.cpu_hz;
-
-/// The CPU's slowest rate while the bootstrap runs: the crystal, on which
-/// the ROM runs after a power-on reset; no profile of ours is slower.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/bootloader_support/src/bootloader_clock_init.c:23-25`
-/// ("the ROM bootloader is running at 40 MHz" on a power-on reset) and
-/// [`XTAL_HZ`].
-const SLOWEST_BOOT_CPU_HZ: u32 = XTAL_HZ;
 
 const MICROS_PER_SECOND: u64 = 1_000_000;
 
 /// The early writer's patience: [`EARLY_WAIT`] in cycles of the fastest
 /// CPU, rounded up.
 pub const EARLY_PATIENCE: Patience = const {
-    let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU_HZ as u64).div_ceil(MICROS_PER_SECOND);
+    let cycles = (EARLY_WAIT.as_micros() * FASTEST_CPU.get() as u64).div_ceil(MICROS_PER_SECOND);
     if cycles > u32::MAX as u64 {
         panic!("the early wait's cycles fit the 32-bit counter");
     }
@@ -120,11 +103,11 @@ pub const EARLY_PATIENCE: Patience = const {
 };
 
 /// The longest an early record waits for room: [`EARLY_PATIENCE`]'s cycles
-/// at the slowest rate the CPU runs at during the boot, rounded up. A faster
+/// at the slowest rate the CPU runs at ([`SLOWEST_CPU`]), rounded up. A faster
 /// CPU waits shorter. The bootstrap's watchdog counts it after the boot's
 /// deadline.
 pub const EARLY_RECORD_LONGEST: Duration = Duration::from_micros(
-    (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_BOOT_CPU_HZ as u64),
+    (EARLY_PATIENCE.get() as u64 * MICROS_PER_SECOND).div_ceil(SLOWEST_CPU.get() as u64),
 );
 
 impl<P: Placement, B: Placement, C: Placement> Console for ConsoleRegisters<P, B, C> {
