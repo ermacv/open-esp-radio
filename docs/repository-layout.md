@@ -58,9 +58,9 @@ protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
 chips/esp32s31/{app, hal, knowledge, pac}/
-chips/esp32s31/drivers/{aes, cpu-clock}/
-chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, lp-aon-clkrst,
-    pmu}/
+chips/esp32s31/drivers/{aes, brownout, cpu-clock}/
+chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, lp-ana,
+    lp-aon-clkrst, pmu}/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/

@@ -37,13 +37,15 @@ reserved = { mask = 0x3f, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC
 name = "LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA"
 bits = "6"
 class = "plain"
-description = "need_des"
+description = "What mode 0's brownout does to the flash."
+values = [{ name = "FLASH_LEFT_ON", value = 0x0, description = "The brownout does not suspend the flash (brownout_ll_enable_flash_suspend(false)).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }, { name = "FLASH_SUSPENDED", value = 0x1, description = "The brownout suspends the flash (brownout_ll_enable_flash_suspend(true)).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }]
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_PD_RF_ENA"
 bits = "7"
 class = "plain"
-description = "need_des"
+description = "What mode 0's brownout does to the RF circuits."
+values = [{ name = "RF_LEFT_ON", value = 0x0, description = "The brownout does not power the RF circuits down (brownout_ll_enable_rf_power_down(false)).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }, { name = "RF_POWERED_DOWN", value = 0x1, description = "The brownout powers the RF circuits down (brownout_ll_enable_rf_power_down(true)).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }]
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_INTR_WAIT"
@@ -73,13 +75,15 @@ description = "need_des"
 name = "LP_ANA_BOD_MODE0_RESET_SEL"
 bits = "30"
 class = "plain"
-description = "need_des"
+description = "The level mode 0's reset takes."
+values = [{ name = "CHIP", value = 0x0, description = "The whole chip, its analog part included (BROWNOUT_RESET_LEVEL_CHIP).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_RESET_LEVEL"] }, { name = "SYSTEM", value = 0x1, description = "The whole digital system, the RTC sub-system included (BROWNOUT_RESET_LEVEL_SYSTEM), the level brownout_hal_config passes.", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_RESET_LEVEL"] }]
 
 [[registers.fields]]
 name = "LP_ANA_BOD_MODE0_RESET_ENA"
 bits = "31"
 class = "plain"
-description = "need_des"
+description = "Whether mode 0's brownout resets, at the level of BOD_MODE0_RESET_SEL after BOD_MODE0_RESET_WAIT."
+values = [{ name = "NO_RESET", value = 0x0, description = "The brownout does not reset (brownout_ll_reset_config's reset_ena false).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }, { name = "RESET", value = 0x1, description = "The brownout resets in hardware (brownout_ll_reset_config's reset_ena true).", sources = ["ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"] }]
 
 [[registers]]
 name = "LP_ANA_BOD_MODE1_CNTL"

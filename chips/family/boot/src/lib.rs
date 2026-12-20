@@ -1,7 +1,10 @@
 #![expect(
     clippy::fn_params_excessive_bools,
-    clippy::struct_excessive_bools,
     reason = "the rows no step rewrites"
+)]
+#![cfg_attr(
+    test,
+    expect(clippy::struct_excessive_bools, reason = "the rows no step rewrites")
 )]
 #![expect(clippy::cast_possible_truncation, reason = "the rows no step rewrites")]
 //! Espressif bootstrap sequences over a chip's typed register traits.
@@ -27,7 +30,7 @@
 //! }
 //! ```
 //!
-//! - [`drivers`]: LP-fast, brownout, core control, SYSTIMER reading, APM and TRNG;
+//! - [`drivers`]: LP-fast, core control, SYSTIMER reading, APM and TRNG;
 //! - [`clock`]: the CPU clock's failure, a chip driver's to report, and the
 //!   PLLs' active-state power the PSRAM start keeps;
 //! - [`cache`]: code published to instruction fetch (data written back, the

@@ -148594,12 +148594,90 @@ pub mod lp_ana {
         /// Positioned bits of `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA`.
         pub const BOD_MODE0_CLOSE_FLASH_ENA_MASK: u32 = 0x40;
 
+        /// The declared values of the `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum BodMode0CloseFlashEna {
+            /// The brownout does not suspend the flash (brownout_ll_enable_flash_suspend(false)).
+            FlashLeftOn = 0x0,
+            /// The brownout suspends the flash (brownout_ll_enable_flash_suspend(true)).
+            FlashSuspended = 0x1,
+        }
+
+        impl BodMode0CloseFlashEna {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BodMode0CloseFlashEna::FlashLeftOn => {
+                        oer_portable_bounded::bits::U32::constant::<0x0>()
+                    }
+                    BodMode0CloseFlashEna::FlashSuspended => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<6>(0)
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<1>::field::<0>(bits).get() {
+                    0x0 => Self::FlashLeftOn,
+                    _ => Self::FlashSuspended,
+                }
+            }
+        }
+
         /// Width of `LP_ANA_BOD_MODE0_PD_RF_ENA` in bits.
         pub const BOD_MODE0_PD_RF_ENA_WIDTH: u32 = 1;
         /// Greatest unsigned image of `LP_ANA_BOD_MODE0_PD_RF_ENA`.
         pub const BOD_MODE0_PD_RF_ENA_MAX: u32 = 0x1;
         /// Positioned bits of `LP_ANA_BOD_MODE0_PD_RF_ENA`.
         pub const BOD_MODE0_PD_RF_ENA_MASK: u32 = 0x80;
+
+        /// The declared values of the `LP_ANA_BOD_MODE0_PD_RF_ENA` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum BodMode0PdRfEna {
+            /// The brownout does not power the RF circuits down (brownout_ll_enable_rf_power_down(false)).
+            RfLeftOn = 0x0,
+            /// The brownout powers the RF circuits down (brownout_ll_enable_rf_power_down(true)).
+            RfPoweredDown = 0x1,
+        }
+
+        impl BodMode0PdRfEna {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BodMode0PdRfEna::RfLeftOn => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BodMode0PdRfEna::RfPoweredDown => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<7>(0)
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<1>::field::<0>(bits).get() {
+                    0x0 => Self::RfLeftOn,
+                    _ => Self::RfPoweredDown,
+                }
+            }
+        }
 
         /// Width of `LP_ANA_BOD_MODE0_INTR_WAIT` in bits.
         pub const BOD_MODE0_INTR_WAIT_WIDTH: u32 = 10;
@@ -148636,6 +148714,42 @@ pub mod lp_ana {
         /// Positioned bits of `LP_ANA_BOD_MODE0_RESET_SEL`.
         pub const BOD_MODE0_RESET_SEL_MASK: u32 = 0x40000000;
 
+        /// The declared values of the `LP_ANA_BOD_MODE0_RESET_SEL` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum BodMode0ResetSel {
+            /// The whole chip, its analog part included (BROWNOUT_RESET_LEVEL_CHIP).
+            Chip = 0x0,
+            /// The whole digital system, the RTC sub-system included (BROWNOUT_RESET_LEVEL_SYSTEM), the level brownout_hal_config passes.
+            System = 0x1,
+        }
+
+        impl BodMode0ResetSel {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BodMode0ResetSel::Chip => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BodMode0ResetSel::System => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<30>(0)
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<1>::field::<0>(bits).get() {
+                    0x0 => Self::Chip,
+                    _ => Self::System,
+                }
+            }
+        }
+
         /// Width of `LP_ANA_BOD_MODE0_RESET_ENA` in bits.
         pub const BOD_MODE0_RESET_ENA_WIDTH: u32 = 1;
         /// Greatest unsigned image of `LP_ANA_BOD_MODE0_RESET_ENA`.
@@ -148643,21 +148757,61 @@ pub mod lp_ana {
         /// Positioned bits of `LP_ANA_BOD_MODE0_RESET_ENA`.
         pub const BOD_MODE0_RESET_ENA_MASK: u32 = 0x80000000;
 
+        /// The declared values of the `LP_ANA_BOD_MODE0_RESET_ENA` field.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum BodMode0ResetEna {
+            /// The brownout does not reset (brownout_ll_reset_config's reset_ena false).
+            NoReset = 0x0,
+            /// The brownout resets in hardware (brownout_ll_reset_config's reset_ena true).
+            Reset = 0x1,
+        }
+
+        impl BodMode0ResetEna {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<1> {
+                match self {
+                    BodMode0ResetEna::NoReset => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    BodMode0ResetEna::Reset => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                }
+            }
+
+            /// The value positioned in its register.
+            #[inline]
+            pub const fn register_bits(self) -> u32 {
+                self.bits().place::<31>(0)
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<1>::field::<0>(bits).get() {
+                    0x0 => Self::NoReset,
+                    _ => Self::Reset,
+                }
+            }
+        }
+
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub struct R(pub(super) u32);
 
         impl R {
-            /// need_des
+            /// What mode 0's brownout does to the flash.
             #[inline]
-            pub const fn bod_mode0_close_flash_ena(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+            pub const fn bod_mode0_close_flash_ena(self) -> BodMode0CloseFlashEna {
+                BodMode0CloseFlashEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get(),
+                )
             }
 
-            /// need_des
+            /// What mode 0's brownout does to the RF circuits.
             #[inline]
-            pub const fn bod_mode0_pd_rf_ena(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            pub const fn bod_mode0_pd_rf_ena(self) -> BodMode0PdRfEna {
+                BodMode0PdRfEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get(),
+                )
             }
 
             /// need_des
@@ -148684,16 +148838,20 @@ pub mod lp_ana {
                 oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
             }
 
-            /// need_des
+            /// The level mode 0's reset takes.
             #[inline]
-            pub const fn bod_mode0_reset_sel(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn bod_mode0_reset_sel(self) -> BodMode0ResetSel {
+                BodMode0ResetSel::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get(),
+                )
             }
 
-            /// need_des
+            /// Whether mode 0's brownout resets, at the level of BOD_MODE0_RESET_SEL after BOD_MODE0_RESET_WAIT.
             #[inline]
-            pub const fn bod_mode0_reset_ena(self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn bod_mode0_reset_ena(self) -> BodMode0ResetEna {
+                BodMode0ResetEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get(),
+                )
             }
         }
 
@@ -148701,16 +148859,20 @@ pub mod lp_ana {
         pub struct W(pub(super) u32);
 
         impl W {
-            /// need_des
+            /// What mode 0's brownout does to the flash.
             #[inline]
-            pub const fn bod_mode0_close_flash_ena(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get() != 0
+            pub const fn bod_mode0_close_flash_ena(&self) -> BodMode0CloseFlashEna {
+                BodMode0CloseFlashEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<6>(self.0).get(),
+                )
             }
 
-            /// need_des
+            /// What mode 0's brownout does to the RF circuits.
             #[inline]
-            pub const fn bod_mode0_pd_rf_ena(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get() != 0
+            pub const fn bod_mode0_pd_rf_ena(&self) -> BodMode0PdRfEna {
+                BodMode0PdRfEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<7>(self.0).get(),
+                )
             }
 
             /// need_des
@@ -148737,67 +148899,36 @@ pub mod lp_ana {
                 oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
             }
 
-            /// need_des
+            /// The level mode 0's reset takes.
             #[inline]
-            pub const fn bod_mode0_reset_sel(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            pub const fn bod_mode0_reset_sel(&self) -> BodMode0ResetSel {
+                BodMode0ResetSel::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get(),
+                )
             }
 
-            /// need_des
+            /// Whether mode 0's brownout resets, at the level of BOD_MODE0_RESET_SEL after BOD_MODE0_RESET_WAIT.
             #[inline]
-            pub const fn bod_mode0_reset_ena(&self) -> bool {
-                oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            pub const fn bod_mode0_reset_ena(&self) -> BodMode0ResetEna {
+                BodMode0ResetEna::from_field(
+                    oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get(),
+                )
             }
 
-            /// Set `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA` to one.
+            /// Set `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA`.
             #[inline]
-            pub fn set_bod_mode0_close_flash_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<6>(self.0);
+            pub fn set_bod_mode0_close_flash_ena(
+                &mut self,
+                value: BodMode0CloseFlashEna,
+            ) -> &mut Self {
+                self.0 = value.bits().place::<6>(self.0);
                 self
             }
 
-            /// Clear `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA` to zero.
+            /// Set `LP_ANA_BOD_MODE0_PD_RF_ENA`.
             #[inline]
-            pub fn clear_bod_mode0_close_flash_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<6>(self.0);
-                self
-            }
-
-            /// Write `LP_ANA_BOD_MODE0_CLOSE_FLASH_ENA` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_bod_mode0_close_flash_ena(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<6>(self.0);
-                self
-            }
-
-            /// Set `LP_ANA_BOD_MODE0_PD_RF_ENA` to one.
-            #[inline]
-            pub fn set_bod_mode0_pd_rf_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<7>(self.0);
-                self
-            }
-
-            /// Clear `LP_ANA_BOD_MODE0_PD_RF_ENA` to zero.
-            #[inline]
-            pub fn clear_bod_mode0_pd_rf_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<7>(self.0);
-                self
-            }
-
-            /// Write `LP_ANA_BOD_MODE0_PD_RF_ENA` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_bod_mode0_pd_rf_ena(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<7>(self.0);
+            pub fn set_bod_mode0_pd_rf_ena(&mut self, value: BodMode0PdRfEna) -> &mut Self {
+                self.0 = value.bits().place::<7>(self.0);
                 self
             }
 
@@ -148873,55 +149004,17 @@ pub mod lp_ana {
                 self
             }
 
-            /// Set `LP_ANA_BOD_MODE0_RESET_SEL` to one.
+            /// Set `LP_ANA_BOD_MODE0_RESET_SEL`.
             #[inline]
-            pub fn set_bod_mode0_reset_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<30>(self.0);
+            pub fn set_bod_mode0_reset_sel(&mut self, value: BodMode0ResetSel) -> &mut Self {
+                self.0 = value.bits().place::<30>(self.0);
                 self
             }
 
-            /// Clear `LP_ANA_BOD_MODE0_RESET_SEL` to zero.
+            /// Set `LP_ANA_BOD_MODE0_RESET_ENA`.
             #[inline]
-            pub fn clear_bod_mode0_reset_sel(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<30>(self.0);
-                self
-            }
-
-            /// Write `LP_ANA_BOD_MODE0_RESET_SEL` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_bod_mode0_reset_sel(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<30>(self.0);
-                self
-            }
-
-            /// Set `LP_ANA_BOD_MODE0_RESET_ENA` to one.
-            #[inline]
-            pub fn set_bod_mode0_reset_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<31>(self.0);
-                self
-            }
-
-            /// Clear `LP_ANA_BOD_MODE0_RESET_ENA` to zero.
-            #[inline]
-            pub fn clear_bod_mode0_reset_ena(&mut self) -> &mut Self {
-                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<31>(self.0);
-                self
-            }
-
-            /// Write `LP_ANA_BOD_MODE0_RESET_ENA` with a value the caller holds: one if `value`, zero otherwise.
-            #[inline]
-            pub fn assign_bod_mode0_reset_ena(&mut self, value: bool) -> &mut Self {
-                let bit = if value {
-                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
-                } else {
-                    oer_portable_bounded::bits::U32::<1>::ZERO
-                };
-                self.0 = bit.place::<31>(self.0);
+            pub fn set_bod_mode0_reset_ena(&mut self, value: BodMode0ResetEna) -> &mut Self {
+                self.0 = value.bits().place::<31>(self.0);
                 self
             }
         }

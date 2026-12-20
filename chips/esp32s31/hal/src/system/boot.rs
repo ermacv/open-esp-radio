@@ -10,7 +10,6 @@
 //! stated with the poll it replaces; a first-boot stand run confirms it.
 
 mod analog_clock;
-mod brownout;
 mod cache;
 mod clock;
 mod flash;
@@ -22,7 +21,6 @@ mod soc;
 pub use analog_clock::{
     AnalogBus, AnalogBusOn, AnalogFault, AnalogMasterClock, AnalogMasterClockOn,
 };
-pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
     CPU_RATES, FASTEST_CPU, LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock,

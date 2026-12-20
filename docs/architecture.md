@@ -74,14 +74,15 @@ image                boot (chosen peripherals and services), application tasks
                      hardware-free knowledge
 ```
 
-The family's `oer-chips-family-boot::drivers` holds LP-fast, brownout,
+The family's `oer-chips-family-boot::drivers` holds LP-fast,
 secondary containment and release, access-filter and TRNG startup operations
 over register ports implemented by the HAL's owned boot parts. `oer-chips-esp32s31-platform-bootstrap` supplies
 S31 profiles, including the generated LP-fast source. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
 claim/console/time startup through the deadline, LP-fast and SoC, watchdog
-takeover and brownout, the flash take, the CPU clock (the chip's
+takeover and brownout (the chip's `drivers/brownout` on the detector's IP
+block and the analog bus's master), the flash take, the CPU clock (the chip's
 `drivers/cpu-clock` on its IP blocks, given the profile's root, dividers and
 CPLL dividers by the chip binding), PSRAM, staging/CRC, flash tuning and publication
 through the final RTC disable and jump. The S31 boot binding supplies its
@@ -1308,8 +1309,8 @@ an IP block (`chips/esp32s31/ip/i2c-ana-mst`), one device for the
 bootstrap and the radio: its atoms and its whole
 transactions (byte read and write, field read and write, the command
 memory's load), each opening the wait its caller gives; the PHY's old
-machines and the family's ports run over those atoms, and the boot's
-brownout threshold is the bus's field write.
+machines and the family's ports run over those atoms, and the brownout
+driver's threshold is the bus's field write.
 
 **A device is lent.** A peripheral is a device with two types, the one
 that is off and the one that is on, the second made from the first and
@@ -1318,8 +1319,8 @@ image's composition, which lends it to an operation; a user holds no
 record that a device is on. Three stand so today. The bootstrap's
 analog bus (`system::boot::AnalogBus`: the master, its command memory
 and the master's clock) is owned by the bootstrap's runner, which
-switches it on for each user (the brownout's threshold, the memory
-PLL's owner) and lends it on; its end switches the clock off. The analog bus
+switches it on for each user (the brownout's driver, lent the master,
+and the memory PLL's owner) and lends it on; its end switches the clock off. The analog bus
 (`AnalogBus`: the master and the PHY's command memory) lies outside the
 radio's partitions (`ProtocolPartitions::analog`); a registration is
 lent it for its whole life, because the PHY's take-down, a destructor,

@@ -94,12 +94,16 @@ pub trait BootProfile: Sized {
         active: &mut Self::Active,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<&'static str, BootFailure>;
-    /// Apply the brownout policy, its threshold written over `bus`, lent on.
+    /// Apply the brownout policy with the chip's brownout driver, its
+    /// threshold written over `bus`, lent on.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
     fn brownout(
         owner: &mut Self::Brownout,
         bus: &mut <Self::AnalogBus as AnalogBus>::On<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), <Self::AnalogBus as AnalogBus>::Fault>;
+    ) -> Result<(), BootFailure>;
     /// Consume the successful affine witness through the HAL loan primitive.
     fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
 }

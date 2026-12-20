@@ -234,6 +234,14 @@ id = "ESP_IDF_4D59230D_S31_BROWNOUT_LL"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_hal_pmu/esp32s31/include/hal/brownout_ll.h sha256 fa02b0233b018f6fe1ae0c5ca7b25e7fc8d13608d39b063387b518b2f50be3c7. BROWNOUT_DETECTOR_LL_FIB_ENABLE is BIT(1) of LP_ANA_PERI.fib_enable (line 22); brownout_ll_ana_reset_enable (lines 108-116) clears it to give BOD mode 1 to software, then writes bod_mode1_cntl.bod_mode1_reset_ena. components/soc/esp32s31/register/soc/lp_analog_peri_reg.h:122-125 places LP_ANA_ANA_FIB_PWR_GLITCH_ENA (mask 0xf) at bit 2."
 
 [[sources]]
+id = "ESP_IDF_4D59230D_S31_BROWNOUT_MODE0_ACTIONS"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_hal_pmu/esp32s31/include/hal/brownout_ll.h sha256 fa02b0233b018f6fe1ae0c5ca7b25e7fc8d13608d39b063387b518b2f50be3c7, Apache-2.0. brownout_ll_enable_flash_suspend (lines 28-36, 'suspend the flash when a brown out happens', true: suspend flash, false: not suspend) writes bod_mode0_close_flash_ena; brownout_ll_enable_rf_power_down (lines 38-46, 'power down the RF circuits when a brown out happens', true: power down, false: not power down) writes bod_mode0_pd_rf_ena; brownout_ll_reset_config (lines 48-63, 'do a hardware reset', reset_ena true: enable reset, false: disable reset) writes bod_mode0_reset_ena. components/esp_hal_pmu/brownout_hal.c:16-19 (brownout_hal_config) passes the cfg fields flash_power_down, rf_power_down and reset_enabled."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_BROWNOUT_RESET_LEVEL"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/hal/include/hal/psdet_types.h:18-21 (sha256 8d55716a2f4ba5abb659107d72a771d8bb41e2635224ba55dd6471d027652f8e), Apache-2.0: brownout_reset_level_t is BROWNOUT_RESET_LEVEL_CHIP (0, the whole chip with its analog part) then BROWNOUT_RESET_LEVEL_SYSTEM (1, the whole digital system with the RTC sub-system); components/esp_hal_pmu/esp32s31/include/hal/brownout_ll.h:58-62 (brownout_ll_reset_config) writes that level to LP_ANA_PERI.bod_mode0_cntl.bod_mode0_reset_sel, and components/esp_hal_pmu/brownout_hal.c:19 passes BROWNOUT_RESET_LEVEL_SYSTEM."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:502-551,1170-1219. Per-HP-hart record enable at +0x44/+0xcc (R/W bits 0 record enable, 1 debug-record enable); sampled PC at +0x48/+0xd0 and SP at +0x4c/+0xd4 (32-bit RO), reset zero. The per-hart stride is 0x88. These are register semantics, not evidence of running-peer sampling or bus drain."
 
