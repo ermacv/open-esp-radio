@@ -33,6 +33,32 @@ impl FlashRegisters {
     }
 }
 
+impl<P: Placement, Q: Placement> FlashRegisters<P, Q> {
+    /// The cache's controller's chip-select phases and times as they read.
+    pub(super) fn read_chip_select(&self) -> ChipSelectTimes {
+        let user = self.spi0.read_spi_mem_user();
+        let times = self.spi0.read_spi_mem_ctrl2();
+        ChipSelectTimes {
+            setup: user.spi_mem_cs_setup(),
+            hold: user.spi_mem_cs_hold(),
+            setup_time: times.spi_mem_cs_setup_time(),
+            hold_time: times.spi_mem_cs_hold_time(),
+        }
+    }
+
+    /// Write each of `times`' four fields to its own place.
+    pub(super) fn write_chip_select(&mut self, times: ChipSelectTimes) {
+        self.spi0.modify_spi_mem_ctrl2(|w| {
+            w.set_spi_mem_cs_setup_time(times.setup_time)
+                .set_spi_mem_cs_hold_time(times.hold_time);
+        });
+        self.spi0.modify_spi_mem_user(|w| {
+            w.assign_spi_mem_cs_setup(times.setup)
+                .assign_spi_mem_cs_hold(times.hold);
+        });
+    }
+}
+
 /// The SPI1 user command port's read, with the ROM read's effects.
 ///
 /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function records of
@@ -183,10 +209,10 @@ pub struct FlashTimingWords {
 /// enable and its length in SPI clocks less one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChipSelectTimes {
-    setup: bool,
-    hold: bool,
-    setup_time: U32<5>,
-    hold_time: U32<5>,
+    pub(super) setup: bool,
+    pub(super) hold: bool,
+    pub(super) setup_time: U32<5>,
+    pub(super) hold_time: U32<5>,
 }
 
 /// The chip-select times the vendor runs the flash with at its final
@@ -224,25 +250,11 @@ impl<P: Placement, Q: Placement> FlashTimingRegisters for FlashRegisters<P, Q> {
     const START_CHIP_SELECT: ChipSelectTimes = START_CHIP_SELECT;
 
     fn chip_select(&self, _: Access<'_>) -> ChipSelectTimes {
-        let user = self.spi0.read_spi_mem_user();
-        let times = self.spi0.read_spi_mem_ctrl2();
-        ChipSelectTimes {
-            setup: user.spi_mem_cs_setup(),
-            hold: user.spi_mem_cs_hold(),
-            setup_time: times.spi_mem_cs_setup_time(),
-            hold_time: times.spi_mem_cs_hold_time(),
-        }
+        self.read_chip_select()
     }
 
     fn set_chip_select(&mut self, _: Access<'_>, times: ChipSelectTimes) {
-        self.spi0.modify_spi_mem_ctrl2(|w| {
-            w.set_spi_mem_cs_setup_time(times.setup_time)
-                .set_spi_mem_cs_hold_time(times.hold_time);
-        });
-        self.spi0.modify_spi_mem_user(|w| {
-            w.assign_spi_mem_cs_setup(times.setup)
-                .assign_spi_mem_cs_hold(times.hold);
-        });
+        self.write_chip_select(times);
     }
 
     type Timing = FlashTimingCandidate;
