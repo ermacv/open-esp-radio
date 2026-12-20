@@ -1,18 +1,19 @@
 //! The rights of the MAC's four ordinary transmit queues.
 //!
 //! A queue's right is a value of its type: idle ([`TxIdle`]), the proof the
-//! queue holds no chain, or busy ([`TxBusy`]), a chain on it. The MAC
+//! queue holds no chain, or busy ([`TxBusy`]), the chain `K` on it. The MAC
 //! core's opening makes the four idle rights once ([`TxQueues`]); a chain's
 //! start takes an idle right and gives the busy one
-//! ([`TxChain::start`](crate::radio::ieee80211::dma::transmit::TxChain::start));
-//! an end takes the busy right and gives the idle one back with the chain's
-//! release. No queue's state is read to learn whether it is free: the right
-//! is that proof.
+//! ([`TxChain::start`](crate::radio::ieee80211::dma::transmit::TxChain::start)),
+//! which names the chain; an end takes the busy right and gives the idle one
+//! back with the chain's release. No queue's state is read to learn whether
+//! it is free: the right is that proof.
 //!
 //! The MAC's reset after a stop ends every queue's chain
 //! (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): its transmit part
-//! ([`TxStopReset`]) splits into one part a queue ([`TxReset`]), which takes
-//! that queue's right, idle or busy, of the opening before the reset. A
+//! ([`TxStopReset`]) is lent whole to each lent chain's reclaim, which gives
+//! the idle right of the queue it was on, then splits into one part a queue
+//! ([`TxReset`]), which takes that queue's idle right back. A
 //! queue's right never outlives its opening: the next opening makes four new
 //! ones.
 
@@ -81,32 +82,27 @@ impl<Q: TxQueue> TxIdle<Q> {
     }
 }
 
-/// Queue `Q` holds a chain: what its ends take.
+/// Queue `Q` holds the chain `K`: what that chain's ends take, by value.
+///
+/// Only the start of chain `K` on `Q` makes one, and each end takes it or
+/// gives it back, so while chain `K` is lent exactly one exists, on the
+/// queue the chain's seats were lent on. A right of another chain or of
+/// another queue is another type.
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxBusy};
-/// let _made = TxBusy::<Queue0> { _queue: core::marker::PhantomData };
+/// enum Mine {}
+/// let _made = TxBusy::<Queue0, Mine> { _on: core::marker::PhantomData };
 /// ```
 #[must_use = "a chain on the air ends by its completion, an abort or the reset"]
-pub struct TxBusy<Q: TxQueue> {
-    pub(crate) _queue: PhantomData<fn() -> Q>,
+pub struct TxBusy<Q: TxQueue, K> {
+    pub(crate) _on: PhantomData<fn() -> (Q, K)>,
 }
 
-impl<Q: TxQueue> TxBusy<Q> {
+impl<Q: TxQueue, K> TxBusy<Q, K> {
     pub(crate) const fn new() -> Self {
-        Self {
-            _queue: PhantomData,
-        }
+        Self { _on: PhantomData }
     }
-}
-
-/// A queue's right as its holder keeps it between a chain's turns.
-#[must_use = "a queue's right is given back to the reset of its opening"]
-pub enum TxRight<Q: TxQueue> {
-    /// The queue holds no chain.
-    Idle(TxIdle<Q>),
-    /// A chain is on the queue.
-    Busy(TxBusy<Q>),
 }
 
 /// The four idle rights one opening of the MAC core makes.
@@ -188,9 +184,9 @@ impl TxStopReset {
 }
 
 /// The reset's part for queue `Q`: the queue's chain, if it held one, ended
-/// at the reset. A chain's reclaim takes it with the queue's right
-/// ([`TxChain::reclaim`](crate::radio::ieee80211::dma::transmit::TxChain::reclaim));
-/// a queue that holds no chain gives its idle right back here.
+/// at the reset. A chain lent on the queue was reclaimed before the split
+/// ([`TxChain::reclaim`](crate::radio::ieee80211::dma::transmit::TxChain::reclaim)),
+/// which gave the queue's idle right; the idle right comes back here.
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxReset};
@@ -208,7 +204,7 @@ impl<Q: TxQueue> TxReset<Q> {
         }
     }
 
-    /// Give back the idle right of a queue that holds no chain.
+    /// Give back the queue's idle right.
     pub fn retire(self, idle: TxIdle<Q>) {
         let Self { _queue } = self;
         let TxIdle { _queue } = idle;

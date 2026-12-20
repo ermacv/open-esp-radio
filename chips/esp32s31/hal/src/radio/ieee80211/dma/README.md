@@ -124,31 +124,40 @@ left with `OWNER` set, no `RX_DONE` and `LENGTH` equal to `SIZE`
 a continuation and takes its bytes as `SIZE`. The records are in
 [`hw-rx-radio.toml`](../../../../../registers/evidence/hw-rx-radio.toml).
 
-## A transmit queue's chain over the arena
+## A transmit chain over the arena
 
-`transmit::TxChain<B, BYTES, N, Q>` is one queue's chain: `N` seats, one
-descriptor each, over the arena `B`, for the queue whose type is `Q`. The
-queue's right is a value (`tx_queue`): `TxIdle<Q>`, the proof it holds no
-chain, or `TxBusy<Q>`. No queue register is read to learn whether it is
-free.
+`transmit::TxChain<K, B, SIZE, N>` is the chain `K`: `N` seats, one
+descriptor each, over the arena `B`, started on any of the four queues.
+Its key `K` is declared by `tx_chain!` with the chain's one descriptor
+table, a `dma_static!` place; `TxTable::<K, N>::claim` gives that table
+and the chain's idle (`TxChainIdle<K>`) once, so one chain is built with
+a key. The arena is the caller's, lent to each step that touches a
+buffer. A queue's right is a value (`tx_queue`): `TxIdle<Q>`, the proof
+it holds no chain, or `TxBusy<Q, K>`, the chain `K` on it. The chain's
+idle is the proof that it lends no seat. No queue register and no seat is
+read to learn whether it is free.
 
-The rights are lent, not passed: the caller's place holds the right, and
-a start or an end gives the next one, which takes the old one's place.
+Every right is passed by value: a start takes the queue's idle right and
+the chain's idle, an end takes the busy right and gives its successors,
+and an end that releases nothing gives the busy right back. So one right
+of a queue and one of a chain exist at a time.
 
 | Step | Takes | Gives |
 |---|---|---|
-| `TxChain::build` | its place, `TxChainParts` | the chain, every seat empty |
-| `TxChain::hold` | a handle, where its MPDU lies | `TxHeld<B, Q, N>`, the frame's proof, the frame laid out (entry, MIC and FCS room) |
-| `TxChain::start` | `&TxIdle<Q>`, `&TxHeld` of the first frame, the program | `TxBusy<Q>`: that frame and every frame held after it lent in seat order, linked, the last link zero, the queue published |
-| `TxChain::completion` | `&TxBusy<Q>` | the observation, `TxCompleted<Q>` |
-| `TxChain::detach` | `&TxBusy<Q>`, `TxCompleted<Q>` | `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) |
-| `TxChain::abort` | `&TxBusy<Q>` | VALID set: `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear: on the air |
-| `TxChain::reclaim` | `TxReset<Q>`, the right | every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`) |
-| `TxChain::give_back` | `TxHeld` | its handle; the proof back while the frame is lent |
-| `TxChain::take_apart` | the chain, `TxReset<Q>`, the right | `TxChainParts`, every handle home |
+| `TxTable::claim` | the key | the table and `TxChainIdle<K>`, the first time |
+| `TxChain::build` | its place, the table | the chain, every seat empty |
+| `TxChain::hold` | the arena, a handle, where its MPDU lies | `TxHeld<K, N>`, the frame's proof, the frame laid out (entry, MIC and FCS room) |
+| `TxChain::start` | the arena, `TxIdle<Q>`, `TxChainIdle<K>`, `&TxHeld` of the first frame, the program | `TxBusy<Q, K>`: that frame and every frame held after it lent in seat order, linked, the last link zero, the queue published |
+| `TxChain::completion` | `&TxBusy<Q, K>` | the observation, `TxCompleted<Q, K>` |
+| `TxChain::detach` | the arena, `TxBusy<Q, K>`, `TxCompleted<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); stuck: `TxDetachStuck`, the busy right back |
+| `TxChain::abort` | the arena, `TxBusy<Q, K>` | VALID set: `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear or no edge: the busy right back |
+| `TxChain::reclaim` | the arena, `&TxStopReset` before its split, `TxBusy<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`) |
+| `TxChain::give_back` | `&TxChainIdle<K>`, `TxHeld` | its handle; the proof back where the seat holds no frame of the CPU's, which the chain's own steps exclude |
 
-A proof names its chain by type: `B` is the arena's brand, claimed once,
-and `Q` the queue, so a proof of another chain or queue does not build.
+A proof and a busy right name their chain by its key, claimed once: a
+proof or a right of another chain does not build. The reset's release
+asks for no pairing: the MAC block's reset ends the chain of every queue,
+so a lent seat lies on a chain it ended whichever queue it went on.
 
 A buffer is lent from its entry, which lies eight bytes before the MPDU
 wherever the MPDU begins in the buffer (`Arena::lend_at`, the entry's
@@ -156,8 +165,8 @@ byte by its index in the buffer): the MPDU's
 front is written flush against its body. A frame held after an end stays
 laid out for another start. The seats' order is the order on the air: a
 hold takes the seat after the last frame held, and a seat given back in
-the middle is a hole the links pass over until the seats after it empty. The records were taken with chains of one
-descriptor on queue 0; chains of more are not run.
+the middle is a hole the links pass over until the seats after it empty. The detach and abort records were taken with chains of one descriptor on
+queue 0; the stop and reset with a chain of three, also on queue 0.
 
 ## Source and test boundary
 

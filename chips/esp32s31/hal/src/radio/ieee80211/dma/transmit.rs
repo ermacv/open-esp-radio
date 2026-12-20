@@ -1,18 +1,23 @@
-//! A transmit queue's chain over the arena: its descriptors, the frames
-//! laid out in their buffers and the atoms that lend them to one queue and
-//! take them back.
+//! A transmit chain over the arena: its descriptors, the frames laid out
+//! in their buffers and the atoms that lend them to a queue and take them
+//! back.
 //!
-//! A chain is `N` seats, one descriptor each, for one queue `Q`. A seat is
-//! empty, holds a frame the CPU laid out in its buffer ([`TxChain::hold`],
-//! which gives the frame's proof, [`TxHeld`]), or has lent that buffer to
-//! the MAC. A start ([`TxChain::start`]) is lent the queue's idle right
-//! ([`TxIdle`]) and the proof of the frame it begins with, lends that
-//! frame and every frame held after it in seat order, one descriptor
-//! each, linked in that order with the last one's link zero, and
-//! publishes the queue. It gives the busy right ([`TxBusy`]), which the
-//! caller's place holds in the idle one's stead. Each of the chain's
-//! three ends makes every lent seat held again, its frame as it was laid
-//! out:
+//! A chain is `N` seats, one descriptor each, under its key `K`, which
+//! [`tx_chain!`](crate::tx_chain!) declares with the chain's one table
+//! ([`TxTable::claim`]). A seat is empty, holds a frame the CPU laid out in
+//! its buffer ([`TxChain::hold`], which gives the frame's proof,
+//! [`TxHeld`]), or has lent that buffer to the MAC. The chain's own idle
+//! ([`TxChainIdle`]) is the proof that no seat is lent: the claim makes it
+//! once, a start takes it and each end gives it back. Every right goes by
+//! value. A start ([`TxChain::start`]) takes the chain's idle and a queue's
+//! idle right ([`TxIdle`]), is lent the proof of the frame it begins with,
+//! lends that frame and every frame held after it in seat order, one
+//! descriptor each, linked in that order with the last one's link zero,
+//! and publishes the queue. It gives the busy right of that queue and this
+//! chain ([`TxBusy<Q, K>`](TxBusy)). Each of the chain's three ends takes
+//! that right, makes every lent seat held again, its frame as it was laid
+//! out, and gives the queue's idle right and the chain's idle back; an end
+//! that releases nothing gives the busy right back:
 //!
 //! - the completion taken, then the queue detached
 //!   (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`);
@@ -20,13 +25,15 @@
 //!   (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); an abort that found
 //!   it clear leaves the chain on the air, busy;
 //! - the MAC block's reset after a stop
-//!   (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`), whose part for the
-//!   queue ([`TxReset`]) takes its right, idle or busy.
+//!   (`HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220` and
+//!   `HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`), which ended every
+//!   queue's chain.
 //!
 //! A held frame stays in its seat for another start until its holder takes
-//! its buffer's handle back with the frame's proof ([`TxChain::give_back`]). No seat is read to
-//! learn whether the MAC holds it: the queue's right is that proof, and a
-//! seat lent is never given back without one of the three ends.
+//! its buffer's handle back with the frame's proof and the chain's idle
+//! ([`TxChain::give_back`]). No seat is read to learn whether the MAC holds
+//! it: the chain's idle is that proof, and a seat lent is held again only
+//! by one of the three ends.
 
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, replace};
@@ -47,42 +54,106 @@ use crate::radio::ieee80211::registers::{
 use crate::radio::ieee80211::tx_frame::{
     TX_ENTRY_BYTES, TxCapacity, TxEntry, TxFrame, TxFrameRefused,
 };
-use crate::radio::ieee80211::tx_queue::{TxBusy, TxIdle, TxQueue, TxReset, TxRight};
+use crate::radio::ieee80211::tx_queue::{TxBusy, TxIdle, TxQueue, TxStopReset};
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
 #[cfg(test)]
 mod tests;
 
-/// The descriptors of a transmit chain. Placed by the image (`dma_static!`).
+/// The descriptors of a transmit chain. Placed by [`tx_chain!`](crate::tx_chain!).
 #[repr(C)]
 #[derive(bytemuck::Zeroable)]
 pub struct TxDescriptors<const N: usize> {
     chain: [TxDescriptor; N],
 }
 
-/// The chain's descriptor table had no DMA address in its space.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Unplaced;
+/// The key of one transmit chain of `N` seats: a type with one table,
+/// declared with it by [`tx_chain!`](crate::tx_chain!). A proof or a
+/// right of one key fits no other chain.
+///
+/// # Safety
+///
+/// [`TxChainKey::claim`] gives a placement of a static that no other key
+/// names, at most once over the image's run. Only
+/// [`tx_chain!`](crate::tx_chain!) implements this trait.
+#[expect(unsafe_code, reason = "a transmit chain's key names its one table")]
+pub unsafe trait TxChainKey<const N: usize>: Sized + 'static {
+    /// The key's table, the first time; `None` once claimed.
+    #[doc(hidden)]
+    fn claim() -> Option<Placed<TxDescriptors<N>>>;
+}
 
-/// A chain's descriptor table, placed once: its descriptors, held
+/// Declare a transmit chain's key and its one table of `seats`
+/// descriptors, placed in the DMA memory of `block`:
+///
+/// ```ignore
+/// oer_chips_esp32s31_hal::tx_chain! {
+///     pub(crate) Long0: seats 8 in block "transmit_long_0";
+/// }
+/// ```
+///
+/// Its table is claimed once ([`TxTable::claim`]).
+#[macro_export]
+macro_rules! tx_chain {
+    (
+        $(#[$meta:meta])*
+        $vis:vis $name:ident: seats $seats:literal in block $block:literal;
+    ) => {
+        $(#[$meta])*
+        $vis enum $name {}
+
+        const _: () = {
+            $crate::dma_static! {
+                static PLACE: $crate::radio::ieee80211::dma::transmit::TxDescriptors<$seats> =
+                    zeroed in block $block;
+            }
+
+            // SAFETY: `PLACE` is a static of this anonymous constant, which
+            // nothing outside it names, and its `take` gives its value at
+            // most once. The impl is this macro's, audited in the HAL's
+            // home.
+            unsafe impl $crate::radio::ieee80211::dma::transmit::TxChainKey<$seats> for $name {
+                fn claim() -> ::core::option::Option<
+                    $crate::system::memory::dma_static::Placed<
+                        $crate::radio::ieee80211::dma::transmit::TxDescriptors<$seats>,
+                    >,
+                > {
+                    PLACE.take()
+                }
+            }
+        };
+    };
+}
+
+/// Why a key's table was not given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxTableRefused {
+    /// The key's table was claimed before.
+    Claimed,
+    /// The table had no DMA address in the space.
+    Unplaced,
+}
+
+/// The chain `K`'s descriptor table, claimed once: its descriptors, held
 /// exclusively, and their DMA addresses.
-pub struct TxTable<const N: usize> {
+pub struct TxTable<K, const N: usize> {
     descriptors: &'static mut TxDescriptors<N>,
     /// Each descriptor's own address.
     links: [DmaRef<WifiTxDmaDescriptor>; N],
+    _key: PhantomData<fn() -> K>,
 }
 
-impl<const N: usize> TxTable<N> {
-    /// Project the placed table in the space `S`, once.
+impl<K: TxChainKey<N>, const N: usize> TxTable<K, N> {
+    /// The key's table, projected in the space `S`, with the chain's idle:
+    /// the one of each, the first time.
     ///
     /// # Errors
     ///
-    /// [`Unplaced`] when it has no DMA address there: the placement comes back
-    /// whole, and nothing was written.
-    pub fn place<S: DmaSpace>(
-        table: Placed<TxDescriptors<N>>,
-    ) -> Result<Self, (Unplaced, Placed<TxDescriptors<N>>)> {
+    /// [`TxTableRefused`]: the table was claimed before, or it has no DMA
+    /// address in `S` (nothing was written).
+    pub fn claim<S: DmaSpace>() -> Result<(Self, TxChainIdle<K>), TxTableRefused> {
+        let table = K::claim().ok_or(TxTableRefused::Claimed)?;
         let projected = PlacementProjection::try_with::<S, _, _>(table, |table, projection| {
             let addresses = projection.table(table.chain.iter().map(TxDescriptor::layout))?;
             let mut links = [addresses.first(); N];
@@ -92,16 +163,17 @@ impl<const N: usize> TxTable<N> {
             Ok(links)
         });
         match projected {
-            Ok((descriptors, links)) => Ok(Self { descriptors, links }),
-            Err((_, table)) => Err((Unplaced, table)),
+            Ok((descriptors, links)) => Ok((
+                Self {
+                    descriptors,
+                    links,
+                    _key: PhantomData,
+                },
+                TxChainIdle { _key: PhantomData },
+            )),
+            Err(_) => Err(TxTableRefused::Unplaced),
         }
     }
-}
-
-/// What a chain is made of while it is not built: its table and its arena.
-pub struct TxChainParts<B: Brand, const BYTES: usize, const N: usize> {
-    pub table: TxTable<N>,
-    pub arena: Arena<B, BYTES>,
 }
 
 /// Where a frame lies in its buffer: the MPDU's first byte, counted in the
@@ -157,71 +229,98 @@ enum Seat<B: Brand, const SIZE: usize> {
     Lent(OnLoan<B, SIZE>),
 }
 
-/// A taken completion of queue `Q`, which the detach takes.
+/// The chain `K` lends no seat: what its start takes and its ends give
+/// back, and what lets a frame's handle go back.
+///
+/// [`TxTable::claim`] makes the one of each key, with its table, which is
+/// claimed once; a start takes it by value and each end that holds every
+/// seat again gives it back. It is neither `Copy` nor `Clone`:
+///
+/// ```compile_fail,E0451
+/// use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxChainIdle;
+/// enum Mine {}
+/// let _made = TxChainIdle::<Mine> { _key: core::marker::PhantomData };
+/// ```
+#[must_use = "the chain's idle is its next start's, or its frames' way back"]
+pub struct TxChainIdle<K> {
+    _key: PhantomData<fn() -> K>,
+}
+
+/// A taken completion of queue `Q` with the chain `K` on it, which the
+/// detach takes.
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxCompleted;
 /// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::Queue0;
-/// let _made = TxCompleted::<Queue0> { _queue: core::marker::PhantomData };
+/// enum Mine {}
+/// let _made = TxCompleted::<Queue0, Mine> { _on: core::marker::PhantomData };
 /// ```
 #[must_use = "the detach after a completion takes it"]
-pub struct TxCompleted<Q: TxQueue> {
-    _queue: PhantomData<fn() -> Q>,
+pub struct TxCompleted<Q: TxQueue, K> {
+    _on: PhantomData<fn() -> (Q, K)>,
 }
 
-/// What the abort of a chain gave.
+/// What the abort of the chain `K` on queue `Q` gave.
 #[must_use = "a released queue's idle right takes the busy one's place"]
-pub enum TxAborted<Q: TxQueue> {
+pub enum TxAborted<Q: TxQueue, K> {
     /// VALID was set: the queue is disabled and every seat held again; the
-    /// idle right takes the busy one's place.
-    Released(TxIdle<Q>),
+    /// queue's idle right takes the busy one's place, and the chain is
+    /// idle.
+    Released(TxIdle<Q>, TxChainIdle<K>),
     /// VALID was clear: the chain is on the air; its completion ends it.
-    OnAir,
-    /// A timeout-edge abort found no edge: nothing was written.
-    NoEdge,
+    /// The busy right comes back.
+    OnAir(TxBusy<Q, K>),
+    /// A timeout-edge abort found no edge: nothing was written. The busy
+    /// right comes back.
+    NoEdge(TxBusy<Q, K>),
 }
 
-/// The proof that a frame lies in seat `at` of the chain of queue `Q` over
-/// the arena `B`: what [`TxChain::hold`] gives, what a start begins with
-/// and what [`TxChain::give_back`] takes.
+/// A detach that found the queue still holding its chain: the busy right
+/// back with the fault.
+#[must_use = "the busy right stays the caller's until the stop's reset"]
+pub struct TxDetachStuck<Q: TxQueue, K> {
+    /// The queue's ENABLE or VALID still read set.
+    pub fault: MacTxDetachStuck,
+    /// The busy right, given back: the chain stays lent.
+    pub busy: TxBusy<Q, K>,
+}
+
+/// The queue's idle right and the chain's idle that an end gives.
+pub type TxEnded<Q, K> = (TxIdle<Q>, TxChainIdle<K>);
+
+/// The proof that a frame lies in seat `at` of the chain `K`: what
+/// [`TxChain::hold`] gives, what a start begins with and what
+/// [`TxChain::give_back`] takes.
 ///
-/// It names its chain by type: the arena's brand `B` is claimed once
-/// ([`Arena::claim`]), so one chain holds it, and `Q` is the chain's queue.
-/// A proof of another chain or of another queue is another type, which
-/// the chain's methods refuse at compile time. It is neither `Copy` nor
-/// `Clone`, and only `hold` makes one:
+/// It names its chain by its key, whose table is claimed once, so one
+/// chain is built with it. A proof of another chain is another type,
+/// which the chain's methods refuse at compile time. It is neither `Copy`
+/// nor `Clone`, and only `hold` makes one:
 ///
 /// ```compile_fail,E0451
 /// use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxHeld;
-/// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::Queue0;
 /// enum Mine {}
-/// let _made = TxHeld::<Mine, Queue0, 4> {
+/// let _made = TxHeld::<Mine, 4> {
 ///     at: oer_portable_bounded::Index::FIRST,
 ///     _chain: core::marker::PhantomData,
 /// };
 /// ```
-///
-/// What no type holds: a proof kept past [`TxChain::take_apart`] would name
-/// a seat of a chain built again over the same parts. The take-apart sends
-/// every frame home, and its caller drops the proofs with them.
-/// The chain a proof names: its arena's brand and its queue.
-type ChainOf<B, Q> = (fn() -> B, fn() -> Q);
-
-#[must_use = "a held frame's handle comes back by `give_back` or the take-apart"]
-pub struct TxHeld<B: Brand, Q: TxQueue, const N: usize> {
+#[must_use = "a held frame's handle comes back by `give_back`"]
+pub struct TxHeld<K, const N: usize> {
     at: Index<N>,
-    _chain: PhantomData<ChainOf<B, Q>>,
+    _chain: PhantomData<fn() -> K>,
 }
 
-impl<B: Brand, Q: TxQueue, const N: usize> TxHeld<B, Q, N> {
+impl<K, const N: usize> TxHeld<K, N> {
     /// The frame's seat.
     pub const fn seat(&self) -> Index<N> {
         self.at
     }
 }
 
-/// One queue's transmit chain: `N` seats over the arena `B`, whose
-/// buffers are `SIZE` bytes each.
+/// The transmit chain `K`: `N` seats over the arena `B`, whose buffers are
+/// `SIZE` bytes each, started on any of the four queues. The arena is lent
+/// to the steps that touch a buffer; the chain owns none.
 ///
 /// The seats' order is the chain's order on the air: `start` links the
 /// held seats from its first frame on in their order, and `hold` takes the
@@ -229,25 +328,39 @@ impl<B: Brand, Q: TxQueue, const N: usize> TxHeld<B, Q, N> {
 /// order of the holds. A seat emptied in the middle by [`Self::give_back`]
 /// is a hole the links pass over; no hold fills it while a later seat is
 /// not empty.
-pub struct TxChain<B: Brand, const BYTES: usize, const SIZE: usize, const N: usize, Q: TxQueue> {
-    table: TxTable<N>,
-    arena: Arena<B, BYTES>,
+///
+/// A right of another chain's start is another type, and its ends do not
+/// take it:
+///
+/// ```compile_fail,E0308
+/// use oer_chips_esp32s31_hal::layouts::DmaWindow;
+/// use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{TxChain, TxChainKey};
+/// use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
+/// use oer_chips_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
+/// use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{Queue0, TxBusy};
+/// use oer_portable_memory::arena::Brand;
+/// fn end<A: TxChainKey<1>, O: TxChainKey<1>, B: Brand<Window = DmaWindow>, M: MacPlacement>(
+///     chain: &mut TxChain<A, B, 64, 1>,
+///     mac: &mut WifiMacHal<'_, M>,
+///     other: &TxBusy<Queue0, O>,
+/// ) {
+///     let _ = chain.completion(mac, other);
+/// }
+/// ```
+pub struct TxChain<K, B: Brand, const SIZE: usize, const N: usize> {
+    table: TxTable<K, N>,
     seats: [Seat<B, SIZE>; N],
-    queue: PhantomData<fn() -> Q>,
 }
 
-impl<B, const BYTES: usize, const SIZE: usize, const N: usize, Q> TxChain<B, BYTES, SIZE, N, Q>
+impl<K, B, const SIZE: usize, const N: usize> TxChain<K, B, SIZE, N>
 where
+    K: TxChainKey<N>,
     B: Brand<Window = DmaWindow>,
-    Q: TxQueue,
 {
-    /// The chain, built in its place from its parts: every seat empty,
-    /// every descriptor zero.
-    pub fn build(
-        place: &mut MaybeUninit<Self>,
-        parts: TxChainParts<B, BYTES, N>,
-    ) -> Occupied<'_, Self> {
-        let TxChainParts { table, arena } = parts;
+    /// The chain, built in its place from its table: every seat empty,
+    /// every descriptor zero. The table is claimed once, so the chain is
+    /// built once and lives as long as its place.
+    pub fn build(place: &mut MaybeUninit<Self>, table: TxTable<K, N>) -> Occupied<'_, Self> {
         for descriptor in &table.descriptors.chain {
             descriptor.clear();
         }
@@ -255,35 +368,28 @@ where
             place,
             Self {
                 table,
-                arena,
                 seats: core::array::from_fn(|_| Seat::Empty),
-                queue: PhantomData,
             },
         )
     }
 
-    /// The arena the chain's buffers belong to: a held handle's bytes are
-    /// written through it before [`Self::hold`].
-    pub const fn arena(&self) -> &Arena<B, BYTES> {
-        &self.arena
-    }
-
-    /// Lay the frame `mpdu` out in `handle`'s buffer (the entry before it,
-    /// the MIC and FCS room after it zeroed) and hold it in the seat after
-    /// the last one not empty: a start that begins at or before it lends
-    /// it after every frame held before it. The proof it gives names the
-    /// seat.
+    /// Lay the frame `mpdu` out in `handle`'s buffer of `arena` (the entry
+    /// before it, the MIC and FCS room after it zeroed) and hold it in the
+    /// seat after the last one not empty: a start that begins at or before
+    /// it lends it after every frame held before it. The proof it gives
+    /// names the seat.
     ///
     /// # Errors
     ///
     /// [`TxHoldRefused`] with the handle, its bytes unwritten.
-    pub fn hold(
+    pub fn hold<const BYTES: usize>(
         &mut self,
+        arena: &Arena<B, BYTES>,
         mut handle: Handle<B>,
         mpdu: TxMpdu,
         entry: TxEntry,
         capacity: TxCapacity,
-    ) -> Result<TxHeld<B, Q, N>, (TxHoldRefused, Handle<B>)> {
+    ) -> Result<TxHeld<K, N>, (TxHoldRefused, Handle<B>)> {
         let after_last = self
             .seats
             .iter()
@@ -296,7 +402,7 @@ where
             return Err((TxHoldRefused::NoEntryRoom, handle));
         };
         let start = handle.span().start();
-        let laid = match self.arena.bytes_mut(&mut handle).get_mut(entry_at..) {
+        let laid = match arena.bytes_mut(&mut handle).get_mut(entry_at..) {
             Some(buffer) => TxFrame::lay_out(
                 buffer,
                 mpdu.length,
@@ -332,21 +438,29 @@ where
         })
     }
 
-    /// The handle of the frame `held` proves, its seat empty again.
+    /// The handle of the frame `held` proves, its seat empty again, while
+    /// the chain is idle.
     ///
     /// # Errors
     ///
-    /// The proof back while the frame is lent: one of the chain's ends
-    /// holds it again first.
-    pub fn give_back(&mut self, held: TxHeld<B, Q, N>) -> Result<Handle<B>, TxHeld<B, Q, N>> {
+    /// The proof back when its seat holds no frame the CPU's, which this
+    /// module's own steps exclude: `hold` puts a frame in an empty seat
+    /// only, only this function empties a seat and it takes the seat's one
+    /// proof, and with the chain's idle no seat is lent (one idle a key,
+    /// taken by `start` and given back only by an end that takes the one
+    /// busy right `start` gave).
+    pub fn give_back(
+        &mut self,
+        idle: &TxChainIdle<K>,
+        held: TxHeld<K, N>,
+    ) -> Result<Handle<B>, TxHeld<K, N>> {
+        let TxChainIdle { .. } = idle;
         let seat = held.at.slot(&mut self.seats);
         match replace(seat, Seat::Empty) {
             Seat::Held(Laid { handle, .. }) => {
                 let TxHeld { .. } = held;
                 Ok(handle)
             }
-            // `Empty` is no seat a proof names: only `hold` makes one, and
-            // only this function and the take-apart empty its seat.
             kept => {
                 *seat = kept;
                 Err(held)
@@ -357,22 +471,25 @@ where
     /// Lend the frame `first` proves and every frame held after it, in seat
     /// order, and start queue `Q` on them with `program`: the descriptors
     /// written last to first, each linked to the next lent one and the last
-    /// one's link zero, then the queue programmed and published. It gives
-    /// the busy right, which the caller holds in the idle one's stead.
+    /// one's link zero, then the queue programmed and published. It takes
+    /// the queue's idle right and the chain's idle and gives the busy right
+    /// of `Q` and this chain.
     ///
     /// Frames held before `first` stay held. The seat `first` names holds
     /// its frame (the proof is made by `hold` and taken by `give_back`)
-    /// and the frame is the CPU's (the idle right: no seat is lent while
-    /// the queue is idle), so the chain's head is that seat's descriptor.
-    pub fn start<M: MacPlacement>(
+    /// and the frame is the CPU's (the chain's idle: no seat is lent), so
+    /// the chain's head is that seat's descriptor.
+    pub fn start<Q: TxQueue, M: MacPlacement, const BYTES: usize>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
-        idle: &TxIdle<Q>,
-        first: &TxHeld<B, Q, N>,
+        arena: &Arena<B, BYTES>,
+        queue: TxIdle<Q>,
+        idle: TxChainIdle<K>,
+        first: &TxHeld<K, N>,
         program: MacTxProgram,
-    ) -> TxBusy<Q> {
-        let TxIdle { .. } = idle;
-        let arena = &self.arena;
+    ) -> TxBusy<Q, K> {
+        let TxIdle { .. } = queue;
+        let TxChainIdle { .. } = idle;
         let mut next: Option<DmaRef<WifiTxDmaDescriptor>> = None;
         let lanes = self
             .seats
@@ -407,176 +524,168 @@ where
 
     /// The queue's completion, acknowledged, if its edge is pending, with
     /// the proof the detach takes.
-    pub fn completion<M: MacPlacement>(
+    pub fn completion<Q: TxQueue, M: MacPlacement>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
-        busy: &TxBusy<Q>,
-    ) -> Option<(MacTxCompletionObservation, TxCompleted<Q>)> {
+        busy: &TxBusy<Q, K>,
+    ) -> Option<(MacTxCompletionObservation, TxCompleted<Q, K>)> {
         let TxBusy { .. } = busy;
         let observation = mac.registers().take_mac_tx_completion(Q::INDEX)?;
-        Some((
-            observation,
-            TxCompleted {
-                _queue: PhantomData,
-            },
-        ))
+        Some((observation, TxCompleted { _on: PhantomData }))
     }
 
     /// The queue's completion with the BlockAck it solicited, acknowledged,
     /// if its edge is pending, with the proof the detach takes.
-    pub fn block_ack_completion<M: MacPlacement>(
+    pub fn block_ack_completion<Q: TxQueue, M: MacPlacement>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
-        busy: &TxBusy<Q>,
-    ) -> Option<(MacHtAmpduCompletionObservation, TxCompleted<Q>)> {
+        busy: &TxBusy<Q, K>,
+    ) -> Option<(MacHtAmpduCompletionObservation, TxCompleted<Q, K>)> {
         let TxBusy { .. } = busy;
         let observation = mac.registers().take_mac_block_ack_completion(Q::INDEX)?;
-        Some((
-            observation,
-            TxCompleted {
-                _queue: PhantomData,
-            },
-        ))
+        Some((observation, TxCompleted { _on: PhantomData }))
     }
 
     /// Detach the queue after its completion: every lent seat held again,
-    /// and the idle right, which the caller holds in the busy one's stead.
+    /// the queue's idle right and the chain's idle.
     ///
     /// # Errors
     ///
-    /// [`MacTxDetachStuck`]: the queue's ENABLE or VALID still read set,
-    /// which the hardware must not do; the chain stays lent for the stop's
-    /// reset, and the caller keeps the busy right.
-    pub fn detach<M: MacPlacement>(
+    /// [`TxDetachStuck`]: the queue's ENABLE or VALID still read set, which
+    /// the hardware must not do; the chain stays lent for the stop's reset,
+    /// and the busy right comes back.
+    pub fn detach<Q: TxQueue, M: MacPlacement, const BYTES: usize>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
-        busy: &TxBusy<Q>,
-        completed: TxCompleted<Q>,
-    ) -> Result<TxIdle<Q>, MacTxDetachStuck> {
+        arena: &Arena<B, BYTES>,
+        busy: TxBusy<Q, K>,
+        completed: TxCompleted<Q, K>,
+    ) -> Result<TxEnded<Q, K>, TxDetachStuck<Q, K>> {
         let TxCompleted { .. } = completed;
+        if let Err(fault) = mac.registers().detach_completed_mac_tx(Q::INDEX) {
+            return Err(TxDetachStuck { fault, busy });
+        }
         let TxBusy { .. } = busy;
-        mac.registers().detach_completed_mac_tx(Q::INDEX)?;
-        self.release(|lent, span| {
+        self.release(arena, |lent, span| {
             #[expect(
                 unsafe_code,
                 reason = "the transmit chain's release proof after its detach"
             )]
             // SAFETY: the completion of queue `Q` was taken and its detach
-            // read ENABLE and VALID clear, after which the MAC wrote nothing
-            // into the chain and read nothing of it
-            // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). A seat is lent only
-            // by `start`, which was lent `Q`'s idle right and gave the busy
-            // one this detach is lent, so every lent seat lies on that chain.
-            // That the right is of this opening of the MAC is an assumption
-            // no type holds until step 13. The MAC only reads a transmit
-            // buffer: its bytes are the CPU's as they were lent, over the
-            // handle's own span.
+            // read ENABLE and VALID clear, after which the MAC wrote
+            // nothing into the chain it held and read nothing of it
+            // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). The seats of the
+            // chain `K` are lent only by its start, which took the chain's
+            // one idle (claimed once with `K`'s table) and `Q`'s one idle
+            // right of the opening, and gave the busy right of `Q` and `K`
+            // this detach takes by value; no other right of `K` or of `Q`
+            // exists until an end gives one, so every lent seat lies on the
+            // chain `Q` held, and a right of another chain or queue is
+            // another type. Not held by a type: that the rights are of this
+            // opening of the MAC (the proof of "down" the opening takes,
+            // step 13). The MAC only reads a transmit buffer: its bytes are
+            // the CPU's as they were lent, over the handle's own span.
             unsafe {
                 Released::assume(lent, span)
             }
         });
-        Ok(TxIdle::new())
+        Ok((TxIdle::new(), TxChainIdle { _key: PhantomData }))
     }
 
     /// The vendor's abort of the queue: when it found VALID set, every lent
-    /// seat held again and the idle right.
-    pub fn abort<M: MacPlacement, K: SettleCounter + ?Sized>(
+    /// seat held again, the queue's idle right and the chain's idle.
+    pub fn abort<Q: TxQueue, M: MacPlacement, C: SettleCounter + ?Sized, const BYTES: usize>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
-        busy: &TxBusy<Q>,
+        arena: &Arena<B, BYTES>,
+        busy: TxBusy<Q, K>,
         cause: MacTxAbortCause,
-        counter: &K,
-    ) -> TxAborted<Q> {
-        let TxBusy { .. } = busy;
+        counter: &C,
+    ) -> TxAborted<Q, K> {
         match mac
             .registers()
             .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
         {
             MacTxAbortOutcome::Aborted(()) => {
-                self.release(|lent, span| {
+                self.release(arena, |lent, span| {
                     #[expect(
                         unsafe_code,
                         reason = "the transmit chain's release proof after its abort"
                     )]
                     // SAFETY: the vendor's abort of queue `Q` found VALID set
                     // and disabled the queue, after which the MAC wrote
-                    // nothing into the chain and read nothing of it
-                    // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). A seat
-                    // is lent only by `start`, which was lent `Q`'s idle right
-                    // and gave the busy one this abort is lent, so every lent
-                    // seat lies on that chain. That the right is of this
-                    // opening of the MAC is an assumption no type holds until
-                    // step 13. The MAC only reads a transmit buffer: its bytes
-                    // are the CPU's as they were lent, over the handle's own
-                    // span.
+                    // nothing into the chain it held and read nothing of it
+                    // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). The
+                    // seats of the chain `K` are lent only by its start,
+                    // which took the chain's one idle and `Q`'s one idle
+                    // right and gave the busy right of `Q` and `K` this abort
+                    // takes by value, so every lent seat lies on the chain
+                    // `Q` held. Not held by a type: as at `detach`, the
+                    // opening (step 13). The MAC only reads a transmit
+                    // buffer: its bytes are the CPU's as they were lent,
+                    // over the handle's own span.
                     unsafe {
                         Released::assume(lent, span)
                     }
                 });
-                TxAborted::Released(TxIdle::new())
+                let TxBusy { .. } = busy;
+                TxAborted::Released(TxIdle::new(), TxChainIdle { _key: PhantomData })
             }
-            MacTxAbortOutcome::OnAir => TxAborted::OnAir,
-            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge,
+            MacTxAbortOutcome::OnAir => TxAborted::OnAir(busy),
+            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge(busy),
         }
     }
 
-    /// The MAC block's reset after a stop ended the queue's chain: every
-    /// lent seat held again; the queue's right, idle or busy, goes with the
-    /// reset's part.
-    pub fn reclaim(&mut self, reset: TxReset<Q>, right: TxRight<Q>) {
-        let TxReset { .. } = reset;
-        match right {
-            TxRight::Idle(TxIdle { .. }) | TxRight::Busy(TxBusy { .. }) => {}
-        }
-        self.release(|lent, span| {
+    /// The MAC block's reset after a stop ended every queue's chain: every
+    /// lent seat held again, the idle right of the queue the busy right
+    /// names, for its part of the reset, and the chain's idle.
+    ///
+    /// The reset is lent whole, before its split: it ends the queue the
+    /// chain was lent on whichever it is, so the busy right is taken for its
+    /// queue's idle and the chain's, not for the release.
+    pub fn reclaim<Q: TxQueue, const BYTES: usize>(
+        &mut self,
+        arena: &Arena<B, BYTES>,
+        reset: &TxStopReset,
+        busy: TxBusy<Q, K>,
+    ) -> TxEnded<Q, K> {
+        let TxStopReset { .. } = reset;
+        let TxBusy { .. } = busy;
+        self.release(arena, |lent, span| {
             #[expect(
                 unsafe_code,
                 reason = "the transmit chain's release proof after the MAC's reset"
             )]
-            // SAFETY: the MAC block's reset after a stop ended queue `Q`'s
-            // chain and the MAC writes nothing into it
-            // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`). A seat is lent
-            // only by `start`, which was lent `Q`'s idle right; that right, idle
-            // or busy, came here with the reset's part of `Q`, so every lent
-            // seat lies on a chain the reset ended. That the part and the
-            // right are of this opening of the MAC is an assumption no type
-            // holds until step 13. The MAC only reads a transmit buffer: its
-            // bytes are the CPU's as they were lent, over the handle's own
-            // span.
+            // SAFETY: the MAC block's reset after a stop ended the chain of
+            // every one of the four queues, and the MAC writes nothing into
+            // a chain it held at the reset and reads nothing of it
+            // (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, a chain of
+            // one; `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`, a
+            // chain of three with the stop request before the reset). A seat
+            // is lent only by a start, which publishes it on one of those
+            // queues, so every lent seat lies on a chain the reset ended,
+            // whichever queue: no pairing of the chain with a queue's right
+            // is asked for. `TxStopReset` is made only by the radio domain's
+            // reset after a stop and spent by its split. Not held by a type:
+            // that the reset is of the opening the seats were lent in (a
+            // reset kept, unsplit, past the next opening is not refused; the
+            // proof of "down" the opening takes, step 13). The MAC only
+            // reads a transmit buffer: its bytes are the CPU's as they were
+            // lent, over the handle's own span.
             unsafe {
                 Released::assume(lent, span)
             }
         });
-    }
-
-    /// The chain taken apart after the MAC block's reset: every frame's
-    /// handle to `home`, the table and the arena back, and the place, empty.
-    pub fn take_apart<'p>(
-        chain: Occupied<'p, Self>,
-        reset: TxReset<Q>,
-        right: TxRight<Q>,
-        mut home: impl FnMut(Handle<B>),
-    ) -> (TxChainParts<B, BYTES, N>, &'p mut MaybeUninit<Self>) {
-        let (mut chain, place) = chain.vacate();
-        chain.reclaim(reset, right);
-        let TxChain {
-            table,
-            arena,
-            seats,
-            ..
-        } = chain;
-        for seat in seats {
-            if let Seat::Held(Laid { handle, .. }) = seat {
-                home(handle);
-            }
-        }
-        (TxChainParts { table, arena }, place)
+        (TxIdle::new(), TxChainIdle { _key: PhantomData })
     }
 
     /// Every lent seat held again, its handle's span as before its lending,
     /// by the release proof of the end that calls it.
-    fn release(&mut self, mut proof: impl FnMut(Lent<B>, Span<B>) -> Released<B>) {
-        let arena = &self.arena;
+    fn release<const BYTES: usize>(
+        &mut self,
+        arena: &Arena<B, BYTES>,
+        mut proof: impl FnMut(Lent<B>, Span<B>) -> Released<B>,
+    ) {
         for seat in &mut self.seats {
             *seat = match replace(seat, Seat::Empty) {
                 Seat::Lent(OnLoan {
