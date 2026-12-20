@@ -67,7 +67,7 @@ const fn transfer(length: usize) -> usize {
 
 /// The legacy program of one frame: the backend's direct-MPDU profile
 /// (`LegacyTxConfig::management`) at `rate`, answered by an ACK.
-fn parameters(length: usize, air: Air, timeout: u16) -> MacLegacyTxParameters {
+pub(super) fn parameters(length: usize, air: Air, timeout: u16) -> MacLegacyTxParameters {
     MacLegacyTxParameters {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,

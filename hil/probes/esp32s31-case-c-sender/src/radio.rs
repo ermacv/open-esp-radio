@@ -23,7 +23,7 @@ use oer_chips_esp32s31_hal::{
             MacSlowClockCalibrationSource, MacTxPowerSource, initialize_wifi_mac,
         },
         registers::WifiRxDmaRegisters,
-        tx_queue::TxQueues,
+        tx_queue::{TxQueues, TxStopReset},
     },
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     types::MacTxPowerPair,
@@ -975,7 +975,7 @@ pub(crate) fn stop<'p, B, const BYTES: usize, const N: usize>(
     clocks_on: &WifiClocksOn,
     mut ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     enabled: WalkerEnabled,
-    queues: TxQueues,
+    transmit: impl FnOnce(TxStopReset),
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (
     MacBlockReset,
@@ -987,7 +987,7 @@ where
 {
     mac_irq.mask_all_mac_interrupts();
     let edge = ring.stop_walker(enabled);
-    stop_after_edge(radio, access, clocks_on, ring, edge, queues, cycles)
+    stop_after_edge(radio, access, clocks_on, ring, edge, transmit, cycles)
 }
 
 /// The stop after the walker's edge (T2 to T4): the stop request and its
@@ -1001,7 +1001,7 @@ pub(crate) fn stop_after_edge<'p, B, const BYTES: usize, const N: usize>(
     clocks_on: &WifiClocksOn,
     ring: Occupied<'p, RxRing<B, BYTES, N, WifiRxDmaRegisters>>,
     edge: WalkerEdge,
-    queues: TxQueues,
+    transmit: impl FnOnce(TxStopReset),
     cycles: oer_chips_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (
     MacBlockReset,
@@ -1013,7 +1013,7 @@ where
 {
     let requested = access.wifi_mac_hal().request_stop(edge, &cycles);
     let (reset, stopped) = radio.reset_stopped_wifi_mac_block(clocks_on, requested, WIDTH);
-    stopped.transmit.retire(queues);
+    transmit(stopped.transmit);
     let (parts, place) = RxRing::release(ring, stopped.receive);
     (reset, parts, place)
 }

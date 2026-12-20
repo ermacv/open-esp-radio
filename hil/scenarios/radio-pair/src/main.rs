@@ -276,6 +276,7 @@ mod figures;
 mod first_frame;
 mod level_restart;
 mod level_wait;
+mod linked_chain;
 mod restore_fields;
 mod ring_full;
 mod take_down;
@@ -288,12 +289,20 @@ const RESTORE: [Case; 1] = [Case {
     run: restore_fields::restore_fields,
 }];
 
+/// TRIAL (tasks/701, the third trial): the case of the sender built with
+/// `linked-chain`.
+const LINKED: [Case; 1] = [Case {
+    name: "linked-chain",
+    run: linked_chain::linked_chain,
+}];
+
 /// The scenario's cases by the receiver's build.
-const GROUPS: [oer_tools_hil_harness::Group; 4] = [
+const GROUPS: [oer_tools_hil_harness::Group; 5] = [
     oer_tools_hil_harness::Group::for_role(RECEIVER, &[], &CASES),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["small-ring"], &SMALL_RING),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["buffers-1664"], &DECIDED),
     oer_tools_hil_harness::Group::for_role(RECEIVER, &["restore-fields"], &RESTORE),
+    oer_tools_hil_harness::Group::for_role(SENDER, &["linked-chain"], &LINKED),
 ];
 
 fn main() -> oer_tools_hil_harness::Main {

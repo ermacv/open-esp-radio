@@ -2526,7 +2526,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     &clocks_on,
                     stopped.ring.into_ring(),
                     stopped.edge,
-                    queues,
+                    |reset| reset.retire(queues),
                     cycles,
                 );
                 // The PHY is taken down after the MAC's stop, the sensor
@@ -2592,7 +2592,7 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     &clocks_on,
                     ring.into_ring(),
                     edge,
-                    queues,
+                    |reset| reset.retire(queues),
                     cycles,
                 );
                 let domain = open.radio();
@@ -3056,7 +3056,7 @@ async fn turn<'h, 'q, 'p, 'e>(
         &clocks_on,
         ring.into_ring(),
         edge,
-        queues,
+        |reset| reset.retire(queues),
         cycles,
     );
     // What the keeper sent down before its end, given back up.

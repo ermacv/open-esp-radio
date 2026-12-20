@@ -225,6 +225,15 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
+    /// The address of a held buffer's first CPU byte (its span's start),
+    /// for the hardware to read once the buffer is lent: data, no right.
+    /// Nothing is lent; a descriptor that names this address is read by the
+    /// hardware only while the buffer is lent, which takes the handle.
+    pub fn address(&self, handle: &Handle<B>) -> DmaWindowAddress<B::Window> {
+        let offset = buffer_offset::<B>(handle.index).wrapping_add(u32::from(handle.span.start));
+        self.at.byte_within(offset)
+    }
+
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
         Handle {
@@ -321,6 +330,12 @@ impl<B: Brand> Handle<B> {
         self.span
     }
 
+    /// The buffer's place among the brand's `N = COUNT` buffers: where a
+    /// table of one entry a buffer reads it.
+    pub fn index<const N: usize>(&self) -> oer_portable_bounded::Index<N> {
+        index_of::<B, N>(self.index)
+    }
+
     fn full(index: u16) -> Self {
         Self {
             index,
@@ -336,6 +351,40 @@ impl<B: Brand> Handle<B> {
 pub struct BufferIndex<B: Brand> {
     index: u16,
     brand: PhantomData<fn() -> B>,
+}
+
+impl<B: Brand> BufferIndex<B> {
+    /// The buffer's place among the brand's `N = COUNT` buffers: where a
+    /// table of one entry a buffer reads it.
+    pub fn index<const N: usize>(self) -> oer_portable_bounded::Index<N> {
+        index_of::<B, N>(self.index)
+    }
+
+    /// The buffer at `index` among the brand's `N = COUNT` buffers. Data,
+    /// as every `BufferIndex`: it gives nothing, and only a [`Released`]
+    /// made from it gives the buffer's handle back.
+    pub fn of<const N: usize>(index: oer_portable_bounded::Index<N>) -> Self {
+        const {
+            if N != B::COUNT {
+                panic!("a buffer's index counts the brand's buffers")
+            }
+        }
+        Self {
+            index: index.to_u16(),
+            brand: PhantomData,
+        }
+    }
+}
+
+/// Buffer `index` of `B` among its `N = COUNT` buffers.
+fn index_of<B: Brand, const N: usize>(index: u16) -> oer_portable_bounded::Index<N> {
+    const {
+        if N != B::COUNT {
+            panic!("a buffer's index counts the brand's buffers")
+        }
+    }
+    // Below `COUNT` by its making: the residue is the index itself.
+    oer_portable_bounded::Index::residue(usize::from(index))
 }
 
 impl<B: Brand> Clone for BufferIndex<B> {

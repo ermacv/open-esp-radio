@@ -58,6 +58,7 @@ use crate::radio::ieee80211::tx_queue::{TxBusy, TxIdle, TxQueue, TxStopReset};
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
+pub mod device;
 #[cfg(test)]
 mod tests;
 
