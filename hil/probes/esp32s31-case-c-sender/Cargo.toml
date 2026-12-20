@@ -54,6 +54,9 @@ oer-tools-chip-render = { path = "../../../tools/chip/render" }
 # Cell E of `tasks/161`: case C's QoS cases protected under CCMP, sealed in
 # software, in place of case C's rounds.
 ccmp = []
+# TRIAL (tasks/701, the third trial): the sender's frames to the receiver
+# as chains of up to three linked buffers through the queue device.
+linked-chain = []
 
 [lints]
 workspace = true

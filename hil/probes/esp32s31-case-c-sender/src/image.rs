@@ -639,6 +639,8 @@ async fn host_task(host: Host) {
 mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
+#[cfg(feature = "linked-chain")]
+mod linked;
 mod transmit;
 
 type SessionRun = impl core::future::Future<Output = RadioStart>;
@@ -899,6 +901,8 @@ async fn worker(
             oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         );
         let (frames, ordinary) = transmit::prepare(&sources)?;
+        #[cfg(feature = "linked-chain")]
+        let queues = linked::hold(queues)?;
         Ok((
             (
                 open,
@@ -950,6 +954,8 @@ async fn worker(
         temperature_dac,
         record: crate::radio::phy_record_of(open.state().record()),
     });
+    #[cfg(feature = "linked-chain")]
+    let mut queues = queues;
     let mut up = pair::Readings::new();
     pair::up(&mut up, reset, &mut open, &powered);
     // The receiver the host named, absent until its `target`.
@@ -1014,6 +1020,38 @@ async fn worker(
                     && !service::SINGLE_LENGTHS.contains(&length)
                 {
                     answer(id, || service::Bursted::Refused(Refusal::LengthOutOfRange));
+                    continue;
+                }
+                #[cfg(feature = "linked-chain")]
+                if let service::To::Receiver { length } = request.to {
+                    match linked::burst(
+                        &mut queues,
+                        &mut access,
+                        frames.air(request.rate),
+                        transmit::Addresses {
+                            receiver: peer,
+                            transmitter: station,
+                            bssid: peer,
+                        },
+                        usize::from(length),
+                        &mut sequence,
+                        request.frames,
+                        &timer,
+                    )
+                    .await
+                    {
+                        Ok(burst) => answer(id, || service::Bursted::Sent {
+                            ended: burst.ended,
+                            acknowledged: burst.acknowledged,
+                            reclaimed: burst.reclaimed,
+                        }),
+                        Err((phase, index)) => {
+                            answer(id, || {
+                                service::Bursted::Failed(service::Failure { phase, index })
+                            });
+                            steps = Steps::Failed;
+                        }
+                    }
                     continue;
                 }
                 let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
@@ -1193,7 +1231,12 @@ async fn worker(
                     &clocks_on,
                     ring,
                     enabled,
-                    queues,
+                    |reset| {
+                        #[cfg(not(feature = "linked-chain"))]
+                        reset.retire(queues);
+                        #[cfg(feature = "linked-chain")]
+                        linked::retire(queues, reset);
+                    },
                     cycles,
                 );
                 let micros = u32::try_from(
