@@ -1926,6 +1926,7 @@ dependencies = [
  "embedded-io-async",
  "heapless",
  "oer-chips-esp32s31-hal",
+ "oer-chips-esp32s31-ip-i2c-ana-mst",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-platform-board",
  "oer-chips-esp32s31-platform-runtime",
