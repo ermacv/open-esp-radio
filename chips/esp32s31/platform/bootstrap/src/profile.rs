@@ -1,8 +1,11 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
-use oer_chips_esp32s31_hal::system::boot::{BROWNOUT_THRESHOLD, BrownoutLevel, LpFastSource};
+use oer_chips_esp32s31_hal::system::boot::{
+    BROWNOUT_THRESHOLD, BrownoutLevel, LpFastSource, RC_SLOW_COUNT_TIMEOUT, XTAL_HZ,
+};
 use oer_chips_family_boot::{
-    drivers::{brownout, clock, entropy},
+    drivers::{brownout, clock, entropy, slow_clock},
+    slow_clock::Hertz,
     wait::BootWait,
 };
 use oer_portable_bounded::bits::U32;
@@ -60,6 +63,46 @@ pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
     repetition_cutoff: U32::constant::<0x1f>(),
     adaptive_cutoff: U32::constant::<0x12>(),
     startup_samples: 1024,
+};
+
+/// RC_SLOW's measurement against the 40 MHz crystal.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `rtc_time.c:103-111,133-144`, which polls both
+/// ends without a limit; the bounds are ours. The periodic calculation's
+/// end follows a threshold of one crystal cycle: 1 ms. The count ends
+/// ready or at the counter's own timeout, `RC_SLOW_COUNT_TIMEOUT` crystal
+/// cycles (26.2144 ms): its bound is that rounded up to the millisecond.
+pub const SLOW_CLOCK: slow_clock::Profile = slow_clock::Profile {
+    crystal: const {
+        match Hertz::new(XTAL_HZ) {
+            Some(rate) => rate,
+            None => panic!("the crystal runs"),
+        }
+    },
+    end_periodic: const {
+        match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("nonzero bound"),
+        }
+    },
+    count: const {
+        match BootWait::new("rc-slow-count", Duration::from_millis(27)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("nonzero bound"),
+        }
+    },
+};
+
+const _: () = {
+    let timeout_micros = RC_SLOW_COUNT_TIMEOUT.get() as u64 * 1_000_000 / XTAL_HZ as u64;
+    if SLOW_CLOCK.count.bound().as_micros() <= timeout_micros {
+        panic!("the count's bound lies past the counter's own timeout");
+    }
+    if !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.end_periodic)
+        || !oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET.admits(SLOW_CLOCK.count)
+    {
+        panic!("the boot budget admits the slow clock's waits");
+    }
 };
 
 const _: () = {

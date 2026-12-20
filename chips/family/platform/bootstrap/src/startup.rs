@@ -45,6 +45,7 @@ pub trait BootProfile: Sized {
     type Flash: flash::FlashCommandRegisters + flash::FlashTimingRegisters + mmu::MmuRegisters;
     type WatchdogParts;
     type Watchdogs;
+    type SlowClock: drivers::slow_clock::Registers;
 
     const BUDGET: BootBudget;
     const LP_FAST: drivers::clock::LpFastProfile<
@@ -63,6 +64,8 @@ pub trait BootProfile: Sized {
     /// The waits of the suspension and resumption that open a secondary
     /// hart's instruction bus.
     const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
+    /// The measurement of the slow clock the RTC watchdog counts.
+    const SLOW_CLOCK: drivers::slow_clock::Profile;
     fn timings() -> &'static [<Self::Flash as flash::FlashTimingRegisters>::Timing];
     fn psram_profile(
         size: u32,
@@ -99,6 +102,7 @@ pub struct Owners<B: BootProfile> {
     pub flash: B::Flash,
     pub flash_window: mmu::MmuWindow,
     pub watchdogs: B::WatchdogParts,
+    pub slow_clock: B::SlowClock,
 }
 
 /// The kind the entry passes `bootstrap_main` when a PMA write did not read
@@ -125,10 +129,17 @@ pub const fn pma_outcome(
 }
 
 /// Image-owned flash payload, cold reference and fallibly claimed SRAM scratch.
+///
+/// The payload and the tuning reference lie in one span of the flash XIP
+/// window, the reference after the payload (the bootstrap's link), which the
+/// bootstrap maps itself at `flash_image` before it reads either.
 pub struct Resources<'a, S> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
     pub tuning_reference: &'a [u32],
+    /// The flash offset the XIP window's virtual base shows: the image's
+    /// place in flash, which the image pipeline places linearly.
+    pub flash_image: u32,
     pub flash_capacity: u32,
     /// What the entry's PMA program left: the chain, or the write that did
     /// not read back.
@@ -166,6 +177,7 @@ where
         mut flash,
         flash_window,
         watchdogs,
+        mut slow_clock,
     } = B::split(root);
     B::install_console(console).unwrap_or_else(|reason| {
         print::<B::Port>("OER_BOOT bootstrap=FAIL reason=");
@@ -188,6 +200,12 @@ where
     drivers::soc::initialize(&mut soc, &B::ENTROPY, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=soc-init\r\n"));
     let watchdogs = B::take_watchdogs(watchdogs);
+    let slow_clock_rate = checked::<B, _>(drivers::slow_clock::measure(
+        &mut slow_clock,
+        &B::SLOW_CLOCK,
+        &deadline,
+    ));
+    crate::slow_clock_measured::<B::Port>(slow_clock_rate);
     B::brownout(&mut brownout, &deadline)
         .unwrap_or_else(|_| fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=brownout-policy\r\n"));
     crate::reached::<B::Port>(BootStage::Brownout);
@@ -212,6 +230,18 @@ where
         &deadline,
     )
     .unwrap_or_else(|error| crate::fail_boot::<B::Port>(error.failure()));
+    let flash_image = mmu::FlashImage {
+        window: flash_window,
+        offset: resources.flash_image,
+    };
+    let span_end = resources.tuning_reference.as_ptr_range().end.addr() as u32;
+    // The span stays mapped through the hand-off, as the vendor's loader
+    // leaves its own entries for the same pages.
+    let mapped_image = checked::<B, _>(flash_image.map(
+        &mut flash,
+        resources.payload.as_ptr().addr() as u32,
+        span_end,
+    ));
     let memory = B::loan_psram(mapped);
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
         fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
@@ -223,17 +253,12 @@ where
         |progress| match progress {
             crate::StageProgress::Psram => {
                 crate::reached::<B::Port>(BootStage::Psram);
-                let source_address = resources.payload.as_ptr() as usize;
-                let source_end = source_address
-                    .checked_add(resources.payload.len())
-                    .unwrap_or_else(|| {
-                        fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=source-overflow\r\n")
-                    });
-                let xip = resources.layout.flash_xip;
-                if !(xip.origin() as usize..xip.end() as usize).contains(&source_address)
-                    || source_end > xip.end() as usize
-                {
-                    fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=source-not-xip\r\n");
+                // The copy reads the payload only inside the mapped span.
+                if let Err(failure) = mapped_image.region(
+                    resources.payload.as_ptr().addr() as u32,
+                    resources.payload.len() as u32,
+                ) {
+                    crate::fail_boot::<B::Port>(failure.into());
                 }
             }
             crate::StageProgress::SourceCrc => crate::reached::<B::Port>(BootStage::SourceCrc),
@@ -243,13 +268,14 @@ where
         },
     )
     .unwrap_or_else(|error| crate::fail_stage::<B::Port>(error));
-    let tuning_virtual = resources.tuning_reference.as_ptr() as u32;
-    let tuning_physical = checked::<B, _>(mmu::physical_address(
-        &mut flash,
-        flash_window,
-        mmu::MmuTarget::Flash,
-        tuning_virtual,
-    ));
+    let tuning = checked::<B, _>(
+        mapped_image
+            .region(
+                resources.tuning_reference.as_ptr().addr() as u32,
+                core::mem::size_of_val(resources.tuning_reference) as u32,
+            )
+            .map_err(Into::into),
+    );
     let scratch =
         checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
     checked::<B, _>(flash::tune(
@@ -261,9 +287,9 @@ where
         },
         B::flash_geometry(resources.flash_capacity),
         flash::TuningRegion {
-            physical_start: tuning_physical,
-            virtual_start: tuning_virtual,
-            bytes: core::mem::size_of_val(resources.tuning_reference) as u32,
+            physical_start: tuning.physical_start,
+            virtual_start: tuning.virtual_start,
+            bytes: tuning.bytes,
         },
         B::timings(),
         scratch,

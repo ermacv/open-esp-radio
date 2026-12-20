@@ -14,6 +14,7 @@ mod cache;
 mod clock;
 mod flash;
 mod psram;
+mod slow_clock;
 mod soc;
 
 pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
@@ -33,6 +34,7 @@ pub use oer_chips_family_boot::{
     wait::{BootBudget, BootDeadline, BootWait},
 };
 pub use psram::PsramRegisters;
+pub use slow_clock::{RC_SLOW_COUNT_TIMEOUT, RC_SLOW_CYCLES, SlowClockCalibration};
 pub use soc::Soc;
 
 use crate::peripherals::analog_bus;

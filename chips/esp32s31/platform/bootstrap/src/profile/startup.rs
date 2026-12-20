@@ -39,6 +39,7 @@ impl BootProfile for S31 {
     type Flash = boot::FlashRegisters;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
+    type SlowClock = boot::SlowClockCalibration;
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
     const LP_FAST: oer_chips_family_boot::drivers::clock::LpFastProfile<boot::LpFastSource> =
@@ -55,6 +56,7 @@ impl BootProfile for S31 {
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
     const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
     const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
+    const SLOW_CLOCK: oer_chips_family_boot::drivers::slow_clock::Profile = super::SLOW_CLOCK;
 
     fn timings() -> &'static [boot::FlashTimingCandidate] {
         &boot::FLASH_TIMING_CANDIDATES
@@ -84,6 +86,7 @@ impl BootProfile for S31 {
             cache,
             flash,
             flash_window,
+            slow_clock,
         } = root.into_bootstrap();
         Owners {
             console,
@@ -98,6 +101,7 @@ impl BootProfile for S31 {
             flash,
             flash_window,
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
+            slow_clock,
         }
     }
     fn install_console(console: Self::Console) -> Result<(), &'static str> {

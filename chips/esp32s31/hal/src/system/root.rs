@@ -47,7 +47,7 @@ use crate::{
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
         Brownout, CacheRegisters, ClockRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock,
-        MmuWindow, PsramRegisters, Soc,
+        MmuWindow, PsramRegisters, SlowClockCalibration, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -107,6 +107,7 @@ impl Root {
             boot,
             soc,
             analog_bus,
+            slow_clock_calibration,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -168,6 +169,10 @@ impl Root {
             cache: CacheRegisters::new(cache_boot),
             flash: FlashRegisters::new(spi0_flash, spi1_flash),
             flash_window: FLASH_MMU_WINDOW,
+            slow_clock: SlowClockCalibration::new(
+                slow_clock_calibration.timg0_calibration,
+                slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
+            ),
         }
     }
 
@@ -219,6 +224,9 @@ impl Root {
             secondary_launch,
             cache_counters,
             sleep,
+            // The bootstrap measures RC_SLOW; no runtime reader of the
+            // calibration is installed.
+            slow_clock_calibration: _,
         } = self.partitions;
         let WatchdogRegisters {
             main0,
@@ -351,6 +359,8 @@ pub struct Bootstrap {
     pub flash: FlashRegisters,
     /// The flash MMU's window.
     pub flash_window: MmuWindow,
+    /// Timer group zero's frequency calculation, which measures RC_SLOW.
+    pub slow_clock: SlowClockCalibration,
 }
 
 /// The radio's partitions of the root, as `take()` hands them out.
