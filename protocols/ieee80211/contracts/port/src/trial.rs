@@ -1,25 +1,15 @@
-//! TRIAL (tasks/701, the third trial, not for merge): one queue's chains
-//! through the port, the queue's state the port's device's.
+//! TRIAL (tasks/701, the form of 2026-12-20, "a frame is a thing in one
+//! place"; not for merge): one transmit queue as the port gives it.
 //!
-//! The port holds the device; nothing above it holds a right of the queue.
-//! The engine asks the port for the queue now ([`OneQueuePort::queue`]) and
-//! is lent a view of each of the queue's two independent facts, its air and
-//! its next chain, with the port's tools their transitions use. A frame is
-//! named by its position in its chain, as the engine's book names it: the
-//! port keeps nothing of the engine's with a frame.
+//! The port's device holds the chain on the air and nothing else. A frame
+//! waits in the engine's book with its record and its body; a publication
+//! gives the device the frames by value, the first by type; a settlement
+//! gives every body back by value, in the chain's order. Nothing above the
+//! port holds a right of the queue: the queue's state is asked once, as a
+//! view of the air.
 
-use oer_portable_bounded::Index;
-
-use crate::data::FrameSet;
-
-/// The positions a chain may hold: the frames of a
-/// [`FrameSet`](crate::data::FrameSet).
-pub const CHAIN: usize = 64;
-
-/// A frame's position in its chain, the first at zero.
-pub type Position = Index<CHAIN>;
-
-/// Where a frame lies in its body's bytes: its first byte and its length.
+/// Where a frame lies in its body: what the port's send writes the entry
+/// from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameAt {
     /// The MPDU's first byte in the body.
@@ -28,9 +18,9 @@ pub struct FrameAt {
     pub length: usize,
 }
 
-/// The queue's air now.
+/// The queue's air now: one view a state.
 pub enum AirNow<F, A, E> {
-    /// No chain on the air: a send.
+    /// No chain on the air: a publication may go.
     Free(F),
     /// A chain on the air.
     OnAir(A),
@@ -38,172 +28,86 @@ pub enum AirNow<F, A, E> {
     Ended(E),
 }
 
-/// The queue's next chain now.
-pub enum NextNow<E, R> {
-    /// None: a chain may be prepared.
-    Empty(E),
-    /// One prepared.
-    Ready(R),
-}
-
-/// The queue now: the port's tools and a view of each fact.
-pub struct QueueNow<T, F, A, E, M, R> {
-    /// What the transitions use.
-    pub tools: T,
-    /// The air.
-    pub air: AirNow<F, A, E>,
-    /// The next chain.
-    pub next: NextNow<M, R>,
-}
-
-/// A settlement's result.
-pub enum Settled<F, E, N> {
-    /// The air free; the next chain, the kept frames first.
-    Free(F, N),
-    /// The hardware held the chain, which it must not do: nothing came
-    /// back, the port indicated it to the core that owns its life, and the
-    /// air stays ended until the stop.
-    Held(E, N),
-}
-
-/// The queue now of the port `P`, its views lent for `'p`.
-pub type QueueOf<'p, P> = QueueNow<
-    <P as OneQueuePort>::Tools<'p>,
+/// The air of the port `P` now, its views lent for `'p`.
+pub type AirOf<'p, P> = AirNow<
     <P as OneQueuePort>::Free<'p>,
     <P as OneQueuePort>::OnAir<'p>,
     <P as OneQueuePort>::Ended<'p>,
-    <P as OneQueuePort>::Empty<'p>,
-    <P as OneQueuePort>::Ready<'p>,
 >;
 
 /// A port of one transmit queue.
 pub trait OneQueuePort {
-    /// A body of the network's memory, the CPU's.
+    /// A frame's body: its buffer.
     type Body;
-    /// A frame laid out in its body, ready for a chain.
-    type Laid;
-    /// Why a body's frame was not laid out.
-    type Refused;
-    /// What the views' transitions use, lent by the port.
-    type Tools<'p>
+    /// Access to a body's bytes, beside the air's view.
+    type Access<'p>: BodyAccess<Self::Body>
     where
         Self: 'p;
-    /// The free air's view.
-    type Free<'p>: FreeAir<
-            Self::Tools<'p>,
-            Ready = Self::Ready<'p>,
-            OnAir = Self::OnAir<'p>,
-            Empty = Self::Empty<'p>,
-        >
+    /// The free air.
+    type Free<'p>: FreeAir<Body = Self::Body, OnAir = Self::OnAir<'p>>
     where
         Self: 'p;
-    /// The view of a chain on the air.
-    type OnAir<'p>: OnAirChain<Self::Tools<'p>, Ended = Self::Ended<'p>>
+    /// A chain on the air.
+    type OnAir<'p>: OnAirChain<Ended = Self::Ended<'p>>
     where
         Self: 'p;
-    /// The view of the ended chain.
-    type Ended<'p>: EndedChain<
-            Self::Tools<'p>,
-            Body = Self::Body,
-            Free = Self::Free<'p>,
-            Empty = Self::Empty<'p>,
-            Ready = Self::Ready<'p>,
-        >
-    where
-        Self: 'p;
-    /// The view of no next chain.
-    type Empty<'p>: EmptyNext<Self::Tools<'p>, Laid = Self::Laid, Ready = Self::Ready<'p>>
-    where
-        Self: 'p;
-    /// The view of the prepared next chain.
-    type Ready<'p>
+    /// The ended chain.
+    type Ended<'p>: EndedChain<Body = Self::Body, Free = Self::Free<'p>>
     where
         Self: 'p;
 
-    /// Lay the frame `frame` out in `body`.
-    ///
-    /// # Errors
-    ///
-    /// The refusal with the body: the frame's geometry does not fit the
-    /// port's buffer (the network's input).
-    fn lay(
-        &mut self,
-        body: Self::Body,
-        frame: FrameAt,
-    ) -> Result<Self::Laid, (Self::Refused, Self::Body)>;
-
-    /// The queue now.
-    fn queue(&mut self) -> QueueOf<'_, Self>;
+    /// The bodies' access and the air now.
+    fn queue(&mut self) -> (Self::Access<'_>, AirOf<'_, Self>);
 }
 
-/// The transition of no next chain.
-pub trait EmptyNext<T> {
-    /// What a chain takes.
-    type Laid;
-    /// The view after it.
-    type Ready;
-    /// Prepare `first` and every frame of `rest` as the next chain, in
-    /// their order, from position zero.
-    fn prepare(
-        self,
-        tools: &mut T,
-        first: Self::Laid,
-        rest: impl Iterator<Item = Self::Laid>,
-    ) -> Self::Ready;
+/// What the engine writes in a body it holds.
+pub trait BodyAccess<B> {
+    /// Set the Retry bit of the frame in `body` (IEEE 802.11-2020
+    /// 9.2.4.1.6).
+    fn mark_retry(&self, body: &mut B);
 }
 
 /// The free air's transition.
-pub trait FreeAir<T> {
-    /// The prepared chain's view.
-    type Ready;
-    /// The view after a send.
+pub trait FreeAir {
+    /// A frame's body.
+    type Body;
+    /// The chain on the air.
     type OnAir;
-    /// The next chain's view after a send.
-    type Empty;
-    /// Put the frames of the prepared chain through position `through` on
-    /// the air as one PPDU (`FIRST` for a single, a prefix for an
-    /// aggregate; past the chain's end, the whole chain): the rest stays
-    /// prepared, from position zero.
+    /// Publish `first` and every frame of `rest`, in their order, as one
+    /// PPDU: each frame's entry written from its record, lent, linked; the
+    /// queue started.
     fn send(
         self,
-        next: Self::Ready,
-        through: Position,
-        tools: &mut T,
-    ) -> (Self::OnAir, NextNow<Self::Empty, Self::Ready>);
+        first: (FrameAt, Self::Body),
+        rest: impl Iterator<Item = (FrameAt, Self::Body)>,
+    ) -> Self::OnAir;
 }
 
-/// The transition of a chain on the air.
-pub trait OnAirChain<T>: Sized {
-    /// The view after the end.
+/// A chain on the air.
+pub trait OnAirChain: Sized {
+    /// The ended chain.
     type Ended;
-    /// The chain's end, if the hardware reports it.
+    /// The end, if the hardware reports it; the view back if not.
     ///
     /// # Errors
     ///
     /// The view back: no end yet.
-    fn ended(self, tools: &mut T) -> Result<Self::Ended, Self>;
+    fn ended(self) -> Result<Self::Ended, Self>;
 }
 
-/// The transition of an ended chain.
-pub trait EndedChain<T>: Sized {
-    /// The body that comes back.
+/// The ended chain.
+pub trait EndedChain: Sized {
+    /// A frame's body.
     type Body;
-    /// The free air's view.
+    /// The free air.
     type Free;
-    /// The view of no next chain.
-    type Empty;
-    /// The view of the prepared next chain.
-    type Ready;
-    /// Walk the chain once, in its order: each frame whose position is not
-    /// in `kept` comes back to `each`; each kept one is lent to `rewrite`
-    /// with its position (its header: a Retry bit) and becomes, in its
-    /// order, one of the next chain's first frames, before a prepared chain.
-    fn settle(
-        self,
-        next: NextNow<Self::Empty, Self::Ready>,
-        tools: &mut T,
-        kept: FrameSet,
-        rewrite: impl FnMut(&mut Self::Body, Position),
-        each: impl FnMut(Self::Body),
-    ) -> Settled<Self::Free, Self, NextNow<Self::Empty, Self::Ready>>;
+    /// Every body of the chain back to `each`, in the chain's order, under
+    /// the hardware's proof; the air free.
+    ///
+    /// # Errors
+    ///
+    /// The view back when the hardware held the chain, which it must not
+    /// do: nothing given, the port's indication raised, the air ended until
+    /// the stop.
+    fn settle(self, each: impl FnMut(Self::Body)) -> Result<Self::Free, Self>;
 }
