@@ -11,18 +11,16 @@ fn last_at_exhaustion() -> WifiRxDmaDescriptorControl {
     WifiRxDmaDescriptorControl::ZERO
         .with_owner()
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(1664))
-        .expect("the stand's fields fit")
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<1664>())
 }
 
 /// `0x4043_0680`: the same image with the owner clear.
 fn done_without_owner() -> WifiRxDmaDescriptorControl {
     WifiRxDmaDescriptorControl::ZERO
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(1664))
-        .expect("the stand's fields fit")
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<1664>())
 }
 
 #[test]
@@ -71,9 +69,8 @@ fn rearming_restores_the_armed_image_and_keeps_unrelated_bits() {
     let empty_buffer = WifiRxDmaDescriptorControl::ZERO
         .with_owner()
         .with_rx_done()
-        .with_length(268)
-        .and_then(|word| word.with_size(0))
-        .expect("the fields fit");
+        .with_length(DescriptorBytes::constant::<268>())
+        .with_size(DescriptorBytes::constant::<0>());
     assert_eq!(rx_rearm_word(empty_buffer), None);
 }
 
@@ -113,16 +110,8 @@ fn a_tx_word_is_size_length_last_and_owned() {
 #[test]
 fn the_mpdu_length_bound_is_the_length_field_width() {
     let bound = u16::try_from(MAX_ENCODED_MPDU_LEN).unwrap_or(u16::MAX);
-    assert!(
-        WifiRxDmaDescriptorControl::ZERO
-            .with_length(bound)
-            .is_some()
-    );
-    assert!(
-        WifiRxDmaDescriptorControl::ZERO
-            .with_length(bound + 1)
-            .is_none()
-    );
+    assert!(DescriptorBytes::new(bound).is_ok());
+    assert!(DescriptorBytes::new(bound + 1).is_err());
 }
 
 #[test]

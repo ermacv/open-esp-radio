@@ -5,7 +5,13 @@
 //! constructor here writes it, and a descriptor is reserved only with what
 //! that constructor returns.
 
+use oer_portable_bounded::bits::U16;
+
 use crate::layouts::{WifiTxMetadataEntry, WifiTxMetadataEntryControl, WifiTxMetadataEntryMut};
+
+/// The entry's `MPDU_LEN`: the MPDU with its MIC and FCS, a number of the
+/// field's bits.
+type PsduLength = U16<{ WifiTxMetadataEntryControl::MPDU_LEN_WIDTH }>;
 
 /// The entry's bytes before the MPDU.
 pub const TX_ENTRY_BYTES: usize = WifiTxMetadataEntry::SIZE;
@@ -77,10 +83,10 @@ impl TxFrame {
             .checked_add(hardware_mic_length)
             .and_then(|length| length.checked_add(TX_FCS_BYTES))
             .and_then(|length| u16::try_from(length).ok())
-            .filter(|length| u32::from(*length) >> WifiTxMetadataEntryControl::MPDU_LEN_WIDTH == 0)
+            .and_then(|length| PsduLength::new(length).ok())
             .ok_or(TxFrameRefused::TooLong)?;
         let transfer_length = TX_ENTRY_BYTES
-            .checked_add(usize::from(psdu_length))
+            .checked_add(usize::from(psdu_length.get()))
             .ok_or(TxFrameRefused::TooLong)?;
         let descriptor_capacity = match capacity {
             TxCapacity::Minimal => transfer_length
@@ -104,7 +110,6 @@ impl TxFrame {
         let control = written
             .control()
             .with_mpdu_len(psdu_length)
-            .ok_or(TxFrameRefused::TooLong)?
             .with_single_assigned(entry.single);
         let delimiters = written
             .delimiters()
@@ -116,7 +121,7 @@ impl TxFrame {
             .ok_or(TxFrameRefused::BufferTooSmall)?
             .fill(0);
         Ok(Self {
-            psdu_length,
+            psdu_length: psdu_length.get(),
             transfer_length: u32::try_from(transfer_length).map_err(|_| TxFrameRefused::TooLong)?,
             descriptor_capacity: u32::try_from(descriptor_capacity)
                 .map_err(|_| TxFrameRefused::BufferTooSmall)?,

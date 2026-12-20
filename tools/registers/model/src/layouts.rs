@@ -1595,10 +1595,10 @@ fn render_field(
     } else {
         let _ = writeln!(
             output,
-            "    /// This value with `{}` set to `value`, or `None` when `value` does not\n\
-             /// fit its {} bits.\n\
-             pub const fn with_{name}(self, value: {field_type}) -> Option<Self> {{\n\
-             match {field_number}::new(value) {{ Ok(_) => Some(Self({placed})), Err(_) => None }}\n\
+            "    /// This value with `{}` set to `value`, a number of its {} bits.\n\
+             pub const fn with_{name}(self, value: {field_number}) -> Self {{\n\
+             let value = value.get();\n\
+             Self({placed})\n\
              }}\n",
             field.name, field.width
         );

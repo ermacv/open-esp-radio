@@ -380488,15 +380488,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field::<0>(self.0).get()
         }
 
-        /// This value with `USER_PRIORITY` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_user_priority(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U8::<4>::field::<0>(value).place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `USER_PRIORITY` set to `value`, a number of its 4 bits.
+        pub const fn with_user_priority(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U8::<4>::field::<0>(value).place::<0>(self.0))
         }
 
         /// This value with `USER_PRIORITY` set to `VALUE`, checked at compile time.
@@ -380517,15 +380512,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field::<4>(self.0).get()
         }
 
-        /// This value with `QUEUE_CLASS` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_queue_class(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U8::<4>::field::<0>(value).place::<4>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `QUEUE_CLASS` set to `value`, a number of its 4 bits.
+        pub const fn with_queue_class(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U8::<4>::field::<0>(value).place::<4>(self.0))
         }
 
         /// This value with `QUEUE_CLASS` set to `VALUE`, checked at compile time.
@@ -380599,16 +380589,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<18>(self.0).get()
         }
 
-        /// This value with `INTERFACE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_interface(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<18>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `INTERFACE` set to `value`, a number of its 2 bits.
+        pub const fn with_interface(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<18>(self.0))
         }
 
         /// This value with `INTERFACE` set to `VALUE`, checked at compile time.
@@ -381277,16 +381261,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `SIZE` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_size(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SIZE` set to `value`, a number of its 14 bits.
+        pub const fn with_size(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `SIZE` set to `VALUE`, checked at compile time.
@@ -381307,16 +381285,12 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<14>(self.0).get()
         }
 
-        /// This value with `LENGTH` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_length(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<14>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LENGTH` set to `value`, a number of its 14 bits.
+        pub const fn with_length(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<14>(self.0),
+            )
         }
 
         /// This value with `LENGTH` set to `VALUE`, checked at compile time.
@@ -381680,16 +381654,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `SIZE` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_size(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SIZE` set to `value`, a number of its 14 bits.
+        pub const fn with_size(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `SIZE` set to `VALUE`, checked at compile time.
@@ -381710,16 +381678,12 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<14>(self.0).get()
         }
 
-        /// This value with `LENGTH` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_length(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<14>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LENGTH` set to `value`, a number of its 14 bits.
+        pub const fn with_length(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<14>(self.0),
+            )
         }
 
         /// This value with `LENGTH` set to `VALUE`, checked at compile time.
@@ -382064,15 +382028,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<20>::field::<0>(self.0).get()
         }
 
-        /// This value with `DESCRIPTOR_ADDRESS_LOW` set to `value`, or `None` when `value` does not
-        /// fit its 20 bits.
-        pub const fn with_descriptor_address_low(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<20>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `DESCRIPTOR_ADDRESS_LOW` set to `value`, a number of its 20 bits.
+        pub const fn with_descriptor_address_low(
+            self,
+            value: oer_portable_bounded::bits::U32<20>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<0>(self.0))
         }
 
         /// This value with `DESCRIPTOR_ADDRESS_LOW` set to `VALUE`, checked at compile time.
@@ -382093,16 +382055,12 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<12>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `MPDU_LENGTH` set to `value`, or `None` when `value` does not
-        /// fit its 12 bits.
-        pub const fn with_mpdu_length(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<12>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `MPDU_LENGTH` set to `value`, a number of its 12 bits.
+        pub const fn with_mpdu_length(self, value: oer_portable_bounded::bits::U16<12>) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32).place::<20>(self.0),
+            )
         }
 
         /// This value with `MPDU_LENGTH` set to `VALUE`, checked at compile time.
@@ -382278,16 +382236,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `SIZE` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_size(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SIZE` set to `value`, a number of its 14 bits.
+        pub const fn with_size(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `SIZE` set to `VALUE`, checked at compile time.
@@ -382308,16 +382260,12 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<14>(self.0).get()
         }
 
-        /// This value with `LENGTH` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_length(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<14>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LENGTH` set to `value`, a number of its 14 bits.
+        pub const fn with_length(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<14>(self.0),
+            )
         }
 
         /// This value with `LENGTH` set to `VALUE`, checked at compile time.
@@ -382653,16 +382601,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<12>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `SIZE` set to `value`, or `None` when `value` does not
-        /// fit its 12 bits.
-        pub const fn with_size(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<12>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SIZE` set to `value`, a number of its 12 bits.
+        pub const fn with_size(self, value: oer_portable_bounded::bits::U16<12>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `SIZE` set to `VALUE`, checked at compile time.
@@ -382683,16 +382625,12 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<12>::field_u32::<12>(self.0).get()
         }
 
-        /// This value with `LENGTH` set to `value`, or `None` when `value` does not
-        /// fit its 12 bits.
-        pub const fn with_length(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<12>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32)
-                        .place::<12>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LENGTH` set to `value`, a number of its 12 bits.
+        pub const fn with_length(self, value: oer_portable_bounded::bits::U16<12>) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32).place::<12>(self.0),
+            )
         }
 
         /// This value with `LENGTH` set to `VALUE`, checked at compile time.
@@ -383842,16 +383780,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<14>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `MPDU_LEN` set to `value`, or `None` when `value` does not
-        /// fit its 14 bits.
-        pub const fn with_mpdu_len(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<14>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `MPDU_LEN` set to `value`, a number of its 14 bits.
+        pub const fn with_mpdu_len(self, value: oer_portable_bounded::bits::U16<14>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<14>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `MPDU_LEN` set to `VALUE`, checked at compile time.
@@ -383921,16 +383853,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<25>(self.0).get()
         }
 
-        /// This value with `BITS_25_28_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_25_28_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<25>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_25_28_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_25_28_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<25>(self.0))
         }
 
         /// This value with `BITS_25_28_OPAQUE` set to `VALUE`, checked at compile time.
@@ -383951,16 +383880,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<3>::field_u32::<29>(self.0).get()
         }
 
-        /// This value with `NULL_BYTE` set to `value`, or `None` when `value` does not
-        /// fit its 3 bits.
-        pub const fn with_null_byte(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<3>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32)
-                        .place::<29>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `NULL_BYTE` set to `value`, a number of its 3 bits.
+        pub const fn with_null_byte(self, value: oer_portable_bounded::bits::U8<3>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32).place::<29>(self.0))
         }
 
         /// This value with `NULL_BYTE` set to `VALUE`, checked at compile time.
@@ -384712,16 +384635,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<1>(self.0).get()
         }
 
-        /// This value with `LLID` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_llid(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<1>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LLID` set to `value`, a number of its 2 bits.
+        pub const fn with_llid(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<1>(self.0))
         }
 
         /// This value with `LLID` set to `VALUE`, checked at compile time.
@@ -385232,16 +385149,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<5>(self.0).get()
         }
 
-        /// This value with `BITS_5_8_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_5_8_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<5>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_5_8_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_5_8_opaque(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<5>(self.0))
         }
 
         /// This value with `BITS_5_8_OPAQUE` set to `VALUE`, checked at compile time.
@@ -385326,16 +385237,15 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<13>::field_u32::<11>(self.0).get()
         }
 
-        /// This value with `BITS_11_23_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 13 bits.
-        pub const fn with_bits_11_23_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<13>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<13>::field::<0>(value as u32)
-                        .place::<11>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_11_23_OPAQUE` set to `value`, a number of its 13 bits.
+        pub const fn with_bits_11_23_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<13>,
+        ) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<13>::field::<0>(value as u32).place::<11>(self.0),
+            )
         }
 
         /// This value with `BITS_11_23_OPAQUE` set to `VALUE`, checked at compile time.
@@ -386243,16 +386153,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_21_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_20_21_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_21_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_20_21_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `BITS_20_21_OPAQUE` set to `VALUE`, checked at compile time.
@@ -386615,16 +386522,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `KIND` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_kind(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `KIND` set to `value`, a number of its 4 bits.
+        pub const fn with_kind(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `KIND` set to `VALUE`, checked at compile time.
@@ -386819,16 +386720,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<28>(self.0).get()
         }
 
-        /// This value with `PHY_CODE_28_29` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_phy_code_28_29(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<28>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `PHY_CODE_28_29` set to `value`, a number of its 2 bits.
+        pub const fn with_phy_code_28_29(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<28>(self.0))
         }
 
         /// This value with `PHY_CODE_28_29` set to `VALUE`, checked at compile time.
@@ -386852,16 +386747,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<30>(self.0).get()
         }
 
-        /// This value with `PHY_CODE_30_31` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_phy_code_30_31(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<30>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `PHY_CODE_30_31` set to `value`, a number of its 2 bits.
+        pub const fn with_phy_code_30_31(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<30>(self.0))
         }
 
         /// This value with `PHY_CODE_30_31` set to `VALUE`, checked at compile time.
@@ -386922,16 +386811,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `ARBITRATION_PRIORITY` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_arbitration_priority(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `ARBITRATION_PRIORITY` set to `value`, a number of its 4 bits.
+        pub const fn with_arbitration_priority(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `ARBITRATION_PRIORITY` set to `VALUE`, checked at compile time.
@@ -386952,16 +386838,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<4>(self.0).get()
         }
 
-        /// This value with `PRIORITY_COPY` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_priority_copy(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<4>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `PRIORITY_COPY` set to `value`, a number of its 4 bits.
+        pub const fn with_priority_copy(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<4>(self.0))
         }
 
         /// This value with `PRIORITY_COPY` set to `VALUE`, checked at compile time.
@@ -386982,16 +386862,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<7>::field_u32::<8>(self.0).get()
         }
 
-        /// This value with `FREQUENCY` set to `value`, or `None` when `value` does not
-        /// fit its 7 bits.
-        pub const fn with_frequency(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<7>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32)
-                        .place::<8>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `FREQUENCY` set to `value`, a number of its 7 bits.
+        pub const fn with_frequency(self, value: oer_portable_bounded::bits::U8<7>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32).place::<8>(self.0))
         }
 
         /// This value with `FREQUENCY` set to `VALUE`, checked at compile time.
@@ -387052,15 +386926,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<21>::field::<0>(self.0).get()
         }
 
-        /// This value with `BITS_0_20_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 21 bits.
-        pub const fn with_bits_0_20_opaque(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<21>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<21>::field::<0>(value).place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_0_20_OPAQUE` set to `value`, a number of its 21 bits.
+        pub const fn with_bits_0_20_opaque(
+            self,
+            value: oer_portable_bounded::bits::U32<21>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<21>::field::<0>(value).place::<0>(self.0))
         }
 
         /// This value with `BITS_0_20_OPAQUE` set to `VALUE`, checked at compile time.
@@ -387081,16 +386953,15 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<10>::field_u32::<22>(self.0).get()
         }
 
-        /// This value with `BITS_22_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 10 bits.
-        pub const fn with_bits_22_31_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<10>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<10>::field::<0>(value as u32)
-                        .place::<22>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_22_31_OPAQUE` set to `value`, a number of its 10 bits.
+        pub const fn with_bits_22_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<10>,
+        ) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<10>::field::<0>(value as u32).place::<22>(self.0),
+            )
         }
 
         /// This value with `BITS_22_31_OPAQUE` set to `VALUE`, checked at compile time.
@@ -387153,16 +387024,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<12>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `VALUE` set to `value`, or `None` when `value` does not
-        /// fit its 12 bits.
-        pub const fn with_value(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<12>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `VALUE` set to `value`, a number of its 12 bits.
+        pub const fn with_value(self, value: oer_portable_bounded::bits::U16<12>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<12>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `VALUE` set to `VALUE`, checked at compile time.
@@ -387223,16 +387088,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<5>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `LANE_0` set to `value`, or `None` when `value` does not
-        /// fit its 5 bits.
-        pub const fn with_lane_0(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<5>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LANE_0` set to `value`, a number of its 5 bits.
+        pub const fn with_lane_0(self, value: oer_portable_bounded::bits::U8<5>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `LANE_0` set to `VALUE`, checked at compile time.
@@ -387253,16 +387112,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<5>::field_u32::<5>(self.0).get()
         }
 
-        /// This value with `LANE_1` set to `value`, or `None` when `value` does not
-        /// fit its 5 bits.
-        pub const fn with_lane_1(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<5>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32)
-                        .place::<5>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LANE_1` set to `value`, a number of its 5 bits.
+        pub const fn with_lane_1(self, value: oer_portable_bounded::bits::U8<5>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32).place::<5>(self.0))
         }
 
         /// This value with `LANE_1` set to `VALUE`, checked at compile time.
@@ -387283,16 +387136,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<5>::field_u32::<10>(self.0).get()
         }
 
-        /// This value with `LANE_2` set to `value`, or `None` when `value` does not
-        /// fit its 5 bits.
-        pub const fn with_lane_2(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<5>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32)
-                        .place::<10>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LANE_2` set to `value`, a number of its 5 bits.
+        pub const fn with_lane_2(self, value: oer_portable_bounded::bits::U8<5>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32).place::<10>(self.0))
         }
 
         /// This value with `LANE_2` set to `VALUE`, checked at compile time.
@@ -387313,16 +387160,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<5>::field_u32::<15>(self.0).get()
         }
 
-        /// This value with `LANE_3` set to `value`, or `None` when `value` does not
-        /// fit its 5 bits.
-        pub const fn with_lane_3(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<5>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32)
-                        .place::<15>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `LANE_3` set to `value`, a number of its 5 bits.
+        pub const fn with_lane_3(self, value: oer_portable_bounded::bits::U8<5>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32).place::<15>(self.0))
         }
 
         /// This value with `LANE_3` set to `VALUE`, checked at compile time.
@@ -387440,16 +387281,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<5>::field_u32::<16>(self.0).get()
         }
 
-        /// This value with `BITS_16_20_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 5 bits.
-        pub const fn with_bits_16_20_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<5>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32)
-                        .place::<16>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_16_20_OPAQUE` set to `value`, a number of its 5 bits.
+        pub const fn with_bits_16_20_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<5>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<5>::field::<0>(value as u32).place::<16>(self.0))
         }
 
         /// This value with `BITS_16_20_OPAQUE` set to `VALUE`, checked at compile time.
@@ -387642,16 +387480,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<11>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `BITS_0_10_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 11 bits.
-        pub const fn with_bits_0_10_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<11>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_0_10_OPAQUE` set to `value`, a number of its 11 bits.
+        pub const fn with_bits_0_10_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<11>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `BITS_0_10_OPAQUE` set to `VALUE`, checked at compile time.
@@ -387710,15 +387545,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<20>::field::<12>(self.0).get()
         }
 
-        /// This value with `BITS_12_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 20 bits.
-        pub const fn with_bits_12_31_opaque(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<20>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<12>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_12_31_OPAQUE` set to `value`, a number of its 20 bits.
+        pub const fn with_bits_12_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U32<20>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<12>(self.0))
         }
 
         /// This value with `BITS_12_31_OPAQUE` set to `VALUE`, checked at compile time.
@@ -388042,16 +387875,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<7>::field_u32::<17>(self.0).get()
         }
 
-        /// This value with `BITS_17_23_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 7 bits.
-        pub const fn with_bits_17_23_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<7>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32)
-                        .place::<17>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_17_23_OPAQUE` set to `value`, a number of its 7 bits.
+        pub const fn with_bits_17_23_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<7>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32).place::<17>(self.0))
         }
 
         /// This value with `BITS_17_23_OPAQUE` set to `VALUE`, checked at compile time.
@@ -388989,16 +388819,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<28>(self.0).get()
         }
 
-        /// This value with `PHY_CODE_28_29` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_phy_code_28_29(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<28>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `PHY_CODE_28_29` set to `value`, a number of its 2 bits.
+        pub const fn with_phy_code_28_29(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<28>(self.0))
         }
 
         /// This value with `PHY_CODE_28_29` set to `VALUE`, checked at compile time.
@@ -389019,16 +388843,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<30>(self.0).get()
         }
 
-        /// This value with `PHY_CODE_30_31` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_phy_code_30_31(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<30>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `PHY_CODE_30_31` set to `value`, a number of its 2 bits.
+        pub const fn with_phy_code_30_31(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<30>(self.0))
         }
 
         /// This value with `PHY_CODE_30_31` set to `VALUE`, checked at compile time.
@@ -389148,16 +388966,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<28>(self.0).get()
         }
 
-        /// This value with `BITS_28_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_28_31_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<28>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_28_31_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_28_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<28>(self.0))
         }
 
         /// This value with `BITS_28_31_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389218,16 +389033,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_23_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_20_23_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_23_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_20_23_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `BITS_20_23_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389248,16 +389060,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<24>(self.0).get()
         }
 
-        /// This value with `BITS_24_27_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_24_27_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<24>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_24_27_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_24_27_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<24>(self.0))
         }
 
         /// This value with `BITS_24_27_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389382,16 +389191,15 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<11>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_30_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 11 bits.
-        pub const fn with_bits_20_30_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<11>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_30_OPAQUE` set to `value`, a number of its 11 bits.
+        pub const fn with_bits_20_30_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<11>,
+        ) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32).place::<20>(self.0),
+            )
         }
 
         /// This value with `BITS_20_30_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389457,16 +389265,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<26>(self.0).get()
         }
 
-        /// This value with `BITS_26_27_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_26_27_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<26>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_26_27_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_26_27_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<26>(self.0))
         }
 
         /// This value with `BITS_26_27_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389527,15 +389332,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<20>::field::<0>(self.0).get()
         }
 
-        /// This value with `BITS_0_19_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 20 bits.
-        pub const fn with_bits_0_19_opaque(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<20>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_0_19_OPAQUE` set to `value`, a number of its 20 bits.
+        pub const fn with_bits_0_19_opaque(
+            self,
+            value: oer_portable_bounded::bits::U32<20>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<20>::field::<0>(value).place::<0>(self.0))
         }
 
         /// This value with `BITS_0_19_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389588,16 +389391,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<21>(self.0).get()
         }
 
-        /// This value with `BITS_21_24_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_21_24_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<21>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_21_24_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_21_24_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<21>(self.0))
         }
 
         /// This value with `BITS_21_24_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389650,16 +389450,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<26>(self.0).get()
         }
 
-        /// This value with `BITS_26_29_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_26_29_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<26>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_26_29_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_26_29_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<26>(self.0))
         }
 
         /// This value with `BITS_26_29_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389824,16 +389621,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<7>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `BITS_0_6_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 7 bits.
-        pub const fn with_bits_0_6_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<7>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_0_6_OPAQUE` set to `value`, a number of its 7 bits.
+        pub const fn with_bits_0_6_opaque(self, value: oer_portable_bounded::bits::U8<7>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<7>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `BITS_0_6_OPAQUE` set to `VALUE`, checked at compile time.
@@ -389863,16 +389654,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<3>::field_u32::<28>(self.0).get()
         }
 
-        /// This value with `CLASS` set to `value`, or `None` when `value` does not
-        /// fit its 3 bits.
-        pub const fn with_class(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<3>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32)
-                        .place::<28>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `CLASS` set to `value`, a number of its 3 bits.
+        pub const fn with_class(self, value: oer_portable_bounded::bits::U8<3>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32).place::<28>(self.0))
         }
 
         /// This value with `CLASS` set to `VALUE`, checked at compile time.
@@ -389977,16 +389762,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<3>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_22_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 3 bits.
-        pub const fn with_bits_20_22_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<3>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_22_OPAQUE` set to `value`, a number of its 3 bits.
+        pub const fn with_bits_20_22_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<3>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `BITS_20_22_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390007,16 +389789,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<3>::field_u32::<24>(self.0).get()
         }
 
-        /// This value with `BITS_24_26_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 3 bits.
-        pub const fn with_bits_24_26_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<3>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32)
-                        .place::<24>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_24_26_OPAQUE` set to `value`, a number of its 3 bits.
+        pub const fn with_bits_24_26_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<3>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<3>::field::<0>(value as u32).place::<24>(self.0))
         }
 
         /// This value with `BITS_24_26_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390037,16 +389816,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<28>(self.0).get()
         }
 
-        /// This value with `SOURCE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_source(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<28>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SOURCE` set to `value`, a number of its 2 bits.
+        pub const fn with_source(self, value: oer_portable_bounded::bits::U8<2>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<28>(self.0))
         }
 
         /// This value with `SOURCE` set to `VALUE`, checked at compile time.
@@ -390067,16 +389840,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<30>(self.0).get()
         }
 
-        /// This value with `BITS_30_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_30_31_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<30>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_30_31_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_30_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<30>(self.0))
         }
 
         /// This value with `BITS_30_31_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390177,15 +389947,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<24>::field::<0>(self.0).get()
         }
 
-        /// This value with `VALUE` set to `value`, or `None` when `value` does not
-        /// fit its 24 bits.
-        pub const fn with_value(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<24>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `VALUE` set to `value`, a number of its 24 bits.
+        pub const fn with_value(self, value: oer_portable_bounded::bits::U32<24>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<0>(self.0))
         }
 
         /// This value with `VALUE` set to `VALUE`, checked at compile time.
@@ -390206,16 +389971,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<24>(self.0).get()
         }
 
-        /// This value with `SCAN_FILTER_POLICY` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_scan_filter_policy(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<24>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `SCAN_FILTER_POLICY` set to `value`, a number of its 2 bits.
+        pub const fn with_scan_filter_policy(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<24>(self.0))
         }
 
         /// This value with `SCAN_FILTER_POLICY` set to `VALUE`, checked at compile time.
@@ -390325,16 +390087,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<9>(self.0).get()
         }
 
-        /// This value with `BITS_9_12_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_9_12_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<9>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_9_12_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_9_12_opaque(self, value: oer_portable_bounded::bits::U8<4>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<9>(self.0))
         }
 
         /// This value with `BITS_9_12_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390387,16 +390143,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<6>::field_u32::<14>(self.0).get()
         }
 
-        /// This value with `COEXISTENCE_PROTECTION` set to `value`, or `None` when `value` does not
-        /// fit its 6 bits.
-        pub const fn with_coexistence_protection(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<6>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<6>::field::<0>(value as u32)
-                        .place::<14>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `COEXISTENCE_PROTECTION` set to `value`, a number of its 6 bits.
+        pub const fn with_coexistence_protection(
+            self,
+            value: oer_portable_bounded::bits::U8<6>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<6>::field::<0>(value as u32).place::<14>(self.0))
         }
 
         /// This value with `COEXISTENCE_PROTECTION` set to `VALUE`, checked at compile time.
@@ -390417,16 +390170,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_21_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_20_21_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_21_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_20_21_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `BITS_20_21_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390675,16 +390425,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<16>(self.0).get()
         }
 
-        /// This value with `BITS_16_17_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_16_17_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<16>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_16_17_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_16_17_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<16>(self.0))
         }
 
         /// This value with `BITS_16_17_OPAQUE` set to `VALUE`, checked at compile time.
@@ -390802,16 +390549,10 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<9>::field_u32::<0>(self.0).get()
         }
 
-        /// This value with `BITS_0_8_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 9 bits.
-        pub const fn with_bits_0_8_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<9>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<9>::field::<0>(value as u32)
-                        .place::<0>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_0_8_OPAQUE` set to `value`, a number of its 9 bits.
+        pub const fn with_bits_0_8_opaque(self, value: oer_portable_bounded::bits::U16<9>) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<9>::field::<0>(value as u32).place::<0>(self.0))
         }
 
         /// This value with `BITS_0_8_OPAQUE` set to `VALUE`, checked at compile time.
@@ -391025,16 +390766,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<4>::field_u32::<20>(self.0).get()
         }
 
-        /// This value with `BITS_20_23_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 4 bits.
-        pub const fn with_bits_20_23_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<4>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32)
-                        .place::<20>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_20_23_OPAQUE` set to `value`, a number of its 4 bits.
+        pub const fn with_bits_20_23_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<4>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<4>::field::<0>(value as u32).place::<20>(self.0))
         }
 
         /// This value with `BITS_20_23_OPAQUE` set to `VALUE`, checked at compile time.
@@ -391055,16 +390793,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<6>::field_u32::<24>(self.0).get()
         }
 
-        /// This value with `COMMON_RADIO_POLICY` set to `value`, or `None` when `value` does not
-        /// fit its 6 bits.
-        pub const fn with_common_radio_policy(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<6>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<6>::field::<0>(value as u32)
-                        .place::<24>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `COMMON_RADIO_POLICY` set to `value`, a number of its 6 bits.
+        pub const fn with_common_radio_policy(
+            self,
+            value: oer_portable_bounded::bits::U8<6>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<6>::field::<0>(value as u32).place::<24>(self.0))
         }
 
         /// This value with `COMMON_RADIO_POLICY` set to `VALUE`, checked at compile time.
@@ -391189,16 +390924,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U8::<2>::field_u32::<19>(self.0).get()
         }
 
-        /// This value with `BITS_19_20_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 2 bits.
-        pub const fn with_bits_19_20_opaque(self, value: u8) -> Option<Self> {
-            match oer_portable_bounded::bits::U8::<2>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32)
-                        .place::<19>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_19_20_OPAQUE` set to `value`, a number of its 2 bits.
+        pub const fn with_bits_19_20_opaque(
+            self,
+            value: oer_portable_bounded::bits::U8<2>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<2>::field::<0>(value as u32).place::<19>(self.0))
         }
 
         /// This value with `BITS_19_20_OPAQUE` set to `VALUE`, checked at compile time.
@@ -391219,16 +390951,15 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<10>::field_u32::<21>(self.0).get()
         }
 
-        /// This value with `BITS_21_30_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 10 bits.
-        pub const fn with_bits_21_30_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<10>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<10>::field::<0>(value as u32)
-                        .place::<21>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_21_30_OPAQUE` set to `value`, a number of its 10 bits.
+        pub const fn with_bits_21_30_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<10>,
+        ) -> Self {
+            let value = value.get();
+            Self(
+                oer_portable_bounded::bits::U32::<10>::field::<0>(value as u32).place::<21>(self.0),
+            )
         }
 
         /// This value with `BITS_21_30_OPAQUE` set to `VALUE`, checked at compile time.
@@ -396222,16 +395953,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U16::<11>::field_u32::<2>(self.0).get()
         }
 
-        /// This value with `BITS_2_12_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 11 bits.
-        pub const fn with_bits_2_12_opaque(self, value: u16) -> Option<Self> {
-            match oer_portable_bounded::bits::U16::<11>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32)
-                        .place::<2>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_2_12_OPAQUE` set to `value`, a number of its 11 bits.
+        pub const fn with_bits_2_12_opaque(
+            self,
+            value: oer_portable_bounded::bits::U16<11>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<11>::field::<0>(value as u32).place::<2>(self.0))
         }
 
         /// This value with `BITS_2_12_OPAQUE` set to `VALUE`, checked at compile time.
@@ -396556,15 +396284,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<24>::field::<8>(self.0).get()
         }
 
-        /// This value with `BITS_8_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 24 bits.
-        pub const fn with_bits_8_31_opaque(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<24>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<8>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_8_31_OPAQUE` set to `value`, a number of its 24 bits.
+        pub const fn with_bits_8_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U32<24>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<8>(self.0))
         }
 
         /// This value with `BITS_8_31_OPAQUE` set to `VALUE`, checked at compile time.
@@ -397087,15 +396813,13 @@ pub mod layouts {
             oer_portable_bounded::bits::U32::<24>::field::<8>(self.0).get()
         }
 
-        /// This value with `BITS_8_31_OPAQUE` set to `value`, or `None` when `value` does not
-        /// fit its 24 bits.
-        pub const fn with_bits_8_31_opaque(self, value: u32) -> Option<Self> {
-            match oer_portable_bounded::bits::U32::<24>::new(value) {
-                Ok(_) => Some(Self(
-                    oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<8>(self.0),
-                )),
-                Err(_) => None,
-            }
+        /// This value with `BITS_8_31_OPAQUE` set to `value`, a number of its 24 bits.
+        pub const fn with_bits_8_31_opaque(
+            self,
+            value: oer_portable_bounded::bits::U32<24>,
+        ) -> Self {
+            let value = value.get();
+            Self(oer_portable_bounded::bits::U32::<24>::field::<0>(value).place::<8>(self.0))
         }
 
         /// This value with `BITS_8_31_OPAQUE` set to `VALUE`, checked at compile time.

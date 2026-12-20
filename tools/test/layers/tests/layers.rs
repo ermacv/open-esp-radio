@@ -5726,7 +5726,7 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 363, WIFI_DMA),
+    ("radio/ieee80211/dma/descriptor.rs", 361, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     ("radio/ieee80211/dma/transmit.rs", 705, TX_CHAIN_ATOMS),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),

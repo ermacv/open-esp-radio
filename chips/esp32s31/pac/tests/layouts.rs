@@ -11,9 +11,11 @@
     )
 )]
 //! The generated memory layouts as values and cells: the builders and
-//! getters agree, a value wider than its field is refused, cells keep what
+//! getters agree, a field takes a number of its width, cells keep what
 //! they were given, and typed addresses round-trip. Field positions are the
 //! generator's to prove (`tools/registers/generate`), not repeated here.
+
+use oer_portable_bounded::bits::U16;
 
 use oer_chips_esp32s31_pac::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl, WifiTxDmaDescriptor,
@@ -22,17 +24,19 @@ use oer_chips_esp32s31_pac::layouts::{
 
 #[test]
 fn an_rx_control_word_reads_back_what_its_builders_set() {
+    let capacity = U16::<14>::constant::<1664>();
     let armed = WifiRxDmaDescriptorControl::ZERO
-        .with_size(1664)
-        .and_then(|value| value.with_length(1664))
-        .expect("1664 fits both fields")
+        .with_size(capacity)
+        .with_length(capacity)
         .with_owner();
     assert!(armed.owner());
     assert!(!armed.rx_done());
     assert!(!armed.sosf());
     assert_eq!((armed.size(), armed.length()), (1664, 1664));
 
-    let done = armed.with_rx_done().with_length(268).expect("268 fits");
+    let done = armed
+        .with_rx_done()
+        .with_length(U16::<14>::constant::<268>());
     assert!(done.rx_done() && done.owner());
     assert_eq!((done.size(), done.length()), (1664, 268));
     // Clearing one bit leaves the others.
@@ -42,9 +46,18 @@ fn an_rx_control_word_reads_back_what_its_builders_set() {
 }
 
 #[test]
-fn a_value_that_does_not_fit_its_field_is_refused() {
-    assert_eq!(WifiRxDmaDescriptorControl::ZERO.with_size(0x4000), None);
-    assert_eq!(WifiTxDmaDescriptorControl::ZERO.with_length(u16::MAX), None);
+fn a_field_takes_a_number_of_its_width_and_a_wider_one_is_refused_where_it_is_made() {
+    type Size = U16<{ WifiRxDmaDescriptorControl::SIZE_WIDTH }>;
+    type Length = U16<{ WifiTxDmaDescriptorControl::LENGTH_WIDTH }>;
+    assert!(Size::new(0x4000).is_err());
+    assert!(Length::new(u16::MAX).is_err());
+    let widest = Length::new(0x3fff).expect("the field's widest number");
+    assert_eq!(
+        WifiTxDmaDescriptorControl::ZERO
+            .with_length(widest)
+            .length(),
+        0x3fff
+    );
 }
 
 #[test]

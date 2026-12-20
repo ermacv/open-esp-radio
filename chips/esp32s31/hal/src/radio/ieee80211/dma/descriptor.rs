@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+use oer_portable_bounded::bits::U16;
+
 use crate::layouts::{
     DmaRef, DmaWindowAddress, WifiRxDmaDescriptor, WifiRxDmaDescriptorBuffer,
     WifiRxDmaDescriptorControl, WifiRxDmaDescriptorNext, WifiTxDmaDescriptor,
@@ -241,13 +243,21 @@ impl Default for TxDescriptor {
     }
 }
 
-/// A capacity both size fields hold, or `None`.
-const fn capacity_field(capacity: u32) -> Option<u16> {
-    if capacity == 0 || capacity > u16::MAX as u32 {
-        None
-    } else {
-        Some(capacity as u16)
+/// A number of a descriptor's SIZE or LENGTH field: the receive and the
+/// transmit descriptor's fields are of one width.
+type DescriptorBytes = U16<{ WifiRxDmaDescriptorControl::SIZE_WIDTH }>;
+
+/// A number of bytes both fields hold, or `None`: made where it comes in.
+const fn field(bytes: u32) -> Option<DescriptorBytes> {
+    match DescriptorBytes::new(bytes as u16) {
+        Ok(field) if field.get() as u32 == bytes => Some(field),
+        _ => None,
     }
+}
+
+/// A capacity both size fields hold, or `None`.
+const fn capacity_field(capacity: u32) -> Option<DescriptorBytes> {
+    if capacity == 0 { None } else { field(capacity) }
 }
 
 /// A completed RX word as it stays while its buffer is detached: the same
@@ -270,13 +280,8 @@ pub const fn rx_armed_word(capacity: u32) -> Option<WifiRxDmaDescriptorControl> 
     let Some(capacity) = capacity_field(capacity) else {
         return None;
     };
-    match WifiRxDmaDescriptorControl::ZERO.with_size(capacity) {
-        Some(word0) => match word0.with_length(capacity) {
-            Some(word0) => Some(word0.with_owner()),
-            None => None,
-        },
-        None => None,
-    }
+    let word0 = WifiRxDmaDescriptorControl::ZERO.with_size(capacity);
+    Some(word0.with_length(capacity).with_owner())
 }
 
 /// Rearms a hardware-completed or detached RX word while preserving unrelated
@@ -285,14 +290,11 @@ pub const fn rx_armed_word(capacity: u32) -> Option<WifiRxDmaDescriptorControl> 
 pub const fn rx_rearm_word(
     word0: WifiRxDmaDescriptorControl,
 ) -> Option<WifiRxDmaDescriptorControl> {
-    let capacity = word0.size();
-    if capacity == 0 {
+    let Some(capacity) = capacity_field(word0.size() as u32) else {
         return None;
-    }
-    match word0.with_length(capacity) {
-        Some(word0) => Some(word0.without_sosf().without_rx_done().with_owner()),
-        None => None,
-    }
+    };
+    let word0 = word0.with_length(capacity).without_sosf();
+    Some(word0.without_rx_done().with_owner())
 }
 
 /// The word the hardware leaves on a descriptor it filled with `length`
@@ -306,13 +308,11 @@ pub const fn rx_completed_word(
     length: u32,
     terminal: bool,
 ) -> Option<WifiRxDmaDescriptorControl> {
-    if length > u16::MAX as u32 {
+    let Some(length) = field(length) else {
         return None;
-    }
-    match word0.with_length(length as u16) {
-        Some(word0) => Some(word0.with_rx_done_assigned(terminal).with_owner()),
-        None => None,
-    }
+    };
+    let word0 = word0.with_length(length).with_owner();
+    Some(word0.with_rx_done_assigned(terminal))
 }
 
 /// The word the hardware leaves on an armed descriptor of `capacity` bytes
@@ -347,16 +347,14 @@ pub const fn tx_owned_word(
     let Some(capacity) = capacity_field(capacity) else {
         return None;
     };
-    if transfer_length == 0 || transfer_length > capacity as u32 {
+    let Some(length) = field(transfer_length) else {
+        return None;
+    };
+    if transfer_length == 0 || transfer_length > capacity.get() as u32 {
         return None;
     }
-    match WifiTxDmaDescriptorControl::ZERO.with_size(capacity) {
-        Some(word0) => match word0.with_length(transfer_length as u16) {
-            Some(word0) => Some(word0.with_tx_last().with_tx_owned()),
-            None => None,
-        },
-        None => None,
-    }
+    let word0 = WifiTxDmaDescriptorControl::ZERO.with_size(capacity);
+    Some(word0.with_length(length).with_tx_last().with_tx_owned())
 }
 
 #[cfg(test)]
