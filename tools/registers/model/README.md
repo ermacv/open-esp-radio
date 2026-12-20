@@ -1072,7 +1072,13 @@ caller holds from elsewhere; a literal has the pair. Its getter reads
 `with_<field>_assigned(value)` the same way. A one-bit field with named
 values (its own or a dictionary's) has the values' setter and getter alone.
 A field value is the native integer for 8, 16 and 32 bits,
-`oer_portable_bounded::bits::U32<WIDTH>` otherwise. A field limited to its `values` by
+`oer_portable_bounded::bits::U32<WIDTH>` otherwise. A layout's field
+narrower than its storage type takes `oer_portable_bounded::bits::U8`,
+`U16` or `U32` of its width, as its storage type, and its
+`with_<field>(value)` answers the layout, as a register's setter does: a
+caller with a raw number makes the bounded value where the number
+appears, and `with_<field>_constant::<VALUE>()` checks a constant at
+compile time. A field limited to its `values` by
 `write-values-only`, or one whose `values` cover its width, takes its enum
 unless a narrower `write-range` bounds it: then it takes a bounded
 `<Field>Range`. A field whose `values` cover its width reads as its enum:
