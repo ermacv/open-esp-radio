@@ -147,12 +147,30 @@ const WAITS: ClockWaits = ClockWaits {
     },
 };
 
+/// The CPU clock's reset clock is staged: the crystal, the CPU undivided,
+/// the memory clock half of it, the system clock a third and the APB clock
+/// half the system clock.
+fn assert_reset_clock_staged<P: oer_portable_mmio::Placement>(view: &HpSysClkrst<P>) {
+    assert_eq!(
+        view.read_soc_clk_sel().reg_soc_clk_sel(),
+        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Xtal
+    );
+    let cpu = view.read_cpu_freq_ctrl0();
+    assert_eq!(cpu.reg_cpu_clk_div_num(), 0);
+    assert_eq!(cpu.reg_cpu_clk_div_numerator().get(), 0);
+    assert_eq!(cpu.reg_cpu_clk_div_denominator().get(), 0);
+    assert!(view.read_mem_freq_ctrl0().reg_mem_clk_div_num());
+    assert_eq!(view.read_sys_freq_ctrl0().reg_sys_clk_div_num(), 2);
+    assert_eq!(view.read_apb_freq_ctrl0().reg_apb_clk_div_num(), 1);
+}
+
 #[test]
-fn a_cold_cpu_clock_is_staged_with_its_pll_powered_and_waits_for_the_running_update() {
-    // All ones: the root reads PLL_F240M, the CPLL calibration's end reads
-    // set, and an update reads running: the start is refused until its wait
-    // ends, after every divider was staged.
+fn a_running_update_holds_the_set_up_at_the_reset_clock_before_the_pll() {
+    // All ones: the root reads PLL_F240M and an update reads running: the
+    // reset clock is staged and its update's start is refused until its
+    // wait ends, before the CPLL or its power is touched.
     let mut words = ClockMemory::new(u32::MAX);
+    let aon_before = words.aon.clone();
     let virtual_clock = VirtualClock::new();
     let ticking = Ticking(&virtual_clock);
     let deadline = BootDeadline::start(&ticking, budget());
@@ -170,35 +188,19 @@ fn a_cold_cpu_clock_is_staged_with_its_pll_powered_and_waits_for_the_running_upd
     );
     drop(owner);
     drop(active);
-    assert_active_power(&mut active_words, &active_before, true);
-
+    assert_eq!(active_words, active_before, "no PLL power changes");
+    assert_eq!(words.aon, aon_before, "the CPLL's configuration is kept");
     let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_eq!(
-        view.read_soc_clk_sel().reg_soc_clk_sel(),
-        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Cpll
-    );
-    let cpu = view.read_cpu_freq_ctrl0();
-    assert_eq!(cpu.reg_cpu_clk_div_num(), 1);
-    assert_eq!(cpu.reg_cpu_clk_div_numerator().get(), 0);
-    assert_eq!(cpu.reg_cpu_clk_div_denominator().get(), 0);
-    assert!(!view.read_mem_freq_ctrl0().reg_mem_clk_div_num());
-    assert_eq!(view.read_sys_freq_ctrl0().reg_sys_clk_div_num(), 1);
-    assert_eq!(view.read_apb_freq_ctrl0().reg_apb_clk_div_num(), 1);
-    let pll = view.read_ana_pll_ctrl0();
-    assert!(pll.reg_cpu_pll_cal_stop(), "the calibration is stopped");
-    assert!(pll.reg_bbpll_cal_stop(), "the other PLLs' fields are kept");
-    let lp = LpAonClkrst::host(&mut words.aon).expect("host memory holds it");
-    let divider = lp.read_cpll_div();
-    assert_eq!(divider.cpll_fb_div(), 8);
-    assert_eq!(divider.cpll_ref_div().get(), 1);
-    let alive = HpAliveSys::host(&mut words.alive).expect("host memory holds it");
-    assert!(alive.read_hp_clk_ctrl().hp_cpll_300m_clk_en());
+    assert_reset_clock_staged(&view);
 }
 
 #[test]
-fn a_cpll_that_never_calibrates_stops_the_boot_before_the_root_moves() {
-    // All zeros: the root reads XTAL and the calibration never ends.
+fn a_clock_off_its_profile_first_moves_to_the_reset_clock_through_one_update() {
+    // All zeros: the root reads XTAL with every divider zero, so the reset
+    // clock is staged and its update started; host memory never ends the
+    // update, so the CPLL is never reached.
     let mut words = ClockMemory::new(0);
+    let aon_before = words.aon.clone();
     let virtual_clock = VirtualClock::new();
     let ticking = Ticking(&virtual_clock);
     let deadline = BootDeadline::start(&ticking, budget());
@@ -206,25 +208,20 @@ fn a_cpll_that_never_calibrates_stops_the_boot_before_the_root_moves() {
     let mut owner = words.owner();
     assert_eq!(
         bring_up(&mut owner, &mut active, PROFILE, WAITS, &deadline),
-        Err(BootFailure::Wait(WaitFailure::TimedOut("cpll-calibration")))
+        Err(BootFailure::Wait(WaitFailure::TimedOut("clock-update")))
     );
     drop(owner);
+    assert_eq!(words.aon, aon_before, "the CPLL's configuration is kept");
     let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_eq!(
-        view.read_soc_clk_sel().reg_soc_clk_sel(),
-        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Xtal
+    assert_reset_clock_staged(&view);
+    assert!(
+        view.read_root_clk_ctrl0().reg_soc_clk_update(),
+        "one update started"
     );
-    assert_eq!(view.read_cpu_freq_ctrl0().reg_cpu_clk_div_num(), 0);
     assert!(
         !view.read_ana_pll_ctrl0().reg_cpu_pll_cal_stop(),
-        "left running"
+        "no calibration ran"
     );
-    assert!(
-        !view.read_root_clk_ctrl0().reg_soc_clk_update(),
-        "no update started"
-    );
-    let lp = LpAonClkrst::host(&mut words.aon).expect("host memory holds it");
-    assert_eq!(lp.read_cpll_div().cpll_fb_div(), 8);
 }
 
 const GEOMETRY: CacheGeometry<CacheMap> = CacheGeometry {
