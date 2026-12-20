@@ -104,9 +104,22 @@ impl Counter {
     }
 }
 
-/// A field's value at its mask's place.
-fn at(mask: u32, value: u32) -> u32 {
-    (value << mask.trailing_zeros()) & mask
+/// Whether the configuration's word holds the periodic calculation's bit.
+const fn cycling(word: u32) -> bool {
+    use rtccalicfg::{RTC_CALI_START_CYCLING_START, RTC_CALI_START_CYCLING_WIDTH};
+    U32::<RTC_CALI_START_CYCLING_WIDTH>::field::<RTC_CALI_START_CYCLING_START>(word).get() != 0
+}
+
+/// Whether the configuration's word holds the start bit.
+const fn started(word: u32) -> bool {
+    use rtccalicfg::{RTC_CALI_START_START, RTC_CALI_START_WIDTH};
+    U32::<RTC_CALI_START_WIDTH>::field::<RTC_CALI_START_START>(word).get() != 0
+}
+
+/// The timeout's threshold in its word.
+const fn threshold(word: u32) -> u32 {
+    use rtccalicfg2::{RTC_CALI_TIMEOUT_THRES_START, RTC_CALI_TIMEOUT_THRES_WIDTH};
+    U32::<RTC_CALI_TIMEOUT_THRES_WIDTH>::field::<RTC_CALI_TIMEOUT_THRES_START>(word).get()
 }
 
 impl Answers for Counter {
@@ -115,16 +128,14 @@ impl Answers for Counter {
             return;
         }
         if write.offset == CONFIGURATION {
-            self.cycling
-                .set(write.word & rtccalicfg::RTC_CALI_START_CYCLING_MASK != 0);
-            let start = write.word & rtccalicfg::RTC_CALI_START_MASK != 0;
+            self.cycling.set(cycling(write.word));
+            let start = started(write.word);
             if start && !self.started.get() {
                 self.samples.set(0);
             }
             self.started.set(start);
         } else if write.offset == TIMEOUT {
-            let one = at(rtccalicfg2::RTC_CALI_TIMEOUT_THRES_MASK, 1);
-            if write.word & rtccalicfg2::RTC_CALI_TIMEOUT_THRES_MASK == one && self.cycling.get() {
+            if threshold(write.word) == 1 && self.cycling.get() {
                 self.ending.set(true);
             }
         } else {
@@ -140,24 +151,36 @@ impl Answers for Counter {
             if self.started.get() {
                 self.samples.set(self.samples.get() + 1);
             }
-            let mut word = read.written()
-                & !(rtccalicfg::RTC_CALI_RDY_MASK | rtccalicfg::RTC_CALI_START_CYCLING_MASK);
-            if self.cycling.get() {
-                word |= rtccalicfg::RTC_CALI_START_CYCLING_MASK;
-            }
-            if self.ready().is_some() {
-                word |= rtccalicfg::RTC_CALI_RDY_MASK;
-            }
-            word
-        } else if read.offset == VALUE {
-            at(rtccalicfg1::RTC_CALI_VALUE_MASK, self.ready().unwrap_or(0))
-        } else if read.offset == TIMEOUT {
-            let word = read.written() & !rtccalicfg2::RTC_CALI_TIMEOUT_MASK;
-            if self.timed_out() {
-                word | rtccalicfg2::RTC_CALI_TIMEOUT_MASK
+            use rtccalicfg::{
+                RTC_CALI_RDY_START, RTC_CALI_RDY_WIDTH, RTC_CALI_START_CYCLING_START,
+                RTC_CALI_START_CYCLING_WIDTH,
+            };
+            let word = if self.cycling.get() {
+                U32::<RTC_CALI_START_CYCLING_WIDTH>::ONES
             } else {
-                word
+                U32::<RTC_CALI_START_CYCLING_WIDTH>::ZERO
             }
+            .place::<RTC_CALI_START_CYCLING_START>(read.written());
+            if self.ready().is_some() {
+                U32::<RTC_CALI_RDY_WIDTH>::ONES
+            } else {
+                U32::<RTC_CALI_RDY_WIDTH>::ZERO
+            }
+            .place::<RTC_CALI_RDY_START>(word)
+        } else if read.offset == VALUE {
+            use rtccalicfg1::{RTC_CALI_VALUE_START, RTC_CALI_VALUE_WIDTH};
+            // The counted cycles' low bits that the field holds, in a word
+            // of nothing else.
+            U32::<RTC_CALI_VALUE_WIDTH>::field::<0>(self.ready().unwrap_or(0))
+                .place::<RTC_CALI_VALUE_START>(0)
+        } else if read.offset == TIMEOUT {
+            use rtccalicfg2::{RTC_CALI_TIMEOUT_START, RTC_CALI_TIMEOUT_WIDTH};
+            if self.timed_out() {
+                U32::<RTC_CALI_TIMEOUT_WIDTH>::ONES
+            } else {
+                U32::<RTC_CALI_TIMEOUT_WIDTH>::ZERO
+            }
+            .place::<RTC_CALI_TIMEOUT_START>(read.written())
         } else {
             read.written()
         }
@@ -221,11 +244,10 @@ fn steps(log: &Log) -> Vec<Step> {
             }
             if access.offset == CONFIGURATION {
                 Step::Configuration {
-                    start: access.value & rtccalicfg::RTC_CALI_START_MASK != 0,
+                    start: started(access.value),
                 }
             } else if access.offset == TIMEOUT {
-                let mask = rtccalicfg2::RTC_CALI_TIMEOUT_THRES_MASK;
-                Step::Threshold((access.value & mask) >> mask.trailing_zeros())
+                Step::Threshold(threshold(access.value))
             } else {
                 panic!("a store of no word of the count: {:?}", access.offset)
             }
