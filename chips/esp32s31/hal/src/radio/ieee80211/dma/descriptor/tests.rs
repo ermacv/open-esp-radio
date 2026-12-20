@@ -145,3 +145,40 @@ fn a_descriptor_address_names_a_ring_index_only_inside_the_ring() {
     );
     assert_eq!(descriptor_ring_index(base + 1, base, 4), None);
 }
+
+/// A count wider than sixteen bits whose low bits fit the field: 0x1_0000
+/// above a count every word below takes.
+const WIDE: u32 = 0x1_0000 + 64;
+
+#[test]
+fn an_armed_rx_word_refuses_a_capacity_wider_than_sixteen_bits() {
+    assert!(rx_armed_word(64).is_some());
+    assert_eq!(rx_armed_word(WIDE), None);
+}
+
+#[test]
+fn a_rearmed_rx_word_takes_its_capacity_from_the_word_and_refuses_a_zero_size() {
+    // The capacity is the word's own size field, fourteen bits: a wider
+    // count cannot reach it. A word with no size has nothing to rearm to.
+    let armed = rx_armed_word(64).expect("a capacity the field holds");
+    assert!(rx_rearm_word(armed).is_some());
+    assert_eq!(
+        rx_rearm_word(WifiRxDmaDescriptorControl::ZERO.with_owner()),
+        None
+    );
+}
+
+#[test]
+fn a_completed_rx_word_refuses_a_length_wider_than_sixteen_bits() {
+    let armed = rx_armed_word(1600).expect("a capacity the field holds");
+    assert!(rx_completed_word(armed, 64, true).is_some());
+    assert_eq!(rx_completed_word(armed, WIDE, true), None);
+}
+
+#[test]
+fn a_tx_word_refuses_a_capacity_or_a_length_wider_than_sixteen_bits() {
+    assert!(tx_owned_word(1600, 64).is_some());
+    // The capacity's low bits (64) would hold a transfer of 32.
+    assert_eq!(tx_owned_word(WIDE, 32), None);
+    assert_eq!(tx_owned_word(1600, WIDE), None);
+}
