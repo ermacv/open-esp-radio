@@ -154,8 +154,7 @@ impl BootProfile for S31 {
         owner: &mut Self::Brownout,
         bus: &mut boot::AnalogBusOn<'_>,
         deadline: &boot::BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), oer_chips_family_boot::drivers::brownout::BrownoutFailure<super::BrownoutFault>>
-    {
+    ) -> Result<(), super::BrownoutFault> {
         super::apply_brownout(owner, bus, deadline)
     }
     fn loan_psram(

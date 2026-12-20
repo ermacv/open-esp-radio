@@ -99,7 +99,7 @@ pub trait BootProfile: Sized {
         owner: &mut Self::Brownout,
         bus: &mut <Self::AnalogBus as AnalogBus>::On<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
-    ) -> Result<(), drivers::brownout::BrownoutFailure<<Self::AnalogBus as AnalogBus>::Fault>>;
+    ) -> Result<(), <Self::AnalogBus as AnalogBus>::Fault>;
     /// Consume the successful affine witness through the HAL loan primitive.
     fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
 }

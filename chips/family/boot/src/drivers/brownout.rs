@@ -18,13 +18,6 @@ pub struct Settings<W> {
     pub system_reset: bool,
 }
 
-/// One sampled mode-0 word.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Mode0<W> {
-    pub settings: Settings<W>,
-    pub enabled: bool,
-}
-
 /// The detector's settings, the threshold's value in its field (made in a
 /// const item, so it fits) and the threshold's wait.
 pub struct Profile<W, V> {
@@ -33,54 +26,34 @@ pub struct Profile<W, V> {
     pub threshold_wait: BootWait,
 }
 
-/// A sourced fixed write series, one event write, or one word sample.
+/// A sourced fixed write series, or one event write.
 pub trait Registers {
-    type Wait: Copy + Eq;
+    type Wait: Copy;
     fn configure_mode0(&mut self, access: Access<'_>, settings: Settings<Self::Wait>);
     fn enable(&mut self, access: Access<'_>);
-    fn mode0(&self, access: Access<'_>) -> Mode0<Self::Wait>;
-    fn mode1_software(&self, access: Access<'_>) -> bool;
-    fn mode1_reset(&self, access: Access<'_>) -> bool;
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BrownoutFailure<F> {
-    /// The threshold's write did not end.
-    Threshold(F),
-    Readback,
-}
-
-/// Configure mode 0, finish the threshold, arm the event and verify policy.
-/// The threshold is not read back, matching the original application policy.
+/// Configure mode 0, finish the threshold, then arm the event: the
+/// vendor's writes in its order, with no read-back
+/// (`brownout_hal_config` only writes).
 ///
 /// # Errors
 ///
-/// The threshold's write did not end in its wait, or a word read back
-/// differs from the profile.
+/// The threshold's write did not end in its wait: the bus's fault, before
+/// the event is armed.
 pub fn apply<R, B, C>(
     registers: &mut R,
     bus: &mut B,
     profile: &Profile<R::Wait, B::Value>,
     deadline: &BootDeadline<'_, C>,
-) -> Result<(), BrownoutFailure<B::Fault>>
+) -> Result<(), B::Fault>
 where
     R: Registers,
     B: FieldBus,
     C: Clock + ?Sized,
 {
     registers.configure_mode0(Access::new(), profile.settings);
-    bus.write_field(profile.threshold, deadline.bounded(profile.threshold_wait))
-        .map_err(BrownoutFailure::Threshold)?;
+    bus.write_field(profile.threshold, deadline.bounded(profile.threshold_wait))?;
     registers.enable(Access::new());
-    // Preserve the original sample and short-circuit read order.
-    let mode0 = registers.mode0(Access::new());
-    if registers.mode1_software(Access::new())
-        && !registers.mode1_reset(Access::new())
-        && mode0.enabled
-        && mode0.settings == profile.settings
-    {
-        Ok(())
-    } else {
-        Err(BrownoutFailure::Readback)
-    }
+    Ok(())
 }

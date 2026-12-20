@@ -215,7 +215,7 @@ pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
     registers: &mut oer_chips_esp32s31_hal::system::boot::BrownoutRegisters,
     bus: &mut oer_chips_esp32s31_hal::system::boot::AnalogBusOn<'_>,
     deadline: &oer_chips_family_boot::wait::BootDeadline<'_, C>,
-) -> Result<(), brownout::BrownoutFailure<BrownoutFault>> {
+) -> Result<(), BrownoutFault> {
     brownout::apply(registers, bus, &BROWNOUT, deadline)
 }
 
