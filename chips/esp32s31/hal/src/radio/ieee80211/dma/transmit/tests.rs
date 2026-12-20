@@ -4,102 +4,60 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_portable_bounded::Index;
 use oer_portable_memory::Occupied;
 use oer_portable_memory::arena::{Arena, ArenaPlace, Brand, Handle, PlacedStatic};
 use oer_portable_memory::zeroed::ZeroedStatic;
-use oer_portable_settle::SettleCounter;
-use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
 
 use super::{
-    Abort, TxAborted, TxChain, TxChainParts, TxDescriptors, TxEngine, TxHoldRefused, TxMpdu,
-    TxTable,
+    TxAborted, TxChain, TxChainParts, TxDescriptors, TxHeld, TxHoldRefused, TxMpdu, TxTable,
 };
-use crate::layouts::{DmaRef, DmaWindow, WifiTxDmaDescriptor};
+use crate::layouts::{DmaRef, DmaWindow};
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
+use crate::radio::ieee80211::registers::journal::with_mac;
+use crate::radio::ieee80211::registers::tx::model::{MacTransmitQueues, QueueIs};
 use crate::radio::ieee80211::registers::{
-    MacHtAmpduCompletionObservation, MacInterface, MacLegacyRate, MacLegacyTxParameters,
-    MacLegacyTxProgram, MacLegacyTxResponse, MacTxAbortCause, MacTxCompletionObservation,
-    MacTxControlFrame, MacTxDetachStuck, MacTxProgram, MacTxProtection,
+    MacInterface, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
+    MacPlacement, MacTxAbortCause, MacTxControlFrame, MacTxDetachStuck, MacTxProgram,
+    MacTxProtection, WifiRadioRegisters,
 };
 use crate::radio::ieee80211::tx_frame::{TxCapacity, TxEntry, TxFrameRefused};
 use crate::radio::ieee80211::tx_queue::{
     Queue2, TxBusy, TxIdle, TxQueues, TxReset, TxRight, TxStopReset,
 };
+use crate::radio::phy::registers::journal::RadioMemories;
 use crate::system::memory::dma_static::Placed;
 use crate::types::MacTxQueueIndex;
 
-/// What the model of the queues was asked, in order.
-#[derive(Debug, Eq, PartialEq)]
-enum Asked {
-    Start { queue: MacTxQueueIndex, head: u32 },
-    Completion(MacTxQueueIndex),
-    BlockAckCompletion(MacTxQueueIndex),
-    Detach(MacTxQueueIndex),
-    Abort(MacTxQueueIndex, MacTxAbortCause),
+/// The MAC's queues over a journal: the model is the test's lever.
+type Queues = MacTransmitQueues<AsWritten>;
+type Log = JournalLog<Queues>;
+
+/// A journal over the queues' model, and its memories.
+fn journal() -> (Log, RadioMemories) {
+    let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
+    let memories = RadioMemories::new(&mut log, 0);
+    (log, memories)
 }
 
-/// The MAC's transmit queues as the chain sees them: each call recorded,
-/// each answer the test's.
-pub(crate) struct ModelQueues {
-    asked: Vec<Asked>,
-    completion: Option<MacTxCompletionObservation>,
-    detach: Result<(), MacTxDetachStuck>,
-    abort: Abort,
+/// `run` over the MAC's registers on `log`.
+fn on_mac<R>(
+    log: &Log,
+    memories: RadioMemories,
+    run: impl FnOnce(
+        &mut WifiRadioRegisters<
+            crate::radio::phy::registers::journal::JournalPlacement<
+                '_,
+                Queues,
+                oer_tools_test_journal::Unmarked,
+            >,
+        >,
+    ) -> R,
+) -> R {
+    with_mac(log, memories, run).expect("each memory holds its block's window")
 }
 
-impl Default for ModelQueues {
-    fn default() -> Self {
-        Self {
-            asked: Vec::new(),
-            completion: None,
-            detach: Ok(()),
-            abort: Abort::Aborted,
-        }
-    }
-}
-
-impl TxEngine for ModelQueues {
-    fn start(
-        &mut self,
-        queue: MacTxQueueIndex,
-        head: DmaRef<WifiTxDmaDescriptor>,
-        _program: MacTxProgram,
-    ) {
-        self.asked.push(Asked::Start {
-            queue,
-            head: head.address().get(),
-        });
-    }
-
-    fn completion(&mut self, queue: MacTxQueueIndex) -> Option<MacTxCompletionObservation> {
-        self.asked.push(Asked::Completion(queue));
-        self.completion.take()
-    }
-
-    fn block_ack_completion(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacHtAmpduCompletionObservation> {
-        self.asked.push(Asked::BlockAckCompletion(queue));
-        None
-    }
-
-    fn detach(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
-        self.asked.push(Asked::Detach(queue));
-        self.detach
-    }
-
-    fn abort<K: SettleCounter + ?Sized>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        cause: MacTxAbortCause,
-        _counter: &K,
-    ) -> Abort {
-        self.asked.push(Asked::Abort(queue, cause));
-        self.abort
-    }
-}
+const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Two;
 
 /// A host placement at a model address.
 pub(crate) struct HostPlace<T: 'static>(ZeroedStatic<T>);
@@ -145,6 +103,7 @@ macro_rules! brand {
 }
 
 type Chain<B> = TxChain<B, BYTES, SIZE, SEATS, Queue2>;
+type Held<B> = TxHeld<B, Queue2, SEATS>;
 
 /// The chain over its own brand, built, with every handle of its arena,
 /// the four rights of an opening and the reset of its stop.
@@ -152,7 +111,6 @@ struct Bench<B: Brand<Window = DmaWindow> + 'static> {
     chain: Occupied<'static, Chain<B>>,
     handles: Vec<Handle<B>>,
     queues: TxQueues,
-    engine: ModelQueues,
 }
 
 fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>() -> Bench<B> {
@@ -165,7 +123,6 @@ fn bench<B: Brand<Window = DmaWindow, Static = HostPlace<ArenaPlace<B, BYTES>>>>
         chain: TxChain::build(place, TxChainParts { table, arena }),
         handles: fresh.collect(),
         queues: TxQueues::opened(),
-        engine: ModelQueues::default(),
     }
 }
 
@@ -218,7 +175,7 @@ fn hold<B: Brand<Window = DmaWindow>>(
     at: usize,
     length: usize,
     fill: u8,
-) -> Index<SEATS> {
+) -> Held<B> {
     let mpdu = write_mpdu(chain, &mut handle, at, length, fill);
     match chain.hold(handle, mpdu, TxEntry::default(), TxCapacity::Minimal) {
         Ok(seat) => seat,
@@ -245,36 +202,89 @@ fn link<B: Brand<Window = DmaWindow>>(chain: &Chain<B>, seat: usize) -> u32 {
     chain.table.links[seat].address().get()
 }
 
-fn busy_after_start<B: Brand<Window = DmaWindow>>(
+/// The journal's accesses of `start` from `first`, against the queue's
+/// start on the chain at `head` with the same program: the chain asks the
+/// queue for nothing else.
+fn started<B: Brand<Window = DmaWindow>>(
     chain: &mut Chain<B>,
-    engine: &mut ModelQueues,
-    idle: TxIdle<Queue2>,
+    idle: &TxIdle<Queue2>,
+    first: &Held<B>,
+    head: DmaRef<crate::layouts::WifiTxDmaDescriptor>,
 ) -> TxBusy<Queue2> {
-    match chain.start(engine, idle, program()) {
-        Ok(busy) => busy,
-        Err(_) => panic!("a frame is held"),
-    }
+    let mut busy = None;
+    let difference = compare_runs(
+        || MacTransmitQueues::new(AsWritten),
+        |log| {
+            let memories = RadioMemories::new(log, 0);
+            busy = Some(on_mac(log, memories, |registers| {
+                chain.start(registers, idle, first, program())
+            }));
+        },
+        |log| {
+            let memories = RadioMemories::new(log, 0);
+            on_mac(log, memories, |registers| {
+                registers.start_chain_mac_tx(QUEUE, head, program());
+            });
+        },
+    );
+    assert_eq!(difference, None);
+    busy.expect("started")
+}
+
+/// The chain's start on `registers`.
+fn start<B: Brand<Window = DmaWindow>, M: MacPlacement>(
+    chain: &mut Chain<B>,
+    registers: &mut WifiRadioRegisters<M>,
+    idle: &TxIdle<Queue2>,
+    first: &Held<B>,
+) -> TxBusy<Queue2> {
+    chain.start(registers, idle, first, program())
+}
+
+/// The three other queues' rights retired with their parts of the reset.
+fn retire_others(queues: TxQueues) -> TxIdle<Queue2> {
+    let TxQueues {
+        zero,
+        one,
+        two,
+        three,
+        ..
+    } = queues;
+    let resets = TxStopReset { _private: () }.split();
+    resets.zero.retire(zero);
+    resets.one.retire(one);
+    resets.three.retire(three);
+    two
+}
+
+fn head<B: Brand<Window = DmaWindow>>(
+    chain: &Chain<B>,
+    seat: usize,
+) -> DmaRef<crate::layouts::WifiTxDmaDescriptor> {
+    chain.table.links[seat]
 }
 
 #[test]
-fn a_start_lends_the_held_frames_in_seat_order_from_their_entries() {
+fn a_start_lends_its_first_frame_and_those_held_after_it_in_seat_order() {
     brand!(lends);
     let Bench {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<lends::Tx>();
+    let idle = retire_others(queues);
     // Three seats hold frames; seat 1 is given back: the chain is seats 0
     // and 2, linked past the empty one.
     let first = handles.remove(0);
     let second = handles.remove(0);
     let third = handles.remove(0);
-    assert_eq!(hold(&mut chain, first, 20, 10, 0x11).get(), 0);
+    let first = hold(&mut chain, first, 20, 10, 0x11);
     let given = hold(&mut chain, second, 12, 4, 0x22);
-    assert_eq!(hold(&mut chain, third, 8, 6, 0x33).get(), 2);
-    assert!(chain.give_back(given).is_some());
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
+    let last = hold(&mut chain, third, 8, 6, 0x33);
+    assert_eq!((first.seat().get(), last.seat().get()), (0, 2));
+    let _second = chain.give_back(given).ok().expect("held");
+    let head = head(&chain, 0);
+    let busy = started(&mut chain, &idle, &first, head);
     // Each buffer is lent from its entry: the MPDU's start less eight.
     assert_eq!(
         words(&chain),
@@ -284,23 +294,35 @@ fn a_start_lends_the_held_frames_in_seat_order_from_their_entries() {
             (ARENA_BASE + 2 * SIZE as u32, 0),
         ]
     );
-    assert_eq!(
-        engine.asked,
-        [Asked::Start {
-            queue: MacTxQueueIndex::Two,
-            head: link(&chain, 0),
-        }]
-    );
-    // Lent, a seat gives nothing back.
-    assert!(chain.give_back(Index::FIRST).is_none());
+    // Lent, a frame is not given back: its proof comes back.
+    let _first = chain.give_back(first).err().expect("lent");
     chain.reclaim(reset_part(), TxRight::Busy(busy));
-    let TxQueues {
-        zero, one, three, ..
-    } = queues;
-    let resets = TxStopReset { _private: () }.split();
-    resets.zero.retire(zero);
-    resets.one.retire(one);
-    resets.three.retire(three);
+    let TxIdle { .. } = idle;
+}
+
+#[test]
+fn a_start_from_a_later_frame_leaves_the_frames_before_it_held() {
+    brand!(later);
+    let Bench {
+        mut chain,
+        mut handles,
+        queues,
+    } = bench::<later::Tx>();
+    let idle = retire_others(queues);
+    let first = handles.remove(0);
+    let second = handles.remove(0);
+    let first = hold(&mut chain, first, 8, 4, 0x11);
+    let second = hold(&mut chain, second, 8, 4, 0x22);
+    let head = head(&chain, 1);
+    let busy = started(&mut chain, &idle, &second, head);
+    // The first frame's descriptor is not written, and the frame is the
+    // CPU's: it is given back while the queue is busy.
+    assert_eq!(words(&chain)[0], (0, 0));
+    assert_eq!(words(&chain)[1], (ARENA_BASE + SIZE as u32, 0));
+    let handle = chain.give_back(first).ok().expect("held, not lent");
+    assert_eq!(&chain.arena().bytes(&handle)[8..12], &[0x11; 4]);
+    let _second = chain.give_back(second).err().expect("lent");
+    chain.reclaim(reset_part(), TxRight::Busy(busy));
 }
 
 #[test]
@@ -310,26 +332,28 @@ fn a_hold_goes_after_the_last_frame_so_the_seats_order_is_the_holds_order() {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<order::Tx>();
+    let idle = retire_others(queues);
     let first = handles.remove(0);
     let second = handles.remove(0);
     let third = handles.remove(0);
     let fourth = handles.remove(0);
-    assert_eq!(hold(&mut chain, first, 8, 4, 0x11).get(), 0);
+    let first = hold(&mut chain, first, 8, 4, 0x11);
     let middle = hold(&mut chain, second, 8, 4, 0x22);
     // The first two are held; the second is given back, and the next hold
     // goes after the first, into the seat the second left: no frame is
     // held after it.
-    let _second = chain.give_back(middle).expect("held");
-    assert_eq!(hold(&mut chain, third, 8, 4, 0x33).get(), 1);
+    let _second = chain.give_back(middle).ok().expect("held");
+    let third = hold(&mut chain, third, 8, 4, 0x33);
+    assert_eq!(third.seat().get(), 1);
     // A hole in the middle is passed over and not filled: the next hold
     // goes after the last frame held.
-    let third = chain.give_back(Index::FIRST).expect("held");
-    assert_eq!(hold(&mut chain, fourth, 8, 4, 0x44).get(), 2);
+    let spare = chain.give_back(first).ok().expect("held");
+    let fourth = hold(&mut chain, fourth, 8, 4, 0x44);
+    assert_eq!(fourth.seat().get(), 2);
     // Seat 2 is the last: the hole in front of it takes nothing.
     match chain.hold(
-        third,
+        spare,
         TxMpdu {
             at: 8,
             length: 4,
@@ -338,46 +362,14 @@ fn a_hold_goes_after_the_last_frame_so_the_seats_order_is_the_holds_order() {
         TxEntry::default(),
         TxCapacity::Minimal,
     ) {
-        Err((TxHoldRefused::Full, _third)) => {}
+        Err((TxHoldRefused::Full, _spare)) => {}
         _ => panic!("the hole before the last frame is not filled"),
     }
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
     // On the air: the frame held at seat 1, then the one at seat 2.
-    assert_eq!(
-        engine.asked,
-        [Asked::Start {
-            queue: MacTxQueueIndex::Two,
-            head: link(&chain, 1)
-        }]
-    );
+    let head = head(&chain, 1);
+    let busy = started(&mut chain, &idle, &third, head);
     assert_eq!(words(&chain)[1].1, link(&chain, 2));
     chain.reclaim(reset_part(), TxRight::Busy(busy));
-    let TxQueues {
-        zero, one, three, ..
-    } = queues;
-    let resets = TxStopReset { _private: () }.split();
-    resets.zero.retire(zero);
-    resets.one.retire(one);
-    resets.three.retire(three);
-}
-
-#[test]
-fn a_start_with_nothing_held_gives_its_right_back_and_writes_nothing() {
-    brand!(nothing);
-    let Bench {
-        mut chain,
-        queues,
-        mut engine,
-        ..
-    } = bench::<nothing::Tx>();
-    let before = words(&chain);
-    let idle = match chain.start(&mut engine, queues.two, program()) {
-        Ok(_) => panic!("nothing is held"),
-        Err(idle) => idle,
-    };
-    assert_eq!(words(&chain), before);
-    assert!(engine.asked.is_empty());
-    chain.reclaim(reset_part(), TxRight::Idle(idle));
 }
 
 #[test]
@@ -387,8 +379,8 @@ fn a_full_chain_or_a_frame_without_its_entry_room_gives_the_handle_back_unwritte
         mut chain,
         mut handles,
         queues,
-        ..
     } = bench::<refused::Tx>();
+    let idle = retire_others(queues);
     let mut short = handles.remove(0);
     let mpdu = write_mpdu(&chain, &mut short, 4, 4, 0x44);
     let before = chain.arena().bytes(&short).to_vec();
@@ -422,7 +414,7 @@ fn a_full_chain_or_a_frame_without_its_entry_room_gives_the_handle_back_unwritte
         .err()
         .unwrap();
     assert_eq!(refusal, TxHoldRefused::Full);
-    chain.reclaim(reset_part(), TxRight::Idle(queues.two));
+    chain.reclaim(reset_part(), TxRight::Idle(idle));
 }
 
 #[test]
@@ -432,47 +424,36 @@ fn the_detach_after_a_completion_holds_every_frame_again_for_another_start() {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<detached::Tx>();
+    let idle = retire_others(queues);
     let handle = handles.remove(0);
-    let seat = hold(&mut chain, handle, 8, 10, 0x5a);
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
-    assert!(chain.completion(&mut engine, &busy).is_none());
-    engine.completion = Some(MacTxCompletionObservation::new_model(0, 0));
-    let (observation, completed) = chain.completion(&mut engine, &busy).unwrap();
-    assert_eq!(observation.status(), 0);
-    let idle = match chain.detach(&mut engine, busy, completed) {
-        Ok(idle) => idle,
-        Err(_) => panic!("the queue let go"),
-    };
-    // Held again: a second start lends the same frame from the same entry.
-    let busy = busy_after_start(&mut chain, &mut engine, idle);
-    assert_eq!(words(&chain)[0].0, ARENA_BASE);
-    engine.completion = Some(MacTxCompletionObservation::new_model(0, 0));
-    let (_, completed) = chain.completion(&mut engine, &busy).unwrap();
-    let idle = chain.detach(&mut engine, busy, completed).ok().unwrap();
+    let held = hold(&mut chain, handle, 8, 10, 0x5a);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let idle = on_mac(&log, memories, |registers| {
+        let busy = start(&mut chain, registers, &idle, &held);
+        assert_eq!(queues.is(QUEUE), QueueIs::Published);
+        queues.take_on_air(QUEUE);
+        // No completion while the chain is on the air.
+        assert!(chain.completion(registers, &busy).is_none());
+        queues.end(QUEUE);
+        let (_, completed) = chain.completion(registers, &busy).expect("ended");
+        let idle = chain.detach(registers, &busy, completed).expect("let go");
+        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+        // Held again: a second start lends the same frame from the same
+        // entry.
+        let busy = start(&mut chain, registers, &idle, &held);
+        assert_eq!(words(&chain)[0].0, ARENA_BASE);
+        queues.take_on_air(QUEUE);
+        queues.end(QUEUE);
+        let (_, completed) = chain.completion(registers, &busy).expect("ended");
+        chain.detach(registers, &busy, completed).expect("let go")
+    });
+    assert_eq!(queues.publications(QUEUE), 2);
     // Given back, the handle is the one held: its span and its bytes.
-    let handle = chain.give_back(seat).unwrap();
+    let handle = chain.give_back(held).ok().expect("held");
     assert_eq!(handle.span().len(), SIZE);
     assert_eq!(&chain.arena().bytes(&handle)[8..18], &[0x5a; 10]);
-    assert_eq!(
-        engine.asked,
-        [
-            Asked::Start {
-                queue: MacTxQueueIndex::Two,
-                head: link(&chain, 0),
-            },
-            Asked::Completion(MacTxQueueIndex::Two),
-            Asked::Completion(MacTxQueueIndex::Two),
-            Asked::Detach(MacTxQueueIndex::Two),
-            Asked::Start {
-                queue: MacTxQueueIndex::Two,
-                head: link(&chain, 0),
-            },
-            Asked::Completion(MacTxQueueIndex::Two),
-            Asked::Detach(MacTxQueueIndex::Two),
-        ]
-    );
     chain.reclaim(reset_part(), TxRight::Idle(idle));
 }
 
@@ -483,19 +464,28 @@ fn a_stuck_detach_keeps_the_chain_lent_and_its_right_busy() {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<stuck::Tx>();
+    let idle = retire_others(queues);
     let handle = handles.remove(0);
-    let seat = hold(&mut chain, handle, 8, 10, 0x5a);
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
-    engine.completion = Some(MacTxCompletionObservation::new_model(0, 0));
-    engine.detach = Err(MacTxDetachStuck);
-    let (_, completed) = chain.completion(&mut engine, &busy).unwrap();
-    let (MacTxDetachStuck, busy) = chain.detach(&mut engine, busy, completed).err().unwrap();
-    assert!(chain.give_back(seat).is_none());
+    let held = hold(&mut chain, handle, 8, 10, 0x5a);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let busy = on_mac(&log, memories, |registers| {
+        let busy = start(&mut chain, registers, &idle, &held);
+        queues.take_on_air(QUEUE);
+        queues.end(QUEUE);
+        queues.stick(QUEUE);
+        let (_, completed) = chain.completion(registers, &busy).expect("ended");
+        assert_eq!(
+            chain.detach(registers, &busy, completed).err(),
+            Some(MacTxDetachStuck)
+        );
+        busy
+    });
+    let held = chain.give_back(held).err().expect("still lent");
     // Only the stop's reset ends it.
     chain.reclaim(reset_part(), TxRight::Busy(busy));
-    assert!(chain.give_back(seat).is_some());
+    assert!(chain.give_back(held).is_ok());
 }
 
 #[test]
@@ -505,32 +495,58 @@ fn an_abort_releases_only_when_it_found_the_queue_valid() {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<aborted::Tx>();
-    let counter = VirtualCounter::new(0, 0);
+    let idle = retire_others(queues);
     let handle = handles.remove(0);
-    let seat = hold(&mut chain, handle, 8, 10, 0x5a);
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
-    engine.abort = Abort::NoEdge;
-    let TxAborted::NoEdge(busy) =
-        chain.abort(&mut engine, busy, MacTxAbortCause::TimeoutEdge, &counter)
-    else {
-        panic!("no edge")
-    };
-    engine.abort = Abort::OnAir;
-    let TxAborted::OnAir(busy) = chain.abort(&mut engine, busy, MacTxAbortCause::Forced, &counter)
-    else {
-        panic!("on the air")
-    };
-    assert!(chain.give_back(seat).is_none());
-    engine.abort = Abort::Aborted;
-    let TxAborted::Released(idle) =
-        chain.abort(&mut engine, busy, MacTxAbortCause::Forced, &counter)
-    else {
-        panic!("aborted")
-    };
-    assert!(chain.give_back(seat).is_some());
-    chain.reclaim(reset_part(), TxRight::Idle(idle));
+    let held = hold(&mut chain, handle, 8, 10, 0x5a);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    // The run's time: each sample a microsecond on, so the abort's settle
+    // ends.
+    let counter = log.time();
+    let (busy, held) = on_mac(&log, memories, |registers| {
+        let busy = start(&mut chain, registers, &idle, &held);
+        // A timeout-edge abort without its edge writes nothing.
+        let TxAborted::NoEdge =
+            chain.abort(registers, &busy, MacTxAbortCause::TimeoutEdge, &counter)
+        else {
+            panic!("no edge")
+        };
+        assert_eq!(queues.is(QUEUE), QueueIs::Published);
+        // Published and not yet on the air: VALID set, the abort releases.
+        let TxAborted::Released(idle) =
+            chain.abort(registers, &busy, MacTxAbortCause::Forced, &counter)
+        else {
+            panic!("aborted")
+        };
+        assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+        let held = chain.give_back(held).ok().expect("held again");
+        let held = match chain.hold(
+            held,
+            TxMpdu {
+                at: 8,
+                length: 10,
+                hardware_mic_length: 0,
+            },
+            TxEntry::default(),
+            TxCapacity::Minimal,
+        ) {
+            Ok(held) => held,
+            Err((refused, _)) => panic!("{refused:?}"),
+        };
+        // On the air: VALID clear, the abort leaves the chain lent.
+        let busy = start(&mut chain, registers, &idle, &held);
+        queues.take_on_air(QUEUE);
+        let TxAborted::OnAir = chain.abort(registers, &busy, MacTxAbortCause::Forced, &counter)
+        else {
+            panic!("on the air")
+        };
+        assert_eq!(queues.is(QUEUE), QueueIs::OnAir);
+        (busy, held)
+    });
+    let held = chain.give_back(held).err().expect("lent");
+    chain.reclaim(reset_part(), TxRight::Busy(busy));
+    assert!(chain.give_back(held).is_ok());
 }
 
 #[test]
@@ -540,22 +556,27 @@ fn taken_apart_after_the_reset_every_frame_goes_home() {
         mut chain,
         mut handles,
         queues,
-        mut engine,
     } = bench::<apart::Tx>();
+    let idle = retire_others(queues);
     let first = handles.remove(0);
     let second = handles.remove(0);
-    let _ = hold(&mut chain, first, 8, 4, 0x01);
-    let busy = busy_after_start(&mut chain, &mut engine, queues.two);
+    let first = hold(&mut chain, first, 8, 4, 0x01);
+    let (log, memories) = journal();
+    let busy = on_mac(&log, memories, |registers| {
+        start(&mut chain, registers, &idle, &first)
+    });
     // A frame held after the start stays the CPU's, beside the lent one.
-    let _ = hold(&mut chain, second, 8, 4, 0x02);
+    let second = hold(&mut chain, second, 8, 4, 0x02);
     let mut home = Vec::new();
     let (TxChainParts { arena, .. }, _place) =
         TxChain::take_apart(chain, reset_part(), TxRight::Busy(busy), |handle| {
             home.push(handle)
         });
+    let (TxHeld { .. }, TxHeld { .. }) = (first, second);
     assert_eq!(home.len(), 2);
     for handle in &home {
         assert_eq!(handle.span().len(), SIZE);
         assert_eq!(arena.bytes(handle).len(), SIZE);
     }
+    let TxIdle { .. } = idle;
 }

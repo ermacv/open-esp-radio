@@ -2185,6 +2185,8 @@ struct Plcp1 {
     channel_width: HtChannelWidth,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod model;
 pub mod power_init;
 pub mod queue;
 pub mod statistics;

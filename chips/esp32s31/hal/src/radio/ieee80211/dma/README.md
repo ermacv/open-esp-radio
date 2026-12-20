@@ -132,17 +132,23 @@ queue's right is a value (`tx_queue`): `TxIdle<Q>`, the proof it holds no
 chain, or `TxBusy<Q>`. No queue register is read to learn whether it is
 free.
 
+The rights are lent, not passed: the caller's place holds the right, and
+a start or an end gives the next one, which takes the old one's place.
+
 | Step | Takes | Gives |
 |---|---|---|
 | `TxChain::build` | its place, `TxChainParts` | the chain, every seat empty |
-| `TxChain::hold` | a handle, where its MPDU lies | the seat, the frame laid out (entry, MIC and FCS room) |
-| `TxChain::start` | `TxIdle<Q>`, the program | `TxBusy<Q>`: every held frame lent in seat order, linked, the last link zero, the queue published |
+| `TxChain::hold` | a handle, where its MPDU lies | `TxHeld<B, Q, N>`, the frame's proof, the frame laid out (entry, MIC and FCS room) |
+| `TxChain::start` | `&TxIdle<Q>`, `&TxHeld` of the first frame, the program | `TxBusy<Q>`: that frame and every frame held after it lent in seat order, linked, the last link zero, the queue published |
 | `TxChain::completion` | `&TxBusy<Q>` | the observation, `TxCompleted<Q>` |
-| `TxChain::detach` | `TxBusy<Q>`, `TxCompleted<Q>` | `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) |
-| `TxChain::abort` | `TxBusy<Q>` | VALID set: `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear: `TxBusy<Q>`, on the air |
+| `TxChain::detach` | `&TxBusy<Q>`, `TxCompleted<Q>` | `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) |
+| `TxChain::abort` | `&TxBusy<Q>` | VALID set: `TxIdle<Q>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear: on the air |
 | `TxChain::reclaim` | `TxReset<Q>`, the right | every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`) |
-| `TxChain::give_back` | a held seat | its handle |
+| `TxChain::give_back` | `TxHeld` | its handle; the proof back while the frame is lent |
 | `TxChain::take_apart` | the chain, `TxReset<Q>`, the right | `TxChainParts`, every handle home |
+
+A proof names its chain by type: `B` is the arena's brand, claimed once,
+and `Q` the queue, so a proof of another chain or queue does not build.
 
 A buffer is lent from its entry, which lies eight bytes before the MPDU
 wherever the MPDU begins in the buffer (`Arena::lend_at`, the entry's
@@ -162,7 +168,9 @@ compiled vendor comparison and do not establish physical DMA quiescence or
 memory-ordering sufficiency on silicon.
 
 The [storage tests](tx_storage/tests.rs) exercise publication authority and
-its release. The old backend's MAC ownership tests
+its release. The chain's [tests](transmit/tests.rs) run over the MAC's
+registers on a journal, the transmit queues a device model
+(`registers::tx::model`). The old backend's MAC ownership tests
 (`chips/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the
 tag `legacy-wifi-2026-11-20`) exercised repeated generations, retained payload, stale release
 and failed detach.

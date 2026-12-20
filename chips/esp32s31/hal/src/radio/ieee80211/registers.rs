@@ -44,6 +44,9 @@ mod sealed {
     pub trait Sealed {}
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod journal;
+
 /// The chip's Wi-Fi MAC parts at their fixed addresses: the owners' default.
 pub enum Chip {}
 
@@ -106,6 +109,21 @@ macro_rules! mac_blocks {
             fn into_partition(self) -> WifiMacPeripherals {
                 let Self { $($field,)* } = self;
                 WifiMacPeripherals { $($field,)* }
+            }
+        }
+
+        #[cfg(any(test, feature = "test-support"))]
+        impl<'a, A: oer_tools_test_journal::Answers, J: Copy>
+            MacBlocks<crate::radio::phy::registers::journal::JournalPlacement<'a, A, J>>
+        {
+            /// Every part over its instance's memory of `log`.
+            fn hooked(
+                log: &'a oer_tools_test_journal::JournalLog<A, J>,
+                memories: crate::radio::phy::registers::journal::RadioMemories,
+            ) -> Result<Self, oer_portable_mmio::HostTooSmall> {
+                Ok(Self {
+                    $($field: $block::new(oer_portable_mmio::Block::hooked(log, memories.$instance)?),)*
+                })
             }
         }
 
