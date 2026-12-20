@@ -9,6 +9,7 @@
 //! Where the vendor polls without a limit, the bound is this crate's,
 //! stated with the poll it replaces; a first-boot stand run confirms it.
 
+mod analog_clock;
 mod brownout;
 mod cache;
 mod clock;
@@ -17,7 +18,8 @@ mod psram;
 mod slow_clock;
 mod soc;
 
-pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters};
+pub use analog_clock::{AnalogMasterClock, AnalogMasterClockOn};
+pub use brownout::{BROWNOUT_THRESHOLD, BrownoutLevel, BrownoutRegisters, ClockedBus};
 pub use cache::{CacheMap, CacheRegisters};
 pub use clock::{
     BusDividers, CPU_RATES, ClockRegisters, CpllDividers, CpuRoot, FASTEST_CPU, FlashClockWord,
@@ -79,37 +81,39 @@ pub const PSRAM_MMU_WINDOW: MmuWindow = MmuWindow {
     physical_pages: oer_chips_esp32s31_pac::spi_mem_s::mmu_item_content::PADDR_MAX + 1,
 };
 
-/// The brownout detector and the analog bus whose threshold it writes,
-/// owned by the bootstrap.
+/// The brownout detector, the analog bus whose threshold it writes and the
+/// bus master's clock, owned by the bootstrap.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Brownout {
     registers: BrownoutRegisters,
     analog: AnalogBusPeripherals,
+    clock: AnalogMasterClock,
 }
 
 impl Brownout {
-    /// Own the brownout part and the analog bus for the bootstrap.
-    pub(crate) fn new(part: LpAnaBrownout, analog: AnalogBusPeripherals) -> Self {
+    /// Own the brownout part, the analog bus and its master's clock for the
+    /// bootstrap.
+    pub(crate) fn new(
+        part: LpAnaBrownout,
+        analog: AnalogBusPeripherals,
+        clock: AnalogMasterClock,
+    ) -> Self {
         Self {
             registers: BrownoutRegisters::new(part),
             analog,
+            clock,
         }
     }
 
-    /// Lend disjoint detector atoms and the owned analog bus's master to
-    /// its driver.
-    pub fn parts(
-        &mut self,
-    ) -> (
-        &mut BrownoutRegisters,
-        analog_bus::Master<
-            '_,
-            oer_portable_mmio::Fixed<{ oer_chips_esp32s31_pac::instances::i2c_ana_mst::BASE }>,
-        >,
-    ) {
+    /// Lend disjoint detector atoms and the owned analog bus to its driver,
+    /// the bus's clock switched on until the lend ends.
+    pub fn parts(&mut self) -> (&mut BrownoutRegisters, ClockedBus<'_>) {
         (
             &mut self.registers,
-            analog_bus::Master::new(&mut self.analog.i2c_ana_mst),
+            ClockedBus::new(
+                analog_bus::Master::new(&mut self.analog.i2c_ana_mst),
+                self.clock.on(),
+            ),
         )
     }
 }

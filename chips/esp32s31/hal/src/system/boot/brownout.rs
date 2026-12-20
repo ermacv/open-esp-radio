@@ -70,6 +70,48 @@ impl<P: Placement> ThresholdBus for Master<'_, P> {
     }
 }
 
+/// The analog bus lent to the threshold's driver with its master's clock
+/// on: the clock switches off when the lend ends, after the bus's last
+/// transaction.
+pub struct ClockedBus<'a, P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>> {
+    master: Master<'a, P>,
+    _clock: super::AnalogMasterClockOn<
+        'a,
+        Fixed<{ instances::modem_lpcon::BASE }>,
+        Fixed<{ instances::modem_syscon::BASE }>,
+    >,
+}
+
+impl<'a, P: Placement> ClockedBus<'a, P> {
+    /// Lend `master` while `clock` is on.
+    pub(crate) fn new(
+        master: Master<'a, P>,
+        clock: super::AnalogMasterClockOn<
+            'a,
+            Fixed<{ instances::modem_lpcon::BASE }>,
+            Fixed<{ instances::modem_syscon::BASE }>,
+        >,
+    ) -> Self {
+        Self {
+            master,
+            _clock: clock,
+        }
+    }
+}
+
+/// The threshold port of a bus whose clock is on.
+impl<P: Placement> ThresholdBus for ClockedBus<'_, P> {
+    type Value = FieldValue<Request>;
+    type Fault = Fault<WaitFailure>;
+    fn write_field<C: Clock + ?Sized>(
+        &mut self,
+        value: FieldValue<Request>,
+        wait: BoundedWait<'_, '_, C>,
+    ) -> Result<(), Fault<WaitFailure>> {
+        self.master.write_field(value, wait)
+    }
+}
+
 /// The brownout detector's control words.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BrownoutRegisters<P: Placement = Fixed<{ instances::lp_ana_peri::BASE }>>(

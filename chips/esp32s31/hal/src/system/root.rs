@@ -108,6 +108,7 @@ impl Root {
             soc,
             analog_bus,
             slow_clock_calibration,
+            chip_clocks,
             ..
         } = self.partitions;
         let console = ConsoleRegisters::new(usb_serial_jtag);
@@ -151,7 +152,14 @@ impl Root {
                 lp_periclkrst_rng_init,
                 CoreControlRegisters::new(core_control),
             ),
-            brownout: Brownout::new(lp_ana_brownout, analog_bus),
+            brownout: Brownout::new(
+                lp_ana_brownout,
+                analog_bus,
+                crate::system::boot::AnalogMasterClock::new(
+                    chip_clocks.modem_lpcon_chip_clocks,
+                    radio_phy.modem_syscon_clock_reset,
+                ),
+            ),
             main_watchdog0: main0,
             rtc_watchdog: rtc,
             super_watchdog,
