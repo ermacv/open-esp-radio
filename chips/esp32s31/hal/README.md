@@ -199,7 +199,7 @@ boot. The memory PLL's owner (`boot::BootClockTree`, the interim adapter of the
 clock tree's IP devices to the family's flash and memory-clock ports, until
 the flash's and the PSRAM's own drivers stand on those devices) writes
 `boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The threshold's level is the bootstrap profile's const,
-placed on `boot::BROWNOUT_THRESHOLD`. Order, timeout and readback policy
+placed on `boot::BROWNOUT_THRESHOLD`. Order and timeout
 live in `oer-chips-family-boot::drivers::brownout`; the chip's waits,
 thresholds and actions live in `oer-chips-esp32s31-platform-bootstrap`.
 

@@ -9,6 +9,7 @@ use oer_chips_esp32s31_pac::{
     dictionaries::ClockGate,
     i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
+    lp_ana::LpAnaBrownout,
     modem_lpcon::ModemLpconChipClocks,
     modem_syscon::{ModemSysconClockReset, clk_conf::ClkI2cMstSel160m},
 };
@@ -18,8 +19,10 @@ use oer_chips_esp32s31_testing_models::{
 };
 use oer_chips_family_boot::{
     analog::{AnalogBus as _, FieldBus},
+    drivers::brownout,
     wait::{BootDeadline, BootWait, WaitFailure},
 };
+use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::Block;
 use oer_portable_settle::SettleCounter;
@@ -194,4 +197,78 @@ fn the_master_s_clock_runs_for_the_threshold_s_write_alone() {
         ),
         (ClockGate::Disabled, ClkI2cMstSel160m::Default)
     );
+}
+
+#[test]
+fn the_policy_ends_at_the_event_s_enable_and_reads_nothing_back() {
+    // The vendor's `brownout_hal_config` only writes: after mode 0's series
+    // and the threshold, the last access to the detector is the enable's
+    // write, and nothing of its words is read after it.
+    let mut log = JournalLog::new(answers(HostIdle::AtFirstRead));
+    let detector = log.block(regions::lp_ana_peri::REGION, 0);
+    let master = log.block(regions::i2c_ana_mst::REGION, 0);
+    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
+    let lpcon = log.block(regions::modem_lpcon::REGION, 0);
+    let syscon = log.block(regions::modem_syscon::REGION, 0);
+    {
+        let log = &log;
+        let (Ok(detector), Ok(master), Ok(memory), Ok(lpcon), Ok(syscon)) = (
+            Block::hooked(log, detector),
+            Block::hooked(log, master),
+            Block::hooked(log, memory),
+            Block::hooked(log, lpcon),
+            Block::hooked(log, syscon),
+        ) else {
+            panic!("the memories hold their blocks");
+        };
+        let mut registers = super::BrownoutRegisters(LpAnaBrownout::new(detector));
+        let mut bus = AnalogBus::new(
+            BusDevice::new(I2cAnaMst::new(master), PhyI2cCommandRam::new(memory)),
+            AnalogMasterClock::new(
+                ModemLpconChipClocks::new(lpcon),
+                ModemSysconClockReset::new(syscon),
+            ),
+        );
+        let profile = brownout::Profile {
+            settings: brownout::Settings {
+                interrupt_wait: U32::constant::<2>(),
+                reset_wait: U32::constant::<0x3ff>(),
+                close_flash: true,
+                power_down_rf: true,
+                reset_enabled: true,
+                system_reset: true,
+            },
+            threshold: LEVEL,
+            threshold_wait: BOD_THRESHOLD,
+        };
+        let clock = Ticking(log.time());
+        let deadline = BootDeadline::start(&clock, crate::system::boot::BOOT_BUDGET);
+        assert_eq!(
+            brownout::apply(&mut registers, &mut bus.on(), &profile, &deadline),
+            Ok(())
+        );
+    }
+    let accesses = log.accesses();
+    let is_detector = |region| region == regions::lp_ana_peri::REGION;
+    let last_bus = accesses
+        .iter()
+        .rposition(|access| access.region == regions::i2c_ana_mst::REGION);
+    let last = accesses
+        .iter()
+        .rposition(|access| is_detector(access.region));
+    let (Some(last_bus), Some(last)) = (last_bus, last) else {
+        panic!("the policy reached the detector and the bus");
+    };
+    assert!(last > last_bus, "the enable follows the threshold");
+    assert_eq!(
+        accesses[last].direction,
+        oer_tools_test_journal::Direction::Write
+    );
+    let mut words = log
+        .memories()
+        .into_iter()
+        .find_map(|(found, words)| is_detector(found).then_some(words))
+        .expect("the run placed the detector");
+    let detector = LpAnaBrownout::host(&mut words).expect("memory holds the words");
+    assert!(detector.read_bod_mode0_cntl().bod_mode0_intr_ena());
 }

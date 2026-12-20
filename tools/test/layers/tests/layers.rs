@@ -6080,8 +6080,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
     ("PsramCommandRegisters::busy", SAMPLED_BIT),
-    ("Registers::mode1_reset", SAMPLED_BIT),
-    ("Registers::mode1_software", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),

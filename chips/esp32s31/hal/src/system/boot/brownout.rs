@@ -3,8 +3,8 @@
 //! on to the driver (`AnalogBusOn`).
 //! The application policy: ESP-IDF's application replaces the
 //! bootloader's analog mode-1 reset with the software-controlled mode-0
-//! detector, once, before the application runs, and the boot stops unless
-//! the detector reads back in that policy.
+//! detector, once, before the application runs. Like the vendor's, the
+//! policy only writes: nothing is read back.
 //!
 //! SOURCE: ESP-IDF 4d59230d `esp_brownout_init`
 //! (`components/esp_hw_support/power_supply/brownout.c`), run at startup by
@@ -24,7 +24,7 @@ use oer_chips_esp32s31_ip_i2c_ana_mst::{Request, routed_field};
 use oer_chips_esp32s31_pac::{analog_i2c, instances, lp_ana::LpAnaBrownout};
 use oer_chips_family_boot::{
     Access,
-    drivers::brownout::{Mode0, Registers, Settings},
+    drivers::brownout::{Registers, Settings},
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::bits::U32;
@@ -100,26 +100,6 @@ impl<P: Placement> Registers for BrownoutRegisters<P> {
         self.0.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_intr_ena();
         });
-    }
-    fn mode0(&self, _: Access<'_>) -> Mode0<Self::Wait> {
-        let word = self.0.read_bod_mode0_cntl();
-        Mode0 {
-            enabled: word.bod_mode0_intr_ena(),
-            settings: Settings {
-                interrupt_wait: word.bod_mode0_intr_wait(),
-                reset_wait: word.bod_mode0_reset_wait(),
-                close_flash: word.bod_mode0_close_flash_ena(),
-                power_down_rf: word.bod_mode0_pd_rf_ena(),
-                reset_enabled: word.bod_mode0_reset_ena(),
-                system_reset: word.bod_mode0_reset_sel(),
-            },
-        }
-    }
-    fn mode1_software(&self, _: Access<'_>) -> bool {
-        !self.0.read_fib_enable().bod_mode1_fib()
-    }
-    fn mode1_reset(&self, _: Access<'_>) -> bool {
-        self.0.read_bod_mode1_cntl().bod_mode1_reset_ena()
     }
 }
 #[cfg(any(test, feature = "test-support"))]

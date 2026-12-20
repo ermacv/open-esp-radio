@@ -49,6 +49,7 @@ regions! {
     hp_sys_clkrst,
     i2c_ana_mst,
     i2c_ana_mst_mem,
+    lp_ana_peri,
     lp_aon_clkrst,
     lp_apm,
     lp_periclkrst,
