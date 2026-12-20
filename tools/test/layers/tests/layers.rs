@@ -5682,9 +5682,9 @@ const WIFI_DMA: &str = "transmit: the Wi-Fi DMA ownership out of the HAL, with i
 /// The receive ring's atoms over the arena: the HAL's custody
 /// of the walker's buffers, which the old receive machines give way to.
 const RX_RING_ATOMS: &str = "the port in the radio's task; receive: the receive ring's atoms over the arena; the old receive machines leave with the walker's registers";
-/// The transmit queue's device over the arena (step 12), the old transmit
+/// The transmit chain's atoms over the arena (step 12), the old transmit
 /// storages' heir.
-const TX_CHAIN_ATOMS: &str = "step 12: the transmit queue's device over the arena; the S31 port's transmit plane takes its order";
+const TX_CHAIN_ATOMS: &str = "step 12: the transmit chain's atoms over the arena; the S31 port's transmit plane takes its order";
 /// The removal of the PHY's calibration machines and temperature resource.
 const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the PHY's poison";
 
@@ -9443,8 +9443,8 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/transmit.rs",
         "unsafe_code",
-        2,
-        "a transmit table's key names its one table / the transmit chain's release proof at its end",
+        4,
+        "a transmit chain's key names its one table / the transmit chain's release proof after its abort / the transmit chain's release proof after its detach / the transmit chain's release proof after the MAC's reset",
     ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
