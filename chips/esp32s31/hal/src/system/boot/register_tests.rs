@@ -12,7 +12,6 @@ use oer_chips_family_boot::{
     cache::{
         CacheGeometry, FetchSuspendRegisters, SuspendWaits, publish_code, with_fetch_suspended,
     },
-    clock::{ActivePllPower, ClockRates, ClockWaits, CpuClockProfile, bring_up},
     flash::{FlashGeometry, FlashReadMode, FlashStart, StartOwners, read, take},
     mmu::{self, MmuTarget, MmuWindow},
     psram::{self, OctalPsramProfile, PsramOwners, PsramWaits},
@@ -23,10 +22,11 @@ use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
-use super::{
-    BusDividers, CacheMap, CacheRegisters, ClockRegisters, CpllDividers, CpuRoot, FlashRegisters,
-    MemDivider, PsramRegisters, PsramSupplyLevel,
-};
+use super::{ActivePlls, BootClockTree, CacheMap, CacheRegisters, FlashRegisters, PsramRegisters};
+use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
+use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
+use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, PsramSupplyLevel};
 use oer_chips_esp32s31_pac::{
     cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
     hp_sys_clkrst::HpSysClkrstBootClock as HpSysClkrst, instances,
@@ -55,21 +55,11 @@ fn budget() -> BootBudget {
     BootBudget::below(Duration::from_millis(10), Duration::from_secs(9)).expect("below")
 }
 
-/// The PMU's active-state power: the radio PMU block's word, not this
-/// PAC's soc blocks; the tests count its calls.
-#[derive(Default)]
-struct Active {
-    cpu: usize,
-    memory: usize,
-}
-
-impl ActivePllPower for Active {
-    fn keep_cpu_pll(&mut self, _: Access<'_>) {
-        self.cpu += 1;
-    }
-    fn keep_memory_pll(&mut self, _: Access<'_>) {
-        self.memory += 1;
-    }
+/// The PLLs' active-state power over host memory from the PMU's base.
+fn active_plls(words: &mut [u32]) -> ActivePlls<oer_portable_mmio::Host<'_>> {
+    ActivePlls(ActivePower::new(
+        oer_chips_esp32s31_pac::pmu::PmuActiveCkPower::host(words).expect("host memory holds it"),
+    ))
 }
 
 /// The clock owner's four blocks over host memory.
@@ -92,138 +82,23 @@ impl ClockMemory {
 
     fn owner(
         &mut self,
-    ) -> ClockRegisters<
+    ) -> BootClockTree<
         oer_portable_mmio::Host<'_>,
         oer_portable_mmio::Host<'_>,
         oer_portable_mmio::Host<'_>,
         oer_portable_mmio::Host<'_>,
     > {
-        ClockRegisters::host(
-            &mut self.clkrst,
-            &mut self.aon,
-            &mut self.pmu,
-            &mut self.alive,
-        )
-        .expect("host memory holds them")
+        BootClockTree {
+            clocks: BootClocks::new(
+                HpSysClkrst::host(&mut self.clkrst).expect("host memory holds it"),
+            ),
+            divider: CpllDivider::new(
+                LpAonClkrst::host(&mut self.aon).expect("host memory holds it"),
+            ),
+            gates: PllGates::new(HpAliveSys::host(&mut self.alive).expect("host memory holds it")),
+            power: BootPower::new(Pmu::host(&mut self.pmu).expect("host memory holds it")),
+        }
     }
-}
-
-const PROFILE: CpuClockProfile<CpuRoot, BusDividers, CpllDividers> = CpuClockProfile {
-    root: CpuRoot::Cpll,
-    pll: Some(CpllDividers {
-        feedback: 8,
-        reference: U32::constant::<1>(),
-    }),
-    dividers: BusDividers {
-        cpu: 1,
-        mem: MemDivider::Same,
-        sys: 1,
-        apb: 1,
-    },
-    rates: ClockRates {
-        cpu_hz: 160_000_000,
-        mem_hz: 160_000_000,
-        sys_hz: 80_000_000,
-        apb_hz: 40_000_000,
-    },
-};
-
-const WAITS: ClockWaits = ClockWaits {
-    calibration: const {
-        match BootWait::new("cpll-calibration", Duration::from_micros(100)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    calibration_settle: const {
-        match BootWait::new("cpll-settle", Duration::from_micros(10)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    update: const {
-        match BootWait::new("clock-update", Duration::from_micros(100)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-};
-
-/// The CPU clock's reset clock is staged: the crystal, the CPU undivided,
-/// the memory clock half of it, the system clock a third and the APB clock
-/// half the system clock.
-fn assert_reset_clock_staged<P: oer_portable_mmio::Placement>(view: &HpSysClkrst<P>) {
-    assert_eq!(
-        view.read_soc_clk_sel().reg_soc_clk_sel(),
-        oer_chips_esp32s31_pac::hp_sys_clkrst::soc_clk_sel::RegSocClkSel::Xtal
-    );
-    let cpu = view.read_cpu_freq_ctrl0();
-    assert_eq!(cpu.reg_cpu_clk_div_num(), 0);
-    assert_eq!(cpu.reg_cpu_clk_div_numerator().get(), 0);
-    assert_eq!(cpu.reg_cpu_clk_div_denominator().get(), 0);
-    assert!(view.read_mem_freq_ctrl0().reg_mem_clk_div_num());
-    assert_eq!(view.read_sys_freq_ctrl0().reg_sys_clk_div_num(), 2);
-    assert_eq!(view.read_apb_freq_ctrl0().reg_apb_clk_div_num(), 1);
-}
-
-#[test]
-fn a_running_update_holds_the_set_up_at_the_reset_clock_before_the_pll() {
-    // All ones: the root reads PLL_F240M and an update reads running: the
-    // reset clock is staged and its update's start is refused until its
-    // wait ends, before the CPLL or its power is touched.
-    let mut words = ClockMemory::new(u32::MAX);
-    let aon_before = words.aon.clone();
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
-    let active_before = active_words.clone();
-    let mut active =
-        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
-            &mut active_words,
-        )
-        .expect("host memory holds it");
-    let mut owner = words.owner();
-    assert_eq!(
-        bring_up(&mut owner, &mut active, PROFILE, WAITS, &deadline),
-        Err(BootFailure::Wait(WaitFailure::TimedOut("clock-update")))
-    );
-    drop(owner);
-    drop(active);
-    assert_eq!(active_words, active_before, "no PLL power changes");
-    assert_eq!(words.aon, aon_before, "the CPLL's configuration is kept");
-    let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_reset_clock_staged(&view);
-}
-
-#[test]
-fn a_clock_off_its_profile_first_moves_to_the_reset_clock_through_one_update() {
-    // All zeros: the root reads XTAL with every divider zero, so the reset
-    // clock is staged and its update started; host memory never ends the
-    // update, so the CPLL is never reached.
-    let mut words = ClockMemory::new(0);
-    let aon_before = words.aon.clone();
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let mut active = Active::default();
-    let mut owner = words.owner();
-    assert_eq!(
-        bring_up(&mut owner, &mut active, PROFILE, WAITS, &deadline),
-        Err(BootFailure::Wait(WaitFailure::TimedOut("clock-update")))
-    );
-    drop(owner);
-    assert_eq!(words.aon, aon_before, "the CPLL's configuration is kept");
-    let view = HpSysClkrst::host(&mut words.clkrst).expect("host memory holds it");
-    assert_reset_clock_staged(&view);
-    assert!(
-        view.read_root_clk_ctrl0().reg_soc_clk_update(),
-        "one update started"
-    );
-    assert!(
-        !view.read_ana_pll_ctrl0().reg_cpu_pll_cal_stop(),
-        "no calibration ran"
-    );
 }
 
 const GEOMETRY: CacheGeometry<CacheMap> = CacheGeometry {
@@ -760,11 +635,7 @@ fn a_mode_register_read_selects_four_byte_addresses_even_at_address_zero() {
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
-    let mut active =
-        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
-            &mut active_words,
-        )
-        .expect("host memory holds it");
+    let mut active = active_plls(&mut active_words);
     assert_eq!(
         psram::bring_up(
             PsramOwners {
@@ -810,11 +681,7 @@ fn a_cold_psram_is_powered_and_clocked_and_its_first_mode_register_read_never_en
     let deadline = BootDeadline::start(&ticking, budget());
     let mut active_words = memory(instances::pmu::SIZE, 0x5a5a_a5a5);
     let active_before = active_words.clone();
-    let mut active =
-        crate::power::active_power::ActivePower::<crate::power::active_power::Plls, _>::host(
-            &mut active_words,
-        )
-        .expect("host memory holds it");
+    let mut active = active_plls(&mut active_words);
     let mut clock_owner = clock.owner();
     let psram_owner = psram.owner();
     let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
@@ -1303,17 +1170,21 @@ fn the_psram_start_asserts_then_releases_both_controller_resets() {
     let ticking = Ticking(&virtual_clock);
     let deadline = BootDeadline::start(&ticking, budget());
     {
-        let mut clock_owner = ClockRegisters::parts(
-            HpSysClkrst::new(Block::hooked(&log, clkrst).expect("the memory holds it")),
-            LpAonClkrst::new(Block::hooked(&log, aon).expect("the memory holds it")),
-            Pmu::new(Block::hooked(&log, pmu).expect("the memory holds it")),
-            HpAliveSys::new(Block::hooked(&log, alive).expect("the memory holds it")),
-        );
-        let mut active = crate::power::active_power::ActivePower::<
-            crate::power::active_power::Plls,
-            _,
-        >::host(&mut active_words)
-        .expect("host memory holds it");
+        let mut clock_owner = BootClockTree {
+            clocks: BootClocks::new(HpSysClkrst::new(
+                Block::hooked(&log, clkrst).expect("the memory holds it"),
+            )),
+            divider: CpllDivider::new(LpAonClkrst::new(
+                Block::hooked(&log, aon).expect("the memory holds it"),
+            )),
+            gates: PllGates::new(HpAliveSys::new(
+                Block::hooked(&log, alive).expect("the memory holds it"),
+            )),
+            power: BootPower::new(Pmu::new(
+                Block::hooked(&log, pmu).expect("the memory holds it"),
+            )),
+        };
+        let mut active = active_plls(&mut active_words);
         let mut cache_owner = CacheRegisters::host(&mut cache_words).expect("host memory holds it");
         let mut analog = AnalogMemory::new();
         let outcome = psram::bring_up(

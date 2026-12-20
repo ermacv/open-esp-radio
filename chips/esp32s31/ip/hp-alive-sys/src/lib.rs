@@ -1,0 +1,85 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The PLL clock gates of `HP_ALIVE_SYS`: one device, [`PllGates`], over
+//! the PAC's `HpAliveSysPllClock` partition. Each atom opens one PLL's
+//! clock; no boot user closes one.
+
+#[cfg(test)]
+extern crate std;
+
+use oer_chips_esp32s31_pac::{hp_alive_sys::HpAliveSysPllClock, instances};
+use oer_portable_mmio::{Fixed, Placement};
+
+/// The PLLs' clock gates (`HP_CLK_CTRL`).
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct PllGates<P: Placement = Fixed<{ instances::hp_alive_sys::BASE }>> {
+    part: HpAliveSysPllClock<P>,
+}
+
+impl<P: Placement> PllGates<P> {
+    /// The device over its partition.
+    pub const fn new(part: HpAliveSysPllClock<P>) -> Self {
+        Self { part }
+    }
+
+    /// Open the CPU PLL's 300-MHz clock (`HP_CPLL_300M_CLK_EN`).
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:93-99`
+    /// (`clk_ll_cpll_enable`).
+    pub fn open_cpll_300m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.set_hp_cpll_300m_clk_en();
+        });
+    }
+
+    /// Open the memory PLL's 500-MHz clock (`HP_MPLL_500M_CLK_EN`).
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:200-208`
+    /// (`clk_ll_mpll_enable`).
+    pub fn open_mpll_500m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.set_hp_mpll_500m_clk_en();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::vec;
+
+    use super::*;
+
+    #[test]
+    fn each_gate_opens_its_own_pll_s_clock_alone() {
+        let mut words = vec![0; instances::hp_alive_sys::SIZE / 4];
+        let mut gates =
+            PllGates::new(HpAliveSysPllClock::host(&mut words).expect("host memory holds it"));
+        gates.open_cpll_300m();
+        drop(gates);
+        let view = HpAliveSysPllClock::host(&mut words).expect("host memory holds it");
+        assert!(view.read_hp_clk_ctrl().hp_cpll_300m_clk_en());
+        assert!(!view.read_hp_clk_ctrl().hp_mpll_500m_clk_en());
+        let mut words = vec![0; instances::hp_alive_sys::SIZE / 4];
+        let mut gates =
+            PllGates::new(HpAliveSysPllClock::host(&mut words).expect("host memory holds it"));
+        gates.open_mpll_500m();
+        drop(gates);
+        let view = HpAliveSysPllClock::host(&mut words).expect("host memory holds it");
+        assert!(!view.read_hp_clk_ctrl().hp_cpll_300m_clk_en());
+        assert!(view.read_hp_clk_ctrl().hp_mpll_500m_clk_en());
+    }
+}

@@ -338,7 +338,7 @@ fn parts<A: Answers, M: Copy>(
             },
             hp_sys_clkrst_radio,
             pmu_radio,
-            active_power: crate::power::active_power::ActivePower::new(pmu_active_ck_power),
+            active_power: oer_chips_esp32s31_ip_pmu::ActivePower::new(pmu_active_ck_power),
             modem_syscon_radio,
             modem_syscon_clock_reset,
             phy_agc_recovered_gaps,

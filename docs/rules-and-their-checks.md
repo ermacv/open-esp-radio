@@ -28,7 +28,7 @@ fails it, and so does a stale entry.
 | No compatibility layers | `layers.rs` `compatibility_layers_are_listed_and_only_shrink`: a renamed re-export (`pub use … as …`), `deprecated` and `serde(default)`/`serde(alias)` in product code, listed in `COMPATIBILITY`, which only shrinks | build |
 | | Any other shape of a layer kept for old callers | review |
 | Chip ownership | `platform_crates.rs`: no `esp-*` package in the workspace, the lock or a manifest but `espflash`'s two, on which no other package depends; `espflash` a host tool only | build |
-| | `pac_authority.rs`: only the HAL, the timer facts and the receive-ring probes depend on the PAC | build |
+| | `layers.rs` (`pac_authority`): only the HAL, the `ip` blocks, the timer facts and the receive-ring probes depend on the PAC; a driver on `ip` for its tests alone | build |
 | | `clippy.toml` bans `oer_portable_mmio::assume_owned`; the PAC's root claim and `Root::take` are types | build |
 | Compile time first | The const checks themselves; the UI tests under the crates' `tests/ui/` fail when a refused value builds | build |
 | | Lints: `meta_variable_misuse`, `mixed_read_write_in_expression` | build |

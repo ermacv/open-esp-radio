@@ -1,6 +1,6 @@
 //! The PLLs' active-state power over host memory from the PMU's base.
 
-use super::{ActivePower, PllPower, Plls, Radio};
+use super::{ActivePower, PllPower, Plls, Power, Radio};
 use oer_chips_esp32s31_pac::instances;
 use std::{vec, vec::Vec};
 
@@ -22,10 +22,10 @@ fn the_pll_power_reads_back_as_written() {
     let mut words = memory(0);
     let mut owner = ActivePower::<Plls, _>::host(&mut words).expect("memory holds the PMU");
     let power = PllPower {
-        cpll: true,
-        cpll_i2c: false,
-        mpll: true,
-        mpll_i2c: true,
+        cpll: Power::On,
+        cpll_i2c: Power::Off,
+        mpll: Power::On,
+        mpll_i2c: Power::On,
     };
     owner.set_pll_power(power);
     assert_eq!(owner.pll_power(), power);
@@ -39,10 +39,10 @@ fn setting_the_pll_power_changes_one_word_and_four_bits_at_most() {
         let mut owner = ActivePower::<Plls, _>::host(&mut after).expect("memory holds the PMU");
         let current = owner.pll_power();
         owner.set_pll_power(PllPower {
-            cpll: !current.cpll,
-            cpll_i2c: !current.cpll_i2c,
-            mpll: !current.mpll,
-            mpll_i2c: !current.mpll_i2c,
+            cpll: Power::from(!current.cpll.on()),
+            cpll_i2c: Power::from(!current.cpll_i2c.on()),
+            mpll: Power::from(!current.mpll.on()),
+            mpll_i2c: Power::from(!current.mpll_i2c.on()),
         });
         drop(owner);
         let difference = changed(&before, &after);

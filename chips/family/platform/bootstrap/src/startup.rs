@@ -1,6 +1,7 @@
 //! Family cold-start order. Chip bindings supply owners, profiles and leaf
 //! adapters; images supply only their payload and flash-tuning resources.
 use oer_chips_family_boot::{
+    BootFailure,
     analog::AnalogBus,
     cache, clock,
     drivers::{self, access_control, cores, entropy},
@@ -11,13 +12,6 @@ use oer_chips_family_drivers_system_timer::LatchStuck;
 use oer_chips_family_platform_layout::Layout;
 use oer_chips_family_platform_port::EarlyText;
 use oer_portable_clock::Clock;
-
-/// CPU settings expressed in the register value types of one chip binding.
-pub type CpuConfiguration<B> = clock::CpuClockProfile<
-    <<B as BootProfile>::Clock as clock::CpuClockRegisters>::Root,
-    <<B as BootProfile>::Clock as clock::CpuClockRegisters>::Dividers,
-    <<B as BootProfile>::Clock as clock::PllRegisters>::Target,
->;
 
 /// The chip's binding to the family cold-start sequence. No method chooses
 /// cross-block startup order; that order belongs to `run`.
@@ -33,11 +27,10 @@ pub trait BootProfile: Sized {
     /// it on for each of its users and lends it to them.
     type AnalogBus: AnalogBus<Fault: Into<oer_chips_family_boot::BootFailure>>;
     type LpFast: drivers::clock::LpFastRegisters;
-    type Clock: clock::ResetClock
-        + clock::ClockUpdate
-        + clock::PllRegisters
-        + clock::PllPower
-        + psram::MemoryClockRegisters<AnalogValue = <Self::AnalogBus as AnalogBus>::Value>
+    /// The clock tree's boot devices: lent to the chip's CPU clock driver
+    /// by [`cpu_clock`](Self::cpu_clock), and to the flash's and the
+    /// PSRAM's sequences.
+    type Clock: psram::MemoryClockRegisters<AnalogValue = <Self::AnalogBus as AnalogBus>::Value>
         + flash::FlashClockRegisters;
     type Active: clock::ActivePllPower;
     type Psram: psram::PsramMemory;
@@ -57,8 +50,6 @@ pub trait BootProfile: Sized {
         <Self::Soc as entropy::Registers>::Noise,
         <Self::Soc as entropy::Registers>::Cutoff,
     >;
-    const CPU: CpuConfiguration<Self>;
-    const CLOCK_WAITS: clock::ClockWaits;
     const PSRAM_WAITS: psram::PsramWaits;
     const CACHE: cache::CacheGeometry<<Self::Cache as cache::CacheSyncRegisters>::Map>;
     const CACHE_SYNC: BootWait;
@@ -92,6 +83,17 @@ pub trait BootProfile: Sized {
         watchdogs: &mut Self::Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
     ) -> Result<(), oer_chips_family_boot::BootFailure>;
+    /// Bring the CPU clock to the image's profile with the chip's CPU clock
+    /// driver, over the devices of `clock` and `active`: the driver's word
+    /// for how it started.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn cpu_clock(
+        clock: &mut Self::Clock,
+        active: &mut Self::Active,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static str, BootFailure>;
     /// Apply the brownout policy, its threshold written over `bus`, lent on.
     fn brownout(
         owner: &mut Self::Brownout,
@@ -237,14 +239,8 @@ where
         &deadline,
     ));
     crate::flash_started::<B::Port>(flash_start);
-    let brought = checked::<B, _>(clock::bring_up(
-        &mut clock,
-        &mut active,
-        B::CPU,
-        B::CLOCK_WAITS,
-        &deadline,
-    ));
-    crate::cpu_clock_started::<B::Port>(brought.start);
+    let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, &deadline));
+    crate::cpu_clock_started::<B::Port>(start);
     crate::reached::<B::Port>(BootStage::Init);
     let mapped = psram::bring_up(
         psram::PsramOwners {
