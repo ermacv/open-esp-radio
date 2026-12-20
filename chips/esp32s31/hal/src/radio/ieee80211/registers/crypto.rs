@@ -326,6 +326,24 @@ fn enable_ccmp<P: Placement>(
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Report whether one bounded hardware key-table entry is currently valid.
+    /// TRIAL (tasks/701, not for a PR): an entry's peer-low word and its
+    /// eight key words, as read.
+    pub fn mac_key_entry_words(&self, index: MacKeyEntryIndex) -> [u32; 9] {
+        let table = &self.mac.wifi_mac_key_table;
+        let at = key_entry(index);
+        [
+            table.read_entry_peer_low(at).peer_low(),
+            table.read_entry_key_word_0(at).value(),
+            table.read_entry_key_word_1(at).value(),
+            table.read_entry_key_word_2(at).value(),
+            table.read_entry_key_word_3(at).value(),
+            table.read_entry_key_word_4(at).value(),
+            table.read_entry_key_word_5(at).value(),
+            table.read_entry_key_word_6(at).value(),
+            table.read_entry_key_word_7(at).value(),
+        ]
+    }
+
     pub fn mac_key_entry_is_valid(&self, index: MacKeyEntryIndex) -> bool {
         let validity = key_entry_validity(&self.mac.wifi_mac_crypto_control);
         validity.get(index.get() as usize).copied().unwrap_or(false)

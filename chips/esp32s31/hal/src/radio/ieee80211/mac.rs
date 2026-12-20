@@ -518,6 +518,11 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac().mac_key_entry_is_valid(index)
     }
 
+    /// TRIAL (tasks/701, not for a PR): an entry's words as read.
+    pub fn ccmp_entry_words(&self, index: MacKeyEntryIndex) -> [u32; 9] {
+        self.pac().mac_key_entry_words(index)
+    }
+
     /// Stop the access-point TSF using the complete reviewed vendor leaf.
     pub fn stop_access_point_tsf(&mut self) {
         self.pac_mut().stop_softap_tsf();

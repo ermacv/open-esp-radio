@@ -91,6 +91,11 @@ fn parameters(length: usize, air: Air, timeout: u16) -> MacLegacyTxParameters {
     }
 }
 
+/// TRIAL (tasks/701): the legacy program of one frame of `length` octets.
+pub(super) fn legacy_program(length: usize, air: Air, timeout: u16) -> Option<MacLegacyTxProgram> {
+    MacLegacyTxProgram::new(parameters(length, air, timeout))
+}
+
 /// A frame's air: its rate and the data power code at it.
 #[derive(Clone, Copy)]
 pub(super) struct Air {

@@ -82,6 +82,8 @@ oer_protocols_hil_protocol::messages! {
     topic RestoreTable = "radio-pair/restore-table";
     endpoint LastPass = "radio-pair/last-pass" => LastPassed;
     topic LastPassed = "radio-pair/last-passed";
+    endpoint StopFacts = "radio-pair/stop-facts" => StopFacted;
+    topic StopFacted = "radio-pair/stop-facted";
 }
 
 /// The most waits one [`LevelWait`] answers.
@@ -1656,6 +1658,7 @@ oer_protocols_hil_agent::service! {
         Single(Single) => command single,
         Burst(Burst) => command burst,
         LevelRestart(LevelRestart) => command level_restart,
+        StopFacts(StopFacts) => command stop_facts,
     }
 }
 
@@ -1683,6 +1686,83 @@ oer_protocols_hil_agent::service! {
         LastPass(LastPass) => command last_pass,
     }
 }
+
+/// TRIAL (tasks/701, not for a PR): stand rows 1, 2 and 5. The stop, as
+/// [`Stop`], with three key entries installed (0 pairwise to the
+/// receiver, 1 group, the last pairwise) and receive Block Ack entry 0
+/// programmed for the receiver; when `frames` is not zero, a chain of
+/// `frames` frames of `length` octets on queue 0, started
+/// `stop_after_micros` before the stop's request. Nothing runs after it
+/// until the next boot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StopFacts {
+    pub frames: u8,
+    pub length: u16,
+    pub stop_after_micros: u32,
+}
+
+/// TRIAL (tasks/701): a receive Block Ack entry as read.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "trial: the entry's bits as read"
+)]
+pub struct BlockAckFacts {
+    pub enabled: bool,
+    pub valid: bool,
+    pub write_enabled: bool,
+    pub tid: u8,
+    pub peer: [u8; 6],
+    pub window: u8,
+    pub current_sequence: u16,
+    pub loaded_start_sequence: u16,
+    pub bitmap_status: u64,
+    pub bitmap_load: u64,
+}
+
+/// TRIAL (tasks/701): what one [`StopFacts`] saw.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StopFactRecord {
+    /// The three entries' valid bits (bit 0 entry 0, bit 1 entry 1, bit 2
+    /// the last), after their installation and after the reset.
+    pub keys_valid_before: u8,
+    pub keys_valid_after: u8,
+    /// Entry 0's peer-low word and eight key words, after its
+    /// installation and after the reset.
+    pub key_words_before: [u32; 9],
+    pub key_words_after: [u32; 9],
+    /// Each entry's words not zero after the reset.
+    pub key_nonzero_after: [u8; 3],
+    /// The Block Ack entry after its programming and after the reset.
+    pub block_ack_before: Option<BlockAckFacts>,
+    pub block_ack_after: Option<BlockAckFacts>,
+    /// Queue 0 just before the stop's request, after its hold, after the
+    /// reset, and at the end of [`TX_FACT_WATCH_MICROS`] after it.
+    pub queue_at_request: QueueState,
+    pub queue_after_hold: QueueState,
+    pub queue_after_reset: QueueState,
+    pub queue_after_watch: QueueState,
+    /// The stop request's own cycles (it holds a fixed time and reads
+    /// nothing).
+    pub request_cycles: u32,
+    /// After the watch: the chain's bytes and descriptor words that differ
+    /// from what was written, and the first such offset (`u32::MAX` none;
+    /// a descriptor's word `0xffff_0000 + 4 * seat + word`).
+    pub chain_changed: u16,
+    pub first_changed: u32,
+}
+
+/// TRIAL (tasks/701): the answer to [`StopFacts`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[expect(clippy::large_enum_variant, reason = "trial: one answer a boot")]
+pub enum StopFacted {
+    Stopped(StopFactRecord),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// TRIAL (tasks/701): how long the queue is watched after the reset.
+pub const TX_FACT_WATCH_MICROS: u32 = 20_000;
 
 #[cfg(test)]
 mod tests;

@@ -44,10 +44,15 @@ const ROLES: &[Role] = &[
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
-const CASES: [Case; 13] = [
+const CASES: [Case; 14] = [
     Case {
         name: "cold-snapshots",
         run: cold_snapshots,
+    },
+    // TRIAL (tasks/701, not for a PR): stand rows 1, 2 and 5. Run alone.
+    Case {
+        name: "t701-stop-facts",
+        run: t701::t701_stop_facts,
     },
     // Before the bring-up: the radio level's timer alone.
     Case {
@@ -278,6 +283,7 @@ mod level_restart;
 mod level_wait;
 mod restore_fields;
 mod ring_full;
+mod t701;
 mod take_down;
 mod whole_list;
 

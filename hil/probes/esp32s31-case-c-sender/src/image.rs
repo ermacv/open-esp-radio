@@ -419,6 +419,13 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     Bursted(service::Bursted),
+    StopFacted(service::StopFacted),
+}
+
+impl From<service::StopFacted> for Answer {
+    fn from(answer: service::StopFacted) -> Self {
+        Self::StopFacted(answer)
+    }
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -504,6 +511,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
+            Self::StopFacted(answer) => frame.write(answer),
         }
     }
 }
@@ -639,6 +647,7 @@ async fn host_task(host: Host) {
 mod amsdu;
 #[cfg(feature = "ccmp")]
 mod ccmp;
+mod stop_facts;
 mod transmit;
 
 type SessionRun = impl core::future::Future<Output = RadioStart>;
@@ -739,6 +748,9 @@ fn refuse(
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
+        SenderCommand::StopFacts(_) => {
+            answer(identity, || service::StopFacted::Refused(refusal));
+        }
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal));
         }
@@ -1183,6 +1195,35 @@ async fn worker(
                         steps = Steps::Failed;
                     }
                 }
+            }
+            // TRIAL (tasks/701, not for a PR): stand rows 1, 2 and 5.
+            SenderCommand::StopFacts(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, || service::StopFacted::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                match stop_facts::run(
+                    open.radio(),
+                    &mut access,
+                    &mut mac_irq,
+                    &clocks_on,
+                    ring,
+                    enabled,
+                    queues,
+                    cycles,
+                    &frames,
+                    (peer, station),
+                    request,
+                    &timer,
+                )
+                .await
+                {
+                    Ok((record, _parts)) => answer(id, || service::StopFacted::Stopped(record)),
+                    Err((phase, index)) => answer(id, || {
+                        service::StopFacted::Failed(service::Failure { phase, index })
+                    }),
+                }
+                return down(inbox, &book).await.map(|never| match never {});
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
