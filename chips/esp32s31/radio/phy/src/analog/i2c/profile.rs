@@ -4,12 +4,9 @@ use oer_chips_esp32s31_ip_i2c_ana_mst::ParallelPair;
 
 // SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS; opaque-blobray-phy.md, TXRF.
 // Existing vendor initialization 0x08 selects class 1 with all other bits 0.
-const TXRF_INITIAL_RATE_CLASS: u8 = match analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS
-    .place(analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS_ARGUMENT_AT_LEAST_8)
-{
-    Some(value) => value.apply(0),
-    None => panic!("the named initial rate class fits the model field"),
-};
+const TXRF_INITIAL_RATE_CLASS: u8 = analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS
+    .place(analog_i2c::txrf::byte_0a_opaque::PhySetRateClass::ArgumentAtLeast8.code())
+    .apply(0);
 
 const PHY_I2C_INITIALIZATION_STAGE_TWO_PAIR_COUNT: usize = 22;
 

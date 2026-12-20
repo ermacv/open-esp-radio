@@ -37,3 +37,7 @@ description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/
 [[sources]]
 id = "HIL_S31_R1_ANALOG_CAPTURE"
 description = "Existing finite R1 calibrated-radio diagnostic capture at main 496e0be7: 40 bytes enumerated by the reviewed analog policy image. Primary cold vendor runs 1792529533499-003d8f91, 1792540281270-00109bfe and 1792540684054-0010eb5c are recorded in the pinned wifi-cold baseline. The production radio diagnostic admits this image only within its owned calibrated-radio epoch. Qualification and comparison masks are carried over exactly; no adjacent bytes, universal read safety, reset image or data-bit meaning is asserted."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_BROWNOUT_LEVELS"
+description = "Official ESP-IDF commit 4d59230ddff16327812782151ef0afef202dc6d7 (the same bytes at 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d): components/esp_hw_support/power_supply/port/esp32s31/Kconfig.power sha256 69bbf22a92bde49d1e4798c90a4b2875df17609715c36825e68a7ba592bc7f1b, Apache-2.0. The choice ESP_BROWNOUT_DET_LVL_SEL (lines 13-36) names six levels by voltage, ESP_BROWNOUT_DET_LVL_SEL_7 '2.4V', _6 '2.51V', _5 '2.65V', _4 '2.79V', _3 '2.95V', _2 '3.14V', default _7; ESP_BROWNOUT_DET_LVL (lines 38-45) gives each its code 2 to 7, the value brownout_ll_set_threshold writes to I2C_BOD_THRESHOLD. The help text calls the voltages estimates that vary between chips. Codes 0 and 1 have no name."

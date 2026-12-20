@@ -806,10 +806,10 @@ fn root_models<S: AnalogSpace>(
 
 /// The vendor's read of a field `field`, its bus waits 20 µs each, ours:
 /// the field's value, none where it did not end.
-fn vendor_read<A: Answers>(
+fn vendor_read<A: Answers, V>(
     counter: &runs::Marking<'_, A>,
     hardware: &mut Marked<'_, '_, A>,
-    field: crate::analog::i2c::Field,
+    field: crate::analog::i2c::Field<V>,
 ) -> Option<u8> {
     analog_bus::read_field(
         analog_master(hardware),
@@ -1105,48 +1105,43 @@ fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
 #[test]
 fn the_d_codes_are_read_from_the_source_their_select_names() {
     use crate::analog::i2c::analog_i2c::rfpll::{
-        dcode_0_source_select::{
-            DCODE_0_SOURCE_SELECT, DCODE_0_SOURCE_SELECT_EXTERNAL, DCODE_0_SOURCE_SELECT_INTERNAL,
-            EXTERNAL_DCODE_0,
-        },
-        dcode_1_source_select::{
-            DCODE_1_SOURCE_SELECT, DCODE_1_SOURCE_SELECT_EXTERNAL, DCODE_1_SOURCE_SELECT_INTERNAL,
-            EXTERNAL_DCODE_1,
-        },
+        dcode_0_source_select::{DCODE_0_SOURCE_SELECT, Dcode0SourceSelect, EXTERNAL_DCODE_0},
+        dcode_1_source_select::{DCODE_1_SOURCE_SELECT, Dcode1SourceSelect, EXTERNAL_DCODE_1},
         internal_dcode_0::INTERNAL_DCODE_0,
         internal_dcode_1::INTERNAL_DCODE_1,
     };
     for (select, second_select, codes) in [
         (
-            DCODE_0_SOURCE_SELECT_EXTERNAL,
-            DCODE_1_SOURCE_SELECT_EXTERNAL,
+            Dcode0SourceSelect::External,
+            Dcode1SourceSelect::External,
             [0x15, 0x2a],
         ),
         (
-            DCODE_0_SOURCE_SELECT_INTERNAL,
-            DCODE_1_SOURCE_SELECT_INTERNAL,
+            Dcode0SourceSelect::Internal,
+            Dcode1SourceSelect::Internal,
             [0x0b, 0x31],
         ),
     ] {
-        let bytes = move |address: Address, _| {
-            if address == EXTERNAL_DCODE_0.address() {
-                Some(
-                    EXTERNAL_DCODE_0
-                        .insert_truncated(DCODE_0_SOURCE_SELECT.insert_truncated(0, select), 0x15),
-                )
-            } else if address == EXTERNAL_DCODE_1.address() {
-                Some(EXTERNAL_DCODE_1.insert_truncated(
-                    DCODE_1_SOURCE_SELECT.insert_truncated(0, second_select),
-                    0x2a,
-                ))
-            } else if address == INTERNAL_DCODE_0.address() {
-                Some(INTERNAL_DCODE_0.insert_truncated(0, 0x0b))
-            } else if address == INTERNAL_DCODE_1.address() {
-                Some(INTERNAL_DCODE_1.insert_truncated(0, 0x31))
-            } else {
-                None
-            }
-        };
+        let bytes =
+            move |address: Address, _| {
+                if address == EXTERNAL_DCODE_0.address() {
+                    Some(EXTERNAL_DCODE_0.insert_truncated(
+                        DCODE_0_SOURCE_SELECT.place(select.code()).apply(0),
+                        0x15,
+                    ))
+                } else if address == EXTERNAL_DCODE_1.address() {
+                    Some(EXTERNAL_DCODE_1.insert_truncated(
+                        DCODE_1_SOURCE_SELECT.place(second_select.code()).apply(0),
+                        0x2a,
+                    ))
+                } else if address == INTERNAL_DCODE_0.address() {
+                    Some(INTERNAL_DCODE_0.insert_truncated(0, 0x0b))
+                } else if address == INTERNAL_DCODE_1.address() {
+                    Some(INTERNAL_DCODE_1.insert_truncated(0, 0x31))
+                } else {
+                    None
+                }
+            };
         let ran = same(
             || root_models(CountedSpace::new(bytes), Samples::Constant(0)),
             |counter, hardware, record| {
@@ -1157,7 +1152,7 @@ fn the_d_codes_are_read_from_the_source_their_select_names() {
         assert_eq!(
             ran,
             (Ok(crate::tx::iq::Dcodes { codes }), PhyRecord::CLEAN),
-            "{select}"
+            "{select:?}"
         );
     }
 }

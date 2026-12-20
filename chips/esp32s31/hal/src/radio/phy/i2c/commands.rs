@@ -41,17 +41,23 @@ macro_rules! field_value {
         }
     };
 }
+use analog_i2c::bbpll::rstb_div_adc::AdcRateConfiguration as AdcRate;
+/// The BBPLL's ADC rate on its routed byte: its rates place without a refusal.
+const ADC_RATE: oer_chips_family_registers_analog_i2c::AnalogField<Request, AdcRate> =
+    match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(
+        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
+    ) {
+        Some(field) => field,
+        None => panic!("a host serves the BBPLL block"),
+    };
 use oer_chips_esp32s31_pac::i2c_ana_mst_mem::command_memory;
 use oer_portable_bounded::Index;
 
 // SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS; opaque-blobray-phy.md, TXRF.
 // Existing vendor initialization 0x08 selects class 1 with all other bits 0.
-const TXRF_INITIAL_RATE_CLASS: u8 = match analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS
-    .place(analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS_ARGUMENT_AT_LEAST_8)
-{
-    Some(value) => value.apply(0),
-    None => panic!("the named initial rate class fits the model field"),
-};
+const TXRF_INITIAL_RATE_CLASS: u8 = analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS
+    .place(analog_i2c::txrf::byte_0a_opaque::PhySetRateClass::ArgumentAtLeast8.code())
+    .apply(0);
 
 /// The Bluetooth TX-power high byte's bit 6 set, in place.
 const BIT_6_SET: crate::radio::phy::i2c::Placed =
@@ -408,29 +414,21 @@ impl PhyI2cConfigurationOperation {
         let write = match self {
             Self::ConfigureAdcRate(PhyAdcRate::Low) => {
                 return match index {
-                    0 => Some(RoutedCommand::Modify(field_value!(
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_LOW
-                    ))),
+                    0 => Some(RoutedCommand::Modify(ADC_RATE.place(AdcRate::Low.code()))),
                     _ => None,
                 };
             }
             Self::ConfigureAdcRate(PhyAdcRate::High) => {
                 return match index {
-                    0 => Some(RoutedCommand::Modify(field_value!(
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_HIGH
-                    ))),
+                    0 => Some(RoutedCommand::Modify(ADC_RATE.place(AdcRate::High.code()))),
                     _ => None,
                 };
             }
             Self::BiasRegisters => bias_register_command(index),
             Self::EnableBbpllCalibration => {
                 return match index {
-                    0 => Some(RoutedCommand::Modify(field_value!(
-                        analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
-                        0
-                    ))),
+                    // The vendor clears the field: code 0, the model's `High`.
+                    0 => Some(RoutedCommand::Modify(ADC_RATE.place(AdcRate::High.code()))),
                     1 => Some(RoutedCommand::Read(byte!(
                         analog_i2c::bbpll::rstb_div_adc::ADDRESS
                     ))),

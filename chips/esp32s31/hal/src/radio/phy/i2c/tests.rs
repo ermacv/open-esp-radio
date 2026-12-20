@@ -251,6 +251,7 @@ enum Step {
     Read(super::Address),
     Write(super::Address, u8),
     Modify(super::Field, u8),
+    Placed(super::Placed),
 }
 
 /// `operation`'s commands, in order, against `expected`.
@@ -275,6 +276,11 @@ fn same_steps(operation: super::commands::PhyI2cConfigurationOperation, expected
                     && placed.field().same_lanes(field)
                     && placed.value() == value
             }
+            (RoutedCommand::Modify(placed), Step::Placed(expected)) => {
+                placed.address().address() == expected.address()
+                    && placed.field().same_lanes(expected.field())
+                    && placed.value() == expected.value()
+            }
             _ => false,
         };
         assert!(
@@ -296,21 +302,16 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
             PhyI2cInitializationStageOneInputs,
         },
     };
-    use Step::{Modify, Read, Write};
+    use Step::{Modify, Placed, Read, Write};
+    use bbpll::rstb_div_adc::AdcRateConfiguration;
     let rate = bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION;
     same_steps(
         Operation::ConfigureAdcRate(PhyAdcRate::Low),
-        &[Modify(
-            rate,
-            bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_LOW,
-        )],
+        &[Placed(rate.place(AdcRateConfiguration::Low.code()))],
     );
     same_steps(
         Operation::ConfigureAdcRate(PhyAdcRate::High),
-        &[Modify(
-            rate,
-            bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION_HIGH,
-        )],
+        &[Placed(rate.place(AdcRateConfiguration::High.code()))],
     );
     same_steps(
         Operation::BiasRegisters,
@@ -321,7 +322,10 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
     );
     same_steps(
         Operation::EnableBbpllCalibration,
-        &[Modify(rate, 0), Read(bbpll::rstb_div_adc::ADDRESS)],
+        &[
+            Placed(rate.place(AdcRateConfiguration::High.code())),
+            Read(bbpll::rstb_div_adc::ADDRESS),
+        ],
     );
     // The high filter is ED + 6, the low ED - 2; EE is written as given;
     // the first Bluetooth high byte is F0 with bit 6 set.

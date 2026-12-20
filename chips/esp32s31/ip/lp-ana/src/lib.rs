@@ -28,8 +28,11 @@
 extern crate std;
 
 /// The detector's threshold field (`I2C_BOD_THRESHOLD`, ULP_BOD's byte 5,
-/// bits 2..0), unrouted.
+/// bits 2..0), unrouted; its values are the [`Level`]s.
 pub use oer_chips_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD as THRESHOLD;
+/// The supply voltage below which the detector trips: the threshold's
+/// named levels.
+pub use oer_chips_esp32s31_pac::analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold as Level;
 /// What mode 0's brownout does to the flash.
 pub use oer_chips_esp32s31_pac::lp_ana::bod_mode0_cntl::BodMode0CloseFlashEna as FlashAction;
 /// What mode 0's brownout does to the RF circuits.

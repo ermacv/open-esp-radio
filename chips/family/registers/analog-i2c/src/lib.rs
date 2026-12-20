@@ -26,14 +26,77 @@
     )
 )]
 
-/// Bits `msb..=lsb` of one analog byte register.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AnalogField<Address> {
+use core::marker::PhantomData;
+
+/// The named values of one analog field, as the chip's register model
+/// declares them: a type the PAC renders beside its field, whose every
+/// value's code fits the field's width ([`Code::new`], in the type's own
+/// const items).
+pub trait Dictionary: Copy {
+    /// The width in bits of the field the values are codes of.
+    const WIDTH: u8;
+}
+
+/// A code of the dictionary `D`: below `1 << D::WIDTH` by construction, so
+/// it fits every field of `D` ([`AnalogField::typed`]).
+#[derive(Debug, Eq, PartialEq)]
+pub struct Code<D> {
+    code: u8,
+    dictionary: PhantomData<D>,
+}
+
+impl<D> Clone for Code<D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<D> Copy for Code<D> {}
+
+impl<D: Dictionary> Code<D> {
+    /// `code`, when it fits `D`'s width: a dictionary builds its values'
+    /// codes in const items, which then refuse to build a code that does not
+    /// fit.
+    pub const fn new(code: u8) -> Option<Self> {
+        if D::WIDTH < 8 && code >> D::WIDTH != 0 {
+            return None;
+        }
+        Some(Self {
+            code,
+            dictionary: PhantomData,
+        })
+    }
+
+    /// The code, unshifted.
+    pub const fn get(self) -> u8 {
+        self.code
+    }
+}
+
+/// Bits `msb..=lsb` of one analog byte register, whose values are `V`: a
+/// code (`u8`) the field checks, or a [`Dictionary`] whose every value fits.
+#[derive(Debug, Eq, PartialEq)]
+pub struct AnalogField<Address, V = u8> {
     address: Address,
     msb: u8,
     lsb: u8,
     mask: u8,
+    values: PhantomData<V>,
 }
+
+impl<Address: Clone, V> Clone for AnalogField<Address, V> {
+    fn clone(&self) -> Self {
+        Self {
+            address: self.address.clone(),
+            msb: self.msb,
+            lsb: self.lsb,
+            mask: self.mask,
+            values: PhantomData,
+        }
+    }
+}
+
+impl<Address: Copy, V> Copy for AnalogField<Address, V> {}
 
 impl<Address: Copy> AnalogField<Address> {
     /// The field, when `lsb <= msb <= 7`.
@@ -48,29 +111,11 @@ impl<Address: Copy> AnalogField<Address> {
                 msb,
                 lsb,
                 mask,
+                values: PhantomData,
             })
         } else {
             None
         }
-    }
-
-    pub const fn bit_range(self) -> (u8, u8) {
-        (self.msb, self.lsb)
-    }
-
-    pub const fn address(self) -> Address {
-        self.address
-    }
-
-    /// Whether `other` lies in the same bits of its byte: a value of one
-    /// applies to the other.
-    pub const fn same_lanes<Other: Copy>(self, other: AnalogField<Other>) -> bool {
-        self.msb == other.msb && self.lsb == other.lsb
-    }
-
-    /// The field's value in `byte`, as `phy_i2c_readReg_Mask` extracts it.
-    pub const fn extract(self, byte: u8) -> u8 {
-        (byte & self.mask) >> self.lsb
     }
 
     /// `value` in the field's place, when it fits the field; `None`
@@ -85,24 +130,100 @@ impl<Address: Copy> AnalogField<Address> {
             return None;
         }
         Some(FieldValue {
-            field: self,
+            field: self.untyped(),
             bits: value << self.lsb,
         })
+    }
+
+    /// The field whose values are `D`'s, when `D` is the field's width:
+    /// the chip's PAC builds it in a const item, which then refuses a
+    /// dictionary of another width.
+    pub const fn typed<D: Dictionary>(self) -> Option<AnalogField<Address, D>> {
+        let width = match self.msb.checked_sub(self.lsb) {
+            Some(span) => span.checked_add(1),
+            None => None,
+        };
+        if matches!(width, Some(width) if width == D::WIDTH) {
+            Some(AnalogField {
+                address: self.address,
+                msb: self.msb,
+                lsb: self.lsb,
+                mask: self.mask,
+                values: PhantomData,
+            })
+        } else {
+            None
+        }
+    }
+}
+
+impl<Address: Copy, D: Dictionary> AnalogField<Address, D> {
+    /// `value` in the field's place: its code fits the field, as the field
+    /// is `D`'s width, so nothing is refused.
+    pub const fn place(self, value: Code<D>) -> FieldValue<Address> {
+        FieldValue {
+            field: self.untyped(),
+            bits: value.get() << self.lsb,
+        }
+    }
+}
+
+impl<Address: Copy, V> AnalogField<Address, V> {
+    pub const fn bit_range(self) -> (u8, u8) {
+        (self.msb, self.lsb)
+    }
+
+    pub const fn address(self) -> Address {
+        self.address
+    }
+
+    /// The same field at `address`, its values kept: the field on the byte
+    /// a route reaches.
+    pub const fn with_address<Other: Copy>(self, address: Other) -> AnalogField<Other, V> {
+        AnalogField {
+            address,
+            msb: self.msb,
+            lsb: self.lsb,
+            mask: self.mask,
+            values: PhantomData,
+        }
+    }
+
+    /// Whether `other` lies in the same bits of its byte: a value of one
+    /// applies to the other.
+    pub const fn same_lanes<Other: Copy, W>(self, other: AnalogField<Other, W>) -> bool {
+        self.msb == other.msb && self.lsb == other.lsb
+    }
+
+    /// The field's code in `byte`, as `phy_i2c_readReg_Mask` extracts it.
+    pub const fn extract(self, byte: u8) -> u8 {
+        (byte & self.mask) >> self.lsb
     }
 
     /// The field's value as `byte` holds it: it fits by construction.
     pub const fn value_in(self, byte: u8) -> FieldValue<Address> {
         FieldValue {
-            field: self,
+            field: self.untyped(),
             bits: byte & self.mask,
         }
     }
 
     /// Replace the field with the low bits of `value`, preserving every
     /// other lane. Callers that explicitly truncate a byte input use this;
-    /// checked transactions use [`Self::insert`].
+    /// checked transactions use [`AnalogField::place`].
     pub const fn insert_truncated(self, byte: u8, value: u8) -> u8 {
         (byte & !self.mask) | ((value << self.lsb) & self.mask)
+    }
+
+    /// The field's lanes, its values' type left: what a placed value names.
+    const fn untyped(self) -> AnalogField<Address> {
+        AnalogField {
+            address: self.address,
+            msb: self.msb,
+            lsb: self.lsb,
+            mask: self.mask,
+            values: PhantomData,
+        }
     }
 }
 

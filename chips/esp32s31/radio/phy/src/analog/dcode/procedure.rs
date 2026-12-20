@@ -29,13 +29,13 @@ const CHANNELS: [TableFrequency; 4] = [
 
 /// `phy_reset_ckgen`'s four masked writes, in order.
 const CKGEN: [FieldValue; 4] = [
-    routed!(
+    routed_value!(
         analog_i2c::rfpll::dcode_0_source_select::DCODE_0_SOURCE_SELECT,
-        0
+        analog_i2c::rfpll::dcode_0_source_select::Dcode0SourceSelect::Internal
     ),
-    routed!(
+    routed_value!(
         analog_i2c::rfpll::dcode_1_source_select::DCODE_1_SOURCE_SELECT,
-        0
+        analog_i2c::rfpll::dcode_1_source_select::Dcode1SourceSelect::Internal
     ),
     routed!(analog_i2c::rfpll::dcode_ckgen_reset::DCODE_CKGEN_RESET, 0),
     routed!(analog_i2c::rfpll::dcode_ckgen_reset::DCODE_CKGEN_RESET, 1),

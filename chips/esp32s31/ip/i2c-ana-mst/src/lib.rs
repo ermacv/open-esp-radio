@@ -151,11 +151,12 @@ pub const fn routed(address: Address) -> Option<Request> {
 }
 
 /// `field` on its routed byte, when a host serves its block: build it in a
-/// const item, which then refuses an unrouted block.
-pub const fn routed_field(field: Field) -> Option<AnalogField<Request>> {
-    let (msb, lsb) = field.bit_range();
+/// const item, which then refuses an unrouted block. The field keeps its
+/// values: a field of a dictionary places that dictionary's values on the
+/// routed byte as it does on its own.
+pub const fn routed_field<V>(field: Field<V>) -> Option<AnalogField<Request, V>> {
     match routed(field.address()) {
-        Some(byte) => AnalogField::new(byte, msb, lsb),
+        Some(byte) => Some(field.with_address(byte)),
         None => None,
     }
 }
@@ -201,9 +202,9 @@ pub fn write_byte<P: Placement, W: Wait>(
 /// # Errors
 ///
 /// As [`read_byte`].
-pub fn read_field<P: Placement, W: Wait>(
+pub fn read_field<P: Placement, W: Wait, V>(
     master: Master<'_, P>,
-    field: AnalogField<Request>,
+    field: AnalogField<Request, V>,
     wait: W,
 ) -> Result<u8, Fault<W::Exhausted>> {
     read(master.0, field.address(), wait).map(|byte| field.extract(byte))

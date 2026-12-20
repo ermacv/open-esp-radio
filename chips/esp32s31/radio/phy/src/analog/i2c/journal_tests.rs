@@ -425,13 +425,14 @@ fn a_configuration_s_bound_is_its_commands_each_wait_at_its_longest() {
 
 #[test]
 fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
-    use analog_i2c::bbpll::rstb_div_adc::{
-        ADC_RATE_CONFIGURATION, ADC_RATE_CONFIGURATION_HIGH, ADC_RATE_CONFIGURATION_LOW,
-    };
+    use analog_i2c::bbpll::rstb_div_adc::{ADC_RATE_CONFIGURATION, AdcRateConfiguration};
     for (rate, code) in [
-        (PhyAdcRate::High, ADC_RATE_CONFIGURATION_HIGH),
-        (PhyAdcRate::Low, ADC_RATE_CONFIGURATION_LOW),
+        (PhyAdcRate::High, AdcRateConfiguration::High),
+        (PhyAdcRate::Low, AdcRateConfiguration::Low),
     ] {
+        let field = routed_field(ADC_RATE_CONFIGURATION)
+            .expect("a host serves the block")
+            .place(code.code());
         // ROM `phy_adc_rate_set`: the BBPLL's rate field, then the two
         // front-end bits.
         same_order(
@@ -442,7 +443,8 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
             },
             |counter, hardware| {
                 counter.label("phy_adc_rate_set: the rate's field");
-                write_field(counter, hardware, ADC_RATE_CONFIGURATION, code);
+                analog_bus::write_field(analog_master(hardware), field, poll(counter, OBSERVATION))
+                    .expect("the host idles");
                 counter.label("phy_adc_rate_set: its two registers");
                 hardware.configure_adc_rate(rate);
             },
@@ -460,10 +462,6 @@ fn the_adc_rate_writes_its_field_then_its_registers_and_none_after_a_fault() {
                     );
                 },
                 |counter, hardware| {
-                    let field = routed_field(ADC_RATE_CONFIGURATION)
-                        .expect("a host serves the block")
-                        .place(code)
-                        .expect("the code fits its field");
                     assert!(
                         analog_bus::write_field(
                             analog_master(hardware),
