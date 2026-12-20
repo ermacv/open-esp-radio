@@ -741,9 +741,13 @@ fn an_idle_made_twice_meets_a_lent_frame_and_gets_its_proof_back() {
 mod linked {
     use super::*;
     use crate::radio::ieee80211::dma::transmit::device::{
-        TxAborted, TxAirNow, TxDescriptorsKey, TxFrameEnd, TxLaid, TxLinks, TxNextNow,
-        TxQueueDevice, lay_out,
+        TxAborted, TxAirNow, TxDescriptorsKey, TxFrameEnd, TxLaid, TxLinks, TxNextNow, TxPrefix,
+        TxQueueDevice, TxSettlement, lay_out,
     };
+
+    /// A prefix through the last buffer: the whole prepared chain.
+    const ALL: TxPrefix<COUNT> =
+        TxPrefix::through(oer_portable_bounded::Index::constant::<{ COUNT - 1 }>());
     use crate::radio::ieee80211::tx_queue::Queue0;
 
     /// One test an arena and its descriptors' key, each with its place.
@@ -861,7 +865,7 @@ mod linked {
             panic!("free, nothing prepared");
         };
         let ready = empty.prepare(&mut set.links, &set.arena, first, frames);
-        let _ = free.send(ready, mac, &set.links, program());
+        let _ = free.send(ready, ALL, mac, &mut set.links, program());
     }
 
     /// One frame, then a chain of three: each prepared, linked by its
@@ -895,8 +899,11 @@ mod linked {
                 mac,
                 &mut set.links,
                 &set.arena,
-                |_| TxFrameEnd::Released,
-                |handle, at| back.push((handle, at.get())),
+                TxSettlement::new(
+                    |_| TxFrameEnd::Released,
+                    |_, _| {},
+                    |handle, at| back.push((handle, at.get())),
+                ),
             ) else {
                 panic!("the detach releases the chain");
             };
@@ -934,8 +941,11 @@ mod linked {
                 mac,
                 &mut set.links,
                 &set.arena,
-                |_| TxFrameEnd::Released,
-                |handle, at| back.push((handle, at.get())),
+                TxSettlement::new(
+                    |_| TxFrameEnd::Released,
+                    |_, _| {},
+                    |handle, at| back.push((handle, at.get())),
+                ),
             ) else {
                 panic!("released");
             };
@@ -979,6 +989,67 @@ mod linked {
         assert_eq!(difference, None);
     }
 
+    /// A chain of three prepared, then three sends of one frame each: each
+    /// send cuts the chain after its first frame, the rest stays prepared;
+    /// three starts, each frame back at position zero, in the chain's order.
+    #[test]
+    fn three_singles_from_one_prepared_chain() {
+        linked_brand!(singles);
+        let mut set = linked::<singles::Key>();
+        let mut handles = core::mem::take(&mut set.handles);
+        let mut frames = [0xc0, 0xc1, 0xc2]
+            .into_iter()
+            .map(|fill| laid(&set.arena, handles.remove(0), fill));
+        let first = frames.next().unwrap();
+        let (log, memories) = journal();
+        let queues = log.answers();
+        let mut back = Vec::new();
+        on_mac(&log, memories, |mac| {
+            let (_, TxNextNow::Empty(empty)) = set.device.now() else {
+                panic!("nothing prepared");
+            };
+            let _ = empty.prepare(&mut set.links, &set.arena, first, frames);
+            for _ in 0..3 {
+                let (TxAirNow::Free(free), TxNextNow::Ready(ready)) = set.device.now() else {
+                    panic!("free, a chain prepared");
+                };
+                let _ = free.send(ready, TxPrefix::SINGLE, mac, &mut set.links, program());
+                queues.take_on_air(QUEUE);
+                queues.end(QUEUE);
+                let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
+                    panic!("on the air");
+                };
+                let _ = on_air.ended(mac);
+                let (TxAirNow::Ended(ended, _), next) = set.device.now() else {
+                    panic!("ended");
+                };
+                let Ok(_) = ended.settle(
+                    next,
+                    mac,
+                    &mut set.links,
+                    &set.arena,
+                    TxSettlement::new(
+                        |_| TxFrameEnd::Released,
+                        |_, _| {},
+                        |handle, at| back.push((handle, at.get())),
+                    ),
+                ) else {
+                    panic!("released");
+                };
+            }
+        });
+        assert_eq!(queues.publications(QUEUE), 3, "one start a frame");
+        assert_eq!(
+            fills(&set.arena, &back),
+            [(0xc0, 0, SIZE), (0xc1, 0, SIZE), (0xc2, 0, SIZE)]
+        );
+        assert!(matches!(
+            set.device.now(),
+            (TxAirNow::Free(_), TxNextNow::Empty(_))
+        ));
+        assert!(set.links.words().iter().all(|w| w.1 == 0), "every link End");
+    }
+
     /// A settlement keeps the frames it is told to keep, in their order,
     /// as the next chain, linked before a chain prepared while the first
     /// was on the air; the others come back with their positions.
@@ -995,6 +1066,7 @@ mod linked {
         let (log, memories) = journal();
         let queues = log.answers();
         let mut back = Vec::new();
+        let mut rewritten = Vec::new();
         on_mac(&log, memories, |mac| {
             send_all(&mut set, mac, frames);
             // The next chain, prepared while the first is on the air.
@@ -1016,11 +1088,17 @@ mod linked {
                 mac,
                 &mut set.links,
                 &set.arena,
-                |at| match at.get() {
-                    0 | 2 => TxFrameEnd::Kept,
-                    _ => TxFrameEnd::Released,
-                },
-                |handle, at| back.push((handle, at.get())),
+                TxSettlement::new(
+                    |at| match at.get() {
+                        0 | 2 => TxFrameEnd::Kept,
+                        _ => TxFrameEnd::Released,
+                    },
+                    |handle, at| {
+                        rewritten.push(at.get());
+                        set.arena.bytes_mut(handle)[9] |= 0x08;
+                    },
+                    |handle, at| back.push((handle, at.get())),
+                ),
             ) else {
                 panic!("released");
             };
@@ -1038,7 +1116,7 @@ mod linked {
             let (TxAirNow::Free(free), TxNextNow::Ready(ready)) = set.device.now() else {
                 panic!("free, the kept chain ready");
             };
-            let _ = free.send(ready, mac, &set.links, program());
+            let _ = free.send(ready, ALL, mac, &mut set.links, program());
             queues.take_on_air(QUEUE);
             queues.end(QUEUE);
             let (TxAirNow::OnAir(on_air), _) = set.device.now() else {
@@ -1053,8 +1131,11 @@ mod linked {
                 mac,
                 &mut set.links,
                 &set.arena,
-                |_| TxFrameEnd::Released,
-                |handle, at| back.push((handle, at.get())),
+                TxSettlement::new(
+                    |_| TxFrameEnd::Released,
+                    |_, _| {},
+                    |handle, at| back.push((handle, at.get())),
+                ),
             ) else {
                 panic!("released");
             };
@@ -1062,6 +1143,20 @@ mod linked {
         assert_eq!(
             fills(&set.arena, &back),
             [(0xa0, 0, SIZE), (0xa2, 1, SIZE), (0xb0, 2, SIZE)]
+        );
+        assert_eq!(
+            rewritten,
+            [0, 2],
+            "each kept frame lent to the rewrite once"
+        );
+        let retry: Vec<_> = back
+            .iter()
+            .map(|(handle, _)| set.arena.bytes(handle)[9])
+            .collect();
+        assert_eq!(
+            retry,
+            [0xa0 | 0x08, 0xa2 | 0x08, 0xb0],
+            "the kept frames' Retry bit"
         );
     }
 
@@ -1160,8 +1255,11 @@ mod linked {
                     mac,
                     &mut set.links,
                     &set.arena,
-                    |_| TxFrameEnd::Released,
-                    |_, _| panic!("nothing back"),
+                    TxSettlement::new(
+                        |_| TxFrameEnd::Released,
+                        |_, _| {},
+                        |_, _| panic!("nothing back"),
+                    ),
                 ) else {
                     panic!("stuck");
                 };

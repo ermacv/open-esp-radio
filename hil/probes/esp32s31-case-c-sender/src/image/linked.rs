@@ -10,7 +10,8 @@ use oer_chips_esp32s31_hal::layouts::DmaWindow;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::TxMpdu;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::device::{
-    TxAborted, TxAirNow, TxFrameEnd, TxLaid, TxLinks, TxNextNow, TxQueueDevice, lay_out,
+    TxAborted, TxAirNow, TxFrameEnd, TxLaid, TxLinks, TxNextNow, TxPrefix, TxQueueDevice,
+    TxSettlement, lay_out,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::MacTxProgram;
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
@@ -130,8 +131,9 @@ pub(super) struct Burst {
 }
 
 /// `frames` non-QoS Data frames of `length` octets to `addresses.receiver`,
-/// as chains of up to [`CHAIN`], each chain awaited and settled; a frame's
-/// body after its header each byte its offset's low byte.
+/// prepared as chains of up to [`CHAIN`]; each chain sent a single at a
+/// time, each single awaited and settled before the next; a frame's body
+/// after its header each byte its offset's low byte.
 #[expect(
     clippy::too_many_arguments,
     reason = "TRIAL: the probe's burst over the linked chain"
@@ -151,33 +153,58 @@ pub(super) async fn burst(
         acknowledged: 0,
         reclaimed: 0,
     };
+    let program = MacLegacyTxProgram::new(transmit::parameters(length, air, TIMEOUT))
+        .ok_or((phase::SEND, 1))?;
     let mut left = frames;
     while left > 0 {
         let count = usize::from(left).min(CHAIN);
-        let chain = chain(held, addresses, length, sequence, count, air, access)?;
-        match settle(held, access, timer).await? {
-            Some(status) => {
-                burst.ended = burst.ended.saturating_add(chain);
-                if status == 0 {
-                    burst.acknowledged = burst.acknowledged.saturating_add(chain);
+        let chain = chain(held, addresses, length, sequence, count)?;
+        for _ in 0..chain {
+            send_single(held, access, program)?;
+            match settle(held, access, timer).await? {
+                Some(status) => {
+                    burst.ended = burst.ended.saturating_add(1);
+                    if status == 0 {
+                        burst.acknowledged = burst.acknowledged.saturating_add(1);
+                    }
                 }
+                None => burst.reclaimed = burst.reclaimed.saturating_add(1),
             }
-            None => burst.reclaimed = burst.reclaimed.saturating_add(chain),
         }
         left = left.saturating_sub(chain);
     }
     Ok(burst)
 }
 
-/// One chain of `count` frames laid, prepared and sent: its frames.
+/// The prepared chain's first frame sent as a single on the free air; the
+/// rest stays prepared.
+fn send_single(
+    held: &mut Held,
+    access: &mut RadioAccess,
+    program: MacLegacyTxProgram,
+) -> Result<(), Failure> {
+    let Held { device, links, .. } = held;
+    let (TxAirNow::Free(free), TxNextNow::Ready(ready)) = device.now() else {
+        return Err((phase::SEND, 2));
+    };
+    let mut mac = access.wifi_mac_hal();
+    let (_on_air, _rest) = free.send(
+        ready,
+        TxPrefix::SINGLE,
+        &mut mac,
+        links,
+        MacTxProgram::Legacy(program),
+    );
+    Ok(())
+}
+
+/// One chain of `count` frames laid and prepared: its frames.
 fn chain(
     held: &mut Held,
     addresses: Addresses,
     length: usize,
     sequence: &mut u16,
     count: usize,
-    air: Air,
-    access: &mut RadioAccess,
 ) -> Result<u16, Failure> {
     let mut laid: heapless::Vec<TxLaid<SenderTx, SIZE>, CHAIN> = heapless::Vec::new();
     for _ in 0..count {
@@ -216,20 +243,16 @@ fn chain(
     let frames = u16::try_from(laid.len()).unwrap_or(u16::MAX);
     let mut laid = laid.into_iter();
     let first = laid.next().ok_or((phase::PREPARE, 8))?;
-    let program = MacLegacyTxProgram::new(transmit::parameters(length, air, TIMEOUT))
-        .ok_or((phase::SEND, 1))?;
     let Held {
         device,
         links,
         arena,
         ..
     } = held;
-    let (TxAirNow::Free(free), TxNextNow::Empty(empty)) = device.now() else {
-        return Err((phase::SEND, 2));
+    let (TxAirNow::Free(_), TxNextNow::Empty(empty)) = device.now() else {
+        return Err((phase::PREPARE, 9));
     };
-    let ready = empty.prepare(links, arena, first, laid);
-    let mut mac = access.wifi_mac_hal();
-    let (_on_air, _empty) = free.send(ready, &mut mac, links, MacTxProgram::Legacy(program));
+    let _ready = empty.prepare(links, arena, first, laid);
     Ok(frames)
 }
 
@@ -292,10 +315,13 @@ async fn settle(
                     &mut mac,
                     links,
                     arena,
-                    |_| TxFrameEnd::Released,
-                    |handle, _| {
-                        let _kept = free.push(handle);
-                    },
+                    TxSettlement::new(
+                        |_| TxFrameEnd::Released,
+                        |_, _| {},
+                        |handle, _| {
+                            let _kept = free.push(handle);
+                        },
+                    ),
                 ) {
                     Ok(_) => Ok(Some(status)),
                     Err(_) => Err((phase::SETTLE, 1)),

@@ -137,7 +137,8 @@ enum Link<const N: usize> {
 /// every queue, lent to each transition.
 pub struct TxLinks<K, const N: usize> {
     descriptors: &'static TxBufferDescriptors<N>,
-    /// Each descriptor's address, as the MAC follows a link.
+    /// Each descriptor's address, as the MAC follows a link: constants,
+    /// made once at the claim from the table's projection, not a state.
     addresses: [DmaRef<WifiTxDmaDescriptor>; N],
     next: [Link<N>; N],
     _key: PhantomData<fn() -> K>,
@@ -489,31 +490,74 @@ impl<'d, Q: TxQueue, K: TxDescriptorsKey<N>, const N: usize> TxNextEmpty<'d, Q, 
     }
 }
 
+/// How many of the prepared chain's first frames one publication sends:
+/// the frames through a position (one for a single, a prefix for an
+/// aggregate). A prefix longer than the chain is the whole chain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxPrefix<const N: usize>(Index<N>);
+
+impl<const N: usize> TxPrefix<N> {
+    /// The first frame alone: a single.
+    pub const SINGLE: Self = Self(Index::constant::<0>());
+
+    /// The frames through position `last`.
+    pub const fn through(last: Index<N>) -> Self {
+        Self(last)
+    }
+}
+
 impl<'d, Q: TxQueue, K, const N: usize> TxFree<'d, Q, K, N> {
-    /// Put the prepared chain on the air with `program`: the queue
-    /// published at its first descriptor. The next chain is empty.
+    /// Put the prefix `prefix` of the prepared chain on the air with
+    /// `program` as one PPDU: the chain cut after the prefix (its last link
+    /// `End` on both sides, before the start), the queue published at its
+    /// first descriptor. The rest stays prepared, from position zero.
     pub fn send<'n, M: MacPlacement>(
         self,
         next: TxNextReady<'n, Q, K, N>,
+        prefix: TxPrefix<N>,
         mac: &mut WifiMacHal<'_, M>,
-        links: &TxLinks<K, N>,
+        links: &mut TxLinks<K, N>,
         program: MacTxProgram,
-    ) -> (TxOnAir<'d, Q, K, N>, TxNextEmpty<'n, Q, K, N>) {
+    ) -> (TxOnAir<'d, Q, K, N>, TxNextNow<'n, Q, K, N>) {
         let TxNextReady { next, chain, .. } = next;
+        let TxPrefix(last) = prefix;
+        let mut at = chain.first;
+        for _ in 0..last.get() {
+            let Link::Next(following) = *at.entry(&links.next) else {
+                break;
+            };
+            at = following;
+        }
+        let rest = *at.entry(&links.next);
+        links.link(at, Link::End);
         mac.registers()
             .start_chain_mac_tx(Q::INDEX, *chain.first.entry(&links.addresses), program);
         *self.air = Air::Sending(chain);
-        *next = Next::Empty;
+        let rest = match rest {
+            Link::End => {
+                *next = Next::Empty;
+                TxNextNow::Empty(TxNextEmpty {
+                    next,
+                    _queue: PhantomData,
+                })
+            }
+            Link::Next(first) => {
+                let chain = Chain { first };
+                *next = Next::Ready(chain);
+                TxNextNow::Ready(TxNextReady {
+                    next,
+                    chain,
+                    _queue: PhantomData,
+                })
+            }
+        };
         (
             TxOnAir {
                 air: self.air,
                 chain,
                 _queue: PhantomData,
             },
-            TxNextEmpty {
-                next,
-                _queue: PhantomData,
-            },
+            rest,
         )
     }
 }
@@ -578,6 +622,31 @@ impl<'d, Q: TxQueue, K: TxDescriptorsKey<N>, const N: usize> TxOnAir<'d, Q, K, N
     }
 }
 
+/// What a settlement does with each frame of the ended chain: `decide`
+/// answers for its position; a kept frame is lent to `rewrite`, a released
+/// one given to `each`.
+pub struct TxSettlement<D, R, E> {
+    decide: D,
+    rewrite: R,
+    each: E,
+}
+
+impl<D, R, E> TxSettlement<D, R, E> {
+    /// The three answers of a settlement over `B`'s buffers.
+    pub fn new<B: Brand, const N: usize>(decide: D, rewrite: R, each: E) -> Self
+    where
+        D: FnMut(TxPosition<N>) -> TxFrameEnd,
+        R: FnMut(&mut Handle<B>, TxPosition<N>),
+        E: FnMut(Handle<B>, TxPosition<N>),
+    {
+        Self {
+            decide,
+            rewrite,
+            each,
+        }
+    }
+}
+
 /// The frames a settlement keeps, linked as it walks: none yet, or the
 /// first and the last.
 enum Kept<const N: usize> {
@@ -587,9 +656,11 @@ enum Kept<const N: usize> {
 
 impl<'d, Q: TxQueue, K: TxDescriptorsKey<N>, const N: usize> TxEnded<'d, Q, K, N> {
     /// Detach the queue, then walk the chain once, in its order: each frame
-    /// `decide` releases back to `each` with its position, and those it
-    /// keeps stay lent, linked in their order, first of the next chain
-    /// (before a prepared one). The air free.
+    /// `decide` releases back to `each` with its position; each it keeps is
+    /// reclaimed under the detach's proof, lent to `rewrite` by `&mut` for
+    /// its header (a Retry bit), and lent again at once, its descriptor
+    /// owned by the hardware again, linked in its order, first of the next
+    /// chain (before a prepared one). The air free.
     ///
     /// # Errors
     ///
@@ -597,15 +668,24 @@ impl<'d, Q: TxQueue, K: TxDescriptorsKey<N>, const N: usize> TxEnded<'d, Q, K, N
     /// the detach, which the hardware must not do; nothing given back, the
     /// air still ended (a later settlement detaches again), for the
     /// caller's indication; the stop's reset gives the chain back.
-    pub fn settle<'n, M: MacPlacement, const BYTES: usize>(
+    pub fn settle<'n, M: MacPlacement, D, R, E, const BYTES: usize>(
         self,
         next: TxNextNow<'n, Q, K, N>,
         mac: &mut WifiMacHal<'_, M>,
         links: &mut TxLinks<K, N>,
         arena: &Arena<K::Brand, BYTES>,
-        mut decide: impl FnMut(TxPosition<N>) -> TxFrameEnd,
-        mut each: impl FnMut(Handle<K::Brand>, TxPosition<N>),
-    ) -> TxSettled<'d, 'n, Q, K, N> {
+        settlement: TxSettlement<D, R, E>,
+    ) -> TxSettled<'d, 'n, Q, K, N>
+    where
+        D: FnMut(TxPosition<N>) -> TxFrameEnd,
+        R: FnMut(&mut Handle<K::Brand>, TxPosition<N>),
+        E: FnMut(Handle<K::Brand>, TxPosition<N>),
+    {
+        let TxSettlement {
+            mut decide,
+            mut rewrite,
+            mut each,
+        } = settlement;
         let detached = match detach_after_completion::<Q, M>(mac) {
             Ok(detached) => detached,
             Err(stuck) => return Err((stuck, self, next)),
@@ -623,6 +703,13 @@ impl<'d, Q: TxQueue, K: TxDescriptorsKey<N>, const N: usize> TxEnded<'d, Q, K, N
                     each(ended.reclaim(BufferIndex::of(buffer), Span::FULL), position);
                 }
                 TxFrameEnd::Kept => {
+                    let mut handle = ended.reclaim(BufferIndex::of(buffer), Span::FULL);
+                    rewrite(&mut handle, position);
+                    // The same buffer lent again: its descriptor's buffer
+                    // word stays as published, so the address is not
+                    // written; the hardware owns the descriptor again.
+                    let (_index, _address) = arena.lend(handle);
+                    buffer.entry(&links.descriptors.at).reown();
                     kept = match kept {
                         Kept::None => Kept::Chain {
                             first: buffer,

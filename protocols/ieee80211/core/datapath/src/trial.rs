@@ -5,9 +5,10 @@
 //! port's device keeps nothing of the engine's.
 
 use oer_portable_bounded::Length;
+use oer_protocols_ieee80211_contracts_port::data::FrameSet;
 use oer_protocols_ieee80211_contracts_port::trial::{
-    AirNow, CHAIN, EmptyNext, EndedChain, FrameEnd, FreeAir, NextNow, OnAirChain, OneQueuePort,
-    Position, QueueNow, Settled,
+    AirNow, CHAIN, EmptyNext, EndedChain, FreeAir, NextNow, OnAirChain, OneQueuePort, Position,
+    QueueNow, Settled,
 };
 
 /// What the engine needs of a frame when it ends: the MSDU it carried and
@@ -37,9 +38,12 @@ impl Flights {
         length: Length::constant::<0>(),
     };
 
-    /// The facts of the frame at `position`, if the chain holds it.
-    pub fn at(&self, position: Position) -> Option<InFlight> {
-        (position.get() < self.length.get()).then(|| position.read(&self.frames))
+    /// Each frame with its position, in the chain's order.
+    pub fn entries(&self) -> impl Iterator<Item = (Position, InFlight)> {
+        Position::every()
+            .into_iter()
+            .zip(self.frames)
+            .take(self.length.get())
     }
 
     /// The chain's frames.
@@ -83,10 +87,24 @@ impl Book {
     };
 }
 
+/// The air takes the next chain's first frame as a single: the book's
+/// air is that frame, its next the rest, from position zero.
+fn sent_single(book: &mut Book) {
+    let mut air = Flights::EMPTY;
+    let mut rest = Flights::EMPTY;
+    for (_, flight) in book.next.entries() {
+        let into = if air.is_empty() { &mut air } else { &mut rest };
+        into.push(flight);
+    }
+    book.air = air;
+    book.next = rest;
+}
+
 /// What an offer did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Offered {
-    /// Prepared as the next chain and sent at once: the air was free.
+    /// Prepared as the next chain and its first frame sent at once: the air
+    /// was free.
     Sent,
     /// Prepared as the next chain; the air holds a chain.
     Prepared,
@@ -94,8 +112,9 @@ pub enum Offered {
     Waits,
 }
 
-/// Offer `frames` as the next chain: prepared if none is, and sent if the
-/// air is free. Frames past [`CHAIN`] stay in the iterator, the caller's.
+/// Offer `frames` as the next chain: prepared if none is, and its first
+/// frame sent as a single if the air is free. Frames past [`CHAIN`] stay
+/// in the iterator, the caller's.
 pub fn offer<P, I>(port: &mut P, book: &mut Book, frames: &mut I) -> Offered
 where
     P: OneQueuePort,
@@ -126,9 +145,8 @@ where
     book.next = prepared;
     match air {
         AirNow::Free(free) => {
-            let (_on_air, _empty) = free.send(ready, &mut tools);
-            book.air = book.next;
-            book.next = Flights::EMPTY;
+            let (_on_air, _rest) = free.send(ready, Position::FIRST, &mut tools);
+            sent_single(book);
             Offered::Sent
         }
         AirNow::OnAir(_) | AirNow::Ended(_) => Offered::Prepared,
@@ -140,23 +158,46 @@ where
 pub enum Turned {
     /// No chain on the air and none prepared.
     Idle,
-    /// A chain on the air.
+    /// A frame on the air.
     OnAir,
-    /// The chain ended and was settled; the next, if any, sent.
+    /// The chain ended and was settled; the next frame, if any, sent.
     Settled,
     /// The hardware held the ended chain: nothing came back.
     Held,
 }
 
-/// One turn of the queue: an end asked for, an ended chain settled (each
-/// frame `delivered` names back to `each` with its facts, the others kept
-/// first of the next chain), and a prepared chain sent on the free air.
-pub fn turn<P: OneQueuePort>(
+/// What a turn gives its caller.
+pub struct Ends<D, R, B> {
+    /// Whether a frame of the book was delivered.
+    pub delivered: D,
+    /// A kept frame's body, to mark for its retry.
+    pub retry: R,
+    /// A released body, which goes up without a position.
+    pub body: B,
+}
+
+/// One turn of the queue: an end asked for, an ended chain settled (the
+/// frames `delivered` names released, their facts to `done` once the
+/// settlement gave the bodies, the others
+/// kept first of the next chain, each lent to `retry`), and the prepared
+/// chain's first frame sent as a single on the free air.
+pub fn turn<P, D, R, B>(
     port: &mut P,
     book: &mut Book,
-    delivered: impl Fn(InFlight) -> bool,
-    mut each: impl FnMut(P::Body, InFlight),
-) -> Turned {
+    ends: Ends<D, R, B>,
+    mut done: impl FnMut(InFlight),
+) -> Turned
+where
+    P: OneQueuePort,
+    D: Fn(InFlight) -> bool,
+    R: FnMut(&mut P::Body),
+    B: FnMut(P::Body),
+{
+    let Ends {
+        delivered,
+        mut retry,
+        body,
+    } = ends;
     let QueueNow {
         mut tools,
         air,
@@ -166,9 +207,8 @@ pub fn turn<P: OneQueuePort>(
         AirNow::Free(free) => {
             return match next {
                 NextNow::Ready(ready) => {
-                    let (_on_air, _empty) = free.send(ready, &mut tools);
-                    book.air = book.next;
-                    book.next = Flights::EMPTY;
+                    let (_on_air, _rest) = free.send(ready, Position::FIRST, &mut tools);
+                    sent_single(book);
                     Turned::OnAir
                 }
                 NextNow::Empty(_) => Turned::Idle,
@@ -180,36 +220,38 @@ pub fn turn<P: OneQueuePort>(
         },
         AirNow::Ended(ended) => ended,
     };
-    let air = book.air;
+    // The book's answer for every position of the air: kept unless
+    // delivered.
+    let mut kept_bits = 0_u64;
     let mut kept = Flights::EMPTY;
-    let settled = ended.settle(
+    let mut released = Flights::EMPTY;
+    for (position, flight) in book.air.entries() {
+        if delivered(flight) {
+            released.push(flight);
+        } else {
+            kept_bits |= 1_u64.wrapping_shl(u32::from(position.to_u8()));
+            kept.push(flight);
+        }
+    }
+    match ended.settle(
         next,
         &mut tools,
-        |position| match air.at(position) {
-            Some(flight) if !delivered(flight) => {
-                kept.push(flight);
-                FrameEnd::Kept
-            }
-            Some(_) | None => FrameEnd::Released,
-        },
-        |body, position| each(body, air.at(position).unwrap_or_default()),
-    );
-    match settled {
+        FrameSet::from_bits(kept_bits),
+        |body, _| retry(body),
+        body,
+    ) {
         Settled::Free(free, next) => {
-            for position in 0..book.next.len() {
-                if let Some(flight) = Position::new(position)
-                    .ok()
-                    .and_then(|position| book.next.at(position))
-                {
-                    kept.push(flight);
-                }
+            for (_, flight) in released.entries() {
+                done(flight);
+            }
+            for (_, flight) in book.next.entries() {
+                kept.push(flight);
             }
             book.next = kept;
             book.air = Flights::EMPTY;
             if let NextNow::Ready(ready) = next {
-                let (_on_air, _empty) = free.send(ready, &mut tools);
-                book.air = book.next;
-                book.next = Flights::EMPTY;
+                let (_on_air, _rest) = free.send(ready, Position::FIRST, &mut tools);
+                sent_single(book);
             }
             Turned::Settled
         }
@@ -222,10 +264,11 @@ mod tests {
     extern crate std;
     use std::vec::Vec;
 
-    use super::{Book, InFlight, Offered, Turned, offer, turn};
+    use super::{Book, Ends, InFlight, Offered, Turned, offer, turn};
+    use oer_protocols_ieee80211_contracts_port::data::FrameSet;
     use oer_protocols_ieee80211_contracts_port::trial::{
-        AirNow, EmptyNext, EndedChain, FrameAt, FrameEnd, FreeAir, NextNow, OnAirChain,
-        OneQueuePort, Position, QueueNow, QueueOf, Settled,
+        AirNow, EmptyNext, EndedChain, FrameAt, FreeAir, NextNow, OnAirChain, OneQueuePort,
+        Position, QueueNow, QueueOf, Settled,
     };
 
     /// What the model's hardware does with the chain on the air.
@@ -246,12 +289,13 @@ mod tests {
         Ended(Vec<u8>),
     }
 
-    /// The model's port: the queue as plain data.
+    /// The model's port: the queue as plain data, the next chain empty
+    /// when it holds no body.
     struct Model {
         air: Air,
-        next: Option<Vec<u8>>,
+        next: Vec<u8>,
         hardware: Hardware,
-        sends: usize,
+        sends: Vec<Vec<u8>>,
         indications: usize,
     }
 
@@ -262,6 +306,14 @@ mod tests {
     struct Ended;
     struct Empty;
     struct Ready;
+
+    fn next_now(model: &Model) -> NextNow<Empty, Ready> {
+        if model.next.is_empty() {
+            NextNow::Empty(Empty)
+        } else {
+            NextNow::Ready(Ready)
+        }
+    }
 
     impl OneQueuePort for Model {
         type Body = u8;
@@ -282,10 +334,7 @@ mod tests {
                 Air::Sending(_) => AirNow::OnAir(OnAir),
                 Air::Ended(_) => AirNow::Ended(Ended),
             };
-            let next = match self.next {
-                None => NextNow::Empty(Empty),
-                Some(_) => NextNow::Ready(Ready),
-            };
+            let next = next_now(self);
             QueueNow {
                 tools: Tools(self),
                 air,
@@ -303,7 +352,7 @@ mod tests {
             first: u8,
             rest: impl Iterator<Item = u8>,
         ) -> Ready {
-            tools.0.next = Some(core::iter::once(first).chain(rest).collect());
+            tools.0.next = core::iter::once(first).chain(rest).collect();
             Ready
         }
     }
@@ -312,10 +361,18 @@ mod tests {
         type Ready = Ready;
         type OnAir = OnAir;
         type Empty = Empty;
-        fn send(self, _: Ready, tools: &mut Tools<'_>) -> (OnAir, Empty) {
-            tools.0.air = Air::Sending(tools.0.next.take().unwrap_or_default());
-            tools.0.sends += 1;
-            (OnAir, Empty)
+        fn send(
+            self,
+            _: Ready,
+            through: Position,
+            tools: &mut Tools<'_>,
+        ) -> (OnAir, NextNow<Empty, Ready>) {
+            let model = &mut *tools.0;
+            let cut = through.get().saturating_add(1).min(model.next.len());
+            let prefix: Vec<u8> = model.next.drain(..cut).collect();
+            model.sends.push(prefix.clone());
+            model.air = Air::Sending(prefix);
+            (OnAir, next_now(model))
         }
     }
 
@@ -342,8 +399,9 @@ mod tests {
             self,
             next: NextNow<Empty, Ready>,
             tools: &mut Tools<'_>,
-            mut decide: impl FnMut(Position) -> FrameEnd,
-            mut each: impl FnMut(u8, Position),
+            kept: FrameSet,
+            mut rewrite: impl FnMut(&mut u8, Position),
+            mut each: impl FnMut(u8),
         ) -> Settled<Free, Self, NextNow<Empty, Ready>> {
             let model = &mut *tools.0;
             if model.hardware == Hardware::Sticks {
@@ -353,32 +411,27 @@ mod tests {
             let Air::Ended(chain) = core::mem::replace(&mut model.air, Air::Free) else {
                 return Settled::Held(self, next);
             };
-            let mut kept = Vec::new();
-            for (position, body) in chain.into_iter().enumerate() {
-                let position = Position::new(position).unwrap();
-                match decide(position) {
-                    FrameEnd::Released => each(body, position),
-                    FrameEnd::Kept => kept.push(body),
+            let mut stays = Vec::new();
+            for (position, mut body) in Position::every().into_iter().zip(chain) {
+                if kept.contains(position.to_u8()) {
+                    rewrite(&mut body, position);
+                    stays.push(body);
+                } else {
+                    each(body);
                 }
             }
-            if !kept.is_empty() {
-                kept.extend(model.next.take().unwrap_or_default());
-                model.next = Some(kept);
-            }
-            let next = match model.next {
-                Some(_) => NextNow::Ready(Ready),
-                None => NextNow::Empty(Empty),
-            };
-            Settled::Free(Free, next)
+            stays.append(&mut model.next);
+            model.next = stays;
+            Settled::Free(Free, next_now(model))
         }
     }
 
     fn model() -> Model {
         Model {
             air: Air::Free,
-            next: None,
+            next: Vec::new(),
             hardware: Hardware::Sends,
-            sends: 0,
+            sends: Vec::new(),
             indications: 0,
         }
     }
@@ -390,74 +443,82 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_chain_goes_and_each_frame_s_facts_come_back_by_its_position() {
-        let mut port = model();
-        let mut book = Book::EMPTY;
-        let mut back = Vec::new();
-        assert_eq!(
-            turn(&mut port, &mut book, |_| true, |_, _| {}),
-            Turned::Idle
-        );
-        let mut frames = [(9, flight(1)), (10, flight(2)), (11, flight(3))].into_iter();
-        assert_eq!(offer(&mut port, &mut book, &mut frames), Offered::Sent);
-        assert_eq!(
-            turn(&mut port, &mut book, |_| true, |_, _| {}),
-            Turned::OnAir
-        );
-        port.hardware = Hardware::Ends;
-        assert_eq!(
-            turn(
-                &mut port,
-                &mut book,
-                |_| true,
-                |body, f| back.push((body, f))
-            ),
-            Turned::Settled
-        );
-        assert_eq!(back, [(9, flight(1)), (10, flight(2)), (11, flight(3))]);
-        assert_eq!(
-            turn(&mut port, &mut book, |_| true, |_, _| {}),
-            Turned::Idle
-        );
+    /// What a turn gave back: the bodies, the facts, the bodies marked.
+    #[derive(Default)]
+    struct Back {
+        bodies: Vec<u8>,
+        facts: Vec<InFlight>,
+    }
+
+    fn turn_all(port: &mut Model, book: &mut Book, back: &mut Back) -> Turned {
+        let Back { bodies, facts } = back;
+        turn(
+            port,
+            book,
+            Ends {
+                delivered: |_| true,
+                retry: |_: &mut u8| {},
+                body: |body| bodies.push(body),
+            },
+            |f| facts.push(f),
+        )
     }
 
     #[test]
-    fn frames_not_delivered_are_kept_first_of_the_next_chain_with_their_facts() {
+    fn a_prepared_chain_goes_a_single_a_send_and_each_fact_comes_back() {
         let mut port = model();
         let mut book = Book::EMPTY;
-        let mut back = Vec::new();
+        let mut back = Back::default();
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Idle);
         let mut frames = [(9, flight(1)), (10, flight(2)), (11, flight(3))].into_iter();
         assert_eq!(offer(&mut port, &mut book, &mut frames), Offered::Sent);
-        // Prepared while the first is on the air.
-        let mut later = [(12, flight(4))].into_iter();
-        assert_eq!(offer(&mut port, &mut book, &mut later), Offered::Prepared);
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::OnAir);
+        port.hardware = Hardware::Ends;
+        for _ in 0..3 {
+            assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Settled);
+        }
+        assert_eq!(port.sends, [[9], [10], [11]], "one frame a publication");
+        assert_eq!(back.bodies, [9, 10, 11]);
+        assert_eq!(back.facts, [flight(1), flight(2), flight(3)]);
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Idle);
+    }
+
+    #[test]
+    fn a_frame_not_delivered_is_marked_and_kept_first_of_the_next_chain() {
+        let mut port = model();
+        let mut book = Book::EMPTY;
+        let mut frames = [(9, flight(1)), (10, flight(2))].into_iter();
+        assert_eq!(offer(&mut port, &mut book, &mut frames), Offered::Sent);
         let mut third = [(13, flight(5))].into_iter();
         assert_eq!(offer(&mut port, &mut book, &mut third), Offered::Waits);
         assert_eq!(third.next(), Some((13, flight(5))), "the caller's still");
         port.hardware = Hardware::Ends;
+        let mut bodies = Vec::new();
+        let mut facts = Vec::new();
         assert_eq!(
             turn(
                 &mut port,
                 &mut book,
-                |f| f.msdu != 2,
-                |body, f| back.push((body, f))
+                Ends {
+                    delivered: |f: InFlight| f.msdu != 1,
+                    retry: |body: &mut u8| *body |= 0x80,
+                    body: |body| bodies.push(body),
+                },
+                |f| facts.push(f),
             ),
             Turned::Settled
         );
-        assert_eq!(back, [(9, flight(1)), (11, flight(3))]);
-        assert_eq!(port.sends, 2, "the next chain went at once");
-        back.clear();
+        assert!(bodies.is_empty() && facts.is_empty(), "nothing delivered");
         assert_eq!(
-            turn(
-                &mut port,
-                &mut book,
-                |_| true,
-                |body, f| back.push((body, f))
-            ),
-            Turned::Settled
+            port.sends,
+            [Vec::from([9]), Vec::from([9 | 0x80])],
+            "sent again, marked"
         );
-        assert_eq!(back, [(10, flight(2)), (12, flight(4))]);
+        let mut back = Back::default();
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Settled);
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Settled);
+        assert_eq!(back.bodies, [9 | 0x80, 10]);
+        assert_eq!(back.facts, [flight(1), flight(2)]);
     }
 
     #[test]
@@ -467,17 +528,12 @@ mod tests {
         let mut one = [(9, flight(1))].into_iter();
         assert_eq!(offer(&mut port, &mut book, &mut one), Offered::Sent);
         port.hardware = Hardware::Sticks;
-        let mut back = Vec::new();
-        assert_eq!(
-            turn(
-                &mut port,
-                &mut book,
-                |_| true,
-                |body, f| back.push((body, f))
-            ),
-            Turned::Held
+        let mut back = Back::default();
+        assert_eq!(turn_all(&mut port, &mut book, &mut back), Turned::Held);
+        assert!(
+            back.bodies.is_empty() && back.facts.is_empty(),
+            "nothing given"
         );
-        assert!(back.is_empty(), "nothing given");
         assert_eq!(port.indications, 1);
         assert!(matches!(port.air, Air::Ended(_)));
     }

@@ -8,7 +8,7 @@
 
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::device::{
     TxAirNow, TxDescriptorsKey, TxEnded, TxFrameEnd, TxFree, TxLaid, TxLinks, TxNextEmpty,
-    TxNextNow, TxNextReady, TxOnAir, TxQueueDevice, lay_out,
+    TxNextNow, TxNextReady, TxOnAir, TxPosition, TxPrefix, TxQueueDevice, TxSettlement, lay_out,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::{TxHoldRefused, TxMpdu};
 use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
@@ -17,11 +17,13 @@ use oer_chips_esp32s31_hal::radio::ieee80211::registers::{
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::TxQueue;
+use oer_portable_bounded::Index;
 use oer_portable_hand_over::LatchRaise;
 use oer_portable_memory::arena::{Arena, Handle};
+use oer_protocols_ieee80211_contracts_port::data::FrameSet;
 use oer_protocols_ieee80211_contracts_port::trial::{
-    AirNow, CHAIN, EmptyNext, EndedChain, FrameAt, FrameEnd, FreeAir, NextNow, OnAirChain,
-    OneQueuePort, Position, QueueNow, QueueOf, Settled,
+    AirNow, CHAIN, EmptyNext, EndedChain, FrameAt, FreeAir, NextNow, OnAirChain, OneQueuePort,
+    Position, QueueNow, QueueOf, Settled,
 };
 
 use crate::{Indicated, Indication};
@@ -246,10 +248,15 @@ where
     fn send(
         self,
         PortReady(next): Self::Ready,
+        through: Position,
         tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>,
-    ) -> (Self::OnAir, Self::Empty) {
-        let (on_air, empty) = self.0.send(next, tools.mac, tools.links, tools.program);
-        (PortOnAir(on_air), PortEmpty(empty))
+    ) -> (Self::OnAir, NextNow<Self::Empty, Self::Ready>) {
+        // A position past the chain's last buffer is the whole chain.
+        let prefix = TxPrefix::through(Index::clamped(through.get()));
+        let (on_air, rest) = self
+            .0
+            .send(next, prefix, tools.mac, tools.links, tools.program);
+        (PortOnAir(on_air), next_of(rest))
     }
 }
 
@@ -286,8 +293,9 @@ where
         self,
         next: NextNow<Self::Empty, Self::Ready>,
         tools: &mut Tools<'p, 'm, K, M, SIZE, N, BYTES>,
-        mut decide: impl FnMut(Position) -> FrameEnd,
-        mut each: impl FnMut(Self::Body, Position),
+        kept: FrameSet,
+        mut rewrite: impl FnMut(&mut Self::Body, Position),
+        mut each: impl FnMut(Self::Body),
     ) -> Settled<Self::Free, Self, NextNow<Self::Empty, Self::Ready>> {
         const {
             if N > CHAIN {
@@ -299,11 +307,19 @@ where
             tools.mac,
             tools.links,
             tools.arena,
-            |position| match decide(position.widen()) {
-                FrameEnd::Released => TxFrameEnd::Released,
-                FrameEnd::Kept => TxFrameEnd::Kept,
-            },
-            |handle, position| each(handle, position.widen()),
+            TxSettlement::new(
+                |position: TxPosition<N>| {
+                    if kept.contains(position.widen::<CHAIN>().to_u8()) {
+                        TxFrameEnd::Kept
+                    } else {
+                        TxFrameEnd::Released
+                    }
+                },
+                |handle: &mut Handle<ArenaOf<K, N>>, position: TxPosition<N>| {
+                    rewrite(handle, position.widen());
+                },
+                |handle, _| each(handle),
+            ),
         ) {
             Ok((free, next)) => Settled::Free(PortFree(free), next_of(next)),
             Err((fault, ended, next)) => {

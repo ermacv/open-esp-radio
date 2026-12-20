@@ -10,6 +10,8 @@
 
 use oer_portable_bounded::Index;
 
+use crate::data::FrameSet;
+
 /// The positions a chain may hold: the frames of a
 /// [`FrameSet`](crate::data::FrameSet).
 pub const CHAIN: usize = 64;
@@ -24,15 +26,6 @@ pub struct FrameAt {
     pub at: usize,
     /// The MPDU's bytes.
     pub length: usize,
-}
-
-/// What a settlement does with a frame of the ended chain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrameEnd {
-    /// Its body comes back.
-    Released,
-    /// It stays the port's, first of the next chain, in its order.
-    Kept,
 }
 
 /// The queue's air now.
@@ -167,8 +160,16 @@ pub trait FreeAir<T> {
     type OnAir;
     /// The next chain's view after a send.
     type Empty;
-    /// Put the prepared chain on the air.
-    fn send(self, next: Self::Ready, tools: &mut T) -> (Self::OnAir, Self::Empty);
+    /// Put the frames of the prepared chain through position `through` on
+    /// the air as one PPDU (`FIRST` for a single, a prefix for an
+    /// aggregate; past the chain's end, the whole chain): the rest stays
+    /// prepared, from position zero.
+    fn send(
+        self,
+        next: Self::Ready,
+        through: Position,
+        tools: &mut T,
+    ) -> (Self::OnAir, NextNow<Self::Empty, Self::Ready>);
 }
 
 /// The transition of a chain on the air.
@@ -193,14 +194,16 @@ pub trait EndedChain<T>: Sized {
     type Empty;
     /// The view of the prepared next chain.
     type Ready;
-    /// Walk the chain once, in its order: each frame `decide` releases back
-    /// to `each` with its position; those it keeps become the next chain's
-    /// first frames, in their order, before a prepared chain.
+    /// Walk the chain once, in its order: each frame whose position is not
+    /// in `kept` comes back to `each`; each kept one is lent to `rewrite`
+    /// with its position (its header: a Retry bit) and becomes, in its
+    /// order, one of the next chain's first frames, before a prepared chain.
     fn settle(
         self,
         next: NextNow<Self::Empty, Self::Ready>,
         tools: &mut T,
-        decide: impl FnMut(Position) -> FrameEnd,
-        each: impl FnMut(Self::Body, Position),
+        kept: FrameSet,
+        rewrite: impl FnMut(&mut Self::Body, Position),
+        each: impl FnMut(Self::Body),
     ) -> Settled<Self::Free, Self, NextNow<Self::Empty, Self::Ready>>;
 }

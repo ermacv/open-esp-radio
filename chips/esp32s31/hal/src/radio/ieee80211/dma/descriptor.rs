@@ -235,6 +235,13 @@ impl TxDescriptor {
             .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
     }
 
+    /// Gives the descriptor to the hardware again: the control word as it
+    /// stands, its owner bit set. The buffer and link words stay.
+    #[inline]
+    pub(crate) fn reown(&self) {
+        self.0.control().write(self.word0().with_tx_owned());
+    }
+
     /// Returns all three words to zero: no buffer, no link, not owned.
     #[inline]
     pub(crate) fn clear(&self) {
