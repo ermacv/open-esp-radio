@@ -164,3 +164,14 @@ fn a_duplicate_console_is_a_typed_root_failure_and_retains_the_first_owner() {
     assert_eq!(first[0], 0x42, "the original owner remains installed");
     assert_eq!(second[0], 0, "the refused owner is never used");
 }
+
+#[test]
+fn an_early_record_waits_ten_milliseconds_at_the_fastest_cpu_and_eight_times_that_at_the_crystal() {
+    // The patience is ten milliseconds of the 320 MHz CPU.
+    assert_eq!(
+        u64::from(super::EARLY_PATIENCE.get()),
+        320_000_000 / 1_000 * 10
+    );
+    // On the 40 MHz crystal the same cycles last eight times longer.
+    assert_eq!(super::EARLY_RECORD_LONGEST.as_micros(), 80_000);
+}
