@@ -1044,6 +1044,7 @@ async fn worker(
                             ended: burst.ended,
                             acknowledged: burst.acknowledged,
                             reclaimed: burst.reclaimed,
+                            owned_after_end: burst.owned_after_end,
                         }),
                         Err((phase, index)) => {
                             answer(id, || {
@@ -1116,6 +1117,7 @@ async fn worker(
                         ended,
                         acknowledged,
                         reclaimed,
+                        owned_after_end: 0,
                     }),
                     Some((phase, index)) => {
                         answer(id, || {

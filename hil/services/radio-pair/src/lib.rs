@@ -982,6 +982,10 @@ pub enum Bursted {
         /// sender aborted its queue and took each back, and the burst went
         /// on with the next.
         reclaimed: u16,
+        /// TRIAL (tasks/701): the frames whose descriptor's control word
+        /// still read `TX_OWNED` after their completion (`linked-chain`
+        /// alone reads it; zero elsewhere).
+        owned_after_end: u16,
     },
     Failed(Failure),
     Refused(Refusal),

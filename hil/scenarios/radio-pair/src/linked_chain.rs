@@ -1,4 +1,4 @@
-//! `linked-chain` (tasks/701, the third trial): the sender built with
+//! `linked-chain` (tasks/701, the trial of 94fd658e): the sender built with
 //! `linked-chain` sends its frames to the receiver as chains of linked
 //! buffers through the HAL's queue device. Each boot: one chain of one
 //! frame, then one chain of three, each burst inside its own receive
@@ -41,6 +41,7 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
                 ended,
                 acknowledged,
                 reclaimed,
+                ..
             },
         ) => {
             if *ended == frames

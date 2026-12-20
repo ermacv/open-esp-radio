@@ -54,8 +54,12 @@ pub struct Book<H, const CAP: usize> {
 pub enum Filled<H, const CAP: usize> {
     /// The frame waits in this slot.
     Waits(Index<CAP>),
-    /// The next slot holds a frame: the handle back.
+    /// The next slot holds a waiting frame: the frame back.
     Full(H),
+    /// The next slot is the own slot of the oldest frame on the air, which
+    /// keeps its place in the order until its chain settles: the frame
+    /// back.
+    OnAir(H),
 }
 
 /// Whether a frame joins a publication.
@@ -86,7 +90,8 @@ pub enum Outcome {
     /// The peer acknowledged it.
     Delivered,
     /// It was kept for another send, and its own slot holds a younger
-    /// frame the book took while it was on the air: it is not sent again.
+    /// frame: it is not sent again. The fill's rule excludes it (the
+    /// oldest frame on the air keeps its slot); handled, not reached.
     NoRoom,
     /// The engine withdrew it before it was sent.
     Withdrawn,
@@ -122,9 +127,23 @@ impl<H, const CAP: usize> Book<H, CAP> {
             .map(move |step| next.advance(step.get()))
     }
 
-    /// `frame` waits, the youngest, its record made here.
-    pub fn fill(&mut self, msdu: u16, sequence: u16, frame: H) -> Filled<H, CAP> {
+    /// `frame` waits, the youngest, its record made here, unless the next
+    /// slot is taken: by a waiting frame, or as the own slot of the oldest
+    /// frame on `port`'s air, which the air names.
+    pub fn fill<P>(&mut self, port: &mut P, msdu: u16, sequence: u16, frame: H) -> Filled<H, CAP>
+    where
+        P: OneQueuePort<Record<CAP>, Frame = H>,
+    {
         let at = self.next;
+        let (_access, air) = port.queue();
+        let oldest = match air {
+            AirNow::Free(_) => None,
+            AirNow::OnAir(chain) => Some(chain.first()),
+            AirNow::Ended(chain) => Some(chain.first()),
+        };
+        if oldest.is_some_and(|oldest| oldest.slot == at) {
+            return Filled::OnAir(frame);
+        }
         let slot = at.slot(&mut self.slots);
         match slot {
             Slot::Free => {

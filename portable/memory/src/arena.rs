@@ -176,12 +176,20 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
 
     /// The CPU's bytes of a held buffer, to write: its handle's span.
     pub fn bytes_mut<'h>(&self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
-        let start = self.cpu_start(handle.index, handle.span);
+        self.span_mut(handle.index, handle.span)
+    }
+
+    /// The bytes `span` of buffer `index`, whose handle the caller borrows
+    /// unique for `'h`.
+    fn span_mut<'h>(&self, index: u16, span: Span<B>) -> &'h mut [u8] {
+        let start = self.cpu_start(index, span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
-        // SAFETY: as `bytes`; the slice lives while `handle` is borrowed
-        // unique, so no other slice of the same bytes exists meanwhile.
+        // SAFETY: as `bytes`, for the handle of buffer `index` that both
+        // callers borrow unique for `'h`; `span` lies between the floor and
+        // the buffer's end (`Span`), so no other slice of the same bytes
+        // exists meanwhile.
         unsafe {
-            core::slice::from_raw_parts_mut(start, handle.span.len())
+            core::slice::from_raw_parts_mut(start, span.len())
         }
     }
 
@@ -225,13 +233,50 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
         )
     }
 
-    /// The address of a held buffer's first CPU byte (its span's start),
-    /// for the hardware to read once the buffer is lent: data, no right.
-    /// Nothing is lent; a descriptor that names this address is read by the
-    /// hardware only while the buffer is lent, which takes the handle.
-    pub fn address(&self, handle: &Handle<B>) -> DmaWindowAddress<B::Window> {
-        let offset = buffer_offset::<B>(handle.index).wrapping_add(u32::from(handle.span.start));
-        self.at.byte_within(offset)
+    /// The address of buffer `index`'s floor byte, the first byte of a
+    /// fresh handle's span, among the brand's `N = COUNT` buffers: data, no
+    /// right. The same for the buffer's whole life, so a descriptor of one
+    /// buffer is given it once; the hardware reads there only while the
+    /// buffer is lent, which takes the handle.
+    pub fn floor_address<const N: usize>(
+        &self,
+        index: oer_portable_bounded::Index<N>,
+    ) -> DmaWindowAddress<B::Window> {
+        let index = BufferIndex::<B>::of(index).index;
+        self.at
+            .byte_within(buffer_offset::<B>(index).wrapping_add(B::FLOOR as u32))
+    }
+
+    /// The CPU's bytes of a held buffer from its floor to its end, whatever
+    /// its handle's span: a buffer whose whole is laid out by its holder.
+    pub fn whole_mut<'h>(&self, handle: &'h mut Handle<B>) -> &'h mut [u8] {
+        self.span_mut(handle.index, Span::FULL)
+    }
+
+    /// The `K` bytes at `AT` above a held buffer's floor, as an array: a
+    /// field of fixed place and size, both checked against the buffer's
+    /// where this is built.
+    pub fn at_mut<'h, const AT: usize, const K: usize>(
+        &self,
+        handle: &'h mut Handle<B>,
+    ) -> &'h mut [u8; K] {
+        const {
+            if B::FLOOR + AT + K > B::SIZE {
+                panic!("a buffer's field lies inside the buffer")
+            }
+        }
+        let start = self.cpu_start(handle.index, Span::FULL).wrapping_add(AT);
+        #[expect(unsafe_code, reason = "a held buffer's field as an array")]
+        // SAFETY: as `bytes_mut`: `handle` is the one handle of its buffer,
+        // which the hardware does not touch while a handle exists; the `K`
+        // bytes at `FLOOR + AT` lie in buffer `index < COUNT` (`FLOOR + AT +
+        // K <= SIZE`, checked above at monomorphization), inside the
+        // `'static` place; `[u8; K]` has alignment one; the reference lives
+        // while `handle` is borrowed unique, so no other slice of these
+        // bytes exists meanwhile.
+        unsafe {
+            &mut *start.cast::<[u8; K]>()
+        }
     }
 
     /// The handle of a released buffer, with the release's span.

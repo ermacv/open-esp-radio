@@ -10,7 +10,7 @@ use oer_portable_memory::zeroed::ZeroedStatic;
 use oer_tools_test_journal::{AsWritten, Direction, JournalLog};
 
 use super::{
-    TxAborted, TxAirNow, TxDescriptorsKey, TxFrames, TxLaidMpdu, TxLanes, TxPublication,
+    TxAborted, TxAirNow, TxDescriptorsKey, TxFrames, TxLaid, TxLaidMpdu, TxLanes, TxPublication,
     TxQueueDevice,
 };
 use crate::layouts::{DmaRef, WifiTxMetadataEntry};
@@ -23,7 +23,7 @@ use crate::radio::ieee80211::registers::{
     MacTxAbortCause, MacTxControlFrame, MacTxDetachStuck, MacTxProgram, MacTxProtection,
 };
 use crate::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
-use crate::radio::ieee80211::tx_queue::{Queue2, TxIdle, TxQueues, TxStopReset};
+use crate::radio::ieee80211::tx_queue::{Queue1, Queue2, TxIdle, TxQueues, TxStopReset};
 use crate::radio::phy::registers::journal::RadioMemories;
 use crate::types::MacTxQueueIndex;
 
@@ -116,7 +116,7 @@ macro_rules! brand {
 /// A frame's record as the sender keeps it: its number.
 type Record = u16;
 type Lanes<K> = TxLanes<K, Record, COUNT>;
-type Device = TxQueueDevice<Queue2, COUNT>;
+type Device = TxQueueDevice<Queue2, Record>;
 
 struct Bench<K: TxDescriptorsKey<COUNT>> {
     lanes: Occupied<'static, Lanes<K>>,
@@ -132,7 +132,9 @@ where
 {
     let (arena, fresh) = Arena::<K::Brand, BYTES>::claim().unwrap();
     let lanes: &'static mut MaybeUninit<Lanes<K>> = Box::leak(Box::new(MaybeUninit::uninit()));
-    let lanes = Lanes::<K>::claim::<HostDma>(lanes).ok().unwrap();
+    let lanes = Lanes::<K>::claim::<HostDma, BYTES>(lanes, &arena)
+        .ok()
+        .unwrap();
     let place: &'static mut MaybeUninit<Device> = Box::leak(Box::new(MaybeUninit::uninit()));
     let TxQueues { two, .. } = TxQueues::opened();
     Bench {
@@ -175,7 +177,7 @@ fn laid<K: TxDescriptorsKey<COUNT>>(
     lanes: &Lanes<K>,
     arena: &Arena<K::Brand, BYTES>,
     handles: Vec<Handle<K::Brand>>,
-) -> Vec<(Handle<K::Brand>, Record)> {
+) -> Vec<(TxLaid<K::Brand>, Record)> {
     handles
         .into_iter()
         .zip(0..)
@@ -185,16 +187,11 @@ fn laid<K: TxDescriptorsKey<COUNT>>(
                 length: MPDU,
                 hardware_mic_length: 0,
             };
-            lanes
-                .lay_out(
-                    arena,
-                    &mut handle,
-                    mpdu,
-                    TxEntry::default(),
-                    TxCapacity::Minimal,
-                )
+            let laid = lanes
+                .lay(arena, handle, mpdu, TxEntry::default(), TxCapacity::Minimal)
+                .ok()
                 .unwrap();
-            (handle, record)
+            (laid, record)
         })
         .collect()
 }
@@ -222,7 +219,7 @@ fn reset() -> TxStopReset {
 use oer_portable_mmio::LayoutWord;
 
 #[test]
-fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_each_back_in_order() {
+fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_each_back() {
     brand!(sixty_four);
     let Bench {
         mut lanes,
@@ -230,8 +227,14 @@ fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_eac
         arena,
         handles,
     } = bench::<sixty_four::Key>();
+    // The claim wrote each descriptor's buffer word, its buffer's floor,
+    // once for the table's life.
+    for (at, (control, buffer, next)) in words(&lanes).iter().enumerate() {
+        assert_eq!((*control, *next), (0, 0));
+        assert_eq!(*buffer, ARENA_BASE + (at * SIZE) as u32);
+    }
     let frames = laid(&lanes, &arena, handles);
-    // The layout wrote each descriptor's own two words, no link.
+    // The layout wrote each descriptor's control word, no link.
     let before = words(&lanes);
     for (at, (control, buffer, next)) in before.iter().enumerate() {
         assert_ne!(*control, 0);
@@ -289,8 +292,8 @@ fn a_send_of_64_frames_writes_one_link_word_a_frame_and_the_settlement_gives_eac
         }
         assert!(
             ended
-                .settle(mac, &mut lanes, &arena, |handle, record| back
-                    .push((handle, record)))
+                .settle(mac, &mut lanes, &arena, |laid, record| back
+                    .push((laid.into_handle(), record)))
                 .is_ok()
         );
     });
@@ -351,25 +354,18 @@ fn a_stuck_detach_gives_nothing_back_and_the_stop_gives_every_frame_with_its_rec
         };
         let (ended, _) = on_air.ended(mac).ok().expect("ended");
         let Err((MacTxDetachStuck, _ended)) =
-            ended.settle(mac, &mut lanes, &arena, |handle, record| {
-                back.push((handle, record))
-            })
+            ended.settle(mac, &mut lanes, &arena, |_, record| back.push(record))
         else {
             panic!("stuck")
         };
         assert!(back.is_empty(), "nothing given back");
         assert!(matches!(device.now(), TxAirNow::Ended(..)), "still ended");
     });
-    let (_place, idle) =
-        TxQueueDevice::stop(device, &mut lanes, &arena, &reset(), |handle, record| {
-            back.push((handle, record))
-        });
+    let (_place, idle) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset(), |_, record| {
+        back.push(record)
+    });
     let TxIdle { .. } = idle;
-    assert_eq!(
-        back.iter().map(|(_, record)| *record).collect::<Vec<_>>(),
-        [0, 1, 2],
-        "no record lost"
-    );
+    assert_eq!(back, [0, 1, 2], "no record lost");
 }
 
 #[test]
@@ -460,4 +456,141 @@ fn an_abort_that_found_valid_set_gives_every_frame_back() {
     });
     assert_eq!(back, [0, 1]);
     assert_eq!(queues.is(QUEUE), QueueIs::Idle);
+}
+
+#[test]
+fn a_release_takes_the_lanes_of_its_own_queue_and_leaves_the_others() {
+    brand!(two_queues);
+    let Bench {
+        mut lanes,
+        mut device,
+        arena,
+        mut handles,
+    } = bench::<two_queues::Key>();
+    handles.truncate(4);
+    let mut frames = laid(&lanes, &arena, handles).into_iter();
+    let place: &'static mut MaybeUninit<TxQueueDevice<Queue1, Record>> =
+        Box::leak(Box::new(MaybeUninit::uninit()));
+    let TxQueues { one, .. } = TxQueues::opened();
+    let mut other = TxQueueDevice::build(place, one);
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let mut back = Vec::new();
+    on_mac(&log, memories, |mac| {
+        // Queue two sends frames 0 and 2, queue one frames 1 and 3: their
+        // buffers interleave in the table.
+        let (zero, one, two, three) = (
+            frames.next().unwrap(),
+            frames.next().unwrap(),
+            frames.next().unwrap(),
+            frames.next().unwrap(),
+        );
+        let TxAirNow::Free(free) = device.now() else {
+            panic!("free")
+        };
+        let on_air = free.send(
+            mac,
+            &mut lanes,
+            &arena,
+            program(),
+            TxPublication::default(),
+            TxFrames {
+                first: zero,
+                rest: [two].into_iter(),
+            },
+        );
+        assert_eq!(on_air.first(), 0);
+        let TxAirNow::Free(free) = other.now() else {
+            panic!("free")
+        };
+        let other_on_air = free.send(
+            mac,
+            &mut lanes,
+            &arena,
+            program(),
+            TxPublication::default(),
+            TxFrames {
+                first: one,
+                rest: [three].into_iter(),
+            },
+        );
+        assert_eq!(other_on_air.first(), 1);
+        // The links follow each send's order, across the other's buffer.
+        let after = words(&lanes);
+        assert_eq!(after[0].2, lanes.addresses[2].address().get());
+        assert_eq!(after[1].2, lanes.addresses[3].address().get());
+        assert_eq!((after[2].2, after[3].2), (0, 0));
+        queues.take_on_air(QUEUE);
+        queues.end(QUEUE);
+        let (ended, _) = on_air.ended(mac).ok().expect("ended");
+        assert_eq!(ended.first(), 0);
+        assert!(
+            ended
+                .settle(mac, &mut lanes, &arena, |_, record| back.push(record))
+                .is_ok()
+        );
+    });
+    assert_eq!(back, [0, 2]);
+    assert!(matches!(other.now(), TxAirNow::OnAir(_)));
+    let mut rest = Vec::new();
+    let (_place, idle) = TxQueueDevice::stop(other, &mut lanes, &arena, &reset(), |_, record| {
+        rest.push(record)
+    });
+    let TxIdle { .. } = idle;
+    assert_eq!(rest, [1, 3]);
+}
+
+#[test]
+fn a_frame_back_is_laid_as_it_was_and_reown_gives_its_descriptor_to_the_hardware_again() {
+    brand!(again);
+    let Bench {
+        mut lanes,
+        mut device,
+        arena,
+        mut handles,
+    } = bench::<again::Key>();
+    handles.truncate(1);
+    let first = laid(&lanes, &arena, handles).pop().unwrap();
+    let laid_word = lanes.control_word(&first.0);
+    assert!(laid_word.tx_owned());
+    let (log, memories) = journal();
+    let queues = log.answers();
+    let mut back = Vec::new();
+    on_mac(&log, memories, |mac| {
+        let TxAirNow::Free(free) = device.now() else {
+            panic!("free")
+        };
+        let on_air = free.send(
+            mac,
+            &mut lanes,
+            &arena,
+            program(),
+            TxPublication::default(),
+            TxFrames {
+                first,
+                rest: core::iter::empty(),
+            },
+        );
+        queues.take_on_air(QUEUE);
+        queues.end(QUEUE);
+        let (ended, _) = on_air.ended(mac).ok().expect("ended");
+        assert!(
+            ended
+                .settle(mac, &mut lanes, &arena, |laid, record| back
+                    .push((laid, record)))
+                .is_ok()
+        );
+    });
+    let (mut laid, record) = back.pop().unwrap();
+    assert_eq!(record, 0);
+    // The MPDU's frame control is reached as two bytes at its place.
+    let head = lanes.mpdu_head::<2, BYTES>(&arena, &mut laid);
+    assert_eq!(*head, [0, 0]);
+    head[1] = 0x08;
+    // The model's MAC leaves the control word as written; a reown sets the
+    // owned bit whatever the hardware left.
+    lanes.reown(&laid);
+    assert_eq!(lanes.control_word(&laid), laid_word);
+    let mut handle = laid.into_handle();
+    assert_eq!(arena.bytes_mut(&mut handle)[9], 0x08);
 }

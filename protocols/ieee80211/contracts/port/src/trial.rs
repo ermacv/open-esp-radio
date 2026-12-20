@@ -5,8 +5,9 @@
 //! waits above the port with its record and its buffer's handle; a send
 //! gives the device the frames by value, each with its record (a small
 //! `Copy` value the engine chooses), the first by type; a settlement gives
-//! every handle back by value with its record, in the chain's order. The
-//! queue's state is asked once, as a view of the air.
+//! every frame back by value with its record. The queue's state is asked
+//! once, as a view of the air, which names its chain by the first frame's
+//! record.
 
 /// The queue's air now: one view a state.
 pub enum AirNow<F, A, E> {
@@ -39,7 +40,7 @@ pub trait OneQueuePort<R: Copy> {
     where
         Self: 'p;
     /// A chain on the air.
-    type OnAir<'p>: OnAirChain<Ended = Self::Ended<'p>>
+    type OnAir<'p>: OnAirChain<R, Ended = Self::Ended<'p>>
     where
         Self: 'p;
     /// The ended chain.
@@ -77,9 +78,11 @@ pub trait FreeAir<R> {
 }
 
 /// A chain on the air.
-pub trait OnAirChain: Sized {
+pub trait OnAirChain<R>: Sized {
     /// The ended chain.
     type Ended;
+    /// The record of the chain's first frame.
+    fn first(&self) -> R;
     /// The end, if the hardware reports it; the view back if not.
     ///
     /// # Errors
@@ -94,8 +97,10 @@ pub trait EndedChain<R>: Sized {
     type Frame;
     /// The free air.
     type Free;
-    /// Every frame of the chain back to `each` with its record, in the
-    /// chain's order, under the hardware's proof; the air free.
+    /// The record of the chain's first frame.
+    fn first(&self) -> R;
+    /// Every frame of the chain back to `each` with its record, in an
+    /// order of the port's, under the hardware's proof; the air free.
     ///
     /// # Errors
     ///

@@ -411,6 +411,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 ended: u16::MAX,
                 acknowledged: u16::MAX,
                 reclaimed: u16::MAX,
+                owned_after_end: u16::MAX,
             }),
         ),
     ] {

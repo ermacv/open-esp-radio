@@ -1,16 +1,16 @@
-//! TRIAL (tasks/701, the form of 1ed01683, feature `linked-chain`): the
+//! TRIAL (tasks/701, the form of 94fd658e, feature `linked-chain`): the
 //! sender's frames to the receiver through the HAL's queue device on queue
 //! one, each buffer with its own descriptor beside the arena. Up to three
-//! frames are laid out and wait here, with the probe, as handles; each is
-//! sent as a single, its end awaited and settled, its buffer back; then
-//! the next.
+//! frames are laid out and wait here, with the probe, as laid frames; each
+//! is sent as a single, its end awaited and settled, its frame back with
+//! its descriptor's control word read; then the next.
 use super::transmit::{self, Addresses, Air, COMPLETION_MS, TIMEOUT};
 use super::{Duration, Failure, Timer, wait_micros};
 use core::mem::MaybeUninit;
 use oer_chips_esp32s31_hal::layouts::DmaWindow;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::space::ChipDma;
 use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::device::{
-    TxAborted, TxAirNow, TxFrames, TxLaidMpdu, TxLanes, TxPublication, TxQueueDevice,
+    TxAborted, TxAirNow, TxFrames, TxLaid, TxLaidMpdu, TxLanes, TxPublication, TxQueueDevice,
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::MacTxProgram;
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_frame::{TxCapacity, TxEntry};
@@ -50,7 +50,7 @@ const _: () = {
 
 /// A frame's record as the probe keeps it: its sequence number.
 type Record = u16;
-type Device = TxQueueDevice<Queue1, CHAIN>;
+type Device = TxQueueDevice<Queue1, Record>;
 type Lanes = TxLanes<SenderTxLinks, Record, CHAIN>;
 static DEVICE_PLACE: static_cell::StaticCell<MaybeUninit<Device>> = static_cell::StaticCell::new();
 static LANES_PLACE: static_cell::StaticCell<MaybeUninit<Lanes>> = static_cell::StaticCell::new();
@@ -73,7 +73,7 @@ pub(super) struct Held {
     lanes: Occupied<'static, Lanes>,
     arena: Arena<SenderTx, BYTES>,
     free: heapless::Vec<Handle<SenderTx>, CHAIN>,
-    waiting: heapless::Deque<(Handle<SenderTx>, Record), CHAIN>,
+    waiting: heapless::Deque<(TxLaid<SenderTx>, Record), CHAIN>,
 }
 
 /// Queue one's device built on its idle right, the lanes claimed, the
@@ -89,7 +89,7 @@ pub(super) fn hold(queues: TxQueues) -> Result<Held, Failure> {
     let lanes = LANES_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((phase::PREPARE, 2))?;
-    let lanes = Lanes::claim::<ChipDma>(lanes).map_err(|_| (phase::PREPARE, 3))?;
+    let lanes = Lanes::claim::<ChipDma, BYTES>(lanes, &arena).map_err(|_| (phase::PREPARE, 3))?;
     let device = DEVICE_PLACE
         .try_init(MaybeUninit::uninit())
         .ok_or((phase::PREPARE, 4))?;
@@ -118,11 +118,11 @@ pub(super) fn retire(held: Held, reset: TxStopReset) {
         mut free,
         waiting,
     } = held;
-    let (_place, one) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset, |handle, _| {
-        let _kept = free.push(handle);
+    let (_place, one) = TxQueueDevice::stop(device, &mut lanes, &arena, &reset, |laid, _| {
+        let _kept = free.push(laid.into_handle());
     });
-    for (handle, _) in waiting {
-        let _kept = free.push(handle);
+    for (laid, _) in waiting {
+        let _kept = free.push(laid.into_handle());
     }
     let resets = reset.split();
     resets.zero.retire(zero);
@@ -136,6 +136,9 @@ pub(super) struct Burst {
     pub(super) ended: u16,
     pub(super) acknowledged: u16,
     pub(super) reclaimed: u16,
+    /// The frames back whose descriptor's control word still read
+    /// `TX_OWNED` after their completion.
+    pub(super) owned_after_end: u16,
 }
 
 /// `frames` non-QoS Data frames of `length` octets to `addresses.receiver`,
@@ -160,6 +163,7 @@ pub(super) async fn burst(
         ended: 0,
         acknowledged: 0,
         reclaimed: 0,
+        owned_after_end: 0,
     };
     let program = MacLegacyTxProgram::new(transmit::parameters(length, air, TIMEOUT))
         .ok_or((phase::SEND, 1))?;
@@ -170,10 +174,13 @@ pub(super) async fn burst(
         for _ in 0..laid {
             send_single(held, access, program)?;
             match settle(held, access, timer).await? {
-                Some(status) => {
+                Some((status, owned)) => {
                     burst.ended = burst.ended.saturating_add(1);
                     if status == 0 {
                         burst.acknowledged = burst.acknowledged.saturating_add(1);
+                    }
+                    if owned {
+                        burst.owned_after_end = burst.owned_after_end.saturating_add(1);
                     }
                 }
                 None => burst.reclaimed = burst.reclaimed.saturating_add(1),
@@ -229,7 +236,7 @@ fn lay(
         let mut handle = held.free.pop().ok_or((phase::PREPARE, 5))?;
         let number = super::next(sequence);
         let header = header(addresses, number);
-        let bytes = held.arena.bytes_mut(&mut handle);
+        let bytes = held.arena.whole_mut(&mut handle);
         for (offset, cell) in bytes.iter_mut().enumerate() {
             *cell = match offset.checked_sub(MPDU_AT) {
                 Some(at) if at < length => header.get(at).copied().unwrap_or(at as u8),
@@ -240,22 +247,21 @@ fn lay(
             length,
             hardware_mic_length: 0,
         };
-        if held
-            .lanes
-            .lay_out(
-                &held.arena,
-                &mut handle,
-                mpdu,
-                TxEntry::default(),
-                TxCapacity::Minimal,
-            )
-            .is_err()
-        {
-            let _kept = held.free.push(handle);
-            return Err((phase::PREPARE, 7));
-        }
-        if let Err((handle, _)) = held.waiting.push_back((handle, number)) {
-            let _kept = held.free.push(handle);
+        let laid = match held.lanes.lay(
+            &held.arena,
+            handle,
+            mpdu,
+            TxEntry::default(),
+            TxCapacity::Minimal,
+        ) {
+            Ok(laid) => laid,
+            Err(refused) => {
+                let _kept = held.free.push(refused.handle);
+                return Err((phase::PREPARE, 7));
+            }
+        };
+        if let Err((laid, _)) = held.waiting.push_back((laid, number)) {
+            let _kept = held.free.push(laid.into_handle());
             return Err((phase::PREPARE, 6));
         }
     }
@@ -263,13 +269,14 @@ fn lay(
 }
 
 /// The chain's end awaited for at most [`COMPLETION_MS`], then settled,
-/// every frame back: its completion's status. Past the bound the queue is
+/// every frame back: its completion's status, and whether a frame's
+/// descriptor still read `TX_OWNED` after it. Past the bound the queue is
 /// aborted: `None` when that released the chain.
 async fn settle(
     held: &mut Held,
     access: &mut RadioAccess,
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
-) -> Result<Option<u32>, Failure> {
+) -> Result<Option<(u32, bool)>, Failure> {
     let end = timer
         .now()
         .checked_add(Duration::from_millis(COMPLETION_MS))
@@ -304,8 +311,8 @@ async fn settle(
                     arena,
                     MacTxAbortCause::Forced,
                     timer,
-                    |handle, _| {
-                        let _kept = free.push(handle);
+                    |laid, _| {
+                        let _kept = free.push(laid.into_handle());
                     },
                 ) {
                     TxAborted::Released(_) => return Ok(None),
@@ -315,10 +322,21 @@ async fn settle(
             }
             TxAirNow::Ended(ended, observation) => {
                 let status = u32::from(observation.status());
-                return match ended.settle(&mut mac, lanes, arena, |handle, _| {
-                    let _kept = free.push(handle);
-                }) {
-                    Ok(_) => Ok(Some(status)),
+                let mut back = heapless::Vec::<TxLaid<SenderTx>, CHAIN>::new();
+                let settled = ended.settle(&mut mac, lanes, arena, |laid, _| {
+                    if let Err(laid) = back.push(laid) {
+                        let _kept = free.push(laid.into_handle());
+                    }
+                });
+                // What the MAC left in each frame's control word after its
+                // completion, read before the frame goes back to the free.
+                let mut owned = false;
+                for laid in back {
+                    owned |= lanes.control_word(&laid).tx_owned();
+                    let _kept = free.push(laid.into_handle());
+                }
+                return match settled {
+                    Ok(_) => Ok(Some((status, owned))),
                     Err(_) => Err((phase::SETTLE, 1)),
                 };
             }
