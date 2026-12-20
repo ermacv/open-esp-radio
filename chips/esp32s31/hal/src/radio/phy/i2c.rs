@@ -1,6 +1,6 @@
 //! The PHY's use of the analog-register I2C master. The PAC renders the
 //! analog-I²C vocabulary and the master's registers; the bus's atoms and
-//! transactions are [`crate::peripherals::analog_bus`]'s. [`commands`] holds
+//! transactions are [`oer_chips_esp32s31_ip_i2c_ana_mst`]'s. [`commands`] holds
 //! the command tables. This module owns the configuration operations and the
 //! Bluetooth TX-power operations over the bus's transactions, and the
 //! restore obligation.
@@ -16,10 +16,8 @@ pub use commands::{
     PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
 
-use crate::{
-    peripherals::analog_bus,
-    system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut},
-};
+use crate::system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut};
+use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
 use oer_portable_mmio::Placement;
 
 /// One complete Bluetooth TX-power analog-control operation: the two
@@ -104,19 +102,19 @@ const CALIBRATION_LOW: u8 = 2;
 ///
 /// A bus wait ran out: the byte it stopped at; the bytes before it were
 /// written.
-pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
+pub fn run_bluetooth_tx_power_control<W: oer_portable_settle::Wait>(
     registers: &mut impl SharedPhyAccess,
     operation: BluetoothTxPowerControlOperation,
     wait: W,
 ) -> Result<(), analog_bus::Fault<W::Exhausted>> {
-    let master = &mut bus_mut(registers).master;
+    let mut master = bus_mut(registers).master();
     match operation {
         BluetoothTxPowerControlOperation::ConfigureCalibration => {
-            write_bluetooth_tx_power_control(master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)
+            write_bluetooth_tx_power_control(&mut master, CALIBRATION_LOW, CALIBRATION_HIGH, wait)
         }
         BluetoothTxPowerControlOperation::Restore { registration } => {
             write_bluetooth_tx_power_control(
-                master,
+                &mut master,
                 registration,
                 analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0
                     .value_in(registration),
@@ -128,22 +126,17 @@ pub fn run_bluetooth_tx_power_control<W: crate::wait::Wait>(
 
 /// The four bytes in the vendor's order: both low bytes whole, then each
 /// high byte read and `high` placed into it.
-fn write_bluetooth_tx_power_control<P: Placement, W: crate::wait::Wait>(
-    master: &mut oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P>,
+fn write_bluetooth_tx_power_control<P: Placement, W: oer_portable_settle::Wait>(
+    master: &mut analog_bus::Master<'_, P>,
     low: u8,
     high: Placed,
     wait: W,
 ) -> Result<(), analog_bus::Fault<W::Exhausted>> {
-    analog_bus::write_byte(analog_bus::Master::new(master), LOW_0, low, wait)?;
-    analog_bus::write_byte(analog_bus::Master::new(master), LOW_1, low, wait)?;
+    analog_bus::write_byte(master.renew(), LOW_0, low, wait)?;
+    analog_bus::write_byte(master.renew(), LOW_1, low, wait)?;
     for byte in [HIGH_0, HIGH_1] {
-        let read = analog_bus::read_byte(analog_bus::Master::new(master), byte, wait)?;
-        analog_bus::write_byte(
-            analog_bus::Master::new(master),
-            byte,
-            high.apply(read),
-            wait,
-        )?;
+        let read = analog_bus::read_byte(master.renew(), byte, wait)?;
+        analog_bus::write_byte(master.renew(), byte, high.apply(read), wait)?;
     }
     Ok(())
 }
@@ -154,12 +147,12 @@ fn write_bluetooth_tx_power_control<P: Placement, W: crate::wait::Wait>(
 /// bit 25. This finite method publishes that one edge; retry and timeout
 /// ownership remain in the Rust transition.
 pub fn pulse_master_reset(registers: &mut impl SharedPhyAccess, host: Host) {
-    analog_bus::pulse_master_reset(&mut bus_mut(registers).master, host);
+    bus_mut(registers).pulse_master_reset(host);
 }
 
 /// Sample one PHY-I2C master reset busy edge without retrying.
 pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) -> bool {
-    analog_bus::is_busy(&bus(registers).master, host)
+    bus(registers).is_busy(host)
 }
 
 /// Apply all six writes of the recovered PHY-I2C clock selection.
@@ -169,7 +162,7 @@ pub fn sample_master_reset_busy(registers: &impl SharedPhyAccess, host: Host) ->
 /// read and low-field update, preserving all instruction-evidenced
 /// intermediate states.
 pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
-    analog_bus::configure_clock_selection(&mut bus_mut(registers).master);
+    bus_mut(registers).configure_clock_selection();
 }
 
 /// Configure the PHY-I2C master register mode and enable bit.
@@ -178,7 +171,7 @@ pub fn configure_clock_selection(registers: &mut impl SharedPhyAccess) {
 /// `0x22`. It writes `MASTER_CONTROL.REGISTER_MODE = 2`, then sets
 /// `REGISTER_ENABLE`, using a fresh read for each update.
 pub fn configure_master_registers(registers: &mut impl SharedPhyAccess) {
-    analog_bus::configure_master_registers(&mut bus_mut(registers).master);
+    bus_mut(registers).configure_master_registers();
 }
 
 /// Select the complete rev0 ROM `phy_bbpll_cal` mode.
@@ -192,7 +185,7 @@ pub fn configure_bbpll_calibration(
     registers: &mut impl SharedPhyAccess,
     mode: crate::types::PhyBbpllCalibration,
 ) {
-    analog_bus::set_bbpll_calibration(&mut bus_mut(registers).master, mode);
+    bus_mut(registers).set_bbpll_calibration(mode);
 }
 
 /// Program the complete PHY-I²C command memory.
@@ -206,7 +199,7 @@ pub fn configure_command_memory(
     inputs: PhyI2cCommandMemoryInputs,
 ) {
     let entry = |slot| inputs.command_memory_entry(slot);
-    analog_bus::load_command_memory(&mut bus_mut(registers).command_memory, entry);
+    bus_mut(registers).load_command_memory(entry);
 }
 
 #[cfg(test)]

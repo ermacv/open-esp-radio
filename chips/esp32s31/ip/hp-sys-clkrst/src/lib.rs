@@ -332,20 +332,44 @@ impl<P: Placement> BootClocks<P> {
         });
     }
 
-    /// The memory PLL's references: the 25-MHz and 50-MHz dividers
-    /// (divisor minus one), then the 500-MHz reference from the memory PLL.
+    /// The memory PLL's references: the 25-MHz and 50-MHz dividers, then
+    /// the 500-MHz reference from the memory PLL.
     ///
     /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`
     /// (the 500-MHz reference from MPLL).
-    pub fn set_memory_pll_references(&mut self, divider_25m: u8, divider_50m: u8) {
+    pub fn set_memory_pll_references(&mut self, dividers: ReferenceDividers) {
         self.part.modify_ref_25m_ctrl0(|w| {
-            w.set_reg_ref_25m_clk_div_num(divider_25m);
+            w.set_reg_ref_25m_clk_div_num(dividers.reference_25m.0);
         });
         self.part.modify_ref_50m_ctrl0(|w| {
-            w.set_reg_ref_50m_clk_div_num(divider_50m);
+            w.set_reg_ref_50m_clk_div_num(dividers.reference_50m.0);
         });
         self.part.modify_ref_500m_ctrl0(|w| {
             w.set_reg_ref_500m_sel(RegRef500mSel::Mpll);
         });
     }
+}
+
+/// A divider of one of the memory PLL's references: the code of its field
+/// (`REF_25M_CTRL0.REG_REF_25M_CLK_DIV_NUM`, `REF_50M_CTRL0.
+/// REG_REF_50M_CLK_DIV_NUM`), the divisor minus one. Every code of the
+/// field's eight bits is one: the model names no narrower range.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReferenceDivider(u8);
+
+impl ReferenceDivider {
+    /// The divider whose field code is `code` (the divisor minus one).
+    #[must_use]
+    pub const fn from_code(code: u8) -> Self {
+        Self(code)
+    }
+}
+
+/// The dividers of the memory PLL's 25-MHz and 50-MHz references.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReferenceDividers {
+    /// The 25-MHz reference's divider.
+    pub reference_25m: ReferenceDivider,
+    /// The 50-MHz reference's divider.
+    pub reference_50m: ReferenceDivider,
 }

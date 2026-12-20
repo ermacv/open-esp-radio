@@ -335,31 +335,10 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
     }
 }
 
-/// The analog bus: its master (`I2C_ANA_MST`) and the PHY's command memory
-/// (`I2C_ANA_MST_MEM`), a device beside the radio's partitions. The split
-/// hands it out; a PHY's registration is lent it for the registration's
-/// life, because the PHY's take-down writes over it.
-pub struct AnalogBus<P: RadioPlacement = ChipPlacement> {
-    pub(crate) master: oer_chips_esp32s31_pac::i2c_ana_mst::I2cAnaMst<P::I2c>,
-    pub(crate) command_memory: oer_chips_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam<P::I2cRam>,
-}
-
-impl AnalogBus {
-    /// The bus of the generated ownership partition. No MMIO.
-    pub(crate) fn new(parts: oer_chips_esp32s31_pac::ownership::AnalogBusPeripherals) -> Self {
-        Self {
-            master: parts.i2c_ana_mst,
-            command_memory: parts.phy_i2c_command_ram,
-        }
-    }
-}
-
 /// Lend the analog bus's master the PHY is lent to one whole transaction
-/// of [`crate::peripherals::analog_bus`].
+/// of [`oer_chips_esp32s31_ip_i2c_ana_mst`].
 pub fn analog_master<A: crate::system::owner::SharedPhyAccess + ?Sized>(
     registers: &mut A,
-) -> crate::peripherals::analog_bus::Master<'_, <A::Placement as RadioPlacement>::I2c> {
-    crate::peripherals::analog_bus::Master::new(
-        &mut crate::system::owner::analog_bus_mut(registers).master,
-    )
+) -> oer_chips_esp32s31_ip_i2c_ana_mst::Master<'_, <A::Placement as RadioPlacement>::I2c> {
+    crate::system::owner::analog_bus_mut(registers).master()
 }

@@ -23,20 +23,22 @@ use oer_tools_test_journal::{
     Answers, Direction, Entry, JournalBlock, JournalLog, Unmarked, compare_runs,
 };
 
-use super::{
-    Fault, Master, ParallelPair, configure_clock_selection, configure_host_map,
-    configure_master_registers, data, is_busy, load_command_memory,
-    model::{
+use oer_chips_esp32s31_testing_models::{
+    analog_bus::{
         AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, OnTheBus, bus_view,
         command_of,
     },
-    publish_command, publish_read_mask, pulse_master_reset, read_byte, read_field, routed,
-    routed_field, select_parallel_host_map, set_bbpll_calibration, write_byte, write_field,
-    write_parallel_pairs,
+    counter::Jumping,
+    host_idle::HostIdle,
+    regions,
 };
-use crate::radio::phy::registers::journal::HostIdle;
-use crate::regions;
-use crate::wait::tests::Jumping;
+
+use super::{
+    Fault, Master, ParallelPair, configure_clock_selection, configure_host_map,
+    configure_master_registers, data, is_busy, load_command_memory, publish_command,
+    publish_read_mask, pulse_master_reset, read_byte, read_field, routed, routed_field,
+    select_parallel_host_map, set_bbpll_calibration, write_byte, write_field, write_parallel_pairs,
+};
 
 /// The byte an analog read is answered with.
 pub(crate) const ANSWERED: u8 = 0b1010_0101;
@@ -70,7 +72,7 @@ pub(crate) fn master<'l, A: Answers, M: Copy>(
 
 /// The master's memory on `log`.
 pub(crate) fn memory<A: Answers, M: Copy>(log: &mut JournalLog<A, M>) -> JournalBlock {
-    log.block(regions::i2c_ana_mst::REGION, 0)
+    log.block(regions::I2C_ANA_MST, 0)
 }
 
 /// A settle on a counter that moves a microsecond at each sample.
@@ -468,7 +470,7 @@ fn the_command_memory_holds_each_slot_s_entry_in_slot_order() {
 fn command_memory<A: Answers>(
     log: &mut JournalLog<A, Unmarked>,
 ) -> PhyI2cCommandRam<Hooked<'_, JournalLog<A, Unmarked>>> {
-    let memory = log.block(regions::i2c_ana_mst_mem::REGION, 0);
+    let memory = log.block(regions::I2C_ANA_MST_MEM, 0);
     PhyI2cCommandRam::new(Block::hooked(log, memory).expect("the memory holds the slots"))
 }
 
@@ -863,9 +865,9 @@ fn a_control_word_s_access_holds_its_command_alone() {
         written.map(|command| (command.direction, command.address, command.byte)),
         Some((ReadWrite::Write, BYTE.address(), 0x5a))
     );
-    // The same word of another block holds none.
+    // The same word of another block (the command memory) holds none.
     let elsewhere = publishing.map(|access| oer_tools_test_journal::Access {
-        region: regions::lp_tsens::REGION,
+        region: regions::I2C_ANA_MST_MEM,
         ..*access
     });
     assert_eq!(elsewhere.as_ref().and_then(command_of), None);
@@ -959,7 +961,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         match (entry, entries.get(at.get())) {
             (Entry::Access(access), Some(Entry::Access(source))) => assert_eq!(access, source),
             (Entry::Mark(OnTheBus::Command(_)), Some(Entry::Access(source))) => {
-                assert!(source.region == regions::i2c_ana_mst::REGION && control(source.offset));
+                assert!(source.region == regions::I2C_ANA_MST && control(source.offset));
                 assert_eq!(source.direction, Direction::Write);
             }
             (Entry::Mark(OnTheBus::Mark(mark)), Some(Entry::Mark(source))) => {
@@ -975,7 +977,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
         .enumerate()
         .filter_map(|(at, entry)| match entry {
             Entry::Access(access)
-                if access.region == regions::i2c_ana_mst::REGION
+                if access.region == regions::I2C_ANA_MST
                     && control(access.offset)
                     && access.direction == Direction::Write =>
             {
@@ -1007,7 +1009,7 @@ fn the_bus_s_view_is_each_command_with_its_byte_and_drops_the_polls() {
     let others: std::vec::Vec<_> = log
         .accesses()
         .into_iter()
-        .filter(|access| !(access.region == regions::i2c_ana_mst::REGION && control(access.offset)))
+        .filter(|access| !(access.region == regions::I2C_ANA_MST && control(access.offset)))
         .collect();
     let kept: std::vec::Vec<_> = view
         .iter()
@@ -1120,8 +1122,9 @@ fn a_parallel_wait_that_runs_out_stops_the_pairs_and_restores_the_map() {
             select_parallel_host_map(master);
             parallel_write(master, Host::Host0, pair.host_0.0, pair.host_0.1);
             parallel_write(master, Host::Host1, pair.host_1.0, pair.host_1.1);
-            let waited =
-                crate::wait::Wait::until_idle(settle(counter), || !is_busy(master, Host::Host0));
+            let waited = oer_portable_settle::Wait::until_idle(settle(counter), || {
+                !is_busy(master, Host::Host0)
+            });
             configure_host_map(master);
             waited.map_err(|_| pair.host_0.0)
         },

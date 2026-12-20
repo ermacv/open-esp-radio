@@ -18,7 +18,6 @@
 
 pub mod aes;
 pub mod aes_dma;
-pub mod analog_bus;
 pub mod cache_counters;
 pub mod efuse;
 pub mod entropy;

@@ -35,7 +35,7 @@ use oer_tools_test_journal::{
 
 use oer_portable_time::Duration;
 
-use crate::{radio::phy::registers::journal::HostIdle, regions};
+use crate::{host_idle::HostIdle, regions::I2C_ANA_MST};
 
 /// The words of the master a copy holds: its block's window.
 const WORDS: usize = instances::i2c_ana_mst::SIZE / 4;
@@ -269,7 +269,8 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             (true, Some(byte)) => byte,
             _ => data,
         };
-        Some(word(host, direction, address, data, !idle))
+        let word = word(host, direction, address, data);
+        Some(if idle { word } else { word | busy_mask(host) })
     }
 
     fn state(&self, host: Host) -> HostState {
@@ -410,7 +411,7 @@ fn control_word(access: &Access) -> Option<Host> {
 
 /// The host whose control word is at `offset` of `region`.
 fn host_of(region: Region, offset: Offset) -> Option<Host> {
-    if region != regions::i2c_ana_mst::REGION {
+    if region != I2C_ANA_MST {
         return None;
     }
     match offset.get() / 4 {
@@ -468,15 +469,22 @@ fn busy(read: u32, host: Host) -> bool {
     })
 }
 
-/// A host's control word as a read finds it: the command's fields written
-/// by the PAC's accessors over a copy of the master, and the busy bit.
-/// The busy bit is read-only, so the PAC gives it no setter: it is placed
-/// by its generated mask.
-fn word(host: Host, direction: ReadWrite, address: Address, data: u8, busy: bool) -> u32 {
+/// A host's busy bit in its control word. The bit is read-only, so the PAC
+/// gives it no setter: a busy read is placed by its generated mask.
+const fn busy_mask(host: Host) -> u32 {
+    match host {
+        Host::Host0 => i2c0_ctrl::I2C0_BUSY_MASK,
+        Host::Host1 => i2c1_ctrl::I2C1_BUSY_MASK,
+    }
+}
+
+/// A host's control word as an idle read finds it: the command's fields
+/// written by the PAC's accessors over a copy of the master.
+fn word(host: Host, direction: ReadWrite, address: Address, data: u8) -> u32 {
     let mut words = [0; WORDS];
-    let (offset, mask) = match host {
-        Host::Host0 => (i2c0_ctrl::OFFSET, i2c0_ctrl::I2C0_BUSY_MASK),
-        Host::Host1 => (i2c1_ctrl::OFFSET, i2c1_ctrl::I2C1_BUSY_MASK),
+    let offset = match host {
+        Host::Host0 => i2c0_ctrl::OFFSET,
+        Host::Host1 => i2c1_ctrl::OFFSET,
     };
     if let Ok(mut master) = I2cAnaMst::host(&mut words) {
         match host {
@@ -494,6 +502,5 @@ fn word(host: Host, direction: ReadWrite, address: Address, data: u8, busy: bool
             }),
         }
     }
-    let word = words.get(offset / 4).copied().unwrap_or(0);
-    if busy { word | mask } else { word }
+    words.get(offset / 4).copied().unwrap_or(0)
 }

@@ -5,10 +5,10 @@
 mod lp_fast;
 pub use lp_fast::{LpFastClock, LpFastSource};
 
-use crate::peripherals::analog_bus::{Request, routed_field};
 use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_chips_esp32s31_ip_hp_sys_clkrst::CpuRoot;
+use oer_chips_esp32s31_ip_i2c_ana_mst::{Request, routed_field};
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;

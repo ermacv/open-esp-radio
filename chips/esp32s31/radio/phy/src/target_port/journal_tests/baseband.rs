@@ -1,15 +1,21 @@
 //! The baseband's program on the journal over the devices' models: its
 //! scopes' take-downs on every way out.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        Accumulators, Activity, Comparator, Conversion, Estimator, EstimatorScript,
-        FrequencyReadiness, FrequencySynthesizer, Measurement, PbusScript, PhyDevices, Readiness,
-        Samples, Sar, SarScript, Signal, TxDcMeasurement, TxDcScript, WifiBaseband,
-    },
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::Accumulators, radio::phy::devices::Activity,
+    radio::phy::devices::Comparator, radio::phy::devices::Conversion,
+    radio::phy::devices::Estimator, radio::phy::devices::EstimatorScript,
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::Measurement, radio::phy::devices::PbusScript,
+    radio::phy::devices::PhyDevices, radio::phy::devices::Readiness, radio::phy::devices::Samples,
+    radio::phy::devices::Sar, radio::phy::devices::SarScript, radio::phy::devices::Signal,
+    radio::phy::devices::TxDcMeasurement, radio::phy::devices::TxDcScript,
+    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
@@ -692,7 +698,7 @@ fn bluetooth_gain_last(
 #[test]
 fn bluetooth_s_gain_faults_are_recorded_at_bluetooth_s_sites() {
     use crate::record::WaitSite as S;
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+    use oer_chips_esp32s31_testing_models::analog_bus::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let mut sites = std::collections::BTreeSet::new();

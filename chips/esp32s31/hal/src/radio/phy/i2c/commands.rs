@@ -4,12 +4,12 @@
 //!
 //! Values that depend on the explicit PHY parameter snapshot are derived
 //! here; the analog bus's whole transactions
-//! ([`crate::peripherals::analog_bus`]) carry them.
+//! ([`oer_chips_esp32s31_ip_i2c_ana_mst`]) carry them.
 
 #![forbid(unsafe_code)]
 
 use super::{Address, analog_i2c};
-use crate::peripherals::analog_bus::Request;
+use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
 use oer_chips_family_registers_analog_i2c::FieldValue;
 
 /// The byte `$address` as the analog bus routes it, built at compile time:
@@ -17,7 +17,7 @@ use oer_chips_family_registers_analog_i2c::FieldValue;
 macro_rules! byte {
     ($address:expr) => {
         const {
-            match crate::peripherals::analog_bus::routed($address) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed($address) {
                 Some(byte) => byte,
                 None => panic!("a host serves the byte's block"),
             }
@@ -31,7 +31,7 @@ macro_rules! byte {
 macro_rules! field_value {
     ($field:expr, $value:expr) => {
         const {
-            match crate::peripherals::analog_bus::routed_field($field) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field($field) {
                 Some(field) => match field.place($value) {
                     Some(value) => value,
                     None => panic!("the constant fits its analog field"),
@@ -518,11 +518,7 @@ mod tests {
         assert_eq!(row.1, 0x08);
         assert_eq!(
             PhyI2cInitializationStageOneInputs::new(0, 0).command(12),
-            Some((
-                crate::peripherals::analog_bus::routed(analog_i2c::txrf::byte_0a_opaque::ADDRESS)
-                    .expect("a host serves the TXRF block"),
-                0x08
-            )),
+            Some((byte!(analog_i2c::txrf::byte_0a_opaque::ADDRESS), 0x08)),
         );
     }
 }

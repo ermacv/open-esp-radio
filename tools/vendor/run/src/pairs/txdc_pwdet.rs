@@ -4,12 +4,14 @@
 //! (`TxDcPwdetFields`) set up and taken down around the one access of the
 //! vendor's own between the edges, from the same models.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{PbusScript, PhyDevices, WifiBaseband},
-    power_detector,
-    registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::power_detector,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
 };
 use oer_chips_esp32s31_radio_phy::{TxDcPwdetFields, within};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_portable_address_space::Offset;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;

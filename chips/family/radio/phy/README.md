@@ -7,7 +7,7 @@ chip, PAC, executor or terminal owner:
 - `pbus`: debug/work-mode ordering and one completion observation before clear.
 
 The analog bus's transactions, the retained wake's parallel pairs among
-them, are the chip HAL's `peripherals::analog_bus`. The HAL supplies atom
+them, are the chip's analog bus IP block (`ip/i2c-ana-mst`). The HAL supplies atom
 ports, fixed vendor write series, exclusive register custody and restore backing.
 Registration, SAR transfer, exact consuming reunion and cancellation remain
 obligations of those affine owners. The family driver owns no fatal slot

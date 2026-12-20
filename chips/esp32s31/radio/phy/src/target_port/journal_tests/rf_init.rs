@@ -4,23 +4,35 @@
 
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::{
-    radio::phy::{
-        analog_i2c as hal_analog_i2c,
-        devices::{
-            Accumulators, Activity, AnalogAsWritten, AnalogMaster, AnalogSpace, Estimator,
-            EstimatorScript, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript,
-            PhyDevices, Readiness, Signal, WifiBaseband,
-        },
-        i2c::{
-            self as hal_i2c, Address, PhyAdcRate, PhyI2cConfigurationOperation as Configuration,
-            analog_i2c,
-        },
-        power_detector,
-        registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-    },
+    radio::phy::analog_i2c as hal_analog_i2c,
+    radio::phy::devices::Accumulators,
+    radio::phy::devices::Activity,
+    radio::phy::devices::Estimator,
+    radio::phy::devices::EstimatorScript,
+    radio::phy::devices::FrequencyReadiness,
+    radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript,
+    radio::phy::devices::PhyDevices,
+    radio::phy::devices::Readiness,
+    radio::phy::devices::Signal,
+    radio::phy::devices::WifiBaseband,
+    radio::phy::i2c::Address,
+    radio::phy::i2c::PhyAdcRate,
+    radio::phy::i2c::PhyI2cConfigurationOperation as Configuration,
+    radio::phy::i2c::analog_i2c,
+    radio::phy::i2c::{self as hal_i2c},
+    radio::phy::power_detector,
+    radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
     system::owner::SharedPhyAccess,
     types::PhyBbpllCalibration,
 };
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog, compare_runs};
 
 use crate::{

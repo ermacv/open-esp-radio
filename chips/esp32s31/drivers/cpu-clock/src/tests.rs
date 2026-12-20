@@ -22,8 +22,7 @@ use oer_portable_time_virtual::VirtualClock;
 use oer_tools_test_journal::{Direction, JournalLog};
 
 use super::{
-    BootFailure, ClockFailure, ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure,
-    RESET_DIVIDERS, RESET_ROOT, bring_up,
+    ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,
 };
 use model::{Calibration, ClockTree, HP_ALIVE_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, PMU};
 use model::{Seen, Selector, Tie, Update};
@@ -348,17 +347,4 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
 fn the_boot_line_names_how_the_clock_started() {
     assert_eq!(ClockStart::Kept.word(), "kept");
     assert_eq!(ClockStart::SetUp.word(), "set-up");
-}
-
-#[test]
-fn the_bootstrap_reports_each_failure_as_its_own() {
-    assert_eq!(
-        BootFailure::from(CpuClockFailure::Readback),
-        BootFailure::Clock(ClockFailure::Readback)
-    );
-    let timed_out = WaitFailure::TimedOut("clock-update");
-    assert_eq!(
-        BootFailure::from(CpuClockFailure::Wait(timed_out)),
-        BootFailure::Wait(timed_out)
-    );
 }

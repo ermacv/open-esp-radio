@@ -4,18 +4,21 @@
 //! (`BluetoothTxPowerLevel`) set up and taken down around an empty body.
 
 use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus::model::{
-        AnalogAsWritten, AnalogMaster, Command, HostScript, ReadWrite,
-    },
-    radio::phy::{
-        devices::{PbusScript, PhyDevices, WifiBaseband},
-        i2c::BluetoothTxPowerControlRegister as Register,
-        registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
-    },
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband,
+    radio::phy::i2c::BluetoothTxPowerControlRegister as Register,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
 };
 use oer_chips_esp32s31_radio_phy::{
     BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
 };
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::Command;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::analog_bus::ReadWrite;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_analysis_journal_run::planes::Mark;
 use oer_tools_analysis_riscv_execute::Reg;
 use oer_tools_test_journal::{AsWritten, JournalLog};

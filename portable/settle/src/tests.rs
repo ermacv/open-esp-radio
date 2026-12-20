@@ -1,32 +1,29 @@
-//! The wait's own start: a counter that jumps, as a preemption makes it,
-//! and the settle's wait over it.
+//! A device's wait: its own start, over a counter that jumps as a
+//! preemption makes it.
 
 use core::cell::Cell;
 
-use oer_portable_settle::{Settle, SettleCounter, SettleLimit, Unsettled};
 use oer_portable_time::Duration;
 
-use super::Wait;
+use super::{Settle, SettleCounter, SettleLimit, Unsettled, Wait};
 
 /// The observation settle's limit, 20 µs.
-pub(crate) const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
+const LIMIT: SettleLimit = match SettleLimit::new(Duration::from_micros(20)) {
     Some(limit) => limit,
     None => panic!("the observation settle limit is within the settle bound"),
 };
 
 /// A counter a cycle a microsecond that moves a microsecond at each sample
-/// and 100 µs at its `at`th sample (from one), as a preemption there would
-/// make it; `at` zero never jumps.
+/// and 100 µs at its `at`th sample (from one); `at` zero never jumps.
 #[derive(Default)]
-pub(crate) struct Jumping {
+struct Jumping {
     at: u32,
     samples: Cell<u32>,
     now: Cell<u32>,
 }
 
 impl Jumping {
-    /// A counter that jumps at its `at`th sample.
-    pub(crate) const fn at(at: u32) -> Self {
+    const fn at(at: u32) -> Self {
         Self {
             at,
             samples: Cell::new(0),
@@ -34,13 +31,7 @@ impl Jumping {
         }
     }
 
-    /// The samples taken so far.
-    pub(crate) fn samples(&self) -> u32 {
-        self.samples.get()
-    }
-
-    /// The observation settle on this counter.
-    pub(crate) fn settle(&self) -> Settle<'_, Self> {
+    fn settle(&self) -> Settle<'_, Self> {
         Settle::new(LIMIT, self)
     }
 }
@@ -69,7 +60,7 @@ fn a_wait_after_a_jump_counts_its_limit_from_its_own_start() {
         (settle.until_idle(|| true), settle.until_idle(|| true))
     };
     assert_eq!(ends(&reference), (Ok(()), Ok(())));
-    for at in 1..=reference.samples() {
+    for at in 1..=reference.samples.get() {
         assert_eq!(ends(&Jumping::at(at)), (Ok(()), Ok(())), "{at}");
     }
 }

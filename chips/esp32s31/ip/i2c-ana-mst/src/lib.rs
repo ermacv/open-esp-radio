@@ -1,5 +1,26 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
 //! The analog I2C master (`I2C_ANA_MST`) and its command memory: the bus of
 //! the analog register space, a device below every user of that space.
+//!
+//! One device, [`AnalogBus`], over the PAC's `AnalogBusPeripherals`
+//! partition, serves the bootstrap and the radio: each image's composition
+//! holds it and lends it. The bus has no switch of its own: its master's
+//! clock (the gate `MODEM_LPCON.CLK_CONF.CLK_I2C_MST_EN` and the select
+//! `MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M`) lies in two other blocks'
+//! words, whose writers hold it on while the bus is lent.
 //!
 //! A transaction is a plain function lent the master by `&mut`, generic over
 //! its placement, that runs to its end: a byte read, a byte write, a field
@@ -12,21 +33,24 @@
 //! The bus carries bytes and fields; what they mean is its users'. An address
 //! is routed by construction: a [`Request`] is made in a const item by
 //! [`routed`] or [`routed_field`], which refuse a block no host serves.
-#![forbid(unsafe_code)]
+
+#[cfg(test)]
+extern crate std;
 
 /// A byte the normal profile routes: its route and its index.
 pub use oer_chips_esp32s31_pac::analog_i2c::Request;
 use oer_chips_esp32s31_pac::{
     analog_i2c::{Address, Field, Host, Profile, Route},
-    i2c_ana_mst::{I2cAnaMst, dictionaries::ReadWrite},
+    i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
+    instances,
 };
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
-use oer_portable_mmio::Placement;
+use oer_portable_mmio::{Fixed, Placement};
 
-use crate::wait::Wait;
+use oer_portable_settle::Wait;
 
 /// The master lent to one transaction by its owner: the transaction takes the
 /// lend by value, so the lend ends with it.
@@ -34,13 +58,89 @@ pub struct Master<'a, P: Placement>(&'a mut I2cAnaMst<P>);
 
 impl<'a, P: Placement> Master<'a, P> {
     /// Lend `master` to one transaction.
+    #[cfg(test)]
     pub(crate) const fn new(master: &'a mut I2cAnaMst<P>) -> Self {
         Self(master)
     }
 
     /// Lend the master again to one transaction, while this lend lasts.
-    pub(crate) const fn renew(&mut self) -> Master<'_, P> {
+    pub const fn renew(&mut self) -> Master<'_, P> {
         Master(self.0)
+    }
+}
+
+/// The analog bus: its master and its command memory, one device of the
+/// partition the root's claim makes. Its holder lends the master to one
+/// transaction at a time ([`AnalogBus::master`]) and calls the master's
+/// set-up atoms on it.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct AnalogBus<
+    P: Placement = Fixed<{ instances::i2c_ana_mst::BASE }>,
+    R: Placement = Fixed<{ instances::i2c_ana_mst_mem::BASE }>,
+> {
+    master: I2cAnaMst<P>,
+    command_memory: PhyI2cCommandRam<R>,
+}
+
+impl<P: Placement, R: Placement> AnalogBus<P, R> {
+    /// The bus of its two parts. No MMIO.
+    pub const fn new(master: I2cAnaMst<P>, command_memory: PhyI2cCommandRam<R>) -> Self {
+        Self {
+            master,
+            command_memory,
+        }
+    }
+
+    /// Lend the master to one transaction.
+    pub const fn master(&mut self) -> Master<'_, P> {
+        Master(&mut self.master)
+    }
+
+    /// Sample the busy bit of one host once.
+    pub fn is_busy(&self, host: Host) -> bool {
+        is_busy(&self.master, host)
+    }
+
+    /// Pulse one host's master reset: its start-or-reset bit alone.
+    pub fn pulse_master_reset(&mut self, host: Host) {
+        pulse_master_reset(&mut self.master, host);
+    }
+
+    /// Apply all six timing RMWs of complete rev0 ROM `phy_i2c_clk_sel` in
+    /// order.
+    pub fn configure_clock_selection(&mut self) {
+        configure_clock_selection(&mut self.master);
+    }
+
+    /// Select register mode two, then enable it with a separate fresh RMW
+    /// (complete rev0 ROM `phy_i2cmst_reg_init`).
+    pub fn configure_master_registers(&mut self) {
+        configure_master_registers(&mut self.master);
+    }
+
+    /// Select one of the two complete-ROM BBPLL calibration encodings.
+    pub fn set_bbpll_calibration(&mut self, mode: BbpllCalMode) {
+        set_bbpll_calibration(&mut self.master, mode);
+    }
+
+    /// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in
+    /// slot order, holds the entry `entry` gives for it.
+    pub fn load_command_memory(
+        &mut self,
+        entry: impl Fn(Index<{ command_memory::COUNT }>) -> (Address, u8),
+    ) {
+        load_command_memory(&mut self.command_memory, entry);
+    }
+
+    /// One slot of the command memory holds `address` and `value`: the
+    /// slot's one write.
+    pub fn write_command_slot(
+        &mut self,
+        slot: Index<{ command_memory::COUNT }>,
+        address: Address,
+        value: u8,
+    ) {
+        write_command_slot(&mut self.command_memory, slot, address, value);
     }
 }
 
@@ -187,18 +287,29 @@ fn write_pairs<P: Placement, W: Wait>(
 /// order, holds the entry `entry` gives for it. The entries are the user's.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_I2C (`phy_i2c_master_cmd_mem_init`).
-pub fn load_command_memory<P: Placement>(
+pub(crate) fn load_command_memory<P: Placement>(
     command_ram: &mut PhyI2cCommandRam<P>,
     entry: impl Fn(Index<{ command_memory::COUNT }>) -> (Address, u8),
 ) {
     for slot in Index::every() {
         let (address, value) = entry(slot);
-        command_ram.write_command_memory(slot, |w| {
-            w.set_block(address.block())
-                .set_register(address.index())
-                .set_data(value);
-        });
+        write_command_slot(command_ram, slot, address, value);
     }
+}
+
+/// One slot of the command memory: its block, register and byte in one
+/// write.
+pub(crate) fn write_command_slot<P: Placement>(
+    command_ram: &mut PhyI2cCommandRam<P>,
+    slot: Index<{ command_memory::COUNT }>,
+    address: Address,
+    value: u8,
+) {
+    command_ram.write_command_memory(slot, |w| {
+        w.set_block(address.block())
+            .set_register(address.index())
+            .set_data(value);
+    });
 }
 
 /// One read: the host map, the read mask, the command, the wait for its
@@ -442,17 +553,11 @@ pub(crate) fn configure_master_registers<P: Placement>(master: &mut I2cAnaMst<P>
 /// Select one of the two complete-ROM BBPLL calibration encodings.
 ///
 /// SOURCE: ROM_REV0_PHY_I2C, BLOB_LIBPHY_PHY_I2C.
-pub(crate) fn set_bbpll_calibration<P: Placement>(
-    master: &mut I2cAnaMst<P>,
-    mode: crate::types::PhyBbpllCalibration,
-) {
+pub(crate) fn set_bbpll_calibration<P: Placement>(master: &mut I2cAnaMst<P>, mode: BbpllCalMode) {
     master.modify_ana_conf0(|w| {
         w.set_bbpll_cal_mode(mode.into());
     });
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub mod model;
-
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

@@ -8,8 +8,8 @@ one byte register, with checked insertion and extraction), `BlockCode`,
 access.
 
 A chip's PAC writes its generated `analog_i2c` dictionary in these types,
-so the crate sits below the PAC and depends on nothing. The chip's HAL bus
-(`peripherals::analog_bus`) takes its hosts.
+so the crate sits below the PAC and depends on nothing. The chip's analog bus
+IP block (`ip/i2c-ana-mst`) takes its hosts.
 
 `AnalogField::insert_truncated` keeps only the low field bits of a byte
 input; the layer test counts its calls (`TRUNCATIONS`).

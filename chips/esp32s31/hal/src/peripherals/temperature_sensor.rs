@@ -23,10 +23,10 @@ use oer_chips_esp32s31_pac::{
     analog_i2c, dictionaries::Reset, lp_peri_clkrst::tsens_ctrl::LpTsensClkEn, tsens::ctrl::PowerUp,
 };
 
-use crate::peripherals::analog_bus::{self, Master, Request};
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
-use crate::wait::Wait;
+use oer_chips_esp32s31_ip_i2c_ana_mst::{self as analog_bus, Master, Request};
 use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_portable_settle::Wait;
 
 pub mod ops;
 

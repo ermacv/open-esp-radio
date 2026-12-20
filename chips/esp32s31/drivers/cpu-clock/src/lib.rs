@@ -52,10 +52,7 @@ use oer_chips_esp32s31_ip_hp_sys_clkrst::{
 };
 use oer_chips_esp32s31_ip_lp_aon_clkrst::{CpllDivider, CpllDividers};
 use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, Plls};
-use oer_chips_family_boot::{
-    BootFailure, ClockFailure,
-    wait::{BootDeadline, BootWait, WaitFailure},
-};
+use oer_chips_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 use oer_portable_clock::Clock;
 use oer_portable_mmio::Placement;
 
@@ -120,16 +117,6 @@ pub enum CpuClockFailure {
 impl From<WaitFailure> for CpuClockFailure {
     fn from(failure: WaitFailure) -> Self {
         Self::Wait(failure)
-    }
-}
-
-/// The bootstrap's report of the failure.
-impl From<CpuClockFailure> for BootFailure {
-    fn from(failure: CpuClockFailure) -> Self {
-        match failure {
-            CpuClockFailure::Wait(wait) => Self::Wait(wait),
-            CpuClockFailure::Readback => Self::Clock(ClockFailure::Readback),
-        }
     }
 }
 

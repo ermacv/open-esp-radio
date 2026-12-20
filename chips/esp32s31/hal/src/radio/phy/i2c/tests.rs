@@ -11,12 +11,12 @@ use super::{
     BluetoothTxPowerControlOperation, BluetoothTxPowerControlRegister,
     run_bluetooth_tx_power_control,
 };
-use crate::peripherals::analog_bus::{
-    self,
-    model::{AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, bus_view},
-};
 use crate::radio::phy::on_journal::{Hardware, on_journal, quiet};
-use crate::radio::phy::registers::journal::HostIdle;
+use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+use oer_chips_esp32s31_testing_models::analog_bus::{
+    AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, bus_view,
+};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 type Outcome = Result<(), analog_bus::Fault<Unsettled>>;
 

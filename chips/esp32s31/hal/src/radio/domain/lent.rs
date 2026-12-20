@@ -26,7 +26,7 @@ pub struct PhyHardware<
 > {
     pub(crate) registers: &'a mut crate::radio::phy::RadioPhyRegisters<P>,
     pub(crate) restore: &'a mut PhyRouteState,
-    pub(crate) bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
+    pub(crate) bus: &'a mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam>,
 }
 
 impl<P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'_, P> {
@@ -71,7 +71,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// against its clock's proof, or at rest to the holder of the right.
     pub(super) fn phy_hardware<'a>(
         &'a mut self,
-        bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
+        bus: &'a mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam>,
     ) -> PhyHardware<'a, P> {
         let state = &mut self.state;
         PhyHardware {
@@ -85,7 +85,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
     /// PHY's module against its clock's proof.
     pub(super) fn phy_loan<'a>(
         &'a mut self,
-        bus: &'a mut crate::radio::phy::registers::AnalogBus<P>,
+        bus: &'a mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam>,
     ) -> PhyLoan<'a, P> {
         let SharedRadioState { registers, phy, .. } = &mut self.state;
         PhyLoan {

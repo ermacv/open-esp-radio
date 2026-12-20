@@ -1,5 +1,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_macros,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
 #![expect(clippy::cast_possible_truncation, reason = "a level's task")]
 
 //! The one named settle: a busy-wait of known length, at most
@@ -153,3 +160,33 @@ pub fn settle<K: SettleCounter + ?Sized, T>(
 pub fn hold<K: SettleCounter + ?Sized>(length: Settle<'_, K>) {
     let Err(Unsettled) = settle(length, || None::<core::convert::Infallible>);
 }
+
+/// A wait of the hardware, used once: its limit is counted from its own
+/// start, its first sample, so what ran before it (an earlier command, a
+/// preemption of any length) is not counted against it. A device whose
+/// transaction waits for its hardware takes one by value and uses a copy
+/// for each of its waits; what the wait is (a named settle, a boot's
+/// bounded wait) is its caller's.
+pub trait Wait: Copy {
+    /// How the wait ran out.
+    type Exhausted;
+    /// Sample until `idle`: the first sample is the wait's first attempt,
+    /// and a sample taken once the limit was seen is its last.
+    ///
+    /// # Errors
+    ///
+    /// A sample taken at least the limit after the wait's start found the
+    /// hardware busy.
+    fn until_idle(self, idle: impl FnMut() -> bool) -> Result<(), Self::Exhausted>;
+}
+
+/// A named settle as a device's wait.
+impl<K: SettleCounter + ?Sized> Wait for Settle<'_, K> {
+    type Exhausted = Unsettled;
+    fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
+        settle(self, || idle().then_some(()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

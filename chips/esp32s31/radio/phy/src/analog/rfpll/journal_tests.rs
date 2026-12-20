@@ -4,16 +4,18 @@
 //! at each command, read from the journal and the record.
 
 use core::cell::Cell;
-use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
-    Command, OnTheBus, ReadWrite, bus_view,
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
 };
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        AnalogAsWritten, AnalogMaster, AnalogSpace, FrequencyReadiness, FrequencySynthesizer,
-        HostScript, PbusScript, PhyDevices, WifiBaseband,
-    },
-    registers::journal::{HostIdle, RadioMemories, with_sensed_hardware},
-};
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::analog_bus::{Command, OnTheBus, ReadWrite, bus_view};
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Access, AsWritten, Entry, JournalLog};
 use std::{collections::BTreeMap, vec::Vec};
 
@@ -881,10 +883,10 @@ pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
             upper_middle_byte,
         },
     };
-    use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{self, routed, routed_field},
-        radio::phy::registers::analog_master,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
     let field = |hardware: &mut MarkedOver<'_, '_, A>, written, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -959,7 +961,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_tools_test_journal::Answers>(
 #[test]
 fn the_direct_frequency_s_order_is_the_vendor_s() {
     use crate::journal_runs::{Mark, Marking};
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
     use oer_tools_test_journal::compare_runs_by;
     fn marked<S: AnalogSpace>(
         log: &mut JournalLog<Devices<S>, Mark>,
@@ -1002,10 +1004,10 @@ fn vendor_track<A: oer_tools_test_journal::Answers>(
         capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
         capacitor_search_status::CAPACITOR_SEARCH_STATUS, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
-    use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{self, routed, routed_field},
-        radio::phy::registers::analog_master,
-    };
+    use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
+    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
     let field = |hardware: &mut MarkedOver<'_, '_, A>, written, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -1062,7 +1064,7 @@ fn vendor_track<A: oer_tools_test_journal::Answers>(
 #[test]
 fn the_tracking_search_s_order_is_the_vendor_s() {
     use crate::journal_runs::{Mark, Marking};
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
     use oer_tools_test_journal::compare_runs_by;
     type Short = Devices<CountedSpace<fn(Address, u32) -> Option<u8>>>;
     type Log = JournalLog<Short, Mark>;

@@ -22,19 +22,14 @@ use PbusPath::{First, Second};
 use PhyTxIqCalibrationVariant::{Initial, Loopback};
 use Selector::{Bb, Rfrx, RftxA, RftxB};
 use oer_chips_esp32s31_hal::{
-    peripherals::analog_bus,
-    radio::phy::{
-        baseband::{
-            model::without_tone_word_reads, read_txiq_tone_control, write_back_txiq_tone_control,
-        },
-        devices::AnalogSpace,
-        i2c::Address,
-        pbus,
-        registers::analog_master,
-    },
-    system::owner::SharedPhyAccess,
-    types::{PhyClockPair, TxIqMismatchPolarity},
+    radio::phy::baseband::model::without_tone_word_reads,
+    radio::phy::baseband::read_txiq_tone_control,
+    radio::phy::baseband::write_back_txiq_tone_control, radio::phy::i2c::Address, radio::phy::pbus,
+    radio::phy::registers::analog_master, system::owner::SharedPhyAccess, types::PhyClockPair,
+    types::TxIqMismatchPolarity,
 };
+use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace;
 use std::vec::Vec;
 
 /// The SAR sample whose linear power's pass, against [`REFERENCE_CODES`]
@@ -633,7 +628,7 @@ fn the_calibration_aims_at_0x40_and_covers_at_the_attenuation_found() {
 /// conversion never ready.
 #[test]
 fn every_fault_of_the_calibration_takes_its_levels_down() {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+    use oer_chips_esp32s31_testing_models::analog_bus::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     const STOPPED: Measured = Measured {
@@ -754,7 +749,7 @@ fn the_loopback_s_gain_force_fault_keeps_the_tx_iq_s_site() {
 /// record.
 #[test]
 fn the_exit_s_fault_answers_before_the_loopback_s() {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::{
+    use oer_chips_esp32s31_testing_models::analog_bus::{
         AnalogAsWritten, AnalogMaster, HostScript,
     };
     let (result, record) = calibrated(

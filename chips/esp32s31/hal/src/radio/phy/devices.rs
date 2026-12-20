@@ -14,10 +14,7 @@
 use oer_tools_test_journal::{Answers, Read, Region, Write, offset};
 
 use crate::regions;
-
-pub use crate::peripherals::analog_bus::model::{
-    AnalogAsWritten, AnalogMaster, AnalogSpace, Command, HostScript, command_of,
-};
+use oer_chips_esp32s31_testing_models::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 
 pub use super::{
     baseband::model::{Comparator, Measurement, TxDcMeasurement, TxDcScript},
@@ -232,7 +229,8 @@ mod tests {
     use oer_tools_test_journal::{Answers, Read, Region, Width, Write};
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
-    use crate::{radio::phy::registers::journal::HostIdle, regions};
+    use crate::regions;
+    use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
     /// The rest, counting the writes it is told of.
     #[derive(Default)]

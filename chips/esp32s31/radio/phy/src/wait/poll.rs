@@ -53,24 +53,19 @@ pub(crate) const fn observed<K: SettleCounter + WaitTally + ?Sized>(
     Observed { counter, kind }
 }
 
-impl<K: SettleCounter + WaitTally + ?Sized> oer_chips_esp32s31_hal::wait::Wait for Observed<'_, K> {
+impl<K: SettleCounter + WaitTally + ?Sized> oer_portable_settle::Wait for Observed<'_, K> {
     type Exhausted = Unsettled;
     fn until_idle(self, mut idle: impl FnMut() -> bool) -> Result<(), Unsettled> {
         if !K::COUNTS {
-            return oer_chips_esp32s31_hal::wait::Wait::until_idle(
-                observation_settle(self.counter),
-                idle,
-            );
+            return oer_portable_settle::Wait::until_idle(observation_settle(self.counter), idle);
         }
         let started = poll_started(self.counter);
         let mut reads = 0_u32;
-        let result = oer_chips_esp32s31_hal::wait::Wait::until_idle(
-            observation_settle(self.counter),
-            || {
+        let result =
+            oer_portable_settle::Wait::until_idle(observation_settle(self.counter), || {
                 reads = reads.saturating_add(1);
                 idle()
-            },
-        );
+            });
         poll_ended(
             self.counter,
             self.kind,

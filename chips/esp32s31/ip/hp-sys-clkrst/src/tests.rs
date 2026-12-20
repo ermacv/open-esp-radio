@@ -105,7 +105,10 @@ fn the_psram_controller_s_resets_move_together_and_its_clocks_open() {
     clocks.open_psram_bus_clock();
     clocks.select_psram_memory_pll();
     clocks.open_psram_function_clock();
-    clocks.set_memory_pll_references(19, 9);
+    clocks.set_memory_pll_references(ReferenceDividers {
+        reference_25m: ReferenceDivider::from_code(19),
+        reference_50m: ReferenceDivider::from_code(9),
+    });
     drop(clocks);
     let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
     let psram = view.read_psram_ctrl0();

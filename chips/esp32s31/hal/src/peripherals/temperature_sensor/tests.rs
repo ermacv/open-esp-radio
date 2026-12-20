@@ -5,8 +5,9 @@
 use super::*;
 use crate::radio::phy::{
     devices::{PbusScript, PhyDevices, SensorOutput, TemperatureSensor, WifiBaseband},
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_temperature_device},
+    registers::journal::{JournalPlacement, RadioMemories, with_temperature_device},
 };
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked, compare_runs};
 
 type Devices = PhyDevices<AsWritten>;

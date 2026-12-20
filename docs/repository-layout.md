@@ -59,10 +59,12 @@ protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
 chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/{aes, cpu-clock}/
-chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, lp-aon-clkrst, pmu}/
+chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, lp-aon-clkrst,
+    pmu}/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/
+chips/esp32s31/testing/models/
 chips/family/{app, boot}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
@@ -158,12 +160,13 @@ only for code proved neutral.
 
 | Word | Meaning |
 | --- | --- |
-| `ip/<block>` | One block's devices and their atoms over its PAC partitions; it depends on the PAC, `portable/` and the MMIO alone |
+| `ip/<block>` | One block's devices and their atoms over its PAC partitions; it depends on the PAC, the family's register vocabulary, `portable/` and the MMIO alone |
 | `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | A chip's implementation of a protocol port |
 | `engine` | Neutral logic of a protocol over its ports |
 | `platform/` | Startup and execution |
+| `testing/models` | The chip's device models over the register journal, read by the tests of more than one crate; a product package takes it as a dev-dependency, the HAL under its `test-support` feature |
 
 `chips/<chip>/hal/src/` groups its modules in `system`, `power`, `peripherals`
 and `radio`; `peripherals` there holds a block's atoms, not its driver.

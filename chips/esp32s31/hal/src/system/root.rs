@@ -158,8 +158,10 @@ impl Root {
             ),
             brownout: BrownoutRegisters::new(lp_ana_brownout),
             analog: AnalogBus::new(
-                analog_bus.i2c_ana_mst,
-                analog_bus.phy_i2c_command_ram,
+                oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+                    analog_bus.i2c_ana_mst,
+                    analog_bus.phy_i2c_command_ram,
+                ),
                 crate::system::boot::AnalogMasterClock::new(
                     chip_clocks.modem_lpcon_chip_clocks,
                     radio_phy.modem_syscon_clock_reset,
@@ -399,7 +401,7 @@ struct RadioParts {
 pub(crate) struct RadioPartitions {
     pub(crate) shared: SharedRadioRegisters,
     pub(crate) wifi: WifiPartition,
-    pub(crate) analog: crate::radio::phy::registers::AnalogBus,
+    pub(crate) analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
     pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureDevice,
 }
 
@@ -445,7 +447,10 @@ impl RadioPartitions {
                 mac: WifiMacPartition::new(wifi_mac, wifi_mac_interface, local_time),
                 rx_dma: WifiRxDmaRegisters::new(wifi_rx_dma),
             },
-            analog: crate::radio::phy::registers::AnalogBus::new(analog_bus),
+            analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+                analog_bus.i2c_ana_mst,
+                analog_bus.phy_i2c_command_ram,
+            ),
             sensor: crate::peripherals::temperature_sensor::TemperatureDevice::new(
                 temperature_sensor,
             ),
@@ -640,7 +645,7 @@ pub struct ProtocolPartitions {
     /// modem clocks.
     pub phy: crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     /// The analog bus: a PHY's registration is lent it for its life.
-    pub analog: crate::radio::phy::registers::AnalogBus,
+    pub analog: oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
     /// The temperature sensor's device: its owner powers it and lends the
     /// powered sensor to what reads it.
     pub sensor: crate::peripherals::temperature_sensor::TemperatureDevice,

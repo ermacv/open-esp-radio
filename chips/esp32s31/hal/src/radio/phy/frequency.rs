@@ -258,10 +258,7 @@ pub fn configure_bss_cbw(registers: &mut impl SharedPhyAccess, width: PhyChannel
 
 /// Publish the TX-cap readback exactly as ROM `phy_i2c_master_mem_txcap`.
 pub fn publish_tx_cap(registers: &mut impl SharedPhyAccess, value: u8) {
-    ops::publish_tx_cap(
-        &mut crate::system::owner::analog_bus_mut(registers).command_memory,
-        value,
-    );
+    ops::publish_tx_cap(crate::system::owner::analog_bus_mut(registers), value);
 }
 
 /// Apply complete rev0 ROM `phy_bb_cbw_chan_cfg`.

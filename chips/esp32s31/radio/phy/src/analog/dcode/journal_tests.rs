@@ -3,14 +3,17 @@
 //! channel's switch, reset and reads, the codes read, the channel whose
 //! frequency is not ready, the fault at each command, and the bounds.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript, PbusScript, PhyDevices,
-        WifiBaseband,
-    },
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{AsWritten, JournalLog};
 
 use super::{DCODE_BOUND, PhyDcodeOutcome, RESET_CKGEN_BOUND, dcode, reset_ckgen};
@@ -119,15 +122,13 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
         internal_dcode_1::INTERNAL_DCODE_1,
     };
     use oer_chips_esp32s31_hal::{
-        peripherals::analog_bus::{self, routed_field},
-        radio::phy::{
-            frequency::{
-                clear_channel_switch, configure_nrx_frequency, sample_frequency_ready,
-                start_channel_switch,
-            },
-            registers::analog_master,
-        },
+        radio::phy::frequency::clear_channel_switch,
+        radio::phy::frequency::configure_nrx_frequency,
+        radio::phy::frequency::sample_frequency_ready, radio::phy::frequency::start_channel_switch,
+        radio::phy::registers::analog_master,
     };
+    use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+    use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
     for (label, index, mhz) in [
         ("channel 1", 12, 2_412),
         ("channel 5", 32, 2_432),
@@ -170,7 +171,7 @@ fn vendor_dcode(counter: &Marking<'_, Devices>, hardware: &mut MarkedHardware<'_
 
 #[test]
 fn the_dcode_s_order_is_the_vendor_s() {
-    use oer_chips_esp32s31_hal::peripherals::analog_bus::model::bus_view;
+    use oer_chips_esp32s31_testing_models::analog_bus::bus_view;
     use oer_tools_test_journal::compare_runs_by;
     fn marked(
         log: &mut JournalLog<Devices, Mark>,

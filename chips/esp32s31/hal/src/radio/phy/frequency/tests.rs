@@ -19,10 +19,11 @@ use crate::{
         domain::PhyHardware,
         phy::{
             devices::{FrequencySynthesizer, MemoryWord, PbusScript, PhyDevices, WifiBaseband},
-            registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_hardware},
+            registers::journal::{JournalPlacement, RadioMemories, with_hardware},
         },
     },
 };
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 
 type Devices = PhyDevices<AsWritten>;
 type Hardware<'h, 'a> = PhyHardware<'h, JournalPlacement<'a, Devices, Unmarked>>;
@@ -426,13 +427,11 @@ fn the_transmit_capacitor_is_command_slot_one_to_txrf_register_2() {
     same_over_fills(
         |hardware| super::publish_tx_cap(hardware, 0x9c),
         |hardware| {
-            crate::system::owner::analog_bus_mut(hardware)
-                .command_memory
-                .write_command_memory(oer_portable_bounded::Index::constant::<1>(), |w| {
-                    w.set_block(oer_chips_esp32s31_pac::analog_i2c::blocks::TXRF.code())
-                        .set_register(2)
-                        .set_data(0x9c);
-                });
+            crate::system::owner::analog_bus_mut(hardware).write_command_slot(
+                oer_portable_bounded::Index::constant::<1>(),
+                oer_chips_esp32s31_pac::analog_i2c::Address::new(0x6b, 2),
+                0x9c,
+            );
         },
     );
 }

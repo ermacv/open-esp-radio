@@ -1304,7 +1304,8 @@ publication; a fake port cannot manufacture an address for the hardware port. Th
 command profile and adopted-clock delay binding. HAL retains the physical
 parts, fixed vendor write series, calibration restore storage and exact affine
 transaction custody, including the existing fault ABI. The analog bus is
-the HAL's device (`peripherals::analog_bus`): its atoms and its whole
+an IP block (`chips/esp32s31/ip/i2c-ana-mst`), one device for the
+bootstrap and the radio: its atoms and its whole
 transactions (byte read and write, field read and write, the command
 memory's load), each opening the wait its caller gives; the PHY's old
 machines and the family's ports run over those atoms, and the boot's

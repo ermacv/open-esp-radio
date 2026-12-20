@@ -3,15 +3,19 @@
 //! forced TX/RX its callers hold, and a fault inside its scopes with the
 //! take-downs that follow, which are the vendor's own.
 
-use oer_chips_esp32s31_hal::radio::phy::{
-    devices::{
-        AnalogAsWritten, AnalogMaster, FrequencyReadiness, FrequencySynthesizer, HostScript,
-        PbusScript, PhyDevices, WifiBaseband,
-    },
-    registers::journal::{HostIdle, JournalPlacement, RadioMemories, with_sensed_hardware},
-};
 use oer_chips_esp32s31_hal::system::owner::SensedHardware;
 use oer_chips_esp32s31_hal::types::PhyBbpllCalibration;
+use oer_chips_esp32s31_hal::{
+    radio::phy::devices::FrequencyReadiness, radio::phy::devices::FrequencySynthesizer,
+    radio::phy::devices::PbusScript, radio::phy::devices::PhyDevices,
+    radio::phy::devices::WifiBaseband, radio::phy::registers::journal::JournalPlacement,
+    radio::phy::registers::journal::RadioMemories,
+    radio::phy::registers::journal::with_sensed_hardware,
+};
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogAsWritten;
+use oer_chips_esp32s31_testing_models::analog_bus::AnalogMaster;
+use oer_chips_esp32s31_testing_models::analog_bus::HostScript;
+use oer_chips_esp32s31_testing_models::host_idle::HostIdle;
 use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
 use crate::{
@@ -759,7 +763,7 @@ struct TxCapReadsBack {
     answer: u8,
 }
 
-impl oer_chips_esp32s31_hal::radio::phy::devices::AnalogSpace for TxCapReadsBack {
+impl oer_chips_esp32s31_testing_models::analog_bus::AnalogSpace for TxCapReadsBack {
     fn written(
         &self,
         address: crate::analog::i2c::Address,

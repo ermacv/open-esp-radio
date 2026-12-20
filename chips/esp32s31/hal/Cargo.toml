@@ -16,6 +16,7 @@ test-support = [
     "oer-portable-mmio/test-support",
     "dep:oer-tools-test-journal",
     "dep:oer-portable-address-space",
+    "dep:oer-chips-esp32s31-testing-models",
 ]
 
 [dependencies]
@@ -35,6 +36,7 @@ oer-chips-family-platform-layout.workspace = true
 oer-portable-riscv = { path = "../../../portable/riscv" }
 static_cell = { workspace = true }
 oer-tools-test-journal = { path = "../../../tools/test/journal", optional = true }
+oer-chips-esp32s31-testing-models = { path = "../testing/models", optional = true }
 oer-portable-address-space = { path = "../../../portable/address-space", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 pin-project = "1.1.13"
@@ -49,6 +51,7 @@ oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../ip/hp-sys-clkrst" }
 oer-chips-esp32s31-ip-lp-aon-clkrst = { path = "../ip/lp-aon-clkrst" }
 oer-chips-esp32s31-ip-hp-alive-sys = { path = "../ip/hp-alive-sys" }
 oer-chips-esp32s31-ip-pmu = { path = "../ip/pmu" }
+oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../ip/i2c-ana-mst" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }
@@ -73,6 +76,7 @@ oer-portable-mmio = { path = "../../../portable/mmio", features = ["test-support
 oer-portable-riscv = { path = "../../../portable/riscv", features = ["test-support"] }
 oer-tools-test-journal = { path = "../../../tools/test/journal" }
 oer-portable-address-space = { path = "../../../portable/address-space" }
+oer-chips-esp32s31-testing-models = { path = "../testing/models" }
 serde_json = "=1.0.157"
 tempfile = "=3.27.0"
 

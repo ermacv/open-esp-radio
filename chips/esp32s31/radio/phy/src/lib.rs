@@ -68,7 +68,7 @@ macro_rules! placed {
 macro_rules! routed {
     ($field:expr, $value:expr) => {
         const {
-            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field($field) {
                 Some(field) => match field.place($value) {
                     Some(value) => value,
                     None => panic!("the constant fits its analog field"),
@@ -84,7 +84,7 @@ macro_rules! routed {
 macro_rules! routed_byte {
     ($address:expr) => {
         const {
-            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed($address) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed($address) {
                 Some(byte) => byte,
                 None => panic!("a host serves the byte's block"),
             }
@@ -97,7 +97,7 @@ macro_rules! routed_byte {
 macro_rules! routed_field {
     ($field:expr) => {
         const {
-            match oer_chips_esp32s31_hal::peripherals::analog_bus::routed_field($field) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field($field) {
                 Some(field) => field,
                 None => panic!("a host serves the field's block"),
             }
