@@ -40,7 +40,7 @@ use core::mem::{MaybeUninit, replace};
 
 use oer_portable_bounded::Index;
 use oer_portable_memory::Occupied;
-use oer_portable_memory::arena::{Arena, Brand, Handle, Lent, Released, Span};
+use oer_portable_memory::arena::{Arena, Brand, BufferIndex, Handle, Released, Span};
 use oer_portable_settle::SettleCounter;
 
 use crate::layouts::{DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorControl};
@@ -215,7 +215,7 @@ struct Laid<B: Brand, const SIZE: usize> {
 
 /// A frame lent to the MAC: what it was before its lending.
 struct OnLoan<B: Brand, const SIZE: usize> {
-    lent: Lent<B>,
+    index: BufferIndex<B>,
     /// The handle's span before the lending, which its release gives back.
     span: Span<B>,
     first: Index<SIZE>,
@@ -504,11 +504,11 @@ where
                     word,
                 }) => {
                     let span = handle.span();
-                    let (lent, address) = arena.lend_at(handle, first);
+                    let (index, address) = arena.lend_at(handle, first);
                     descriptor.publish_owned(word, address, next);
                     next = Some(*link);
                     Seat::Lent(OnLoan {
-                        lent,
+                        index,
                         span,
                         first,
                         word,
@@ -566,7 +566,7 @@ where
             return Err(TxDetachStuck { fault, busy });
         }
         let TxBusy { .. } = busy;
-        self.release(arena, |lent, span| {
+        self.release(arena, |index, span| {
             #[expect(
                 unsafe_code,
                 reason = "the transmit chain's release proof after its detach"
@@ -586,7 +586,7 @@ where
             // step 13). The MAC only reads a transmit buffer: its bytes are
             // the CPU's as they were lent, over the handle's own span.
             unsafe {
-                Released::assume(lent, span)
+                Released::assume(index, span)
             }
         });
         Ok((TxIdle::new(), TxChainIdle { _key: PhantomData }))
@@ -607,7 +607,7 @@ where
             .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
         {
             MacTxAbortOutcome::Aborted(()) => {
-                self.release(arena, |lent, span| {
+                self.release(arena, |index, span| {
                     #[expect(
                         unsafe_code,
                         reason = "the transmit chain's release proof after its abort"
@@ -625,7 +625,7 @@ where
                     // buffer: its bytes are the CPU's as they were lent,
                     // over the handle's own span.
                     unsafe {
-                        Released::assume(lent, span)
+                        Released::assume(index, span)
                     }
                 });
                 let TxBusy { .. } = busy;
@@ -651,7 +651,7 @@ where
     ) -> TxEnded<Q, K> {
         let TxStopReset { .. } = reset;
         let TxBusy { .. } = busy;
-        self.release(arena, |lent, span| {
+        self.release(arena, |index, span| {
             #[expect(
                 unsafe_code,
                 reason = "the transmit chain's release proof after the MAC's reset"
@@ -673,7 +673,7 @@ where
             // reads a transmit buffer: its bytes are the CPU's as they were
             // lent, over the handle's own span.
             unsafe {
-                Released::assume(lent, span)
+                Released::assume(index, span)
             }
         });
         (TxIdle::new(), TxChainIdle { _key: PhantomData })
@@ -684,17 +684,17 @@ where
     fn release<const BYTES: usize>(
         &mut self,
         arena: &Arena<B, BYTES>,
-        mut proof: impl FnMut(Lent<B>, Span<B>) -> Released<B>,
+        mut proof: impl FnMut(BufferIndex<B>, Span<B>) -> Released<B>,
     ) {
         for seat in &mut self.seats {
             *seat = match replace(seat, Seat::Empty) {
                 Seat::Lent(OnLoan {
-                    lent,
+                    index,
                     span,
                     first,
                     word,
                 }) => Seat::Held(Laid {
-                    handle: arena.reclaim(proof(lent, span)),
+                    handle: arena.reclaim(proof(index, span)),
                     first,
                     word,
                 }),

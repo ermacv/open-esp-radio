@@ -37,7 +37,7 @@ oer_portable_memory::arena! {
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
-pub fn cloned(arena: RxArena, handle: Handle<Rx>) -> Lent<Rx> {
+pub fn cloned(arena: RxArena, handle: Handle<Rx>) -> BufferIndex<Rx> {
     #[cfg(ui_reject)]
     let _twin = handle.clone(); // ui-error: E0599
     arena.lend(handle).0

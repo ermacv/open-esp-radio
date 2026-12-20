@@ -37,7 +37,7 @@ oer_portable_memory::arena! {
 pub type RxArena = Arena<Rx, 256>;
 pub type TxArena = Arena<Tx, 256>;
 
-pub fn reclaim(arena: RxArena, lent: Lent<Rx>, released: Released<Rx>) -> Handle<Rx> {
+pub fn reclaim(arena: RxArena, lent: BufferIndex<Rx>, released: Released<Rx>) -> Handle<Rx> {
     #[cfg(ui_reject)]
     let _ = arena.reclaim(lent); // ui-error: E0308
     #[cfg(not(ui_reject))]

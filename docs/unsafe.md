@@ -310,7 +310,7 @@ and retention contracts.
   claim that the hardware does not touch one lent buffer while the borrow
   lives, read through the safe `Arena::inspect`, which lends `f` the buffer's
   `Handle` by shared reference for the call (bytes and floor read; nothing
-  written or moved; the `Lent` stays). The HAL atom that makes one is the
+  written or moved; the buffer stays lent). The HAL atom that makes one is the
   receive ring's chain copy, citing `HW_RX_CHAIN_LAPS_20261117`;
 - `unsafe trait Brand`. Its one `unsafe impl` is the one that `arena!` writes:
   the brand names its own place; that expansion is counted as

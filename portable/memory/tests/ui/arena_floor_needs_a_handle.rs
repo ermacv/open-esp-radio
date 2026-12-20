@@ -38,6 +38,6 @@ pub fn held(arena: &RxArena, handle: &Handle<Rx>) -> [u8; 64] {
 
 /// A lent buffer is the hardware's: there is no handle to ask its floor by.
 #[cfg(ui_reject)]
-pub fn lent(arena: &RxArena, lent: &Lent<Rx>) -> [u8; 64] {
+pub fn lent(arena: &RxArena, lent: &BufferIndex<Rx>) -> [u8; 64] {
     arena.floor(lent).copy() // ui-error: E0308
 }
