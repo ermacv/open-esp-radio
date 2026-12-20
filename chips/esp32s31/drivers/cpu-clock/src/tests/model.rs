@@ -28,6 +28,7 @@ use oer_chips_esp32s31_pac::{
     pmu::{PmuActiveCkPower, imm_hp_ck_power_1},
 };
 use oer_portable_address_space::{Address, Offset};
+use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
@@ -239,7 +240,7 @@ impl<'a> ClockTree<'a> {
         let before = (self.cpll_gate(), self.cpll_active());
         copy.borrow_mut()[index] = self.kept(write);
         if write.region == HP_SYS_CLKRST && write.offset == ROOT_CLK_CTRL0 {
-            if write.value & root_clk_ctrl0::REG_SOC_CLK_UPDATE_MASK != 0 {
+            if update_bit(write.value) {
                 let (root, dividers) = self.staged();
                 self.note(Seen::Update(root, dividers));
             }
@@ -257,19 +258,34 @@ impl<'a> ClockTree<'a> {
         } else if write.region == HP_ALIVE_SYS && self.cpll_gate() && !before.0 {
             self.note(Seen::CpllGate);
         } else if write.region == PMU && write.offset == IMM_HP_CK_POWER_1 {
-            for (mask, tie) in [
-                (imm_hp_ck_power_1::TIE_HIGH_XPD_PLL_MASK, Tie::Power),
-                (imm_hp_ck_power_1::TIE_HIGH_XPD_PLL_I2C_MASK, Tie::AnalogI2c),
+            use imm_hp_ck_power_1::{
+                TIE_HIGH_GLOBAL_PLL_ICG_START, TIE_HIGH_GLOBAL_PLL_ICG_WIDTH,
+                TIE_HIGH_XPD_PLL_I2C_START, TIE_HIGH_XPD_PLL_I2C_WIDTH, TIE_HIGH_XPD_PLL_START,
+                TIE_HIGH_XPD_PLL_WIDTH,
+            };
+            for (lanes, tie) in [
                 (
-                    imm_hp_ck_power_1::TIE_HIGH_GLOBAL_PLL_ICG_MASK,
+                    U32::<TIE_HIGH_XPD_PLL_WIDTH>::field::<TIE_HIGH_XPD_PLL_START>(write.value),
+                    Tie::Power,
+                ),
+                (
+                    U32::<TIE_HIGH_XPD_PLL_I2C_WIDTH>::field::<TIE_HIGH_XPD_PLL_I2C_START>(
+                        write.value,
+                    ),
+                    Tie::AnalogI2c,
+                ),
+                (
+                    U32::<TIE_HIGH_GLOBAL_PLL_ICG_WIDTH>::field::<TIE_HIGH_GLOBAL_PLL_ICG_START>(
+                        write.value,
+                    ),
                     Tie::ClockGate,
                 ),
             ] {
-                let lanes = (write.value & mask) >> mask.trailing_zeros();
-                if lanes & 1 != 0 {
+                // Lane zero is the CPU's; a lane above it another's.
+                if U32::<1>::field::<0>(lanes.get()).get() != 0 {
                     self.note(Seen::CpuTie(tie));
                 }
-                if lanes & !1 != 0 {
+                if lanes.get() > 1 {
                     self.note(Seen::OtherTie);
                 }
             }
@@ -284,21 +300,52 @@ impl<'a> ClockTree<'a> {
         let running = self.running.get();
         if running > 0 {
             self.running.set(running - 1);
-            return read.written() | root_clk_ctrl0::REG_SOC_CLK_UPDATE_MASK;
+            return with_update(read.written());
         }
         read.written()
     }
 
     fn calibration_word(&self, read: &Read) -> u32 {
-        let word = read.written() & !ana_pll_ctrl0::REG_CPU_PLL_CAL_END_MASK;
+        let word = without_calibration_end(read.written());
         if self.calibration == Calibration::Ends && !Self::calibration_stopped(word) {
             if self.ended_at.get().is_none() {
                 self.ended_at.set(Some(self.clock.now()));
             }
-            return word | ana_pll_ctrl0::REG_CPU_PLL_CAL_END_MASK;
+            return with_calibration_end(word);
         }
         word
     }
+}
+
+/// Whether `word` holds the root's update bit.
+const fn update_bit(word: u32) -> bool {
+    use root_clk_ctrl0::{REG_SOC_CLK_UPDATE_START, REG_SOC_CLK_UPDATE_WIDTH};
+    U32::<REG_SOC_CLK_UPDATE_WIDTH>::field::<REG_SOC_CLK_UPDATE_START>(word).get() != 0
+}
+
+/// `word` with the root's update bit set.
+const fn with_update(word: u32) -> u32 {
+    use root_clk_ctrl0::{REG_SOC_CLK_UPDATE_START, REG_SOC_CLK_UPDATE_WIDTH};
+    U32::<REG_SOC_CLK_UPDATE_WIDTH>::ONES.place::<REG_SOC_CLK_UPDATE_START>(word)
+}
+
+/// `word` with the root's update bit cleared.
+const fn without_update(word: u32) -> u32 {
+    use root_clk_ctrl0::{REG_SOC_CLK_UPDATE_START, REG_SOC_CLK_UPDATE_WIDTH};
+    U32::<REG_SOC_CLK_UPDATE_WIDTH>::ZERO.place::<REG_SOC_CLK_UPDATE_START>(word)
+}
+
+/// `word` with the PLL calibration's end bit set: a read-only bit, which
+/// the PAC gives no setter.
+const fn with_calibration_end(word: u32) -> u32 {
+    use ana_pll_ctrl0::{REG_CPU_PLL_CAL_END_START, REG_CPU_PLL_CAL_END_WIDTH};
+    U32::<REG_CPU_PLL_CAL_END_WIDTH>::ONES.place::<REG_CPU_PLL_CAL_END_START>(word)
+}
+
+/// `word` with the PLL calibration's end bit cleared.
+const fn without_calibration_end(word: u32) -> u32 {
+    use ana_pll_ctrl0::{REG_CPU_PLL_CAL_END_START, REG_CPU_PLL_CAL_END_WIDTH};
+    U32::<REG_CPU_PLL_CAL_END_WIDTH>::ZERO.place::<REG_CPU_PLL_CAL_END_START>(word)
 }
 
 impl Answers for ClockTree<'_> {
@@ -307,7 +354,7 @@ impl Answers for ClockTree<'_> {
             && write.offset == ROOT_CLK_CTRL0
             && self.update != Update::NeverEnds
         {
-            return write.word & !root_clk_ctrl0::REG_SOC_CLK_UPDATE_MASK;
+            return without_update(write.word);
         }
         write.word
     }
@@ -324,7 +371,8 @@ impl Answers for ClockTree<'_> {
             offset if offset == ROOT_CLK_CTRL0 => self.update_word(read),
             offset if offset == ANA_PLL_CTRL0 => self.calibration_word(read),
             offset if offset == SOC_CLK_SEL && self.selector == Selector::StuckAtCrystal => {
-                read.written() & !soc_clk_sel::REG_SOC_CLK_SEL_MASK
+                U32::<{ soc_clk_sel::REG_SOC_CLK_SEL_WIDTH }>::ZERO
+                    .place::<{ soc_clk_sel::REG_SOC_CLK_SEL_START }>(read.written())
             }
             _ => read.written(),
         }

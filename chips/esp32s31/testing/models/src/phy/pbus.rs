@@ -212,17 +212,19 @@ impl Pbus {
     /// with the busy bit the script gives.
     pub fn answer(&self, read: &Read) -> Option<u32> {
         if read.offset.get() / 4 == offset!(read_result_0::OFFSET).get() / 4 {
-            // Both results are read-only fields: placed by their generated
-            // masks over the word as written.
+            // Both results are read-only fields: placed at their generated
+            // starts over the word as written, each value's low bits that
+            // its field holds.
+            use read_result_0::{
+                BITS_9_17_OPAQUE_START, BITS_9_17_OPAQUE_WIDTH, RESULT_WINDOW_0_RX_DCO_START,
+                RESULT_WINDOW_0_RX_DCO_WIDTH,
+            };
             let [first, second] = self.bb_results?;
-            let place = |value: u16, mask: u32| (u32::from(value) << mask.trailing_zeros()) & mask;
-            return Some(
-                (read.written()
-                    & !(read_result_0::BITS_9_17_OPAQUE_MASK
-                        | read_result_0::RESULT_WINDOW_0_RX_DCO_MASK))
-                    | place(first, read_result_0::BITS_9_17_OPAQUE_MASK)
-                    | place(second, read_result_0::RESULT_WINDOW_0_RX_DCO_MASK),
-            );
+            let first = U32::<BITS_9_17_OPAQUE_WIDTH>::field::<0>(u32::from(first));
+            let second = U32::<RESULT_WINDOW_0_RX_DCO_WIDTH>::field::<0>(u32::from(second));
+            return Some(second.place::<RESULT_WINDOW_0_RX_DCO_START>(
+                first.place::<BITS_9_17_OPAQUE_START>(read.written()),
+            ));
         }
         if read.offset.get() / 4 != offset!(status_clock_force::OFFSET).get() / 4 {
             return None;

@@ -29,6 +29,7 @@ use oer_chips_esp32s31_pac::{
     instances,
 };
 use oer_portable_address_space::Offset;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{
     Access, Answers, Direction, Entry, EntryIndex, Read, Region, RunInstant, Width, Write, offset,
 };
@@ -270,7 +271,7 @@ impl<S: AnalogSpace> AnalogMaster<S> {
             _ => data,
         };
         let word = word(host, direction, address, data);
-        Some(if idle { word } else { word | busy_mask(host) })
+        Some(if idle { word } else { with_busy(host, word) })
     }
 
     fn state(&self, host: Host) -> HostState {
@@ -469,12 +470,15 @@ fn busy(read: u32, host: Host) -> bool {
     })
 }
 
-/// A host's busy bit in its control word. The bit is read-only, so the PAC
-/// gives it no setter: a busy read is placed by its generated mask.
-const fn busy_mask(host: Host) -> u32 {
+/// `word` with a host's busy bit set in its control word. The bit is
+/// read-only, so the PAC gives it no setter: a busy read is placed at its
+/// generated start.
+const fn with_busy(host: Host, word: u32) -> u32 {
     match host {
-        Host::Host0 => i2c0_ctrl::I2C0_BUSY_MASK,
-        Host::Host1 => i2c1_ctrl::I2C1_BUSY_MASK,
+        Host::Host0 => U32::<{ i2c0_ctrl::I2C0_BUSY_WIDTH }>::ONES
+            .place::<{ i2c0_ctrl::I2C0_BUSY_START }>(word),
+        Host::Host1 => U32::<{ i2c1_ctrl::I2C1_BUSY_WIDTH }>::ONES
+            .place::<{ i2c1_ctrl::I2C1_BUSY_START }>(word),
     }
 }
 

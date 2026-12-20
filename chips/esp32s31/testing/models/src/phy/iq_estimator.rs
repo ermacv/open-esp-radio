@@ -13,6 +13,7 @@ use oer_chips_esp32s31_pac::fe::{
     signal_power_difference_q, signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
 };
 use oer_chips_esp32s31_pac::instances;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Read, Write, offset};
 
 use super::pbus::Pbus;
@@ -295,13 +296,6 @@ impl Estimator {
     /// words, the DCO codes and the level read from `pbus`.
     pub fn answer(&self, read: &Read, pbus: &Pbus) -> Option<u32> {
         let bump = |cell: &Cell<u32>| cell.set(cell.get().saturating_add(1));
-        let flag = |on: bool, mask: u32| {
-            if on {
-                read.written() | mask
-            } else {
-                read.written() & !mask
-            }
-        };
         let word = |value: i32| Some(value.cast_unsigned());
         let signal = |word: Answered, at: fn([i32; 4]) -> i32| {
             Some(at(self.script.signal.at(self.earlier(word))).cast_unsigned())
@@ -321,7 +315,15 @@ impl Estimator {
                         .map(|reads| reads.saturating_add(1)),
                 );
                 bump(&self.ready_reads);
-                Some(flag(ready, estimator_ready_status::READY_MASK))
+                use estimator_ready_status::{READY_START, READY_WIDTH};
+                Some(
+                    if ready {
+                        U32::<READY_WIDTH>::ONES
+                    } else {
+                        U32::<READY_WIDTH>::ZERO
+                    }
+                    .place::<READY_START>(read.written()),
+                )
             }
             at if at == offset!(word_08d0_opaque::OFFSET) => {
                 let active = match self.script.activity {
@@ -329,7 +331,15 @@ impl Estimator {
                     Activity::FromEstimate(estimate) => self.estimates.get() >= estimate,
                 };
                 bump(&self.activity_reads);
-                Some(flag(active, word_08d0_opaque::BITS_20_21_OPAQUE_MASK))
+                use word_08d0_opaque::{BITS_20_21_OPAQUE_START, BITS_20_21_OPAQUE_WIDTH};
+                Some(
+                    if active {
+                        U32::<BITS_20_21_OPAQUE_WIDTH>::ONES
+                    } else {
+                        U32::<BITS_20_21_OPAQUE_WIDTH>::ZERO
+                    }
+                    .place::<BITS_20_21_OPAQUE_START>(read.written()),
+                )
             }
             at if at == offset!(dc_i_accumulator::OFFSET) => {
                 bump(&self.estimates);
