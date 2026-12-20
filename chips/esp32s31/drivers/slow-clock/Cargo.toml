@@ -1,0 +1,28 @@
+[package]
+name = "oer-chips-esp32s31-drivers-slow-clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 slow clock: RC_SLOW measured against the crystal by timer group zero's frequency counter, over the counter's and its target word's IP blocks"
+
+[dependencies]
+oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../../ip/hp-sys-clkrst" }
+oer-chips-esp32s31-ip-timg = { path = "../../ip/timg" }
+oer-chips-family-boot = { path = "../../../family/boot" }
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-clock = { path = "../../../../portable/clock" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+
+[dev-dependencies]
+oer-chips-esp32s31-pac = { path = "../../pac" }
+oer-chips-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-portable-settle = { path = "../../../../portable/settle" }
+oer-portable-time = { path = "../../../../portable/time" }
+oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
+
+[lints]
+workspace = true

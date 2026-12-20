@@ -51,7 +51,7 @@ use crate::{
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
         AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock, MmuWindow,
-        PsramRegisters, SlowClockCalibration, Soc,
+        PsramRegisters, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -184,8 +184,10 @@ impl Root {
             cache: CacheRegisters::new(cache_boot),
             flash: FlashRegisters::new(spi0_flash, spi1_flash),
             flash_window: FLASH_MMU_WINDOW,
-            slow_clock: SlowClockCalibration::new(
+            frequency_counter: oer_chips_esp32s31_ip_timg::FrequencyCounter::new(
                 slow_clock_calibration.timg0_calibration,
+            ),
+            calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst::CalibrationClock::new(
                 slow_clock_calibration.hp_sys_clkrst_timg0_calibration,
             ),
         }
@@ -379,8 +381,10 @@ pub struct Bootstrap {
     pub flash: FlashRegisters,
     /// The flash MMU's window.
     pub flash_window: MmuWindow,
-    /// Timer group zero's frequency calculation, which measures RC_SLOW.
-    pub slow_clock: SlowClockCalibration,
+    /// Timer group zero's frequency counter, which measures RC_SLOW.
+    pub frequency_counter: oer_chips_esp32s31_ip_timg::FrequencyCounter,
+    /// The frequency counter's target word.
+    pub calibration_clock: oer_chips_esp32s31_ip_hp_sys_clkrst::CalibrationClock,
 }
 
 /// The radio's partitions of the root, as `take()` hands them out.

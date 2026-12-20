@@ -1,0 +1,19 @@
+[package]
+name = "oer-chips-esp32s31-ip-timg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 IP block: timer group zero's frequency counter, which counts the crystal's cycles over a number of a slow clock's cycles"
+
+[dependencies]
+oer-chips-esp32s31-pac = { path = "../../pac" }
+oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-mmio = { path = "../../../../portable/mmio" }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -185,6 +185,12 @@ Every neighboring field of `ROOT_CLK_CONF` is preserved. The existing
 `LpAonRadioClock` part moves into this bootstrap owner; runtime PHY receives
 its part through the separate runtime root. RC_FAST has no startup profile.
 
+Timer group zero's frequency counter is the IP block
+`oer-chips-esp32s31-ip-timg` (`FrequencyCounter`), and its target word is
+`CalibrationClock` of `oer-chips-esp32s31-ip-hp-sys-clkrst`: the split makes
+both for the bootstrap, whose binding lends them to the chip's slow clock
+driver.
+
 The brownout detector is the IP block `oer-chips-esp32s31-ip-lp-ana`: the
 split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
 lends it to the chip's brownout driver.

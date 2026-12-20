@@ -3,5 +3,4 @@ pub mod access_control;
 pub mod clock;
 pub mod cores;
 pub mod entropy;
-pub mod slow_clock;
 pub mod soc;

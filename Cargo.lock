@@ -1353,6 +1353,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-slow-clock"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-hp-sys-clkrst",
+ "oer-chips-esp32s31-ip-timg",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-chips-family-boot",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-settle",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-hal"
 version = "0.1.0"
 dependencies = [
@@ -1364,6 +1383,7 @@ dependencies = [
  "oer-chips-esp32s31-ip-lp-ana",
  "oer-chips-esp32s31-ip-lp-aon-clkrst",
  "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-ip-timg",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
@@ -1467,6 +1487,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-timg"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -1500,6 +1529,7 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-drivers-brownout",
  "oer-chips-esp32s31-drivers-cpu-clock",
+ "oer-chips-esp32s31-drivers-slow-clock",
  "oer-chips-esp32s31-hal",
  "oer-chips-esp32s31-ip-pmu",
  "oer-chips-esp32s31-platform-layout",
@@ -1679,6 +1709,7 @@ dependencies = [
  "oer-chips-family-drivers-system-timer",
  "oer-chips-family-platform-layout",
  "oer-chips-family-platform-port",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-memory",
  "oer-portable-mmio",

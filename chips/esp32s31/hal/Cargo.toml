@@ -53,6 +53,7 @@ oer-chips-esp32s31-ip-hp-alive-sys = { path = "../ip/hp-alive-sys" }
 oer-chips-esp32s31-ip-pmu = { path = "../ip/pmu" }
 oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../ip/i2c-ana-mst" }
 oer-chips-esp32s31-ip-lp-ana = { path = "../ip/lp-ana" }
+oer-chips-esp32s31-ip-timg = { path = "../ip/timg" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }

@@ -15,7 +15,6 @@ mod clock;
 mod flash;
 mod interim;
 mod psram;
-mod slow_clock;
 mod soc;
 
 pub use analog_clock::{
@@ -37,7 +36,6 @@ pub use oer_chips_family_boot::{
     wait::{BootBudget, BootDeadline, BootWait},
 };
 pub use psram::PsramRegisters;
-pub use slow_clock::{RC_SLOW_COUNT_TIMEOUT, RC_SLOW_CYCLES, SlowClockCalibration};
 pub use soc::Soc;
 
 use oer_chips_esp32s31_ip_hp_sys_clkrst::{BusDividers, CpuRoot, MemDivider};

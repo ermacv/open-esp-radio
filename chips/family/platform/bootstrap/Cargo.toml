@@ -24,6 +24,7 @@ oer-tools-chip-facts = { path = "../../../../tools/chip/facts" }
 oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 
 [dev-dependencies]
+oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 
 [lints]

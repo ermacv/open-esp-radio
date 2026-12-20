@@ -81,7 +81,9 @@ S31 profiles, including the generated LP-fast source. This chip binding sits
 above HAL and family drivers so neither HAL nor chip knowledge chooses or
 executes those policies. The family platform-bootstrap cold-start runner owns
 claim/console/time startup through the deadline, LP-fast and SoC, watchdog
-takeover and brownout (the chip's `drivers/brownout` on the detector's IP
+takeover, the slow clock's measurement (the chip's `drivers/slow-clock` on
+timer group zero's frequency counter and its target word) and brownout
+(the chip's `drivers/brownout` on the detector's IP
 block and the analog bus's master), the flash take, the CPU clock (the chip's
 `drivers/cpu-clock` on its IP blocks, given the profile's root, dividers and
 CPLL dividers by the chip binding), PSRAM, staging/CRC, flash tuning and publication

@@ -40,7 +40,7 @@ impl BootProfile for S31 {
     type Flash = boot::FlashRegisters;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
-    type SlowClock = boot::SlowClockCalibration;
+    type SlowClock = super::SlowClockDevices;
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
     const LP_FAST: oer_chips_family_boot::drivers::clock::LpFastProfile<boot::LpFastSource> =
@@ -54,7 +54,6 @@ impl BootProfile for S31 {
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
     const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
     const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
-    const SLOW_CLOCK: oer_chips_family_boot::drivers::slow_clock::Profile = super::SLOW_CLOCK;
 
     fn timings() -> &'static [boot::FlashTimingCandidate] {
         &boot::FLASH_TIMING_CANDIDATES
@@ -87,7 +86,8 @@ impl BootProfile for S31 {
             cache,
             flash,
             flash_window,
-            slow_clock,
+            frequency_counter,
+            calibration_clock,
         } = root.into_bootstrap();
         Owners {
             console,
@@ -103,7 +103,7 @@ impl BootProfile for S31 {
             flash,
             flash_window,
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
-            slow_clock,
+            slow_clock: (frequency_counter, calibration_clock),
         }
     }
     fn install_console(console: Self::Console) -> Result<(), &'static str> {
@@ -149,6 +149,13 @@ impl BootProfile for S31 {
         )
         .map_err(super::cpu_clock_failure)?;
         Ok(start.word())
+    }
+    fn slow_clock(
+        owner: &mut Self::SlowClock,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<oer_chips_family_boot::slow_clock::SlowClockRate, oer_chips_family_boot::BootFailure>
+    {
+        super::measure_slow_clock(owner, deadline)
     }
     fn brownout(
         owner: &mut Self::Brownout,

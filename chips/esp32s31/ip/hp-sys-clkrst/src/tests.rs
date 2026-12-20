@@ -162,3 +162,39 @@ fn an_update_is_refused_while_one_runs_and_started_when_none_does() {
     assert!(clocks.update_pending());
     assert!(clocks.start_update().is_err());
 }
+
+mod calibration {
+    use oer_chips_esp32s31_pac::hp_sys_clkrst::{
+        HpSysClkrstTimg0Calibration, timergrp0_tgrt_ctrl0::RegTimergrp0TgrtClkSrcSel,
+    };
+    use std::vec;
+
+    use crate::CalibrationClock;
+
+    /// The target word's two fields: the source, the divider.
+    fn fields(words: &mut [u32]) -> (Option<RegTimergrp0TgrtClkSrcSel>, u16) {
+        let word = HpSysClkrstTimg0Calibration::host(words)
+            .expect("the words")
+            .read_timergrp0_tgrt_ctrl0();
+        (
+            word.reg_timergrp0_tgrt_clk_src_sel_variant(),
+            word.reg_timergrp0_tgrt_clk_div_num(),
+        )
+    }
+
+    #[test]
+    fn the_selection_names_rc_slow_undivided_and_its_end_leaves_it_so() {
+        let mut words = vec![u32::MAX; oer_chips_esp32s31_pac::instances::hp_sys_clkrst::SIZE / 4];
+        {
+            let mut clock = CalibrationClock::new(
+                HpSysClkrstTimg0Calibration::host(&mut words).expect("the words"),
+            );
+            let held = clock.select_rc_slow().during(|| 7);
+            assert_eq!(held, 7);
+        }
+        assert_eq!(
+            fields(&mut words),
+            (Some(RegTimergrp0TgrtClkSrcSel::RcSlow), 0)
+        );
+    }
+}
