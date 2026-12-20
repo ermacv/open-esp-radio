@@ -8,15 +8,16 @@
 //! its buffer ([`TxChain::hold`], which gives the frame's proof,
 //! [`TxHeld`]), or has lent that buffer to the MAC. The chain's own idle
 //! ([`TxChainIdle`]) is the proof that no seat is lent: the claim makes it
-//! once, a start takes it and each end gives it back. A start
-//! ([`TxChain::start`]) takes it, is lent a queue's idle right
-//! ([`TxIdle`]) and the proof of the frame it begins with, lends that
-//! frame and every frame held after it in seat order, one descriptor each,
-//! linked in that order with the last one's link zero, and publishes the
-//! queue. It gives the busy right of that queue and this chain
-//! ([`TxBusy<Q, K>`](TxBusy)), which the caller's place holds in the idle
-//! one's stead. Each of the chain's three ends makes every lent seat held
-//! again, its frame as it was laid out, and gives the chain's idle back:
+//! once, a start takes it and each end gives it back. Every right goes by
+//! value. A start ([`TxChain::start`]) takes the chain's idle and a queue's
+//! idle right ([`TxIdle`]), is lent the proof of the frame it begins with,
+//! lends that frame and every frame held after it in seat order, one
+//! descriptor each, linked in that order with the last one's link zero,
+//! and publishes the queue. It gives the busy right of that queue and this
+//! chain ([`TxBusy<Q, K>`](TxBusy)). Each of the chain's three ends takes
+//! that right, makes every lent seat held again, its frame as it was laid
+//! out, and gives the queue's idle right and the chain's idle back; an end
+//! that releases nothing gives the busy right back:
 //!
 //! - the completion taken, then the queue detached
 //!   (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`);
@@ -267,9 +268,21 @@ pub enum TxAborted<Q: TxQueue, K> {
     /// idle.
     Released(TxIdle<Q>, TxChainIdle<K>),
     /// VALID was clear: the chain is on the air; its completion ends it.
-    OnAir,
-    /// A timeout-edge abort found no edge: nothing was written.
-    NoEdge,
+    /// The busy right comes back.
+    OnAir(TxBusy<Q, K>),
+    /// A timeout-edge abort found no edge: nothing was written. The busy
+    /// right comes back.
+    NoEdge(TxBusy<Q, K>),
+}
+
+/// A detach that found the queue still holding its chain: the busy right
+/// back with the fault.
+#[must_use = "the busy right stays the caller's until the stop's reset"]
+pub struct TxDetachStuck<Q: TxQueue, K> {
+    /// The queue's ENABLE or VALID still read set.
+    pub fault: MacTxDetachStuck,
+    /// The busy right, given back: the chain stays lent.
+    pub busy: TxBusy<Q, K>,
 }
 
 /// The queue's idle right and the chain's idle that an end gives.
@@ -430,11 +443,12 @@ where
     ///
     /// # Errors
     ///
-    /// The proof back when its seat holds no frame the CPU's. With the
-    /// chain's idle no seat is lent, and a seat a proof names holds its
-    /// frame (only `hold` makes a proof, and only this function empties
-    /// its seat), so the error answers only an idle made twice: see
-    /// [`TxChain::reclaim`] for the assumption that excludes it.
+    /// The proof back when its seat holds no frame the CPU's, which this
+    /// module's own steps exclude: `hold` puts a frame in an empty seat
+    /// only, only this function empties a seat and it takes the seat's one
+    /// proof, and with the chain's idle no seat is lent (one idle a key,
+    /// taken by `start` and given back only by an end that takes the one
+    /// busy right `start` gave).
     pub fn give_back(
         &mut self,
         idle: &TxChainIdle<K>,
@@ -458,8 +472,8 @@ where
     /// order, and start queue `Q` on them with `program`: the descriptors
     /// written last to first, each linked to the next lent one and the last
     /// one's link zero, then the queue programmed and published. It takes
-    /// the chain's idle and gives the busy right of `Q` and this chain,
-    /// which the caller holds in the queue's idle one's stead.
+    /// the queue's idle right and the chain's idle and gives the busy right
+    /// of `Q` and this chain.
     ///
     /// Frames held before `first` stay held. The seat `first` names holds
     /// its frame (the proof is made by `hold` and taken by `give_back`)
@@ -469,7 +483,7 @@ where
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
         arena: &Arena<B, BYTES>,
-        queue: &TxIdle<Q>,
+        queue: TxIdle<Q>,
         idle: TxChainIdle<K>,
         first: &TxHeld<K, N>,
         program: MacTxProgram,
@@ -533,24 +547,25 @@ where
     }
 
     /// Detach the queue after its completion: every lent seat held again,
-    /// the queue's idle right, which the caller holds in the busy one's
-    /// stead, and the chain's idle.
+    /// the queue's idle right and the chain's idle.
     ///
     /// # Errors
     ///
-    /// [`MacTxDetachStuck`]: the queue's ENABLE or VALID still read set,
-    /// which the hardware must not do; the chain stays lent for the stop's
-    /// reset, and the caller keeps the busy right.
+    /// [`TxDetachStuck`]: the queue's ENABLE or VALID still read set, which
+    /// the hardware must not do; the chain stays lent for the stop's reset,
+    /// and the busy right comes back.
     pub fn detach<Q: TxQueue, M: MacPlacement, const BYTES: usize>(
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
         arena: &Arena<B, BYTES>,
-        busy: &TxBusy<Q, K>,
+        busy: TxBusy<Q, K>,
         completed: TxCompleted<Q, K>,
-    ) -> Result<TxEnded<Q, K>, MacTxDetachStuck> {
+    ) -> Result<TxEnded<Q, K>, TxDetachStuck<Q, K>> {
         let TxCompleted { .. } = completed;
+        if let Err(fault) = mac.registers().detach_completed_mac_tx(Q::INDEX) {
+            return Err(TxDetachStuck { fault, busy });
+        }
         let TxBusy { .. } = busy;
-        mac.registers().detach_completed_mac_tx(Q::INDEX)?;
         self.release(arena, |lent, span| {
             #[expect(
                 unsafe_code,
@@ -561,17 +576,15 @@ where
             // nothing into the chain it held and read nothing of it
             // (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`). The seats of the
             // chain `K` are lent only by its start, which took the chain's
-            // one idle (claimed once with `K`'s table) and gave the busy
-            // right of `Q` and `K` this detach is lent, so every lent seat
-            // lies on queue `Q`'s chain; a right of another chain or queue
-            // is another type. Not held by a type: that this right is not
-            // one kept past an earlier end of `K`, and that `Q`'s idle right
-            // was lent to one start before its end (the rights' places
-            // write each successor over the right before it); and that the
-            // rights are of this opening of the MAC (the proof of "down"
-            // the opening takes, step 13). The MAC only reads a transmit
-            // buffer: its bytes are the CPU's as they were lent, over the
-            // handle's own span.
+            // one idle (claimed once with `K`'s table) and `Q`'s one idle
+            // right of the opening, and gave the busy right of `Q` and `K`
+            // this detach takes by value; no other right of `K` or of `Q`
+            // exists until an end gives one, so every lent seat lies on the
+            // chain `Q` held, and a right of another chain or queue is
+            // another type. Not held by a type: that the rights are of this
+            // opening of the MAC (the proof of "down" the opening takes,
+            // step 13). The MAC only reads a transmit buffer: its bytes are
+            // the CPU's as they were lent, over the handle's own span.
             unsafe {
                 Released::assume(lent, span)
             }
@@ -585,11 +598,10 @@ where
         &mut self,
         mac: &mut WifiMacHal<'_, M>,
         arena: &Arena<B, BYTES>,
-        busy: &TxBusy<Q, K>,
+        busy: TxBusy<Q, K>,
         cause: MacTxAbortCause,
         counter: &C,
     ) -> TxAborted<Q, K> {
-        let TxBusy { .. } = busy;
         match mac
             .registers()
             .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
@@ -605,22 +617,22 @@ where
                     // nothing into the chain it held and read nothing of it
                     // (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). The
                     // seats of the chain `K` are lent only by its start,
-                    // which took the chain's one idle and gave the busy right
-                    // of `Q` and `K` this abort is lent, so every lent seat
-                    // lies on queue `Q`'s chain. Not held by a type: as at
-                    // `detach`, a right kept past an earlier end, a queue's
-                    // idle right lent to two starts, and the opening (step
-                    // 13). The MAC only reads a transmit buffer: its bytes
-                    // are the CPU's as they were lent, over the handle's own
-                    // span.
+                    // which took the chain's one idle and `Q`'s one idle
+                    // right and gave the busy right of `Q` and `K` this abort
+                    // takes by value, so every lent seat lies on the chain
+                    // `Q` held. Not held by a type: as at `detach`, the
+                    // opening (step 13). The MAC only reads a transmit
+                    // buffer: its bytes are the CPU's as they were lent,
+                    // over the handle's own span.
                     unsafe {
                         Released::assume(lent, span)
                     }
                 });
+                let TxBusy { .. } = busy;
                 TxAborted::Released(TxIdle::new(), TxChainIdle { _key: PhantomData })
             }
-            MacTxAbortOutcome::OnAir => TxAborted::OnAir,
-            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge,
+            MacTxAbortOutcome::OnAir => TxAborted::OnAir(busy),
+            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge(busy),
         }
     }
 
@@ -629,13 +641,13 @@ where
     /// names, for its part of the reset, and the chain's idle.
     ///
     /// The reset is lent whole, before its split: it ends the queue the
-    /// chain was lent on whichever it is, so the busy right is asked for
-    /// its queue's idle and the chain's, not for the release.
+    /// chain was lent on whichever it is, so the busy right is taken for its
+    /// queue's idle and the chain's, not for the release.
     pub fn reclaim<Q: TxQueue, const BYTES: usize>(
         &mut self,
         arena: &Arena<B, BYTES>,
         reset: &TxStopReset,
-        busy: &TxBusy<Q, K>,
+        busy: TxBusy<Q, K>,
     ) -> TxEnded<Q, K> {
         let TxStopReset { .. } = reset;
         let TxBusy { .. } = busy;

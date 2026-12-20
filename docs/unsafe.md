@@ -342,9 +342,11 @@ The HAL's transmit chain (`radio::ieee80211::dma::transmit`) makes three
 release proofs, one for each of its ends, each a `Released::assume` for
 every lent seat with its own observation. A chain is named by its key `K`,
 whose one table and one idle (`TxChainIdle<K>`) `TxTable::claim` gives
-once; a start takes the idle and gives the busy right of its queue and
-chain (`TxBusy<Q, K>`), and an end gives the idle back. The detach after
-a taken completion with ENABLE and VALID read clear
+once. Every right goes by value: a start takes the chain's idle and the
+queue's idle right (`TxIdle<Q>`, one a queue an opening) and gives the busy
+right of its queue and chain (`TxBusy<Q, K>`); an end takes it and gives
+the idles back, or the busy right where it released nothing. The detach
+after a taken completion with ENABLE and VALID read clear
 (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and the vendor's abort that
 found VALID set (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`) take only
 that right, so a right of another chain or queue does not build. The
@@ -353,15 +355,14 @@ a stop (`TxStopReset`, before its split), which ended the chain of every
 queue (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`,
 `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`): it asks for no
 pairing of the chain with a queue. What no type holds is named at each
-site: that a lent busy right is not kept past its end and a queue's lent
-idle right goes to one start before its end (the rights' places write each
-successor over the right before it), and that the rights and the reset are
-of the MAC's present opening, on the receive side as well; the proof of
-"down" a start takes holds the last.
+site: that the rights and the reset are of the MAC's present opening, on
+the receive side as well; the proof of "down" a start takes holds it.
 
 - `unsafe trait TxChainKey`, the chain key's claim of its one table. Its
   one `unsafe impl` is the one `tx_chain!` writes over its own
-  `dma_static!` place, which nothing outside the expansion names.
+  `dma_static!` place, which nothing outside the expansion names; the
+  expansion builds in a crate that forbids `unsafe`, where a hand-written
+  `unsafe impl TxChainKey` does not (HAL `tests/ui/tx_chain_key_under_forbid.rs`).
 
 `oer-portable-memory::Occupied` is a place that holds a value, the handle a
 filling of `&mut MaybeUninit<T>` gives: three sites, its two dereferences

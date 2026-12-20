@@ -3,7 +3,7 @@
 //! A queue's right is a value of its type: idle ([`TxIdle`]), the proof the
 //! queue holds no chain, or busy ([`TxBusy`]), the chain `K` on it. The MAC
 //! core's opening makes the four idle rights once ([`TxQueues`]); a chain's
-//! start is lent an idle right and gives the busy one
+//! start takes an idle right and gives the busy one
 //! ([`TxChain::start`](crate::radio::ieee80211::dma::transmit::TxChain::start)),
 //! which names the chain; an end takes the busy right and gives the idle one
 //! back with the chain's release. No queue's state is read to learn whether

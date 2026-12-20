@@ -137,22 +137,22 @@ it holds no chain, or `TxBusy<Q, K>`, the chain `K` on it. The chain's
 idle is the proof that it lends no seat. No queue register and no seat is
 read to learn whether it is free.
 
-The queue's rights are lent, not passed: the caller's place holds the
-right, and a start or an end gives the next one, which takes the old
-one's place. The chain's idle is passed: a start takes it, an end gives
-it back.
+Every right is passed by value: a start takes the queue's idle right and
+the chain's idle, an end takes the busy right and gives its successors,
+and an end that releases nothing gives the busy right back. So one right
+of a queue and one of a chain exist at a time.
 
 | Step | Takes | Gives |
 |---|---|---|
 | `TxTable::claim` | the key | the table and `TxChainIdle<K>`, the first time |
 | `TxChain::build` | its place, the table | the chain, every seat empty |
 | `TxChain::hold` | the arena, a handle, where its MPDU lies | `TxHeld<K, N>`, the frame's proof, the frame laid out (entry, MIC and FCS room) |
-| `TxChain::start` | the arena, `&TxIdle<Q>`, `TxChainIdle<K>`, `&TxHeld` of the first frame, the program | `TxBusy<Q, K>`: that frame and every frame held after it lent in seat order, linked, the last link zero, the queue published |
+| `TxChain::start` | the arena, `TxIdle<Q>`, `TxChainIdle<K>`, `&TxHeld` of the first frame, the program | `TxBusy<Q, K>`: that frame and every frame held after it lent in seat order, linked, the last link zero, the queue published |
 | `TxChain::completion` | `&TxBusy<Q, K>` | the observation, `TxCompleted<Q, K>` |
-| `TxChain::detach` | the arena, `&TxBusy<Q, K>`, `TxCompleted<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) |
-| `TxChain::abort` | the arena, `&TxBusy<Q, K>` | VALID set: `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear: on the air |
-| `TxChain::reclaim` | the arena, `&TxStopReset` before its split, `&TxBusy<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`) |
-| `TxChain::give_back` | `&TxChainIdle<K>`, `TxHeld` | its handle; the proof back only where the chain's idle was made twice |
+| `TxChain::detach` | the arena, `TxBusy<Q, K>`, `TxCompleted<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`); stuck: `TxDetachStuck`, the busy right back |
+| `TxChain::abort` | the arena, `TxBusy<Q, K>` | VALID set: `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`); clear or no edge: the busy right back |
+| `TxChain::reclaim` | the arena, `&TxStopReset` before its split, `TxBusy<Q, K>` | `TxIdle<Q>` and `TxChainIdle<K>`, every frame held again (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`, `HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`) |
+| `TxChain::give_back` | `&TxChainIdle<K>`, `TxHeld` | its handle; the proof back where the seat holds no frame of the CPU's, which the chain's own steps exclude |
 
 A proof and a busy right name their chain by its key, claimed once: a
 proof or a right of another chain does not build. The reset's release

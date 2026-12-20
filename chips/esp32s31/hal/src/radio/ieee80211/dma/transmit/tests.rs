@@ -10,8 +10,8 @@ use oer_portable_memory::zeroed::ZeroedStatic;
 use oer_tools_test_journal::{AsWritten, JournalLog, compare_runs};
 
 use super::{
-    TxAborted, TxChain, TxChainIdle, TxChainKey, TxEnded, TxHeld, TxHoldRefused, TxMpdu, TxTable,
-    TxTableRefused,
+    TxAborted, TxChain, TxChainIdle, TxChainKey, TxDetachStuck, TxEnded, TxHeld, TxHoldRefused,
+    TxMpdu, TxTable, TxTableRefused,
 };
 use crate::layouts::{DmaRef, DmaWindow};
 use crate::radio::ieee80211::dma::space::{HOST_ARENA_BASE, HostDma};
@@ -241,18 +241,18 @@ fn link<K: TxChainKey<SEATS>, B: Brand<Window = DmaWindow>>(
 fn started<K: TxChainKey<SEATS>, B: Brand<Window = DmaWindow>>(
     chain: &mut Chain<K, B>,
     arena: &Arena<B, BYTES>,
-    queue: &TxIdle<Queue2>,
+    queue: TxIdle<Queue2>,
     idle: TxChainIdle<K>,
     first: &Held<K>,
     head: DmaRef<crate::layouts::WifiTxDmaDescriptor>,
 ) -> TxBusy<Queue2, K> {
     let mut busy = None;
-    let mut idle = Some(idle);
+    let mut rights = Some((queue, idle));
     let difference = compare_runs(
         || MacTransmitQueues::new(AsWritten),
         |log| {
             let memories = RadioMemories::new(log, 0);
-            let idle = idle.take().expect("one start");
+            let (queue, idle) = rights.take().expect("one start");
             busy = Some(on_mac(log, memories, |mac| {
                 chain.start(mac, arena, queue, idle, first, program())
             }));
@@ -273,7 +273,7 @@ fn start<K: TxChainKey<SEATS>, B: Brand<Window = DmaWindow>, M: MacPlacement>(
     chain: &mut Chain<K, B>,
     mac: &mut WifiMacHal<'_, M>,
     arena: &Arena<B, BYTES>,
-    queue: &TxIdle<Queue2>,
+    queue: TxIdle<Queue2>,
     idle: TxChainIdle<K>,
     first: &Held<K>,
 ) -> TxBusy<Queue2, K> {
@@ -303,12 +303,20 @@ fn head<K: TxChainKey<SEATS>, B: Brand<Window = DmaWindow>>(
     chain.table.links[seat]
 }
 
+/// A detach's end, the chain let go.
+fn let_go<Q: TxQueue, K>(detached: Result<TxEnded<Q, K>, TxDetachStuck<Q, K>>) -> TxEnded<Q, K> {
+    match detached {
+        Ok(ended) => ended,
+        Err(TxDetachStuck { fault, .. }) => panic!("{fault:?}"),
+    }
+}
+
 /// The chain reclaimed after the stop's reset: the queue's idle right
 /// given back to its part, the chain's idle kept.
 fn reclaimed<K: TxChainKey<SEATS>, B: Brand<Window = DmaWindow>, Q: TxQueue>(
     chain: &mut Chain<K, B>,
     arena: &Arena<B, BYTES>,
-    busy: &TxBusy<Q, K>,
+    busy: TxBusy<Q, K>,
 ) -> TxChainIdle<K> {
     let reset = stop_reset();
     let (queue, idle): TxEnded<Q, K> = chain.reclaim(arena, &reset, busy);
@@ -352,7 +360,7 @@ fn a_start_lends_its_first_frame_and_those_held_after_it_in_seat_order() {
     assert_eq!((first.seat().get(), last.seat().get()), (0, 2));
     let _second = chain.give_back(&idle, given).ok().expect("held");
     let head = head(&chain, 0);
-    let busy = started(&mut chain, &arena, &queue, idle, &first, head);
+    let busy = started(&mut chain, &arena, queue, idle, &first, head);
     // Each buffer is lent from its entry: the MPDU's start less eight.
     assert_eq!(
         words(&chain),
@@ -362,13 +370,12 @@ fn a_start_lends_its_first_frame_and_those_held_after_it_in_seat_order() {
             (ARENA_BASE + 2 * SIZE as u32, 0),
         ]
     );
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     // Held again after the reset: each frame comes back with the chain's
     // idle.
     let first = chain.give_back(&idle, first).ok().expect("held again");
     assert_eq!(&arena.bytes(&first)[20..30], &[0x11; 10]);
     assert!(chain.give_back(&idle, last).is_ok());
-    let TxIdle { .. } = queue;
 }
 
 #[test]
@@ -387,11 +394,11 @@ fn a_start_from_a_later_frame_leaves_the_frames_before_it_held() {
     let first = hold(&mut chain, &arena, first, 8, 4, 0x11);
     let second = hold(&mut chain, &arena, second, 8, 4, 0x22);
     let head = head(&chain, 1);
-    let busy = started(&mut chain, &arena, &queue, idle, &second, head);
+    let busy = started(&mut chain, &arena, queue, idle, &second, head);
     // The first frame's descriptor is not written; the second's is.
     assert_eq!(words(&chain)[0], (0, 0));
     assert_eq!(words(&chain)[1], (ARENA_BASE + SIZE as u32, 0));
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     // The first frame was never lent: its bytes are as written.
     let handle = chain.give_back(&idle, first).ok().expect("held");
     assert_eq!(&arena.bytes(&handle)[8..12], &[0x11; 4]);
@@ -443,9 +450,9 @@ fn a_hold_goes_after_the_last_frame_so_the_seats_order_is_the_holds_order() {
     }
     // On the air: the frame held at seat 1, then the one at seat 2.
     let head = head(&chain, 1);
-    let busy = started(&mut chain, &arena, &queue, idle, &third, head);
+    let busy = started(&mut chain, &arena, queue, idle, &third, head);
     assert_eq!(words(&chain)[1].1, link(&chain, 2));
-    let TxChainIdle { .. } = reclaimed(&mut chain, &arena, &busy);
+    let TxChainIdle { .. } = reclaimed(&mut chain, &arena, busy);
 }
 
 #[test]
@@ -511,23 +518,23 @@ fn the_detach_after_a_completion_holds_every_frame_again_for_another_start() {
     let (log, memories) = journal();
     let queues = log.answers();
     let (queue, idle) = on_mac(&log, memories, |mac| {
-        let busy = start(&mut chain, mac, &arena, &queue, idle, &held);
+        let busy = start(&mut chain, mac, &arena, queue, idle, &held);
         assert_eq!(queues.is(QUEUE), QueueIs::Published);
         queues.take_on_air(QUEUE);
         // No completion while the chain is on the air.
         assert!(chain.completion(mac, &busy).is_none());
         queues.end(QUEUE);
         let (_, completed) = chain.completion(mac, &busy).expect("ended");
-        let (queue, idle) = chain.detach(mac, &arena, &busy, completed).expect("let go");
+        let (queue, idle) = let_go(chain.detach(mac, &arena, busy, completed));
         assert_eq!(queues.is(QUEUE), QueueIs::Idle);
         // Held again: a second start lends the same frame from the same
         // entry.
-        let busy = start(&mut chain, mac, &arena, &queue, idle, &held);
+        let busy = start(&mut chain, mac, &arena, queue, idle, &held);
         assert_eq!(words(&chain)[0].0, ARENA_BASE);
         queues.take_on_air(QUEUE);
         queues.end(QUEUE);
         let (_, completed) = chain.completion(mac, &busy).expect("ended");
-        chain.detach(mac, &arena, &busy, completed).expect("let go")
+        let_go(chain.detach(mac, &arena, busy, completed))
     });
     assert_eq!(queues.publications(QUEUE), 2);
     // Given back, the handle is the one held: its span and its bytes.
@@ -554,13 +561,13 @@ fn a_chain_goes_on_any_queue_and_its_ends_name_that_queue() {
     let answers = log.answers();
     let (one, idle) = on_mac(&log, memories, |mac| {
         let busy: TxBusy<Queue1, anyqueue::Key> =
-            chain.start(mac, &arena, &one, idle, &held, program());
+            chain.start(mac, &arena, one, idle, &held, program());
         assert_eq!(answers.is(MacTxQueueIndex::One), QueueIs::Published);
         assert_eq!(answers.is(QUEUE), QueueIs::Idle);
         answers.take_on_air(MacTxQueueIndex::One);
         answers.end(MacTxQueueIndex::One);
         let (_, completed) = chain.completion(mac, &busy).expect("ended");
-        chain.detach(mac, &arena, &busy, completed).expect("let go")
+        let_go(chain.detach(mac, &arena, busy, completed))
     });
     assert_eq!(answers.is(MacTxQueueIndex::One), QueueIs::Idle);
     assert!(chain.give_back(&idle, held).is_ok());
@@ -583,19 +590,23 @@ fn a_stuck_detach_keeps_the_chain_lent_until_the_stop_s_reset() {
     let (log, memories) = journal();
     let queues = log.answers();
     let busy = on_mac(&log, memories, |mac| {
-        let busy = start(&mut chain, mac, &arena, &queue, idle, &held);
+        let busy = start(&mut chain, mac, &arena, queue, idle, &held);
         queues.take_on_air(QUEUE);
         queues.end(QUEUE);
         queues.stick(QUEUE);
         let (_, completed) = chain.completion(mac, &busy).expect("ended");
-        assert_eq!(
-            chain.detach(mac, &arena, &busy, completed).err(),
-            Some(MacTxDetachStuck)
-        );
+        // The fault, and the busy right back.
+        let Err(TxDetachStuck {
+            fault: MacTxDetachStuck,
+            busy,
+        }) = chain.detach(mac, &arena, busy, completed)
+        else {
+            panic!("stuck")
+        };
         busy
     });
     // No idle came back: only the stop's reset ends the chain.
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     assert!(chain.give_back(&idle, held).is_ok());
 }
 
@@ -618,17 +629,18 @@ fn an_abort_releases_only_when_it_found_the_queue_valid() {
     // ends.
     let counter = log.time();
     let (busy, held) = on_mac(&log, memories, |mac| {
-        let busy = start(&mut chain, mac, &arena, &queue, idle, &held);
+        let busy = start(&mut chain, mac, &arena, queue, idle, &held);
         // A timeout-edge abort without its edge writes nothing.
-        let TxAborted::NoEdge =
-            chain.abort(mac, &arena, &busy, MacTxAbortCause::TimeoutEdge, &counter)
+        // The busy right comes back.
+        let TxAborted::NoEdge(busy) =
+            chain.abort(mac, &arena, busy, MacTxAbortCause::TimeoutEdge, &counter)
         else {
             panic!("no edge")
         };
         assert_eq!(queues.is(QUEUE), QueueIs::Published);
         // Published and not yet on the air: VALID set, the abort releases.
         let TxAborted::Released(queue, idle) =
-            chain.abort(mac, &arena, &busy, MacTxAbortCause::Forced, &counter)
+            chain.abort(mac, &arena, busy, MacTxAbortCause::Forced, &counter)
         else {
             panic!("aborted")
         };
@@ -649,16 +661,17 @@ fn an_abort_releases_only_when_it_found_the_queue_valid() {
             Err((refused, _)) => panic!("{refused:?}"),
         };
         // On the air: VALID clear, the abort leaves the chain lent.
-        let busy = start(&mut chain, mac, &arena, &queue, idle, &held);
+        let busy = start(&mut chain, mac, &arena, queue, idle, &held);
         queues.take_on_air(QUEUE);
-        let TxAborted::OnAir = chain.abort(mac, &arena, &busy, MacTxAbortCause::Forced, &counter)
+        let TxAborted::OnAir(busy) =
+            chain.abort(mac, &arena, busy, MacTxAbortCause::Forced, &counter)
         else {
             panic!("on the air")
         };
         assert_eq!(queues.is(QUEUE), QueueIs::OnAir);
         (busy, held)
     });
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     assert!(chain.give_back(&idle, held).is_ok());
 }
 
@@ -678,11 +691,11 @@ fn the_reset_holds_every_lent_frame_again_and_leaves_those_held_after_the_start(
     let first = hold(&mut chain, &arena, first, 8, 4, 0x01);
     let (log, memories) = journal();
     let busy = on_mac(&log, memories, |mac| {
-        start(&mut chain, mac, &arena, &queue, idle, &first)
+        start(&mut chain, mac, &arena, queue, idle, &first)
     });
     // A frame held after the start stays the CPU's, beside the lent one.
     let second = hold(&mut chain, &arena, second, 8, 4, 0x02);
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     let first = chain.give_back(&idle, first).ok().expect("held again");
     let second = chain.give_back(&idle, second).ok().expect("held");
     for (handle, fill) in [(&first, 0x01), (&second, 0x02)] {
@@ -706,15 +719,15 @@ fn an_idle_made_twice_meets_a_lent_frame_and_gets_its_proof_back() {
     let held = hold(&mut chain, &arena, handle, 8, 4, 0x01);
     let (log, memories) = journal();
     let busy = on_mac(&log, memories, |mac| {
-        start(&mut chain, mac, &arena, &queue, idle, &held)
+        start(&mut chain, mac, &arena, queue, idle, &held)
     });
-    // What the rights' places exclude, made here by hand: a second idle
-    // while the chain is lent. The lent frame stays lent.
+    // What the chain's own steps exclude, made here by hand: a second
+    // idle while the chain is lent. The lent frame stays lent.
     let forged = TxChainIdle::<twice::Key> {
         _key: core::marker::PhantomData,
     };
     let held = chain.give_back(&forged, held).err().expect("lent");
     let TxChainIdle { .. } = forged;
-    let idle = reclaimed(&mut chain, &arena, &busy);
+    let idle = reclaimed(&mut chain, &arena, busy);
     assert!(chain.give_back(&idle, held).is_ok());
 }
