@@ -1560,6 +1560,7 @@ dependencies = [
  "oer-portable-mmio",
  "oer-portable-riscv",
  "oer-portable-time",
+ "oer-portable-time-virtual",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
 ]
