@@ -179,6 +179,51 @@ pub struct TxLayRefused<B: Brand> {
     pub handle: Handle<B>,
 }
 
+/// What may be written in a laid frame, apart from the lanes: its MPDU's
+/// head and its descriptor's control word. A laid frame is in no lane, so
+/// nothing here reaches a descriptor the MAC may read.
+pub struct TxLaidAccess<K: TxDescriptorsKey<N>, const N: usize> {
+    descriptors: &'static TxBufferDescriptors<N>,
+    _key: PhantomData<K>,
+}
+
+impl<K: TxDescriptorsKey<N>, const N: usize> Clone for TxLaidAccess<K, N> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: TxDescriptorsKey<N>, const N: usize> Copy for TxLaidAccess<K, N> {}
+
+impl<K: TxDescriptorsKey<N>, const N: usize> TxLaidAccess<K, N> {
+    /// The first `KB` bytes of a laid frame's MPDU, as an array (its frame
+    /// control field for a Retry mark), its size checked where this is
+    /// built.
+    pub fn mpdu_head<'l, const KB: usize, const BYTES: usize>(
+        &self,
+        arena: &Arena<K::Brand, BYTES>,
+        laid: &'l mut TxLaid<K::Brand>,
+    ) -> &'l mut [u8; KB] {
+        arena.at_mut::<TX_ENTRY_BYTES, KB>(&mut laid.handle)
+    }
+
+    /// Give the descriptor of a frame the MAC sent back to the hardware for
+    /// another send: its control word as it reads, owned again.
+    pub fn reown(&self, laid: &TxLaid<K::Brand>) {
+        let descriptor = laid.handle.index::<N>().entry(&self.descriptors.at);
+        descriptor
+            .layout()
+            .control()
+            .write(descriptor.word0().with_tx_owned());
+    }
+
+    /// A laid frame's descriptor control word as it reads now: a probe's
+    /// observation of what the MAC left in it.
+    pub fn control_word(&self, laid: &TxLaid<K::Brand>) -> WifiTxDmaDescriptorControl {
+        laid.handle.index::<N>().entry(&self.descriptors.at).word0()
+    }
+}
+
 /// Where a frame lies in its buffer: the eight-byte entry at the buffer's
 /// floor, the MPDU right after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -279,31 +324,14 @@ impl<K: TxDescriptorsKey<N>, R: Copy, const N: usize> TxLanes<K, R, N> {
         Ok(TxLaid { handle })
     }
 
-    /// The first `K` bytes of a laid frame's MPDU, as an array (its frame
-    /// control field for a Retry mark), its size checked where this is
-    /// built.
-    pub fn mpdu_head<'l, const KB: usize, const BYTES: usize>(
-        &self,
-        arena: &Arena<K::Brand, BYTES>,
-        laid: &'l mut TxLaid<K::Brand>,
-    ) -> &'l mut [u8; KB] {
-        arena.at_mut::<TX_ENTRY_BYTES, KB>(&mut laid.handle)
-    }
-
-    /// Give the descriptor of a frame the MAC sent back to the hardware for
-    /// another send: its control word as it reads, owned again.
-    pub fn reown(&self, laid: &TxLaid<K::Brand>) {
-        let descriptor = laid.handle.index::<N>().entry(&self.descriptors.at);
-        descriptor
-            .layout()
-            .control()
-            .write(descriptor.word0().with_tx_owned());
-    }
-
-    /// A laid frame's descriptor control word as it reads now: a probe's
-    /// observation of what the MAC left in it.
-    pub fn control_word(&self, laid: &TxLaid<K::Brand>) -> WifiTxDmaDescriptorControl {
-        laid.handle.index::<N>().entry(&self.descriptors.at).word0()
+    /// What may be written in a laid frame while the lanes are lent to a
+    /// step: a value of its own, for a frame that came back from the air
+    /// while the lanes settle its chain.
+    pub fn laid_access(&self) -> TxLaidAccess<K, N> {
+        TxLaidAccess {
+            descriptors: self.descriptors,
+            _key: PhantomData,
+        }
     }
 
     /// Write `publication`'s fields into a laid frame's entry, lend its

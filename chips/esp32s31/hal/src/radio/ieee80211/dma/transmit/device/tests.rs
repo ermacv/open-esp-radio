@@ -551,7 +551,7 @@ fn a_frame_back_is_laid_as_it_was_and_reown_gives_its_descriptor_to_the_hardware
     } = bench::<again::Key>();
     handles.truncate(1);
     let first = laid(&lanes, &arena, handles).pop().unwrap();
-    let laid_word = lanes.control_word(&first.0);
+    let laid_word = lanes.laid_access().control_word(&first.0);
     assert!(laid_word.tx_owned());
     let (log, memories) = journal();
     let queues = log.answers();
@@ -584,13 +584,13 @@ fn a_frame_back_is_laid_as_it_was_and_reown_gives_its_descriptor_to_the_hardware
     let (mut laid, record) = back.pop().unwrap();
     assert_eq!(record, 0);
     // The MPDU's frame control is reached as two bytes at its place.
-    let head = lanes.mpdu_head::<2, BYTES>(&arena, &mut laid);
+    let head = lanes.laid_access().mpdu_head::<2, BYTES>(&arena, &mut laid);
     assert_eq!(*head, [0, 0]);
     head[1] = 0x08;
     // The model's MAC leaves the control word as written; a reown sets the
     // owned bit whatever the hardware left.
-    lanes.reown(&laid);
-    assert_eq!(lanes.control_word(&laid), laid_word);
+    lanes.laid_access().reown(&laid);
+    assert_eq!(lanes.laid_access().control_word(&laid), laid_word);
     let mut handle = laid.into_handle();
     assert_eq!(arena.bytes_mut(&mut handle)[9], 0x08);
 }

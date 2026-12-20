@@ -94,6 +94,7 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
         indications: u32::MAX,
         patterns: u32::MAX,
         pattern_written: u32::MAX,
+        patterns_retried: u32::MAX,
         interrupts: Interrupts {
             entries: u32::MAX,
             with_receive: u32::MAX,
@@ -412,6 +413,9 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
                 acknowledged: u16::MAX,
                 reclaimed: u16::MAX,
                 owned_after_end: u16::MAX,
+                retried: u16::MAX,
+                withdrawn: u16::MAX,
+                no_room: u16::MAX,
             }),
         ),
     ] {

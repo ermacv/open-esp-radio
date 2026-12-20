@@ -629,6 +629,7 @@ struct Counts {
     indications: u32,
     patterns: u32,
     pattern_written: u32,
+    patterns_retried: u32,
     interrupts: service::Interrupts,
     keeper: service::KeeperTimes,
     rates: service::Rates,
@@ -651,6 +652,7 @@ impl Counts {
             indications: self.indications,
             patterns: self.patterns,
             pattern_written: self.pattern_written,
+            patterns_retried: self.patterns_retried,
             interrupts: self.interrupts,
             keeper: self.keeper,
             rates: self.rates,
@@ -730,7 +732,7 @@ enum Seen {
     },
     /// The sender's `single` frame: every body byte its offset's; its bytes
     /// after the header as written.
-    Pattern { written: usize },
+    Pattern { written: usize, retried: bool },
     /// The sender's broadcast Probe Request ([`service::To::ProbeRequest`]):
     /// a frame nobody acknowledges.
     Group,
@@ -770,8 +772,11 @@ fn check(frame: &[u8], written: usize, station: [u8; 6], sender: [u8; 6]) -> See
     }
     // The sender's `single` frame before case C's: its body bytes may read
     // as a counter of some case.
-    if let Seen::Pattern { written } = pattern(frame, written, kind) {
-        return Seen::Pattern { written };
+    if let Seen::Pattern { written, .. } = pattern(frame, written, kind) {
+        return Seen::Pattern {
+            written,
+            retried: flags & RETRY != 0,
+        };
     }
     let probe = if kind == 0x88 {
         Case::Amsdu2
@@ -820,7 +825,10 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
     let checked = written.saturating_sub(3);
     let body = (BODY..checked).all(|offset| frame.get(offset) == Some(&(offset as u8)));
     if kind == 0x08 && checked > BODY && body {
-        Seen::Pattern { written }
+        Seen::Pattern {
+            written,
+            retried: false,
+        }
     } else {
         Seen::Foreign
     }
@@ -982,8 +990,9 @@ fn tally(seen: Seen, counts: &mut Counts) {
     match seen {
         Seen::Foreign => counts.foreign = counts.foreign.saturating_add(1),
         Seen::Group => counts.group = counts.group.saturating_add(1),
-        Seen::Pattern { written } => {
+        Seen::Pattern { written, retried } => {
             counts.patterns = counts.patterns.saturating_add(1);
+            counts.patterns_retried = counts.patterns_retried.saturating_add(u32::from(retried));
             counts.pattern_written = u32::try_from(written).unwrap_or(u32::MAX);
         }
         Seen::Sender { bytes, length, .. } => {

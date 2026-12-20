@@ -986,6 +986,13 @@ pub enum Bursted {
         /// still read `TX_OWNED` after their completion (`linked-chain`
         /// alone reads it; zero elsewhere).
         owned_after_end: u16,
+        /// TRIAL (tasks/701): frames kept once and sent again with Retry.
+        retried: u16,
+        /// TRIAL (tasks/701): frames withdrawn before they were sent.
+        withdrawn: u16,
+        /// TRIAL (tasks/701): kept frames whose own slot held a younger
+        /// frame.
+        no_room: u16,
     },
     Failed(Failure),
     Refused(Refusal),
@@ -1165,6 +1172,8 @@ pub struct Counts {
     /// The last such unit's bytes after its header, its frame rounded up to
     /// a word.
     pub pattern_written: u32,
+    /// TRIAL (tasks/701): of `patterns`, those with the Retry bit set.
+    pub patterns_retried: u32,
     /// What the MAC handler saw over the window.
     pub interrupts: Interrupts,
     /// The keeper's run over the window, by the receiver's stamps.

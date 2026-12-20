@@ -1,8 +1,17 @@
-//! `linked-chain` (tasks/701, the trial of 94fd658e): the sender built with
-//! `linked-chain` sends its frames to the receiver as chains of linked
-//! buffers through the HAL's queue device. Each boot: one chain of one
-//! frame, then one chain of three, each burst inside its own receive
-//! window; the receiver counts the frames with their pattern.
+//! `linked-chain` (tasks/701, the singles' run of bdb4b86e): the sender
+//! built with `linked-chain` sends its frames to the receiver through the
+//! engine's book over the HAL's queue device, each as a single. Each boot:
+//! one burst of [`FRAMES`] MSDUs, more than the sender's three buffers,
+//! inside one receive window. The sender keeps one frame once and sends it
+//! again with Retry, and withdraws one from its first set of waiting
+//! frames.
+//!
+//! The expectation, written before the run: the sender answers one
+//! withdrawn, one retried, none without room, every send ended and
+//! acknowledged, `FRAMES` sends (one withdrawn, one twice); the receiver counts as many
+//! patterns as sends, one with Retry. A receiver that counts one fewer
+//! with no Retry drops the duplicate in its MAC: a fact, recorded, not a
+//! refutation of the form.
 
 use oer_hil_services_radio_pair::{Burst, Bursted, Rate, Record, To, Window, Windowed};
 use oer_tools_hil_harness::{Cx, Failure};
@@ -14,9 +23,12 @@ use crate::{RECEIVER, SENDER, keep, within};
 /// The boots.
 const BOOTS: usize = 5;
 /// Each burst's window.
-const WINDOW_MS: u32 = 200;
+const WINDOW_MS: u32 = 500;
 /// A frame's octets.
 const LENGTH: u16 = 100;
+/// The MSDUs of a burst: more than the sender's buffers, so that each
+/// descriptor is used again with its buffer's word written once.
+const FRAMES: u16 = 64;
 
 /// One burst of `frames` inside a window: its verdict and its record.
 fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json::Value), Failure> {
@@ -41,24 +53,35 @@ fn chain(cx: &mut Cx<'_>, frames: u16) -> Result<(Result<(), String>, serde_json
                 ended,
                 acknowledged,
                 reclaimed,
+                retried,
+                withdrawn,
+                no_room,
                 ..
             },
         ) => {
-            if *ended == frames
-                && *acknowledged == frames
+            // One MSDU withdrawn, one sent twice.
+            let sends = frames;
+            let duplicate_dropped =
+                counts.patterns + 1 == u32::from(sends) && counts.patterns_retried == 0;
+            let all_seen = counts.patterns == u32::from(sends) && counts.patterns_retried == 1;
+            if *ended == sends
+                && *acknowledged == sends
                 && *reclaimed == 0
-                && counts.patterns == u32::from(frames)
+                && *retried == 1
+                && *withdrawn == 1
+                && *no_room == 0
+                && (all_seen || duplicate_dropped)
                 && counts.indications == 0
             {
                 Ok(())
             } else {
                 Err(format!(
-                    "chain of {frames}: sent {sent:?}, patterns {}, indications {}",
-                    counts.patterns, counts.indications
+                    "burst of {frames}: sent {sent:?}, patterns {} ({} retried), indications {}",
+                    counts.patterns, counts.patterns_retried, counts.indications
                 ))
             }
         }
-        (windowed, sent) => Err(format!("chain of {frames}: {windowed:?}, {sent:?}")),
+        (windowed, sent) => Err(format!("burst of {frames}: {windowed:?}, {sent:?}")),
     };
     let record = serde_json::json!({
         "frames": frames,
@@ -75,12 +98,10 @@ pub(crate) fn linked_chain(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let sender = fresh_sender(cx, None)?;
         let station = fresh_receiver(cx, sender)?;
         target(cx, station)?;
-        for frames in [1, 3] {
-            let (verdict, record) = chain(cx, frames)?;
-            samples.push(record);
-            if let Err(reason) = verdict {
-                refuted.push(reason);
-            }
+        let (verdict, record) = chain(cx, FRAMES)?;
+        samples.push(record);
+        if let Err(reason) = verdict {
+            refuted.push(reason);
         }
         stop_receiver(cx)?;
         let stopped = cx

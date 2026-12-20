@@ -463,6 +463,7 @@ mod tests {
             chains: 1,
             patterns: 1,
             pattern_written: 252,
+            patterns_retried: 0,
             ..service::Counts::default()
         };
         let ring = ring_after(Some(1));
@@ -485,6 +486,7 @@ mod tests {
         );
         let short = service::Counts {
             pattern_written: 192,
+            patterns_retried: 0,
             ..counts
         };
         assert!(
@@ -516,6 +518,7 @@ mod tests {
         let single = service::Counts {
             chains: 0,
             pattern_written: 100,
+            patterns_retried: 0,
             ..counts
         };
         assert_eq!(
