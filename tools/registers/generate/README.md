@@ -54,6 +54,20 @@ caller passes: `Host` in production, `Memory` in a test. Host tools read the reg
 (`oer_tools_registers_model::Chip::load`), each register's address, width and
 fields from `ChipModel::registers()`.
 
+## A device's type
+
+A device beside the SoC (`devices/<device>`) renders its type by its
+crate's recipe (`oer_tools_registers_shape::device::render_into`), and
+nothing of it is committed. For a review:
+
+```console
+cargo registers device --path devices/ap-octal-psram [--print <dir>]
+```
+
+checks the device's type by itself, as the recipe reads it, and with
+`--print` writes its render (`device.rs`) into that existing directory.
+It reads no file of a chip.
+
 ## Register checks
 
 `cargo registers check inventory --chip <chip>` checks vendor uses of register

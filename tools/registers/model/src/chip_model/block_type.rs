@@ -109,43 +109,13 @@ pub(super) fn check_name(name: &str, indexed: bool) -> Result<(), ErrorKind> {
     }
 }
 
-/// `"n"` or `"high:low"` as (low, width): a bit of the 32 and a width of at
-/// most 32.
+/// `"n"` or `"high:low"` as (low, width): the shape's reading
+/// (`oer_tools_registers_shape::bits::parse`), its refusal a model error.
 pub(crate) fn parse_bits(bits: &str) -> Result<(Index<32>, Length<32>), ErrorKind> {
-    let invalid = |reason: &str| ErrorKind::FieldBits {
+    oer_tools_registers_shape::bits::parse(bits).map_err(|reason| ErrorKind::FieldBits {
         bits: bits.to_owned(),
         reason: reason.to_owned(),
-    };
-    let number = |text: &str| {
-        text.trim()
-            .parse::<u32>()
-            .map_err(|_| invalid("not a bit number"))
-    };
-    let (high, low) = match bits.split_once(':') {
-        Some((high, low)) => (number(high)?, number(low)?),
-        None => {
-            let bit = number(bits)?;
-            (bit, bit)
-        }
-    };
-    if high < low {
-        return Err(invalid("high is below low"));
-    }
-    let bit = |number: u32| {
-        usize::try_from(number)
-            .ok()
-            .and_then(|number| Index::<32>::new(number).ok())
-            .ok_or_else(|| invalid("above bit 31"))
-    };
-    let (low, high) = (bit(low)?, bit(high)?);
-    // `low <= high < 32`: the width is 1 to 32.
-    let width = high
-        .get()
-        .checked_sub(low.get())
-        .and_then(|span| span.checked_add(1))
-        .and_then(|width| Length::<32>::new(width).ok())
-        .ok_or_else(|| invalid("high is below low"))?;
-    Ok((low, width))
+    })
 }
 
 /// The bits of a field `width` wide from bit `low`.
@@ -162,7 +132,7 @@ pub(crate) const ONE_BIT: Length<32> = Length::constant::<1>();
 
 /// A width's bits as a number, for arithmetic and the generated text.
 pub(crate) fn bits(width: Length<32>) -> u32 {
-    u32::from(width.to_u8())
+    oer_tools_registers_shape::bits::count(width)
 }
 
 /// A register width's bytes.

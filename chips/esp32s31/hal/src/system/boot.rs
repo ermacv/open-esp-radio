@@ -315,8 +315,8 @@ pub const SUSPEND_WAITS: SuspendWaits = SuspendWaits {
     },
 };
 
-/// One user command of the flash or PSRAM command port: 64 bytes or a
-/// 16-bit mode register at the bootloader's 80 MHz take microseconds. The
+/// One user command of the flash's command port: 64 bytes at the
+/// bootloader's 80 MHz take microseconds. The
 /// ROM's `Wait_SPI_Idle` and `SPI_read_data` poll `CMD.USR` without a
 /// time limit (`oer_chips_family_boot::flash`); this bound is this crate's.
 pub const COMMAND_WAIT: BootWait = const {

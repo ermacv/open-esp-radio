@@ -1046,7 +1046,7 @@ pub(crate) mod tests {
                 .as_ref()
                 .and_then(|part| part.psram.as_ref())
                 .map(|psram| (psram.size_mib, psram.device.as_str())),
-            Some((16, "AP_OCT_PSRAM"))
+            Some((16, "devices/ap-octal-psram"))
         );
         assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
     }

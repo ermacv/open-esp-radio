@@ -82,10 +82,7 @@ pub use layouts::{
     LayoutAccess, LayoutArray, LayoutField, LayoutKind, LayoutPhase, LayoutUnit, LayoutWriter,
     MemoryLayout, PointerEncoding,
 };
-pub use register_evidence::{
-    RegisterEvidenceCatalog, RegisterEvidenceRange, RegisterEvidenceSet, RegisterEvidenceSource,
-    SourceKind,
-};
+pub use register_evidence::{RegisterEvidenceCatalog, RegisterEvidenceRange, RegisterEvidenceSet};
 pub use review_defaults::ReviewMetadata;
 
 /// One chip's register model as the repository holds it:
@@ -111,6 +108,10 @@ pub enum ChipError {
     /// The chip's facts do not load or give no geometry.
     #[error("the chip's facts: {0}")]
     Facts(String),
+    /// A device the chip's facts name does not load: the shape refused
+    /// its type or its sources.
+    #[error("a device the chip's facts name: {0}")]
+    Device(#[from] oer_tools_registers_shape::Error),
 }
 
 impl Chip {
@@ -180,12 +181,22 @@ fn facts(
     let facts = oer_tools_chip_profile::Profile::load(fs, root, chip)
         .map_err(|error| ChipError::Facts(error.to_string()))?
         .facts;
-    model_facts(&facts).map_err(ChipError::Facts)
+    let mut model = model_facts(&facts).map_err(ChipError::Facts)?;
+    // The part's PSRAM die: its directory, below the checkout, read by
+    // the shape alone.
+    if let Some(psram) = facts.part.as_ref().and_then(|part| part.psram.as_ref()) {
+        model.psram_device = Some(oer_tools_registers_shape::device::Device::load(
+            fs,
+            &root.join(&psram.device),
+        )?);
+    }
+    Ok(model)
 }
 
-/// What the model takes from `facts`: the geometry of its `[interrupts]`,
-/// none without it, every place of its memory map with attributes, and
-/// the die its part holds as PSRAM.
+/// What the model takes from `facts` alone: the geometry of its
+/// `[interrupts]`, none without it, and every place of its memory map with
+/// attributes. The devices the facts name are read from their directories
+/// by the caller, which knows the checkout.
 pub fn model_facts(
     facts: &oer_tools_chip_facts::Facts,
 ) -> std::result::Result<chip_model::Facts, String> {
@@ -220,15 +231,10 @@ pub fn model_facts(
             })
             .collect()
     });
-    let psram_device = facts
-        .part
-        .as_ref()
-        .and_then(|part| part.psram.as_ref())
-        .map(|psram| psram.device.clone());
     Ok(chip_model::Facts {
         geometry,
         memory,
-        psram_device,
+        psram_device: None,
     })
 }
 

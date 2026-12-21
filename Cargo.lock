@@ -1367,9 +1367,11 @@ dependencies = [
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
+ "oer-devices-ap-octal-psram",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
+ "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-time",
  "oer-portable-time-virtual",
@@ -1449,9 +1451,9 @@ dependencies = [
  "oer-chips-family-radio-modem-clock",
  "oer-chips-family-radio-phy",
  "oer-chips-family-radio-power",
- "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-byte-registers",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-hand-over",
@@ -1499,9 +1501,9 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
- "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-byte-registers",
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
@@ -1572,6 +1574,7 @@ dependencies = [
  "oer-chips-esp32s31-testing-models",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-tools-test-journal",
 ]
@@ -1612,8 +1615,8 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-chips-family-registers-analog-i2c",
- "oer-chips-family-registers-byte-registers",
  "oer-portable-bounded",
+ "oer-portable-byte-registers",
  "oer-portable-memory",
  "oer-portable-mmio",
  "oer-portable-riscv",
@@ -1711,9 +1714,9 @@ dependencies = [
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
- "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-byte-registers",
  "oer-portable-clock",
  "oer-portable-hot",
  "oer-portable-memory",
@@ -1732,8 +1735,10 @@ name = "oer-chips-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
+ "oer-devices-ap-octal-psram",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
@@ -1947,8 +1952,14 @@ name = "oer-chips-family-registers-analog-i2c"
 version = "0.1.0"
 
 [[package]]
-name = "oer-chips-family-registers-byte-registers"
+name = "oer-devices-ap-octal-psram"
 version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-command-port",
+ "oer-tools-registers-shape",
+]
 
 [[package]]
 name = "oer-hil-agent"
@@ -2274,11 +2285,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-portable-byte-registers"
+version = "0.1.0"
+
+[[package]]
 name = "oer-portable-clock"
 version = "0.1.0"
 dependencies = [
  "oer-portable-time",
  "toml",
+]
+
+[[package]]
+name = "oer-portable-command-port"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
 ]
 
 [[package]]
@@ -3528,6 +3550,7 @@ dependencies = [
  "oer-tools-os-process",
  "oer-tools-pins-artifacts",
  "oer-tools-registers-model",
+ "oer-tools-registers-shape",
  "oer-tools-repository-checkout",
  "oer-tools-repository-toolchain",
  "rustix",
@@ -3548,6 +3571,7 @@ dependencies = [
  "oer-tools-chip-render",
  "oer-tools-os-durable",
  "oer-tools-registers-contracts",
+ "oer-tools-registers-shape",
  "serde",
  "syn 2.0.119",
  "thiserror",
@@ -3566,6 +3590,17 @@ dependencies = [
  "oer-tools-chip-render",
  "oer-tools-registers-model",
  "oer-tools-test-ui-cases",
+]
+
+[[package]]
+name = "oer-tools-registers-shape"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-tools-os-durable",
+ "serde",
+ "thiserror",
+ "toml_edit",
 ]
 
 [[package]]

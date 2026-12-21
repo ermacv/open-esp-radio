@@ -5,10 +5,7 @@
 use oer_chips_esp32s31_ip_hp_sys_clkrst::{ReferenceDivider, ReferenceDividers, Reset};
 use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
 use oer_chips_esp32s31_ip_memspi2::{self as memspi2, EntryIndex, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::{
-    self as memspi3, Address, Ended, ModeRegisterCommand, Placed, PsramCommandPort, mr0, mr2, mr4,
-    mr8,
-};
+use oer_chips_esp32s31_ip_memspi3::{self as memspi3, Ended, Idle, PsramCommandPort, Running};
 use oer_chips_esp32s31_ip_pmu::{CurrentLimit, PsramSupplyLevel};
 use oer_chips_family_boot::{
     Access,
@@ -18,8 +15,14 @@ use oer_chips_family_boot::{
     psram::{self, MappedPsram, PsramMemory},
     wait::{BootDeadline, BootWait, WaitFailure},
 };
+use oer_devices_ap_octal_psram::{
+    CommandPort, Input, Placed, density, density_bytes, read_pair,
+    registers::{mr0, mr2, mr4, mr8},
+    write_pair,
+};
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
+use oer_portable_command_port::{Dummy, INPUT_WORDS, Transaction};
 use oer_portable_mmio::Placement;
 
 use crate::{
@@ -50,6 +53,19 @@ pub(crate) const PORT_CLOCK: memspi3::ClockDivider = const {
         Some(divider) => divider,
         None => panic!("the port's clock word holds the divisor"),
     }
+};
+
+/// A mode register read's dummy cycles at 250 MHz: the read latency's
+/// nine cycles less one, on both edges.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:31-33`
+/// (`AP_OCT_PSRAM_RD_REG_DUMMY_BITLEN` `2*(9-1)` at 250 MHz).
+const READ_DUMMY: Dummy = const {
+    if PSRAM_CLOCK.get() != 250_000_000 {
+        panic!("the read's dummy cycles are the 250-MHz clock's");
+    }
+    Dummy::constant::<16>()
 };
 
 /// The PSRAM PHY supply's level, in millivolts.
@@ -225,34 +241,6 @@ impl<P: Placement> MmuRegisters for Mmu<P> {
     }
 }
 
-/// The density MR2 names, in bytes.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:471-475`.
-const fn density_bytes(density: mr2::Density) -> u32 {
-    const MIB: u32 = 1024 * 1024;
-    match density {
-        mr2::Density::Mib4 => 4 * MIB,
-        mr2::Density::Mib8 => 8 * MIB,
-        mr2::Density::Mib16 => 16 * MIB,
-        mr2::Density::Mib32 => 32 * MIB,
-        mr2::Density::Mib64 => 64 * MIB,
-    }
-}
-
-/// The density MR2's code names, if the model names one.
-fn density(code: u8) -> Option<mr2::Density> {
-    [
-        mr2::Density::Mib4,
-        mr2::Density::Mib8,
-        mr2::Density::Mib16,
-        mr2::Density::Mib32,
-        mr2::Density::Mib64,
-    ]
-    .into_iter()
-    .find(|density| density.code().get() == code)
-}
-
 /// Bring the board's octal PSRAM up cold, map it into its window from its
 /// first page and lend its bytes, once: `mmu` is retired with the loan.
 ///
@@ -418,27 +406,22 @@ where
     pads.configure();
     controller.set_chip_select_timing();
 
-    let command = waits.command;
-    let [mr0, mr1] = read_pair(port, mr0::ADDRESS, command, deadline)?;
+    let wait = waits.transaction;
+    let port = &mut Port { port, deadline };
+    let [mr0, mr1] = read_pair(port, mr0::ADDRESS, READ_DUMMY, wait)?;
     let mr0 = [DRIVE_STRENGTH, READ_LATENCY, FIXED_LATENCY]
         .into_iter()
         .fold(mr0, |byte, value| value.apply(byte));
-    write_pair(port, mr0::ADDRESS, [mr0, mr1], command, deadline)?;
-    let [mr4, mr5] = read_pair(port, mr4::ADDRESS, command, deadline)?;
-    write_pair(
-        port,
-        mr4::ADDRESS,
-        [WRITE_LATENCY.apply(mr4), mr5],
-        command,
-        deadline,
-    )?;
-    let [mr8, mr9] = read_pair(port, mr8::ADDRESS, command, deadline)?;
+    write_pair(port, mr0::ADDRESS, [mr0, mr1], wait)?;
+    let [mr4, mr5] = read_pair(port, mr4::ADDRESS, READ_DUMMY, wait)?;
+    write_pair(port, mr4::ADDRESS, [WRITE_LATENCY.apply(mr4), mr5], wait)?;
+    let [mr8, mr9] = read_pair(port, mr8::ADDRESS, READ_DUMMY, wait)?;
     let mr8 = [BURST_LENGTH, BURST_TYPE, ROW_BOUNDARY_CROSSING, X8]
         .into_iter()
         .fold(mr8, |byte, value| value.apply(byte));
-    write_pair(port, mr8::ADDRESS, [mr8, mr9], command, deadline)?;
+    write_pair(port, mr8::ADDRESS, [mr8, mr9], wait)?;
 
-    let [mr2, _] = read_pair(port, mr2::ADDRESS, command, deadline)?;
+    let [mr2, _] = read_pair(port, mr2::ADDRESS, READ_DUMMY, wait)?;
     let code = mr2::DENSITY.extract(mr2);
     let found = density(code).ok_or(PsramStartFailure::UnsupportedDensity(code))?;
     let found = density_bytes(found);
@@ -450,61 +433,69 @@ where
     Ok(())
 }
 
-/// One mode register transaction to its end: the port idle, its phases set,
-/// its start admitted, its end; the ended port, whose input word a read
-/// reads.
-fn transact<'p, F: Placement, K: Clock + ?Sized>(
-    port: &'p mut PsramCommandPort<F>,
-    command: ModeRegisterCommand,
-    output: Option<u32>,
-    wait: BootWait,
-    deadline: &BootDeadline<'_, K>,
-) -> Result<Ended<'p, F>, WaitFailure> {
-    // The phases change only while no command runs.
-    let mut idle = deadline.carry(wait, port, |port| port.idle())?;
-    idle.set_octal_ddr_mode();
-    idle.configure(command);
-    if let Some(word) = output {
-        idle.set_output(word);
+/// The command port and the boot's deadline, as the die's operations take
+/// a port: each transaction runs to its end under one named wait.
+pub(crate) struct Port<'p, 'd, 'c, F: Placement, K: Clock + ?Sized> {
+    pub(crate) port: &'p mut PsramCommandPort<F>,
+    pub(crate) deadline: &'d BootDeadline<'c, K>,
+}
+
+/// Where a transaction stands between two attempts of its wait: the port
+/// not yet idle, the transaction set up and its start not taken, or
+/// running.
+enum Step<'p, F: Placement> {
+    Port(&'p mut PsramCommandPort<F>),
+    Configured(Idle<'p, F>),
+    Running(Running<'p, F>),
+}
+
+impl<'p, F: Placement> Step<'p, F> {
+    /// Move the transaction as far as the hardware lets it now: the port
+    /// idle, the transaction set up, its start, its end. The ended port,
+    /// or where it stopped.
+    fn advance(self, transaction: &Transaction) -> Result<Ended<'p, F>, Self> {
+        let idle = match self {
+            Self::Port(port) => {
+                let mut idle = port.idle().map_err(Self::Port)?;
+                idle.configure(transaction);
+                idle
+            }
+            Self::Configured(idle) => idle,
+            Self::Running(running) => return running.end().map_err(Self::Running),
+        };
+        idle.start()
+            .map_err(Self::Configured)?
+            .end()
+            .map_err(Self::Running)
     }
-    idle.select_psram();
-    let running = deadline.carry(wait, idle, |idle| idle.start())?;
-    deadline.carry(wait, running, |running| running.end())
 }
 
-/// Read the mode register pair at `address`: the register, its neighbour.
-fn read_pair<F: Placement, K: Clock + ?Sized>(
-    port: &mut PsramCommandPort<F>,
-    address: Address,
-    wait: BootWait,
-    deadline: &BootDeadline<'_, K>,
-) -> Result<[u8; 2], WaitFailure> {
-    let input = transact(
-        port,
-        ModeRegisterCommand::Read(address),
-        None,
-        wait,
-        deadline,
-    )?
-    .input();
-    let [low, high, ..] = input.to_le_bytes();
-    Ok([low, high])
+/// The port after its transaction ended, as the die reads its input.
+pub(crate) struct Read<'p, F: Placement>(Ended<'p, F>);
+
+impl<F: Placement> Input for Read<'_, F> {
+    fn word(&self, index: Index<INPUT_WORDS>) -> u32 {
+        self.0.word(index)
+    }
 }
 
-/// Write the mode register pair at `address`.
-fn write_pair<F: Placement, K: Clock + ?Sized>(
-    port: &mut PsramCommandPort<F>,
-    address: Address,
-    pair: [u8; 2],
-    wait: BootWait,
-    deadline: &BootDeadline<'_, K>,
-) -> Result<(), WaitFailure> {
-    transact(
-        port,
-        ModeRegisterCommand::Write(address),
-        Some(u32::from(u16::from_le_bytes(pair))),
-        wait,
-        deadline,
-    )
-    .map(|_| ())
+impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
+    type Wait = BootWait;
+    type Exhausted = WaitFailure;
+    type Ended<'a>
+        = Read<'a, F>
+    where
+        Self: 'a;
+
+    fn transact(
+        &mut self,
+        transaction: &Transaction,
+        wait: BootWait,
+    ) -> Result<Read<'_, F>, WaitFailure> {
+        self.deadline
+            .carry(wait, Step::Port(&mut *self.port), |step| {
+                step.advance(transaction)
+            })
+            .map(Read)
+    }
 }

@@ -13,9 +13,9 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
 };
-use oer_chips_family_registers_byte_registers::ByteField;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
+use oer_portable_byte_registers::ByteField;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_settle::{Settle, SettleLimit, Unsettled};
 use oer_portable_time::Duration;

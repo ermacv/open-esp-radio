@@ -14,6 +14,8 @@ oer-tools-chip-facts = { path = "../../chip/facts" }
 oer-tools-chip-profile = { path = "../../chip/profile" }
 oer-tools-chip-render = { path = "../../chip/render" }
 oer-tools-registers-contracts = { path = "../contracts" }
+# The shape bound to no chip: byte registers, their render, a device's type.
+oer-tools-registers-shape = { path = "../shape" }
 oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../portable/bounded" }
 serde = { workspace = true, features = ["derive"] }

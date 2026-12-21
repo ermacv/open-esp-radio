@@ -25,7 +25,7 @@ use oer_chips_esp32s31_pac::{
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_chips_esp32s31_ip_i2c_ana_mst::{self as analog_bus, Master, Request};
-use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
+use oer_portable_byte_registers::{ByteField, FieldValue};
 use oer_portable_settle::Wait;
 
 pub mod ops;

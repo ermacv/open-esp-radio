@@ -39,7 +39,7 @@ oer-chips-esp32s31-testing-models = { path = "../testing/models", optional = tru
 oer-portable-address-space = { path = "../../../portable/address-space", optional = true }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_atomics", "zeroable_maybe_uninit"] }
 pin-project = "1.1.13"
-oer-chips-family-registers-byte-registers = { path = "../../family/registers/byte-registers" }
+oer-portable-byte-registers = { path = "../../../portable/byte-registers" }
 oer-portable-diagnostics = { path = "../../../portable/diagnostics" }
 oer-portable-memory = { path = "../../../portable/memory" }
 oer-portable-hand-over = { path = "../../../portable/hand-over" }

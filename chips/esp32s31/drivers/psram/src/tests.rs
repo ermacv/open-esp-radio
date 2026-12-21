@@ -12,10 +12,9 @@ use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
 use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request, routed_field};
 use oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads;
 use oer_chips_esp32s31_ip_memspi2::{EntryIndex, PsramController, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::{PsramCommandPort, mr2};
+use oer_chips_esp32s31_ip_memspi3::PsramCommandPort;
 use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::{
-    command_port::psram::dictionaries::Command,
     dictionaries::{ClockGate, MspiClockDivision, Reset},
     hp_alive_sys::HpAliveSysPllClock,
     hp_sys_clkrst::HpSysClkrstBootClock,
@@ -25,7 +24,7 @@ use oer_chips_esp32s31_pac::{
     spi1_mem_s::Memspi3Psram,
 };
 use oer_chips_esp32s31_testing_models::{
-    psram_command_port::{Completion, PsramCommandPort as Model, Transaction},
+    psram_command_port::{Command, Completion, PsramCommandPort as Model, Transaction},
     regions,
 };
 use oer_chips_family_boot::{
@@ -35,6 +34,7 @@ use oer_chips_family_boot::{
     mmu::{MappedRange, MmuTarget, MmuWindow},
     wait::{BootBudget, BootDeadline, BootWait, BoundedWait, WaitFailure},
 };
+use oer_devices_ap_octal_psram::registers::mr2;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};
@@ -69,7 +69,7 @@ const fn wait(name: &'static str, bound: Duration) -> BootWait {
 const WAITS: PsramWaits = PsramWaits {
     supply_settle: wait("psram-supply", Duration::from_micros(1000)),
     memory_pll_analog: wait("psram-mpll-analog", Duration::from_micros(1000)),
-    command: wait("psram-command", Duration::from_micros(50)),
+    transaction: wait("psram-transaction", Duration::from_micros(50)),
     cache_sync: wait("cache-sync", Duration::from_micros(50)),
 };
 
@@ -660,13 +660,13 @@ fn every_density_the_model_names_is_its_size() {
 }
 
 #[test]
-fn a_mode_register_command_that_never_ends_stops_the_bring_up_unmapped() {
+fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
     let (log, memories) = journal(REGISTERS, Completion::Never);
     let run = run(&log, &memories, profile(16 * MIB), (false, false));
     assert_eq!(
         run.answered,
         Err(PsramStartFailure::Wait(WaitFailure::TimedOut(
-            "psram-command"
+            "psram-transaction"
         )))
     );
     assert!(run.owner_returned, "the failure gives the owner back");
@@ -855,4 +855,75 @@ fn only_the_memory_pll_s_active_state_power_changes() {
         .last()
         .map(|memory| memory[index]);
     assert_eq!(last, Some(expected[index]));
+}
+
+#[test]
+fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
+    let longest =
+        oer_portable_command_port::longest_cycles(oer_portable_command_port::Mode::OctalDdr);
+    let bound = crate::TRANSACTION_WAIT.bound().as_micros();
+    let cycles = bound * u64::from(crate::PSRAM_CLOCK.get()) / 1_000_000;
+    assert!(
+        cycles >= u64::from(longest),
+        "{cycles} cycles cover {longest}"
+    );
+    assert!(
+        (bound - 1) * u64::from(crate::PSRAM_CLOCK.get()) / 1_000_000 < u64::from(longest),
+        "rounded up to the next whole microsecond, no further"
+    );
+    assert_eq!(crate::TRANSACTION_WAIT.name(), "psram-transaction");
+}
+
+/// The command word read busy, idle, idle with another command's bit,
+/// idle, running, then idle: in turn the port busy, a start not taken, a start,
+/// a transaction still running and its end.
+struct EveryStepRefusedOnce {
+    reads: core::cell::Cell<usize>,
+}
+
+impl Answers for EveryStepRefusedOnce {
+    fn written(&self, _: &Write) {}
+
+    fn answer(&self, read: &Read) -> u32 {
+        if read.offset != offset!(oer_chips_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
+            return read.written();
+        }
+        let reads = self.reads.get();
+        self.reads.set(reads + 1);
+        const USR: u32 = 1 << 18;
+        // Bit 17 is another command's, which a start waits out.
+        [USR, 0, 1 << 17, 0, USR].get(reads).copied().unwrap_or(0)
+    }
+}
+
+#[test]
+fn a_transaction_s_one_wait_asks_each_refused_step_again_and_sets_it_up_once() {
+    let mut log = JournalLog::new(EveryStepRefusedOnce {
+        reads: core::cell::Cell::new(0),
+    });
+    let memory = log.block(regions::memspi3::REGION, 0);
+    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
+    let counter = VirtualCounter::new(0, 0);
+    let clock = Ticking(&counter);
+    let deadline = BootDeadline::start(
+        &clock,
+        BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),
+    );
+    let mut port = crate::sequence::Port {
+        port: &mut port,
+        deadline: &deadline,
+    };
+    let pair =
+        oer_devices_ap_octal_psram::write_pair(&mut port, mr2::ADDRESS, [1, 2], WAITS.transaction);
+    assert_eq!(pair, Ok(()));
+    assert_eq!(log.answers().reads.get(), 6, "each step asked again once");
+    let user2_writes = log
+        .accesses()
+        .iter()
+        .filter(|access| {
+            access.direction == Direction::Write
+                && access.offset == offset!(oer_chips_esp32s31_pac::spi1_mem_s::user2::OFFSET)
+        })
+        .count();
+    assert_eq!(user2_writes, 1, "the transaction is set up once");
 }

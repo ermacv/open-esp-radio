@@ -1,18 +1,7 @@
-# The in-package PSRAM die's own facts: its mode registers, its commands
-# and which die the part holds.
+# What the S31 knows of its in-package PSRAM die: which die the part
+# holds and the command port that reaches it. The die's own facts are its
+# device's (devices/ap-octal-psram/model/sources.toml).
 schema = 1
-
-[[sources]]
-id = "ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"
-description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_psram/device/esp_psram_impl_ap_oct.c sha256 72e2c111895c6631ff707377106d344c82b35540da57708d8a1db3d1cae4270b (Apache-2.0). oct_psram_mode_reg_t (lines 70-131) lays out the AP octal PSRAM's 8-bit mode registers: MR0 drive_str 1:0, read_latency 4:2, lt 5; MR1 vendor_id 4:0; MR2 density 2:0, dev_id 4:3, kgd 7:5; MR4 wr_latency 7:5; MR8 bl 1:0, bt 2, rbx 3, x16 6. The register transactions (lines 156-276) read and write them at addresses 0, 2, 4 and 8, sixteen data bits (two registers) at a time. s_print_psram_info (lines 313-333) names lt 1 fixed and 0 variable latency, and x16 1 the X16 and 0 the X8 mode."
-
-[[sources]]
-id = "ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"
-description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_psram/device/esp_psram_impl_ap_oct.c sha256 72e2c111895c6631ff707377106d344c82b35540da57708d8a1db3d1cae4270b (Apache-2.0), lines 25-26: AP_OCT_PSRAM_REG_READ 0x4040 and AP_OCT_PSRAM_REG_WRITE 0xC0C0, sent with a 16-bit command length (cmd_len = 16) by every mode-register transaction (lines 156-276)."
-
-[[sources]]
-id = "ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"
-description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_psram/device/esp_psram_impl_ap_oct.c sha256 72e2c111895c6631ff707377106d344c82b35540da57708d8a1db3d1cae4270b (Apache-2.0), lines 471-475: MR2 density 0x1 is 4 MiB, 0x3 8 MiB, 0x5 16 MiB, 0x7 32 MiB and 0x6 64 MiB; any other code is no size the driver knows."
 
 [[sources]]
 id = "ESP_IDF_4D59230D_S31_OCTAL_PSRAM_DRIVER"

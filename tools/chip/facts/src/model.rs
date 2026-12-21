@@ -1260,9 +1260,9 @@ pub struct Part {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PartPsram {
     pub size_mib: u32,
-    /// The die: the name of the chip register model's `byte-registers`
-    /// type of its mode registers, which the model's loader takes from
-    /// here and refuses when the model has no such type.
+    /// The die: its directory below the checkout (`devices/<device>`),
+    /// whose type the register model reads by this path and refuses when
+    /// it does not load.
     pub device: String,
 }
 

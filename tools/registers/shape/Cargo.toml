@@ -1,0 +1,23 @@
+[package]
+name = "oer-tools-registers-shape"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The shape of a space of byte registers by index and of a device's commands, bound to no chip: their reading and their render"
+readme = "README.md"
+
+[dependencies]
+oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-tools-os-durable = { path = "../../os/durable" }
+serde = { workspace = true, features = ["derive"] }
+toml_edit = { workspace = true, features = ["serde"] }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+oer-tools-os-durable = { path = "../../os/durable", features = ["test-support"] }
+
+[lints]
+workspace = true

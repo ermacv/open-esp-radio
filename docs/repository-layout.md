@@ -11,6 +11,7 @@ README or its crate documentation covers its API.
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `chips/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
+| `devices/` | The parts a package, a module or a board carries beside the SoC: each `devices/<device>` holds its type of the register model (`model/`, rendered by its crate's recipe) and its sans-IO operations over a transport's interface of `portable/`; it names no chip, and the driver that joins it to a chip's blocks is the chip's. A part's facts name the device by its directory |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
@@ -36,14 +37,15 @@ tools/lab/{arbiter, board, cli, client, fixture, fixture-helpers, model,
 tools/link/script/
 tools/os/{clock, durable, process, serial}/
 tools/pins/{artifacts, cli}/
-tools/registers/{cli, contracts, generate, model}/
+tools/registers/{cli, contracts, generate, model, shape}/
 tools/repository/{checkout, command-tree, toolchain}/
 tools/regulatory/generate/
 tools/test/{journal, layers, ui-cases}/
 tools/vendor/{blobray, cli, lineage, provenance, run}/
-portable/{address-space, aes-software, bounded, clock, cooperate, crypto,
-    diagnostics, events, hand-over, hot, memory, mmio, receive-keeper, riscv,
-    riscv-isa, settle, sync, time, time-virtual, trace, waker, wire}/
+portable/{address-space, aes-software, bounded, byte-registers, clock,
+    command-port, cooperate, crypto, diagnostics, events, hand-over, hot, memory,
+    mmio, receive-keeper, riscv, riscv-isa, settle, sync, time, time-virtual, trace,
+    waker, wire}/
 portable/embassy/time/
 protocols/bridges/ieee80211-ethernet/
 protocols/hil/{agent, protocol}/
@@ -57,6 +59,7 @@ protocols/ieee80211/testing/{conformance, model}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
+devices/ap-octal-psram/
 chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/{aes, brownout, cpu-clock, slow-clock}/
 chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, lp-ana,
@@ -68,7 +71,7 @@ chips/esp32s31/testing/models/
 chips/family/{app, boot}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
-chips/family/registers/{analog-i2c, byte-registers}/
+chips/family/registers/analog-i2c/
 chips/family/platform/{bootstrap, executor, interrupt-table, layout, port,
     runtime}/
 chips/family/radio/{coex, modem-clock, phy, power}/
@@ -200,7 +203,10 @@ join. Each `protocols/network/*` package has an explicit layer in
 `oer-tools-test-layers`: the network codec stands on `oer-portable-wire` and the
 IEEE 802 wire (`protocols/ieee802/wire`) alone and the network contract on the
 two. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
-network codecs carry and stands on `oer-portable-wire` alone.
+network codecs carry and stands on `oer-portable-wire` alone. A package
+under `devices/` is a device: sans-IO, it stands on `portable/` alone, and
+only a chip's driver on its blocks and the chip's device models depend on
+it.
 
 ## Known deviations
 

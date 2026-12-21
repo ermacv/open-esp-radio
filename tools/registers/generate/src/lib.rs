@@ -300,6 +300,19 @@ pub fn print(fs: &dyn FileSystem, chip: &str, directory: &Path) -> Result<()> {
     host::publish(fs, &files, false)
 }
 
+/// Check the device at `directory` in `fs` by itself, as its crate's
+/// recipe reads it, and with `print`, write its render into that existing
+/// directory (`device.rs`) for a review to read; the device's name.
+pub fn device(fs: &dyn FileSystem, directory: &Path, print: Option<&Path>) -> Result<String> {
+    let device = oer_tools_registers_shape::device::Device::load(fs, directory)?;
+    let text = device.render()?;
+    if let Some(print) = print {
+        let path = host::destination(fs, &print.join("device.rs"))?;
+        host::publish(fs, &[(&path, text)], false)?;
+    }
+    Ok(device.name().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

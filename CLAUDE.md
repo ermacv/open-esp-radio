@@ -510,7 +510,13 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `tools/<domain>/` the developer's machine, `portable/` libraries bound to
   no chip, no vendor, no radio and no image: values and time, formats and
   records, the architecture's instructions and volatile access, memory and
-  the hand-over, `protocols/` sans-IO protocols, `chips/` the hardware layers
+  the hand-over, `protocols/` sans-IO protocols,
+  `devices/` the parts a package, a module or a board carries
+  beside the SoC (`devices/<device>`: its type of the register
+  model and its sans-IO operations over a transport's interface of
+  `portable/`; it names no chip, and the driver that joins it to a
+  chip's blocks is the chip's),
+  `chips/` the hardware layers
   (`chips/family` what every chip of the family shares, `chips/<chip>` one
   chip, `chips/<chip>/app` its application entry), `oer/` the application
   entry an image uses, `examples/` examples on it, `hil/` checks on hardware

@@ -9,7 +9,7 @@ description = "ESP32-S31 IP block: the analog I2C master (I2C_ANA_MST) and its c
 
 [dependencies]
 oer-chips-esp32s31-pac = { path = "../../pac" }
-oer-chips-family-registers-byte-registers = { path = "../../../family/registers/byte-registers" }
+oer-portable-byte-registers = { path = "../../../../portable/byte-registers" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-settle = { path = "../../../../portable/settle" }

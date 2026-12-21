@@ -10,8 +10,10 @@ description = "ESP32-S31 device models for the register journal that more than o
 
 [dependencies]
 oer-chips-esp32s31-pac = { path = "../../pac" }
+oer-devices-ap-octal-psram = { path = "../../../../devices/ap-octal-psram" }
 oer-portable-address-space = { path = "../../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
+oer-portable-command-port = { path = "../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-settle = { path = "../../../../portable/settle" }
 oer-portable-time = { path = "../../../../portable/time" }

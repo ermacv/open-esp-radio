@@ -12,7 +12,6 @@ types = [
     "types/lp-apm.toml",
     "types/hp-apm.toml",
     "types/hp-mem-apm.toml",
-    "types/ap-oct-psram.toml",
     "types/apll.toml",
     "types/bbpll.toml",
     "types/bbtop.toml",
@@ -2170,8 +2169,8 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 # (chips/esp32s31/facts/chip.toml `[memory]`, `[memory.attributes]`).
 
 # The devices the part's package holds behind a memory controller's command
-# port. Each one's type is the one the part's facts name
-# (chips/esp32s31/facts/parts/).
+# port. Each one's type is the one in the directory the part's facts name
+# (chips/esp32s31/facts/parts/), read by the shape.
 [[command-port.instances]]
 name = "PSRAM"
 port = "MEMSPI3"
