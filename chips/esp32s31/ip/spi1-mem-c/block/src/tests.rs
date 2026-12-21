@@ -451,6 +451,12 @@ fn a_divided_clock_a_timing_or_mode_bits_sent_make_the_compare_differ() {
 #[test]
 fn the_sweep_s_clock_dummy_input_and_extra_dummy_are_the_port_s_own_fields() {
     let mut words = reset();
+    // The reset leaves the bit set already: a clear one shows the write.
+    Spi1Flash::host(&mut words)
+        .expect("host memory holds it")
+        .modify_ctrl(|w| {
+            w.clear_fdummy_rin();
+        });
     let mut port = FlashCommandPort::host(&mut words).expect("host memory holds it");
     port.select_tuning_clock();
     port.select_dummy_input();

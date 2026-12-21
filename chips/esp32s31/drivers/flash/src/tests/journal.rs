@@ -960,4 +960,5 @@ fn a_flash_entry_maps_flash_only_and_an_invalid_one_is_never_page_zero() {
         Err(BootFailure::Mmu(MmuFailure::Readback)),
         "a PSRAM target is written invalid"
     );
+    assert!(!board.spi0_view().read_mmu_item_content().valid());
 }

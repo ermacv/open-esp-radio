@@ -145,6 +145,9 @@ fn a_transaction_that_never_ends_reads_running_and_another_word_starts_nothing()
     for _ in 0..8 {
         assert!(words.read_cmd().usr());
     }
+    words.modify_user2(|w| {
+        w.set_usr_command_value(0x0b);
+    });
     assert_eq!(started(&log).len(), 1);
 }
 
@@ -154,6 +157,10 @@ fn a_reset_ends_the_transaction_and_gives_each_word_its_reset_value_until_it_is_
     let mut words = words(&log, memory);
     words.modify_clock(|w| {
         w.set_clk_equ_sysclk();
+    });
+    // A word the reset leaves zero.
+    words.modify_timing_cali(|w| {
+        w.set_timing_cali();
     });
     assert!(words.start_cmd_usr().is_ok());
     assert!(words.read_cmd().usr(), "it runs");

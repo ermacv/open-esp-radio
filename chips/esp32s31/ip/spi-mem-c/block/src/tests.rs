@@ -459,6 +459,12 @@ fn the_set_up_writes_its_own_chip_select_times_each_to_its_place() {
 #[test]
 fn the_sweep_s_clock_is_undivided_and_its_dummy_input_is_on_the_controller_s_clock() {
     let mut words = reset();
+    // The reset leaves the bit set already: a clear one shows the write.
+    Spi0Flash::host(&mut words)
+        .expect("host memory holds it")
+        .modify_spi_mem_ctrl(|w| {
+            w.clear_spi_mem_fdummy_rin();
+        });
     let mut controller = FlashController::host(&mut words).expect("host memory holds it");
     controller.select_tuning_clock();
     controller.select_dummy_input();
