@@ -864,13 +864,8 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             write_front(&mut front, &header, ethernet, tid, sequence, ccmp);
             // The front is flush against the end of its array: the MPDU is
             // its last `prefix` octets, then the payload.
-            let octets = front
-                .iter()
-                .skip(FRONT.saturating_sub(prefix))
-                .chain(payload);
-            for (place, octet) in buffer.iter_mut().zip(octets) {
-                *place = *octet;
-            }
+            let front = front.into_iter().skip(FRONT.saturating_sub(prefix));
+            crate::mpdu::lay(buffer, front, payload);
             length
         });
         match laid {

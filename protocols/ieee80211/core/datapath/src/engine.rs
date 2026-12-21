@@ -3435,13 +3435,7 @@ where
         let llc_snap = encapsulation.llc_snap;
         let laid =
             port.lay::<AccessPointRole>(tid.access_category(), &link.port, record, |buffer| {
-                let octets = header
-                    .octets()
-                    .chain(llc_snap)
-                    .chain(payload.iter().copied());
-                for (place, octet) in buffer.iter_mut().zip(octets) {
-                    *place = octet;
-                }
+                crate::mpdu::lay(buffer, header.octets().chain(llc_snap), payload);
                 length
             });
         laid.map_err(|_| Laying::NoBuffer)
