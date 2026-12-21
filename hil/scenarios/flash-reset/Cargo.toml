@@ -1,0 +1,23 @@
+[package]
+name = "oer-hil-scenarios-flash-reset"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "What the flash controller's reset clears (tasks/711, Q-C3): the flash controllers' words and MMU entries before and after the reset, a word read through the flash's window, and a named verdict for an answer that does not come"
+
+[dependencies]
+oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
+oer-tools-hil-harness = { path = "../../../tools/hil/harness" }
+oer-tools-hil-link = { path = "../../../tools/hil/link" }
+oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
+serde_json = "1.0"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

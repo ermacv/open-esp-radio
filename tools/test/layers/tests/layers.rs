@@ -1236,10 +1236,12 @@ const ROLES: &[(&str, Role)] = &[
     ("hil/services/radio-pair", Role::HilBinding),
     ("hil/services/timer-facts", Role::HilBinding),
     ("hil/services/hart-extensions", Role::HilBinding),
+    ("hil/services/flash-reset", Role::HilBinding),
     ("hil/scenarios/aes", Role::Tool),
     ("hil/scenarios/radio-pair", Role::Tool),
     ("hil/scenarios/timer-facts", Role::Tool),
     ("hil/scenarios/hart-extensions", Role::Tool),
+    ("hil/scenarios/flash-reset", Role::Tool),
     // The register journal's record, memories and comparison: the HAL's
     // `test-support` names it for the device models it gives its own and
     // the radio crates' tests.
@@ -8297,6 +8299,9 @@ const RECORD_WORD_CALLERS: &[&str] = &[
     // (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`).
     "hil/probes/esp32s31-case-c-sender/src/pair.rs",
     "hil/probes/esp32s31-rx-ring/src/../../esp32s31-case-c-sender/src/pair.rs",
+    // The flash reset probe keeps the flash controllers' words before and
+    // after the reset (tasks/711, Q-C3).
+    "hil/probes/esp32s31-flash-reset/src/words.rs",
 ];
 
 /// A call of `.record_word()`.
@@ -10097,6 +10102,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         1,
         "the probe owns its cases' machine code and trap handler",
+    ),
+    (
+        "hil/probes/esp32s31-flash-reset/src/main.rs",
+        "unsafe_code",
+        1,
+        "the probe reads one word through the flash's window, at an address the MMU maps",
     ),
     (
         "hil/probes/esp32s31-peer-overdue/src/main.rs",

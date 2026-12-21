@@ -65,6 +65,15 @@ pub struct RuntimeResources {
     pub(super) hart1: crate::system::cores::LaunchPermit,
     pub(super) wifi_interrupts: WifiInterruptBanks,
     pub(super) radio: RadioHardware,
+    pub(super) flash: FlashParts,
+}
+
+/// The flash's two controllers' partitions, at rest: the cache's side
+/// (`SPI0`) and the command port (`SPI1`). The runtime writes neither; a
+/// probe reads them.
+pub struct FlashParts {
+    pub cache_side: oer_chips_esp32s31_pac::spi_mem_c::Spi0Flash,
+    pub command_port: oer_chips_esp32s31_pac::spi1_mem_c::Spi1Flash,
 }
 
 /// Adopted hardware owners, also usable by an isolated verifier session.
@@ -106,6 +115,12 @@ pub struct Hardware {
     /// The settle counter at the adopted CPU rate: a copy for each driver
     /// that settles.
     pub cycles: crate::system::cycles::CycleCounter,
+    /// The clock tree's keeper (`HP_SYS_CLKRST`'s boot clock words), at rest
+    /// after the adoption's sample: the composition lends it to the one
+    /// that needs its operation (the flash controller's reset).
+    pub clocks: oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks,
+    /// The flash's controllers' partitions, at rest.
+    pub flash: FlashParts,
 }
 
 impl Port for RuntimePort {
@@ -133,6 +148,7 @@ impl Port for RuntimePort {
         resources: RuntimeResources,
         watchdogs: Watchdogs,
         cpu: adoption::CpuHz,
+        cpu_clock: crate::system::boot::RuntimeCpuClock,
     ) -> PlatformParts {
         let RuntimeResources {
             aes,
@@ -151,6 +167,7 @@ impl Port for RuntimePort {
             hart1,
             wifi_interrupts,
             radio,
+            flash,
         } = resources;
         PlatformParts {
             interrupts: InterruptBlocks::new(interrupt_matrix),
@@ -172,6 +189,8 @@ impl Port for RuntimePort {
                 wifi_interrupts,
                 radio,
                 cycles: crate::system::cycles::CycleCounter::new(cpu),
+                clocks: cpu_clock.into_keeper(),
+                flash,
             },
         }
     }

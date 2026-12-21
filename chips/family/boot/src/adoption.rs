@@ -61,9 +61,11 @@ impl UnsupportedCpuClock {
     }
 }
 
+/// The owner of the CPU clock's words: adoption reads it and hands it on to
+/// the port's output, where it rests as the words' one writer.
 pub trait CpuClock {
     /// Read the CPU clock once; no clock register is written.
-    fn sample(self) -> CpuRate;
+    fn sample(&self) -> CpuRate;
 }
 
 /// The adopted rate, the value the settle counter is made from, or why the
@@ -72,7 +74,7 @@ pub trait CpuClock {
 /// # Errors
 /// [`UnsupportedCpuClock`] for a clock of no known rate or a fractional
 /// divider.
-pub fn adopt_cpu_clock<C: CpuClock>(clock: C) -> Result<CpuHz, UnsupportedCpuClock> {
+pub fn adopt_cpu_clock<C: CpuClock>(clock: &C) -> Result<CpuHz, UnsupportedCpuClock> {
     match clock.sample() {
         CpuRate::Integer(hz) => Ok(hz),
         CpuRate::Unsupported(unsupported) => Err(unsupported),
@@ -97,11 +99,13 @@ pub trait Port: Sized {
     fn install_core_control(core: Self::CoreControl) -> Result<(), InitError>;
     fn publish_debug_status(debug: Self::Debug) -> Result<(), InitError>;
     /// Publish the interrupt observers/configuration and assemble the remaining
-    /// owners after watchdog arming. No cold-start register owner is returned.
+    /// owners after watchdog arming, the CPU clock's owner among them, at
+    /// rest. No cold-start register owner is returned.
     fn finish(
         resources: Self::Resources,
         watchdogs: Self::ArmedWatchdogs,
         cpu: CpuHz,
+        cpu_clock: Self::CpuClock,
     ) -> Self::Output;
 }
 
@@ -156,12 +160,12 @@ pub fn initialize<P: Port>(
         watchdogs,
         resources,
     } = owners;
-    let cpu = adopt_cpu_clock(cpu_clock).map_err(InitError::CpuClock)?;
+    let cpu = adopt_cpu_clock(&cpu_clock).map_err(InitError::CpuClock)?;
     P::install_console(console)?;
     P::install_core_control(core_control)?;
     P::publish_debug_status(debug)?;
     let watchdogs = arm_watchdogs(watchdogs);
-    Ok(P::finish(resources, watchdogs, cpu))
+    Ok(P::finish(resources, watchdogs, cpu, cpu_clock))
 }
 
 #[cfg(test)]
