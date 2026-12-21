@@ -268475,6 +268475,50 @@ pub mod spi_mem_c {
     /// Entries in this controller's MMU table.
     /// Hardware geometry. SOURCE: S31_MMU_TABLE_GEOMETRY.
     pub const MMU_ENTRIES: u32 = 1024;
+    /// Value lists fields of one meaning share, each with its sources.
+    pub mod dictionaries {
+        /// The bytes one entry of the flash MMU maps. The codes are this controller's alone: the PSRAM's controller has the same field with a quarter of these sizes.
+        ///
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE.
+        /// The declared values of the `FLASH_MMU_PAGE` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum FlashMmuPage {
+            /// An entry maps 256 KiB of the flash.
+            Kib256 = 0x0,
+            /// An entry maps 128 KiB of the flash.
+            Kib128 = 0x1,
+            /// An entry maps 64 KiB of the flash.
+            Kib64 = 0x2,
+            /// An entry maps 32 KiB of the flash.
+            Kib32 = 0x3,
+        }
+
+        impl FlashMmuPage {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    FlashMmuPage::Kib256 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    FlashMmuPage::Kib128 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    FlashMmuPage::Kib64 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    FlashMmuPage::Kib32 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<2>::field::<0>(bits).get() {
+                    0x0 => Self::Kib256,
+                    0x1 => Self::Kib128,
+                    0x2 => Self::Kib64,
+                    _ => Self::Kib32,
+                }
+            }
+        }
+    }
+
     /// The `SPI_MEM_CMD` register.
     ///
     /// SPI0 FSM status register
@@ -270654,7 +270698,7 @@ pub mod spi_mem_c {
 
     /// The `WORD_0024_OPAQUE` register.
     ///
-    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. Its reset value and meaning are unknown.
+    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown.
     pub mod word_0024_opaque {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x000003ff;
@@ -270678,7 +270722,7 @@ pub mod spi_mem_c {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown.
+            /// The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown.
             #[inline]
             pub const fn bits_0_9_opaque(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
@@ -270691,32 +270735,11 @@ pub mod spi_mem_c {
                 self.0
             }
         }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown.
-            #[inline]
-            pub const fn bits_0_9_opaque(&self) -> oer_portable_bounded::bits::U32<10> {
-                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
-            }
-
-            /// Set `BITS_0_9_OPAQUE`.
-            #[inline]
-            pub fn set_bits_0_9_opaque(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<10>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
-            }
-        }
     }
 
     /// The `WORD_0028_OPAQUE` register.
     ///
-    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. Its reset value and meaning are unknown.
+    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown.
     pub mod word_0028_opaque {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0x000003ff;
@@ -270740,7 +270763,7 @@ pub mod spi_mem_c {
         pub struct R(pub(super) u32);
 
         impl R {
-            /// The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown.
+            /// The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown.
             #[inline]
             pub const fn bits_0_9_opaque(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
@@ -270751,27 +270774,6 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn record_word(self) -> u32 {
                 self.0
-            }
-        }
-
-        /// The register's value while it is changed.
-        pub struct W(pub(super) u32);
-
-        impl W {
-            /// The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown.
-            #[inline]
-            pub const fn bits_0_9_opaque(&self) -> oer_portable_bounded::bits::U32<10> {
-                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
-            }
-
-            /// Set `BITS_0_9_OPAQUE`.
-            #[inline]
-            pub fn set_bits_0_9_opaque(
-                &mut self,
-                value: oer_portable_bounded::bits::U32<10>,
-            ) -> &mut Self {
-                self.0 = value.place::<0>(self.0);
-                self
             }
         }
     }
@@ -271452,6 +271454,58 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_close_axi_inf_en(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// Set `SPI_MEM_AXI_REQ_EN` to one.
+            #[inline]
+            pub fn set_spi_mem_axi_req_en(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
+                self
+            }
+
+            /// Clear `SPI_MEM_AXI_REQ_EN` to zero.
+            #[inline]
+            pub fn clear_spi_mem_axi_req_en(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
+                self
+            }
+
+            /// Write `SPI_MEM_AXI_REQ_EN` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_spi_mem_axi_req_en(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<0>(self.0);
+                self
+            }
+
+            /// Set `SPI_MEM_CACHE_FLASH_USR_CMD` to one.
+            #[inline]
+            pub fn set_spi_mem_cache_flash_usr_cmd(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<2>(self.0);
+                self
+            }
+
+            /// Clear `SPI_MEM_CACHE_FLASH_USR_CMD` to zero.
+            #[inline]
+            pub fn clear_spi_mem_cache_flash_usr_cmd(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0);
+                self
+            }
+
+            /// Write `SPI_MEM_CACHE_FLASH_USR_CMD` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_spi_mem_cache_flash_usr_cmd(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<2>(self.0);
+                self
             }
 
             /// Set `SPI_SAME_AW_AR_ADDR_CHK_EN` to one.
@@ -292649,8 +292703,10 @@ pub mod spi_mem_c {
 
             /// 0: Max page size , 1: Max page size/2 , 2: Max page size/4, 3: Max page size/8
             #[inline]
-            pub const fn spi_mmu_page_size(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<3>(self.0)
+            pub const fn spi_mmu_page_size(self) -> super::dictionaries::FlashMmuPage {
+                super::dictionaries::FlashMmuPage::from_field(
+                    oer_portable_bounded::bits::U32::<2>::field::<3>(self.0).get(),
+                )
             }
 
             /// MMU PSRAM aux control register
@@ -292691,8 +292747,10 @@ pub mod spi_mem_c {
 
             /// 0: Max page size , 1: Max page size/2 , 2: Max page size/4, 3: Max page size/8
             #[inline]
-            pub const fn spi_mmu_page_size(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<3>(self.0)
+            pub const fn spi_mmu_page_size(&self) -> super::dictionaries::FlashMmuPage {
+                super::dictionaries::FlashMmuPage::from_field(
+                    oer_portable_bounded::bits::U32::<2>::field::<3>(self.0).get(),
+                )
             }
 
             /// MMU PSRAM aux control register
@@ -292743,9 +292801,9 @@ pub mod spi_mem_c {
             #[inline]
             pub fn set_spi_mmu_page_size(
                 &mut self,
-                value: oer_portable_bounded::bits::U32<2>,
+                value: super::dictionaries::FlashMmuPage,
             ) -> &mut Self {
-                self.0 = value.place::<3>(self.0);
+                self.0 = value.bits().place::<3>(self.0);
                 self
             }
         }
@@ -293460,28 +293518,10 @@ pub mod spi_mem_c {
             word_0024_opaque::R(self.0.read::<0x24>())
         }
 
-        /// Read `WORD_0024_OPAQUE`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_word_0024_opaque(&mut self, change: impl FnOnce(&mut word_0024_opaque::W)) {
-            let mut value = word_0024_opaque::W(self.0.read::<0x24>());
-            change(&mut value);
-            self.0.write::<0x24>(value.0);
-        }
-
         /// Read `WORD_0028_OPAQUE`.
         #[inline]
         pub fn read_word_0028_opaque(&self) -> word_0028_opaque::R {
             word_0028_opaque::R(self.0.read::<0x28>())
-        }
-
-        /// Read `WORD_0028_OPAQUE`, change fields and write it back; every other bit keeps
-        /// the value read, every write-trigger field is zero.
-        #[inline]
-        pub fn modify_word_0028_opaque(&mut self, change: impl FnOnce(&mut word_0028_opaque::W)) {
-            let mut value = word_0028_opaque::W(self.0.read::<0x28>());
-            change(&mut value);
-            self.0.write::<0x28>(value.0);
         }
 
         /// Read `SPI_MEM_RD_STATUS`.

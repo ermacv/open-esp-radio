@@ -19,6 +19,7 @@ oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-command-port = { path = "../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
+oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
 oer-chips-esp32s31-ip-spi1-mem-c-model = { path = "../../ip/spi1-mem-c/model" }
@@ -27,7 +28,6 @@ oer-portable-address-space = { path = "../../../../portable/address-space" }
 oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 oer-chips-esp32s31-pac = { path = "../../pac" }
 oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
-oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 
 [lints]

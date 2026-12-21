@@ -15,7 +15,7 @@ use crate::{
     cache::{FetchSuspendRegisters, SuspendWaits},
     flash::{
         FlashDriver, FlashGeometry, FlashPort, FlashReader, FlashStart, FlashTiming, StartOwners,
-        TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TimedReads, TuningOwners, TuningRegion,
+        TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TakeWaits, TimedReads, TuningOwners, TuningRegion,
         TuningWaits, Words, XipWindow, page_count, read, select_window, take, tune,
     },
     wait::{BootBudget, BootDeadline, BootWait},
@@ -71,9 +71,19 @@ const SUSPEND: SuspendWaits = SuspendWaits {
     },
 };
 
+const TAKE: TakeWaits = TakeWaits {
+    suspend: SUSPEND,
+    idle: const {
+        match BootWait::new("flash-idle", Duration::from_micros(20)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+};
+
 const WAITS: TuningWaits = TuningWaits {
     command: COMMAND,
-    suspend: SUSPEND,
+    take: TAKE,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,6 +129,8 @@ struct Model {
     start_clock: u8,
     /// The controllers' words: 0 are their set-up's.
     controllers: u8,
+    /// The controllers' transfers never end.
+    never_idle: bool,
 }
 
 impl Model {
@@ -154,6 +166,7 @@ fn model(clock: &Rc<VirtualClock>) -> Shared {
         fail_resuspend: false,
         start_clock: 0,
         controllers: 0,
+        never_idle: false,
     }))
 }
 
@@ -285,7 +298,14 @@ impl FlashDriver<FlashClock> for Port {
         found(self.0.borrow().controllers == 0)
     }
 
-    fn set_up_controllers(&mut self, _: Access<'_>, _: &mut FlashClock) {
+    fn set_up_controllers<C: Clock + ?Sized>(
+        &mut self,
+        _: Access<'_>,
+        _: &mut FlashClock,
+        idle: BootWait,
+        deadline: &BootDeadline<'_, C>,
+    ) -> Result<(), WaitFailure> {
+        deadline.poll(idle, || (!self.0.borrow().never_idle).then_some(()))?;
         let mut model = self.0.borrow_mut();
         assert!(
             model.fetch_suspended,
@@ -296,6 +316,7 @@ impl FlashDriver<FlashClock> for Port {
         // The reset clears the input timing.
         model.port_timing = None;
         model.cache_timing = None;
+        Ok(())
     }
 
     fn start_clock(keeper: &FlashClock, _: Access<'_>) -> Words {
@@ -824,7 +845,7 @@ fn take_on(model: &Shared) -> Result<FlashStart, BootFailure> {
             keeper: &mut FlashClock(Rc::clone(model)),
             cache: &mut Fetch(Rc::clone(model)),
         },
-        SUSPEND,
+        TAKE,
         &deadline,
     )
 }
@@ -900,6 +921,49 @@ fn a_take_whose_fetch_will_not_suspend_writes_nothing_and_fails() {
     let model = model.borrow();
     assert!(!model.fetch_suspended);
     assert_eq!((model.start_clock, model.controllers), (2, 3));
+}
+
+#[test]
+fn a_take_whose_controllers_never_rest_writes_neither_them_nor_the_clock_and_fails_by_name() {
+    let clock = Rc::new(VirtualClock::new());
+    let model = model(&clock);
+    {
+        let mut model = model.borrow_mut();
+        model.start_clock = 2;
+        model.controllers = 3;
+        model.never_idle = true;
+    }
+    assert_eq!(
+        take_on(&model),
+        Err(BootFailure::Wait(WaitFailure::TimedOut("flash-idle")))
+    );
+    assert_eq!(ops(&model), [Op::Suspend, Op::Resume]);
+    let model = model.borrow();
+    assert!(!model.fetch_suspended, "fetch runs again");
+    assert_eq!((model.start_clock, model.controllers), (2, 3));
+}
+
+#[test]
+fn a_rollback_whose_controllers_never_rest_leaves_the_sweep_s_clock_and_fails_by_name() {
+    let clock = Rc::new(VirtualClock::new());
+    let model = model(&clock);
+    model.borrow_mut().direct_good = 0b11;
+    model.borrow_mut().cache_good = 0b11;
+    model.borrow_mut().never_idle = true;
+    assert_eq!(
+        tune_on(&model, REGION),
+        Err(BootFailure::Wait(WaitFailure::TimedOut("flash-idle")))
+    );
+    let ops = without_reads(&ops(&model));
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, Op::SetUpControllers | Op::StartClock)),
+        "{ops:?}"
+    );
+    assert_eq!(ops.last(), Some(&Op::Resume));
+    let model = model.borrow();
+    assert!(!model.fetch_suspended, "fetch runs again");
+    assert!(model.tuned_clock, "the clock stays at the sweep's");
 }
 
 #[test]

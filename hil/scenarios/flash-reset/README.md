@@ -29,7 +29,8 @@ The case `take-after-reset`, in this order:
 4. the take, which answers what the driver's take found (the controllers'
    words, the keeper's flash clock) and what the same take found after it;
 5. the same word, read through the earlier entry: another address of the
-   window, so a line the cache was not given;
+   window, so a line the cache was not given, and one whose offset tells
+   the set-up's 64-KiB page from the reset's 256-KiB one;
 6. the board's reset.
 
 Its verdict is `read` when the word after the take is the word before the

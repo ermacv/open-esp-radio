@@ -272,7 +272,7 @@ where
             keeper: B::flash_keeper(&mut clock),
             cache: &mut cache,
         },
-        B::TUNING_WAITS.suspend,
+        B::TUNING_WAITS.take,
         &deadline,
     ));
     crate::flash_started::<B::Port>(flash_start);

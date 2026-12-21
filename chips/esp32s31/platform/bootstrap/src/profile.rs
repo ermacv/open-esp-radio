@@ -3,9 +3,10 @@
 use oer_chips_esp32s31_drivers_brownout as brownout;
 use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_slow_clock as slow_clock;
-use oer_chips_esp32s31_hal::system::boot::{LpFastSource, XTAL_HZ};
+use oer_chips_esp32s31_hal::system::boot::{self, LpFastSource, XTAL_HZ};
 use oer_chips_family_boot::{
     drivers::{clock, entropy},
+    flash,
     slow_clock::Hertz,
     wait::BootWait,
 };
@@ -24,6 +25,21 @@ pub const LP_FAST: clock::LpFastProfile<LpFastSource> = clock::LpFastProfile {
             Err(_) => panic!("nonzero LP-fast settle"),
         }
     },
+};
+
+/// The flash take's and the timing sweep's waits.
+pub const TUNING_WAITS: flash::TuningWaits = flash::TuningWaits {
+    command: boot::COMMAND_WAIT,
+    take: flash::TakeWaits {
+        suspend: boot::SUSPEND_WAITS,
+        idle: oer_chips_esp32s31_drivers_flash::IDLE_WAIT,
+    },
+};
+
+const _: () = {
+    if !boot::BOOT_BUDGET.admits(TUNING_WAITS.take.idle) {
+        panic!("the boot budget admits the flash controllers' wait before their reset");
+    }
 };
 
 /// The CPU clock's set-up's waits.

@@ -62,7 +62,7 @@ impl BootProfile for S31 {
     > = super::ENTROPY;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
-    const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
+    const TUNING_WAITS: oer_chips_family_boot::flash::TuningWaits = super::TUNING_WAITS;
     const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
 
     fn timings() -> &'static [oer_chips_esp32s31_drivers_flash::InputTiming] {

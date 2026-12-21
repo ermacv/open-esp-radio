@@ -363,8 +363,14 @@ fn reset() -> Vec<u32> {
 }
 
 #[test]
-fn the_set_up_after_the_reset_gives_the_clock_the_vendor_s_loader_leaves_and_that_alone() {
+fn the_set_up_clears_the_tuning_s_words_gives_the_loader_s_clock_and_leaves_the_rest() {
+    use oer_chips_esp32s31_pac::spi1_mem_c::{ctrl1, timing_cali};
     let mut words = reset();
+    // The tuning's extra dummy, and the reset's wait after a command this
+    // port never starts.
+    let timing = timing_cali::OFFSET / 4;
+    words[timing] = 0x0a;
+    words[ctrl1::OFFSET / 4] = 0x003f_fffc;
     let before = words.clone();
     let mut port = FlashCommandPort::host(&mut words).expect("host memory holds it");
     assert_eq!(port.compare(), Words::Differs);
@@ -373,16 +379,17 @@ fn the_set_up_after_the_reset_gives_the_clock_the_vendor_s_loader_leaves_and_tha
     drop(port);
     let clock = oer_chips_esp32s31_pac::spi1_mem_c::clock::OFFSET / 4;
     assert_eq!(words[clock], 0x8000_0000, "the loader's clock word");
+    assert_eq!(words[timing], 0, "no extra dummy, no calibration");
     for (index, (now, was)) in words.iter().zip(&before).enumerate() {
-        if index != clock {
+        if index != clock && index != timing {
             assert_eq!(now, was, "the word {index} is left");
         }
     }
 }
 
 #[test]
-fn a_divided_clock_or_mode_bits_sent_from_the_status_word_make_the_compare_differ() {
-    use oer_chips_esp32s31_pac::spi1_mem_c::{clock, rd_status};
+fn a_divided_clock_a_timing_or_mode_bits_sent_make_the_compare_differ() {
+    use oer_chips_esp32s31_pac::spi1_mem_c::{clock, rd_status, timing_cali};
     let set_up = || {
         let mut words = reset();
         FlashCommandPort::host(&mut words)
@@ -406,6 +413,16 @@ fn a_divided_clock_or_mode_bits_sent_from_the_status_word_make_the_compare_diffe
             "the divider's low count",
             clock::OFFSET,
             1 << clock::CLKCNT_L_START,
+        ),
+        (
+            "the timing's calibration on",
+            timing_cali::OFFSET,
+            1 << timing_cali::TIMING_CALI_START,
+        ),
+        (
+            "an extra dummy cycle",
+            timing_cali::OFFSET,
+            1 << timing_cali::EXTRA_DUMMY_CYCLELEN_START,
         ),
         (
             "the status word's mode bits sent",

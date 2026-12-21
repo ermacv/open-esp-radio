@@ -16,13 +16,19 @@
 //!
 //! - **Its set-up** ([`SetUp`]): the read the cache reaches the flash by,
 //!   as the flash's device states it (a [`MappedAccess`] of [`SpiMode`]),
-//!   the controller's clock, its source undivided, and the chip select's
-//!   setup and hold. [`FlashController::compare`] answers whether its
-//!   words read as the set-up writes them, and
+//!   the controller's clock, its source undivided, the chip select's
+//!   setup and hold, the bytes an entry of the flash MMU maps, and no
+//!   input timing. [`FlashController::compare`] answers whether its
+//!   words read as the set-up leaves them, and
 //!   [`FlashController::set_up`] writes them. Neither resets the
 //!   controller: its reset is a word of the clock tree's keeper, which
 //!   reaches the flash's command port too, so the driver that holds both
 //!   decides it.
+//! - **Its interface to the cache**, closed before a reset and opened
+//!   after the set-up: [`FlashController::close`] gives the view
+//!   [`Closed`], whose [`Closed::drained`] gives [`Drained`], the proof
+//!   that no transfer runs and none can enter, which a reset takes;
+//!   [`FlashController::open`] opens it again.
 //! - **Its half of the flash's input timing**: the clock at the sweep's
 //!   rate, the dummy phase's input, the data inputs' delays, the cache's
 //!   extra dummy cycles and the latch of the delay path the two
@@ -34,7 +40,10 @@
 //! `esp_rom_spiflash_config_readmode` @0x2f80ed6e (`CTRL`'s line bits of
 //! both controllers cleared, the mode's set) and `spi_cache_mode_switch`
 //! @0x2f80e99e (`USER`'s dummy flag, `USER1`'s dummy and address lengths,
-//! `USER2`'s command by the mode, `RD_STATUS`'s mode bits cleared);
+//! `USER2`'s command by the mode, `RD_STATUS`'s mode bits cleared) and
+//! `SPI_init` @0x2f80eb0e (`CACHE_FCTRL`'s bit 31 set, the store at
+//! 0x2f80eb22, and bit 31 of `SPI_SMEM_AXI_ADDR_CTRL` polled until it is
+//! set, before the controller's reset);
 //! ESP-IDF 9a97f6c5
 //! `components/bootloader_support/bootloader_flash/src/bootloader_flash_config_esp32s31.c:40-45`
 //! (`bootloader_flash_cs_timing_config`: both chip-select phases on, each
@@ -43,6 +52,8 @@
 
 #[cfg(test)]
 extern crate std;
+
+use core::marker::PhantomData;
 
 use oer_chips_esp32s31_pac::{
     dictionaries::MspiClockDivision,
@@ -55,6 +66,8 @@ use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 mod tests;
+
+pub use oer_chips_esp32s31_pac::spi_mem_c::dictionaries::FlashMmuPage;
 
 /// The controller's place in the chip: its instance's base.
 pub type Placed = Fixed<{ instances::spi0::BASE }>;
@@ -76,6 +89,9 @@ pub struct SetUp {
     /// The chip select's hold after a read's last edge, in the
     /// controller's clock cycles less one.
     pub chip_select_hold: Index<32>,
+    /// The bytes one entry of the flash MMU maps. The controller's reset
+    /// keeps the entries and not this: they would map 256 KiB each.
+    pub page: FlashMmuPage,
 }
 
 /// What a compare of a controller's words with its set-up found.
@@ -95,6 +111,14 @@ pub struct InputTiming {
     pub din_num: U32<2>,
     pub extra_dummy: U32<3>,
 }
+
+/// No input timing: no delay of an input and no extra dummy cycle, the
+/// words of a controller no tuning has reached.
+const UNTUNED: InputTiming = InputTiming {
+    din_mode: U32::constant::<0>(),
+    din_num: U32::constant::<0>(),
+    extra_dummy: U32::constant::<0>(),
+};
 
 /// The read-mode bits of the control word for `mode`, as `(QIO, QUAD,
 /// DIO, DUAL)`: the mode's one bit, none on one line.
@@ -129,10 +153,10 @@ impl<P: Placement> FlashController<P> {
     }
 
     /// Whether the controller's words read as [`Self::set_up`] writes
-    /// them for `set_up`, and the continuous-mode bits a read sends are
-    /// the reset's, none: `RD_STATUS`'s `WB_MODE` and `WB_MODE_EN`, which
-    /// the model lets no one write (debug-only) and the controller's reset
-    /// clears. It writes nothing.
+    /// them for `set_up`, its interface is open, and the continuous-mode
+    /// bits a read sends are the reset's, none: `RD_STATUS`'s `WB_MODE`
+    /// and `WB_MODE_EN`, which the model lets no one write (debug-only)
+    /// and the controller's reset clears. It writes nothing.
     pub fn compare(&self, set_up: &SetUp) -> Words {
         let access = &set_up.access;
         let ctrl = self.words.read_spi_mem_ctrl();
@@ -143,6 +167,8 @@ impl<P: Placement> FlashController<P> {
         let status = self.words.read_spi_mem_rd_status();
         let clock = self.words.read_spi_mem_clock();
         let times = self.words.read_spi_mem_ctrl2();
+        let interface = self.words.read_spi_mem_cache_fctrl();
+        let mmu = self.words.read_spi_mem_mmu_power_ctrl();
         let read_mode = (
             ctrl.spi_mem_fread_qio(),
             ctrl.spi_mem_fread_quad(),
@@ -166,16 +192,86 @@ impl<P: Placement> FlashController<P> {
             && user.spi_mem_cs_hold()
             && times.spi_mem_cs_setup_time().get() == set_up.chip_select_setup.to_u32()
             && times.spi_mem_cs_hold_time().get() == set_up.chip_select_hold.to_u32();
-        if read_mode && phases && undivided && chip_select {
+        let cache = interface.spi_mem_axi_req_en()
+            && interface.spi_mem_cache_flash_usr_cmd()
+            && !interface.spi_close_axi_inf_en()
+            && mmu.spi_mmu_page_size() == set_up.page;
+        if read_mode && phases && undivided && chip_select && cache && self.untuned() {
             Words::Equal
         } else {
             Words::Differs
         }
     }
 
+    /// Whether the input timing's words read as [`UNTUNED`]: no delay of
+    /// an input, no extra dummy cycle, and the timing's clock on.
+    fn untuned(&self) -> bool {
+        let mode = self.words.read_spi_mem_din_mode();
+        let num = self.words.read_spi_mem_din_num();
+        let timing = self.words.read_spi_mem_timing_cali();
+        [
+            mode.spi_mem_din0_mode(),
+            mode.spi_mem_din1_mode(),
+            mode.spi_mem_din2_mode(),
+            mode.spi_mem_din3_mode(),
+            mode.spi_mem_din4_mode(),
+            mode.spi_mem_din5_mode(),
+            mode.spi_mem_din6_mode(),
+            mode.spi_mem_din7_mode(),
+            mode.spi_mem_dins_mode(),
+        ]
+        .iter()
+        .all(|mode| mode.get() == UNTUNED.din_mode.get())
+            && [
+                num.spi_mem_din0_num(),
+                num.spi_mem_din1_num(),
+                num.spi_mem_din2_num(),
+                num.spi_mem_din3_num(),
+                num.spi_mem_din4_num(),
+                num.spi_mem_din5_num(),
+                num.spi_mem_din6_num(),
+                num.spi_mem_din7_num(),
+                num.spi_mem_dins_num(),
+            ]
+            .iter()
+            .all(|num| num.get() == UNTUNED.din_num.get())
+            && timing.spi_mem_timing_clk_ena()
+            && !timing.spi_mem_timing_cali()
+            && timing.spi_mem_extra_dummy_cyclelen().get() == UNTUNED.extra_dummy.get()
+    }
+
+    /// Close the interface to the cache: a transfer that enters is
+    /// answered with an error, so none enters while those inside end.
+    pub fn close(&mut self) -> Closed<'_, P> {
+        self.words.modify_spi_mem_cache_fctrl(|w| {
+            w.set_spi_close_axi_inf_en();
+        });
+        Closed { controller: self }
+    }
+
+    /// Open the interface to the cache: the last write of a set-up, after
+    /// every word of both controllers.
+    ///
+    /// The ROM's `SPI_init` opens it earlier, before
+    /// `spi_cache_mode_switch` writes the cache's read.
+    ///
+    /// SOURCE(esp32s31): `SPI_init`, the store at 0x2f80ec2c; ESP-IDF
+    /// 4d80c1b2 `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:664-667`
+    /// (`mspi_ll_flash_enable_axi_access`).
+    pub fn open(&mut self) {
+        self.words.modify_spi_mem_cache_fctrl(|w| {
+            w.clear_spi_close_axi_inf_en();
+        });
+    }
+
     /// Write the controller's set-up: the read's mode in the control
     /// word, its dummy phase, its lengths and its command; the clock, its
-    /// source undivided; and both chip-select phases on, each its time.
+    /// source undivided; both chip-select phases on, each its time; the
+    /// MMU's page; the input timing's words with no timing, which
+    /// [`Self::latch_timing`] latches for both controllers once; and the
+    /// cache's access on, by the command of `USER2`. The interface stays
+    /// as it is: closed after the controller's reset, until
+    /// [`Self::open`].
     /// The data inputs stay enabled only while a read takes them
     /// (`DATA_IE_ALWAYS_ON` clear), as the ROM and the vendor's loader
     /// leave the word, where the controller's reset sets the bit.
@@ -185,7 +281,17 @@ impl<P: Placement> FlashController<P> {
     /// 0x2f80ebf4, a word of the ROM's own with `WP` set), which the reset
     /// value's bit does not survive; stand read
     /// `research/711-spi0-reset-run-2026-12-21.md` §10: 0 as the loader
-    /// leaves it, 1 after the controller's reset.
+    /// leaves it, 1 after the controller's reset. `AXI_REQ_EN` and
+    /// `CACHE_FLASH_USR_CMD`: the same function's stores at 0x2f80ec24
+    /// and 0x2f80ec38. The MMU's page: ESP-IDF 4d80c1b2
+    /// `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:155-174`
+    /// (`mmu_ll_set_page_size`).
+    ///
+    /// Not written, though `SPI_init` does: 255 to the low ten bits of
+    /// the words at 0x24 and 0x28 (the stores at 0x2f80ec12 and
+    /// 0x2f80ec06) and bit 1 of `MISC` (0x2f80eb94). The vendor's header
+    /// names none of them for this controller, and each reads 0 after the
+    /// ROM's store as after the reset (stand run of tasks/711, Q-E1).
     pub fn set_up(&mut self, set_up: &SetUp) {
         let access = &set_up.access;
         let (qio, quad, dio, dual) = lines(access.mode);
@@ -217,6 +323,15 @@ impl<P: Placement> FlashController<P> {
         self.words.modify_spi_mem_ctrl2(|w| {
             w.set_spi_mem_cs_setup_time(U32::from(set_up.chip_select_setup))
                 .set_spi_mem_cs_hold_time(U32::from(set_up.chip_select_hold));
+        });
+        let page = set_up.page;
+        self.words.modify_spi_mem_mmu_power_ctrl(|w| {
+            w.set_spi_mmu_page_size(page);
+        });
+        self.set_input_delays(UNTUNED);
+        self.set_timing(Some(UNTUNED.extra_dummy));
+        self.words.modify_spi_mem_cache_fctrl(|w| {
+            w.set_spi_mem_axi_req_en().set_spi_mem_cache_flash_usr_cmd();
         });
     }
 
@@ -320,6 +435,47 @@ impl<P: Placement> FlashController<P> {
         });
     }
 }
+
+/// The controller with its interface to the cache closed: transfers that
+/// entered before may still run.
+#[must_use = "the cache reads nothing through a closed interface until it is opened"]
+pub struct Closed<'a, P: Placement> {
+    controller: &'a mut FlashController<P>,
+}
+
+impl<'a, P: Placement> Closed<'a, P> {
+    /// The proof that every transfer ended and the controller's state
+    /// machine is idle, or the view back while one runs.
+    ///
+    /// SOURCE(esp32s31): `SPI_init`, the poll of this bit after its close
+    /// (from 0x2f80eb22); ESP-IDF 4d80c1b2
+    /// `components/soc/esp32s31/register/soc/spi_mem_c_reg.h`
+    /// (`SPI_ALL_AXI_TRANS_AFIFO_EMPTY`: every queue empty and
+    /// `spi0_mst_st` idle).
+    ///
+    /// # Errors
+    ///
+    /// A transfer still runs: the view, given back.
+    pub fn drained(self) -> Result<Drained<'a, P>, Self> {
+        if self
+            .controller
+            .words
+            .read_spi_smem_axi_addr_ctrl()
+            .spi_all_axi_trans_afifo_empty()
+        {
+            Ok(Drained(PhantomData))
+        } else {
+            Err(self)
+        }
+    }
+}
+
+/// Proof that the controller runs no transfer and lets none in: its
+/// interface is closed and it was seen idle after that. It holds the
+/// controller, so nothing opens the interface while it lives. The reset
+/// of both controllers takes it.
+#[must_use = "the reset takes the proof"]
+pub struct Drained<'a, P: Placement>(PhantomData<&'a mut FlashController<P>>);
 
 /// The flash MMU's entries.
 pub const ENTRIES: u32 = MMU_ENTRIES;

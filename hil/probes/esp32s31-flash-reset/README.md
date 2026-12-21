@@ -39,5 +39,8 @@ the take on, the three requests that read or reset the controllers answer
 take suspends is, in this image, nothing: no code lies in the flash (the
 runtime's is in PSRAM, the take's in SRAM) and the interrupts are masked,
 so the suspension's registers are a stand-in that writes no word and reads
-every engine idle, and its waits' clock stands still. The driver's reset,
-its two set-ups and the keeper's clock are the product's code, unchanged.
+every engine idle. The rest is the product's code, unchanged: the driver
+closes the cache's interface, waits under the bootstrap's own bound for
+the controller at rest, resets, writes both set-ups and the keeper's
+clock, and opens the interface. The waits' clock is the hart's cycles, and
+a take whose wait ran out answers `Failed`.

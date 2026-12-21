@@ -21,8 +21,15 @@
 //! nothing is written. Controllers that differ are set up once, their
 //! reset first; a clock that differs is written. Both happen under one
 //! suspended fetch, so the sweep starts from one set-up and one clock,
-//! whatever stage ran before. The controllers' reset clears the input
-//! timing an earlier stage left; the sweep follows it.
+//! whatever stage ran before. The set-up holds no input timing: one an
+//! earlier stage left is a difference, and the sweep follows the take.
+//!
+//! The reset waits for the controllers: the driver closes their
+//! interface to the cache and waits, by its name and its own bound, until
+//! no transfer runs in them. A suspended fetch alone does not say so: it
+//! drains one instruction cache, not the controllers' queues. A wait that
+//! ends without them idle fails the boot with that wait's name: nothing
+//! was reset, the interface is open again and fetch runs.
 //!
 //! **Timing sweep.** The flash clock moves to the sweep's rate, and each
 //! candidate timing must read back what the boot read at the take's
@@ -35,7 +42,9 @@
 //! boot: nothing is kept from before the sweep to be written back, and
 //! nothing falls back to the take's clock. Where fetch cannot be
 //! suspended again, nothing is written and the boot fails as
-//! `RollbackUnsuspended`. Each XIP page is read once, cold, because a
+//! `RollbackUnsuspended`; where the controllers do not come to rest,
+//! their set-up and the clock stay at the sweep's and the boot fails with
+//! that wait's name. Each XIP page is read once, cold, because a
 //! rejected candidate can leave corrupted lines in the cache.
 //!
 //! SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:183-383` (the
@@ -226,9 +235,23 @@ pub trait FlashDriver<Keeper> {
     /// Whether every word of the controllers' set-up reads as the set-up
     /// writes it. It writes nothing.
     fn controllers(&self, access: Access<'_>) -> Words;
-    /// The controllers' one set-up: their reset, which `keeper` lends,
-    /// then each controller's words. The reset clears the input timing.
-    fn set_up_controllers(&mut self, access: Access<'_>, keeper: &mut Keeper);
+    /// The controllers' one set-up: their interface to the cache closed,
+    /// `idle` awaited until no transfer runs in them, their reset, which
+    /// `keeper` lends, each controller's words, and the interface opened
+    /// last. The words hold no input timing.
+    ///
+    /// # Errors
+    ///
+    /// The controllers did not come to rest within `idle` or `deadline`:
+    /// nothing was reset, no word of the set-up is written and the
+    /// interface is open again.
+    fn set_up_controllers<C: Clock + ?Sized>(
+        &mut self,
+        access: Access<'_>,
+        keeper: &mut Keeper,
+        idle: BootWait,
+        deadline: &BootDeadline<'_, C>,
+    ) -> Result<(), WaitFailure>;
     /// Whether the flash clock is the start's: a source no PLL drives, so
     /// that the CPU clock's set-up does not reach the flash. It writes
     /// nothing.
@@ -260,6 +283,16 @@ pub struct StartOwners<'a, F, K, S> {
     pub cache: &'a mut S,
 }
 
+/// The named waits of a take.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TakeWaits {
+    /// The fetch suspension the set-up runs under.
+    pub suspend: SuspendWaits,
+    /// The controllers at rest before their reset: their interface closed
+    /// and every transfer in them ended.
+    pub idle: BootWait,
+}
+
 /// Take the flash controllers as an earlier stage left them running, with
 /// the cache fetching this image's code through them.
 ///
@@ -269,11 +302,17 @@ pub struct StartOwners<'a, F, K, S> {
 /// (their reset first) where they differed and writes the clock where it
 /// differed.
 ///
+/// # Errors
+///
+/// The fetch did not suspend, or the controllers did not come to rest
+/// before their reset, each by its wait's name. Then neither the
+/// controllers' set-up nor the clock is written, and fetch runs.
+///
 /// The caller runs from internal SRAM, before any owner sets up a PLL the
 /// flash clock may come from.
 pub fn take<F, K, S, C>(
     owners: StartOwners<'_, F, K, S>,
-    waits: SuspendWaits,
+    waits: TakeWaits,
     deadline: &BootDeadline<'_, C>,
 ) -> Result<FlashStart, BootFailure>
 where
@@ -293,14 +332,15 @@ where
     if start.controllers == Words::Equal && start.clock == Words::Equal {
         return Ok(start);
     }
-    with_fetch_suspended(cache, waits, deadline, || {
+    with_fetch_suspended(cache, waits.suspend, deadline, || {
         if start.controllers == Words::Differs {
-            flash.set_up_controllers(Access::new(), keeper);
+            flash.set_up_controllers(Access::new(), keeper, waits.idle, deadline)?;
         }
         if start.clock == Words::Differs {
             F::set_start_clock(keeper, Access::new());
         }
-    })?;
+        Ok::<(), WaitFailure>(())
+    })??;
     Ok(start)
 }
 
@@ -345,8 +385,9 @@ pub struct FlashTiming {
 pub struct TuningWaits {
     /// One user command.
     pub command: BootWait,
-    /// The fetch suspension around the direct reads.
-    pub suspend: SuspendWaits,
+    /// The take's: the fetch suspension, here around the direct reads,
+    /// and the controllers at rest before the way back's reset.
+    pub take: TakeWaits,
 }
 
 /// The pages of `region` the sweep compares: whole 4-KiB pages, at most
@@ -490,7 +531,7 @@ where
         remaining = rest;
     }
 
-    let mut suspended = Some(suspend_fetch(cache, waits.suspend, deadline)?);
+    let mut suspended = Some(suspend_fetch(cache, waits.take.suspend, deadline)?);
     port.select_tuning_clock(Access::new(), keeper);
 
     let swept = sweep::<R, _, K, _, _, _>(
@@ -511,7 +552,9 @@ where
     // undid itself and left fetch running), they stay at the sweep's and
     // the boot fails with `RollbackUnsuspended`. The way back is the
     // take's one set-up, the controllers' reset first, and the start's
-    // clock: known values, nothing read before the sweep.
+    // clock: known values, nothing read before the sweep. Controllers
+    // that do not come to rest are not reset: they and the clock stay at
+    // the sweep's, fetch runs again, and the boot fails by that wait.
     let rollback = |port: &mut F,
                     keeper: &mut K,
                     cache: &mut S,
@@ -519,13 +562,15 @@ where
      -> Result<(), BootFailure> {
         let suspended = match suspended {
             Some(held) => held,
-            None => suspend_fetch(cache, waits.suspend, deadline)
+            None => suspend_fetch(cache, waits.take.suspend, deadline)
                 .map_err(|_| FlashFailure::RollbackUnsuspended)?,
         };
-        port.set_up_controllers(Access::new(), keeper);
-        F::set_start_clock(keeper, Access::new());
+        let set_up = port.set_up_controllers(Access::new(), keeper, waits.take.idle, deadline);
+        if set_up.is_ok() {
+            F::set_start_clock(keeper, Access::new());
+        }
         resume_fetch(cache, suspended);
-        Ok(())
+        set_up.map_err(BootFailure::from)
     };
     let timing = match swept {
         Ok(timing) => timing,
@@ -607,7 +652,7 @@ where
         if page_matches(xip, scratch, page)? {
             cache_mask |= bit;
         }
-        *suspended = Some(suspend_fetch(cache, waits.suspend, deadline)?);
+        *suspended = Some(suspend_fetch(cache, waits.take.suspend, deadline)?);
     }
     let usable = direct_mask & cache_mask;
     let best = select_window(usable, timings.len()).ok_or(FlashFailure::NoStableWindow)?;

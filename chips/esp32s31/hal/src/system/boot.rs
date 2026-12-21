@@ -27,7 +27,7 @@ pub use clock_tree::BootClockTree;
 pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
-    flash::{FlashGeometry, TuningWaits},
+    flash::FlashGeometry,
     mmu::MmuWindow,
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -332,12 +332,6 @@ pub const COMMAND_WAIT: BootWait = const {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
     }
-};
-
-/// The flash timing sweep's waits.
-pub const TUNING_WAITS: TuningWaits = TuningWaits {
-    command: COMMAND_WAIT,
-    suspend: SUSPEND_WAITS,
 };
 
 /// The flash of `capacity` bytes, the module's.

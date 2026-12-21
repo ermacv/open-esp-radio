@@ -111,33 +111,38 @@ impl<P: Placement> FlashCommandPort<P> {
             && clock.clkcnt_n() == 0
             && clock.clkcnt_h() == 0
             && clock.clkcnt_l() == 0;
-        if undivided && !self.words.read_rd_status().wb_mode_en() {
+        let timing = self.words.read_timing_cali();
+        let untuned = !timing.timing_cali() && timing.extra_dummy_cyclelen().get() == 0;
+        if undivided && untuned && !self.words.read_rd_status().wb_mode_en() {
             Words::Equal
         } else {
             Words::Differs
         }
     }
 
-    /// Write the port's set-up: its clock, its source undivided. A
+    /// Write the port's set-up: its clock, its source undivided, and no
+    /// input timing (no extra dummy cycle, its calibration off). A
     /// transaction's phases, mode and chip select are written for each
     /// transaction ([`Idle::configure`]), so they are no set-up.
     ///
-    /// The control word's `RESANDRES` is not written: the model lets no
-    /// one write it (the vendor's header: for internal debugging only).
-    /// It reads 0 as the ROM leaves the port and 1 after the controller's
-    /// reset, and joins the device-identifier command alone, which this
-    /// port never starts.
+    /// Two fields the controller's reset changes are not written and not
+    /// compared: `CTRL.RESANDRES` (0 to 1) and `CTRL1.CS_HOLD_DLY_RES`
+    /// (511 to 1023). They are parameters of the commands `RES`, `DP`,
+    /// `HPM` and `PES`, which this port never starts; the ROM writes both
+    /// right before it starts one and relies on no earlier value, and an
+    /// operation that sends such a command writes its own.
     ///
-    /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function records of
-    /// `SPI_init` @0x2f80eb0e (the store at 0x2f80ebe6 sets bit 15) and
-    /// `SPI_WakeUp` @0x2f80e410 (the store at 0x2f80e434 clears it);
+    /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function record of
+    /// `SPI_WakeUp` @0x2f80e410 (`CTRL1` at 0x2f80e420, `RESANDRES`
+    /// cleared at 0x2f80e434, `CMD.FLASH_RES` started at 0x2f80e43a);
     /// ESP-IDF 4d80c1b2
     /// `components/soc/esp32s31/register/soc/spi1_mem_c_reg.h:271-275`
-    /// (the bit joins `FLASH_RES`; debugging only); stand read
-    /// `research/711-spi0-reset-run-2026-12-21.md` §10 (`CTRL`
-    /// 0x00ac200c as the loader leaves it, 0x002ca00c after the reset).
+    /// (`RESANDRES` joins `FLASH_RES`) and `:347-350` (the wait after
+    /// those commands, in 128 clocks); stand run of tasks/711, Q-E1 (both
+    /// fields before and after the reset).
     pub fn set_up(&mut self) {
         self.clock_undivided();
+        self.set_timing(U32::constant::<0>());
     }
 
     /// Whether any command of the command word still runs: the user

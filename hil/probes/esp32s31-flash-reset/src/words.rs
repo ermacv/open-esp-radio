@@ -3,13 +3,14 @@
 //! reset's pulse and the flash driver's take.
 
 use oer_chips_esp32s31_drivers_flash::Flash;
+use oer_chips_esp32s31_hal::system::boot::CPLL_HZ;
 use oer_chips_esp32s31_hal::system::root::FlashParts;
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reset};
 use oer_chips_esp32s31_ip_spi_mem_c_block::FlashController;
 use oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort;
 use oer_chips_family_boot::Access;
 use oer_chips_family_boot::cache::{FetchSuspendRegisters, SuspendWaits};
-use oer_chips_family_boot::flash::{self, FlashStart, StartOwners};
+use oer_chips_family_boot::flash::{self, FlashStart, StartOwners, TakeWaits};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 use oer_hil_services_flash_reset::{
     Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
@@ -234,14 +235,22 @@ impl FetchSuspendRegisters for NoFlashFetch {
     }
 }
 
-/// The time of the take's waits: none passes, since no wait of
-/// [`NoFlashFetch`] is refused its first attempt.
-struct Still;
+/// The time of the take's waits: this hart's cycles since the count
+/// `begun`, at the CPU PLL's rate the bootstrap leaves. The counter wraps
+/// after 13 s, far past [`BUDGET`]. The controllers' wait before their
+/// reset is a wait for the hardware and ends by it.
+struct Cycles {
+    begun: u32,
+}
 
-impl oer_portable_clock::Clock for Still {
+/// The CPU's cycles in a microsecond.
+const CYCLES_A_MICROSECOND: u32 = CPLL_HZ / 1_000_000;
+
+impl oer_portable_clock::Clock for Cycles {
     #[inline(always)]
     fn now(&self) -> Instant {
-        Instant::EPOCH
+        let passed = oer_portable_riscv::cycle32().wrapping_sub(self.begun);
+        Instant::from_micros(u64::from(passed / CYCLES_A_MICROSECOND))
     }
 }
 
@@ -260,19 +269,24 @@ macro_rules! wait {
     };
 }
 
-const WAITS: SuspendWaits = SuspendWaits {
-    autoload: wait!("autoload"),
-    preload: wait!("preload"),
-    sync: wait!("sync"),
-    lock: wait!("lock"),
-    freeze: wait!("freeze"),
-    thaw: wait!("thaw"),
+/// The take's waits: the stand-in's suspension, and the bootstrap's own
+/// wait for the controllers at rest.
+const WAITS: TakeWaits = TakeWaits {
+    suspend: SuspendWaits {
+        autoload: wait!("autoload"),
+        preload: wait!("preload"),
+        sync: wait!("sync"),
+        lock: wait!("lock"),
+        freeze: wait!("freeze"),
+        thaw: wait!("thaw"),
+    },
+    idle: oer_chips_esp32s31_drivers_flash::IDLE_WAIT,
 };
 
-/// The take's budget: its waits' bounds, below a watchdog nothing here
-/// arms anew.
+/// The two takes' budget: above their waits' bounds, below a watchdog
+/// nothing here arms anew.
 const BUDGET: BootBudget = const {
-    match BootBudget::below(Duration::from_millis(1), Duration::from_secs(1)) {
+    match BootBudget::below(Duration::from_millis(5), Duration::from_secs(1)) {
         Some(budget) => budget,
         None => panic!("the budget is below its watchdog"),
     }
@@ -300,7 +314,7 @@ fn once(
     driver: &mut Flash,
     clocks: &mut BootClocks,
     fetch: &mut NoFlashFetch,
-    deadline: &BootDeadline<'_, Still>,
+    deadline: &BootDeadline<'_, Cycles>,
 ) -> Option<Start> {
     flash::take(
         StartOwners {
@@ -332,9 +346,10 @@ pub fn take(parts: FlashParts, clocks: &mut BootClocks) -> Option<(Start, Start,
     let mut fetch = NoFlashFetch {
         freeze: Freeze::Thawed,
     };
-    let deadline = BootDeadline::start(&Still, BUDGET);
     oer_portable_riscv::interrupt_free(|| {
         let begun = oer_portable_riscv::cycle32();
+        let clock = Cycles { begun };
+        let deadline = BootDeadline::start(&clock, BUDGET);
         let first = once(&mut driver, clocks, &mut fetch, &deadline)?;
         let second = once(&mut driver, clocks, &mut fetch, &deadline)?;
         Some((
