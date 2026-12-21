@@ -18,7 +18,6 @@ fn psram_mapping_owns_its_single_loan() {
         &[("oer-chips-esp32s31-drivers-psram", None)],
         &[
             "chips/esp32s31/drivers/psram/tests/chip-ui/psram_double_loan.rs",
-            "chips/esp32s31/drivers/psram/tests/chip-ui/psram_mapping_cannot_be_forged.rs",
             "chips/esp32s31/drivers/psram/tests/chip-ui/psram_remap_after_loan.rs",
             "chips/esp32s31/drivers/psram/tests/chip-ui/psram_range_grants_no_loan.rs",
             "chips/esp32s31/drivers/psram/tests/chip-ui/psram_foreign_owner.rs",

@@ -245,6 +245,18 @@ pub type EntryIndex = Index<{ MMU_ENTRIES as usize }>;
 /// A physical page of the PSRAM, as an entry's page field holds it.
 pub type Page = U32<{ mmu_item_content::PADDR_WIDTH }>;
 
+/// What an entry of the PSRAM MMU holds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Entry {
+    /// The entry is not valid.
+    Free,
+    /// The entry maps this page of the PSRAM.
+    Page(Page),
+    /// The entry is valid without its PSRAM access flag: it maps no page
+    /// of the PSRAM.
+    Foreign,
+}
+
 /// The PSRAM MMU: an entry's index, then its content (the physical page,
 /// the PSRAM access flag and the valid flag). A PSRAM entry maps PSRAM
 /// alone; the content is plaintext (`SENSITIVE` clear).
@@ -264,12 +276,18 @@ impl<P: Placement> PsramMmu<P> {
         Self { words }
     }
 
-    /// The page entry `index` maps, or `None` when it is no valid PSRAM
-    /// entry: both its valid and its PSRAM access flags set.
-    pub fn read_entry(&mut self, index: EntryIndex) -> Option<Page> {
+    /// What entry `index` holds: a PSRAM entry has both its valid and its
+    /// PSRAM access flags set.
+    pub fn read_entry(&mut self, index: EntryIndex) -> Entry {
         self.select(index);
         let content = self.words.read_mmu_item_content();
-        (content.valid() && content.access_psram()).then(|| content.paddr())
+        if !content.valid() {
+            Entry::Free
+        } else if content.access_psram() {
+            Entry::Page(content.paddr())
+        } else {
+            Entry::Foreign
+        }
     }
 
     /// Map `page` at entry `index`, or write the entry invalid (its page

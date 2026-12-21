@@ -1173,11 +1173,10 @@ defines the scan's scope and limits.
   Every staged image build audits the complete linked bootstrap for this
   placement before encoding or flashing, including diagnostic runs. Only
   explicitly tagged image payloads and tuning references remain in flash.
-  The family PSRAM driver owns the HAL controller/MMU adapter and returns
-  an affine mapped owner with a private constructor; failures retain it.
-  The adapter fixes the physical MMU window. Consuming the successful mapped
-  owner through the HAL's narrow loan primitive retires remap authority before
-  lending the region once as a static mutable byte slice. Staging
+  The chip's PSRAM driver takes the PSRAM MMU's owner, whose window is a
+  constant of the driver's table; a failure gives that owner back. Its one
+  loan retires the owner, and with it the authority to map the window again,
+  before it lends the region once as a static mutable byte slice. Staging
   validates, copies and checks the image through that slice and retains its
   payload loan until the cache publication and stage-two jump.
   Flash tuning claims its SRAM scratch fallibly and checks each XIP word;

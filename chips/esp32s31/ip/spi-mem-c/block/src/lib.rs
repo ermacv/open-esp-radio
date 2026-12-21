@@ -486,6 +486,14 @@ pub type EntryIndex = Index<{ MMU_ENTRIES as usize }>;
 /// A physical page of the flash, as an entry's page field holds it.
 pub type Page = U32<{ mmu_item_content::PADDR_WIDTH }>;
 
+/// The physical pages an entry's page field names.
+pub const PHYSICAL_PAGES: u32 = const {
+    match mmu_item_content::PADDR_MAX.checked_add(1) {
+        Some(pages) => pages,
+        None => panic!("the page field is narrower than 32 bits"),
+    }
+};
+
 #[cfg(test)]
 impl<'a> FlashController<oer_portable_mmio::Host<'a>> {
     /// The controller over host memory from the instance's base.

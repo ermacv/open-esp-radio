@@ -54,10 +54,9 @@ ROM reads the first image in, a fact of the chip, as an
 
 The PSRAM is the chip's driver (on the S31, `drivers/psram` on the PSRAM's
 IP blocks), called by the binding's `BootProfile::psram`, which returns the
-PSRAM's bytes, lent once. The family's `psram::map` alone makes the affine
-`MappedPsram<R>`; failure retains that same owner. The driver's adapter fixes
-its physical MMU window, and the driver retires the MMU's owner before it
-lends the slice. Copyable range observations grant no loan. Staging retains
+PSRAM's bytes, lent once. The MMU's window is a constant of the driver's
+table, a failure gives the MMU's owner back, and the driver retires that
+owner before it lends the slice. Copyable range observations grant no loan. Staging retains
 the payload loan through publication and handoff.
 
 The S31 slow clock is measured by the chip's driver (`drivers/slow-clock`

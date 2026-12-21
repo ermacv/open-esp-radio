@@ -28,7 +28,6 @@ pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
     flash::FlashGeometry,
-    mmu::MmuWindow,
     wait::{BootBudget, BootDeadline, BootWait},
 };
 pub use soc::Soc;
@@ -64,22 +63,6 @@ use oer_portable_time::Duration;
 mod register_tests;
 #[cfg(test)]
 mod tests;
-
-/// The flash MMU's window: MMU pages from `[memory] flash-xip`'s origin, 1024 entries of
-/// the flash controller's table, each naming one of 2048 physical pages
-/// (its 11-bit page field).
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,75,85,93`
-/// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_FLASH_VALID_VAL_MASK` 0x7ff,
-/// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_FLASH_VADDR_BASE`).
-pub const FLASH_MMU_WINDOW: MmuWindow = MmuWindow {
-    virtual_base: crate::system::memory::map::FLASH_XIP.origin(),
-    page_bytes: crate::system::memory::map::MMU_PAGE_BYTES,
-    first_entry: 0,
-    entries: oer_chips_esp32s31_pac::spi_mem_c::MMU_ENTRIES as u16,
-    physical_pages: oer_chips_esp32s31_pac::spi_mem_c::mmu_item_content::PADDR_MAX + 1,
-};
 
 /// The CPU PLL's rate.
 ///

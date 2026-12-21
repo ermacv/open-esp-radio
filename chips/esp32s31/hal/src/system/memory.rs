@@ -5,8 +5,8 @@
 pub mod dma_address;
 pub mod dma_static;
 
-/// The flash and PSRAM windows and the MMU's page: the chip knowledge's
-/// rendered facts, each window as the layout's region.
+/// The flash and PSRAM windows: the chip knowledge's rendered facts, each
+/// as the layout's region.
 pub mod map {
     use oer_chips_esp32s31_knowledge::memory;
     use oer_chips_family_platform_layout::Region;
@@ -34,6 +34,4 @@ pub mod map {
             None => panic!("a rendered window ends after its start"),
         }
     };
-    /// `[staged] mmu-page-bytes`: the page of the MMU that maps both.
-    pub const MMU_PAGE_BYTES: u32 = memory::MMU_PAGE_BYTES;
 }

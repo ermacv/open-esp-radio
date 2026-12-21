@@ -3,11 +3,11 @@
 //! parts at rest and of the clock tree's keeper, which the adoption hands
 //! the runtime. Each request runs on the boot hart.
 
+use oer_chips_esp32s31_drivers_flash::WINDOW;
 use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_chips_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::system::boot::FLASH_MMU_WINDOW;
 use oer_chips_esp32s31_hal::system::platform::Port;
 use oer_chips_esp32s31_hal::system::root::{FlashParts, Root};
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
@@ -233,7 +233,7 @@ impl service::Commander for Owner {
         let Controllers::AtRest(flash) = &mut self.flash else {
             return MmuEntries::Driven;
         };
-        match crate::words::mmu(flash, request.first, FLASH_MMU_WINDOW.entries) {
+        match crate::words::mmu(flash, request.first, WINDOW.entries()) {
             Some(entries) => MmuEntries::Read {
                 first: request.first,
                 entries,
@@ -243,17 +243,17 @@ impl service::Commander for Owner {
     }
 
     async fn read_flash(&mut self, request: service::ReadFlash) -> FlashRead {
-        if request.entry >= FLASH_MMU_WINDOW.entries
-            || request.offset >= FLASH_MMU_WINDOW.page_bytes
+        if request.entry >= WINDOW.entries()
+            || request.offset >= WINDOW.page_bytes()
             || request.offset % 4 != 0
         {
             return FlashRead::OutOfWindow;
         }
-        let Some(address) = FLASH_MMU_WINDOW
-            .page_bytes
+        let Some(address) = WINDOW
+            .page_bytes()
             .checked_mul(u32::from(request.entry))
             .and_then(|page| page.checked_add(request.offset))
-            .and_then(|offset| FLASH_MMU_WINDOW.virtual_base.checked_add(offset))
+            .and_then(|offset| WINDOW.virtual_base().checked_add(offset))
         else {
             return FlashRead::OutOfWindow;
         };

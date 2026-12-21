@@ -55,12 +55,12 @@ use oer_chips_esp32s31_ip_spi_mem_c_block::{
 use oer_chips_esp32s31_ip_spi1_mem_c_block::{self as spi1, Ended, FlashCommandPort};
 use oer_chips_esp32s31_knowledge::{
     devices::{FLASH_BOOT_MODE, FLASH_CHIP_SELECT},
-    memory::MMU_PAGE_BYTES,
+    memory::{self, MMU_PAGE_BYTES},
 };
 use oer_chips_family_boot::{
     Access, WaitFailure,
     flash::{FlashDriver, FlashPort, FlashReader, TimedReads, Words},
-    mmu::{MmuEntry, MmuRegisters, MmuTarget},
+    mmu::{self, MmuRegisters, MmuWindow},
     wait::{BootDeadline, BootWait},
 };
 use oer_devices_spi_nor_flash_device::{commands, mapped};
@@ -315,28 +315,51 @@ impl<P: Placement, Q: Placement, K: Placement> FlashDriver<BootClocks<K>> for Fl
     }
 }
 
-/// A flash entry maps flash alone: a PSRAM target, or a page past the
-/// page field, is written invalid and reads back otherwise. An index past
-/// the MMU's entries, which the window never gives, reads as no entry and
-/// writes nothing.
+/// The flash MMU's window: the chip facts' rendered base (`[memory]
+/// flash-xip`) and page, the PAC's entries and page field.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,75,85,93`
+/// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_FLASH_VALID_VAL_MASK` 0x7ff,
+/// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_FLASH_VADDR_BASE`).
+pub const WINDOW: MmuWindow = const {
+    let entries = match spi0::ENTRIES.to_be_bytes() {
+        [0, 0, high, low] => u16::from_be_bytes([high, low]),
+        _ => panic!("the MMU's entries are a 16-bit count"),
+    };
+    match MmuWindow::new(
+        memory::FLASH_XIP.start,
+        MMU_PAGE_BYTES,
+        entries,
+        spi0::PHYSICAL_PAGES,
+    ) {
+        Some(window) => window,
+        None => panic!("the flash MMU's pages fill its window"),
+    }
+};
+
+/// The flash MMU's table. The window names no index past the table's
+/// entries and no page past the entry's field: such an index reads as an
+/// entry not to be mapped and writes nothing, such a page is written
+/// invalid and reads back otherwise.
 impl<P: Placement, Q: Placement> MmuRegisters for Flash<P, Q> {
-    fn read_entry(&mut self, _: Access<'_>, index: u16) -> Option<MmuEntry> {
-        let index = EntryIndex::new(usize::from(index)).ok()?;
-        self.controller.read_entry(index).map(|page| MmuEntry {
-            target: MmuTarget::Flash,
-            page: page.get(),
-        })
+    const WINDOW: MmuWindow = WINDOW;
+
+    fn read_entry(&mut self, _: Access<'_>, index: u16) -> mmu::Entry {
+        let Ok(index) = EntryIndex::new(usize::from(index)) else {
+            return mmu::Entry::Foreign;
+        };
+        match self.controller.read_entry(index) {
+            Some(page) => mmu::Entry::Page(page.get()),
+            None => mmu::Entry::Free,
+        }
     }
 
-    fn write_entry(&mut self, _: Access<'_>, index: u16, entry: MmuEntry) {
+    fn write_entry(&mut self, _: Access<'_>, index: u16, page: u32) {
         let Ok(index) = EntryIndex::new(usize::from(index)) else {
             return;
         };
-        let page = match entry.target {
-            MmuTarget::Flash => U32::new(entry.page).ok(),
-            MmuTarget::Psram => None,
-        };
-        self.controller.write_entry(index, page);
+        self.controller.write_entry(index, U32::new(page).ok());
     }
 }
 

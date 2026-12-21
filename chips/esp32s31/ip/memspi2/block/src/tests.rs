@@ -222,11 +222,19 @@ fn a_psram_entry_needs_both_its_valid_and_its_access_flag() {
     });
     let mut mmu = PsramMmu::new(mmu_words(&log, memory));
     let index = EntryIndex::constant::<0>();
-    assert_eq!(mmu.read_entry(index), None, "valid without PSRAM access");
+    assert_eq!(
+        mmu.read_entry(index),
+        Entry::Foreign,
+        "valid without PSRAM access"
+    );
     mmu_words(&log, memory).modify_mmu_item_content(|w| {
         w.clear_valid().set_access_psram();
     });
-    assert_eq!(mmu.read_entry(index), None, "PSRAM access without valid");
+    assert_eq!(
+        mmu.read_entry(index),
+        Entry::Free,
+        "PSRAM access without valid"
+    );
 }
 
 #[test]
@@ -241,11 +249,11 @@ fn a_page_is_written_valid_plaintext_psram_at_its_index_and_none_invalid_at_page
         let content = view.read_mmu_item_content();
         assert!(content.valid() && content.access_psram() && !content.sensitive());
         assert_eq!(content.paddr().get(), 5);
-        assert_eq!(mmu.read_entry(index), Some(U32::constant::<5>()));
+        assert_eq!(mmu.read_entry(index), Entry::Page(U32::constant::<5>()));
         mmu.write_entry(index, None);
         let content = mmu_words(&log, memory).read_mmu_item_content();
         assert!(!content.valid() && content.access_psram() && !content.sensitive());
         assert_eq!(content.paddr().get(), 0);
-        assert_eq!(mmu.read_entry(index), None);
+        assert_eq!(mmu.read_entry(index), Entry::Free);
     }
 }

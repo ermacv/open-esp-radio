@@ -90,7 +90,6 @@ impl BootProfile for S31 {
             psram,
             cache,
             flash,
-            flash_window,
             frequency_counter,
             calibration_clock,
         } = root.into_bootstrap();
@@ -106,7 +105,6 @@ impl BootProfile for S31 {
             psram,
             cache,
             flash: oer_chips_esp32s31_drivers_flash::Flash::new(flash.controller, flash.port),
-            flash_window,
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
