@@ -641,7 +641,6 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
             .map(|publication| suite::transmit::Contended {
                 aifsn: publication.aifsn,
                 backoff: publication.backoff,
-                txop: publication.txop,
             })
             .collect();
         self.contended = published.len();

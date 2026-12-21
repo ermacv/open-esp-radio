@@ -88,13 +88,12 @@ fn a_draw_takes_the_low_bits_of_its_window() {
 }
 
 #[test]
-fn a_contention_carries_the_categorys_aifsn_and_txop_with_its_draw() {
+fn a_contention_carries_the_categorys_aifsn_with_its_draw() {
     let set = standard();
     let voice = WmmAccessCategory::Voice;
     let wmm = set.get().access_category(voice).wmm;
     let contention = set.contention(voice, set.least(voice), BackoffDraw(0xffff_ffff));
     assert_eq!(contention.aifsn, wmm.aifsn);
-    assert_eq!(contention.txop, wmm.txop_limit);
     // AC_VO: ECWmin 2, so the window is 0..=3.
     assert_eq!(contention.backoff.get(), 3);
 }

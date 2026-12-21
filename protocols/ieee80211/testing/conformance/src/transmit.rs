@@ -15,7 +15,6 @@ use oer_protocols_ieee80211_contracts_port::{
     Ieee80211Capabilities, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow,
     Sent, Settlement, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
-use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 /// The record of a frame the suite lays: the case's tag and the attempts
@@ -127,8 +126,6 @@ pub struct Contended {
     pub aifsn: u8,
     /// Its backoff in slots.
     pub backoff: u16,
-    /// Its TXOP limit.
-    pub txop: TxopLimit,
 }
 
 impl Contended {
@@ -137,7 +134,6 @@ impl Contended {
         Self {
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
-            txop: contention.txop,
         }
     }
 }

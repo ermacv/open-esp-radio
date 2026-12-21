@@ -64,7 +64,6 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_wire::channel::Band;
-use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -260,8 +259,6 @@ pub struct Publication {
     pub aifsn: u8,
     /// The backoff in slots its chain started with.
     pub backoff: u16,
-    /// The TXOP limit its chain started with.
-    pub txop: TxopLimit,
 }
 
 /// The link an arena is opened for.
@@ -1457,7 +1454,6 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             protection,
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
-            txop: contention.txop,
             frames: list
                 .iter()
                 .take(count.get())

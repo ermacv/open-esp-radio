@@ -1,17 +1,17 @@
-//! A category's contention for one start (`tasks/712`): its AIFSN, a
-//! backoff drawn for the start and its TXOP limit.
+//! A category's contention for one start (`tasks/712`): its AIFSN and a
+//! backoff drawn for the start.
 //!
 //! The hardware counts a backoff down; it does not draw one. So the
 //! standard's mechanism (IEEE Std 802.11-2020, 10.23.2.2) is the engine's:
 //! the window's exponent of each category is its state, moved at each
 //! settlement, and the count is drawn from it at each start, of a source the
-//! turn lends. The port is given the count with the AIFSN and the TXOP
-//! limit and keeps none of them.
+//! turn lends. The port is given the count with the AIFSN and keeps
+//! neither. The category's TXOP limit is the engine's, in the link's set:
+//! it bounds what a chain holds, chosen before the port sees it.
 
 use core::marker::PhantomData;
 
 use oer_portable_bounded::bits::{U8, U16};
-use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
 use crate::{Ieee80211Capabilities, SupportedEdca};
@@ -127,14 +127,14 @@ impl<K: Ieee80211Capabilities> Backoff<K> {
     }
 }
 
-/// A category's contention for one start.
+/// A category's contention for one start: what the device writes. The
+/// category's TXOP limit stays in the link's EDCA set, the engine's: no
+/// device reads it.
 pub struct Contention<K> {
     /// The AIFSN: the slots after SIFS the category waits.
     pub aifsn: U8<4>,
     /// The backoff drawn for this start.
     pub backoff: Backoff<K>,
-    /// The TXOP limit.
-    pub txop: TxopLimit,
 }
 
 impl<K> Clone for Contention<K> {
@@ -145,7 +145,7 @@ impl<K> Clone for Contention<K> {
 impl<K> Copy for Contention<K> {}
 impl<K> PartialEq for Contention<K> {
     fn eq(&self, other: &Self) -> bool {
-        self.aifsn == other.aifsn && self.backoff == other.backoff && self.txop == other.txop
+        self.aifsn == other.aifsn && self.backoff == other.backoff
     }
 }
 impl<K> Eq for Contention<K> {}
@@ -154,7 +154,6 @@ impl<K> core::fmt::Debug for Contention<K> {
         f.debug_struct("Contention")
             .field("aifsn", &self.aifsn)
             .field("backoff", &self.backoff)
-            .field("txop", &self.txop)
             .finish()
     }
 }
@@ -200,8 +199,8 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
         }
     }
 
-    /// The contention of `category` for one start: its AIFSN and TXOP limit,
-    /// with a backoff drawn from `word` in the window of `exponent`.
+    /// The contention of `category` for one start: its AIFSN, with a
+    /// backoff drawn from `word` in the window of `exponent`.
     pub const fn contention(
         &self,
         category: WmmAccessCategory,
@@ -212,7 +211,6 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
         Contention {
             aifsn: wmm.aifsn,
             backoff: Backoff::draw(exponent, word),
-            txop: wmm.txop_limit,
         }
     }
 }

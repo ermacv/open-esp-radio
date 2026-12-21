@@ -63,8 +63,8 @@ pub trait Publish<R, S, A, K> {
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
     fn joins(&mut self, next: &R) -> Joins;
-    /// The contention the chain starts with: its category's AIFSN and TXOP
-    /// limit and a backoff drawn for this start. The port asks it once, as
+    /// The contention the chain starts with: its category's AIFSN and a
+    /// backoff drawn for this start. The port asks it once, as
     /// it starts the chain, and never when nothing goes or the queue is
     /// busy: one draw a start.
     fn contention(&mut self) -> crate::Contention<K>;

@@ -169,8 +169,7 @@ engine's too: the port gives it to its hardware as the rate and the format
 of the PPDU, carries it with the chain and gives it back at the chain's
 end, so the engine keeps nothing of what is on the air. A chain that
 starts contends as its publication says, asked once before the start
-(`Publish::contention`): its category's AIFSN and TXOP limit and the
-backoff drawn in its category's window (`Contention`, module
+(`Publish::contention`): its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
 `contention`). The window is the engine's: it starts at ECWmin, doubles
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
