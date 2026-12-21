@@ -14,8 +14,8 @@ every register has an offset from the block's base. A type is never a
 slice of a block by owner or function; who owns which words is policy.
 Blocks with a different register set are different types. The **root**
 includes the types, places their **instances** at absolute addresses, and
-holds the chip's interrupt sources, the analog-I2C space, the RAM regions
-and the placement of memory layouts.
+holds the chip's interrupt sources, the analog-I2C space, the devices
+behind command ports, the RAM regions and the placement of memory layouts.
 
 ### Block type file (`schema = 3`)
 
@@ -25,7 +25,7 @@ schema = 3
 [type]
 name = "TIMG"
 description = "Timer group: two timers and a watchdog."
-space = "mmio"                    # or "analog-i2c": byte registers by index
+space = "mmio"                    # or "byte-registers": 8-bit registers by index
 sources = ["IDF_TIMG_REG_H"]
 
 [[interrupt-outputs]]             # named outputs; instances map them to sources
@@ -473,7 +473,7 @@ sources = ["IDF_INTERRUPTS_H"]
 
 [[analog-i2c.instances]]
 name = "BBPLL"
-type = "BBPLL"                    # a type with space = "analog-i2c"
+type = "BBPLL"                    # a type with space = "byte-registers"
 code = 0x66
 sources = ["IDF_REGI2C_BBPLL_H"]
 
@@ -1226,11 +1226,23 @@ narrowest low-bits pointer keeps (`DMA_ADDRESS_LOW_BITS`,
 DMA storage outside the window or at an address whose kept low bits are
 zero, the null such a pointer reads.
 
-## Analog-I2C space
+## Byte-register spaces
 
-Analog-I2C types (`space = "analog-i2c"`) have 8-bit registers addressed
-by index; the root's `[[analog-i2c.instances]]` place each by its block
-`code` with its `routes` (`profile`, `request-code`, `host` 0 or 1,
+Byte-register types (`space = "byte-registers"`) have 8-bit registers
+addressed by index. Two transports place them, and one renderer of the
+shape writes each register in both: a module per register holding its
+`ADDRESS` and a `Field` per field and view (a field with named `values` is
+a `Field<D>`, typed with its dictionary `D`: an enum of the values, each
+with its `SOURCE:`, whose `code()` places without a refusal; no bare code
+stands beside it), and `Placed`, a value placed in one field: it names its
+field and so the byte register it is written to. The shape's value types
+are `chips/family/registers/byte-registers`, a crate below the PAC; each
+transport's address type is its own.
+
+### Analog-I2C
+
+The root's `[[analog-i2c.instances]]` place a byte-register type by its
+block `code` with its `routes` (`profile`, `request-code`, `host` 0 or 1,
 `read-select`, `read-mask-bits`, `sources`). A route's command code is its
 instance's code, so two request codes may reach the same bytes. An
 analog-I2C instance is reached through its I2C master's words and is not
@@ -1239,18 +1251,28 @@ partitioned.
 The PAC's `analog_i2c` module is the dictionary of these facts and performs
 no access: `blocks` (each code), `Profile`, `route(profile, code)`,
 `Request` (an original request code kept apart from the byte it reaches),
-a module per instance with a module per register holding its `ADDRESS` and
-a `Field` per field and view (a field with named `values` is a
-`Field<D>`, typed with its dictionary `D`: an enum of the values, each
-with its `SOURCE:`, whose `code()` places without a refusal; no bare
-code stands beside it), `READ_SAFE` (the bytes a finite reviewed
-epoch admits to a read) and `CAPTURE` (those with an explicit comparison
-mask), and `Placed`, a value placed in one field: it names its field and
-so the byte register it is written to. The value types are the analog
-register space's vocabulary,
-`chips/family/registers/analog-i2c`, a crate below the PAC.
-`AnalogAddress { block, index }` is a transport identity, never a CPU
-address.
+a module per instance with the shape's modules, `READ_SAFE` (the bytes a
+finite reviewed epoch admits to a read) and `CAPTURE` (those with an
+explicit comparison mask). Its transport's types are
+`chips/family/registers/analog-i2c`. `AnalogAddress { block, index }` is a
+transport identity, never a CPU address.
+
+### Command ports
+
+A device the part's package holds beside the SoC (its in-package PSRAM)
+is reached through a memory controller's user transactions. The part's
+facts name the device's type (`[part] psram = { size-mib, device }` in
+`chips/<chip>/facts/parts/`); the root's `[[command-port.instances]]`
+names the instance, its `port` (an MMIO instance), which of the part's
+`device`s it is (`psram`) and its `sources`. Loading refuses an instance
+whose part names no such device, a device that is no byte-registers type
+of the root, and a port that is no MMIO instance.
+
+The PAC's `command_port` module performs no access: a module per device
+with its type's `dictionaries` (its commands: the opcodes a transaction
+sends to reach its registers, a fact of the die and not of the port) and
+the shape's modules, whose `ADDRESS` is a `ByteIndex`. A read-safe epoch
+is the analog capture's and is refused on a device.
 
 ## Register bit states
 

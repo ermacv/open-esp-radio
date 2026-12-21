@@ -1256,10 +1256,14 @@ pub struct Part {
 }
 
 /// The part's in-package PSRAM.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PartPsram {
     pub size_mib: u32,
+    /// The die: the name of the chip register model's `byte-registers`
+    /// type of its mode registers, which the model's loader takes from
+    /// here and refuses when the model has no such type.
+    pub device: String,
 }
 
 /// The `[module]` table: the module that carries the part, with its

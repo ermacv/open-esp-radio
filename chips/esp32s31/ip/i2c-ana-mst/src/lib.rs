@@ -45,7 +45,7 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };
-use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};
@@ -154,7 +154,7 @@ pub const fn routed(address: Address) -> Option<Request> {
 /// const item, which then refuses an unrouted block. The field keeps its
 /// values: a field of a dictionary places that dictionary's values on the
 /// routed byte as it does on its own.
-pub const fn routed_field<V>(field: Field<V>) -> Option<AnalogField<Request, V>> {
+pub const fn routed_field<V>(field: Field<V>) -> Option<ByteField<Request, V>> {
     match routed(field.address()) {
         Some(byte) => Some(field.with_address(byte)),
         None => None,
@@ -204,7 +204,7 @@ pub fn write_byte<P: Placement, W: Wait>(
 /// As [`read_byte`].
 pub fn read_field<P: Placement, W: Wait, V>(
     master: Master<'_, P>,
-    field: AnalogField<Request, V>,
+    field: ByteField<Request, V>,
     wait: W,
 ) -> Result<u8, Fault<W::Exhausted>> {
     read(master.0, field.address(), wait).map(|byte| field.extract(byte))

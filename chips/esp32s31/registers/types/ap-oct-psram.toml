@@ -1,0 +1,105 @@
+# The AP Memory octal PSRAM die's mode registers: 8-bit registers by index,
+# reached through a memory controller's command port. The part's facts name
+# the die the package holds (`chips/esp32s31/facts/parts/`).
+schema = 3
+
+[type]
+name = "AP_OCT_PSRAM"
+description = "The AP Memory octal PSRAM die's mode registers, by index."
+space = "byte-registers"
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
+
+[review]
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "unknown"
+naming = "vendor"
+
+[[dictionaries]]
+name = "COMMAND"
+description = "The die's commands for its mode registers, sent as the command phase of a transaction on its command port."
+width = 16
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"]
+values = [{ name = "MODE_REGISTER_READ", value = 0x4040, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"] }, { name = "MODE_REGISTER_WRITE", value = 0xc0c0, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"] }]
+
+[[registers]]
+name = "MR0"
+offset = 0x0
+width = 8
+
+[[registers.fields]]
+name = "DRIVE_STRENGTH"
+bits = "1:0"
+class = "plain"
+
+[[registers.fields]]
+name = "READ_LATENCY"
+bits = "4:2"
+class = "plain"
+description = "The read latency code."
+
+[[registers.fields]]
+name = "LATENCY_TYPE"
+values = [{ name = "VARIABLE", value = 0 }, { name = "FIXED", value = 1 }]
+bits = "5"
+class = "plain"
+
+[[registers]]
+name = "MR1"
+offset = 0x1
+width = 8
+
+[[registers.fields]]
+name = "VENDOR_ID"
+bits = "4:0"
+class = "read-only"
+
+[[registers]]
+name = "MR2"
+offset = 0x2
+width = 8
+
+[[registers.fields]]
+name = "DENSITY"
+values = [{ name = "MIB_4", value = 0x1, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"] }, { name = "MIB_8", value = 0x3, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"] }, { name = "MIB_16", value = 0x5, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"] }, { name = "MIB_32", value = 0x7, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"] }, { name = "MIB_64", value = 0x6, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY"] }]
+bits = "2:0"
+class = "read-only"
+description = "The die's size. A code the dictionary does not name is no size the vendor's driver knows."
+
+[[registers]]
+name = "MR4"
+offset = 0x4
+width = 8
+
+[[registers.fields]]
+name = "WRITE_LATENCY"
+bits = "7:5"
+class = "plain"
+description = "The write latency code."
+
+[[registers]]
+name = "MR8"
+offset = 0x8
+width = 8
+
+[[registers.fields]]
+name = "BURST_LENGTH"
+bits = "1:0"
+class = "plain"
+
+[[registers.fields]]
+name = "BURST_TYPE"
+bits = "2"
+class = "plain"
+
+[[registers.fields]]
+name = "ROW_BOUNDARY_CROSSING"
+bits = "3"
+class = "plain"
+
+[[registers.fields]]
+name = "X16"
+values = [{ name = "X8", value = 0 }, { name = "X16", value = 1 }]
+bits = "6"
+class = "plain"

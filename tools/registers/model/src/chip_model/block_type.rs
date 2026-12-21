@@ -530,7 +530,7 @@ fn check_register(
     let width = register_width(space, register);
     let allowed: &[u32] = match space {
         Space::Mmio => &[8, 16, 32],
-        Space::AnalogI2c => &[8],
+        Space::ByteRegisters => &[8],
     };
     if !allowed.contains(&bits(width)) {
         return Err(fail(ErrorKind::RegisterGeometry(format!(
@@ -645,8 +645,8 @@ fn check_register(
     check_ports(context, entity, register)?;
 
     if let Some(read_safe) = &register.read_safe {
-        if space != Space::AnalogI2c {
-            return Err(fail(ErrorKind::AnalogOnly("read-safe")));
+        if space != Space::ByteRegisters {
+            return Err(fail(ErrorKind::ByteRegistersOnly("read-safe")));
         }
         if read_safe.epoch.trim().is_empty()
             || read_safe
@@ -687,8 +687,8 @@ fn check_register(
         context.sources(entity, &read_safe.sources)?;
     }
 
-    if !register.views.is_empty() && space != Space::AnalogI2c {
-        return Err(fail(ErrorKind::AnalogOnly("a view")));
+    if !register.views.is_empty() && space != Space::ByteRegisters {
+        return Err(fail(ErrorKind::ByteRegistersOnly("a view")));
     }
     for view in &register.views {
         let view_entity = format!("{entity}.{}", view.name);
@@ -936,7 +936,7 @@ fn preflight_elements(
                 offset.checked_add(u64::from(bytes(register_width(space, register))))
             })
             .ok_or_else(fail)?;
-        if space == Space::AnalogI2c && end > 256 {
+        if space == Space::ByteRegisters && end > 256 {
             return Err(context.error(
                 &entity,
                 ErrorKind::RegisterGeometry("repeated analog byte index is above 0xff".to_owned()),
@@ -1099,7 +1099,7 @@ fn check_elements(
                 ErrorKind::Duplicate(format!("register or group element {group}")),
             ));
         }
-        if space == Space::AnalogI2c && element.end().is_none_or(|end| end > Offset::new(256)) {
+        if space == Space::ByteRegisters && element.end().is_none_or(|end| end > Offset::new(256)) {
             return Err(context.error(
                 &entity,
                 ErrorKind::RegisterGeometry(format!(
@@ -1353,7 +1353,7 @@ fn review_entities(
             Space::Mmio => {
                 opaque_position_name(Position::Register { offset }, register.dim.is_some())
             }
-            Space::AnalogI2c => format!("BYTE_{offset:02X}{}", crate::OPAQUE_SUFFIX),
+            Space::ByteRegisters => format!("BYTE_{offset:02X}{}", crate::OPAQUE_SUFFIX),
         };
         out.push(ReviewEntity {
             key: key.clone(),

@@ -10,7 +10,7 @@ description = "Allocation-free Rust ESP32-S31 PHY state machines"
 [dependencies]
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-chips-family-radio-phy = { path = "../../../family/radio/phy" }
-oer-chips-family-registers-analog-i2c = { path = "../../../family/registers/analog-i2c" }
+oer-chips-family-registers-byte-registers = { path = "../../../family/registers/byte-registers" }
 oer-portable-hot = { path = "../../../../portable/hot" }
 oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-settle = { path = "../../../../portable/settle" }

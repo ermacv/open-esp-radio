@@ -52,9 +52,9 @@ impl Geometry {
 }
 
 /// What the register model takes from the chip's facts: the geometry
-/// its symbols name, and the places of the memory map a RAM region names
-/// (`[[ram-regions]] memory = "internal-sram"`). The default is a chip
-/// without facts.
+/// its symbols name, the places of the memory map a RAM region names
+/// (`[[ram-regions]] memory = "internal-sram"`) and the devices of the
+/// part a command port reaches. The default is a chip without facts.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
     /// The harts and the CLIC's lines and control bits, none for a chip
@@ -62,6 +62,10 @@ pub struct Facts {
     pub geometry: Option<Geometry>,
     /// The places of the facts' memory map, with their bounds and kinds.
     pub memory: Vec<FactsMemory>,
+    /// The type of the die the part holds as its PSRAM (`[part]
+    /// psram.device`), none for a part without PSRAM or a chip without
+    /// facts.
+    pub psram_device: Option<String>,
 }
 
 /// A place of the facts' memory map (`[memory]`, `[memory.attributes]`).
@@ -74,6 +78,13 @@ pub struct FactsMemory {
 }
 
 impl Facts {
+    /// The type the part's facts name for `device`.
+    pub fn device(&self, device: super::PartDevice) -> Option<&str> {
+        match device {
+            super::PartDevice::Psram => self.psram_device.as_deref(),
+        }
+    }
+
     /// The place `place` of the memory map, none where the facts do not
     /// state it.
     pub fn memory(&self, place: oer_tools_chip_facts::MemoryPlace) -> Option<FactsMemory> {

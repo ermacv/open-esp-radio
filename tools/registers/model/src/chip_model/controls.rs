@@ -77,7 +77,7 @@ pub(super) fn expand(
                     .iter()
                     .map(move |field| (field.identity.as_str(), (field, address))),
             ),
-            Location::AnalogI2c(_) => None,
+            Location::AnalogI2c(_) | Location::CommandPort { .. } => None,
         })
         .flatten()
         .collect::<BTreeMap<_, _>>();

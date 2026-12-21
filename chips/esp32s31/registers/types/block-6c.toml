@@ -4,5 +4,5 @@ schema = 3
 [type]
 name = "BLOCK_6C"
 description = "The BLOCK_6C analog-I2C block (code 0x6c)."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["BLOB_LIBPHY_PHY_I2C"]

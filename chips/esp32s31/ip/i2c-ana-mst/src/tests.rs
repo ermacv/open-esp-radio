@@ -13,7 +13,7 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst::{I2cAnaMst, ana_conf0::BbpllCalMode, dictionaries::ReadWrite},
     i2c_ana_mst_mem::PhyI2cCommandRam,
 };
-use oer_chips_family_registers_analog_i2c::AnalogField;
+use oer_chips_family_registers_byte_registers::ByteField;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Block, hook::Hooked};
@@ -87,7 +87,7 @@ fn settle(counter: &VirtualCounter) -> Settle<'_, VirtualCounter> {
 
 /// A field of the analog space, on its routed byte: TXRF (block 0x6b),
 /// register 0x0a, bits 5..3, on host 1; its values are the rate classes.
-const FIELD: AnalogField<Request, PhySetRateClass> =
+const FIELD: ByteField<Request, PhySetRateClass> =
     match routed_field(analog_i2c::txrf::byte_0a_opaque::PHY_SET_RATE_CLASS) {
         Some(field) => field,
         None => panic!("a host serves the TXRF block"),

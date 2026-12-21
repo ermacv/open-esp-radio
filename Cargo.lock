@@ -1421,7 +1421,7 @@ dependencies = [
  "oer-chips-family-radio-modem-clock",
  "oer-chips-family-radio-phy",
  "oer-chips-family-radio-power",
- "oer-chips-family-registers-analog-i2c",
+ "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1472,7 +1472,7 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
- "oer-chips-family-registers-analog-i2c",
+ "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-mmio",
@@ -1546,6 +1546,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-chips-family-registers-analog-i2c",
+ "oer-chips-family-registers-byte-registers",
  "oer-portable-bounded",
  "oer-portable-memory",
  "oer-portable-mmio",
@@ -1643,7 +1644,7 @@ dependencies = [
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-platform-interrupt-table",
  "oer-chips-family-radio-phy",
- "oer-chips-family-registers-analog-i2c",
+ "oer-chips-family-registers-byte-registers",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1876,6 +1877,10 @@ version = "0.1.0"
 
 [[package]]
 name = "oer-chips-family-registers-analog-i2c"
+version = "0.1.0"
+
+[[package]]
+name = "oer-chips-family-registers-byte-registers"
 version = "0.1.0"
 
 [[package]]

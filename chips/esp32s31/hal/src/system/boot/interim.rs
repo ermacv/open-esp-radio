@@ -25,7 +25,7 @@ use oer_chips_family_boot::{
     Access, analog::FieldBus, clock::ActivePllPower, flash::FlashClockRegisters,
     psram::MemoryClockRegisters, wait::BoundedWait,
 };
-use oer_chips_family_registers_analog_i2c::FieldValue;
+use oer_chips_family_registers_byte_registers::FieldValue;
 use oer_portable_bounded::bits::U32;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};

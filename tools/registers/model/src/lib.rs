@@ -184,7 +184,8 @@ fn facts(
 }
 
 /// What the model takes from `facts`: the geometry of its `[interrupts]`,
-/// none without it, and every place of its memory map with attributes.
+/// none without it, every place of its memory map with attributes, and
+/// the die its part holds as PSRAM.
 pub fn model_facts(
     facts: &oer_tools_chip_facts::Facts,
 ) -> std::result::Result<chip_model::Facts, String> {
@@ -219,7 +220,16 @@ pub fn model_facts(
             })
             .collect()
     });
-    Ok(chip_model::Facts { geometry, memory })
+    let psram_device = facts
+        .part
+        .as_ref()
+        .and_then(|part| part.psram.as_ref())
+        .map(|psram| psram.device.clone());
+    Ok(chip_model::Facts {
+        geometry,
+        memory,
+        psram_device,
+    })
 }
 
 /// The UTF-8 text of the file at `path` in `fs`: text that is not UTF-8

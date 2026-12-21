@@ -351,7 +351,7 @@ impl Facts {
         let part = stated.part;
         let psram_bytes = part
             .as_ref()
-            .and_then(|part| part.psram)
+            .and_then(|part| part.psram.as_ref())
             .map(|psram| {
                 psram
                     .size_mib
@@ -1043,9 +1043,10 @@ pub(crate) mod tests {
         );
         assert_eq!(
             s31.part
-                .and_then(|part| part.psram)
-                .map(|psram| psram.size_mib),
-            Some(16)
+                .as_ref()
+                .and_then(|part| part.psram.as_ref())
+                .map(|psram| (psram.size_mib, psram.device.as_str())),
+            Some((16, "AP_OCT_PSRAM"))
         );
         assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
     }
@@ -1242,7 +1243,7 @@ pub(crate) mod tests {
     fn the_psram_fits_its_window() {
         let memory = |window: &str| {
             format!(
-                "{CHIP}[part]\nname = 'p'\npsram = {{ size-mib = 2 }}\n\
+                "{CHIP}[part]\nname = 'p'\npsram = {{ size-mib = 2, device = 'D' }}\n\
                  [module]\nname = 'm'\nflash = {{ size-mib = 1 }}\n\
                  [memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
                  flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {window}\nstacks = 'sram'\n\

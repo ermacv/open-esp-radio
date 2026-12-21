@@ -10,7 +10,7 @@
 
 use super::{Address, analog_i2c};
 use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
-use oer_chips_family_registers_analog_i2c::FieldValue;
+use oer_chips_family_registers_byte_registers::FieldValue;
 
 /// The byte `$address` as the analog bus routes it, built at compile time:
 /// a byte of a block no host serves fails the build.
@@ -43,7 +43,7 @@ macro_rules! field_value {
 }
 use analog_i2c::bbpll::rstb_div_adc::AdcRateConfiguration as AdcRate;
 /// The BBPLL's ADC rate on its routed byte: its rates place without a refusal.
-const ADC_RATE: oer_chips_family_registers_analog_i2c::AnalogField<Request, AdcRate> =
+const ADC_RATE: oer_chips_family_registers_byte_registers::ByteField<Request, AdcRate> =
     match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(
         analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
     ) {

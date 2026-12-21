@@ -4,7 +4,7 @@ schema = 3
 [type]
 name = "APLL"
 description = "The APLL analog-I2C block (code 0x0c)."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["ESP_IDF_4D59230D_S31_REGI2C_APLL"]
 
 [review]

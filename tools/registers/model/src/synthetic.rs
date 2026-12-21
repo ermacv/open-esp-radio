@@ -76,9 +76,10 @@ pub enum Error {
 
 /// The facts a fixture states in its file `path` in `fs`, as the chip's
 /// facts give them to the model: `[interrupts]` `harts` (the list 0 to
-/// n - 1), `boot-hart`, `lines` and `control-bits`, and the places of its
-/// memory map (`[[memory]]` `place`, `base`, `size`, `kind`). A chip
-/// without facts without the file.
+/// n - 1), `boot-hart`, `lines` and `control-bits`, the places of its
+/// memory map (`[[memory]]` `place`, `base`, `size`, `kind`) and the
+/// part's PSRAM die (`[part] psram-device`). A chip without facts without
+/// the file.
 pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Result<Facts, Error> {
     let fail = |reason: String| Error::Facts {
         path: path.to_owned(),
@@ -97,6 +98,13 @@ pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Resul
         interrupts: Option<Interrupts>,
         #[serde(default)]
         memory: Vec<Place>,
+        #[serde(default)]
+        part: Option<Part>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+    struct Part {
+        psram_device: String,
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -147,6 +155,7 @@ pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Resul
                 kind: place.kind,
             })
             .collect(),
+        psram_device: file.part.map(|part| part.psram_device),
     })
 }
 

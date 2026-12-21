@@ -4,5 +4,5 @@ schema = 3
 [type]
 name = "SAR_SLAVE"
 description = "The SAR_SLAVE analog-I2C block (code 0x11)."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["ESP_IDF_4D59230D_S31_ANALOG_SLAVE_SELECTION"]
