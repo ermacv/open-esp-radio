@@ -18,9 +18,9 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, Channel, ChannelWidth, Delivery, EthernetAddresses, FrameSet, InterfaceRole,
     Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published, RadioPort,
-    ReceiveRule, RegulatedChannel, RetryPlan, RetryStage, Round, Running, RxMeta, Sent,
-    Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll,
-    StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
+    ReceiveRule, RegulatedChannel, RetryPlan, RetryStage, Round, Running, RxMeta, Sent, Settlement,
+    SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
+    SupportedChannel, SupportedFilter, TxOutcome, TxPort,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -660,9 +660,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES> for TxModel<'id> {
 
 /// Run `body` with the model's transmit side, its radio running, and the
 /// station's rights.
-fn transmitting(
-    body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, StationModel>),
-) {
+fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, StationModel>)) {
     let future = core::pin::pin!(branded(
         async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
@@ -782,8 +780,8 @@ fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
 /// it is settled.
 #[test]
 fn the_transmit_fact_follows_the_air() {
-    use oer_protocols_ieee80211_contracts_port::PortWake;
     use WmmAccessCategory as Ac;
+    use oer_protocols_ieee80211_contracts_port::PortWake;
     transmitting(|model, _| {
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
@@ -822,8 +820,8 @@ fn the_transmit_fact_follows_the_air() {
 /// its removal each; a key written once the chain ended is not.
 #[test]
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
-    use oer_protocols_ieee80211_contracts_port::{KeyNow, KeyPlace};
     use WmmAccessCategory as Ac;
+    use oer_protocols_ieee80211_contracts_port::{KeyNow, KeyPlace};
     transmitting(|model, station| {
         model.port.set_air(Ac::Voice, Air::Hold);
         send_one(model, Ac::Voice, ModelLink { protected: true });

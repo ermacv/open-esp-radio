@@ -308,7 +308,11 @@ pub fn a_publication_asks_the_head_then_each_next<const BYTES: usize, H: TxHarne
         harness.port().publish(Ac::Video, &mut choice),
         Published::Sent
     );
-    assert_eq!(choice.asked, [1, 2, 3, 4], "the head, then each next while it joins");
+    assert_eq!(
+        choice.asked,
+        [1, 2, 3, 4],
+        "the head, then each next while it joins"
+    );
     assert_eq!(
         harness.went(),
         [[mpdu(1, 31), mpdu(2, 32), mpdu(3, 33)]],
@@ -339,7 +343,10 @@ pub fn a_busy_queue_gives_nothing<const BYTES: usize, H: TxHarness<BYTES>>(harne
     lay(harness, Ac::Voice, 2, 20).expect("a buffer is free");
     let single = harness.single();
     let mut choice = Choice::new(Some(Ppdu::Single(single)), &[]);
-    assert_eq!(harness.port().publish(Ac::Voice, &mut choice), Published::Sent);
+    assert_eq!(
+        harness.port().publish(Ac::Voice, &mut choice),
+        Published::Sent
+    );
     let mut again = Choice::new(Some(Ppdu::Single(single)), &[]);
     assert_eq!(
         harness.port().publish(Ac::Voice, &mut again),
@@ -445,14 +452,22 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<const BYTES: usize, H: TxHar
     let settled = settle_all(harness, &[2]);
     assert_eq!(settled.len(), 1);
     assert_eq!(settled[0].acknowledged, FrameSet::from_bits(0b101));
-    assert_eq!(settled[0].asked, [1, 2, 3], "every frame of the chain is asked, in order");
+    assert_eq!(
+        settled[0].asked,
+        [1, 2, 3],
+        "every frame of the chain is asked, in order"
+    );
     assert_eq!(settled[0].left, [1, 3], "the acknowledged frames leave");
     let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[4]);
     assert_eq!(
         harness.port().publish(Ac::BestEffort, &mut choice),
         Published::Sent
     );
-    assert_eq!(choice.asked, [2, 4], "the kept frame is the head, the later one after");
+    assert_eq!(
+        choice.asked,
+        [2, 4],
+        "the kept frame is the head, the later one after"
+    );
     let mut rewritten = mpdu(2, 50);
     rewritten[1] = REWRITTEN;
     assert_eq!(
@@ -485,7 +500,11 @@ pub fn a_withdrawal_takes_the_chosen_frame<const BYTES: usize, H: TxHarness<BYTE
     let aggregate = harness.aggregate();
     let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[3]);
     let _ = harness.port().publish(Ac::Background, &mut choice);
-    assert_eq!(harness.went(), [[mpdu(1, 20), mpdu(3, 20)]], "the others went in order");
+    assert_eq!(
+        harness.went(),
+        [[mpdu(1, 20), mpdu(3, 20)]],
+        "the others went in order"
+    );
     drop(settle_all(harness, &[]));
 }
 
@@ -501,7 +520,10 @@ pub fn a_stop_empties_the_port<const BYTES: usize, H: TxHarness<BYTES>>(harness:
     lay(harness, Ac::Video, 4, 20).expect("a buffer is free");
     let single = harness.single();
     let mut choice = Choice::new(Some(Ppdu::Single(single)), &[]);
-    assert_eq!(harness.port().publish(Ac::Voice, &mut choice), Published::Sent);
+    assert_eq!(
+        harness.port().publish(Ac::Voice, &mut choice),
+        Published::Sent
+    );
     harness.stop();
     drop(harness.went());
     assert_eq!(
@@ -542,10 +564,17 @@ pub fn an_unanswered_chain_acknowledges_nothing<const BYTES: usize, H: TxHarness
     lay(harness, Ac::Video, 2, 20).expect("a buffer is free");
     let aggregate = harness.aggregate();
     let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[2]);
-    assert_eq!(harness.port().publish(Ac::Video, &mut choice), Published::Sent);
+    assert_eq!(
+        harness.port().publish(Ac::Video, &mut choice),
+        Published::Sent
+    );
     let settled = settle_all(harness, &[]);
     assert_eq!(settled.len(), 1);
-    assert_eq!(settled[0].acknowledged, FrameSet::EMPTY, "nothing was acknowledged");
+    assert_eq!(
+        settled[0].acknowledged,
+        FrameSet::EMPTY,
+        "nothing was acknowledged"
+    );
     assert_eq!(settled[0].left, [1, 2]);
     harness.answer(Ac::Video, Answer::Ack);
     drop(harness.went());

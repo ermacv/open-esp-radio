@@ -76,16 +76,16 @@ use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, Channel,
     ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts, FrameSet, GateClosed,
-    GateOpen, GatePort, GroupSlot, HardwareService, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause,
-    InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRole, Joins, Layout,
-    LayoutRights, Lendable, LinkCommands, LowerMacCapabilities, NoBuffer, OutsideTheUnit,
+    GateOpen, GatePort, GroupSlot, HardwareService, Ieee80211Capabilities, Ieee80211Instant,
+    IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRole, Joins,
+    Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities, NoBuffer, OutsideTheUnit,
     PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu, Protection, Publish,
     Published, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Rest,
-    Retired, RetryPlan, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent,
-    SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces,
+    Retired, RetryPlan, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf,
+    Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces,
     StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome,
-    TxPort, TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
+    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort,
+    TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -94,7 +94,6 @@ use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_port::ClockError;
-
 
 /// The longest MPDU the model carries.
 pub const MODEL_MAX_MPDU: usize = 2304;
@@ -186,8 +185,7 @@ pub const MODEL_GROUPS: usize = 2;
 pub const MODEL_AGREEMENTS: usize = 2;
 
 /// The layout of a station alone.
-pub type StationModel =
-    RadioLayout<(InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;
+pub type StationModel = RadioLayout<(InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;
 
 /// The layout of an access point alone, with `PAIRWISE` pairwise key
 /// places, one a client.
@@ -243,7 +241,6 @@ impl<const PAIRWISE: usize> Served for StationAccessPointModel<PAIRWISE> {
     const STATION_PAIRWISE: usize = 1;
     const ACCESS_POINT_PAIRWISE: usize = PAIRWISE;
 }
-
 
 /// One publication of an arena, as the model put it on the air.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -569,7 +566,6 @@ struct Chain<S, A> {
     is: ChainIs<S, A>,
 }
 
-
 /// A fault of the modelled hardware a test switches on, to show a case of
 /// the suite fails on it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -602,7 +598,6 @@ pub enum Fault {
     /// them: the next run starts from the last one's.
     StopLeavesValues,
 }
-
 
 /// What an arena's publication put on the air.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -681,10 +676,7 @@ pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()>
     layout: core::marker::PhantomData<fn() -> L>,
 }
 
-
-impl<'id, L: Served, const PLACES: usize, R>
-    ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// The model of one installation, from what its mint gave the port, on
     /// `channel` before its first start.
     pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
@@ -1128,18 +1120,13 @@ fn aggregate_end(
     }
 }
 
-
-impl<'id, L: Served, const PLACES: usize, R> PortBase<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> PortBase<'id> for ModelPort<'id, L, PLACES, R> {
     type Caps = ModelCaps;
 
     type Layout = L;
 }
 
-impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L, PLACES, R> {
     type Channel = SupportedChannel<ModelCaps>;
 
     type Released<'a>
@@ -1215,11 +1202,7 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id>
         Ok(RetunePoll::Running(self.key.retuned(retuning)))
     }
 
-    fn stop(
-        &mut self,
-        _right: &mut StopRight<'id>,
-        from: StopFrom<'id>,
-    ) -> Stopping<'id> {
+    fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
         self.phase = Phase::Stopping;
         self.key.stop(from)
@@ -1290,9 +1273,7 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> PortWake<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> PortWake<'id> for ModelPort<'id, L, PLACES, R> {
     fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
         self.call();
         // A chain on the air raises once its queue's air, as it is set now,
@@ -1471,7 +1452,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let fault = self.fault;
         let list = self.lists.at_mut(chain.from);
         let mut kept = VecDeque::new();
-        for mut frame in list.drain(..chain.count.min(list.len())).collect::<Vec<_>>() {
+        for mut frame in list
+            .drain(..chain.count.min(list.len()))
+            .collect::<Vec<_>>()
+        {
             match settlement.frame(&frame.record) {
                 Delivery::Leaves => settlement.done(frame.record),
                 Delivery::Kept => {
@@ -1494,7 +1478,11 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         Some(settlement)
     }
 
-    fn withdraw(&mut self, queue: WmmAccessCategory, mut chosen: impl FnMut(&R) -> bool) -> Withdrawn<R> {
+    fn withdraw(
+        &mut self,
+        queue: WmmAccessCategory,
+        mut chosen: impl FnMut(&R) -> bool,
+    ) -> Withdrawn<R> {
         self.call();
         if self.chains.iter().any(|chain| chain.from == queue) {
             return Withdrawn::Busy;
@@ -1508,9 +1496,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id, L, PLACES, R> {
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -1551,9 +1537,7 @@ impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<'id, L, PLACES, R> {
     fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
         self.call();
         Ok(Ieee80211Instant::from_micros(0))
@@ -1649,9 +1633,7 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R>
-    ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// What the hardware holds of the interface `I`: each interface's
     /// state is its own, reached by its role.
     const fn of<I: InterfaceRole>(&mut self) -> &mut InterfaceState {
@@ -1723,9 +1705,7 @@ impl<'id, L: Served, const PLACES: usize, R>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id>
-    for ModelPort<'id, L, PLACES, R>
-{
+impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id, L, PLACES, R> {
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;

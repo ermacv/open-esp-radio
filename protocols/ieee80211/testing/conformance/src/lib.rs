@@ -34,12 +34,12 @@ use std::vec::Vec;
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, EdcaParameterSet, GatePort,
-    GateClosed, GateIs, GateNow, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights,
-    InterfaceRole, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, PortBase,
-    PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow, RulePlace,
-    StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped,
-    SupportedEdca, TbttEvent, TransmitGate, TxFacts, ValueCommand,
+    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, EdcaParameterSet,
+    GateClosed, GateIs, GateNow, GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout,
+    InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands,
+    PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow,
+    RulePlace, StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
+    Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -494,10 +494,9 @@ where
         "no closed gate is used while the port's gate is open"
     );
     assert!(data.is_some(), "every data right is home");
-    let retired = harness.port().retire(
-        stopped.expect("the radio is stopped"),
-        units,
-    );
+    let retired = harness
+        .port()
+        .retire(stopped.expect("the radio is stopped"), units);
     let _released = harness.port().release(retired, right);
 }
 
@@ -552,13 +551,7 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
 /// key installed alone in its place, which a harness's state names by its
 /// peer; the second's is removed in its turn, and every place comes home.
 /// `PAIRWISE` is two at least.
-pub fn a_clients_key_goes_alone<
-    'id,
-    H,
-    const P: usize,
-    const G: usize,
-    const A: usize,
->(
+pub fn a_clients_key_goes_alone<'id, H, const P: usize, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, AccessPointLayout<P, G, A>>,
 ) where
@@ -716,13 +709,7 @@ fn station_down<'id, H, const P: usize, const G: usize, const A: usize>(
 /// held, its agreement included. The station set up again asks the
 /// hardware for what its first setting up asked. Both are taken down and
 /// every bundle is retired whole.
-pub fn one_stops_while_the_other_runs<
-    'id,
-    H,
-    const P: usize,
-    const G: usize,
-    const A: usize,
->(
+pub fn one_stops_while_the_other_runs<'id, H, const P: usize, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationAccessPointLayout<P, G, A>>,
     settings: TwoInterfaces<<H::Port as PortBase<'id>>::Caps>,
@@ -827,30 +814,30 @@ pub fn one_stops_while_the_other_runs<
     agreements.insert(0, agreement);
     rights.gate = Some(close_gate(harness, &mut gate));
     rights.data = Some((
-            InterfaceRights {
-                pairwise: [places
-                    .pairwise
-                    .into_slot()
-                    .expect("the key's place is empty")],
-                groups: home(groups, "every group slot of the station's is back"),
-                agreements: home(
-                    agreements,
-                    "every agreement's slot of the station's is back",
-                ),
-                receive: places
-                    .receive
-                    .into_off()
-                    .expect("the station's rule is off"),
-            },
-            InterfaceRights {
-                pairwise: home(ap_slots, "every client's place is back"),
-                agreements: home(
-                    ap_agreements,
-                    "every agreement's slot of the access point's is back",
-                ),
-                receive: ap_rule.into_off().expect("the access point's rule is off"),
-                ..access_point
-            },
+        InterfaceRights {
+            pairwise: [places
+                .pairwise
+                .into_slot()
+                .expect("the key's place is empty")],
+            groups: home(groups, "every group slot of the station's is back"),
+            agreements: home(
+                agreements,
+                "every agreement's slot of the station's is back",
+            ),
+            receive: places
+                .receive
+                .into_off()
+                .expect("the station's rule is off"),
+        },
+        InterfaceRights {
+            pairwise: home(ap_slots, "every client's place is back"),
+            agreements: home(
+                ap_agreements,
+                "every agreement's slot of the access point's is back",
+            ),
+            receive: ap_rule.into_off().expect("the access point's rule is off"),
+            ..access_point
+        },
     ));
     stop(harness, &mut rights, running);
     retire_whole(harness, rights);
@@ -1069,12 +1056,7 @@ pub fn a_retune_takes_a_gate_the_port_shut<'id, H, const G: usize, const A: usiz
 /// stopped without a write of their own: each place comes to rest from the
 /// stopped radio, the gate's closed, and the hardware holds what it held
 /// before the start. `address` and `rule` are the station's own.
-pub fn a_stop_takes_every_place_in_any_state<
-    'id,
-    H,
-    const G: usize,
-    const A: usize,
->(
+pub fn a_stop_takes_every_place_in_any_state<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
     address: IndividualAddress,
@@ -1251,12 +1233,7 @@ pub fn a_round_services_the_ring_once<'id, H, const G: usize, const A: usize>(
 /// **6. A frame that is no frame goes back at its staging**: a unit that
 /// is neither a data, a management nor a control frame is counted and
 /// returned to the ring; the round hands the others.
-pub fn an_unclassifiable_frame_goes_back_at_its_staging<
-    'id,
-    H,
-    const G: usize,
-    const A: usize,
->(
+pub fn an_unclassifiable_frame_goes_back_at_its_staging<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
     dropped: impl Fn(&H) -> u32,
