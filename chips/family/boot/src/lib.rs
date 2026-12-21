@@ -41,9 +41,7 @@
 //! - [`flash`]: the flash read through the SPI1 user command port and the
 //!   flash clock's timing sweep;
 //! - [`psram`]: an octal PSRAM's cold power, clock and controller, its mode
-//!   registers and its density, a density the boot does not know refused;
-//! - [`watchdog`]: the boot's watchdogs, the RTC watchdog kept armed as the
-//!   boot's backstop until the boot hands off.
+//!   registers and its density, a density the boot does not know refused.
 //!
 //! A command the hardware clears when it completes (a cache sync, an SPI
 //! user command) starts only while none runs: its start
@@ -80,7 +78,6 @@ pub mod mmu;
 pub mod psram;
 pub mod slow_clock;
 pub mod wait;
-pub mod watchdog;
 
 #[cfg(test)]
 mod tests;

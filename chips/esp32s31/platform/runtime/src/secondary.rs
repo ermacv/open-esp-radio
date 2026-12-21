@@ -23,9 +23,7 @@ use oer_chips_family_platform_runtime::{LaunchFailure, LaunchWaits, Mailbox, Run
 pub const LAUNCH_BUDGET: oer_chips_family_boot::wait::BootBudget =
     match oer_chips_family_boot::wait::BootBudget::below(
         oer_portable_time::Duration::from_millis(100),
-        oer_portable_time::Duration::from_millis(
-            oer_chips_esp32s31_hal::peripherals::watchdog::RTC_WATCHDOG_BUDGET_MS,
-        ),
+        oer_chips_esp32s31_drivers_watchdog::RTC_WATCHDOG_BUDGET,
     ) {
         Some(budget) => budget,
         None => panic!("the launch budget lies below the RTC watchdog"),

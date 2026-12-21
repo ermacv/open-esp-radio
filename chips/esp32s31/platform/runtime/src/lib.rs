@@ -75,6 +75,36 @@ impl oer_chips_family_platform_runtime::adoption::Binding for Esp32s31 {
     type Interrupts = oer_chips_esp32s31_hal::system::platform::Hart0Grant;
     type Controller = oer_chips_esp32s31_hal::system::platform::InterruptController;
 
+    /// The runtime's arming by the watchdogs' driver, in the adoption's
+    /// order: the groups' clocks, both stops, then the RTC watchdog armed.
+    fn arm_watchdogs(
+        parts: oer_chips_esp32s31_hal::system::root::WatchdogParts,
+    ) -> oer_chips_esp32s31_hal::system::root::Watchdogs {
+        let oer_chips_esp32s31_hal::system::root::WatchdogParts {
+            mut main0,
+            mut main1,
+            mut group0,
+            group1,
+            rtc,
+            super_watchdog,
+        } = parts;
+        let (group1, rtc) = oer_chips_esp32s31_drivers_watchdog::arm_runtime(
+            &mut group0,
+            group1,
+            &mut main0,
+            &mut main1,
+            rtc,
+        );
+        oer_chips_esp32s31_hal::system::root::Watchdogs {
+            main0,
+            main1,
+            group0,
+            group1,
+            rtc,
+            super_watchdog,
+        }
+    }
+
     fn split(
         parts: oer_chips_esp32s31_hal::system::root::PlatformParts,
     ) -> (Self::Hardware, Self::Interrupts) {

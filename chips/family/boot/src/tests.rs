@@ -13,7 +13,6 @@ mod psram;
 mod slow_clock;
 mod soc_drivers;
 mod wait;
-mod watchdog;
 
 /// Virtual time that moves `step` at every read, as a busy-polling boot
 /// sees the hardware's clock move.

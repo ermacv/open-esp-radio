@@ -1165,7 +1165,6 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/family/radio/power", Role::HardwareDriver),
     ("chips/family/radio/phy", Role::HardwareDriver),
     ("chips/family/drivers/usb-serial-jtag", Role::HardwareDriver),
-    ("chips/family/drivers/watchdog", Role::HardwareDriver),
     ("chips/family/drivers/system-timer", Role::HardwareDriver),
     ("chips/family/drivers/pmu", Role::HardwareDriver),
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
@@ -1178,10 +1177,12 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/i2c-ana-mst", Role::Ip),
     ("chips/esp32s31/ip/lp-ana", Role::Ip),
     ("chips/esp32s31/ip/timg", Role::Ip),
+    ("chips/esp32s31/ip/lp-wdt", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/brownout", Role::IpDriver),
     ("chips/esp32s31/drivers/slow-clock", Role::IpDriver),
+    ("chips/esp32s31/drivers/watchdog", Role::IpDriver),
     // docs/repository-layout.md: "Wi-Fi upper-MAC and the family policy
     // select each attempt's rate and protection" places this family policy
     // above the backend with the cores.
@@ -1288,11 +1289,13 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::Portable
             | Role::Protocol(Wire | Port | Cipher | Contract)
     );
-    // Everything a composition may assemble: runtimes and backends together.
+    // Everything a composition may assemble: runtimes and backends together,
+    // the chip's drivers on its IP blocks among them.
     let assembled = matches!(
         to,
         Role::Hal
             | Role::HardwareDriver
+            | Role::IpDriver
             | Role::ChipAdapter
             | Role::CoreSidePolicy
             | Role::PlatformContract
@@ -1867,7 +1870,7 @@ pause = { package = "oer-portable-settle", version = "1", optional = true }
         "chips/esp32s31/hal",
         "chips/esp32s31/drivers/aes",
         "chips/esp32s31/radio/phy",
-        "chips/family/drivers/watchdog",
+        "chips/esp32s31/drivers/watchdog",
         "chips/family/radio/power",
         "hil/probes/esp32s31-case-c-sender",
         "portable/time-virtual",
@@ -1956,7 +1959,7 @@ test-clock = { package = "oer-portable-clock", version = "1" }
         ),
         ("protocols/network/core".to_owned(), tests_only),
         ("protocols/network/runtime".to_owned(), manifest.clone()),
-        ("chips/family/drivers/watchdog".to_owned(), manifest),
+        ("chips/esp32s31/drivers/watchdog".to_owned(), manifest),
     ]);
     let core = |name: &str| {
         (
@@ -5146,11 +5149,6 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[
         "a terminal halt after the fatal path requested reset",
     ),
     (
-        "chips/esp32s31/hal/src/peripherals/watchdog.rs",
-        8,
-        "the family watchdog driver's deadline types over the HAL's register port",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
         1,
         "the SDM deadline counter register, sampled",
@@ -6935,10 +6933,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("portable/memory/src/waking_spsc", CORRECT),
     ("portable/memory/src/pinned_tx", BY_TRANSMIT),
     (
-        "chips/family/drivers/watchdog/src/policy.rs",
-        BY_UNOWNED_ROWS,
-    ),
-    (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/receive",
         BY_RECEIVE,
     ),
@@ -6965,10 +6959,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ),
     ("chips/esp32s31/hal/src/system/cores", BY_PUMP),
     ("chips/esp32s31/hal/src/system/boot", BY_UNOWNED_ROWS),
-    (
-        "chips/esp32s31/hal/src/peripherals/watchdog",
-        BY_UNOWNED_ROWS,
-    ),
     ("chips/esp32s31/hal", BY_UNOWNED_ROWS),
     ("chips/esp32s31/radio/phy", BY_PHY_PROGRAMS),
     ("chips/family/radio/phy", BY_PHY_PROGRAMS),
@@ -7071,11 +7061,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[("chips/esp32s31/app/src/lib.rs", 1, BY
 const ERROR_STATES: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs", 1, BY_PUMP),
     ("chips/esp32s31/hal/src/system/cores.rs", 2, BY_PUMP),
-    (
-        "chips/family/drivers/watchdog/src/policy.rs",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
     (
         "protocols/ieee80211/core/arbiter/src/lib.rs",
         1,
@@ -7184,11 +7169,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "chips/esp32s31/hal/src/system/platform/port.rs::_unmade",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/esp32s31/platform/bootstrap/src/profile/startup.rs::_stopped",
         1,
         BY_UNOWNED_ROWS,
     ),
@@ -8339,7 +8319,6 @@ const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
         0,
         BY_UNOWNED_ROWS,
     ),
-    ("chips/family/drivers/watchdog", 1, 5, BY_UNOWNED_ROWS),
     ("chips/family/platform/executor", 0, 0, BY_PUMP),
     ("chips/family/platform/interrupt-table", 0, 1, BY_PUMP),
     ("chips/family/platform/runtime", 0, 1, BY_EXCEPTION_PATH),
@@ -9655,18 +9634,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "chips/family/drivers/usb-serial-jtag/src/lib.rs",
-        "clippy::struct_excessive_bools",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/family/drivers/watchdog/src/lib.rs",
-        "clippy::fn_params_excessive_bools",
-        1,
-        BY_UNOWNED_ROWS,
-    ),
-    (
-        "chips/family/drivers/watchdog/src/lib.rs",
         "clippy::struct_excessive_bools",
         1,
         BY_UNOWNED_ROWS,
@@ -12360,6 +12327,10 @@ mod pac_authority {
     /// word's partitions over the register journal (a dev-dependency; its
     /// code names no PAC item).
     const SLOW_CLOCK: &str = "chips/esp32s31/drivers/slow-clock";
+    /// The watchdogs' driver: its tests place the watchdogs' and the group
+    /// clocks' partitions over the register journal (a dev-dependency; its
+    /// code names no PAC item).
+    const WATCHDOG: &str = "chips/esp32s31/drivers/watchdog";
     const PAC: &str = "oer-chips-esp32s31-pac";
 
     fn inspect(
@@ -12394,7 +12365,7 @@ mod pac_authority {
                             super::role(owner),
                             Some(super::Role::Ip | super::Role::ChipModels)
                         )
-                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK)
+                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG)
                             && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));

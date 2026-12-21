@@ -25,7 +25,6 @@ oer-chips-family-radio-phy = { path = "../../family/radio/phy" }
 oer-chips-family-radio-power = { path = "../../family/radio/power" }
 oer-chips-esp32s31-knowledge = { path = "../knowledge" }
 oer-chips-family-drivers-efuse = { path = "../../family/drivers/efuse" }
-oer-chips-family-drivers-watchdog = { path = "../../family/drivers/watchdog" }
 oer-chips-family-boot = { path = "../../family/boot" }
 oer-chips-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
 oer-chips-family-drivers-pmu = { path = "../../family/drivers/pmu" }
@@ -53,6 +52,7 @@ oer-chips-esp32s31-ip-hp-alive-sys = { path = "../ip/hp-alive-sys" }
 oer-chips-esp32s31-ip-pmu = { path = "../ip/pmu" }
 oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../ip/i2c-ana-mst" }
 oer-chips-esp32s31-ip-lp-ana = { path = "../ip/lp-ana" }
+oer-chips-esp32s31-ip-lp-wdt = { path = "../ip/lp-wdt" }
 oer-chips-esp32s31-ip-timg = { path = "../ip/timg" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }

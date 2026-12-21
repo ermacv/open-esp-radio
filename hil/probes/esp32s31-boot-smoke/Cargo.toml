@@ -11,6 +11,7 @@ build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/board" }
+oer-chips-esp32s31-drivers-watchdog = { path = "../../../chips/esp32s31/drivers/watchdog" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-family-platform-runtime = { path = "../../../chips/family/platform/runtime" }
 oer-chips-esp32s31-platform-runtime = { path = "../../../chips/esp32s31/platform/runtime" }

@@ -1,0 +1,208 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The low-power watchdog block, `LP_WDT`: the RTC watchdog (RWDT) over the
+//! PAC's `LpWdt` part and the super watchdog (SWD) over its `LpWdtSwd`
+//! part.
+//!
+//! Each has a write-protect word; the hardware drops a store to the
+//! watchdog's other words while the word holds anything but the key. Every
+//! atom stores the key before its writes and the lock after them: one
+//! sequence, so no write is lost to a locked watchdog and no path leaves
+//! it unlocked.
+//!
+//! The RTC watchdog is a device of two types: [`RtcWatchdog`], as found,
+//! and [`ArmedRtcWatchdog`], which [`RtcWatchdog::arm`] gives and
+//! [`ArmedRtcWatchdog::disarm`] takes back. The ROM and the loader hand it
+//! over armed; arming it is its set-up, with no compare and no reset: its
+//! hold is counted from a rate its owner measures, and nothing short of the
+//! chip's reset resets it.
+//!
+//! SOURCE: ESP-IDF 4d80c1b2 `components/esp_hal_wdt/esp32s31/include/hal/rwdt_ll.h:25-27,
+//! 117-123,265-268,275-278` (the keys, the stage's hold and action, the
+//! feed, the lock) and `components/bootloader_support/src/bootloader_init.c:76-104`
+//! (`bootloader_config_wdt`: the loader arms the RTC watchdog before the
+//! image runs); the model's `ESP_IDF_4D59230D_S31_RTC_WDT`.
+
+#[cfg(test)]
+extern crate std;
+
+pub use oer_chips_esp32s31_pac::rtc_wdt::config0::WdtStg0;
+use oer_chips_esp32s31_pac::{
+    instances,
+    rtc_wdt::{LpWdt, LpWdtSwd, swd_wprotect::SwdWkey, wprotect::WdtWkey},
+};
+use oer_portable_mmio::{Fixed, Placement};
+
+#[cfg(test)]
+mod tests;
+
+/// A count of the RTC slow clock's ticks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlowTicks(u64);
+
+impl SlowTicks {
+    /// `count` ticks.
+    pub const fn new(count: u64) -> Self {
+        Self(count)
+    }
+}
+
+/// Stage 0's hold: how long the RTC watchdog waits after a feed before
+/// stage 0's action, as the word the hardware counts, the slow clock's
+/// ticks halved. The hardware counts the word shifted back by one plus the
+/// eFuse `WDT_DELAY_SEL` bit, so the action follows the ticks, or twice
+/// them on a chip whose eFuse selects the longer delay.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:117-123` (`config1 = timeout_ticks
+/// >> (1 + EFUSE_WDT_DELAY_SEL)`) and `efuse_reg.h:650-659`
+/// (`EFUSE_WDT_DELAY_SEL`, one bit).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Stage0Hold(u32);
+
+impl Stage0Hold {
+    /// The hold of `ticks`, or `None` when the word cannot carry it.
+    pub const fn of(ticks: SlowTicks) -> Option<Self> {
+        let [low0, low1, low2, low3, high0, high1, high2, high3] = (ticks.0 >> 1).to_le_bytes();
+        if u32::from_le_bytes([high0, high1, high2, high3]) == 0 {
+            Some(Self(u32::from_le_bytes([low0, low1, low2, low3])))
+        } else {
+            None
+        }
+    }
+}
+
+/// The RTC watchdog as found: armed or not, as the earlier stage or its
+/// own [`ArmedRtcWatchdog::disarm`] left it.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct RtcWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+    words: LpWdt<P>,
+}
+
+/// The armed RTC watchdog: stage 0's action follows its hold after the
+/// last feed. Whoever owns it feeds it.
+///
+/// Its end does not disarm it: a watchdog's safe end is armed, and the
+/// paths of failure rest on it to reset the chip. Its take-down is
+/// [`disarm`](Self::disarm), which its owner calls where the watchdog's
+/// work ends.
+#[must_use = "the armed RTC watchdog resets the chip unless it is fed"]
+pub struct ArmedRtcWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+    words: LpWdt<P>,
+}
+
+impl<P: Placement> RtcWatchdog<P> {
+    /// The device over its part, untouched.
+    pub const fn new(words: LpWdt<P>) -> Self {
+        Self { words }
+    }
+
+    /// Arm the watchdog: the key, `hold`, stage 0's `action`, a feed, then
+    /// the enable with the flash boot protection cleared, and the lock. The
+    /// hold is in place before the feed and the enable comes last.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
+    /// (`wdt_hal_config_stage(WDT_STAGE0, …)`, then `wdt_hal_enable`, which
+    /// feeds and sets `WDT_EN`, `wdt_hal_iram.c`).
+    pub fn arm(mut self, hold: Stage0Hold, action: WdtStg0) -> ArmedRtcWatchdog<P> {
+        self.unlock();
+        self.words.modify_config1(|w| {
+            w.set_wdt_stg0_hold(hold.0);
+        });
+        self.words.modify_config0(|w| {
+            w.set_wdt_stg0(action);
+        });
+        self.words.trigger_feed_feed();
+        self.words.modify_config0(|w| {
+            w.set_wdt_en().clear_wdt_flashboot_mod_en();
+        });
+        self.lock();
+        ArmedRtcWatchdog { words: self.words }
+    }
+
+    fn unlock(&mut self) {
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Unlock);
+        });
+    }
+
+    fn lock(&mut self) {
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Lock);
+        });
+    }
+}
+
+impl<P: Placement> ArmedRtcWatchdog<P> {
+    /// Restart the watchdog from stage 0: the key, the feed, the lock.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `rwdt_ll.h:265-268` (`rwdt_ll_feed`).
+    pub fn feed(&mut self) {
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Unlock);
+        });
+        self.words.trigger_feed_feed();
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Lock);
+        });
+    }
+
+    /// Disarm the watchdog: the key, the enable and the flash boot
+    /// protection cleared in one store (the stage actions, the hold and the
+    /// reset lengths kept), the lock.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/startup_funcs.c:145-153`
+    /// (`init_disable_rtc_wdt` clears `WDT_EN` alone, through
+    /// `rwdt_ll_disable`) and `bootloader_init.c:86-89` (flash boot
+    /// protection cleared alone).
+    pub fn disarm(self) -> RtcWatchdog<P> {
+        let mut watchdog = RtcWatchdog { words: self.words };
+        watchdog.unlock();
+        watchdog.words.modify_config0(|w| {
+            w.clear_wdt_en().clear_wdt_flashboot_mod_en();
+        });
+        watchdog.lock();
+        watchdog
+    }
+}
+
+/// The super watchdog.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct SuperWatchdog<P: Placement = Fixed<{ instances::lp_wdt::BASE }>> {
+    words: LpWdtSwd<P>,
+}
+
+impl<P: Placement> SuperWatchdog<P> {
+    /// The device over its part, untouched.
+    pub const fn new(words: LpWdtSwd<P>) -> Self {
+        Self { words }
+    }
+
+    /// Let the hardware feed the watchdog: the key, the automatic feed set,
+    /// the lock.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:118-123`
+    /// (`bootloader_super_wdt_auto_feed` sets `SWD_AUTO_FEED_EN` alone).
+    pub fn feed_automatically(&mut self) {
+        self.words.modify_swd_wprotect(|w| {
+            w.set_swd_wkey(SwdWkey::Unlock);
+        });
+        self.words.modify_swd_config(|w| {
+            w.set_swd_auto_feed_en();
+        });
+        self.words.modify_swd_wprotect(|w| {
+            w.set_swd_wkey(SwdWkey::Lock);
+        });
+    }
+}

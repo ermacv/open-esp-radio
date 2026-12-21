@@ -182,9 +182,9 @@ where
 ///   registration is a part of that figure the report does not separate.
 /// - **What it holds off** in the pair's probes: the application's
 ///   executor (the HIL console and the watchdog's feeding task, every
-///   `RTC_WATCHDOG_FEED_PERIOD_MS` = 1 000 ms) and the executor's pend
+///   `RTC_WATCHDOG_FEED_PERIOD` = 1 000 ms) and the executor's pend
 ///   line (P1). Their one written deadline is the RTC watchdog's,
-///   `RTC_WATCHDOG_BUDGET_MS` = 9 000 ms: 43 ms is about 4 % of a feeding
+///   `RTC_WATCHDOG_BUDGET` = 9 000 ms: 43 ms is about 4 % of a feeding
 ///   period and 0.5 % of the budget. Nothing is cut for a deadline that
 ///   has no need (the owner's decision, tasks/671, 2026-12-13); the points
 ///   between the vendor's families are listed for step 13 in

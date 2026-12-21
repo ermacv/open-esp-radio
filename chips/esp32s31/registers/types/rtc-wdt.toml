@@ -151,6 +151,8 @@ name = "WDT_STG0"
 bits = "30:28"
 class = "plain"
 description = "Timeout action of stage 0: 0 none, 1 interrupt, 2 CPU reset, 3 system reset, 4 RTC reset."
+values = [{ name = "OFF", value = 0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "INTERRUPT", value = 1, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_CPU", value = 2, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_SYSTEM", value = 3, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }, { name = "RESET_RTC", value = 4, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_WDT_REG_H"] }]
+write-values-only = true
 
 [[registers.fields]]
 name = "WDT_EN"
@@ -230,7 +232,8 @@ name = "WDT_WKEY"
 bits = "31:0"
 class = "plain"
 description = "Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_RTC_WDT, rwdt_ll.h:25-27,275-278."
-values = [{ name = "UNLOCK", value = 0x50d83aa1 }, { name = "LOCK", value = 0 }]
+values = [{ name = "UNLOCK", value = 0x50d83aa1, sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"] }, { name = "LOCK", value = 0, sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"] }]
+write-values-only = true
 
 [[registers]]
 name = "SWD_CONFIG"
@@ -285,7 +288,9 @@ reset = { value = 0x0 }
 name = "SWD_WKEY"
 bits = "31:0"
 class = "plain"
-description = "Write key; 0x50D83AA1 unlocks."
+description = "Write key; 0x50D83AA1 unlocks and zero locks. SOURCE: ESP_IDF_4D59230D_S31_RTC_WDT, rwdt_ll.h:25-27,275-278."
+values = [{ name = "UNLOCK", value = 0x50d83aa1, sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"] }, { name = "LOCK", value = 0, sources = ["ESP_IDF_4D59230D_S31_RTC_WDT"] }]
+write-values-only = true
 
 [[registers]]
 name = "INT_RAW"

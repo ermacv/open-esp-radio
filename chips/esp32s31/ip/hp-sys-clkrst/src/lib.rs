@@ -29,6 +29,9 @@
 //! clock timer group zero's frequency counter counts; its user is the slow
 //! clock's measurement.
 //!
+//! Two more, [`TimerGroup0Clock`] and [`TimerGroup1Clock`], hold the timer
+//! groups' clock and reset words; their user is the watchdogs' driver.
+//!
 //! The root clock has no off: the device is handed over running, and its
 //! owner compares and writes, never resets it.
 
@@ -48,8 +51,10 @@ use oer_portable_mmio::{CommandBusy, Fixed, Placement};
 mod calibration;
 #[cfg(test)]
 mod tests;
+mod timer_group;
 
 pub use calibration::{CalibrationClock, RcSlowSelected};
+pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).
 ///

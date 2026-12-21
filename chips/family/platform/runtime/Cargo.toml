@@ -35,7 +35,6 @@ oer-tools-chip-render = { path = "../../../../tools/chip/render" }
 tempfile = "=3.27.0"
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
-oer-chips-family-drivers-watchdog = { path = "../../drivers/watchdog" }
 
 [lints]
 workspace = true

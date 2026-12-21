@@ -1,21 +1,29 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_chips_esp32s31_drivers_cpu_clock as cpu_clock;
+use oer_chips_esp32s31_drivers_watchdog as watchdog;
 use oer_chips_esp32s31_hal::{
-    peripherals::{system_timer, usb_serial_jtag, watchdog},
+    peripherals::{system_timer, usb_serial_jtag},
     system::boot,
     system::root::{Bootstrap, Root},
 };
-use oer_chips_family_boot::watchdog::BootWatchdogs;
 use oer_chips_family_drivers_system_timer::{LatchStuck, Monotonic};
 use oer_chips_family_platform_bootstrap::startup::{BootProfile, Owners};
 
 type WatchdogParts = (
-    watchdog::Mwdt0Registers,
-    watchdog::RwdtRegisters,
-    watchdog::SwdRegisters,
+    watchdog::MainWatchdog0,
+    watchdog::RtcWatchdog,
+    watchdog::SuperWatchdog,
 );
-type Watchdogs =
-    BootWatchdogs<watchdog::Mwdt0Registers, watchdog::RwdtRegisters, watchdog::SwdRegisters>;
+type Watchdogs = watchdog::BootWatchdogs<
+    watchdog::MainWatchdog0,
+    watchdog::RtcWatchdog,
+    watchdog::SuperWatchdog,
+>;
+type ArmedWatchdogs = watchdog::BootWatchdogs<
+    watchdog::MainWatchdog0,
+    watchdog::ArmedRtcWatchdog,
+    watchdog::SuperWatchdog,
+>;
 
 /// The S31 cold-start profile, at the default CPU clock.
 pub struct S31;
@@ -40,6 +48,7 @@ impl BootProfile for S31 {
     type Flash = boot::FlashRegisters;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
+    type ArmedWatchdogs = ArmedWatchdogs;
     type SlowClock = super::SlowClockDevices;
 
     const BUDGET: boot::BootBudget = boot::BOOT_BUDGET;
@@ -113,19 +122,18 @@ impl BootProfile for S31 {
         Monotonic::start_initial_latch_check(timer.open_clock())
     }
     fn take_watchdogs((main0, rtc, super_watchdog): WatchdogParts) -> Watchdogs {
-        BootWatchdogs::take_over(main0, rtc, super_watchdog)
+        watchdog::take_over(main0, rtc, super_watchdog)
     }
-    fn hand_off_watchdogs(watchdogs: Watchdogs) {
-        let _stopped = watchdogs.hand_off();
+    fn hand_off_watchdogs(watchdogs: ArmedWatchdogs) {
+        watchdogs.hand_off();
     }
     fn arm_rtc_watchdog(
-        watchdogs: &mut Watchdogs,
+        watchdogs: Watchdogs,
         rate: oer_chips_family_boot::slow_clock::SlowClockRate,
-    ) -> Result<(), oer_chips_family_boot::BootFailure> {
-        let hold = watchdog::rtc_watchdog_stage0_hold(rate.rate(), super::RTC_WATCHDOG_TIMEOUT)
+    ) -> Result<ArmedWatchdogs, oer_chips_family_boot::BootFailure> {
+        let hold = watchdog::stage0_hold(rate.rate(), super::RTC_WATCHDOG_TIMEOUT)
             .ok_or(oer_chips_family_boot::BootFailure::RtcWatchdogHold)?;
-        watchdogs.arm_rtc(hold);
-        Ok(())
+        Ok(watchdogs.arm(hold))
     }
     fn cpu_clock(
         clock: &mut Self::Clock,

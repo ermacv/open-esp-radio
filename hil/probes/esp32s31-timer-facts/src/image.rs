@@ -5,14 +5,12 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::peripherals::software_interrupt::FromCpu0Irq;
 use oer_chips_esp32s31_hal::peripherals::system_timer::{
     SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
 };
 use oer_chips_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
-use oer_chips_esp32s31_hal::peripherals::watchdog::{
-    ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters,
-};
 use oer_chips_esp32s31_hal::system::cores::Cores;
 use oer_chips_esp32s31_hal::system::cycles::CycleCounter;
 use oer_chips_esp32s31_hal::system::platform::Port;
@@ -50,7 +48,7 @@ oer_chips_family_platform_interrupt_table::interrupt_table! {
 
 oer_chips_family_platform_executor::tasks! {
     AppTasks: Executor<Esp32s31, 0> {
-        watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_watchdog;
+        watchdog(watchdog: ArmedRtcWatchdog) = feed_watchdog;
         host(host: Host) = host_task;
     }
 }
@@ -221,13 +219,8 @@ fn fail<const B: usize>(reason: Name<B>) -> ! {
     })
 }
 
-async fn feed_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) {
-    match watchdog
-        .feed_every(
-            &EmbassyClock,
-            Duration::from_millis(RTC_WATCHDOG_FEED_PERIOD_MS),
-        )
-        .await {}
+async fn feed_watchdog(watchdog: ArmedRtcWatchdog) {
+    match feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD).await {}
 }
 
 // ---------------------------------------------------------------- bench

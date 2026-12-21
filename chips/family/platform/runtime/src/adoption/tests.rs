@@ -21,6 +21,9 @@ impl<'a> Binding for Chip<'a> {
     type Hardware = Hardware<'a>;
     type Interrupts = FakeController;
     type Controller = FakeController;
+    fn arm_watchdogs(watchdogs: support::Part<'a>) -> support::Part<'a> {
+        support::arm(watchdogs)
+    }
     fn split(hardware: Hardware<'a>) -> (Hardware<'a>, FakeController) {
         (hardware, FakeController::new(0))
     }
@@ -53,42 +56,23 @@ fn runtime_is_published_after_driver_arming_image_preparation_and_mapping() {
         },
     )
     .unwrap();
-    let (mut hardware, mapping, mut adopted) = ready.into_parts();
+    let (hardware, mapping, mut adopted) = ready.into_parts();
     assert_eq!(mapping, 23);
     assert_eq!(hardware.resources.id, 15);
     assert!(core::ptr::eq(hardware.resources.log, &log));
     adopted.router().verify().unwrap();
     let events = log.events.borrow();
-    let armed = events
-        .iter()
-        .find(|(_, op)| *op == Op::Running(2, true, false))
-        .unwrap()
-        .0;
-    let before = events
-        .iter()
-        .find(|(_, op)| *op == Op::BeforeMapping)
-        .unwrap()
-        .0;
-    let mapping = events.iter().find(|(_, op)| *op == Op::Mapping).unwrap().0;
+    let at = |wanted| events.iter().find(|(_, op)| *op == wanted).unwrap().0;
     assert_eq!(
-        before.checked_duration_since(armed),
-        Some(Duration::from_micros(3))
+        at(Op::BeforeMapping).checked_duration_since(at(Op::Arm)),
+        Some(Duration::from_micros(2))
     );
     assert_eq!(
-        mapping.checked_duration_since(before),
+        at(Op::Mapping).checked_duration_since(at(Op::BeforeMapping)),
         Some(Duration::from_micros(1))
     );
     drop(events);
-    log.events.borrow_mut().clear();
-    hardware.watchdogs.rtc.feed();
-    assert_eq!(
-        log.operations(),
-        [
-            Op::Key(2, oer_chips_family_drivers_watchdog::WRITE_KEY),
-            Op::Feed,
-            Op::Key(2, oer_chips_family_drivers_watchdog::LOCK)
-        ]
-    );
+    assert_eq!(hardware.watchdogs.id, 0);
 }
 
 #[test]
@@ -105,7 +89,7 @@ fn initialization_failure_never_reaches_mapping_or_the_image_callback() {
             |_| panic!("no adoption on initialization failure"),
         );
         assert!(matches!(result, Err(Error::Initialization(actual)) if actual == error));
-        assert!(!log.operations().contains(&Op::Timer0Clock));
+        assert!(!log.operations().contains(&Op::Arm));
     }
 }
 

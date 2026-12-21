@@ -28,7 +28,7 @@ use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
 use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::ownership::{
     BootPeripherals, InterruptMatrixPeripherals, MacLocalTimePeripherals, Partitions,
-    SocPeripherals,
+    SocPeripherals, WatchdogPeripherals,
 };
 use oer_portable_memory::Occupied;
 
@@ -43,7 +43,6 @@ use crate::{
         timg0_alarm::Timg0AlarmParts,
         timg1_alarm::Timg1AlarmParts,
         usb_serial_jtag::ConsoleRegisters,
-        watchdog::{Mwdt0Registers, RwdtRegisters, SwdRegisters, WatchdogRegisters},
     },
     radio::domain::{CoexAbsent, RadioDomain, WifiMember},
     radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
@@ -84,7 +83,9 @@ pub struct Root {
 }
 
 mod adoption;
-pub use adoption::{Hardware, PlatformParts, RuntimePort, RuntimeResources};
+pub use adoption::{
+    Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
+};
 
 impl Root {
     /// The root, the first time it is called in an image; `None` after.
@@ -139,12 +140,16 @@ impl Root {
             iomux_mspi_psram_pins,
             lp_ana_brownout,
         } = boot;
-        let WatchdogRegisters {
-            main0,
-            rtc,
-            super_watchdog,
-            ..
-        } = WatchdogRegisters::new(watchdog);
+        // The bootstrap leaves timer group one and both groups' clock words
+        // alone: their partition's parts end here.
+        let WatchdogPeripherals {
+            timg0_wdt,
+            lp_wdt,
+            lp_wdt_swd,
+            timg1_wdt: _,
+            hp_sys_clkrst_timg0: _,
+            hp_sys_clkrst_timg1: _,
+        } = watchdog;
         Bootstrap {
             console,
             timer,
@@ -167,9 +172,9 @@ impl Root {
                     radio_phy.modem_syscon_clock_reset,
                 ),
             ),
-            main_watchdog0: main0,
-            rtc_watchdog: rtc,
-            super_watchdog,
+            main_watchdog0: oer_chips_esp32s31_ip_timg::MainWatchdog0::new(timg0_wdt),
+            rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog::new(lp_wdt),
+            super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog::new(lp_wdt_swd),
             clock: crate::system::boot::BootClockTree {
                 clocks: BootClocks::new(hp_sys_clkrst_boot_clock),
                 divider: CpllDivider::new(lp_aon_clkrst_cpll),
@@ -245,12 +250,14 @@ impl Root {
             // calibration is installed.
             slow_clock_calibration: _,
         } = self.partitions;
-        let WatchdogRegisters {
-            main0,
-            main1,
-            rtc,
-            super_watchdog,
-        } = WatchdogRegisters::new(watchdog);
+        let WatchdogPeripherals {
+            timg0_wdt,
+            timg1_wdt,
+            hp_sys_clkrst_timg0,
+            hp_sys_clkrst_timg1,
+            lp_wdt,
+            lp_wdt_swd,
+        } = watchdog;
         // Each hart's CLIC parts go with its own route bank: hart 0's to the
         // interrupt blocks, hart 1's to the launch permit.
         let (timg1_alarm, timg1_timer1) = Timg1AlarmParts::new(timer_group1);
@@ -293,11 +300,17 @@ impl Root {
                 uart0: Uart0ClockRegisters::new(uart0_clock),
             },
             debug: adoption::DebugParts(debug),
-            watchdogs: oer_chips_family_boot::adoption::WatchdogParts {
-                main0,
-                main1,
-                rtc,
-                super_watchdog,
+            watchdogs: adoption::WatchdogParts {
+                main0: oer_chips_esp32s31_ip_timg::MainWatchdog0::new(timg0_wdt),
+                main1: oer_chips_esp32s31_ip_timg::MainWatchdog1::new(timg1_wdt),
+                group0: oer_chips_esp32s31_ip_hp_sys_clkrst::TimerGroup0Clock::new(
+                    hp_sys_clkrst_timg0,
+                ),
+                group1: oer_chips_esp32s31_ip_hp_sys_clkrst::TimerGroup1Clock::new(
+                    hp_sys_clkrst_timg1,
+                ),
+                rtc: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog::new(lp_wdt),
+                super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog::new(lp_wdt_swd),
             },
             resources: RuntimeResources {
                 aes: crate::peripherals::aes::AesParts::new(aes, crypto_clock, axi_dma),
@@ -359,12 +372,12 @@ pub struct Bootstrap {
     /// The analog bus with its master's clock, off, for the bootstrap's
     /// users of the analog registers.
     pub analog: AnalogBus,
-    /// Timer group 0's main watchdog.
-    pub main_watchdog0: Mwdt0Registers,
-    /// The RTC watchdog.
-    pub rtc_watchdog: RwdtRegisters,
-    /// The super watchdog.
-    pub super_watchdog: SwdRegisters,
+    /// Timer group 0's main watchdog's IP device.
+    pub main_watchdog0: oer_chips_esp32s31_ip_timg::MainWatchdog0,
+    /// The RTC watchdog's IP device, as the loader left it.
+    pub rtc_watchdog: oer_chips_esp32s31_ip_lp_wdt::RtcWatchdog,
+    /// The super watchdog's IP device.
+    pub super_watchdog: oer_chips_esp32s31_ip_lp_wdt::SuperWatchdog,
     /// The clock tree's boot devices: the CPU clock's root, dividers,
     /// update and PLL, the flash clock, the memory PLL and the PSRAM
     /// supply.

@@ -20,13 +20,13 @@
 //! service tasks ([`SdkTasks`]) and the image's tasks share it. An entry no
 //! driver binds routes no source.
 
+use oer_chips_esp32s31_drivers_watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every};
 use oer_chips_esp32s31_hal::{
     peripherals::{
         aes::AesParts,
         entropy::EntropyRegisters,
         software_interrupt::{FromCpu0Irq, SoftwareInterrupts},
         system_timer::{SystemTimer, SystimerAlarm1},
-        watchdog::{ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD_MS, RwdtRegisters},
     },
     system::platform::{InterruptController, Port},
     system::root::Root,
@@ -102,7 +102,7 @@ oer_chips_family_platform_executor::tasks! {
     pub SdkTasks: Executor<Esp32s31, 0> {
         @observer: executor_observer::<0>();
         /// Feeds the RTC watchdog while the executor polls.
-        watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) = feed_rtc_watchdog;
+        watchdog(watchdog: ArmedRtcWatchdog) = feed_rtc_watchdog;
     }
 }
 
@@ -722,7 +722,7 @@ pub fn start<S: Started, H: GroupStarted>(
 
 /// The library's tasks the executor starts.
 struct Starts {
-    watchdog: ArmedRtcWatchdog<RwdtRegisters>,
+    watchdog: ArmedRtcWatchdog,
 }
 
 impl Starts {
@@ -742,7 +742,7 @@ struct Owned {
     aes: AesParts,
     system_timer: SystemTimer,
     software: SoftwareInterrupts,
-    watchdog: ArmedRtcWatchdog<RwdtRegisters>,
+    watchdog: ArmedRtcWatchdog,
     #[cfg(feature = "group")]
     hart1: oer_chips_esp32s31_hal::system::cores::LaunchPermit,
     #[cfg(feature = "group")]
@@ -775,9 +775,12 @@ async fn run_app<F: core::future::Future<Output = AppResult>>(app: core::pin::Pi
 
 /// Feed the RTC watchdog for good: the chip resets when the executor stops
 /// polling.
-async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog<RwdtRegisters>) {
-    let period = oer_portable_time::Duration::from_millis(RTC_WATCHDOG_FEED_PERIOD_MS);
-    match observed!(Watchdog, watchdog.feed_every(&EmbassyClock, period)).await {}
+async fn feed_rtc_watchdog(watchdog: ArmedRtcWatchdog) {
+    match observed!(
+        Watchdog,
+        feed_every(watchdog, &EmbassyClock, RTC_WATCHDOG_FEED_PERIOD)
+    )
+    .await {}
 }
 
 /// Retain `reason`, report it and reset: the record-and-reset policy the

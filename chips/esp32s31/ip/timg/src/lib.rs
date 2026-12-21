@@ -12,8 +12,11 @@
     )
 )]
 
-//! Timer group zero's frequency counter: one device, [`FrequencyCounter`],
-//! over the PAC's `Timg0Calibration` partition. It counts the crystal's
+//! The timer groups: timer group zero's frequency counter and each
+//! group's main watchdog.
+//!
+//! The frequency counter, [`FrequencyCounter`], is one device over the
+//! PAC's `Timg0Calibration` partition. It counts the crystal's
 //! cycles over a number of the cycles of the clock its target word selects
 //! (that word lies in `HP_SYS_CLKRST`, another block's). Its atoms:
 //! the calculation's [`Mode`] as found, the end of a running periodic
@@ -25,6 +28,9 @@
 //! SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_time.c:100-149`
 //! (`rtc_clk_cal_internal`) in its order of stores; the model's
 //! `ESP_IDF_4D80C1B2_S31_RTC_CLK_CAL`.
+//!
+//! The main watchdogs, [`MainWatchdog0`] and [`MainWatchdog1`], are one
+//! device a group with one atom, the stop (the `watchdog` module).
 
 #[cfg(test)]
 extern crate std;
@@ -35,6 +41,9 @@ use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 mod tests;
+mod watchdog;
+
+pub use watchdog::{MainWatchdog0, MainWatchdog1};
 
 /// The threshold that ends a running periodic calculation at once.
 ///
