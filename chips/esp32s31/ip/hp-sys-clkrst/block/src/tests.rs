@@ -177,6 +177,59 @@ fn the_flash_controller_s_resets_move_together_and_keep_its_clock() {
 }
 
 #[test]
+fn each_flash_reset_line_is_read_from_its_own_fields() {
+    // Each line's state and hold-out apart from the other's: one asserted
+    // and held out, the other released and free, and then the reverse.
+    for (axi, apb) in [
+        (
+            ResetLine {
+                state: Reset::Asserted,
+                held_out: true,
+            },
+            ResetLine {
+                state: Reset::Released,
+                held_out: false,
+            },
+        ),
+        (
+            ResetLine {
+                state: Reset::Released,
+                held_out: false,
+            },
+            ResetLine {
+                state: Reset::Asserted,
+                held_out: true,
+            },
+        ),
+        (
+            ResetLine {
+                state: Reset::Asserted,
+                held_out: false,
+            },
+            ResetLine {
+                state: Reset::Released,
+                held_out: true,
+            },
+        ),
+    ] {
+        let mut memory = words(0);
+        let mut view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
+        view.modify_flash_ctrl0(|w| {
+            w.set_reg_flash_axi_rst_en(axi.state)
+                .set_reg_flash_apb_rst_en(apb.state)
+                .assign_reg_flash_axi_force_norst(axi.held_out)
+                .assign_reg_flash_apb_force_norst(apb.held_out);
+        });
+        drop(view);
+        let clocks = device(&mut memory);
+        assert_eq!(
+            clocks.flash_controller_resets(),
+            FlashControllerResets { axi, apb }
+        );
+    }
+}
+
+#[test]
 fn a_calibration_s_stop_bit_is_cleared_to_start_and_set_to_stop() {
     let mut memory = words(0);
     let mut clocks = device(&mut memory);
