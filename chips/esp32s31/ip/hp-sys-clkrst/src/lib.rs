@@ -39,7 +39,7 @@
 extern crate std;
 
 use oer_chips_esp32s31_pac::{
-    dictionaries::{ClockGate, Reset},
+    dictionaries::ClockGate,
     hp_sys_clkrst::{
         HpSysClkrstBootClock, ref_500m_ctrl0::RegRef500mSel, soc_clk_sel::RegSocClkSel,
     },
@@ -54,6 +54,8 @@ mod tests;
 mod timer_group;
 
 pub use calibration::{CalibrationClock, RcSlowSelected};
+/// A reset's two states, as [`BootClocks::reset_psram_controller`] takes them.
+pub use oer_chips_esp32s31_pac::dictionaries::Reset;
 pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).

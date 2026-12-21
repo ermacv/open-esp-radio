@@ -3,9 +3,9 @@
 use oer_chips_family_boot::{
     BootFailure,
     analog::AnalogBus,
-    cache, clock,
+    cache,
     drivers::{self, access_control, cores, entropy},
-    flash, mmu, psram,
+    flash, mmu,
     wait::{BootBudget, BootDeadline, BootWait},
 };
 use oer_chips_family_drivers_system_timer::LatchStuck;
@@ -27,13 +27,16 @@ pub trait BootProfile: Sized {
     /// it on for each of its users and lends it to them.
     type AnalogBus: AnalogBus<Fault: Into<oer_chips_family_boot::BootFailure>>;
     type LpFast: drivers::clock::LpFastRegisters;
-    /// The clock tree's boot devices: lent to the chip's CPU clock driver
-    /// by [`cpu_clock`](Self::cpu_clock), and to the flash's and the
-    /// PSRAM's sequences.
-    type Clock: psram::MemoryClockRegisters<AnalogValue = <Self::AnalogBus as AnalogBus>::Value>
-        + flash::FlashClockRegisters;
-    type Active: clock::ActivePllPower;
-    type Psram: psram::PsramMemory;
+    /// The clock tree's boot devices: lent to the chip's CPU clock and
+    /// PSRAM drivers by [`cpu_clock`](Self::cpu_clock) and
+    /// [`psram`](Self::psram), and to the flash's sequence.
+    type Clock: flash::FlashClockRegisters;
+    /// The PLLs' power in the PMU's active state, lent to the chip's CPU
+    /// clock and PSRAM drivers.
+    type Active;
+    /// The PSRAM's devices: those its driver is lent, and its MMU, which
+    /// the driver retires with its loan.
+    type Psram;
     type Cache: cache::CacheSyncRegisters
         + cache::FetchSuspendRegisters
         + cache::SecondaryFetchRegisters;
@@ -54,7 +57,6 @@ pub trait BootProfile: Sized {
         <Self::Soc as entropy::Registers>::Noise,
         <Self::Soc as entropy::Registers>::Cutoff,
     >;
-    const PSRAM_WAITS: psram::PsramWaits;
     const CACHE: cache::CacheGeometry<<Self::Cache as cache::CacheSyncRegisters>::Map>;
     const CACHE_SYNC: BootWait;
     const TUNING_WAITS: flash::TuningWaits;
@@ -62,9 +64,6 @@ pub trait BootProfile: Sized {
     /// hart's instruction bus.
     const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
     fn timings() -> &'static [<Self::Flash as flash::FlashTimingRegisters>::Timing];
-    fn psram_profile(
-        size: u32,
-    ) -> psram::OctalPsramProfile<<Self::Clock as psram::MemoryClockRegisters>::SupplyLevel>;
     fn flash_geometry(capacity: u32) -> flash::FlashGeometry;
 
     fn claim() -> Option<Self::Root>;
@@ -117,8 +116,21 @@ pub trait BootProfile: Sized {
         bus: &mut <Self::AnalogBus as AnalogBus>::On<'_>,
         deadline: &BootDeadline<'_, Self::Monotonic>,
     ) -> Result<(), BootFailure>;
-    /// Consume the successful affine witness through the HAL loan primitive.
-    fn loan_psram(mapped: psram::MappedPsram<Self::Psram>) -> &'static mut [u8];
+    /// Bring the board's PSRAM up with the chip's PSRAM driver over
+    /// `psram`'s devices, `clock`, `analog` and `active` lent, and its
+    /// window's data cache dropped through `cache`: the PSRAM's bytes,
+    /// lent once.
+    ///
+    /// # Errors
+    /// The driver's failure, as the bootstrap reports it.
+    fn psram(
+        psram: Self::Psram,
+        clock: &mut Self::Clock,
+        analog: &mut Self::AnalogBus,
+        active: &mut Self::Active,
+        cache: &mut Self::Cache,
+        deadline: &BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static mut [u8], BootFailure>;
 }
 
 /// The root's unstarted parts. Construction itself performs no startup.
@@ -255,20 +267,14 @@ where
     let start = checked::<B, _>(B::cpu_clock(&mut clock, &mut active, &deadline));
     crate::cpu_clock_started::<B::Port>(start);
     crate::reached::<B::Port>(BootStage::Init);
-    let mapped = psram::bring_up(
-        psram::PsramOwners {
-            clock: &mut clock,
-            analog: &mut analog,
-            active: &mut active,
-            psram,
-            cache: &mut cache,
-        },
-        B::psram_profile(resources.layout.psram.length()),
-        B::CACHE,
-        B::PSRAM_WAITS,
+    let memory = checked::<B, _>(B::psram(
+        psram,
+        &mut clock,
+        &mut analog,
+        &mut active,
+        &mut cache,
         &deadline,
-    )
-    .unwrap_or_else(|error| crate::fail_boot::<B::Port>(error.failure()));
+    ));
     let flash_image = mmu::FlashImage {
         window: flash_window,
         offset: resources.flash_image,
@@ -281,7 +287,6 @@ where
         resources.payload.as_ptr().addr() as u32,
         span_end,
     ));
-    let memory = B::loan_psram(mapped);
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
         fail::<B::Port>("OER_BOOT bootstrap=FAIL reason=psram-init\r\n");
     }

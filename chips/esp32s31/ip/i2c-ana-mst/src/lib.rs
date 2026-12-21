@@ -45,7 +45,9 @@ use oer_chips_esp32s31_pac::{
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };
-use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
+use oer_chips_family_registers_byte_registers::ByteField;
+/// A field's value on its routed byte: what a field write takes.
+pub use oer_chips_family_registers_byte_registers::FieldValue;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
 use oer_portable_mmio::{Fixed, Placement};

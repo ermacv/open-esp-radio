@@ -1,7 +1,10 @@
 //! The controller's atoms over the journal: each field read back through
 //! the PAC's view of the same words, the words' other bits as found.
 
-use oer_chips_esp32s31_pac::{dictionaries::MspiClockDivision, spi_mem_s::Memspi2Psram};
+use oer_chips_esp32s31_pac::{
+    dictionaries::MspiClockDivision,
+    spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
+};
 use oer_chips_esp32s31_testing_models::regions;
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{AsWritten, JournalBlock, JournalLog};
@@ -124,5 +127,48 @@ fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
         assert!(ddr.en() && ddr.var_dummy() && !ddr.rdat_swp() && !ddr.wdat_swp());
         let fctrl = view.read_cache_fctrl();
         assert!(fctrl.axi_req_en() && !fctrl.close_axi_inf_en());
+    }
+}
+
+fn mmu_words(
+    log: &Log,
+    memory: JournalBlock,
+) -> Memspi2PsramMmu<oer_portable_mmio::hook::Hooked<'_, Log>> {
+    Memspi2PsramMmu::new(Block::hooked(log, memory).expect("the words"))
+}
+
+#[test]
+fn a_psram_entry_needs_both_its_valid_and_its_access_flag() {
+    let (log, memory) = journal(0);
+    mmu_words(&log, memory).modify_mmu_item_content(|w| {
+        w.set_valid().set_paddr(U32::constant::<5>());
+    });
+    let mut mmu = PsramMmu::new(mmu_words(&log, memory));
+    let index = EntryIndex::constant::<0>();
+    assert_eq!(mmu.read_entry(index), None, "valid without PSRAM access");
+    mmu_words(&log, memory).modify_mmu_item_content(|w| {
+        w.clear_valid().set_access_psram();
+    });
+    assert_eq!(mmu.read_entry(index), None, "PSRAM access without valid");
+}
+
+#[test]
+fn a_page_is_written_valid_plaintext_psram_at_its_index_and_none_invalid_at_page_zero() {
+    for fill in [0, u32::MAX] {
+        let (log, memory) = journal(fill);
+        let mut mmu = PsramMmu::new(mmu_words(&log, memory));
+        let index = EntryIndex::constant::<3>();
+        mmu.write_entry(index, Some(U32::constant::<5>()));
+        let view = mmu_words(&log, memory);
+        assert_eq!(view.read_mmu_item_index().mmu_item_index(), 3);
+        let content = view.read_mmu_item_content();
+        assert!(content.valid() && content.access_psram() && !content.sensitive());
+        assert_eq!(content.paddr().get(), 5);
+        assert_eq!(mmu.read_entry(index), Some(U32::constant::<5>()));
+        mmu.write_entry(index, None);
+        let content = mmu_words(&log, memory).read_mmu_item_content();
+        assert!(!content.valid() && content.access_psram() && !content.sensitive());
+        assert_eq!(content.paddr().get(), 0);
+        assert_eq!(mmu.read_entry(index), None);
     }
 }

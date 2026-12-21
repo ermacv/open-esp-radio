@@ -50,7 +50,7 @@ use crate::{
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
         AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock, MmuWindow,
-        PsramRegisters, Soc,
+        PsramParts, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -136,6 +136,7 @@ impl Root {
             spi0_flash,
             spi1_flash,
             memspi2_psram,
+            memspi2_psram_mmu,
             memspi3_psram,
             iomux_mspi_psram_pins,
             lp_ana_brownout,
@@ -181,11 +182,14 @@ impl Root {
                 gates: PllGates::new(hp_alive_sys_pll_clock),
                 power: BootPower::new(pmu_boot_clock),
             },
-            active_power: crate::system::boot::ActivePlls(ActivePower::new(
-                radio_phy.pmu_active_ck_power,
-            )),
+            active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
-            psram: PsramRegisters::new(memspi2_psram, memspi3_psram, iomux_mspi_psram_pins),
+            psram: PsramParts {
+                controller: oer_chips_esp32s31_ip_memspi2::PsramController::new(memspi2_psram),
+                port: oer_chips_esp32s31_ip_memspi3::PsramCommandPort::new(memspi3_psram),
+                pads: oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads::new(iomux_mspi_psram_pins),
+                mmu: oer_chips_esp32s31_ip_memspi2::PsramMmu::new(memspi2_psram_mmu),
+            },
             cache: CacheRegisters::new(cache_boot),
             flash: FlashRegisters::new(spi0_flash, spi1_flash),
             flash_window: FLASH_MMU_WINDOW,
@@ -385,9 +389,9 @@ pub struct Bootstrap {
     /// Explicit LP-fast root selection, before any LP consumer starts.
     pub lp_fast_clock: LpFastClock,
     /// The PLLs' active-state power.
-    pub active_power: crate::system::boot::ActivePlls,
-    /// The PSRAM controllers, command port, pads and MMU.
-    pub psram: PsramRegisters,
+    pub active_power: ActivePower<oer_chips_esp32s31_ip_pmu::Plls>,
+    /// The PSRAM's controller, command port, pads and MMU.
+    pub psram: PsramParts,
     /// The L1 cache's fetch suspension and sync engine.
     pub cache: CacheRegisters,
     /// The flash command port, timing and MMU.

@@ -5,9 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "ESP32-S31 IP block: the PSRAM's cache-side controller (MEMSPI2), its clock, DLL, chip select and the cache's octal DDR access"
+description = "ESP32-S31 IP block: the PSRAM's cache-side controller (MEMSPI2), its clock, DLL, chip select, the cache's octal DDR access and the PSRAM MMU's entries"
 
 [dependencies]
+oer-chips-esp32s31-knowledge = { path = "../../knowledge" }
 oer-chips-esp32s31-pac = { path = "../../pac" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }

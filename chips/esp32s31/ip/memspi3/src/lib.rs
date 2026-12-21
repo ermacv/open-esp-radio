@@ -56,6 +56,13 @@
 extern crate std;
 
 pub use oer_chips_esp32s31_pac::command_port::Address;
+/// The PSRAM's mode registers as the model names them (their addresses,
+/// fields and dictionaries), and a field's value in its place: what the
+/// port's mode register transactions read and write.
+pub use oer_chips_esp32s31_pac::command_port::{
+    Placed,
+    psram::{mr0, mr1, mr2, mr4, mr8},
+};
 use oer_chips_esp32s31_pac::{
     command_port::psram::dictionaries::Command,
     dictionaries::{DdrCommandEdge, MspiClockDivision},

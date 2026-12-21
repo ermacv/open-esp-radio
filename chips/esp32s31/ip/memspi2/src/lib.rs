@@ -13,9 +13,14 @@
 )]
 
 //! The PSRAM's cache-side controller, `MEMSPI2` (the vendor's
-//! `PSRAM_MSPI0`): the device [`PsramController`] over the PAC's
-//! `Memspi2Psram` part, with its bus clock, the DLL of the data strobe's
-//! timing, the chip select's timing and the cache's octal DDR access.
+//! `PSRAM_MSPI0`): two devices over the block's two PAC parts.
+//!
+//! - [`PsramController`], over `Memspi2Psram`: its bus clock, the DLL of
+//!   the data strobe's timing, the chip select's timing and the cache's
+//!   octal DDR access.
+//! - [`PsramMmu`], over `Memspi2PsramMmu`: the PSRAM MMU's entries, an
+//!   entry's index then its content, in the window [`WINDOW_BASE`] of the
+//!   chip facts' memory map.
 //!
 //! Each atom writes its block's words as the vendor's sequence does, with
 //! the vendor's values for the AP octal PSRAM at 250 MHz; none decides.
@@ -33,14 +38,16 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_chips_esp32s31_knowledge::memory;
 use oer_chips_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     instances,
     spi_mem_s::{
-        Memspi2Psram, sram_drd_cmd::CacheSramUsrRdCmdValue, sram_dwr_cmd::CacheSramUsrWrCmdValue,
+        MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content,
+        sram_drd_cmd::CacheSramUsrRdCmdValue, sram_dwr_cmd::CacheSramUsrWrCmdValue,
     },
 };
-use oer_portable_bounded::bits::U32;
+use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -196,6 +203,87 @@ impl<P: Placement> PsramController<P> {
         });
         words.modify_cache_fctrl(|w| {
             w.set_axi_req_en().clear_close_axi_inf_en();
+        });
+    }
+}
+
+/// The PSRAM MMU window's first virtual address: `[memory] psram-window`'s
+/// origin, the chip facts' rendered value.
+pub const WINDOW_BASE: u32 = memory::PSRAM_WINDOW.start;
+
+/// The PSRAM MMU window's bytes: `[memory] psram-window`'s length.
+pub const WINDOW_BYTES: u32 = const {
+    match memory::PSRAM_WINDOW
+        .end
+        .checked_sub(memory::PSRAM_WINDOW.start)
+    {
+        Some(bytes) => bytes,
+        None => panic!("a rendered window ends after its start"),
+    }
+};
+
+/// The bytes one entry maps: `[staged] mmu-page-bytes`.
+pub const PAGE_BYTES: u32 = memory::MMU_PAGE_BYTES;
+
+/// The PSRAM MMU's entries.
+pub const ENTRIES: u32 = MMU_ENTRIES;
+
+/// The physical pages an entry's page field names.
+pub const PHYSICAL_PAGES: u32 = const {
+    match mmu_item_content::PADDR_MAX.checked_add(1) {
+        Some(pages) => pages,
+        None => panic!("the page field is narrower than 32 bits"),
+    }
+};
+
+/// One entry of the PSRAM MMU, by its index.
+pub type EntryIndex = Index<{ MMU_ENTRIES as usize }>;
+
+/// A physical page of the PSRAM, as an entry's page field holds it.
+pub type Page = U32<{ mmu_item_content::PADDR_WIDTH }>;
+
+/// The PSRAM MMU: an entry's index, then its content (the physical page,
+/// the PSRAM access flag and the valid flag). A PSRAM entry maps PSRAM
+/// alone; the content is plaintext (`SENSITIVE` clear).
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:321-344` and
+/// `components/soc/esp32s31/include/soc/ext_mem_defs.h:59-76`; plaintext
+/// PSRAM: esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:24-33`.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct PsramMmu<P: Placement = Fixed<{ instances::memspi2::BASE }>> {
+    words: Memspi2PsramMmu<P>,
+}
+
+impl<P: Placement> PsramMmu<P> {
+    /// The device over its part, untouched.
+    pub const fn new(words: Memspi2PsramMmu<P>) -> Self {
+        Self { words }
+    }
+
+    /// The page entry `index` maps, or `None` when it is no valid PSRAM
+    /// entry: both its valid and its PSRAM access flags set.
+    pub fn read_entry(&mut self, index: EntryIndex) -> Option<Page> {
+        self.select(index);
+        let content = self.words.read_mmu_item_content();
+        (content.valid() && content.access_psram()).then(|| content.paddr())
+    }
+
+    /// Map `page` at entry `index`, or write the entry invalid (its page
+    /// zero) for `None`.
+    pub fn write_entry(&mut self, index: EntryIndex, page: Option<Page>) {
+        self.select(index);
+        self.words.modify_mmu_item_content(|w| {
+            w.set_paddr(page.unwrap_or(U32::constant::<0>()))
+                .set_access_psram()
+                .assign_valid(page.is_some())
+                .clear_sensitive();
+        });
+    }
+
+    fn select(&mut self, index: EntryIndex) {
+        self.words.modify_mmu_item_index(|w| {
+            w.set_mmu_item_index(u32::from(index.to_u16()));
         });
     }
 }

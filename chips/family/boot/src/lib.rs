@@ -31,8 +31,7 @@
 //! ```
 //!
 //! - [`drivers`]: LP-fast, core control, SYSTIMER reading, APM and TRNG;
-//! - [`clock`]: the CPU clock's failure, a chip driver's to report, and the
-//!   PLLs' active-state power the PSRAM start keeps;
+//! - [`clock`]: the CPU clock's failure, a chip driver's to report;
 //! - [`cache`]: code published to instruction fetch (data written back, the
 //!   instruction caches invalidated) and instruction fetch suspended around a
 //!   flash access;
@@ -40,8 +39,8 @@
 //!   range mapped into free entries;
 //! - [`flash`]: the flash read through the SPI1 user command port and the
 //!   flash clock's timing sweep;
-//! - [`psram`]: an octal PSRAM's cold power, clock and controller, its mode
-//!   registers and its density, a density the boot does not know refused.
+//! - [`psram`]: the PSRAM's mapping into its MMU window, the last step of a
+//!   chip driver's bring-up, and the witness only that mapping makes.
 //!
 //! A command the hardware clears when it completes (a cache sync, an SPI
 //! user command) starts only while none runs: its start

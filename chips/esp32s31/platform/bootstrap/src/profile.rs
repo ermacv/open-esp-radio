@@ -1,11 +1,11 @@
 //! S31 profiles and cold-start platform binding, separate from HAL atoms.
 #![forbid(unsafe_code)]
 use oer_chips_esp32s31_drivers_brownout as brownout;
+use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_slow_clock as slow_clock;
 use oer_chips_esp32s31_hal::system::boot::{LpFastSource, XTAL_HZ};
 use oer_chips_family_boot::{
     drivers::{clock, entropy},
-    psram,
     slow_clock::Hertz,
     wait::BootWait,
 };
@@ -65,6 +65,18 @@ const _: () = {
         panic!("the boot budget admits the CPU clock's waits");
     }
 };
+
+/// The board's PSRAM: the layout's PSRAM region's size (the module's),
+/// the memory PLL's analog setting the HAL names.
+pub const PSRAM: psram::PsramProfile = psram::PsramProfile::octal(
+    const {
+        match psram::Size::new(oer_chips_esp32s31_platform_layout::LAYOUT.psram.length() as usize) {
+            Ok(size) => size,
+            Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
+        }
+    },
+    oer_chips_esp32s31_hal::system::boot::MEMORY_PLL_IR_CAL_EXT_CAP,
+);
 
 /// The PSRAM bring-up's waits.
 pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
@@ -241,6 +253,27 @@ pub fn apply_brownout<C: oer_portable_clock::Clock + ?Sized>(
 ) -> Result<(), oer_chips_family_boot::BootFailure> {
     brownout::apply(detector, bus.master(), &BROWNOUT, deadline)
         .map_err(|fault| oer_chips_family_boot::BootFailure::Wait(fault.exhausted))
+}
+
+/// The boot's failure of the PSRAM's: a wait by its name, the analog
+/// bus's as the bus reports it, the density as the PSRAM's, the mapping's
+/// as it is.
+pub fn psram_failure(
+    failure: psram::PsramStartFailure<oer_chips_esp32s31_hal::system::boot::AnalogFault>,
+) -> oer_chips_family_boot::BootFailure {
+    use oer_chips_family_boot::{BootFailure, PsramFailure};
+    use psram::PsramStartFailure;
+    match failure {
+        PsramStartFailure::Wait(wait) => BootFailure::Wait(wait),
+        PsramStartFailure::Analog(fault) => fault.into(),
+        PsramStartFailure::UnsupportedDensity(code) => {
+            BootFailure::Psram(PsramFailure::UnsupportedDensity(code))
+        }
+        PsramStartFailure::DensityMismatch { found } => {
+            BootFailure::Psram(PsramFailure::DensityMismatch { found })
+        }
+        PsramStartFailure::Mapping(failure) => failure,
+    }
 }
 
 /// The boot's failure of the CPU clock's: a wait by its name, a readback

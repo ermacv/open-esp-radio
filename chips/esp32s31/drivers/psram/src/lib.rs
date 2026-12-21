@@ -1,0 +1,222 @@
+#![no_std]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The board's octal PSRAM, brought up cold once by the bootstrap, mapped
+//! into its MMU window from its first page and lent as one byte slice.
+//!
+//! [`bring_up`] runs, in this order, over the devices the bootstrap lends
+//! ([`PsramDevices`]) and the PSRAM MMU it gives away ([`PsramMmu`]):
+//!
+//! 1. the controller's bus clock opened, its reset asserted and released,
+//!    the memory PLL selected as its source;
+//! 2. the PHY's supply: current limited, level set, detector on, powered,
+//!    current unlimited, then held for its settle;
+//! 3. the memory PLL: its analog setting written over the analog bus, its
+//!    references set, powered and kept in the PMU's active state, the
+//!    controller's function clock opened;
+//! 4. the controller's and the command port's bus clocks, the DLL, the
+//!    pads and the chip select's timing;
+//! 5. the mode registers: MR0 (read latency, fixed latency, drive
+//!    strength), MR4 (write latency), MR8 (burst of 2 KiB with row-boundary
+//!    crossing, x8), each read then written back as a pair, then MR2's
+//!    density read and compared with the profile's size;
+//! 6. the cache's octal DDR access;
+//! 7. the family's [`map`](oer_chips_family_boot::psram::map): the size
+//!    mapped from the first page, the window's data cache lines dropped;
+//! 8. the MMU's owner retired and the mapped bytes lent.
+//!
+//! Every step before 7 keeps the MMU's owner: a failure gives it back
+//! ([`NotMapped`]). After 7 no owner can map the window again, so the
+//! slice is the one loan of the PSRAM's bytes.
+//!
+//! SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (steps
+//! 1, 3-7), `esp-hal/src/soc/esp32s31/clocks.rs:283-351` (steps 2 and 3:
+//! the supply before the PLL, 1000 µs after it),
+//! `esp-hal/src/psram/oct_hex.rs:189-253` (step 5), `:9-21` (the density;
+//! its fallback to 32 MiB is not kept) and `:347-460` (the command port;
+//! the ignored command timeout is not kept); ESP-IDF 4d80c1b2
+//! `components/esp_psram/device/esp_psram_impl_ap_oct.c:70-131` (the mode
+//! registers' fields), `:418-475` (the order and the densities) and
+//! `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:200-208`
+//! (the memory PLL's power).
+
+#[cfg(test)]
+extern crate std;
+
+use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
+use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
+use oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads;
+use oer_chips_esp32s31_ip_memspi2::{self as memspi2, PsramController, PsramMmu};
+use oer_chips_esp32s31_ip_memspi3::PsramCommandPort;
+use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, Plls};
+use oer_chips_family_boot::{
+    BootFailure,
+    slow_clock::Hertz,
+    wait::{BootWait, WaitFailure},
+};
+use oer_portable_bounded::Length;
+use oer_portable_mmio::Placement;
+
+#[cfg(any(test, target_arch = "riscv32"))]
+mod sequence;
+#[cfg(target_arch = "riscv32")]
+pub use sequence::bring_up;
+
+#[cfg(test)]
+mod tests;
+
+/// The PSRAM window's bytes: the most a profile's size can be.
+pub const WINDOW_BYTES: usize = memspi2::WINDOW_BYTES as usize;
+
+/// The PSRAM's size in bytes, at most its window's.
+pub type Size = Length<WINDOW_BYTES>;
+
+/// The memory PLL's rate, the PSRAM controllers' source.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:60-61`
+/// (`AP_OCT_PSRAM_MPLL_DEFAULT_FREQ_MHZ` 500 at 250 MHz).
+pub const MEMORY_PLL: Hertz = const {
+    match Hertz::new(500_000_000) {
+        Some(rate) => rate,
+        None => panic!("a rate is nonzero"),
+    }
+};
+
+/// The octal PSRAM's clock.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:60-61`.
+pub const PSRAM_CLOCK: Hertz = const {
+    match Hertz::new(250_000_000) {
+        Some(rate) => rate,
+        None => panic!("a rate is nonzero"),
+    }
+};
+
+/// The board's octal PSRAM, at 250 MHz from the 500-MHz memory PLL.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PsramProfile {
+    /// The PSRAM's size: the board's, which MR2's density must name.
+    size: Size,
+    /// The memory PLL's analog setting, written before it is powered.
+    memory_pll_analog: FieldValue<Request>,
+}
+
+impl PsramProfile {
+    /// The PSRAM's size.
+    pub const fn size(&self) -> Size {
+        self.size
+    }
+
+    /// The memory PLL's analog setting.
+    pub const fn memory_pll_analog(&self) -> FieldValue<Request> {
+        self.memory_pll_analog
+    }
+
+    /// The octal PSRAM of `size` bytes, its memory PLL's analog setting
+    /// `memory_pll_analog`. Its supply, clocks and latencies are this
+    /// driver's ([`MEMORY_PLL`], [`PSRAM_CLOCK`]).
+    pub const fn octal(size: Size, memory_pll_analog: FieldValue<Request>) -> Self {
+        Self {
+            size,
+            memory_pll_analog,
+        }
+    }
+}
+
+/// The named waits of the bring-up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PsramWaits {
+    /// The PHY supply's settle after it is powered, a hold.
+    pub supply_settle: BootWait,
+    /// Each wait of the memory PLL's analog write.
+    pub memory_pll_analog: BootWait,
+    /// Each of a mode register transaction's three waits: the port idle,
+    /// its start admitted, its end.
+    pub command: BootWait,
+    /// The data cache's invalidation of the window.
+    pub cache_sync: BootWait,
+}
+
+/// The devices the bring-up writes, lent by the bootstrap.
+pub struct PsramDevices<'a, A, B, C, D, E, F, G, N>
+where
+    A: Placement,
+    B: Placement,
+    C: Placement,
+    D: Placement,
+    E: Placement,
+    F: Placement,
+    G: Placement,
+{
+    /// The controller's bus and function clocks, its reset and the memory
+    /// PLL's references.
+    pub clocks: &'a mut BootClocks<A>,
+    /// The PHY's supply and the memory PLL's immediate power ties.
+    pub power: &'a mut BootPower<B>,
+    /// The memory PLL's 500-MHz clock gate.
+    pub gates: &'a mut PllGates<C>,
+    /// The memory PLL's power in the PMU's active state.
+    pub active: &'a mut ActivePower<Plls, D>,
+    /// The analog bus, lent off: the bring-up switches it on for the
+    /// memory PLL's analog setting alone.
+    pub analog: &'a mut N,
+    /// The cache's controller.
+    pub controller: &'a mut PsramController<E>,
+    /// The command port.
+    pub port: &'a mut PsramCommandPort<F>,
+    /// The PSRAM's pads.
+    pub pads: &'a mut PsramPads<G>,
+}
+
+/// Why the PSRAM did not come up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PsramStartFailure<F> {
+    /// A named wait passed its bound or the boot's deadline.
+    Wait(WaitFailure),
+    /// The memory PLL's analog write did not end: the bus's fault.
+    Analog(F),
+    /// MR2 holds a density code the model does not name.
+    UnsupportedDensity(u8),
+    /// MR2's density, in bytes, differs from the profile's size.
+    DensityMismatch { found: u32 },
+    /// The mapping or the cache's invalidation failed.
+    Mapping(BootFailure),
+}
+
+impl<F> From<WaitFailure> for PsramStartFailure<F> {
+    fn from(failure: WaitFailure) -> Self {
+        Self::Wait(failure)
+    }
+}
+
+/// A bring-up that lent nothing: the MMU's owner, kept, and why.
+#[derive(Debug, Eq, PartialEq)]
+pub struct NotMapped<F, M = PsramMmu> {
+    pub(crate) mmu: M,
+    pub(crate) failure: PsramStartFailure<F>,
+}
+
+impl<F: Copy, M> NotMapped<F, M> {
+    /// Why the bring-up stopped.
+    pub const fn failure(&self) -> PsramStartFailure<F> {
+        self.failure
+    }
+
+    /// The MMU's owner and the failure.
+    pub fn into_parts(self) -> (M, PsramStartFailure<F>) {
+        (self.mmu, self.failure)
+    }
+}

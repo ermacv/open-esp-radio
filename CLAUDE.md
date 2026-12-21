@@ -313,7 +313,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `portable/hand-over` (the queue's slots), `portable/waker`, `portable/hot`
   (the hot-code attribute's section), Espressif interrupt bindings in
   `chips/family/platform/interrupt-table`, the PAC's one root claim, probe
-  images, the placement constructor, the HAL's PSRAM owner (slice creation)
+  images, the placement constructor, the PSRAM's driver (slice creation)
   and the HAL's DMA release proofs (one constructor a kind of observation,
   each citing its stand record), narrow and with `// SAFETY:`; crates above the
   HAL forbid it. Moving an existing site raises its new home's count only by

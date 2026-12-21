@@ -1,40 +1,23 @@
-//! The interim implementations of the family's boot traits over the clock
-//! tree's ip devices, which the family's flash and PSRAM sequences still
-//! take. Each goes with the slice of tasks/711 that moves its sequence into
-//! a chip driver:
-//!
-//! - [`BootClockTree`]'s `FlashClockRegisters`: the flash's slice;
-//! - [`BootClockTree`]'s `MemoryClockRegisters`: the PSRAM's slice;
-//! - [`ActivePlls`]' `ActivePllPower`: the PSRAM's slice.
+//! The interim implementation of the family's boot trait over the clock
+//! tree's ip devices, which the family's flash sequence still takes. It
+//! goes with the slice of tasks/711 that moves that sequence into a chip
+//! driver: [`BootClockTree`]'s `FlashClockRegisters`.
 //!
 //! Each method is one atom of a device, or two in the order the trait's
 //! sequence wrote them before; no method decides.
 
 use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{
-    BootClocks, FlashClock, ReferenceDivider, ReferenceDividers,
-};
-use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
+use oer_chips_esp32s31_ip_hp_sys_clkrst::{BootClocks, FlashClock};
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, CurrentLimit, Plls, PsramSupplyLevel};
-use oer_chips_esp32s31_pac::{
-    dictionaries::{ClockGate, Reset},
-    instances,
-};
-use oer_chips_family_boot::{
-    Access, analog::FieldBus, clock::ActivePllPower, flash::FlashClockRegisters,
-    psram::MemoryClockRegisters, wait::BoundedWait,
-};
-use oer_chips_family_registers_byte_registers::FieldValue;
+use oer_chips_esp32s31_ip_pmu::BootPower;
+use oer_chips_esp32s31_pac::{dictionaries::ClockGate, instances};
+use oer_chips_family_boot::{Access, flash::FlashClockRegisters};
 use oer_portable_bounded::bits::U32;
-use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
 
-use super::clock::MEMORY_PLL_IR_CAL_EXT_CAP;
-
 /// The clock tree's boot devices, which the bootstrap lends to the CPU
-/// clock driver one by one and to the family's flash and PSRAM sequences
-/// as one owner.
+/// clock's and the PSRAM's drivers one by one and to the family's flash
+/// sequence as one owner.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BootClockTree<
     P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>,
@@ -83,15 +66,6 @@ const FLASH_TUNING: FlashClock = FlashClock {
     divider: 3,
 };
 
-/// The memory PLL's 25-MHz and 50-MHz reference dividers (codes 19 and 9:
-/// divisors 20 and 10).
-///
-/// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
-const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
-    reference_25m: ReferenceDivider::from_code(19),
-    reference_50m: ReferenceDivider::from_code(9),
-};
-
 impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
     for BootClockTree<P, Q, R, S>
 {
@@ -118,90 +92,5 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> FlashClockRegisters
 
     fn restore_clock(&mut self, _: Access<'_>, saved: FlashClock) {
         self.clocks.set_flash_clock(saved);
-    }
-}
-
-/// The memory PLL (MPLL), the PSRAM PHY's supply and the PSRAM
-/// controller's clocks and reset.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:200-208`
-/// (`clk_ll_mpll_enable`: the gate tie, the power ties, the 500-MHz gate).
-impl<P: Placement, Q: Placement, R: Placement, S: Placement> MemoryClockRegisters
-    for BootClockTree<P, Q, R, S>
-{
-    type SupplyLevel = PsramSupplyLevel;
-    type AnalogValue = FieldValue<Request>;
-
-    fn open_controller_clock(&mut self, _: Access<'_>) {
-        self.clocks.open_psram_bus_clock();
-    }
-
-    fn assert_controller_reset(&mut self, _: Access<'_>) {
-        self.clocks.reset_psram_controller(Reset::Asserted);
-    }
-
-    fn release_controller_reset(&mut self, _: Access<'_>) {
-        self.clocks.reset_psram_controller(Reset::Released);
-    }
-
-    fn select_memory_pll(&mut self, _: Access<'_>) {
-        self.clocks.select_psram_memory_pll();
-    }
-
-    fn limit_supply_current(&mut self, _: Access<'_>, limited: bool) {
-        self.power.limit_psram_supply_current(if limited {
-            CurrentLimit::Limited
-        } else {
-            CurrentLimit::Unlimited
-        });
-    }
-
-    fn set_supply_level(&mut self, _: Access<'_>, level: PsramSupplyLevel) {
-        self.power.set_psram_supply_level(level);
-    }
-
-    fn enable_supply_detector(&mut self, _: Access<'_>) {
-        self.power.enable_psram_supply_detector();
-    }
-
-    fn power_supply(&mut self, _: Access<'_>) {
-        self.power.power_psram_supply();
-    }
-
-    fn set_memory_pll_analog<N, C>(
-        &mut self,
-        _: Access<'_>,
-        bus: &mut N,
-        wait: BoundedWait<'_, '_, C>,
-    ) -> Result<(), N::Fault>
-    where
-        N: FieldBus<Value = FieldValue<Request>>,
-        C: Clock + ?Sized,
-    {
-        bus.write_field(MEMORY_PLL_IR_CAL_EXT_CAP, wait)
-    }
-
-    fn set_memory_pll_references(&mut self, _: Access<'_>) {
-        self.clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
-    }
-
-    fn power_memory_pll(&mut self, _: Access<'_>) {
-        self.power.tie_memory_pll();
-        self.gates.open_mpll_500m();
-    }
-
-    fn open_function_clock(&mut self, _: Access<'_>) {
-        self.clocks.open_psram_function_clock();
-    }
-}
-
-/// The PLLs' active-state power, as the family's PSRAM start keeps it.
-#[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct ActivePlls<P: Placement = Fixed<{ instances::pmu::BASE }>>(pub ActivePower<Plls, P>);
-
-impl<P: Placement> ActivePllPower for ActivePlls<P> {
-    fn keep_memory_pll(&mut self, _: Access<'_>) {
-        self.0.keep_memory_pll();
     }
 }
