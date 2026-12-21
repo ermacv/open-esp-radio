@@ -53,13 +53,13 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
-use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
-use oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads;
-use oer_chips_esp32s31_ip_memspi2::{self as memspi2, PsramController, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::PsramCommandPort;
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower, Plls};
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
+use oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
+use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, PsramController, PsramMmu};
+use oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort;
+use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_chips_family_boot::{
     BootFailure,
     slow_clock::Hertz,

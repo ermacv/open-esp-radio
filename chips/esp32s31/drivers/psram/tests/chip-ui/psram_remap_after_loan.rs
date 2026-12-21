@@ -1,7 +1,7 @@
 #![no_std]
 use oer_chips_esp32s31_drivers_psram::{PsramDevices, PsramProfile, PsramWaits, bring_up};
-use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
-use oer_chips_esp32s31_ip_memspi2::{EntryIndex, PsramMmu};
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
+use oer_chips_esp32s31_ip_memspi2_block::{EntryIndex, PsramMmu};
 use oer_chips_family_boot::{
     analog::AnalogBus,
     cache::{CacheGeometry, CacheSyncRegisters},

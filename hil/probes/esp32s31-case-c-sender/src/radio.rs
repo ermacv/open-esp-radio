@@ -28,7 +28,7 @@ use oer_chips_esp32s31_hal::{
     system::owner::{MacInterruptEnable, MacPowerInterruptRegisters, RadioAccess},
     types::MacTxPowerPair,
 };
-use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_radio_phy::{
     ChannelRequest, NoopPhyObserver, PhyChannelWidth, PhyObserver, PhyTxTargetPowerProfile,

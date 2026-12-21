@@ -1,6 +1,6 @@
 //! S31 retained-wake profile. SOURCE: BLOB_LIBPHY_PHY_I2C_INIT2_20260907.
 use super::{Address, PhyRfInitParameterSnapshot, analog_i2c};
-use oer_chips_esp32s31_ip_i2c_ana_mst::ParallelPair;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::ParallelPair;
 
 // SOURCE: BLOB_LIBPHY_PHY_SET_RATE_CLASS; opaque-blobray-phy.md, TXRF.
 // Existing vendor initialization 0x08 selects class 1 with all other bits 0.

@@ -1,12 +1,12 @@
 # AP Memory octal PSRAM (ap-octal-psram)
 
-`oer-devices-ap-octal-psram` is the AP Memory octal PSRAM die a package,
+`oer-devices-ap-octal-psram-device` is the AP Memory octal PSRAM die a package,
 a module or a board carries beside the SoC. It names no chip.
 
 | Part | Holds |
 | --- | --- |
-| `model/type.toml` | the register model's type `AP_OCT_PSRAM`: the mode registers by index (MR0, MR1, MR2, MR4, MR8), their fields and values, and the two commands that reach them (`MODE_REGISTER_READ`, `MODE_REGISTER_WRITE`, 8D-8D-8D) |
-| `model/sources.toml` | the sources the type cites |
+| `../type/type.toml` | the register model's type `AP_OCT_PSRAM`: the mode registers by index (MR0, MR1, MR2, MR4, MR8), their fields and values, and the two commands that reach them (`MODE_REGISTER_READ`, `MODE_REGISTER_WRITE`, 8D-8D-8D) |
+| `../type/sources.toml` | the sources the type cites |
 | `build.rs` | the recipe: `oer_tools_registers_shape::device::render_into` renders the type into the crate (`Address`, `Field`, `Placed`, `registers`, `commands`) |
 | `src/lib.rs` | the port it runs over (`CommandPort`, `Input`), the pair read and write, and MR2's density |
 

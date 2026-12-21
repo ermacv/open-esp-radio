@@ -1090,7 +1090,7 @@ enum Role {
     Pac,
     /// Owners, partitions, typestate and single hardware atoms over the PAC.
     Hal,
-    /// `chips/<chip>/ip/*`: one IP block's devices and their atoms, each
+    /// `chips/<chip>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
     Ip,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
@@ -1140,7 +1140,7 @@ enum Role {
     /// `portable/mmio` and `portable/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
-    /// `devices/<device>`: a part a package, a module or a board carries
+    /// `devices/<device>/device`: a part a package, a module or a board carries
     /// beside the SoC, its type of the register model and its sans-IO
     /// operations over a transport's interface of `portable/`. It names no
     /// chip: the chip's driver joins it to the chip's blocks.
@@ -1182,17 +1182,17 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/radio/phy", Role::HardwareDriver),
     ("chips/esp32s31/radio/ieee80211/port", Role::ChipAdapter),
     ("chips/esp32s31/drivers/aes", Role::HardwareDriver),
-    ("chips/esp32s31/ip/hp-sys-clkrst", Role::Ip),
-    ("chips/esp32s31/ip/lp-aon-clkrst", Role::Ip),
-    ("chips/esp32s31/ip/hp-alive-sys", Role::Ip),
-    ("chips/esp32s31/ip/pmu", Role::Ip),
-    ("chips/esp32s31/ip/i2c-ana-mst", Role::Ip),
-    ("chips/esp32s31/ip/lp-ana", Role::Ip),
-    ("chips/esp32s31/ip/timg", Role::Ip),
-    ("chips/esp32s31/ip/lp-wdt", Role::Ip),
-    ("chips/esp32s31/ip/memspi2", Role::Ip),
-    ("chips/esp32s31/ip/memspi3", Role::Ip),
-    ("chips/esp32s31/ip/iomux-mspi-pin", Role::Ip),
+    ("chips/esp32s31/ip/hp-sys-clkrst/block", Role::Ip),
+    ("chips/esp32s31/ip/lp-aon-clkrst/block", Role::Ip),
+    ("chips/esp32s31/ip/hp-alive-sys/block", Role::Ip),
+    ("chips/esp32s31/ip/pmu/block", Role::Ip),
+    ("chips/esp32s31/ip/i2c-ana-mst/block", Role::Ip),
+    ("chips/esp32s31/ip/lp-ana/block", Role::Ip),
+    ("chips/esp32s31/ip/timg/block", Role::Ip),
+    ("chips/esp32s31/ip/lp-wdt/block", Role::Ip),
+    ("chips/esp32s31/ip/memspi2/block", Role::Ip),
+    ("chips/esp32s31/ip/memspi3/block", Role::Ip),
+    ("chips/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/psram", Role::IpDriver),
@@ -1280,7 +1280,9 @@ fn role(path: &str) -> Option<Role> {
         (Some("portable"), Some("mmio" | "riscv")) => Role::HardwareAccess,
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
         (Some("portable"), _) => Role::Portable,
-        (Some("devices"), _) => Role::Device,
+        // A unit's directory holds its parts; its code is the component
+        // `device`, by the path and never by the package's name.
+        (Some("devices"), Some(_)) if parts.next() == Some("device") => Role::Device,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
         (Some("tools"), _) => Role::Tool,
         _ => return None,
@@ -8245,7 +8247,7 @@ fn silences_a_bool_lint(source: &str) -> bool {
 /// caller fails here; the developer's tools are aside.
 const RECORD_WORD_CALLERS: &[&str] = &[
     // The active state's clock power word, for the PHY's power records.
-    "chips/esp32s31/ip/pmu/src/active.rs",
+    "chips/esp32s31/ip/pmu/block/src/active.rs",
     "chips/esp32s31/hal/src/power/platform.rs",
     "chips/esp32s31/hal/src/radio/phy/power_words.rs",
     // The sensor's SAR power word for the pair's snapshots.
@@ -12426,7 +12428,7 @@ mod pac_authority {
             TIMER_FACTS,
             RX_RING,
             "chips/esp32s31/hal",
-            "chips/esp32s31/ip/pmu",
+            "chips/esp32s31/ip/pmu/block",
         ] {
             let mut found = Vec::new();
             inspect(owner, &spec, None, &mut found);
@@ -12462,4 +12464,14 @@ mod pac_authority {
         );
         assert_eq!(found.len(), 1);
     }
+}
+
+/// A unit's directory holds its parts: the device's code is the component
+/// `device`, whatever its package is named; another part has no device role.
+#[test]
+fn a_device_is_the_device_component_of_its_unit_s_directory() {
+    assert_eq!(role("devices/ap-octal-psram/device"), Some(Role::Device));
+    assert_eq!(role("devices/another-die/device"), Some(Role::Device));
+    assert_eq!(role("devices/ap-octal-psram/model"), None);
+    assert_eq!(role("devices/ap-octal-psram"), None);
 }

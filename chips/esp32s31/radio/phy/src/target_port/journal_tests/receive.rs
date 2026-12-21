@@ -1008,8 +1008,8 @@ mod crystal_duty {
         duty: u8,
     ) {
         use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
-        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-        use oer_chips_esp32s31_ip_i2c_ana_mst::routed;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed;
         analog_bus::write_byte(
             analog_master(hardware),
             routed(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS).expect("a host serves it"),
@@ -1021,8 +1021,8 @@ mod crystal_duty {
 
     fn path_off<A: Answers>(counter: &runs::Marking<'_, A>, hardware: &mut Marked<'_, '_, A>) {
         use oer_chips_esp32s31_hal::radio::phy::registers::analog_master;
-        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-        use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
         analog_bus::write_field(
             analog_master(hardware),
             routed_field(
@@ -1146,8 +1146,8 @@ mod crystal_duty {
             radio::phy::pbus, radio::phy::registers::analog_master, radio::phy::rx_dco,
             system::owner::SharedPhyAccess, types::PhyClockPair::Enabled,
         };
-        use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
-        use oer_chips_esp32s31_ip_i2c_ana_mst::routed_field;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
+        use oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field;
         let _initial = analog_bus::read_field(
             analog_master(hardware),
             routed_field(analog_i2c::ulp_bod::xtal_duty_initial::XTAL_DUTY_INITIAL)

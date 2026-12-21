@@ -43,7 +43,8 @@ impl BootProfile for S31 {
     // The interim adapter of tasks/711 slice 1: the flash's slice removes
     // it.
     type Clock = boot::BootClockTree;
-    type Active = oer_chips_esp32s31_ip_pmu::ActivePower<oer_chips_esp32s31_ip_pmu::Plls>;
+    type Active =
+        oer_chips_esp32s31_ip_pmu_block::ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>;
     type Psram = boot::PsramParts;
     type Cache = boot::CacheRegisters;
     type Flash = boot::FlashRegisters;

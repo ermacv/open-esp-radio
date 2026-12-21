@@ -1,6 +1,6 @@
 //! The PHY's use of the analog-register I2C master. The PAC renders the
 //! analog-I²C vocabulary and the master's registers; the bus's atoms and
-//! transactions are [`oer_chips_esp32s31_ip_i2c_ana_mst`]'s. [`commands`] holds
+//! transactions are [`oer_chips_esp32s31_ip_i2c_ana_mst_block`]'s. [`commands`] holds
 //! the command tables. This module owns the configuration operations and the
 //! Bluetooth TX-power operations over the bus's transactions, and the
 //! restore obligation.
@@ -17,7 +17,7 @@ pub use commands::{
 };
 
 use crate::system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut};
-use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_portable_mmio::Placement;
 
 /// One complete Bluetooth TX-power analog-control operation: the two

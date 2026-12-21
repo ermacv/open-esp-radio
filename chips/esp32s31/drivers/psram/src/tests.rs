@@ -7,13 +7,13 @@
 use core::cell::RefCell;
 use std::vec::Vec;
 
-use oer_chips_esp32s31_ip_hp_alive_sys::PllGates;
-use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
-use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request, routed_field};
-use oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads;
-use oer_chips_esp32s31_ip_memspi2::{EntryIndex, PsramController, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::PsramCommandPort;
-use oer_chips_esp32s31_ip_pmu::{ActivePower, BootPower};
+use oer_chips_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request, routed_field};
+use oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
+use oer_chips_esp32s31_ip_memspi2_block::{EntryIndex, PsramController, PsramMmu};
+use oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort;
+use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::{
     dictionaries::{ClockGate, MspiClockDivision, Reset},
     hp_alive_sys::HpAliveSysPllClock,
@@ -34,7 +34,7 @@ use oer_chips_family_boot::{
     mmu::{MappedRange, MmuTarget, MmuWindow},
     wait::{BootBudget, BootDeadline, BootWait, BoundedWait, WaitFailure},
 };
-use oer_devices_ap_octal_psram::registers::mr2;
+use oer_devices_ap_octal_psram_device::registers::mr2;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};
@@ -358,7 +358,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     assert_eq!(
         run.answered,
         Ok(MappedRange {
-            virtual_start: oer_chips_esp32s31_ip_memspi2::WINDOW_BASE,
+            virtual_start: oer_chips_esp32s31_ip_memspi2_block::WINDOW_BASE,
             len: 16 * MIB,
         })
     );
@@ -452,7 +452,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     );
     assert_eq!(
         run.cache.seen,
-        [(oer_chips_esp32s31_ip_memspi2::WINDOW_BASE, 16 * MIB)]
+        [(oer_chips_esp32s31_ip_memspi2_block::WINDOW_BASE, 16 * MIB)]
     );
     assert_eq!(run.cache.commands, [SyncCommand::Invalidate]);
 }
@@ -806,11 +806,11 @@ fn the_profile_s_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
 fn the_psram_s_clock_is_the_500_mhz_memory_pll_halved() {
     assert_eq!(
         crate::sequence::CONTROLLER_CLOCK,
-        oer_chips_esp32s31_ip_memspi2::ClockDivider::Divided { n: 1, h: 0 }
+        oer_chips_esp32s31_ip_memspi2_block::ClockDivider::Divided { n: 1, h: 0 }
     );
     assert_eq!(
         crate::sequence::PORT_CLOCK,
-        oer_chips_esp32s31_ip_memspi3::ClockDivider::Divided { n: 1, h: 0 }
+        oer_chips_esp32s31_ip_memspi3_block::ClockDivider::Divided { n: 1, h: 0 }
     );
 }
 
@@ -933,8 +933,12 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
         port: &mut port,
         deadline: &deadline,
     };
-    let pair =
-        oer_devices_ap_octal_psram::write_pair(&mut port, mr2::ADDRESS, [1, 2], WAITS.transaction);
+    let pair = oer_devices_ap_octal_psram_device::write_pair(
+        &mut port,
+        mr2::ADDRESS,
+        [1, 2],
+        WAITS.transaction,
+    );
     assert_eq!(pair, Ok(()));
     assert_eq!(log.answers().reads.get(), 6, "each step asked again once");
     let user2_writes = log
@@ -991,7 +995,7 @@ fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
         port: &mut port,
         deadline: &deadline,
     };
-    let pair = oer_devices_ap_octal_psram::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
+    let pair = oer_devices_ap_octal_psram_device::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
     assert_eq!(pair, Ok(()));
     assert_eq!(log.answers().reads.get(), 9);
 }

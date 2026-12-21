@@ -41,14 +41,14 @@ pub use soc::Soc;
 /// loan of the PSRAM's bytes.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct PsramParts {
-    pub controller: oer_chips_esp32s31_ip_memspi2::PsramController,
-    pub port: oer_chips_esp32s31_ip_memspi3::PsramCommandPort,
-    pub pads: oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads,
-    pub mmu: oer_chips_esp32s31_ip_memspi2::PsramMmu,
+    pub controller: oer_chips_esp32s31_ip_memspi2_block::PsramController,
+    pub port: oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort,
+    pub pads: oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads,
+    pub mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu,
 }
 
-use oer_chips_esp32s31_ip_hp_sys_clkrst::{BusDividers, CpuRoot, MemDivider};
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 

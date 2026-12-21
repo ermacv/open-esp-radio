@@ -34,7 +34,7 @@
 use super::RadioDomain;
 use super::{ChipPhy, ModemClockModule, PhyHardware, PhyLoan, PhyStateRight, PhyTakeDown};
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
-use oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 
 /// The proof that the PHY module's modem clocks are held: made only by
 /// the module's take and by [`PhyModule::open_clock`], taken by

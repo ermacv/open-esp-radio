@@ -15,7 +15,7 @@
 //! that reaches their fields.
 //!
 //! ```compile_fail,E0599
-//! use oer_chips_esp32s31_ip_pmu::{ActivePower, Radio};
+//! use oer_chips_esp32s31_ip_pmu_block::{ActivePower, Radio};
 //! fn keep(power: &mut ActivePower<Radio>) {
 //!     power.keep_memory_pll();
 //! }

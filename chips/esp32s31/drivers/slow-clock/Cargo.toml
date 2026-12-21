@@ -8,8 +8,8 @@ repository.workspace = true
 description = "ESP32-S31 slow clock: RC_SLOW measured against the crystal by timer group zero's frequency counter, over the counter's and its target word's IP blocks"
 
 [dependencies]
-oer-chips-esp32s31-ip-hp-sys-clkrst = { path = "../../ip/hp-sys-clkrst" }
-oer-chips-esp32s31-ip-timg = { path = "../../ip/timg" }
+oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-chips-esp32s31-ip-timg-block = { path = "../../ip/timg/block" }
 oer-chips-family-boot = { path = "../../../family/boot" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }

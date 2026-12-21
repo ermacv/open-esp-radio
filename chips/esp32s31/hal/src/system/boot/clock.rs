@@ -5,13 +5,13 @@
 mod lp_fast;
 pub use lp_fast::{LpFastClock, LpFastSource};
 
-use oer_chips_esp32s31_ip_hp_sys_clkrst::BootClocks;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 #[cfg(any(target_arch = "riscv32", test))]
-use oer_chips_esp32s31_ip_hp_sys_clkrst::CpuRoot;
-use oer_chips_esp32s31_ip_i2c_ana_mst::{Request, routed_field};
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
+use oer_chips_esp32s31_ip_hp_sys_clkrst_block::CpuRoot;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::{Request, routed_field};
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDivider;
 #[cfg(any(target_arch = "riscv32", test))]
-use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;
+use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
 use oer_chips_family_boot::adoption::CpuHz;
 use oer_portable_byte_registers::FieldValue;
 

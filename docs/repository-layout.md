@@ -11,7 +11,7 @@ README or its crate documentation covers its API.
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `chips/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
-| `devices/` | The parts a package, a module or a board carries beside the SoC: each `devices/<device>` holds its type of the register model (`model/`, rendered by its crate's recipe) and its sans-IO operations over a transport's interface of `portable/`; it names no chip, and the driver that joins it to a chip's blocks is the chip's. A part's facts name the device by its directory |
+| `devices/` | The parts a package, a module or a board carries beside the SoC: each `devices/<device>` holds its parts: its type of the register model (`type/`, rendered by the code's recipe) and its code, `device/`: its sans-IO operations over a transport's interface of `portable/`; it names no chip, and the driver that joins it to a chip's blocks is the chip's. A part's facts name the device by its directory |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
@@ -59,11 +59,11 @@ protocols/ieee80211/testing/{conformance, model}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
-devices/ap-octal-psram/
+devices/ap-octal-psram/{type, device}/
 chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/{aes, brownout, cpu-clock, slow-clock}/
-chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, lp-ana,
-    lp-aon-clkrst, pmu, timg}/
+chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
+    lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, timg}/block/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/
 chips/esp32s31/radio/ieee80211/port/
@@ -163,7 +163,7 @@ only for code proved neutral.
 
 | Word | Meaning |
 | --- | --- |
-| `ip/<block>` | One block's devices and their atoms over its PAC partitions; it depends on the PAC, the family's register vocabulary, `portable/` and the MMIO alone |
+| `ip/<block>` | One block's unit: its code is `ip/<block>/block`, one block's devices and their atoms over its PAC partitions; it depends on the PAC, the family's register vocabulary, `portable/` and the MMIO alone |
 | `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
 | `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
 | `backend` | A chip's implementation of a protocol port |
@@ -204,7 +204,7 @@ join. Each `protocols/network/*` package has an explicit layer in
 IEEE 802 wire (`protocols/ieee802/wire`) alone and the network contract on the
 two. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
 network codecs carry and stands on `oer-portable-wire` alone. A package
-under `devices/` is a device: sans-IO, it stands on `portable/` alone, and
+`devices/<device>/device` is a device: sans-IO, it stands on `portable/` alone, and
 only a chip's driver on its blocks and the chip's device models depend on
 it.
 

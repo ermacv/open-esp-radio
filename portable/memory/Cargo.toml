@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Audited buffer ownership boundaries for open ESP radio drivers"
 
 [dependencies]
-oer-portable-bounded = { path = "../../portable/bounded" }
+oer-portable-bounded = { path = "../bounded" }
 oer-portable-hand-over = { path = "../hand-over" }
 oer-portable-waker = { path = "../waker" }
 oer-portable-sync = { path = "../sync" }

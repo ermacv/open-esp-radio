@@ -4,12 +4,12 @@
 //!
 //! Values that depend on the explicit PHY parameter snapshot are derived
 //! here; the analog bus's whole transactions
-//! ([`oer_chips_esp32s31_ip_i2c_ana_mst`]) carry them.
+//! ([`oer_chips_esp32s31_ip_i2c_ana_mst_block`]) carry them.
 
 #![forbid(unsafe_code)]
 
 use super::{Address, analog_i2c};
-use oer_chips_esp32s31_ip_i2c_ana_mst::Request;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block::Request;
 use oer_portable_byte_registers::FieldValue;
 
 /// The byte `$address` as the analog bus routes it, built at compile time:
@@ -17,7 +17,7 @@ use oer_portable_byte_registers::FieldValue;
 macro_rules! byte {
     ($address:expr) => {
         const {
-            match oer_chips_esp32s31_ip_i2c_ana_mst::routed($address) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst_block::routed($address) {
                 Some(byte) => byte,
                 None => panic!("a host serves the byte's block"),
             }
@@ -31,7 +31,7 @@ macro_rules! byte {
 macro_rules! field_value {
     ($field:expr, $value:expr) => {
         const {
-            match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field($field) {
+            match oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field($field) {
                 Some(field) => match field.place($value) {
                     Some(value) => value,
                     None => panic!("the constant fits its analog field"),
@@ -44,7 +44,7 @@ macro_rules! field_value {
 use analog_i2c::bbpll::rstb_div_adc::AdcRateConfiguration as AdcRate;
 /// The BBPLL's ADC rate on its routed byte: its rates place without a refusal.
 const ADC_RATE: oer_portable_byte_registers::ByteField<Request, AdcRate> =
-    match oer_chips_esp32s31_ip_i2c_ana_mst::routed_field(
+    match oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field(
         analog_i2c::bbpll::rstb_div_adc::ADC_RATE_CONFIGURATION,
     ) {
         Some(field) => field,

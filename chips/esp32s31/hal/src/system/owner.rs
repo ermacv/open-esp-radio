@@ -43,14 +43,14 @@ pub(crate) mod sealed {
         /// The analog bus the PHY is lent with its registers.
         fn bus(
             &self,
-        ) -> &oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<
+        ) -> &oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
             <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2c,
             <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2cRam,
         >;
         /// The analog bus the PHY is lent with its registers.
         fn bus_mut(
             &mut self,
-        ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<
+        ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
             <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2c,
             <Self::Placement as crate::radio::phy::registers::RadioPlacement>::I2cRam,
         >;
@@ -296,11 +296,13 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
         (self.registers, self.restore)
     }
 
-    fn bus(&self) -> &oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus(&self) -> &oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         self.bus
     }
 
-    fn bus_mut(&mut self) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus_mut(
+        &mut self,
+    ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         self.bus
     }
 }
@@ -351,11 +353,13 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
         sealed::SharedPhyAccess::parts_mut(&mut self.hardware)
     }
 
-    fn bus(&self) -> &oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus(&self) -> &oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         sealed::SharedPhyAccess::bus(&self.hardware)
     }
 
-    fn bus_mut(&mut self) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus_mut(
+        &mut self,
+    ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         sealed::SharedPhyAccess::bus_mut(&mut self.hardware)
     }
 }
@@ -380,7 +384,7 @@ pub trait SensorAccess: SharedPhyAccess {
     fn read_temperature_dac<W: oer_portable_settle::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<u8, oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>>;
+    ) -> Result<u8, oer_chips_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 
     /// `dac` written into the sensor's DAC field over the access's bus,
     /// its wait `wait`.
@@ -392,7 +396,7 @@ pub trait SensorAccess: SharedPhyAccess {
         &mut self,
         dac: crate::peripherals::temperature_sensor::SensorDac,
         wait: W,
-    ) -> Result<(), oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>>;
+    ) -> Result<(), oer_chips_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 }
 
 impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
@@ -403,7 +407,7 @@ impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
     fn read_temperature_dac<W: oer_portable_settle::Wait>(
         &mut self,
         wait: W,
-    ) -> Result<u8, oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>> {
+    ) -> Result<u8, oer_chips_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
         self.sensor.read_dac(self.hardware.bus.master(), wait)
     }
 
@@ -411,7 +415,7 @@ impl<P: RadioPlacement> SensorAccess for SensedHardware<'_, P> {
         &mut self,
         dac: crate::peripherals::temperature_sensor::SensorDac,
         wait: W,
-    ) -> Result<(), oer_chips_esp32s31_ip_i2c_ana_mst::Fault<W::Exhausted>> {
+    ) -> Result<(), oer_chips_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
         self.sensor.write_dac(self.hardware.bus.master(), dac, wait)
     }
 }
@@ -448,7 +452,7 @@ pub(crate) fn phy_blocks_mut<A: SharedPhyAccess + ?Sized>(
 /// The analog bus the access is lent.
 pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
     access: &A,
-) -> &oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<
+) -> &oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
     <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2c,
     <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2cRam,
 > {
@@ -458,7 +462,7 @@ pub(crate) fn analog_bus<A: SharedPhyAccess + ?Sized>(
 /// The analog bus the access is lent.
 pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     access: &mut A,
-) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus<
+) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
     <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2c,
     <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2cRam,
 > {
@@ -543,7 +547,7 @@ impl RadioAccess {
         &'hal mut self,
         platform: &'hal mut P,
         radio: &'hal mut RadioDomain,
-        bus: &'hal mut oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus,
+        bus: &'hal mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus,
         sensor: crate::peripherals::temperature_sensor::TemperatureReader<'hal>,
         _phy: &'hal mut crate::radio::domain::PhyStateRight<crate::radio::domain::ChipPhy>,
     ) -> channel::RadioChannelHal<'hal, P> {

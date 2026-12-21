@@ -35,9 +35,9 @@
 #[cfg(test)]
 extern crate std;
 
-pub use oer_chips_esp32s31_ip_hp_sys_clkrst::CalibrationClock;
-pub use oer_chips_esp32s31_ip_timg::FrequencyCounter;
-use oer_chips_esp32s31_ip_timg::{Count, Mode};
+pub use oer_chips_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
+pub use oer_chips_esp32s31_ip_timg_block::FrequencyCounter;
+use oer_chips_esp32s31_ip_timg_block::{Count, Mode};
 use oer_chips_family_boot::{
     slow_clock::{Hertz, SlowClockFailure, SlowClockRate},
     wait::{BootDeadline, BootWait, WaitFailure},

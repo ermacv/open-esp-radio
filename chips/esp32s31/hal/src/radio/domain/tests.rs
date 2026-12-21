@@ -9,7 +9,7 @@ pub(super) fn radio_domain() -> RadioDomain {
 
 /// The analog bus of a host test's fictitious root: no test reaches a
 /// register through it.
-pub(super) fn host_bus() -> oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus {
+pub(super) fn host_bus() -> oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus {
     RadioPartitions::for_host_test().analog
 }
 

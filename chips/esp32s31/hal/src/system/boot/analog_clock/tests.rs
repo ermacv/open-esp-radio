@@ -101,7 +101,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     let deadline = BootDeadline::start(&clock, budget);
     {
         let mut bus = AnalogBus::new(
-            oer_chips_esp32s31_ip_i2c_ana_mst::AnalogBus::new(
+            oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
                 I2cAnaMst::host(&mut master).expect("memory holds the block"),
                 PhyI2cCommandRam::host(&mut command_memory).expect("memory holds the block"),
             ),

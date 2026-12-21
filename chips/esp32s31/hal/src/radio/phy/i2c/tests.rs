@@ -12,7 +12,7 @@ use super::{
     run_bluetooth_tx_power_control,
 };
 use crate::radio::phy::on_journal::{Hardware, on_journal, quiet};
-use oer_chips_esp32s31_ip_i2c_ana_mst as analog_bus;
+use oer_chips_esp32s31_ip_i2c_ana_mst_block as analog_bus;
 use oer_chips_esp32s31_testing_models::analog_bus::{
     AnalogAsWritten, AnalogMaster, HostScript, OnTheBus, bus_view,
 };

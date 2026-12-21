@@ -1,5 +1,5 @@
 [package]
-name = "oer-devices-ap-octal-psram"
+name = "oer-devices-ap-octal-psram-device"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,12 +10,12 @@ description = "The AP Memory octal PSRAM die: its mode registers and commands, a
 readme = "README.md"
 
 [dependencies]
-oer-portable-bounded = { path = "../../portable/bounded" }
-oer-portable-byte-registers = { path = "../../portable/byte-registers" }
-oer-portable-command-port = { path = "../../portable/command-port" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-byte-registers = { path = "../../../portable/byte-registers" }
+oer-portable-command-port = { path = "../../../portable/command-port" }
 
 [build-dependencies]
-oer-tools-registers-shape = { path = "../../tools/registers/shape" }
+oer-tools-registers-shape = { path = "../../../tools/registers/shape" }
 
 [lints]
 workspace = true
