@@ -40,14 +40,13 @@ impl BootProfile for S31 {
     type Brownout = oer_chips_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
-    // The interim adapter of tasks/711 slice 1: the flash's slice removes
-    // it.
     type Clock = boot::BootClockTree;
+    type FlashKeeper = oer_chips_esp32s31_drivers_flash::Keeper;
     type Active =
         oer_chips_esp32s31_ip_pmu_block::ActivePower<oer_chips_esp32s31_ip_pmu_block::Plls>;
     type Psram = boot::PsramParts;
     type Cache = boot::CacheRegisters;
-    type Flash = boot::FlashRegisters;
+    type Flash = oer_chips_esp32s31_drivers_flash::Flash;
     type FlashReader = oer_chips_esp32s31_drivers_flash::BootReader;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
@@ -66,7 +65,7 @@ impl BootProfile for S31 {
     const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
     const SECONDARY_FETCH_WAITS: boot::SuspendWaits = boot::SUSPEND_WAITS;
 
-    fn timings() -> &'static [boot::FlashTimingCandidate] {
+    fn timings() -> &'static [oer_chips_esp32s31_drivers_flash::InputTiming] {
         &boot::FLASH_TIMING_CANDIDATES
     }
     fn flash_geometry(capacity: u32) -> boot::FlashGeometry {
@@ -106,11 +105,14 @@ impl BootProfile for S31 {
             active: active_power,
             psram,
             cache,
-            flash,
+            flash: oer_chips_esp32s31_drivers_flash::Flash::new(flash.controller, flash.port),
             flash_window,
             watchdogs: (main_watchdog0, rtc_watchdog, super_watchdog),
             slow_clock: (frequency_counter, calibration_clock),
         }
+    }
+    fn flash_keeper(clock: &mut Self::Clock) -> &mut Self::FlashKeeper {
+        &mut clock.clocks
     }
     fn install_console(console: Self::Console) -> Result<(), &'static str> {
         usb_serial_jtag::install(console).map_err(|_| "console-installed")

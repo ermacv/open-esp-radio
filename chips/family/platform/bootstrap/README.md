@@ -28,11 +28,14 @@ The root only splits owners. The runner installs the console and starts the
 initial bounded timer latch check before creating the common boot deadline.
 It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
 takes over watchdogs with RTC still armed, applies brownout policy, takes
-the flash controllers (`flash::take`: the flash clock and the chip-select
-times compared with the chip's wanted ones and, where one differs, both
-written under a suspended fetch, so the flash leaves any PLL before one is
-set up), brings up the CPU PLL and PSRAM, stages and checks CRCs, tunes
-flash from the take's clock, publishes code,
+the flash controllers (`flash::take`: the chip's flash driver compares the
+controllers' words with its set-up and the flash clock with the start's;
+under one suspended fetch, controllers that differ are reset and set up and
+a clock that differs is written, so the flash leaves any PLL before one is
+set up; `OER_BOOT flash-start=<kept|set-up> flash-clock=<kept|set-up>`
+says which), brings up the CPU PLL and PSRAM, stages and checks CRCs, tunes
+flash from the take's clock (a sweep that fails sets the controllers up
+again, their reset first, and writes the start's clock), publishes code,
 opens the instruction bus of each secondary hart the runtime's header names
 as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)
@@ -43,8 +46,9 @@ All waits keep their existing bounds under the same boot budget.
 
 The boot reads the flash through the chip's driver (on the S31,
 `drivers/flash` on the flash's command port, `ip/spi1-mem-c`), the
-binding's `BootProfile::FlashReader`: the flash owner lends it its command
-port's block for each read, and it runs the flash's read in the mode the
+binding's `BootProfile::FlashReader`: the flash driver
+(`BootProfile::Flash`) lends it its command port's block for each read,
+and it runs the flash's read in the mode the
 ROM reads the first image in, a fact of the chip, as an
 `oer-portable-command-port` transaction.
 

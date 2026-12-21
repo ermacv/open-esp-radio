@@ -1201,6 +1201,7 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/lp-wdt/block", Role::Ip),
     ("chips/esp32s31/ip/memspi2/block", Role::Ip),
     ("chips/esp32s31/ip/memspi3/block", Role::Ip),
+    ("chips/esp32s31/ip/spi-mem-c/block", Role::Ip),
     ("chips/esp32s31/ip/spi1-mem-c/block", Role::Ip),
     ("chips/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
@@ -6128,7 +6129,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("FetchSuspendRegisters::lock_done", SAMPLED_BIT),
     ("FetchSuspendRegisters::preload_done", SAMPLED_BIT),
     ("FetchSuspendRegisters::sync_done", SAMPLED_BIT),
-    ("FlashReader::status_sends_mode_bits", SAMPLED_BIT),
     ("FramePort::is_fault", PHASE_C),
     (
         "FramePort::is_final",

@@ -79,12 +79,14 @@ pub fn cpu_clock_started<C: EarlyText>(start: &'static str) {
     print::<C>("\r\n");
 }
 
-/// Print the flash owner's `OER_BOOT` line: whether its take kept the
-/// flash clock and chip-select times it found or wrote its own.
+/// Print the flash driver's `OER_BOOT` line: whether its take kept the
+/// controllers' set-up and the flash clock it found, or set each up.
 #[cfg(target_arch = "riscv32")]
 pub fn flash_started<C: EarlyText>(start: oer_chips_family_boot::flash::FlashStart) {
     print::<C>("OER_BOOT flash-start=");
-    print::<C>(start.word());
+    print::<C>(start.controllers.start());
+    print::<C>(" flash-clock=");
+    print::<C>(start.clock.start());
     print::<C>("\r\n");
 }
 

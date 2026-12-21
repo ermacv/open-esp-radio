@@ -63,6 +63,7 @@ regions! {
     modem_pwr,
     modem_syscon,
     pmu,
+    spi0,
     spi1,
     timg0,
     timg1,

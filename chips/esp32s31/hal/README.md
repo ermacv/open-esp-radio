@@ -119,7 +119,10 @@ The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
 devices (`PsramParts`: the cache's controller, the command port, the pads and
 the PSRAM MMU, each of its IP block), and the PSRAM's driver
 (`chips/esp32s31/drivers/psram`) brings the PSRAM up, maps it and lends its
-bytes once. The flash and PSRAM windows and the MMU's page are the chip
+bytes once. It keeps no flash owner either: the root hands the bootstrap
+the flash's two controllers (`boot::FlashParts`: the cache-side controller
+with the flash MMU, and the command port, each of its IP block), which the
+flash's driver (`chips/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the chip
 knowledge's render of the facts (`oer-chips-esp32s31-knowledge`'s
 `memory`), which the HAL's `system::memory::map` gives as layout regions.
 
@@ -209,9 +212,9 @@ runner lends that to the brownout's driver, which takes the master from it
 (`AnalogBusOn::master`), and to the memory PLL's owner. `AnalogBusOn` (and the master) implement the family's field port
 (`analog::FieldBus`) by the bus's field write, each of its waits a poll of
 the user's wait under the deadline; the bus itself names nothing of the
-boot. The memory PLL's owner (`boot::BootClockTree`, the interim adapter of the
-clock tree's IP devices to the family's flash and memory-clock ports, until
-the flash's and the PSRAM's own drivers stand on those devices) writes
+boot. The memory PLL's owner (`boot::BootClockTree`, the clock tree's IP
+devices, which the bootstrap lends to the CPU clock's, the PSRAM's and the
+flash's drivers) writes
 `boot::MEMORY_PLL_IR_CAL_EXT_CAP` (3) through it before the PLL is powered. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
 live in `oer-chips-esp32s31-drivers-brownout`; the chip's waits,

@@ -14,9 +14,9 @@ use crate::{
     Access, BootFailure, FlashFailure, WaitFailure,
     cache::{FetchSuspendRegisters, SuspendWaits},
     flash::{
-        FlashClockRegisters, FlashGeometry, FlashPort, FlashReader, FlashStart, FlashTiming,
-        FlashTimingRegisters, StartOwners, TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TuningOwners,
-        TuningRegion, TuningWaits, XipWindow, page_count, read, select_window, take, tune,
+        FlashDriver, FlashGeometry, FlashPort, FlashReader, FlashStart, FlashTiming, StartOwners,
+        TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TimedReads, TuningOwners, TuningRegion,
+        TuningWaits, Words, XipWindow, page_count, read, select_window, take, tune,
     },
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -83,13 +83,13 @@ enum Op {
     Read(u32, u32),
     SelectClock,
     SelectInput,
-    Apply(u8, bool),
-    RestoreClock,
-    RestoreTiming,
+    Apply(u8, TimedReads),
     Suspend,
     Resume,
-    StartClock(u8),
-    StartChipSelect(u8),
+    /// The controllers' one set-up, their reset first.
+    SetUpControllers,
+    /// The start's flash clock, written.
+    StartClock,
 }
 
 /// The flash, its controllers, its clock and the cache's fetch, one model
@@ -99,7 +99,6 @@ enum Op {
 struct Model {
     clock: Rc<VirtualClock>,
     memory: Vec<u32>,
-    status_mode_bits: bool,
     log: Vec<Op>,
     takes: Option<Duration>,
     running_until: Option<Instant>,
@@ -118,8 +117,8 @@ struct Model {
     fail_resuspend: bool,
     /// The flash clock's source: 0 is the take's.
     start_clock: u8,
-    /// The chip-select times: 0 are the take's.
-    chip_select: u8,
+    /// The controllers' words: 0 are their set-up's.
+    controllers: u8,
 }
 
 impl Model {
@@ -139,7 +138,6 @@ fn model(clock: &Rc<VirtualClock>) -> Shared {
     Rc::new(RefCell::new(Model {
         clock: Rc::clone(clock),
         memory,
-        status_mode_bits: false,
         log: Vec::new(),
         takes: Some(Duration::from_micros(2)),
         running_until: None,
@@ -155,7 +153,7 @@ fn model(clock: &Rc<VirtualClock>) -> Shared {
         suspends: 0,
         fail_resuspend: false,
         start_clock: 0,
-        chip_select: 0,
+        controllers: 0,
     }))
 }
 
@@ -271,85 +269,65 @@ impl FlashReader for Reader {
             data: Data::In { last_bit },
         }
     }
-
-    fn status_sends_mode_bits(block: &Shared) -> bool {
-        block.borrow().status_mode_bits
-    }
 }
 
-impl FlashTimingRegisters for Port {
-    type ChipSelect = u8;
-    const START_CHIP_SELECT: u8 = 0;
-    fn chip_select(&self, _: Access<'_>) -> u8 {
-        self.0.borrow().chip_select
-    }
-    fn set_chip_select(&mut self, _: Access<'_>, times: u8) {
-        let mut model = self.0.borrow_mut();
-        assert!(
-            model.fetch_suspended,
-            "the chip-select times change with fetch running"
-        );
-        model.log.push(Op::StartChipSelect(times));
-        model.chip_select = times;
-    }
+/// The keeper of the flash clock and of the controllers' reset.
+struct FlashClock(Shared);
+
+fn found(equal: bool) -> Words {
+    if equal { Words::Equal } else { Words::Differs }
+}
+
+impl FlashDriver<FlashClock> for Port {
     type Timing = u8;
-    type Saved = ();
-    fn save_timing(&self, _: Access<'_>) {}
-    fn select_tuning_input(&mut self, _: Access<'_>) {
-        self.0.borrow_mut().log.push(Op::SelectInput);
+
+    fn controllers(&self, _: Access<'_>) -> Words {
+        found(self.0.borrow().controllers == 0)
     }
-    fn apply_timing(&mut self, _: Access<'_>, timing: u8, cache: bool) {
-        let mut model = self.0.borrow_mut();
-        model.log.push(Op::Apply(timing, cache));
-        model.port_timing = Some(timing);
-        if cache {
-            model.cache_timing = Some(timing);
-        }
-    }
-    fn restore_timing(&mut self, _: Access<'_>, (): ()) {
+
+    fn set_up_controllers(&mut self, _: Access<'_>, _: &mut FlashClock) {
         let mut model = self.0.borrow_mut();
         assert!(
             model.fetch_suspended,
-            "the timing changes with fetch running"
+            "the controllers are reset with fetch running"
         );
-        model.log.push(Op::RestoreTiming);
+        model.log.push(Op::SetUpControllers);
+        model.controllers = 0;
+        // The reset clears the input timing.
         model.port_timing = None;
         model.cache_timing = None;
     }
-}
 
-struct FlashClock(Shared);
-
-impl FlashClockRegisters for FlashClock {
-    type Start = u8;
-    const START: u8 = 0;
-    fn start_clock(&self, _: Access<'_>) -> u8 {
-        self.0.borrow().start_clock
+    fn start_clock(keeper: &FlashClock, _: Access<'_>) -> Words {
+        let model = keeper.0.borrow();
+        found(model.start_clock == 0 && !model.tuned_clock)
     }
-    fn set_start_clock(&mut self, _: Access<'_>, start: u8) {
-        let mut model = self.0.borrow_mut();
+
+    fn set_start_clock(keeper: &mut FlashClock, _: Access<'_>) {
+        let mut model = keeper.0.borrow_mut();
         assert!(
             model.fetch_suspended,
             "the clock changes with fetch running"
         );
-        model.log.push(Op::StartClock(start));
-        model.start_clock = start;
+        model.log.push(Op::StartClock);
+        model.start_clock = 0;
+        model.tuned_clock = false;
     }
-    type Saved = ();
-    fn save_clock(&self, _: Access<'_>) {}
-    fn select_tuning_clock(&mut self, _: Access<'_>) {
-        let mut model = self.0.borrow_mut();
+
+    fn select_tuning_clock(&mut self, _: Access<'_>, keeper: &mut FlashClock) {
+        let mut model = keeper.0.borrow_mut();
         model.log.push(Op::SelectClock);
         model.tuned_clock = true;
+        model.log.push(Op::SelectInput);
     }
-    fn restore_clock(&mut self, _: Access<'_>, (): ()) {
+
+    fn apply_timing(&mut self, _: Access<'_>, timing: u8, reads: TimedReads) {
         let mut model = self.0.borrow_mut();
-        assert!(
-            model.fetch_suspended,
-            "the clock changes with fetch running"
-        );
-        model.log.push(Op::RestoreClock);
-        model.tuned_clock = false;
+        model.log.push(Op::Apply(timing, reads));
+        model.port_timing = Some(timing);
+        if reads == TimedReads::CommandPortAndCache {
+            model.cache_timing = Some(timing);
+        }
     }
 }
 
@@ -463,7 +441,7 @@ fn a_read_sends_the_boot_s_read_once_per_sixty_four_bytes() {
 }
 
 #[test]
-fn a_read_outside_the_flash_misaligned_or_with_status_mode_bits_writes_nothing() {
+fn a_read_outside_the_flash_or_misaligned_writes_nothing() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
     assert_eq!(
@@ -477,11 +455,6 @@ fn a_read_outside_the_flash_misaligned_or_with_status_mode_bits_writes_nothing()
     assert_eq!(
         read_words(&model, u32::MAX - 3, 2),
         Err(BootFailure::Flash(FlashFailure::OutsideFlash))
-    );
-    model.borrow_mut().status_mode_bits = true;
-    assert_eq!(
-        read_words(&model, 0, 1),
-        Err(BootFailure::Flash(FlashFailure::StatusModeBits))
     );
     assert_eq!(ops(&model), []);
 }
@@ -600,7 +573,7 @@ fn tune_with_xip(
     tune::<Reader, _, _, _, _, _>(
         TuningOwners {
             flash: &mut port,
-            clock: &mut flash_clock,
+            keeper: &mut flash_clock,
             cache: &mut fetch,
             xip,
         },
@@ -636,11 +609,19 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
     );
     let ops = without_reads(&ops(&model));
     let mut expected = vec![Op::Suspend, Op::SelectClock, Op::SelectInput];
-    expected.extend(TIMINGS.iter().map(|&timing| Op::Apply(timing, false)));
+    expected.extend(
+        TIMINGS
+            .iter()
+            .map(|&timing| Op::Apply(timing, TimedReads::CommandPort)),
+    );
     for candidate in 3..=8 {
-        expected.extend([Op::Apply(candidate, true), Op::Resume, Op::Suspend]);
+        expected.extend([
+            Op::Apply(candidate, TimedReads::CommandPortAndCache),
+            Op::Resume,
+            Op::Suspend,
+        ]);
     }
-    expected.extend([Op::Apply(6, true), Op::Resume]);
+    expected.extend([Op::Apply(6, TimedReads::CommandPortAndCache), Op::Resume]);
     assert_eq!(ops, expected);
     let model = model.borrow();
     assert!(!model.fetch_suspended);
@@ -652,7 +633,7 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
 }
 
 #[test]
-fn no_stable_window_restores_the_clock_and_the_timing_and_resumes_fetch() {
+fn no_stable_window_sets_the_controllers_up_again_and_the_start_s_clock_and_resumes_fetch() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
     model.borrow_mut().direct_good = 0b11;
@@ -664,12 +645,16 @@ fn no_stable_window_restores_the_clock_and_the_timing_and_resumes_fetch() {
     let ops = without_reads(&ops(&model));
     assert_eq!(
         &ops[ops.len() - 3..],
-        [Op::RestoreClock, Op::RestoreTiming, Op::Resume]
+        [Op::SetUpControllers, Op::StartClock, Op::Resume]
     );
     let model = model.borrow();
     assert!(!model.fetch_suspended);
     assert!(!model.tuned_clock);
-    assert_eq!(model.cache_timing, None);
+    assert_eq!(
+        (model.port_timing, model.cache_timing),
+        (None, None),
+        "the reset cleared every candidate's timing"
+    );
 }
 
 #[test]
@@ -696,7 +681,7 @@ fn a_page_that_reads_back_otherwise_at_the_chosen_timing_rolls_back() {
         tune::<Reader, _, _, _, _, _>(
             TuningOwners {
                 flash: &mut port,
-                clock: &mut flash_clock,
+                keeper: &mut flash_clock,
                 cache: &mut fetch,
                 xip: &xip,
             },
@@ -712,7 +697,12 @@ fn a_page_that_reads_back_otherwise_at_the_chosen_timing_rolls_back() {
     let ops = without_reads(&ops(&model));
     assert_eq!(
         &ops[ops.len() - 4..],
-        [Op::Suspend, Op::RestoreClock, Op::RestoreTiming, Op::Resume]
+        [
+            Op::Suspend,
+            Op::SetUpControllers,
+            Op::StartClock,
+            Op::Resume
+        ]
     );
     assert!(!model.borrow().tuned_clock);
 }
@@ -771,7 +761,12 @@ fn a_refused_xip_read_preserves_its_bounds_and_rolls_back_both_sweep_phases() {
         let ops = without_reads(&ops(&model));
         assert_eq!(
             &ops[ops.len() - 4..],
-            [Op::Suspend, Op::RestoreClock, Op::RestoreTiming, Op::Resume]
+            [
+                Op::Suspend,
+                Op::SetUpControllers,
+                Op::StartClock,
+                Op::Resume
+            ]
         );
         let model = model.borrow();
         assert!(!model.tuned_clock);
@@ -796,7 +791,7 @@ fn a_region_without_a_page_per_candidate_and_three_more_is_refused_unswept() {
 }
 
 #[test]
-fn a_rollback_that_cannot_suspend_fetch_again_leaves_the_clock_and_the_timing_and_fails() {
+fn a_rollback_that_cannot_suspend_fetch_again_leaves_the_clock_and_the_controllers_and_fails() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
     model.borrow_mut().direct_good = 0xfff;
@@ -811,7 +806,7 @@ fn a_rollback_that_cannot_suspend_fetch_again_leaves_the_clock_and_the_timing_an
     let ops = without_reads(&ops(&model));
     assert!(
         !ops.iter()
-            .any(|op| matches!(op, Op::RestoreClock | Op::RestoreTiming)),
+            .any(|op| matches!(op, Op::SetUpControllers | Op::StartClock)),
         "{ops:?}"
     );
     let model = model.borrow();
@@ -826,7 +821,7 @@ fn take_on(model: &Shared) -> Result<FlashStart, BootFailure> {
     take(
         StartOwners {
             flash: &mut Port(Rc::clone(model)),
-            clock: &mut FlashClock(Rc::clone(model)),
+            keeper: &mut FlashClock(Rc::clone(model)),
             cache: &mut Fetch(Rc::clone(model)),
         },
         SUSPEND,
@@ -834,47 +829,61 @@ fn take_on(model: &Shared) -> Result<FlashStart, BootFailure> {
     )
 }
 
+const KEPT: FlashStart = FlashStart {
+    controllers: Words::Equal,
+    clock: Words::Equal,
+};
+
 #[test]
-fn a_take_that_finds_its_clock_and_chip_select_writes_nothing() {
+fn a_take_that_finds_its_controllers_and_its_clock_writes_nothing() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
-    assert_eq!(take_on(&model), Ok(FlashStart::Kept));
+    assert_eq!(take_on(&model), Ok(KEPT));
     assert_eq!(ops(&model), []);
 }
 
 #[test]
-fn a_take_that_finds_either_word_otherwise_writes_both_under_a_suspended_fetch() {
-    for (found_clock, found_chip_select) in [(2, 0), (0, 3), (2, 3)] {
+fn a_take_sets_up_what_it_finds_otherwise_and_that_alone_under_one_suspended_fetch() {
+    for (found_clock, found_controllers, written) in [
+        (2, 0, &[Op::StartClock][..]),
+        (0, 3, &[Op::SetUpControllers][..]),
+        (2, 3, &[Op::SetUpControllers, Op::StartClock][..]),
+    ] {
         let clock = Rc::new(VirtualClock::new());
         let model = model(&clock);
         {
             let mut model = model.borrow_mut();
             model.start_clock = found_clock;
-            model.chip_select = found_chip_select;
+            model.controllers = found_controllers;
         }
-        assert_eq!(take_on(&model), Ok(FlashStart::SetUp));
+        assert_eq!(
+            take_on(&model),
+            Ok(FlashStart {
+                controllers: found(found_controllers == 0),
+                clock: found(found_clock == 0),
+            })
+        );
+        let mut expected = vec![Op::Suspend];
+        expected.extend_from_slice(written);
+        expected.push(Op::Resume);
         assert_eq!(
             ops(&model),
-            [
-                Op::Suspend,
-                Op::StartClock(0),
-                Op::StartChipSelect(0),
-                Op::Resume,
-            ],
-            "found clock {found_clock}, chip select {found_chip_select}"
+            expected,
+            "found clock {found_clock}, controllers {found_controllers}"
         );
         assert!(!model.borrow().fetch_suspended);
-        assert_eq!(take_on(&model), Ok(FlashStart::Kept), "a second take");
+        assert_eq!(take_on(&model), Ok(KEPT), "a second take");
     }
 }
 
 #[test]
-fn a_take_whose_fetch_will_not_suspend_writes_neither_word_and_fails() {
+fn a_take_whose_fetch_will_not_suspend_writes_nothing_and_fails() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
     {
         let mut model = model.borrow_mut();
         model.start_clock = 2;
+        model.controllers = 3;
         // The next suspension counts as a second one, whose sync never ends.
         model.suspends = 1;
         model.fail_resuspend = true;
@@ -886,8 +895,15 @@ fn a_take_whose_fetch_will_not_suspend_writes_neither_word_and_fails() {
     assert!(
         !ops(&model)
             .iter()
-            .any(|op| matches!(op, Op::StartClock(_) | Op::StartChipSelect(_)))
+            .any(|op| matches!(op, Op::SetUpControllers | Op::StartClock))
     );
-    assert!(!model.borrow().fetch_suspended);
-    assert_eq!(model.borrow().start_clock, 2);
+    let model = model.borrow();
+    assert!(!model.fetch_suspended);
+    assert_eq!((model.start_clock, model.controllers), (2, 3));
+}
+
+#[test]
+fn the_boot_line_s_word_names_what_the_take_did_with_what_it_found() {
+    assert_eq!(Words::Equal.start(), "kept");
+    assert_eq!(Words::Differs.start(), "set-up");
 }

@@ -1,0 +1,21 @@
+[package]
+name = "oer-chips-esp32s31-ip-spi-mem-c-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+description = "ESP32-S31 IP block: the flash's cache-side controller (SPI0), the read the cache reaches the flash by, its half of the flash's input timing, and the flash MMU"
+
+[dependencies]
+oer-chips-esp32s31-pac = { path = "../../../pac" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-portable-command-port = { path = "../../../../../portable/command-port" }
+oer-portable-mmio = { path = "../../../../../portable/mmio" }
+
+[dev-dependencies]
+oer-devices-spi-nor-flash-device = { path = "../../../../../devices/spi-nor-flash/device" }
+oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

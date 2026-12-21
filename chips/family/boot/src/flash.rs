@@ -15,11 +15,14 @@
 //! `components/esp_hal_mspi/spi_flash_hal_common.inc:239-252` (one read:
 //! address, input length, start, completion, data).
 //!
-//! **Take.** Before any owner sets up a PLL, the flash owner compares the
-//! flash clock and the chip-select times with the ones it wants and,
-//! where one differs, writes both under a suspended fetch ([`take`]): the
-//! sweep then starts from one clock and one chip-select setting, whatever
-//! stage ran before.
+//! **Take.** Before any owner sets up a PLL, the chip's flash driver
+//! ([`FlashDriver`]) compares the words of the flash's controllers with
+//! its set-up, and the flash clock with the start's ([`take`]). Equal,
+//! nothing is written. Controllers that differ are set up once, their
+//! reset first; a clock that differs is written. Both happen under one
+//! suspended fetch, so the sweep starts from one set-up and one clock,
+//! whatever stage ran before. The controllers' reset clears the input
+//! timing an earlier stage left; the sweep follows it.
 //!
 //! **Timing sweep.** The flash clock moves to the sweep's rate, and each
 //! candidate timing must read back what the boot read at the take's
@@ -27,12 +30,13 @@
 //! whole untouched XIP page through the cache. The candidate in the middle
 //! of the longest run of at least three that pass both (the first on a
 //! tie) is applied; the remaining pages must then read back through the
-//! cache. Any failure restores every timing word and the clock under a
-//! suspended fetch, then fails the boot: nothing falls back to the
-//! take's clock. Where fetch cannot be suspended again, nothing is
-//! restored and the boot fails as `RollbackUnsuspended`. Each XIP page is
-//! read once, cold, because a rejected candidate can leave corrupted lines
-//! in the cache.
+//! cache. Any failure sets the controllers up again, their reset first,
+//! and writes the start's clock under a suspended fetch, then fails the
+//! boot: nothing is kept from before the sweep to be written back, and
+//! nothing falls back to the take's clock. Where fetch cannot be
+//! suspended again, nothing is written and the boot fails as
+//! `RollbackUnsuspended`. Each XIP page is read once, cold, because a
+//! rejected candidate can leave corrupted lines in the cache.
 //!
 //! SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/timing.rs:183-383` (the
 //! sweep) and `esp-hal/src/flash/tuning.rs:6-53` (`page_count`,
@@ -87,10 +91,6 @@ pub trait FlashReader {
     /// read in the mode the chip's ROM reads the first image in, which
     /// the stages after it keep (a fact of the chip, at compile time).
     fn read(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transaction<Self::Mode>;
-    /// Whether `block` sends continuous-mode bits from its status word, as
-    /// an earlier stage left it; the boot's read sends them in the address
-    /// phase instead.
-    fn status_sends_mode_bits(block: &Self::Block) -> bool;
 }
 
 /// Why a flash read or the flash timing was refused.
@@ -100,8 +100,6 @@ pub enum FlashFailure {
     Misaligned,
     /// The read reaches past the flash.
     OutsideFlash,
-    /// The controller sends continuous-mode bits from its status word.
-    StatusModeBits,
     /// The tuning region is misaligned, too small or outside the flash, or
     /// the candidates are none or more than sixteen.
     TuningRegion,
@@ -116,7 +114,7 @@ pub enum FlashFailure {
     /// A page read back otherwise through the cache at the chosen timing.
     CacheMismatch,
     /// The sweep failed and fetch could not be suspended again to roll it
-    /// back: the clock and the timing stay at the sweep's.
+    /// back: the clock and the controllers stay at the sweep's.
     RollbackUnsuspended,
 }
 
@@ -126,7 +124,6 @@ impl FlashFailure {
         match self {
             Self::Misaligned => "flash-misaligned",
             Self::OutsideFlash => "flash-outside",
-            Self::StatusModeBits => "flash-status-mode-bits",
             Self::TuningRegion => "flash-tuning-region",
             Self::ScratchTooSmall => "flash-tuning-scratch",
             Self::ScratchClaimed => "flash-tuning-scratch-claimed",
@@ -140,7 +137,9 @@ impl FlashFailure {
 
 /// Read `destination.len()` words of flash from `address` through
 /// `owner`'s command port, by `R`, each transaction run under `wait`
-/// within `deadline`.
+/// within `deadline`. The take ran before it: the controller sends no
+/// continuous-mode bits from its status word, which the read sends in its
+/// address phase.
 pub fn read<R, F, C>(
     owner: &mut F,
     flash: FlashGeometry,
@@ -167,11 +166,7 @@ where
     {
         return Err(FlashFailure::OutsideFlash.into());
     }
-    let block = owner.command_port(Access::new());
-    if R::status_sends_mode_bits(block) {
-        return Err(FlashFailure::StatusModeBits.into());
-    }
-    let mut port = R::port(block, deadline);
+    let mut port = R::port(owner.command_port(Access::new()), deadline);
     let mut chunk_address = address;
     let mut words = destination.iter_mut();
     // The loop runs while the chunk's last word is a word of a chunk: with
@@ -193,92 +188,86 @@ where
     Ok(())
 }
 
-/// The flash clock's words the owner's take sets and the sweep moves and
-/// restores.
-pub trait FlashClockRegisters {
-    /// The flash clock's source and divider.
-    type Start: Copy + Eq;
-    /// The clock the take wants: a source no PLL drives, so that the CPU
-    /// clock's set-up does not reach the flash.
-    const START: Self::Start;
-    /// The clock as it reads now.
-    fn start_clock(&self, access: Access<'_>) -> Self::Start;
-    /// Write `start`.
-    fn set_start_clock(&mut self, access: Access<'_>, start: Self::Start);
-    /// The words as they read before the sweep.
-    type Saved: Copy;
-    /// Read the words.
-    fn save_clock(&self, access: Access<'_>) -> Self::Saved;
-    /// Move the flash clock to the sweep's rate.
-    fn select_tuning_clock(&mut self, access: Access<'_>);
-    /// Write the words back.
-    fn restore_clock(&mut self, access: Access<'_>, saved: Self::Saved);
-}
-
-/// The controllers' input timing words, and the cache's controller's
-/// chip-select times.
-pub trait FlashTimingRegisters {
-    /// The cache's controller's chip-select setup and hold.
-    type ChipSelect: Copy + Eq;
-    /// The chip-select times the take wants.
-    const START_CHIP_SELECT: Self::ChipSelect;
-    /// The chip-select times as they read now.
-    fn chip_select(&self, access: Access<'_>) -> Self::ChipSelect;
-    /// Write `times`.
-    fn set_chip_select(&mut self, access: Access<'_>, times: Self::ChipSelect);
-    /// One candidate timing.
-    type Timing: Copy;
-    /// The words as they read before the sweep.
-    type Saved: Copy;
-    /// Read the words.
-    fn save_timing(&self, access: Access<'_>) -> Self::Saved;
-    /// Move the controllers to the sweep's clock (dummy input on the
-    /// controller's clock).
-    fn select_tuning_input(&mut self, access: Access<'_>);
-    /// Apply `timing` to the command port, and to the cache's reads too
-    /// when `cache` is set, and latch it.
-    fn apply_timing(&mut self, access: Access<'_>, timing: Self::Timing, cache: bool);
-    /// Write the words back and latch them.
-    fn restore_timing(&mut self, access: Access<'_>, saved: Self::Saved);
-}
-
-/// What the flash owner found at its take and did.
+/// What a compare of words with the ones wanted found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlashStart {
-    /// The clock and the chip-select times were the wanted ones: nothing
-    /// was written.
-    Kept,
-    /// A word differed: the one set-up wrote both.
-    SetUp,
+pub enum Words {
+    /// Every word reads as wanted.
+    Equal,
+    /// A word reads otherwise.
+    Differs,
 }
 
-impl FlashStart {
-    /// The word of the boot line.
-    pub const fn word(self) -> &'static str {
+impl Words {
+    /// The word of the boot line for what the take did with what it
+    /// found: equal words kept, others set up.
+    pub const fn start(self) -> &'static str {
         match self {
-            Self::Kept => "kept",
-            Self::SetUp => "set-up",
+            Self::Equal => "kept",
+            Self::Differs => "set-up",
         }
     }
 }
 
-/// The owners the flash owner's take reaches.
+/// Whose reads a candidate timing is applied to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TimedReads {
+    /// The command port's alone.
+    CommandPort,
+    /// The command port's and the cache's.
+    CommandPortAndCache,
+}
+
+/// The chip's flash driver, as the take and the sweep use it: the owner
+/// of the flash's controllers, lent `Keeper`, the keeper of their clock
+/// and of their reset.
+pub trait FlashDriver<Keeper> {
+    /// One candidate timing.
+    type Timing: Copy;
+    /// Whether every word of the controllers' set-up reads as the set-up
+    /// writes it. It writes nothing.
+    fn controllers(&self, access: Access<'_>) -> Words;
+    /// The controllers' one set-up: their reset, which `keeper` lends,
+    /// then each controller's words. The reset clears the input timing.
+    fn set_up_controllers(&mut self, access: Access<'_>, keeper: &mut Keeper);
+    /// Whether the flash clock is the start's: a source no PLL drives, so
+    /// that the CPU clock's set-up does not reach the flash. It writes
+    /// nothing.
+    fn start_clock(keeper: &Keeper, access: Access<'_>) -> Words;
+    /// Write the start's flash clock.
+    fn set_start_clock(keeper: &mut Keeper, access: Access<'_>);
+    /// Move the flash clock, then the controllers, to the sweep's rate
+    /// (dummy input on the controller's clock).
+    fn select_tuning_clock(&mut self, access: Access<'_>, keeper: &mut Keeper);
+    /// Apply `timing` to `reads`, and latch it.
+    fn apply_timing(&mut self, access: Access<'_>, timing: Self::Timing, reads: TimedReads);
+}
+
+/// What the take found, and so did: the controllers and the flash clock,
+/// each kept where its words were equal and set up where they differed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlashStart {
+    /// The controllers' set-up words.
+    pub controllers: Words,
+    /// The flash clock.
+    pub clock: Words,
+}
+
+/// The owners the take reaches: the flash driver, the keeper it is lent
+/// and the instruction-fetch suspension.
 pub struct StartOwners<'a, F, K, S> {
     pub flash: &'a mut F,
-    pub clock: &'a mut K,
+    pub keeper: &'a mut K,
     pub cache: &'a mut S,
 }
 
 /// Take the flash controllers as an earlier stage left them running, with
 /// the cache fetching this image's code through them.
 ///
-/// The take compares the flash clock and the chip-select times with the
-/// wanted ones, [`FlashClockRegisters::START`] and
-/// [`FlashTimingRegisters::START_CHIP_SELECT`]. Equal, it writes nothing.
-/// Different, it writes both under a suspended instruction fetch, whichever
-/// differed. The controllers are not reset: the cache fetches through them,
-/// and a reset would drop the cache side's read mode and the timing an
-/// earlier stage set.
+/// The take compares the controllers' words with their set-up and the
+/// flash clock with the start's. Equal, it writes nothing. Different, it
+/// suspends instruction fetch once and, under it, sets the controllers up
+/// (their reset first) where they differed and writes the clock where it
+/// differed.
 ///
 /// The caller runs from internal SRAM, before any owner sets up a PLL the
 /// flash clock may come from.
@@ -288,26 +277,31 @@ pub fn take<F, K, S, C>(
     deadline: &BootDeadline<'_, C>,
 ) -> Result<FlashStart, BootFailure>
 where
-    F: FlashTimingRegisters,
-    K: FlashClockRegisters,
+    F: FlashDriver<K>,
     S: FetchSuspendRegisters,
     C: Clock + ?Sized,
 {
     let StartOwners {
         flash,
-        clock,
+        keeper,
         cache,
     } = owners;
-    if clock.start_clock(Access::new()) == K::START
-        && flash.chip_select(Access::new()) == F::START_CHIP_SELECT
-    {
-        return Ok(FlashStart::Kept);
+    let start = FlashStart {
+        controllers: flash.controllers(Access::new()),
+        clock: F::start_clock(keeper, Access::new()),
+    };
+    if start.controllers == Words::Equal && start.clock == Words::Equal {
+        return Ok(start);
     }
     with_fetch_suspended(cache, waits, deadline, || {
-        clock.set_start_clock(Access::new(), K::START);
-        flash.set_chip_select(Access::new(), F::START_CHIP_SELECT);
+        if start.controllers == Words::Differs {
+            flash.set_up_controllers(Access::new(), keeper);
+        }
+        if start.clock == Words::Differs {
+            F::set_start_clock(keeper, Access::new());
+        }
     })?;
-    Ok(FlashStart::SetUp)
+    Ok(start)
 }
 
 /// The tuning region's mapping, read through the cache.
@@ -429,12 +423,12 @@ pub const fn select_window(mask: u16, candidates: usize) -> Option<usize> {
     }
 }
 
-/// The owners the sweep moves: the command port and timing words, the
-/// flash clock and the instruction-fetch suspension, and the tuning
-/// region's mapping it reads.
+/// The owners the sweep moves: the flash driver, the keeper it is lent
+/// and the instruction-fetch suspension, and the tuning region's mapping
+/// it reads.
 pub struct TuningOwners<'a, F, K, S, X> {
     pub flash: &'a mut F,
-    pub clock: &'a mut K,
+    pub keeper: &'a mut K,
     pub cache: &'a mut S,
     pub xip: &'a X,
 }
@@ -449,22 +443,21 @@ pub fn tune<R, F, K, S, X, C>(
     owners: TuningOwners<'_, F, K, S, X>,
     flash: FlashGeometry,
     region: TuningRegion,
-    timings: &[F::Timing],
+    timings: &[<F as FlashDriver<K>>::Timing],
     scratch: &mut [u32],
     waits: TuningWaits,
     deadline: &BootDeadline<'_, C>,
 ) -> Result<FlashTiming, BootFailure>
 where
     R: FlashReader,
-    F: FlashPort<Block = R::Block> + FlashTimingRegisters,
-    K: FlashClockRegisters,
+    F: FlashPort<Block = R::Block> + FlashDriver<K>,
     S: FetchSuspendRegisters,
     X: XipWindow,
     C: Clock + ?Sized,
 {
     let TuningOwners {
         flash: port,
-        clock,
+        keeper,
         cache,
         xip,
     } = owners;
@@ -497,13 +490,10 @@ where
         remaining = rest;
     }
 
-    let saved_clock = clock.save_clock(Access::new());
-    let saved_timing = port.save_timing(Access::new());
     let mut suspended = Some(suspend_fetch(cache, waits.suspend, deadline)?);
-    clock.select_tuning_clock(Access::new());
-    port.select_tuning_input(Access::new());
+    port.select_tuning_clock(Access::new(), keeper);
 
-    let swept = sweep::<R, _, _, _, _>(
+    let swept = sweep::<R, _, K, _, _, _>(
         port,
         cache,
         xip,
@@ -516,12 +506,14 @@ where
         waits,
         deadline,
     );
-    // The clock and the timing words change only while fetch is
+    // The clock and the controllers' words change only while fetch is
     // suspended: where the suspension cannot be had again (a failed one
     // undid itself and left fetch running), they stay at the sweep's and
-    // the boot fails with `RollbackUnsuspended`.
+    // the boot fails with `RollbackUnsuspended`. The way back is the
+    // take's one set-up, the controllers' reset first, and the start's
+    // clock: known values, nothing read before the sweep.
     let rollback = |port: &mut F,
-                    clock: &mut K,
+                    keeper: &mut K,
                     cache: &mut S,
                     suspended: Option<_>|
      -> Result<(), BootFailure> {
@@ -530,15 +522,15 @@ where
             None => suspend_fetch(cache, waits.suspend, deadline)
                 .map_err(|_| FlashFailure::RollbackUnsuspended)?,
         };
-        clock.restore_clock(Access::new(), saved_clock);
-        port.restore_timing(Access::new(), saved_timing);
+        port.set_up_controllers(Access::new(), keeper);
+        F::set_start_clock(keeper, Access::new());
         resume_fetch(cache, suspended);
         Ok(())
     };
     let timing = match swept {
         Ok(timing) => timing,
         Err(failure) => {
-            rollback(port, clock, cache, suspended.take())?;
+            rollback(port, keeper, cache, suspended.take())?;
             return Err(failure);
         }
     };
@@ -552,7 +544,7 @@ where
             Ok(false) => FlashFailure::CacheMismatch.into(),
             Err(failure) => failure,
         };
-        rollback(port, clock, cache, None)?;
+        rollback(port, keeper, cache, None)?;
         return Err(failure);
     }
     Ok(timing)
@@ -564,12 +556,12 @@ where
     clippy::too_many_arguments,
     reason = "one sweep over the owners, the references and its waits"
 )]
-fn sweep<R, F, S, X, C>(
+fn sweep<R, F, K, S, X, C>(
     port: &mut F,
     cache: &mut S,
     xip: &X,
     flash: FlashGeometry,
-    timings: &[F::Timing],
+    timings: &[<F as FlashDriver<K>>::Timing],
     prefix: &[u32; PREFIX_WORDS],
     scratch: &[u32],
     verification_pages: usize,
@@ -579,7 +571,7 @@ fn sweep<R, F, S, X, C>(
 ) -> Result<FlashTiming, BootFailure>
 where
     R: FlashReader,
-    F: FlashPort<Block = R::Block> + FlashTimingRegisters,
+    F: FlashPort<Block = R::Block> + FlashDriver<K>,
     S: FetchSuspendRegisters,
     X: XipWindow,
     C: Clock + ?Sized,
@@ -591,7 +583,7 @@ where
             bit.checked_mul(2)
         }));
     for (&timing, bit) in candidates.clone() {
-        port.apply_timing(Access::new(), timing, false);
+        port.apply_timing(Access::new(), timing, TimedReads::CommandPort);
         let mut received = [0_u32; PREFIX_WORDS];
         read::<R, _, _>(port, flash, 0, &mut received, waits.command, deadline)?;
         if received == *prefix {
@@ -605,7 +597,7 @@ where
         if direct_mask & bit == 0 {
             continue;
         }
-        port.apply_timing(Access::new(), timing, true);
+        port.apply_timing(Access::new(), timing, TimedReads::CommandPortAndCache);
         if let Some(held) = suspended.take() {
             resume_fetch(cache, held);
         }
@@ -623,7 +615,7 @@ where
         .get(best)
         .copied()
         .ok_or(FlashFailure::NoStableWindow)?;
-    port.apply_timing(Access::new(), chosen, true);
+    port.apply_timing(Access::new(), chosen, TimedReads::CommandPortAndCache);
     Ok(FlashTiming {
         // At most sixteen candidates.
         index: best as u8,

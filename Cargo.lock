@@ -1357,17 +1357,23 @@ dependencies = [
 name = "oer-chips-esp32s31-drivers-flash"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-chips-esp32s31-ip-spi-mem-c-block",
  "oer-chips-esp32s31-ip-spi1-mem-c-block",
+ "oer-chips-esp32s31-ip-spi1-mem-c-model",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
  "oer-devices-spi-nor-flash-device",
+ "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-time",
  "oer-portable-time-virtual",
+ "oer-tools-test-journal",
 ]
 
 [[package]]
@@ -1454,6 +1460,7 @@ dependencies = [
  "oer-chips-esp32s31-ip-memspi2-block",
  "oer-chips-esp32s31-ip-memspi3-block",
  "oer-chips-esp32s31-ip-pmu-block",
+ "oer-chips-esp32s31-ip-spi-mem-c-block",
  "oer-chips-esp32s31-ip-spi1-mem-c-block",
  "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-knowledge",
@@ -1625,15 +1632,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-spi-mem-c-block"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-ip-spi1-mem-c-block"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-spi1-mem-c-model",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-devices-spi-nor-flash-device",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-spi1-mem-c-model"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
  "oer-portable-mmio",
  "oer-tools-test-journal",
 ]

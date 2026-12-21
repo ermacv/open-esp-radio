@@ -1,12 +1,14 @@
 //! The boot's read through the command port over host memory: host
 //! memory never clears a command the port starts, so a read that starts
 //! one ends with its end's named timeout, after every word it set up.
+//!
+//! The take and the sweep's way back run over the journal ([`journal`]).
 
 use std::{vec, vec::Vec};
 
 use oer_chips_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash as Spi1};
 use oer_chips_family_boot::{
-    Access, BootFailure, FlashFailure, WaitFailure,
+    Access, BootFailure, WaitFailure,
     flash::{FlashGeometry, FlashPort, read},
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -16,6 +18,8 @@ use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::*;
+
+mod journal;
 
 fn memory(size: usize, fill: u32) -> Vec<u32> {
     vec![fill; size / 4]
@@ -113,28 +117,4 @@ fn a_flash_read_sends_the_boot_s_read_on_the_module_s_select_then_starts_it() {
     let misc = view.read_misc();
     assert!(!misc.cs0_dis() && misc.cs1_dis(), "chip select 0 alone");
     assert!(view.read_cmd().usr(), "the user command started");
-}
-
-#[test]
-fn a_flash_read_while_the_status_word_sends_mode_bits_is_refused_unwritten() {
-    // All ones: the status word's mode-bit enable reads set.
-    let mut spi1 = memory(instances::spi1::SIZE, u32::MAX);
-    let mut owner = Owner(FlashCommandPort::new(
-        Spi1::host(&mut spi1).expect("host memory holds it"),
-    ));
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    let mut destination = [0_u32; 1];
-    assert_eq!(
-        read::<BootReader<Host<'_>>, _, _>(&mut owner, FLASH, 0, &mut destination, wait, &deadline),
-        Err(BootFailure::Flash(FlashFailure::StatusModeBits))
-    );
-    assert!(spi1.iter().all(|&word| word == u32::MAX), "nothing written");
 }

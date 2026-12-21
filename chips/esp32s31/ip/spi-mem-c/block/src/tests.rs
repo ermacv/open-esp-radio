@@ -1,0 +1,466 @@
+//! The controller over host memory: what its compare finds, what its
+//! set-up and its timing atoms write, and the MMU's entries.
+
+use std::{vec, vec::Vec};
+
+use oer_chips_esp32s31_pac::spi_mem_c::{
+    spi_mem_clock, spi_mem_ctrl, spi_mem_ctrl2, spi_mem_rd_status, spi_mem_user, spi_mem_user1,
+    spi_mem_user2,
+};
+use oer_devices_spi_nor_flash_device::mapped;
+
+use super::*;
+
+fn memory() -> Vec<u32> {
+    vec![0; instances::spi0::SIZE / 4]
+}
+
+/// The S31's set-up: the DIO read, both chip-select times 0.
+const DIO: SetUp = SetUp {
+    access: mapped::dual_io_read(),
+    chip_select_setup: Index::constant::<0>(),
+    chip_select_hold: Index::constant::<0>(),
+};
+
+/// The words the controller's reset gives.
+///
+/// SOURCE(esp32s31): stand run
+/// `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c, after
+/// the flash controller's reset): `CTRL` 0x802c200c, `USER` 0, `USER1`
+/// 0x5c000047, `USER2` 0x70000000, `RD_STATUS` 0, `CLOCK` 0x00030103,
+/// `CTRL2`'s chip-select times 1 and 1 beside the fields the loader's
+/// 0x2c00 holds.
+fn reset() -> Vec<u32> {
+    let mut words = memory();
+    words[spi_mem_ctrl::OFFSET / 4] = 0x802c_200c;
+    words[spi_mem_user1::OFFSET / 4] = 0x5c00_0047;
+    words[spi_mem_user2::OFFSET / 4] = 0x7000_0000;
+    words[spi_mem_clock::OFFSET / 4] = 0x0003_0103;
+    words[spi_mem_ctrl2::OFFSET / 4] = 0x2c00;
+    Spi0Flash::host(&mut words)
+        .expect("host memory holds it")
+        .modify_spi_mem_ctrl2(|w| {
+            w.set_spi_mem_cs_setup_time(U32::constant::<1>())
+                .set_spi_mem_cs_hold_time(U32::constant::<1>());
+        });
+    words
+}
+
+fn compare(words: &mut [u32], set_up: &SetUp) -> Words {
+    FlashController::host(words)
+        .expect("host memory holds it")
+        .compare(set_up)
+}
+
+fn set_up(words: &mut [u32], set_up: &SetUp) {
+    FlashController::host(words)
+        .expect("host memory holds it")
+        .set_up(set_up);
+}
+
+#[test]
+fn the_set_up_after_the_reset_gives_the_words_the_vendor_s_loader_leaves() {
+    let mut words = reset();
+    let before = words.clone();
+    assert_eq!(compare(&mut words, &DIO), Words::Differs);
+    assert_eq!(words, before, "a compare writes nothing");
+    set_up(&mut words, &DIO);
+    // The reset run's words before the reset, as the loader left them.
+    for (offset, word) in [
+        (spi_mem_ctrl::OFFSET, 0x00ac_200c),
+        (spi_mem_user::OFFSET, 0x2000_00c0),
+        (spi_mem_user1::OFFSET, 0x6c00_0041),
+        (spi_mem_user2::OFFSET, 0x7000_00bb),
+        (spi_mem_rd_status::OFFSET, 0),
+        (spi_mem_clock::OFFSET, 0x8000_0000),
+        (spi_mem_ctrl2::OFFSET, 0x2c00),
+    ] {
+        assert_eq!(words[offset / 4], word, "the word at {offset:#x}");
+    }
+    let after = words.clone();
+    assert_eq!(compare(&mut words, &DIO), Words::Equal);
+    assert_eq!(words, after, "a compare writes nothing");
+}
+
+#[test]
+fn each_field_of_the_set_up_alone_read_otherwise_makes_the_compare_differ() {
+    type View<'a> = Spi0Flash<oer_portable_mmio::Host<'a>>;
+    type Change = (&'static str, fn(&mut View<'_>));
+    let changes: [Change; 17] = [
+        ("the mode's line bit off", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.clear_spi_mem_fread_dio();
+            });
+        }),
+        ("another mode's line bit on", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.set_spi_mem_fread_qio();
+            });
+        }),
+        ("a quad output bit on", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.set_spi_mem_fread_quad();
+            });
+        }),
+        ("a dual output bit on", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.set_spi_mem_fread_dual();
+            });
+        }),
+        ("the fast read off", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.clear_spi_mem_fastrd_mode();
+            });
+        }),
+        ("the data inputs always enabled", |view| {
+            view.modify_spi_mem_ctrl(|w| {
+                w.set_spi_mem_data_ie_always_on();
+            });
+        }),
+        ("the dummy phase off", |view| {
+            view.modify_spi_mem_user(|w| {
+                w.clear_spi_mem_usr_dummy();
+            });
+        }),
+        ("the chip select's setup phase off", |view| {
+            view.modify_spi_mem_user(|w| {
+                w.clear_spi_mem_cs_setup();
+            });
+        }),
+        ("the chip select's hold phase off", |view| {
+            view.modify_spi_mem_user(|w| {
+                w.clear_spi_mem_cs_hold();
+            });
+        }),
+        ("another dummy length", |view| {
+            view.modify_spi_mem_user1(|w| {
+                w.set_spi_mem_usr_dummy_cyclelen(U32::constant::<3>());
+            });
+        }),
+        ("another address length", |view| {
+            view.modify_spi_mem_user1(|w| {
+                w.set_spi_mem_usr_addr_bitlen(U32::constant::<23>());
+            });
+        }),
+        ("another command", |view| {
+            view.modify_spi_mem_user2(|w| {
+                w.set_spi_mem_usr_command_value(0xeb);
+            });
+        }),
+        ("another command length", |view| {
+            view.modify_spi_mem_user2(|w| {
+                w.set_spi_mem_usr_command_bitlen(U32::constant::<15>());
+            });
+        }),
+        ("a divided clock", |view| {
+            view.modify_spi_mem_clock(|w| {
+                w.set_spi_mem_clk_equ_sysclk(MspiClockDivision::Divided);
+            });
+        }),
+        ("a divider's count", |view| {
+            view.modify_spi_mem_clock(|w| {
+                w.set_spi_mem_clkcnt_n(1);
+            });
+        }),
+        ("a setup time", |view| {
+            view.modify_spi_mem_ctrl2(|w| {
+                w.set_spi_mem_cs_setup_time(U32::constant::<1>());
+            });
+        }),
+        ("a hold time", |view| {
+            view.modify_spi_mem_ctrl2(|w| {
+                w.set_spi_mem_cs_hold_time(U32::constant::<2>());
+            });
+        }),
+    ];
+    for (name, change) in changes {
+        let mut words = reset();
+        set_up(&mut words, &DIO);
+        change(&mut Spi0Flash::host(&mut words).expect("host memory holds it"));
+        assert_eq!(compare(&mut words, &DIO), Words::Differs, "{name}");
+    }
+    // The divider's other two counts, and the continuous-mode bits the
+    // model lets no one write: each alone.
+    for (name, offset, bits) in [
+        (
+            "the divider's high count",
+            spi_mem_clock::OFFSET,
+            1 << spi_mem_clock::SPI_MEM_CLKCNT_H_START,
+        ),
+        (
+            "the divider's low count",
+            spi_mem_clock::OFFSET,
+            1 << spi_mem_clock::SPI_MEM_CLKCNT_L_START,
+        ),
+        (
+            "a continuous-mode bit",
+            spi_mem_rd_status::OFFSET,
+            1 << spi_mem_rd_status::SPI_MEM_WB_MODE_START,
+        ),
+        (
+            "the continuous-mode bits sent",
+            spi_mem_rd_status::OFFSET,
+            1 << spi_mem_rd_status::SPI_MEM_WB_MODE_EN_START,
+        ),
+    ] {
+        let mut words = reset();
+        set_up(&mut words, &DIO);
+        words[offset / 4] |= bits;
+        assert_eq!(compare(&mut words, &DIO), Words::Differs, "{name}");
+    }
+    // The set-up's own times are part of it.
+    let mut words = reset();
+    set_up(&mut words, &DIO);
+    for other in [
+        SetUp {
+            chip_select_setup: Index::constant::<1>(),
+            ..DIO
+        },
+        SetUp {
+            chip_select_hold: Index::constant::<1>(),
+            ..DIO
+        },
+        SetUp {
+            access: mapped::quad_io_read(),
+            ..DIO
+        },
+    ] {
+        assert_eq!(compare(&mut words, &other), Words::Differs);
+    }
+}
+
+#[test]
+fn each_read_of_the_flash_sets_its_line_bit_alone_its_command_and_its_lengths() {
+    // (access, QIO, QUAD, DIO, DUAL, fast, dummy phase, dummy cycles less
+    // one, address bits less one, opcode)
+    for (access, qio, quad, dio, dual, fast, dummy, dummy_last, address_last, opcode) in [
+        (
+            mapped::read(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            23,
+            0x03,
+        ),
+        (
+            mapped::fast_read(),
+            false,
+            false,
+            false,
+            false,
+            true,
+            true,
+            7,
+            23,
+            0x0b,
+        ),
+        (
+            mapped::dual_output_read(),
+            false,
+            false,
+            false,
+            true,
+            true,
+            true,
+            7,
+            23,
+            0x3b,
+        ),
+        (
+            mapped::dual_io_read(),
+            false,
+            false,
+            true,
+            false,
+            true,
+            true,
+            1,
+            27,
+            0xbb,
+        ),
+        (
+            mapped::quad_output_read(),
+            false,
+            true,
+            false,
+            false,
+            true,
+            true,
+            7,
+            23,
+            0x6b,
+        ),
+        (
+            mapped::quad_io_read(),
+            true,
+            false,
+            false,
+            false,
+            true,
+            true,
+            3,
+            31,
+            0xeb,
+        ),
+    ] {
+        // Every line bit set before: the set-up leaves the mode's alone.
+        let mut words = memory();
+        Spi0Flash::host(&mut words)
+            .expect("host memory holds it")
+            .modify_spi_mem_ctrl(|w| {
+                w.set_spi_mem_fread_qio()
+                    .set_spi_mem_fread_quad()
+                    .set_spi_mem_fread_dio()
+                    .set_spi_mem_fread_dual();
+            });
+        let wanted = SetUp { access, ..DIO };
+        set_up(&mut words, &wanted);
+        assert_eq!(compare(&mut words, &wanted), Words::Equal, "{opcode:#x}");
+        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let ctrl = view.read_spi_mem_ctrl();
+        assert_eq!(
+            (
+                ctrl.spi_mem_fread_qio(),
+                ctrl.spi_mem_fread_quad(),
+                ctrl.spi_mem_fread_dio(),
+                ctrl.spi_mem_fread_dual(),
+                ctrl.spi_mem_fastrd_mode(),
+            ),
+            (qio, quad, dio, dual, fast),
+            "{opcode:#x}"
+        );
+        assert_eq!(view.read_spi_mem_user().spi_mem_usr_dummy(), dummy);
+        let lengths = view.read_spi_mem_user1();
+        assert_eq!(
+            (
+                lengths.spi_mem_usr_dummy_cyclelen().get(),
+                lengths.spi_mem_usr_addr_bitlen().get()
+            ),
+            (dummy_last, address_last),
+            "{opcode:#x}"
+        );
+        let command = view.read_spi_mem_user2();
+        assert_eq!(
+            (
+                command.spi_mem_usr_command_value(),
+                command.spi_mem_usr_command_bitlen().get()
+            ),
+            (opcode, 7)
+        );
+    }
+}
+
+#[test]
+fn the_set_up_writes_its_own_chip_select_times_each_to_its_place() {
+    let mut words = memory();
+    let wanted = SetUp {
+        chip_select_setup: Index::constant::<1>(),
+        chip_select_hold: Index::constant::<2>(),
+        ..DIO
+    };
+    set_up(&mut words, &wanted);
+    let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+    let times = view.read_spi_mem_ctrl2();
+    assert_eq!(
+        (
+            times.spi_mem_cs_setup_time().get(),
+            times.spi_mem_cs_hold_time().get()
+        ),
+        (1, 2)
+    );
+    assert_eq!(compare(&mut words, &wanted), Words::Equal);
+    assert_eq!(compare(&mut words, &DIO), Words::Differs);
+}
+
+#[test]
+fn the_sweep_s_clock_is_undivided_and_its_dummy_input_is_on_the_controller_s_clock() {
+    let mut words = reset();
+    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
+    controller.select_tuning_clock();
+    controller.select_dummy_input();
+    drop(controller);
+    let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+    let clock = view.read_spi_mem_clock();
+    assert_eq!(clock.spi_mem_clk_equ_sysclk(), MspiClockDivision::Undivided);
+    assert_eq!(
+        (
+            clock.spi_mem_clkcnt_n(),
+            clock.spi_mem_clkcnt_h(),
+            clock.spi_mem_clkcnt_l()
+        ),
+        (0, 0, 0)
+    );
+    assert!(view.read_spi_mem_ctrl().spi_mem_fdummy_rin());
+}
+
+#[test]
+fn a_timing_delays_every_input_and_the_cache_s_dummy_changes_only_when_it_is_given() {
+    let timing = InputTiming {
+        din_mode: U32::constant::<2>(),
+        din_num: U32::constant::<1>(),
+        extra_dummy: U32::constant::<3>(),
+    };
+    let mut words = memory();
+    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
+    controller.set_input_delays(timing);
+    controller.set_timing(None);
+    drop(controller);
+    {
+        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let mode = view.read_spi_mem_din_mode();
+        let num = view.read_spi_mem_din_num();
+        for (input, mode, num) in [
+            (0, mode.spi_mem_din0_mode(), num.spi_mem_din0_num()),
+            (1, mode.spi_mem_din1_mode(), num.spi_mem_din1_num()),
+            (2, mode.spi_mem_din2_mode(), num.spi_mem_din2_num()),
+            (3, mode.spi_mem_din3_mode(), num.spi_mem_din3_num()),
+            (4, mode.spi_mem_din4_mode(), num.spi_mem_din4_num()),
+            (5, mode.spi_mem_din5_mode(), num.spi_mem_din5_num()),
+            (6, mode.spi_mem_din6_mode(), num.spi_mem_din6_num()),
+            (7, mode.spi_mem_din7_mode(), num.spi_mem_din7_num()),
+            (8, mode.spi_mem_dins_mode(), num.spi_mem_dins_num()),
+        ] {
+            assert_eq!((mode.get(), num.get()), (2, 1), "input {input}");
+        }
+        let cali = view.read_spi_mem_timing_cali();
+        assert!(cali.spi_mem_timing_clk_ena(), "the timing's clock is open");
+        assert!(!cali.spi_mem_timing_cali(), "the cache's reads are left");
+        assert_eq!(cali.spi_mem_extra_dummy_cyclelen().get(), 0);
+    }
+    for (extra_dummy, calibrated) in [(U32::constant::<3>(), true), (U32::constant::<0>(), false)] {
+        FlashController::host(&mut words)
+            .expect("host memory holds it")
+            .set_timing(Some(extra_dummy));
+        let cali = Spi0Flash::host(&mut words)
+            .expect("host memory holds it")
+            .read_spi_mem_timing_cali();
+        assert!(cali.spi_mem_timing_clk_ena());
+        assert_eq!(cali.spi_mem_timing_cali(), calibrated);
+        assert_eq!(cali.spi_mem_extra_dummy_cyclelen().get(), extra_dummy.get());
+    }
+}
+
+#[test]
+fn an_entry_maps_its_flash_page_plain_and_an_invalid_one_is_never_page_zero() {
+    let mut words = memory();
+    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
+    let index = EntryIndex::constant::<3>();
+    assert_eq!(controller.read_entry(index), None, "nothing is mapped");
+    controller.write_entry(index, Some(Page::constant::<7>()));
+    assert_eq!(controller.read_entry(index).map(Page::get), Some(7));
+    drop(controller);
+    {
+        let view = Spi0Flash::host(&mut words).expect("host memory holds it");
+        let content = view.read_mmu_item_content();
+        assert!(content.valid() && !content.sensitive());
+        assert_eq!(content.paddr().get(), 7);
+        assert_eq!(view.read_spi_mem_mmu_item_index().spi_mmu_item_index(), 3);
+    }
+    let mut controller = FlashController::host(&mut words).expect("host memory holds it");
+    controller.write_entry(index, None);
+    assert_eq!(controller.read_entry(index), None, "written invalid");
+}
