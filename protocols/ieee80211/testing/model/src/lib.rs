@@ -81,12 +81,12 @@ use oer_protocols_ieee80211_contracts_port::{
     InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
     LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate,
     PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
-    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetryPlan, RetuneFailure,
-    RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd,
-    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
-    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort, TxTypes, UnitsHome,
-    ValueCommand, VifRole, Withdrawn,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll,
+    Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome,
+    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, TxFacts, TxOutcome, TxPort, TxStage, TxTypes, UnitsHome, ValueCommand,
+    VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -205,7 +205,7 @@ pub type ModelRights<'id, L> = LayoutRights<'id, L>;
 
 /// A single's publication on the model: its retry plan at the model's
 /// rates.
-pub type ModelSingle<'id> = RetryPlan<PortRate<'id, ModelCaps>>;
+pub type ModelSingle<'id> = TxStage<PortRate<'id, ModelCaps>>;
 /// An aggregate's publication on the model.
 pub type ModelAggregate<'id> = AggregatePpdu<'id, ModelCaps>;
 
@@ -277,6 +277,9 @@ pub enum Air {
     Timeout,
     /// The air denies it.
     Deny,
+    /// Its protection exchange draws no CTS: its MPDU does not reach the
+    /// air.
+    NoCts,
     /// It stays on the air until the air is set again.
     Hold,
 }
@@ -1066,14 +1069,10 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     }
 }
 /// The rate a publication goes at and the protection it goes behind: an
-/// aggregate's, or each stage's of a single's plan.
+/// aggregate's, or a single's stage.
 fn going(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> (Went, PhyRate, Vec<Protection>) {
     match ppdu {
-        Ppdu::Single(plan) => (
-            Went::Single,
-            plan.first().rate.get(),
-            plan.stages().map(|stage| stage.protection).collect(),
-        ),
+        Ppdu::Single(stage) => (Went::Single, stage.rate.get(), std::vec![stage.protection]),
         Ppdu::Aggregate(aggregate) => (
             Went::Aggregate,
             aggregate.rate.rate().get(),
@@ -1100,6 +1099,7 @@ fn single_end(on_air: OnAirAir, air: Air) -> SingleOutcome<(), ()> {
             response: SingleResponse::Ack(()),
         }),
         Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
+        Air::NoCts => TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
         Air::Deny | Air::Hold => TxOutcome::Ended(SingleEnd::AirDenied {
             denial: (),
             air: None,
@@ -1134,6 +1134,10 @@ fn aggregate_end(
         }
         Air::NoAck => (
             TxOutcome::Ended(AggregateEnd::AckTimeout(on_air)),
+            FrameSet::EMPTY,
+        ),
+        Air::NoCts => (
+            TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
             FrameSet::EMPTY,
         ),
         Air::Deny | Air::Hold => (

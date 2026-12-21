@@ -2965,7 +2965,8 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 let mut plane = DataPlane::new();
                 plane.link(DataLink {
                     header,
-                    admission: AcAdmission::default(),
+                    edca:
+                        oer_protocols_ieee80211_contracts_port::EdcaParameterSet::STANDARD_DEFAULT,
                     retry: None,
                     ht: None,
                     windows: [None; 8],

@@ -11,10 +11,7 @@ const POLICY: StaTxBlockAckPolicy = StaTxBlockAckPolicy {
         interval: Duration::from_millis(10),
     },
     inactivity: Duration::from_secs(5),
-    retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry {
-        lifetime: Duration::from_millis(1_500),
-        attempts: 4,
-    },
+    retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry { attempts: 4 },
 };
 
 fn at(millis: u64) -> Instant {

@@ -364,13 +364,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             max_subframes: 8,
             max_length: 65_535,
         }));
-        plane.agreement(
-            BE,
-            Some(TxWindow {
-                head: SequenceNumber::ZERO,
-                size: 8,
-            }),
-        );
+        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         for tag in 1..=2 {
@@ -394,7 +388,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
 
         let gate = gate.open_gate().unwrap();
         assert_eq!(
-            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
             Publishing::Went
         );
         assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Sending);
@@ -412,8 +406,10 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         // The peer acknowledges the first: it leaves; the second is kept.
         tx.book.device.end(BEST_EFFORT, 0b01);
         let mut told = Told::default();
-        let settled = plane.completed(&mut tx, now, &mut told).unwrap();
-        assert_eq!(settled.ended.of.map(|(_, tid)| tid), Some(BE));
+        let settled = plane
+            .completed(&mut tx, now, &mut rates, &mut told)
+            .unwrap();
+        assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
         assert_eq!(
             told.settled
                 .map(|settled| (settled.acknowledged, settled.retried)),
@@ -424,7 +420,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
 
         // It goes again alone, marked Retry, under its own number.
         assert_eq!(
-            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
             Publishing::Went
         );
         let again = tx.book.device.sent.last().unwrap().clone();
@@ -434,7 +430,9 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         assert_eq!(again[0][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
 
         tx.book.device.end(BEST_EFFORT, 0b1);
-        let _ = plane.completed(&mut tx, now, &mut Told::default()).unwrap();
+        let _ = plane
+            .completed(&mut tx, now, &mut rates, &mut Told::default())
+            .unwrap();
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
     });
 }
@@ -467,13 +465,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             max_subframes: 8,
             max_length: 65_535,
         }));
-        plane.agreement(
-            BE,
-            Some(TxWindow {
-                head: SequenceNumber::ZERO,
-                size: 8,
-            }),
-        );
+        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         let mut lay = |plane: &mut DataPlane, tx: &mut _, tag: u8| {
@@ -498,7 +490,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         }
         let gate = gate.open_gate().unwrap();
         assert_eq!(
-            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
             Publishing::Went
         );
         let chain = tx.book.device.sent.last().unwrap().clone();
@@ -507,7 +499,9 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         // The peer acknowledges the third alone: the first two are kept.
         tx.book.device.end(BEST_EFFORT, 0b100);
         let mut told = Told::default();
-        let _ = plane.completed(&mut tx, now, &mut told).unwrap();
+        let _ = plane
+            .completed(&mut tx, now, &mut rates, &mut told)
+            .unwrap();
         assert_eq!(
             told.settled
                 .map(|settled| (settled.acknowledged, settled.retried)),
@@ -517,7 +511,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
 
         assert_eq!(
-            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
             Publishing::Went
         );
         let again = tx.book.device.sent.last().unwrap().clone();
@@ -531,7 +525,9 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         assert_eq!(again[2][OPEN_FRONT..], ethernet(4, PAYLOAD)[14..]);
 
         tx.book.device.end(BEST_EFFORT, 0b111);
-        let _ = plane.completed(&mut tx, now, &mut Told::default()).unwrap();
+        let _ = plane
+            .completed(&mut tx, now, &mut rates, &mut Told::default())
+            .unwrap();
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
     });
 }

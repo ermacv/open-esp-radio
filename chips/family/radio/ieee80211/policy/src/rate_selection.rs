@@ -181,7 +181,9 @@ impl<K: Ieee80211Capabilities> Default for EspressifRateSelection<K> {
 /// after `failures` failures at `rate(failures)`, the last rate where it
 /// has none. A record holds four `(rate, count)` pairs, so its walk makes
 /// at most four stages. A source with more rate changes refuses the complete
-/// plan rather than publishing a smaller transmission budget.
+/// plan rather than publishing a smaller transmission budget. The engine
+/// walks the plan, one stage a transmission; the port sends one
+/// transmission of a stage at a time.
 fn walk(
     initial: PhyRate,
     limit: u8,

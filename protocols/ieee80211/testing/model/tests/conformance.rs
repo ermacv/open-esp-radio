@@ -18,9 +18,9 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
     AggregatePpdu, Channel, ChannelWidth, Delivery, EthernetAddresses, FrameSet, InterfaceRole,
     Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published, RadioPort,
-    ReceiveRule, RegulatedChannel, RetryPlan, RetryStage, Round, Running, RxMeta, Sent, Settlement,
-    SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
-    SupportedChannel, SupportedFilter, TxOutcome, TxPort,
+    ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement, SingleEnd,
+    SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
+    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -64,14 +64,13 @@ fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Model
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the model sends 6 Mb/s");
-    RetryPlan::new(RetryStage {
+    TxStage {
         rate,
-        transmissions: core::num::NonZeroU8::MIN,
         protection: Protection::None,
-    })
+    }
 }
 
-/// An aggregate at the model's short HT rate, a frame alone at 6 Mb/s.
+/// An aggregate at the model's short HT rate.
 fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelAggregate<'id> {
     let rate = PhyRate::Ht(
         HtRate::new(
@@ -88,7 +87,6 @@ fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Mo
             .expect("the model aggregates at the HT rate"),
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
         protection: Protection::None,
-        alone: single(port),
     }
 }
 

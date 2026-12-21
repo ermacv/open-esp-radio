@@ -72,11 +72,11 @@ use oer_portable_time::{Duration, Instant};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, GateClosed, GateIs, GateNow, GroupPlace,
-    GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout, InterfaceRights, InterfaceRole,
-    Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES, PairwiseSlot,
-    PortRate, PortSink, Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received, RetryPlan,
-    RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
+    AccessPoint as AccessPointRole, AgreementSlot, EdcaParameterSet, GateClosed, GateIs, GateNow,
+    GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout, InterfaceRights,
+    InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES,
+    PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received,
+    RetryPlan, RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
     TransmitGate, TxFacts, TxTypes, UnitHandle, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -102,7 +102,7 @@ use crate::plane::{
 };
 use crate::queues::{QueueId, TxQueues};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{LinkSerial, Settling, settle_one, withdraw_named};
+use crate::record::{LinkSerial, Settling, expired, settle_one, withdraw_named};
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
 const FCS_LEN: u16 = 4;
@@ -165,8 +165,10 @@ pub trait Rates<'id, K> {
         plan: PpduPlan,
     ) -> Option<AggregateRates<'id, K>>;
 
-    /// The retry plan of a single to `peer` of `tid`; `None` when the
-    /// policy gives none now, and the frame waits in its list.
+    /// The retry plan of a single to `peer` of `tid`, asked at each
+    /// publication (its stage) and settlement (its transmissions); `None`
+    /// when the policy gives none now, and the frame waits in its list
+    /// until a plan, its lifetime or its link's end.
     fn single<const PEERS: usize>(
         &mut self,
         peer: Peer<PEERS>,
@@ -418,10 +420,12 @@ pub struct StationPlaces {
 }
 
 /// An access point's transmit state: each client's link generation, which
-/// its frames' records carry, and the last generation given.
+/// its frames' records carry, the last generation given, and its BSS's EDCA
+/// set, whose lifetimes its MSDUs live by.
 pub struct ApPlaces<const PEERS: usize> {
     generations: [LinkSerial; PEERS],
     generation: LinkSerial,
+    edca: EdcaParameterSet,
 }
 
 impl<const PEERS: usize> ApPlaces<PEERS> {
@@ -737,13 +741,11 @@ impl Hold {
     }
 }
 
-/// A linked peer: its link, its state, and the BlockAckReqs owed it.
+/// A linked peer: its link and its state.
 struct Linked<E> {
     link: E,
     carrying: Carrying,
     hold: Hold,
-    /// A BlockAckReq owed a TID, to the window's head.
-    owed: [Option<SequenceNumber>; 8],
 }
 
 /// One entry of the peer table.
@@ -1279,7 +1281,6 @@ where
             link,
             carrying: Carrying::Carrying,
             hold: Hold::Nothing,
-            owed: [None; 8],
         });
         // The peer's accounts start anew: what was on the air when its last
         // link ended charged them after the unlink.
@@ -1752,20 +1753,6 @@ where
                 tid,
                 number,
             }),
-        }
-    }
-
-    /// The BlockAckReq owed for `tid`, to its window's head.
-    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        self.engine
-            .linked_mut(self.peer)
-            .and_then(|linked| *tid.select(&linked.owed))
-    }
-
-    /// The BlockAckReq owed for `tid` went: it is owed no more.
-    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
-        if let Some(linked) = self.engine.linked_mut(self.peer) {
-            *tid.select_mut(&mut linked.owed) = None;
         }
     }
 
@@ -2260,6 +2247,17 @@ where
             _ => KeyPlace::Idle(IdleKey(engine)),
         }
     }
+
+    /// The BlockAckReq owed for `tid`, to its window's head: the plane's
+    /// window holds the debt.
+    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        self.engine.places.form.plane.bar_owed(tid)
+    }
+
+    /// The BlockAckReq owed for `tid` went: it is owed no more.
+    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
+        self.engine.places.form.plane.bar_sent(tid);
+    }
 }
 
 impl<
@@ -2375,7 +2373,7 @@ where
             running
                 .form
                 .plane
-                .agreement(tid, Some(TxWindow { head: number, size }));
+                .agreement(tid, Some(TxWindow::new(number, size)));
         }
         unhold(engine, peer, turn)
     }
@@ -2665,6 +2663,7 @@ where
         plane.publish(
             turn.port,
             gate,
+            turn.now,
             &mut PeerRates {
                 rates: &mut *turn.rates,
                 peer: ACCESS_POINT,
@@ -2704,7 +2703,6 @@ where
                     form: StationPlaces { plane },
                     ..
                 },
-            entries,
             queues,
             ..
         } = self
@@ -2715,18 +2713,18 @@ where
         };
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
-            let Some(settled) = plane.completed(turn.port, turn.now, turn.events) else {
+            let mut rates = PeerRates {
+                rates: &mut *turn.rates,
+                peer: ACCESS_POINT,
+            };
+            let Some(ended) = plane.completed(turn.port, turn.now, &mut rates, turn.events) else {
                 break;
             };
-            let ended = settled.ended;
             if let Some(lesson) = ended.lesson {
                 turn.rates.learn(ACCESS_POINT, lesson, turn.now);
             }
             if let Some((_, tid)) = ended.of {
                 queues.charge(QueueId::of_tid(tid), ended.cost);
-            }
-            if let (Some((tid, head)), [Entry::Linked(linked)]) = (settled.bar, &mut *entries) {
-                *tid.select_mut(&mut linked.owed) = Some(head);
             }
         }
         // A hardware queue may be free again.
@@ -2768,12 +2766,10 @@ where
                 linked.link.numbers.rewind(tid, next);
                 plane.rewound(tid, next);
             }
-            // A number that was transmitted was seen: a BlockAckReq to the
-            // window's new head is owed.
-            if went.transmitted
-                && let Some(head) = plane.rehead(tid)
-            {
-                *tid.select_mut(&mut linked.owed) = Some(head);
+            // A number that was transmitted was seen: the window moves past
+            // it and a BlockAckReq to its new head is owed.
+            if went.transmitted {
+                plane.rehead(tid);
             }
         }
     }
@@ -3014,6 +3010,7 @@ where
                 psdu: 0,
                 admitted: turn.now,
                 attempts: 0,
+                singles: 0,
             };
             let refusal = match Self::lay(turn.port, &linked.link, record, frame) {
                 Ok(()) => {
@@ -3058,12 +3055,14 @@ where
         let mut went = Publishing::Nothing;
         for category in WmmAccessCategory::ALL {
             // Longest run: the port's `FRAMES` buffers, a head of an ended
-            // link withdrawn each pass, and one pass that publishes.
+            // link or an expired one withdrawn each pass, and one pass that
+            // publishes.
             for _ in 0..=FRAMES {
                 let mut publication = Singling {
                     form,
                     entries: &*entries,
                     rates: &mut *turn.rates,
+                    now: turn.now,
                     head: Head::Asked,
                 };
                 match turn.port.publish(category, &mut publication) {
@@ -3074,15 +3073,27 @@ where
                     Published::Busy => break,
                     Published::Nothing => {}
                 }
-                if publication.head != Head::EndedLink {
-                    break;
-                }
+                let (loss, spent) = match publication.head {
+                    Head::EndedLink => (DataLoss::LeftBehind, None),
+                    Head::Expired => (DataLoss::Expired, None),
+                    Head::RetryLimit {
+                        peer,
+                        tid,
+                        sequence,
+                    } => (DataLoss::RetryLimit, Some((peer, tid, sequence))),
+                    Head::Asked => break,
+                };
                 // The head is the oldest frame the book asks: it is taken
                 // at once.
-                let current = |record: &Frame<PEERS>| form.holds(&*entries, record);
-                match turn.port.withdraw(category, |record| !current(record)) {
+                let now = turn.now;
+                let gone = |record: &Frame<PEERS>| {
+                    !form.holds(&*entries, record)
+                        || expired(record, now, form.edca)
+                        || spent == Some((record.peer, record.tid, record.sequence))
+                };
+                match turn.port.withdraw(category, gone) {
                     PortWithdrawn::Taken(_) => {
-                        report(turn.events, || DataEvent::DataLost(DataLoss::LeftBehind));
+                        report(turn.events, || DataEvent::DataLost(loss));
                     }
                     PortWithdrawn::None | PortWithdrawn::Busy => break,
                 }
@@ -3128,8 +3139,15 @@ where
             let settling = Settling::Running {
                 now: turn.now,
                 retry: None,
+                edca: form.edca,
             };
-            let Some(ended) = settle_one(turn.port, settling, &current, turn.events) else {
+            let rates = &mut *turn.rates;
+            let budget = |record: &Frame<PEERS>| {
+                rates
+                    .single(record.peer, record.tid)
+                    .map(|plan| plan.transmissions())
+            };
+            let Some(ended) = settle_one(turn.port, settling, &current, budget, turn.events) else {
                 break;
             };
             if let Some((peer, tid)) = ended.of {
@@ -3276,11 +3294,13 @@ where
     /// installation's life: its clients' pairwise key places, its group
     /// slots, its receive agreements and its rule. It takes at most
     /// `budget` MSDUs a section (at least one), its receive half under
-    /// `policy`, the composition's.
+    /// `policy`, the composition's, and its MSDUs live by `edca`, its BSS's
+    /// EDCA set.
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
+        edca: EdcaParameterSet,
         rights: <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
     ) -> &'s mut Self {
         let InterfaceRights {
@@ -3293,6 +3313,7 @@ where
             ApPlaces {
                 generations: [LinkSerial::BEFORE_ANY; PEERS],
                 generation: LinkSerial::BEFORE_ANY,
+                edca,
             },
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
@@ -3381,11 +3402,21 @@ impl<const PEERS: usize> ApPlaces<PEERS> {
 
 /// What a publication's head turned out to be.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Head {
+enum Head<const PEERS: usize> {
     /// The port has not asked yet, or the head goes.
     Asked,
     /// The head is of an ended link: nothing goes, and it is withdrawn.
     EndedLink,
+    /// The head's MSDU outlived its lifetime: nothing goes, and it is
+    /// withdrawn.
+    Expired,
+    /// The head's single plan is shorter now than its single transmissions:
+    /// nothing goes, and it is withdrawn.
+    RetryLimit {
+        peer: Peer<PEERS>,
+        tid: WmmUserPriority,
+        sequence: SequenceNumber,
+    },
 }
 
 /// One access category's publication of an access point: its head alone,
@@ -3394,7 +3425,8 @@ struct Singling<'a, 'r, L, R, const PEERS: usize> {
     form: &'a ApPlaces<PEERS>,
     entries: &'a [Entry<ClientLink<L>>; PEERS],
     rates: &'r mut R,
-    head: Head,
+    now: Instant,
+    head: Head<PEERS>,
 }
 
 impl<'id, K, L, R, const PEERS: usize>
@@ -3413,12 +3445,32 @@ where
             self.head = Head::EndedLink;
             return None;
         }
+        if expired(head, self.now, self.form.edca) {
+            self.head = Head::Expired;
+            return None;
+        }
         // A held link's single waits; one without a rate now waits too.
         match head.peer.entry(self.entries) {
             Entry::Linked(linked) if linked.carrying == Carrying::Carrying => {}
             Entry::Linked(_) | Entry::Free => return None,
         }
-        self.rates.single(head.peer, head.tid).map(Ppdu::Single)
+        // The plan is asked at each publication: the head's singles pick
+        // its stage of the plan as it is now. No plan sends nothing and the
+        // head waits; a plan shorter now than the head's single
+        // transmissions has spent them, and the head is withdrawn.
+        let Some(stage) = self
+            .rates
+            .single(head.peer, head.tid)?
+            .stage_at(head.singles)
+        else {
+            self.head = Head::RetryLimit {
+                peer: head.peer,
+                tid: head.tid,
+                sequence: head.sequence,
+            };
+            return None;
+        };
+        Some(Ppdu::Single(stage))
     }
 
     fn joins(&mut self, _record: &Frame<PEERS>) -> Joins {
@@ -3518,11 +3570,10 @@ where
                 Entry::Free => write!(key, "free;"),
                 Entry::Linked(linked) => write!(
                     key,
-                    "{}|{:?}|{:?}|{:?};",
+                    "{}|{:?}|{:?};",
                     linked.link.key(),
                     linked.carrying,
-                    linked.hold,
-                    linked.owed
+                    linked.hold
                 ),
             };
         }

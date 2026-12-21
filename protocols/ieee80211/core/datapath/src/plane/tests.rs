@@ -57,6 +57,20 @@ fn ht() -> PhyRate {
     )
 }
 
+/// The standard's contention with every access category's MSDUs living
+/// `lifetime`.
+fn lives(lifetime: Duration) -> EdcaParameterSet {
+    EdcaParameterSet::new(
+        oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
+        oer_protocols_ieee80211_contracts_port::ByCategory {
+            best_effort: lifetime,
+            background: lifetime,
+            video: lifetime,
+            voice: lifetime,
+        },
+    )
+}
+
 fn link(protection: LinkProtection) -> DataLink {
     DataLink {
         header: StaDataHeaderTemplate::new(
@@ -66,11 +80,8 @@ fn link(protection: LinkProtection) -> DataLink {
             protection,
         )
         .unwrap(),
-        admission: AcAdmission::default(),
-        retry: Some(AggregateRetry {
-            lifetime: Duration::from_millis(100),
-            attempts: 3,
-        }),
+        edca: lives(Duration::from_millis(100)),
+        retry: Some(AggregateRetry { attempts: 3 }),
         ht: Some(HtLimits {
             spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
             max_length: 65_535,
@@ -119,19 +130,18 @@ fn once<R>(rate: R) -> RetryPlan<R> {
 /// The rates a test's plane publishes at: the single's plan and the
 /// aggregate's rates, each answering its own kind.
 struct Both<'id> {
-    single: RetryPlan<PortRate<'id, ModelCaps>>,
+    single: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
     aggregate: AggregateRates<'id, ModelCaps>,
 }
 
 impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
     fn single(&mut self, _plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, ModelCaps>>> {
-        Some(self.single)
+        self.single
     }
 
     fn aggregate(&mut self, _plan: PpduPlan) -> Option<AggregateRates<'id, ModelCaps>> {
         Some(AggregateRates {
             rate: self.aggregate.rate,
-            alone: self.aggregate.alone,
         })
     }
 }
@@ -175,6 +185,10 @@ struct World<'id> {
     plane: DataPlane,
     single: PortRate<'id, ModelCaps>,
     aggregate: AmpduRate<'id, ModelCaps>,
+    /// The plan the rate selection answers for a single: once at
+    /// [`Self::single`] unless a test sets another; none while the
+    /// selection has no plan.
+    plan: Option<RetryPlan<PortRate<'id, ModelCaps>>>,
     /// The link's QoS sequence spaces, which each intake draws from.
     sequences: [SequenceCounter; 8],
     /// The station's pairwise key and its packet numbers.
@@ -211,6 +225,7 @@ impl<'id> World<'id> {
             plane,
             single,
             aggregate,
+            plan: Some(once(single)),
             sequences: [SequenceCounter::new(SequenceNumber::ZERO); 8],
             key: None,
             left: Vec::new(),
@@ -226,7 +241,7 @@ impl<'id> World<'id> {
 
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = tid.select(&self.sequences).peek();
-        self.plane.agreement(tid, Some(TxWindow { head, size }));
+        self.plane.agreement(tid, Some(TxWindow::new(head, size)));
     }
 
     /// The numbers the port's book holds, every category's, oldest first.
@@ -281,29 +296,51 @@ impl<'id> World<'id> {
     /// takes the spacing from its plan).
     fn rates(single: PortRate<'id, ModelCaps>, aggregate: AmpduRate<'id, ModelCaps>) -> Both<'id> {
         Both {
-            single: once(single),
+            single: Some(once(single)),
+            aggregate: AggregateRates { rate: aggregate },
+        }
+    }
+
+    /// The rate selection as the test set it.
+    fn how(&self) -> Both<'id> {
+        Both {
+            single: self.plan,
             aggregate: AggregateRates {
-                rate: aggregate,
-                alone: once(single),
+                rate: self.aggregate,
             },
         }
     }
 
     /// Publish what the book holds: what went last, and the MPDUs it sent.
     fn publish(&mut self) -> (Went, Vec<Vec<u8>>) {
-        // The chain stays on the air until the test answers it.
-        self.port.set_air(BEST_EFFORT, Air::Hold);
-        self.answered = false;
-        let mut how = Self::rates(self.single, self.aggregate);
-        let went = self.plane.publish(
-            &mut self.port,
-            self.gate.open_gate().unwrap(),
-            &mut how,
-            &mut (),
-        );
+        let (went, _) = self.publish_told();
         assert_eq!(went, Publishing::Went, "a chain went");
         let publication = self.port.published().last().unwrap();
         (publication.single, publication.frames.clone())
+    }
+
+    /// Publish what the book holds: whether a chain went, and the losses
+    /// the publication told.
+    fn publish_told(&mut self) -> (Publishing, Told) {
+        // The chain stays on the air until the test answers it.
+        self.port.set_air(BEST_EFFORT, Air::Hold);
+        self.answered = false;
+        let mut how = self.how();
+        let now = self.now();
+        let mut told = Told::default();
+        let went = self.plane.publish(
+            &mut self.port,
+            self.gate.open_gate().unwrap(),
+            now,
+            &mut how,
+            &mut told,
+        );
+        (went, told)
+    }
+
+    /// The rate the last publication went at.
+    fn went_at(&self) -> PhyRate {
+        self.port.published().last().unwrap().rate
     }
 
     /// The next aggregate's BlockAck acknowledges the frames of `acked`.
@@ -317,6 +354,16 @@ impl<'id> World<'id> {
         self.answered = true;
     }
 
+    /// The BlockAckReq the plane owes, sent: what a station does with it.
+    fn bar(&mut self) -> Option<(WmmUserPriority, SequenceNumber)> {
+        let tid = WmmUserPriority::ALL
+            .into_iter()
+            .find(|tid| self.plane.bar_owed(*tid).is_some())?;
+        let head = self.plane.bar_owed(tid)?;
+        self.plane.bar_sent(tid);
+        Some((tid, head))
+    }
+
     /// Settle the chain that ended: what left the book is kept for
     /// [`Self::returned_sequences`].
     fn settle(&mut self) -> Outcome {
@@ -327,20 +374,21 @@ impl<'id> World<'id> {
             self.answer(Air::Ack);
         }
         let mut told = Told::default();
-        let settled = self
+        let mut how = self.how();
+        let ended = self
             .plane
-            .completed(&mut self.port, now, &mut told)
+            .completed(&mut self.port, now, &mut how, &mut told)
             .unwrap();
         let after = self.listed();
         self.left
             .extend(before.into_iter().filter(|number| !after.contains(number)));
-        self.costs.push(settled.ended.cost);
+        self.costs.push(ended.cost);
         self.answered = false;
         Outcome {
-            tid: settled.ended.of.map_or(BE, |(_, tid)| tid),
-            cost: settled.ended.cost,
-            lesson: settled.ended.lesson,
-            bar: settled.bar,
+            tid: ended.of.map_or(BE, |(_, tid)| tid),
+            cost: ended.cost,
+            lesson: ended.lesson,
+            bar: self.bar(),
             counts: told
                 .settled
                 .map(|settled| (settled.acknowledged, settled.dropped, settled.retried)),
@@ -390,6 +438,275 @@ cases! {
     a_head_of_an_ended_link_is_withdrawn_and_the_next_link_publishes => ended_link_head,
     the_radio_s_stop_settles_each_chain_unknown_and_withdraws_the_rest => rest_at_stop,
     an_mpdu_is_its_front_and_its_payload => mpdu_lengths,
+    a_single_goes_one_stage_a_publication_and_leaves_when_its_plan_s_transmissions_ran_out => single_stages,
+    a_single_that_never_reaches_the_air_keeps_its_retry_bit_clear_and_ends_expired => single_unreached,
+    an_aggregate_s_cts_timeout_leaves_its_members_retry_bit_clear => aggregate_unreached,
+    a_single_without_a_plan_stays_and_the_publication_withdraws_it_expired => single_without_plan,
+    a_member_that_goes_alone_starts_its_single_plan_at_the_first_stage => member_alone,
+    a_head_whose_plan_shrank_below_its_transmissions_is_withdrawn_at_its_retry_limit => plan_shrank,
+    a_chain_that_ends_with_no_link_releases_its_frames_as_an_ended_link_s => ended_unlinked,
+    an_expired_head_withdrawn_at_publication_moves_its_window_and_owes_a_block_ack_req => expired_owes,
+    an_exhausted_head_withdrawn_at_publication_moves_its_window_and_owes_a_block_ack_req => exhausted_owes,
+}
+
+fn expired_owes(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.block_ack(positions(&[0, 2]));
+    let settled = world.settle();
+    assert_eq!(settled.bar, None);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
+    assert_eq!(world.listed(), [1]);
+    // Frame 1 outlives its lifetime before its retry goes: the publication
+    // withdraws it, and the window passes it. The recipient holds 2 behind
+    // the hole: a BlockAckReq to 2 is owed.
+    world.micros += 100_000;
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::Expired]);
+    assert!(world.listed().is_empty());
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
+    assert_eq!(world.plane.bar_owed(BE).map(|head| head.get()), Some(2));
+    // Sent, it is owed no more; the window stays.
+    world.plane.bar_sent(BE);
+    assert_eq!(world.plane.bar_owed(BE), None);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
+}
+
+fn exhausted_owes(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    world.plan = Some(times(world.single, 3));
+    world.taken(0, BE);
+    // Alone, the head goes single under the agreement; twice unanswered.
+    for _ in 0..2 {
+        let (went, _) = world.publish();
+        assert_eq!(went, Went::Single);
+        world.answer(Air::NoAck);
+        assert!(world.settle().lost.is_empty());
+    }
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 0);
+    assert_eq!(world.plane.bar_owed(BE), None);
+    // The plan is one transmission now: the publication withdraws the head
+    // at its retry limit, and the window passes it.
+    world.plan = Some(once(world.single));
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::RetryLimit]);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
+    assert_eq!(world.plane.bar_owed(BE).map(|head| head.get()), Some(1));
+}
+
+fn ended_unlinked(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    world.publish();
+    // The link ends while its single is on the air: the chain stays the
+    // port's, and nothing else is held.
+    let mut told = Told::default();
+    world.plane.stop(&mut world.port, &mut told);
+    assert!(told.lost.is_empty());
+    assert_eq!(world.listed(), [0]);
+    // Its miss settles with no link: the frame leaves as an ended link's,
+    // neither kept nor lost, and teaches nothing.
+    world.answer(Air::NoAck);
+    let settled = world.settle();
+    assert!(settled.lost.is_empty());
+    assert!(settled.lesson.is_none());
+    assert!(world.listed().is_empty());
+    assert_eq!(world.returned_sequences(), [0]);
+}
+
+/// A plan of `transmissions` at `rate`, one stage.
+fn times<R>(rate: R, transmissions: u8) -> RetryPlan<R> {
+    RetryPlan::new(RetryStage {
+        rate,
+        transmissions: NonZeroU8::new(transmissions).unwrap(),
+        protection: Protection::None,
+    })
+}
+
+fn plan_shrank(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = Some(times(world.single, 3));
+    world.taken(0, BE);
+    // Two transmissions of a plan of three: kept each time.
+    for _ in 0..2 {
+        world.publish();
+        world.answer(Air::NoAck);
+        assert!(world.settle().lost.is_empty());
+    }
+    assert_eq!(world.listed(), [0]);
+    // The plan is one transmission now: the head has spent it. The
+    // publication sends nothing and withdraws it, so it does not stand at
+    // the head until its lifetime.
+    world.plan = Some(once(world.single));
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::RetryLimit]);
+    assert!(world.listed().is_empty());
+    assert_eq!(world.port.published().len(), 2, "it went twice");
+    // The category is free: the next MSDU goes.
+    world.taken(1, BE);
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Single);
+    assert_eq!(sequence(&frames[0]), 1);
+}
+
+/// A plan of two transmissions at `first`, then one at `then`.
+fn two_then_one<R: Copy>(first: R, then: R) -> RetryPlan<R> {
+    RetryPlan::new(RetryStage {
+        rate: first,
+        transmissions: NonZeroU8::new(2).unwrap(),
+        protection: Protection::None,
+    })
+    .then(RetryStage {
+        rate: then,
+        transmissions: NonZeroU8::MIN,
+        protection: Protection::None,
+    })
+    .ok()
+    .unwrap()
+}
+
+fn single_stages(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    let slow = world
+        .port
+        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+        .unwrap();
+    world.plan = Some(two_then_one(world.single, slow));
+    world.taken(0, BE);
+    // Each publication is one transmission at the stage its transmissions
+    // so far pick; an unanswered one keeps the frame at the head, its
+    // number and its place, and its next send carries the Retry bit.
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let (went, frames) = world.publish();
+        assert_eq!((went, frames.len()), (Went::Single, 1));
+        seen.push((world.went_at(), sequence(&frames[0]), retried(&frames[0])));
+        world.answer(Air::NoAck);
+        let settled = world.settle();
+        if seen.len() < 3 {
+            assert!(settled.lost.is_empty(), "kept after {}", seen.len());
+            assert_eq!(world.listed(), [0]);
+        } else {
+            assert_eq!(settled.lost, [DataLoss::RetryLimit]);
+        }
+    }
+    let fast = world.single.get();
+    assert_eq!(
+        seen,
+        [(fast, 0, false), (fast, 0, true), (slow.get(), 0, true)]
+    );
+    assert_eq!(world.returned_sequences(), [0]);
+    assert!(world.listed().is_empty());
+}
+
+fn single_unreached(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    // The protection drew no CTS: the MPDU never reached the air, so no
+    // transmission of the plan is spent and no Retry bit is set.
+    for _ in 0..3 {
+        let (went, frames) = world.publish();
+        assert_eq!(went, Went::Single);
+        assert!(!retried(&frames[0]));
+        assert_eq!(world.went_at(), world.single.get(), "still the first stage");
+        world.answer(Air::NoCts);
+        assert!(world.settle().lost.is_empty());
+        assert_eq!(world.listed(), [0]);
+    }
+    // Its lifetime (100 ms from its admission) runs out: the next end that
+    // does not deliver it drops it expired.
+    world.publish();
+    world.micros += 100_000;
+    world.answer(Air::NoCts);
+    assert_eq!(world.settle().lost, [DataLoss::Expired]);
+    assert_eq!(world.returned_sequences(), [0]);
+}
+
+fn aggregate_unreached(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.answer(Air::NoCts);
+    assert_eq!(world.settle().counts, Some((0, 0, 3)));
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Aggregate);
+    assert!(
+        frames.iter().all(|frame| !retried(frame)),
+        "no member reached the air"
+    );
+    world.answer(Air::NoAck);
+    world.settle();
+    let (_, frames) = world.publish();
+    assert!(frames.iter().all(|frame| retried(frame)));
+}
+
+fn single_without_plan(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    world.publish();
+    world.answer(Air::NoAck);
+    // The selection has no plan now: no limit is read, the frame stays.
+    world.plan = None;
+    assert!(world.settle().lost.is_empty());
+    assert_eq!(world.listed(), [0]);
+    // A publication without a plan sends nothing and keeps it.
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert!(told.lost.is_empty());
+    assert_eq!(world.listed(), [0]);
+    // Its lifetime runs out while it waits: the publication finds it at
+    // the head and withdraws it expired, plan or none.
+    world.plan = Some(once(world.single));
+    world.micros += 100_000;
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::Expired]);
+    assert!(world.listed().is_empty());
+    assert_eq!(world.port.published().len(), 1, "it went once");
+}
+
+fn member_alone(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    let slow = world
+        .port
+        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+        .unwrap();
+    world.plan = Some(two_then_one(world.single, slow));
+    world.agree(BE, 64);
+    for tag in 0..2 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.block_ack(positions(&[0]));
+    world.settle();
+    // The kept member goes alone: its aggregate's attempt is not its
+    // plan's transmission, so it starts at the first stage, its Retry bit
+    // set by its A-MPDU.
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let (went, frames) = world.publish();
+        assert_eq!(went, Went::Single);
+        seen.push((world.went_at(), sequence(&frames[0]), retried(&frames[0])));
+        world.answer(Air::NoAck);
+        world.settle();
+    }
+    let fast = world.single.get();
+    assert_eq!(
+        seen,
+        [(fast, 1, true), (fast, 1, true), (slow.get(), 1, true)]
+    );
+    assert!(world.listed().is_empty(), "its plan ran out");
 }
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
@@ -601,10 +918,7 @@ fn holes_of_first_transmissions(model: Installed<'_>) {
 
 fn attempt_limit(model: Installed<'_>) {
     let mut link = link(LinkProtection::Open);
-    link.retry = link.retry.map(|retry| AggregateRetry {
-        attempts: 2,
-        ..retry
-    });
+    link.retry = Some(AggregateRetry { attempts: 2 });
     let mut world = World::new(model, link);
     world.agree(BE, 64);
     for tag in 0..3 {
@@ -773,8 +1087,8 @@ fn single(model: Installed<'_>) {
     ));
     assert_eq!(world.returned_sequences(), [0]);
     assert_eq!(world.plane.window(BE), None);
-    // An unanswered single MPDU had the port's retry plan: it is dropped,
-    // not published again.
+    // An unanswered single MPDU spent its plan's one transmission: it is
+    // dropped, not published again.
     world.taken(1, BE);
     world.publish();
     world.answer(Air::NoAck);
@@ -970,10 +1284,7 @@ fn prefix(model: Installed<'_>) {
 /// delivered.
 fn unreached(model: Installed<'_>) {
     let mut link = link(LinkProtection::Open);
-    link.retry = link.retry.map(|retry| AggregateRetry {
-        attempts: 2,
-        ..retry
-    });
+    link.retry = Some(AggregateRetry { attempts: 2 });
     let mut world = World::new(model, link);
     world.agree(BE, 64);
     for tag in 0..3 {
@@ -1176,9 +1487,10 @@ fn he_link(threshold: Option<u16>) -> DataLink {
     }
 }
 
-/// The protection of the first publication of `frames` MSDUs of the link
+/// The protection of each publication of `frames` MSDUs of the link
 /// `link`, its singles and aggregates at `rate`: an aggregate's, or each
-/// stage's of a single's plan of two stages.
+/// stage's of a single's plan of two stages, the second after the first
+/// drew no ACK.
 fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> {
     installed(|model| {
         let mut world = World::at(model, link, rate);
@@ -1189,9 +1501,8 @@ fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> 
             world.taken(tag, BE);
         }
         let single = world.port.rate(rate).unwrap();
-        let aggregate = world.aggregate;
-        let mut how = Both {
-            single: once(single)
+        world.plan = Some(
+            once(single)
                 .then(RetryStage {
                     rate: single,
                     transmissions: NonZeroU8::MIN,
@@ -1199,30 +1510,25 @@ fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> 
                 })
                 .ok()
                 .unwrap(),
-            aggregate: AggregateRates {
-                rate: aggregate,
-                alone: once(single),
-            },
-        };
-        assert_eq!(
-            world.plane.publish(
-                &mut world.port,
-                world.gate.open_gate().unwrap(),
-                &mut how,
-                &mut (),
-            ),
-            Publishing::Went
         );
-        let publication = world.port.published().last().unwrap();
+        let (went, _) = world.publish();
         assert_eq!(
-            publication.single,
+            went,
             if frames > 1 {
                 Went::Aggregate
             } else {
                 Went::Single
             }
         );
-        publication.protection.clone()
+        let mut protections = world.port.published().last().unwrap().protection.clone();
+        if frames == 1 {
+            world.answer(Air::NoAck);
+            world.settle();
+            let (went, _) = world.publish();
+            assert_eq!(went, Went::Single);
+            protections.extend(world.port.published().last().unwrap().protection.clone());
+        }
+        protections
     })
 }
 
@@ -1271,10 +1577,7 @@ fn an_a_mpdu_subframe_is_its_mpdu_padded_to_four_and_its_delimiter() {
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {
     let number = |value| SequenceNumber::new(value).unwrap();
-    let window = TxWindow {
-        head: number(4090),
-        size: 8,
-    };
+    let window = TxWindow::new(number(4090), 8);
     assert!(!window.ahead(number(4090)));
     assert!(!window.ahead(number(1)), "the window wraps: 4090 + 7");
     assert!(window.ahead(number(2)), "the first beyond the window");

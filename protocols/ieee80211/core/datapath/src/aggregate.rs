@@ -3,7 +3,7 @@
 //!
 //! [`PpduLimit`] bounds one A-MPDU in subframes and octets at its rate, so
 //! a frame's admission to an arena is one addition and one comparison.
-//! [`AggregateRetry`] is how long a frame a BlockAck missed is retried.
+//! [`AggregateRetry`] is how often a frame a BlockAck missed is retried.
 
 /// The most subframes one data aggregate holds: the width of the port's
 /// frame sets ([`FrameSet`](oer_protocols_ieee80211_contracts_port::FrameSet)).
@@ -96,11 +96,10 @@ fn longest_within(max: u32, fits: impl Fn(u32) -> bool) -> u32 {
     low
 }
 
-/// How long a missing member is retried: the composition's policy.
+/// How often a missing member is retried: the composition's policy. How
+/// long is its access category's MSDU lifetime, of the link's EDCA set.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AggregateRetry {
-    /// A member whose MSDU is this old is dropped instead of retried.
-    pub lifetime: oer_portable_time::Duration,
     /// Aggregates on the air a member may miss before it is dropped.
     pub attempts: u8,
 }
