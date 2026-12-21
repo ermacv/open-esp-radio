@@ -1,0 +1,257 @@
+//! A transmit installation's buffers and descriptors: the atoms a port's
+//! device writes them by.
+//!
+//! The buffers and their descriptors are one placed value ([`TxPlace`]),
+//! claimed once ([`TxInstallation::claim`]). Each buffer has its
+//! descriptor, at its index; the descriptor's buffer word is written once,
+//! at the claim. The installation keeps the buffers by `&'static mut`, so a
+//! buffer's bytes are an ordinary borrow of it. The MAC only reads a
+//! transmit buffer (SOURCE: tasks/701, the singles' run of 2026-12-21: no
+//! byte of 320 open frames changed through their completions); which
+//! frames it reads, and that no borrow of them is held then, is the order
+//! of the device that owns the installation.
+//!
+//! What each atom writes:
+//! - a lay ([`TxInstallation::lay`]): the MPDU's bytes (its writer's), the
+//!   MIC and FCS room after them zeroed, the entry (`MPDU_LEN`, every other
+//!   bit zero) and the descriptor's control word (size the whole buffer,
+//!   length the transfer, owned, last);
+//! - a rewrite ([`TxInstallation::mpdu`]): the MPDU's bytes its writer
+//!   changes;
+//! - a publication ([`TxInstallation::publish`]): the entry's fields of the
+//!   PPDU a frame goes in;
+//! - a link ([`TxInstallation::link`]): a descriptor's link word, zero for
+//!   a chain's last.
+
+use core::mem::MaybeUninit;
+
+use oer_portable_bounded::{Index, Length};
+use oer_portable_memory::Occupied;
+
+use super::descriptor::TxDescriptor;
+use super::receive::Unplaced;
+use super::space::DmaSpace;
+use crate::layouts::{
+    DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
+    WifiTxDmaDescriptorNext, WifiTxMetadataEntryMut,
+};
+use crate::radio::ieee80211::tx_frame::{TX_ENTRY_BYTES, TX_FCS_BYTES};
+use crate::system::memory::dma_address::PlacementProjection;
+use crate::system::memory::dma_static::Placed;
+
+#[cfg(test)]
+mod tests;
+
+/// The largest value of a descriptor's size and length fields and of the
+/// entry's `MPDU_LEN`.
+const FIELD: usize = WifiTxDmaDescriptorControl::SIZE_MAX as usize;
+
+const _: () = {
+    if WifiTxDmaDescriptorControl::LENGTH_MAX != WifiTxDmaDescriptorControl::SIZE_MAX {
+        panic!("a descriptor's length and size fields are as wide");
+    }
+    if crate::layouts::WifiTxMetadataEntryControl::MPDU_LEN_WIDTH
+        != WifiTxDmaDescriptorControl::SIZE_WIDTH
+    {
+        panic!("the entry's MPDU_LEN is as wide as a descriptor's length");
+    }
+};
+
+/// The MIC the MAC appends after a frame's MPDU, by the frame's cipher.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TxMic {
+    /// An open frame: no MIC.
+    None,
+    /// CCMP-128: eight octets (IEEE 802.11-2020 12.5.3.2).
+    Ccmp128,
+}
+
+/// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
+/// FCS the MAC appends.
+pub const TX_TAIL_BYTES: usize = 8 + TX_FCS_BYTES;
+
+/// One transmit buffer: the eight-byte TX metadata entry at its floor, the
+/// MPDU's `BYTES` after it, then the MIC and FCS room.
+#[repr(C, align(4))]
+#[derive(bytemuck::Zeroable)]
+pub struct TxBuffer<const BYTES: usize> {
+    entry: [u8; TX_ENTRY_BYTES],
+    mpdu: [u8; BYTES],
+    tail: [u8; TX_TAIL_BYTES],
+}
+
+/// The buffers, at their indices.
+#[repr(C)]
+#[derive(bytemuck::Zeroable)]
+pub struct TxBuffers<const N: usize, const BYTES: usize> {
+    at: [TxBuffer<BYTES>; N],
+}
+
+impl<const N: usize, const BYTES: usize> oer_portable_memory::DmaLayout for TxBuffers<N, BYTES> {
+    type Window = DmaWindow;
+}
+
+/// The placed value of a transmit installation: `N` buffers of MPDUs of
+/// at most `BYTES` bytes and their descriptors, one a buffer, at its
+/// index. Declared by the image with [`dma_static!`](crate::dma_static!).
+#[repr(C)]
+#[derive(bytemuck::Zeroable)]
+pub struct TxPlace<const N: usize, const BYTES: usize> {
+    buffers: TxBuffers<N, BYTES>,
+    descriptors: [TxDescriptor; N],
+}
+
+/// What a link writes into a frame's entry: the PPDU's fields.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TxPublication {
+    /// `SINGLE`: the HE single-MPDU container.
+    pub single: bool,
+    /// `DELI_NUM`: each subframe's delimiters beyond one, in an aggregate.
+    pub delimiters: u8,
+}
+
+/// The installation's buffers, their descriptors and the descriptors'
+/// addresses, constants made at the claim, for its life.
+pub struct TxInstallation<const N: usize, const BYTES: usize> {
+    buffers: &'static mut TxBuffers<N, BYTES>,
+    descriptors: &'static [TxDescriptor; N],
+    addresses: [DmaRef<WifiTxDmaDescriptor>; N],
+}
+
+impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
+    /// The installation over `place`, projected in the space `S`, built in
+    /// `into`: every descriptor zero but its buffer word, its buffer's
+    /// address.
+    ///
+    /// # Errors
+    ///
+    /// [`Unplaced`] when the place has no DMA address in `S`: the place
+    /// comes back whole, and nothing was written.
+    pub fn claim<'p, S: DmaSpace>(
+        into: &'p mut MaybeUninit<Self>,
+        place: Placed<TxPlace<N, BYTES>>,
+    ) -> Result<Occupied<'p, Self>, (Unplaced, Placed<TxPlace<N, BYTES>>)> {
+        const {
+            if !BYTES.is_multiple_of(4) {
+                panic!("a buffer is whole words, without padding");
+            }
+            match (TX_ENTRY_BYTES + TX_TAIL_BYTES).checked_add(BYTES) {
+                Some(whole) if whole <= FIELD => {}
+                _ => panic!("a whole buffer fits a descriptor's size field"),
+            }
+        }
+        let projected = PlacementProjection::try_with::<S, _, _>(place, |place, projection| {
+            let first = projection.table(place.descriptors.iter().map(TxDescriptor::layout))?;
+            let mut addresses = [first.first(); N];
+            for (address, descriptor) in addresses.iter_mut().zip(&place.descriptors) {
+                *address = projection.link(descriptor.layout())?;
+            }
+            Ok((addresses, projection.link(&place.buffers)?))
+        });
+        let (place, (addresses, buffers_at)) = match projected {
+            Ok(projected) => projected,
+            Err((_, place)) => return Err((Unplaced, place)),
+        };
+        let TxPlace {
+            buffers,
+            descriptors,
+        } = place;
+        for at in Index::<N>::every() {
+            let descriptor = at.entry(descriptors);
+            descriptor.clear();
+            descriptor.layout().buffer().write(
+                WifiTxDmaDescriptorBuffer::ZERO
+                    .with_address(buffers_at.item::<TxBuffer<BYTES>, N>(at)),
+            );
+        }
+        Ok(Occupied::fill(
+            into,
+            Self {
+                buffers,
+                descriptors,
+                addresses,
+            },
+        ))
+    }
+
+    /// Lay a frame in `buffer`, which no chain holds: `write` writes its
+    /// MPDU and answers its length; the MAC appends `mic` and the FCS.
+    pub fn lay(
+        &mut self,
+        buffer: Index<N>,
+        mic: TxMic,
+        write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
+    ) {
+        let TxBuffer { entry, mpdu, tail } = buffer.slot(&mut self.buffers.at);
+        let length = write(mpdu);
+        // The MPDU with its MIC and FCS, and the transfer with the entry
+        // before it, lie within the fields: checked when the constants are
+        // chosen.
+        let (psdu, transfer) = match mic {
+            TxMic::None => (
+                length.after::<TX_FCS_BYTES, FIELD>(),
+                length.after::<{ TX_ENTRY_BYTES + TX_FCS_BYTES }, FIELD>(),
+            ),
+            TxMic::Ccmp128 => (
+                length.after::<{ 8 + TX_FCS_BYTES }, FIELD>(),
+                length.after::<{ TX_ENTRY_BYTES + 8 + TX_FCS_BYTES }, FIELD>(),
+            ),
+        };
+        // The MIC and FCS room after the MPDU zeroed, in the MPDU's room
+        // and the tail.
+        for byte in mpdu
+            .iter_mut()
+            .skip(length.get())
+            .chain(tail.iter_mut())
+            .take(psdu.get().saturating_sub(length.get()))
+        {
+            *byte = 0;
+        }
+        let whole = Length::<BYTES>::constant::<BYTES>()
+            .after::<{ TX_ENTRY_BYTES + TX_TAIL_BYTES }, FIELD>();
+        // Every bit the entry does not name is zero, as the vendor's prepend
+        // leaves it.
+        entry.fill(0);
+        let mut written = WifiTxMetadataEntryMut::new(entry);
+        let control = written.control().with_mpdu_len(psdu.into());
+        written.set_control(control);
+        buffer.entry(self.descriptors).layout().control().write(
+            WifiTxDmaDescriptorControl::ZERO
+                .with_size(whole.into())
+                .with_length(transfer.into())
+                .with_tx_last()
+                .with_tx_owned(),
+        );
+    }
+
+    /// The MPDU of the frame in `buffer`, which no chain holds, for its
+    /// writer to change.
+    pub fn mpdu(&mut self, buffer: Index<N>) -> &mut [u8; BYTES] {
+        &mut buffer.slot(&mut self.buffers.at).mpdu
+    }
+
+    /// Write `publication`'s fields into the entry of the frame in
+    /// `buffer`, which no chain holds.
+    pub fn publish(&mut self, buffer: Index<N>, publication: TxPublication) {
+        let mut entry = WifiTxMetadataEntryMut::new(&mut buffer.slot(&mut self.buffers.at).entry);
+        let control = entry.control().with_single_assigned(publication.single);
+        let delimiters = entry.delimiters().with_deli_num(publication.delimiters);
+        entry.set_control(control);
+        entry.set_delimiters(delimiters);
+    }
+
+    /// Link `from`, which no chain holds, to `to` on the descriptor's
+    /// side: its one link word, zero for a chain's last.
+    pub fn link(&mut self, from: Index<N>, to: Option<Index<N>>) {
+        let next = to.map(|to| to.read(&self.addresses));
+        from.entry(self.descriptors)
+            .layout()
+            .next()
+            .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
+    }
+
+    /// The address of `buffer`'s descriptor: a chain's head for a start.
+    pub fn head(&self, buffer: Index<N>) -> DmaRef<WifiTxDmaDescriptor> {
+        buffer.read(&self.addresses)
+    }
+}

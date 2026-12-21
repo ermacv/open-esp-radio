@@ -301,6 +301,28 @@ impl<const COUNT: usize, const WIDTH: u32> From<crate::Index<COUNT>> for U32<WID
     }
 }
 
+/// A length of at most `MAX` into a field that holds every such length:
+/// `MAX` is at most the width's largest value. A width too narrow for the
+/// maximum refuses to build.
+///
+/// ```compile_fail,E0080
+/// // A length up to 16 does not fit four bits.
+/// let _ = oer_portable_bounded::bits::U16::<4>::from(oer_portable_bounded::Length::<16>::ZERO);
+/// ```
+impl<const MAX: usize, const WIDTH: u32> From<crate::Length<MAX>> for U16<WIDTH> {
+    fn from(length: crate::Length<MAX>) -> Self {
+        const {
+            if !(MAX <= Self::MAX as usize) {
+                panic!("the width holds every length up to the maximum");
+            }
+        };
+        // `length <= MAX <= Self::MAX <= u16::MAX`: the low halfword is the
+        // whole value.
+        let [.., high, low] = length.get().to_be_bytes();
+        Self(u16::from_be_bytes([high, low]))
+    }
+}
+
 /// Width, value and geometry are checked during monomorphization.
 ///
 /// ```compile_fail

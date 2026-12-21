@@ -114,6 +114,28 @@ impl<L: DmaLayout> DmaRef<L> {
         }
     }
 
+    /// The address of item `at` of the referenced `L`, a run of `N`
+    /// items `E` from its first byte: `at * size_of::<E>()` bytes into it.
+    /// That the run fits the `L` is checked when the types are chosen, so
+    /// the address lies inside the `L`, inside its window; that the items
+    /// lie there is the `L`'s layout, its owner's.
+    pub fn item<E, const N: usize>(
+        self,
+        at: oer_portable_bounded::Index<N>,
+    ) -> DmaWindowAddress<L::Window> {
+        let stride: u32 = const {
+            match N.checked_mul(size_of::<E>()) {
+                Some(run) if run <= size_of::<L>() && run <= u32::MAX as usize => {}
+                _ => panic!("the run of items lies inside the layout"),
+            }
+            // The run fits a word, so the item's size does.
+            size_of::<E>() as u32
+        };
+        // `at < N` and `N * stride` fits the layout and a word: the product
+        // does not saturate.
+        self.byte_within(at.to_u32().saturating_mul(stride))
+    }
+
     /// The address of the byte `offset` bytes into the referenced `L`.
     ///
     /// The caller, in this crate, gives an `offset` below `size_of::<L>()`:
@@ -149,5 +171,31 @@ impl<L: DmaLayout> core::fmt::Debug for DmaRef<L> {
             .debug_tuple("DmaRef")
             .field(&self.address)
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::{DmaLayout, DmaRef, DmaWindow};
+    use oer_portable_bounded::Index;
+
+    struct Window;
+
+    impl DmaWindow for Window {
+        const RANGE: core::ops::Range<u32> = 0x4000_0000..0x4010_0000;
+    }
+
+    /// Three items of twelve bytes.
+    struct Items(#[expect(dead_code, reason = "the layout's bytes")] [[u8; 12]; 3]);
+
+    impl DmaLayout for Items {
+        type Window = Window;
+    }
+
+    #[test]
+    fn an_item_lies_its_index_times_the_stride_into_the_layout() {
+        let place = DmaRef::<Items>::model(0x4000_1000);
+        let addresses = Index::<3>::every().map(|at| place.item::<[u8; 12], 3>(at).get());
+        assert_eq!(addresses, [0x4000_1000, 0x4000_100c, 0x4000_1018]);
     }
 }
