@@ -12,8 +12,7 @@
 mod analog_clock;
 mod cache;
 mod clock;
-mod flash;
-mod interim;
+mod clock_tree;
 mod soc;
 
 pub use analog_clock::{
@@ -24,12 +23,11 @@ pub use clock::{
     CPU_RATES, FASTEST_CPU, LpFastClock, LpFastSource, MEMORY_PLL_IR_CAL_EXT_CAP, RuntimeCpuClock,
     SLOWEST_CPU, XTAL_HZ,
 };
-pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
-pub use interim::BootClockTree;
+pub use clock_tree::BootClockTree;
 pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
-    flash::{FlashGeometry, TuningWaits},
+    flash::FlashGeometry,
     mmu::MmuWindow,
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -47,8 +45,18 @@ pub struct PsramParts {
     pub mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu,
 }
 
+/// The flash's two controllers as the root hands them to the bootstrap,
+/// which the flash's driver owns: the cache-side controller, with the
+/// flash MMU, and the command port.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct FlashParts {
+    pub controller: oer_chips_esp32s31_ip_spi_mem_c_block::FlashController,
+    pub port: oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort,
+}
+
 use oer_chips_esp32s31_ip_hp_sys_clkrst_block::{BusDividers, CpuRoot, MemDivider};
 use oer_chips_esp32s31_ip_lp_aon_clkrst_block::CpllDividers;
+use oer_chips_esp32s31_ip_spi_mem_c_block::InputTiming;
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
@@ -326,21 +334,15 @@ pub const COMMAND_WAIT: BootWait = const {
     }
 };
 
-/// The flash timing sweep's waits.
-pub const TUNING_WAITS: TuningWaits = TuningWaits {
-    command: COMMAND_WAIT,
-    suspend: SUSPEND_WAITS,
-};
-
 /// The flash of `capacity` bytes, the module's.
 pub const fn flash_geometry(capacity: u32) -> FlashGeometry {
     FlashGeometry { capacity }
 }
 
 /// The candidate of the constants, each checked at build to fit its field.
-const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u32>()
--> FlashTimingCandidate {
-    FlashTimingCandidate {
+const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u32>() -> InputTiming
+{
+    InputTiming {
         din_mode: U32::constant::<DIN_MODE>(),
         din_num: U32::constant::<DIN_NUM>(),
         extra_dummy: U32::constant::<EXTRA_DUMMY>(),
@@ -354,7 +356,7 @@ const fn candidate<const DIN_MODE: u32, const DIN_NUM: u32, const EXTRA_DUMMY: u
 /// `components/esp_mspi/mspi_timing_tuning/port/esp32p4/mspi_timing_tuning_configs.h:79`
 /// (`MSPI_TIMING_FLASH_CONFIG_TABLE_CORE_CLK_120M_MODULE_CLK_120M_STR_MODE`).
 /// This is the related P4 block's table selected for this sweep.
-pub const FLASH_TIMING_CANDIDATES: [FlashTimingCandidate; 12] = [
+pub const FLASH_TIMING_CANDIDATES: [InputTiming; 12] = [
     candidate::<2, 0, 1>(),
     candidate::<0, 0, 0>(),
     candidate::<2, 2, 2>(),

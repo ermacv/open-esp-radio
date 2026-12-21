@@ -29,8 +29,13 @@ pub trait BootProfile: Sized {
     type LpFast: drivers::clock::LpFastRegisters;
     /// The clock tree's boot devices: lent to the chip's CPU clock and
     /// PSRAM drivers by [`cpu_clock`](Self::cpu_clock) and
-    /// [`psram`](Self::psram), and to the flash's sequence.
-    type Clock: flash::FlashClockRegisters;
+    /// [`psram`](Self::psram), and its keeper to the flash driver by
+    /// [`flash_keeper`](Self::flash_keeper).
+    type Clock;
+    /// The keeper of the flash clock and of the flash controllers' reset,
+    /// among the clock tree's devices: lent to the flash driver by
+    /// [`flash_keeper`](Self::flash_keeper).
+    type FlashKeeper;
     /// The PLLs' power in the PMU's active state, lent to the chip's CPU
     /// clock and PSRAM drivers.
     type Active;
@@ -40,9 +45,11 @@ pub trait BootProfile: Sized {
     type Cache: cache::CacheSyncRegisters
         + cache::FetchSuspendRegisters
         + cache::SecondaryFetchRegisters;
-    type Flash: flash::FlashPort + flash::FlashTimingRegisters + mmu::MmuRegisters;
-    /// The chip's flash driver, which reads the flash through the
-    /// command port the flash owner lends.
+    /// The chip's flash driver, the owner of the flash's controllers
+    /// and MMU.
+    type Flash: flash::FlashPort + flash::FlashDriver<Self::FlashKeeper> + mmu::MmuRegisters;
+    /// The flash driver's boot read, through the command port the driver
+    /// lends it.
     type FlashReader: flash::FlashReader<Block = <Self::Flash as flash::FlashPort>::Block>;
     type WatchdogParts;
     /// The watchdogs as the bootstrap takes them over.
@@ -66,11 +73,13 @@ pub trait BootProfile: Sized {
     /// The waits of the suspension and resumption that open a secondary
     /// hart's instruction bus.
     const SECONDARY_FETCH_WAITS: cache::SuspendWaits;
-    fn timings() -> &'static [<Self::Flash as flash::FlashTimingRegisters>::Timing];
+    fn timings() -> &'static [<Self::Flash as flash::FlashDriver<Self::FlashKeeper>>::Timing];
     fn flash_geometry(capacity: u32) -> flash::FlashGeometry;
 
     fn claim() -> Option<Self::Root>;
     fn split(root: Self::Root) -> Owners<Self>;
+    /// The flash driver's keeper, among the clock tree's devices.
+    fn flash_keeper(clock: &mut Self::Clock) -> &mut Self::FlashKeeper;
     fn install_console(console: Self::Console) -> Result<(), &'static str>;
     /// Open the owned timer clock, then call the family's named
     /// `Monotonic::start_initial_latch_check`, before a deadline exists.
@@ -205,7 +214,7 @@ pub fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     resources: Resources<'_, impl FnOnce() -> Option<&'static mut [u32]>>,
 ) -> !
 where
-    <B::Flash as flash::FlashTimingRegisters>::Timing: 'static,
+    <B::Flash as flash::FlashDriver<B::FlashKeeper>>::Timing: 'static,
 {
     use crate::{fail, print};
     use oer_chips_family_platform_layout::boot_stage::BootStage;
@@ -260,10 +269,10 @@ where
     let flash_start = checked::<B, _>(flash::take(
         flash::StartOwners {
             flash: &mut flash,
-            clock: &mut clock,
+            keeper: B::flash_keeper(&mut clock),
             cache: &mut cache,
         },
-        B::TUNING_WAITS.suspend,
+        B::TUNING_WAITS.take,
         &deadline,
     ));
     crate::flash_started::<B::Port>(flash_start);
@@ -329,7 +338,7 @@ where
     let timing = checked::<B, _>(flash::tune::<B::FlashReader, _, _, _, _, _>(
         flash::TuningOwners {
             flash: &mut flash,
-            clock: &mut clock,
+            keeper: B::flash_keeper(&mut clock),
             cache: &mut cache,
             xip: &Reference(resources.tuning_reference),
         },

@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "What the flash controller's reset clears (tasks/711, Q-C3): the flash controllers' words and MMU entries read before and after the reset, and a word read through the flash's window, as the host asks over HIL"
+description = "What the flash controller's reset clears and the flash driver's take after it (tasks/711, Q-C3 and B2): the flash controllers' words and MMU entries read before and after the reset, the take, and a word read through the flash's window, as the host asks over HIL"
 build = "build.rs"
 
 [dependencies]
@@ -21,6 +21,13 @@ oer-chips-family-drivers-usb-serial-jtag.workspace = true
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent", default-features = false }
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../chips/esp32s31/ip/hp-sys-clkrst/block" }
+oer-chips-esp32s31-ip-spi-mem-c-block = { path = "../../../chips/esp32s31/ip/spi-mem-c/block" }
+oer-chips-esp32s31-ip-spi1-mem-c-block = { path = "../../../chips/esp32s31/ip/spi1-mem-c/block" }
+oer-chips-esp32s31-drivers-flash = { path = "../../../chips/esp32s31/drivers/flash" }
+oer-chips-family-boot = { path = "../../../chips/family/boot" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
+oer-portable-clock = { path = "../../../portable/clock" }
+oer-portable-time = { path = "../../../portable/time" }
 oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/board" }
 oer-chips-esp32s31-drivers-watchdog = { path = "../../../chips/esp32s31/drivers/watchdog" }
 oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }

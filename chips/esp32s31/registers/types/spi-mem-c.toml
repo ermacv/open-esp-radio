@@ -1025,6 +1025,42 @@ provenance = "derived"
 sources = ["ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L319", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L57", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L65", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L75", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H_L6317"]
 provenance = "derived"
 
+[review.entity."SPI_MEM_CACHE_FCTRL.SPI_MEM_AXI_REQ_EN"]
+sources = ["ROM_REV0_SPI_INIT_CACHE_FCTRL", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"]
+provenance = "derived"
+
+[review.entity."SPI_MEM_CACHE_FCTRL.SPI_MEM_CACHE_FLASH_USR_CMD"]
+sources = ["ROM_REV0_SPI_INIT_CACHE_FCTRL", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"]
+provenance = "derived"
+
+[review.entity."SPI_MEM_MMU_POWER_CTRL.SPI_MMU_PAGE_SIZE"]
+sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H"]
+provenance = "derived"
+
+[review.entity."WORD_0024_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28", "S31_FLASH_RESET_RUN_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0024_OPAQUE.BITS_0_9_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28", "S31_FLASH_RESET_RUN_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0028_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28", "S31_FLASH_RESET_RUN_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0028_OPAQUE.BITS_0_9_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28", "S31_FLASH_RESET_RUN_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
 [[registers]]
 name = "SPI_MEM_CMD"
 offset = 0x0
@@ -1425,6 +1461,28 @@ class = "plain"
 description = "The length in bits of command phase. The register value shall be (bit_num-1)"
 
 [[registers]]
+name = "WORD_0024_OPAQUE"
+offset = 0x24
+description = "A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown."
+
+[[registers.fields]]
+name = "BITS_0_9_OPAQUE"
+bits = "9:0"
+class = "read-only"
+description = "The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown."
+
+[[registers]]
+name = "WORD_0028_OPAQUE"
+offset = 0x28
+description = "A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown."
+
+[[registers.fields]]
+name = "BITS_0_9_OPAQUE"
+bits = "9:0"
+class = "read-only"
+description = "The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown."
+
+[[registers]]
 name = "SPI_MEM_RD_STATUS"
 offset = 0x2c
 description = "SPI0 read control register."
@@ -1508,7 +1566,7 @@ reserved = { mask = 0x3ff00000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 [[registers.fields]]
 name = "SPI_MEM_AXI_REQ_EN"
 bits = "0"
-class = "debug-only"
+class = "plain"
 description = "For SPI0, AXI master access enable, 1: enable, 0:disable."
 
 [[registers.fields]]
@@ -1520,7 +1578,7 @@ description = "For SPI0, cache read flash with 4 bytes address, 1: enable, 0:dis
 [[registers.fields]]
 name = "SPI_MEM_CACHE_FLASH_USR_CMD"
 bits = "2"
-class = "debug-only"
+class = "plain"
 description = "For SPI0, cache read flash for user define command, 1: enable, 0:disable."
 
 [[registers.fields]]
@@ -5806,6 +5864,7 @@ name = "SPI_MMU_PAGE_SIZE"
 bits = "4:3"
 class = "plain"
 description = "0: Max page size , 1: Max page size/2 , 2: Max page size/4, 3: Max page size/8"
+values = { dictionary = "FLASH_MMU_PAGE" }
 
 [[registers.fields]]
 name = "SPI_MEM_AUX_CTRL"
@@ -5929,3 +5988,10 @@ name = "MMU_ENTRIES"
 value = 1024
 sources = ["S31_MMU_TABLE_GEOMETRY"]
 description = "Entries in this controller's MMU table."
+
+[[dictionaries]]
+name = "FLASH_MMU_PAGE"
+description = "The bytes one entry of the flash MMU maps. The codes are this controller's alone: the PSRAM's controller has the same field with a quarter of these sizes."
+width = 2
+values = [{ name = "KIB_256", value = 0x0, description = "An entry maps 256 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_128", value = 0x1, description = "An entry maps 128 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_64", value = 0x2, description = "An entry maps 64 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }, { name = "KIB_32", value = 0x3, description = "An entry maps 32 KiB of the flash.", sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"]

@@ -58,10 +58,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_chips_esp32s31_pac::{
-    instances,
-    spi1_mem_c::{Spi1Flash, clock, timing_cali},
-};
+use oer_chips_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{
     AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, SpiMode, Transaction,
@@ -103,11 +100,49 @@ impl<P: Placement> FlashCommandPort<P> {
         }
     }
 
-    /// Whether the controller sends continuous-mode bits from its status
-    /// word (`RD_STATUS.WB_MODE_EN`), which a read of this port sends in
-    /// its address phase instead: an earlier stage's setting, read.
-    pub fn status_sends_mode_bits(&self) -> bool {
-        self.words.read_rd_status().wb_mode_en()
+    /// Whether the port's words read as [`Self::set_up`] writes them, and
+    /// it sends no continuous-mode bits from its status word
+    /// (`RD_STATUS.WB_MODE_EN`, which the model lets no one write and the
+    /// controller's reset clears): a read of this port sends them in its
+    /// address phase. It writes nothing.
+    pub fn compare(&self) -> Words {
+        let clock = self.words.read_clock();
+        let undivided = clock.clk_equ_sysclk()
+            && clock.clkcnt_n() == 0
+            && clock.clkcnt_h() == 0
+            && clock.clkcnt_l() == 0;
+        let timing = self.words.read_timing_cali();
+        let untuned = !timing.timing_cali() && timing.extra_dummy_cyclelen().get() == 0;
+        if undivided && untuned && !self.words.read_rd_status().wb_mode_en() {
+            Words::Equal
+        } else {
+            Words::Differs
+        }
+    }
+
+    /// Write the port's set-up: its clock, its source undivided, and no
+    /// input timing (no extra dummy cycle, its calibration off). A
+    /// transaction's phases, mode and chip select are written for each
+    /// transaction ([`Idle::configure`]), so they are no set-up.
+    ///
+    /// Two fields the controller's reset changes are not written and not
+    /// compared: `CTRL.RESANDRES` (0 to 1) and `CTRL1.CS_HOLD_DLY_RES`
+    /// (511 to 1023). They are parameters of the commands `RES`, `DP`,
+    /// `HPM` and `PES`, which this port never starts; the ROM writes both
+    /// right before it starts one and relies on no earlier value, and an
+    /// operation that sends such a command writes its own.
+    ///
+    /// SOURCE(esp32s31): pinned rev0 ROM, Blobray function record of
+    /// `SPI_WakeUp` @0x2f80e410 (`CTRL1` at 0x2f80e420, `RESANDRES`
+    /// cleared at 0x2f80e434, `CMD.FLASH_RES` started at 0x2f80e43a);
+    /// ESP-IDF 4d80c1b2
+    /// `components/soc/esp32s31/register/soc/spi1_mem_c_reg.h:271-275`
+    /// (`RESANDRES` joins `FLASH_RES`) and `:347-350` (the wait after
+    /// those commands, in 128 clocks); stand run of tasks/711, Q-E1 (both
+    /// fields before and after the reset).
+    pub fn set_up(&mut self) {
+        self.clock_undivided();
+        self.set_timing(U32::constant::<0>());
     }
 
     /// Whether any command of the command word still runs: the user
@@ -131,17 +166,12 @@ impl<P: Placement> FlashCommandPort<P> {
             || cmd.flash_read()
     }
 
-    /// The port's words of the flash's input timing, as they read.
-    pub fn timing_words(&self) -> TimingWords {
-        TimingWords {
-            clock: self.words.read_clock(),
-            dummy_input: self.words.read_ctrl().fdummy_rin(),
-            timing: self.words.read_timing_cali(),
-        }
-    }
-
     /// Clock the port at the sweep's rate: the undivided system clock.
     pub fn select_tuning_clock(&mut self) {
+        self.clock_undivided();
+    }
+
+    fn clock_undivided(&mut self) {
         self.words.modify_clock(|w| {
             w.set_clk_equ_sysclk()
                 .set_clkcnt_n(0)
@@ -166,33 +196,6 @@ impl<P: Placement> FlashCommandPort<P> {
                 .set_extra_dummy_cyclelen(extra_dummy);
         });
     }
-
-    /// Write the clock back as `words` holds it.
-    pub fn restore_clock(&mut self, words: TimingWords) {
-        let clock = words.clock;
-        self.words.modify_clock(|w| {
-            w.assign_clk_equ_sysclk(clock.clk_equ_sysclk())
-                .set_clkcnt_n(clock.clkcnt_n())
-                .set_clkcnt_h(clock.clkcnt_h())
-                .set_clkcnt_l(clock.clkcnt_l());
-        });
-    }
-
-    /// Write the dummy phase's input back as `words` holds it.
-    pub fn restore_dummy_input(&mut self, words: TimingWords) {
-        self.words.modify_ctrl(|w| {
-            w.assign_fdummy_rin(words.dummy_input);
-        });
-    }
-
-    /// Write the timing back as `words` holds it.
-    pub fn restore_timing(&mut self, words: TimingWords) {
-        let timing = words.timing;
-        self.words.modify_timing_cali(|w| {
-            w.assign_timing_cali(timing.timing_cali())
-                .set_extra_dummy_cyclelen(timing.extra_dummy_cyclelen());
-        });
-    }
 }
 
 #[cfg(test)]
@@ -203,12 +206,13 @@ impl<'a> FlashCommandPort<oer_portable_mmio::Host<'a>> {
     }
 }
 
-/// The port's words of the flash's input timing, as they read.
+/// What a compare of the port's words with its set-up found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TimingWords {
-    clock: clock::R,
-    dummy_input: bool,
-    timing: timing_cali::R,
+pub enum Words {
+    /// Every word reads as the set-up writes it.
+    Equal,
+    /// A word reads otherwise.
+    Differs,
 }
 
 /// The port while no command runs: its phases may be set.

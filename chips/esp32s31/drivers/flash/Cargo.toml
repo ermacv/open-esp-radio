@@ -5,10 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
-description = "ESP32-S31 flash driver: the boot's read of the module's flash through the flash's command port (SPI1)"
+description = "ESP32-S31 flash driver: the owner of the flash's two controllers (SPI0, SPI1), their take and set-up after one reset, the sweep's steps and the boot's read of the module's flash"
 readme = "README.md"
 
 [dependencies]
+oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
+oer-chips-esp32s31-ip-spi-mem-c-block = { path = "../../ip/spi-mem-c/block" }
 oer-chips-esp32s31-ip-spi1-mem-c-block = { path = "../../ip/spi1-mem-c/block" }
 oer-chips-esp32s31-knowledge = { path = "../../knowledge" }
 oer-chips-family-boot = { path = "../../../family/boot" }
@@ -17,11 +19,15 @@ oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
 oer-portable-command-port = { path = "../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
+oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
+oer-chips-esp32s31-ip-spi1-mem-c-model = { path = "../../ip/spi1-mem-c/model" }
+oer-chips-esp32s31-testing-models = { path = "../../testing/models" }
+oer-portable-address-space = { path = "../../../../portable/address-space" }
+oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 oer-chips-esp32s31-pac = { path = "../../pac" }
 oer-portable-mmio = { path = "../../../../portable/mmio", features = ["test-support"] }
-oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 
 [lints]

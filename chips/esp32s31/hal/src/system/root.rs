@@ -49,8 +49,8 @@ use crate::{
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
-        AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashRegisters, LpFastClock, MmuWindow,
-        PsramParts, Soc,
+        AnalogBus, CacheRegisters, FLASH_MMU_WINDOW, FlashParts as BootFlashParts, LpFastClock,
+        MmuWindow, PsramParts, Soc,
     },
     system::owner::WifiInterruptBanks,
     system::platform::{
@@ -195,7 +195,10 @@ impl Root {
                 mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
             cache: CacheRegisters::new(cache_boot),
-            flash: FlashRegisters::new(spi0_flash, spi1_flash),
+            flash: BootFlashParts {
+                controller: oer_chips_esp32s31_ip_spi_mem_c_block::FlashController::new(spi0_flash),
+                port: oer_chips_esp32s31_ip_spi1_mem_c_block::FlashCommandPort::new(spi1_flash),
+            },
             flash_window: FLASH_MMU_WINDOW,
             frequency_counter: oer_chips_esp32s31_ip_timg_block::FrequencyCounter::new(
                 slow_clock_calibration.timg0_calibration,
@@ -402,8 +405,8 @@ pub struct Bootstrap {
     pub psram: PsramParts,
     /// The L1 cache's fetch suspension and sync engine.
     pub cache: CacheRegisters,
-    /// The flash command port, timing and MMU.
-    pub flash: FlashRegisters,
+    /// The flash's two controllers, for its driver.
+    pub flash: BootFlashParts,
     /// The flash MMU's window.
     pub flash_window: MmuWindow,
     /// Timer group zero's frequency counter, which measures RC_SLOW.

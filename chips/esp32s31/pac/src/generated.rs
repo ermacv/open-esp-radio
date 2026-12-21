@@ -257587,6 +257587,13 @@ pub mod spi1_mem_c {
             pub const fn flash_read(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -257619,6 +257626,13 @@ pub mod spi1_mem_c {
             /// In user mode, it is the memory address. other then the bit0-bit23 is the memory address, the bit24-bit31 are the byte length of a transfer.
             #[inline]
             pub const fn usr_addr_value(self) -> u32 {
+                self.0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
                 self.0
             }
         }
@@ -258426,6 +258440,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn cs_hold_dly_per(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<12>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -259496,6 +259517,13 @@ pub mod spi1_mem_c {
             pub const fn usr_mosi_dbitlen(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -259554,6 +259582,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn usr_miso_dbitlen(self) -> oer_portable_bounded::bits::U32<10> {
                 oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -259659,6 +259694,13 @@ pub mod spi1_mem_c {
             pub const fn wb_mode_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -259741,6 +259783,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn cs_keep_active(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -259909,6 +259958,13 @@ pub mod spi1_mem_c {
             pub const fn data(self) -> u32 {
                 self.0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -260037,6 +260093,13 @@ pub mod spi1_mem_c {
             pub const fn faddr_quad(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<8>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -260073,6 +260136,13 @@ pub mod spi1_mem_c {
             /// data buffer
             #[inline]
             pub const fn buf(self) -> u32 {
+                self.0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
                 self.0
             }
         }
@@ -260202,6 +260272,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn waiti_cmd(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -260565,6 +260642,13 @@ pub mod spi1_mem_c {
             pub const fn sus_timeout_cnt(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -260613,6 +260697,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn wait_pesr_command(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -260818,6 +260909,13 @@ pub mod spi1_mem_c {
             pub const fn flash_per_command(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -260870,6 +260968,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn waiti_idle_delay_time_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -261036,6 +261141,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn brown_out_int_ena(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -261715,6 +261827,13 @@ pub mod spi1_mem_c {
             pub const fn brown_out_int_st(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -261948,6 +262067,13 @@ pub mod spi1_mem_c {
             pub const fn spi_fmem_hyperbus_ca(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -262099,6 +262225,13 @@ pub mod spi1_mem_c {
             pub const fn clk_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<0>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -262174,6 +262307,13 @@ pub mod spi1_mem_c {
             pub const fn date(self) -> oer_portable_bounded::bits::U32<28> {
                 oer_portable_bounded::bits::U32::<28>::field::<0>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -262207,15 +262347,17 @@ pub mod spi1_mem_c {
     impl oer_portable_mmio::Registers for Spi1FlashWords {
         type Sharing = oer_portable_mmio::sharing::Owned;
         const WORDS: &'static [usize] = &[
-            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x58, 0x5c, 0x60, 0x64,
-            0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
+            0x0, 0x4, 0x8, 0xc, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x38, 0x3c, 0x58,
+            0x5c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90,
+            0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xac, 0xc0, 0xcc, 0xd4, 0x180, 0x200, 0x3fc,
         ];
     }
 
     impl oer_portable_mmio::Words for Spi1FlashWords {
         const OWNED: &'static [usize] = &[
-            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x58, 0x5c, 0x60, 0x64,
-            0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
+            0x0, 0x4, 0x8, 0xc, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x38, 0x3c, 0x58,
+            0x5c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90,
+            0x94, 0x98, 0x9c, 0xa0, 0xa4, 0xac, 0xc0, 0xcc, 0xd4, 0x180, 0x200, 0x3fc,
         ];
         const OBSERVED: &'static [usize] = &[];
     }
@@ -262301,6 +262443,21 @@ pub mod spi1_mem_c {
             let mut value = ctrl::W(self.0.read::<0x8>());
             change(&mut value);
             self.0.write::<0x8>(value.0);
+        }
+
+        /// Read `SPI_MEM_CTRL1`.
+        #[inline]
+        pub fn read_ctrl1(&self) -> ctrl1::R {
+            ctrl1::R(self.0.read::<0xc>())
+        }
+
+        /// Read `SPI_MEM_CTRL1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_ctrl1(&mut self, change: impl FnOnce(&mut ctrl1::W)) {
+            let mut value = ctrl1::W(self.0.read::<0xc>());
+            change(&mut value);
+            self.0.write::<0xc>(value.0);
         }
 
         /// Read `SPI_MEM_CLOCK`.
@@ -262414,6 +262571,18 @@ pub mod spi1_mem_c {
             self.0.write::<0x34>(value.0);
         }
 
+        /// Read `SPI_MEM_TX_CRC`.
+        #[inline]
+        pub fn read_tx_crc(&self) -> tx_crc::R {
+            tx_crc::R(self.0.read::<0x38>())
+        }
+
+        /// Read `SPI_MEM_CACHE_FCTRL`.
+        #[inline]
+        pub fn read_cache_fctrl(&self) -> cache_fctrl::R {
+            cache_fctrl::R(self.0.read::<0x3c>())
+        }
+
         /// Read `SPI_MEM_W%s`.
         #[inline]
         pub fn read_w(&self, index: oer_portable_bounded::Index<16>) -> w::R {
@@ -262425,6 +262594,90 @@ pub mod spi1_mem_c {
         #[inline]
         pub fn write_w(&mut self, index: oer_portable_bounded::Index<16>, value: u32) {
             self.0.write_indexed::<0x58, 0x4, 16>(index, value);
+        }
+
+        /// Read `SPI_MEM_FLASH_WAITI_CTRL`.
+        #[inline]
+        pub fn read_flash_waiti_ctrl(&self) -> flash_waiti_ctrl::R {
+            flash_waiti_ctrl::R(self.0.read::<0x98>())
+        }
+
+        /// Read `SPI_MEM_FLASH_WAITI_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_flash_waiti_ctrl(&mut self, change: impl FnOnce(&mut flash_waiti_ctrl::W)) {
+            let mut value = flash_waiti_ctrl::W(self.0.read::<0x98>());
+            change(&mut value);
+            self.0.write::<0x98>(value.0);
+        }
+
+        /// Read `SPI_MEM_FLASH_SUS_CTRL`.
+        #[inline]
+        pub fn read_flash_sus_ctrl(&self) -> flash_sus_ctrl::R {
+            flash_sus_ctrl::R(self.0.read::<0x9c>())
+        }
+
+        /// Read `SPI_MEM_FLASH_SUS_CMD`.
+        #[inline]
+        pub fn read_flash_sus_cmd(&self) -> flash_sus_cmd::R {
+            flash_sus_cmd::R(self.0.read::<0xa0>())
+        }
+
+        /// Read `SPI_MEM_FLASH_SUS_CMD`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_flash_sus_cmd(&mut self, change: impl FnOnce(&mut flash_sus_cmd::W)) {
+            let mut value = flash_sus_cmd::W(self.0.read::<0xa0>());
+            change(&mut value);
+            self.0.write::<0xa0>(value.0);
+        }
+
+        /// Read `SPI_MEM_SUS_STATUS`.
+        #[inline]
+        pub fn read_sus_status(&self) -> sus_status::R {
+            sus_status::R(self.0.read::<0xa4>())
+        }
+
+        /// Read `SPI_MEM_FLASH_WAITI_CTRL1`.
+        #[inline]
+        pub fn read_flash_waiti_ctrl1(&self) -> flash_waiti_ctrl1::R {
+            flash_waiti_ctrl1::R(self.0.read::<0xac>())
+        }
+
+        /// Read `SPI_MEM_FLASH_WAITI_CTRL1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_flash_waiti_ctrl1(&mut self, change: impl FnOnce(&mut flash_waiti_ctrl1::W)) {
+            let mut value = flash_waiti_ctrl1::W(self.0.read::<0xac>());
+            change(&mut value);
+            self.0.write::<0xac>(value.0);
+        }
+
+        /// Read `SPI_MEM_INT_ENA`.
+        #[inline]
+        pub fn read_int_ena(&self) -> int_ena::R {
+            int_ena::R(self.0.read::<0xc0>())
+        }
+
+        /// Read `SPI_MEM_INT_ENA`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_int_ena(&mut self, change: impl FnOnce(&mut int_ena::W)) {
+            let mut value = int_ena::W(self.0.read::<0xc0>());
+            change(&mut value);
+            self.0.write::<0xc0>(value.0);
+        }
+
+        /// Read `SPI_MEM_INT_ST`.
+        #[inline]
+        pub fn read_int_st(&self) -> int_st::R {
+            int_st::R(self.0.read::<0xcc>())
+        }
+
+        /// Read `SPI_MEM_DDR`.
+        #[inline]
+        pub fn read_ddr(&self) -> ddr::R {
+            ddr::R(self.0.read::<0xd4>())
         }
 
         /// Read `SPI_MEM_TIMING_CALI`.
@@ -262440,6 +262693,36 @@ pub mod spi1_mem_c {
             let mut value = timing_cali::W(self.0.read::<0x180>());
             change(&mut value);
             self.0.write::<0x180>(value.0);
+        }
+
+        /// Read `SPI_MEM_CLOCK_GATE`.
+        #[inline]
+        pub fn read_clock_gate(&self) -> clock_gate::R {
+            clock_gate::R(self.0.read::<0x200>())
+        }
+
+        /// Read `SPI_MEM_CLOCK_GATE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_clock_gate(&mut self, change: impl FnOnce(&mut clock_gate::W)) {
+            let mut value = clock_gate::W(self.0.read::<0x200>());
+            change(&mut value);
+            self.0.write::<0x200>(value.0);
+        }
+
+        /// Read `SPI_MEM_DATE`.
+        #[inline]
+        pub fn read_date(&self) -> date::R {
+            date::R(self.0.read::<0x3fc>())
+        }
+
+        /// Read `SPI_MEM_DATE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_date(&mut self, change: impl FnOnce(&mut date::W)) {
+            let mut value = date::W(self.0.read::<0x3fc>());
+            change(&mut value);
+            self.0.write::<0x3fc>(value.0);
         }
     }
 }
@@ -268192,6 +268475,50 @@ pub mod spi_mem_c {
     /// Entries in this controller's MMU table.
     /// Hardware geometry. SOURCE: S31_MMU_TABLE_GEOMETRY.
     pub const MMU_ENTRIES: u32 = 1024;
+    /// Value lists fields of one meaning share, each with its sources.
+    pub mod dictionaries {
+        /// The bytes one entry of the flash MMU maps. The codes are this controller's alone: the PSRAM's controller has the same field with a quarter of these sizes.
+        ///
+        /// SOURCE: ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE.
+        /// The declared values of the `FLASH_MMU_PAGE` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum FlashMmuPage {
+            /// An entry maps 256 KiB of the flash.
+            Kib256 = 0x0,
+            /// An entry maps 128 KiB of the flash.
+            Kib128 = 0x1,
+            /// An entry maps 64 KiB of the flash.
+            Kib64 = 0x2,
+            /// An entry maps 32 KiB of the flash.
+            Kib32 = 0x3,
+        }
+
+        impl FlashMmuPage {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<2> {
+                match self {
+                    FlashMmuPage::Kib256 => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    FlashMmuPage::Kib128 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    FlashMmuPage::Kib64 => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    FlashMmuPage::Kib32 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                }
+            }
+
+            /// The value of the field in the low bits of `bits`; the field has
+            /// exactly the declared values.
+            #[inline]
+            pub const fn from_field(bits: u32) -> Self {
+                match oer_portable_bounded::bits::U32::<2>::field::<0>(bits).get() {
+                    0x0 => Self::Kib256,
+                    0x1 => Self::Kib128,
+                    0x2 => Self::Kib64,
+                    _ => Self::Kib32,
+                }
+            }
+        }
+    }
+
     /// The `SPI_MEM_CMD` register.
     ///
     /// SPI0 FSM status register
@@ -268257,6 +268584,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_usr(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<18>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -268289,6 +268623,13 @@ pub mod spi_mem_c {
             /// In SPI0 USR_CMD mode when SPI_MEM_C_USR is set, it is the memory address.
             #[inline]
             pub const fn usr_addr_value(self) -> u32 {
+                self.0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
                 self.0
             }
         }
@@ -270355,6 +270696,88 @@ pub mod spi_mem_c {
         }
     }
 
+    /// The `WORD_0024_OPAQUE` register.
+    ///
+    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown.
+    pub mod word_0024_opaque {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0x000003ff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0x24;
+
+        /// Width of `BITS_0_9_OPAQUE` in bits.
+        pub const BITS_0_9_OPAQUE_WIDTH: u32 = 10;
+        /// Lowest bit of `BITS_0_9_OPAQUE` in the register's word.
+        pub const BITS_0_9_OPAQUE_START: u32 = 0;
+        /// Greatest unsigned image of `BITS_0_9_OPAQUE`.
+        pub const BITS_0_9_OPAQUE_MAX: u32 = 0x3ff;
+        /// Positioned bits of `BITS_0_9_OPAQUE`.
+        pub const BITS_0_9_OPAQUE_MASK: u32 = 0x3ff;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown.
+            #[inline]
+            pub const fn bits_0_9_opaque(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
+        }
+    }
+
+    /// The `WORD_0028_OPAQUE` register.
+    ///
+    /// A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. It reads 0 at the loader's hand-over and after the controller's reset, although the ROM stores 255; whether it takes the store is unknown.
+    pub mod word_0028_opaque {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0x000003ff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0x28;
+
+        /// Width of `BITS_0_9_OPAQUE` in bits.
+        pub const BITS_0_9_OPAQUE_WIDTH: u32 = 10;
+        /// Lowest bit of `BITS_0_9_OPAQUE` in the register's word.
+        pub const BITS_0_9_OPAQUE_START: u32 = 0;
+        /// Greatest unsigned image of `BITS_0_9_OPAQUE`.
+        pub const BITS_0_9_OPAQUE_MAX: u32 = 0x3ff;
+        /// Positioned bits of `BITS_0_9_OPAQUE`.
+        pub const BITS_0_9_OPAQUE_MASK: u32 = 0x3ff;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// The low ten bits, to which the ROM's SPI_init stores 255 keeping the others. They read 0 after that store, so no writer is offered; their meaning is unknown.
+            #[inline]
+            pub const fn bits_0_9_opaque(self) -> oer_portable_bounded::bits::U32<10> {
+                oer_portable_bounded::bits::U32::<10>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
+        }
+    }
+
     /// The `SPI_MEM_RD_STATUS` register.
     ///
     /// SPI0 read control register.
@@ -270554,6 +270977,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_cs_keep_active(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<10>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -270917,6 +271347,13 @@ pub mod spi_mem_c {
             pub const fn spi_close_axi_inf_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -271017,6 +271454,58 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_close_axi_inf_en(&self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// Set `SPI_MEM_AXI_REQ_EN` to one.
+            #[inline]
+            pub fn set_spi_mem_axi_req_en(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<0>(self.0);
+                self
+            }
+
+            /// Clear `SPI_MEM_AXI_REQ_EN` to zero.
+            #[inline]
+            pub fn clear_spi_mem_axi_req_en(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<0>(self.0);
+                self
+            }
+
+            /// Write `SPI_MEM_AXI_REQ_EN` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_spi_mem_axi_req_en(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<0>(self.0);
+                self
+            }
+
+            /// Set `SPI_MEM_CACHE_FLASH_USR_CMD` to one.
+            #[inline]
+            pub fn set_spi_mem_cache_flash_usr_cmd(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::constant::<1>().place::<2>(self.0);
+                self
+            }
+
+            /// Clear `SPI_MEM_CACHE_FLASH_USR_CMD` to zero.
+            #[inline]
+            pub fn clear_spi_mem_cache_flash_usr_cmd(&mut self) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<1>::ZERO.place::<2>(self.0);
+                self
+            }
+
+            /// Write `SPI_MEM_CACHE_FLASH_USR_CMD` with a value the caller holds: one if `value`, zero otherwise.
+            #[inline]
+            pub fn assign_spi_mem_cache_flash_usr_cmd(&mut self, value: bool) -> &mut Self {
+                let bit = if value {
+                    oer_portable_bounded::bits::U32::<1>::constant::<1>()
+                } else {
+                    oer_portable_bounded::bits::U32::<1>::ZERO
+                };
+                self.0 = bit.place::<2>(self.0);
+                self
             }
 
             /// Set `SPI_SAME_AW_AR_ADDR_CHK_EN` to one.
@@ -271242,6 +271731,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_sram_wdummy_cyclelen(self) -> oer_portable_bounded::bits::U32<6> {
                 oer_portable_bounded::bits::U32::<6>::field::<22>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -271551,6 +272047,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_data_ie_always_on(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -271606,6 +272109,13 @@ pub mod spi_mem_c {
             ) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -271660,6 +272170,13 @@ pub mod spi_mem_c {
                 self,
             ) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -271744,6 +272261,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_sclk_equ_sysclk(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -271811,6 +272335,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_sram_lock_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -272099,6 +272630,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_tx_trans_udf_int_ena(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -273039,6 +273577,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_tx_trans_udf_int_st(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -273301,6 +273846,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_fmem_hyperbus_ca(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -273770,6 +274322,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_hyperbus_ca(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -273853,6 +274412,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_dll_din_dly_sel(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<13>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -273887,6 +274453,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_db_fifo_cnt_h(self) -> u32 {
                 self.0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -273919,6 +274492,13 @@ pub mod spi_mem_c {
             /// Debug for DLL FIFO pointer. Use a 64bits shift register to record pointer changes during the debug window. db_fifo_cnt[31:0]
             #[inline]
             pub const fn spi_mem_db_fifo_cnt_l(self) -> u32 {
+                self.0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
                 self.0
             }
         }
@@ -274037,6 +274617,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_fmem_pms_nonsecure_ecc(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -274277,6 +274864,13 @@ pub mod spi_mem_c {
             pub const fn s(self) -> oer_portable_bounded::bits::U32<29> {
                 oer_portable_bounded::bits::U32::<29>::field::<0>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -274336,6 +274930,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_fmem_pms_size(self) -> oer_portable_bounded::bits::U32<17> {
                 oer_portable_bounded::bits::U32::<17>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -274474,6 +275075,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_smem_pms_nonsecure_ecc(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -274714,6 +275322,13 @@ pub mod spi_mem_c {
             pub const fn s(self) -> oer_portable_bounded::bits::U32<29> {
                 oer_portable_bounded::bits::U32::<29>::field::<0>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -274755,6 +275370,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_smem_pms_size(self) -> oer_portable_bounded::bits::U32<17> {
                 oer_portable_bounded::bits::U32::<17>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -275067,6 +275689,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_ecc_err_bits(self) -> oer_portable_bounded::bits::U32<7> {
                 oer_portable_bounded::bits::U32::<7>::field::<25>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -275167,6 +275796,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_ecc_err_addr(self) -> oer_portable_bounded::bits::U32<29> {
                 oer_portable_bounded::bits::U32::<29>::field::<0>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -275306,6 +275942,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_ecc_addr_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<20>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -275418,6 +276061,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_all_axi_trans_afifo_empty(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -275621,6 +276271,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_ar_resp_en_axi_size(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<11>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -276984,6 +277641,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_douts_mode(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<8>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -277420,6 +278084,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_dqs1_90_sel(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<13>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -277577,6 +278248,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_smem_dins_mode(self) -> oer_portable_bounded::bits::U32<3> {
                 oer_portable_bounded::bits::U32::<3>::field::<24>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -277736,6 +278414,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_dins_num(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<16>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -277893,6 +278578,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_smem_douts_mode(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<8>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -278052,6 +278744,13 @@ pub mod spi_mem_c {
             pub const fn spi_smem_split_trans_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -278104,6 +278803,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mspi_clk_force_on(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<1>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -278273,6 +278979,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_nand_flash_seq_usr_wend(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<18>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -278478,6 +279191,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_nand_flash_sr_addr3(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -278614,6 +279334,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_nand_flash_sr_din3(self) -> u8 {
                 oer_portable_bounded::bits::U8::<8>::field_u32::<24>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -278662,6 +279389,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_nand_flash_cfg_data1(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -278743,6 +279477,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_nand_flash_cfg_data3(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -278822,6 +279563,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_nand_flash_cfg_data5(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<16>(self.0).get()
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -278974,6 +279722,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_nand_flash_lut_bus_en0(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -279210,6 +279965,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en1(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -279436,6 +280198,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en2(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -279664,6 +280433,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en3(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -279890,6 +280666,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en4(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -280118,6 +280901,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en5(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -280344,6 +281134,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en6(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -280572,6 +281369,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en7(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -280798,6 +281602,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en8(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -281026,6 +281837,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en9(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -281252,6 +282070,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en10(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -281480,6 +282305,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en11(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -281706,6 +282538,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en12(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -281934,6 +282773,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en13(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -282161,6 +283007,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_lut_bus_en14(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -282387,6 +283240,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_lut_bus_en15(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<30>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -282616,6 +283476,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_nand_flash_cmd_index0(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -282885,6 +283752,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index1(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -283146,6 +284020,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index2(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -283409,6 +284290,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index3(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -283670,6 +284558,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index4(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -283933,6 +284828,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index5(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -284194,6 +285096,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index6(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -284457,6 +285366,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index7(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -284718,6 +285634,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index8(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -284981,6 +285904,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index9(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -285242,6 +286172,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index10(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -285505,6 +286442,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index11(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -285766,6 +286710,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index12(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -286029,6 +286980,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index13(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -286290,6 +287248,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index14(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -286553,6 +287518,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index15(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -286814,6 +287786,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index16(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -287077,6 +288056,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index17(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -287338,6 +288324,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index18(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -287601,6 +288594,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index19(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -287862,6 +288862,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index20(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -288125,6 +289132,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index21(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -288386,6 +289400,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index22(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -288649,6 +289670,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index23(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -288910,6 +289938,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index24(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -289173,6 +290208,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index25(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -289434,6 +290476,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index26(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -289697,6 +290746,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index27(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -289958,6 +291014,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index28(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -290221,6 +291284,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index29(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -290483,6 +291553,13 @@ pub mod spi_mem_c {
             pub const fn nand_flash_cmd_index30(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -290744,6 +291821,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn nand_flash_cmd_index31(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<11>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -291517,6 +292601,13 @@ pub mod spi_mem_c {
             pub const fn spi_mmu_item_index(self) -> u32 {
                 self.0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -291612,8 +292703,10 @@ pub mod spi_mem_c {
 
             /// 0: Max page size , 1: Max page size/2 , 2: Max page size/4, 3: Max page size/8
             #[inline]
-            pub const fn spi_mmu_page_size(self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<3>(self.0)
+            pub const fn spi_mmu_page_size(self) -> super::dictionaries::FlashMmuPage {
+                super::dictionaries::FlashMmuPage::from_field(
+                    oer_portable_bounded::bits::U32::<2>::field::<3>(self.0).get(),
+                )
             }
 
             /// MMU PSRAM aux control register
@@ -291633,6 +292726,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_rdn_result(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -291647,8 +292747,10 @@ pub mod spi_mem_c {
 
             /// 0: Max page size , 1: Max page size/2 , 2: Max page size/4, 3: Max page size/8
             #[inline]
-            pub const fn spi_mmu_page_size(&self) -> oer_portable_bounded::bits::U32<2> {
-                oer_portable_bounded::bits::U32::<2>::field::<3>(self.0)
+            pub const fn spi_mmu_page_size(&self) -> super::dictionaries::FlashMmuPage {
+                super::dictionaries::FlashMmuPage::from_field(
+                    oer_portable_bounded::bits::U32::<2>::field::<3>(self.0).get(),
+                )
             }
 
             /// MMU PSRAM aux control register
@@ -291699,9 +292801,9 @@ pub mod spi_mem_c {
             #[inline]
             pub fn set_spi_mmu_page_size(
                 &mut self,
-                value: oer_portable_bounded::bits::U32<2>,
+                value: super::dictionaries::FlashMmuPage,
             ) -> &mut Self {
-                self.0 = value.place::<3>(self.0);
+                self.0 = value.bits().place::<3>(self.0);
                 self
             }
         }
@@ -291786,6 +292888,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_xts_shadow_for_sec(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<5>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -291961,6 +293070,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_pseudo_inc(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<9>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -292064,6 +293180,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_registerrnd_eco_high(self) -> u32 {
                 self.0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
     }
 
@@ -292096,6 +293219,13 @@ pub mod spi_mem_c {
             /// ECO low register
             #[inline]
             pub const fn spi_mem_registerrnd_eco_low(self) -> u32 {
+                self.0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
                 self.0
             }
         }
@@ -292136,6 +293266,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_date(self) -> oer_portable_bounded::bits::U32<28> {
                 oer_portable_bounded::bits::U32::<28>::field::<0>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -292172,13 +293309,33 @@ pub mod spi_mem_c {
     impl oer_portable_mmio::Registers for Spi0FlashWords {
         type Sharing = oer_portable_mmio::sharing::Owned;
         const WORDS: &'static [usize] = &[
-            0x8, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x2c, 0x180, 0x184, 0x188, 0x37c, 0x380,
+            0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x3c, 0x40,
+            0x44, 0x48, 0x4c, 0x50, 0x54, 0xc0, 0xcc, 0xd4, 0xd8, 0xdc, 0xe0, 0xe4, 0x100, 0x104,
+            0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c, 0x120, 0x124, 0x128, 0x12c, 0x130, 0x134,
+            0x138, 0x13c, 0x140, 0x144, 0x148, 0x14c, 0x150, 0x154, 0x158, 0x15c, 0x168, 0x16c,
+            0x174, 0x178, 0x17c, 0x180, 0x184, 0x188, 0x18c, 0x190, 0x194, 0x198, 0x19c, 0x1a0,
+            0x200, 0x204, 0x208, 0x20c, 0x210, 0x214, 0x218, 0x240, 0x244, 0x248, 0x24c, 0x250,
+            0x254, 0x258, 0x25c, 0x260, 0x264, 0x268, 0x26c, 0x270, 0x274, 0x278, 0x27c, 0x280,
+            0x284, 0x288, 0x28c, 0x290, 0x294, 0x298, 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2ac, 0x2b0,
+            0x2b4, 0x2b8, 0x2bc, 0x2c0, 0x2c4, 0x2c8, 0x2cc, 0x2d0, 0x2d4, 0x2d8, 0x2dc, 0x2e0,
+            0x2e4, 0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x37c, 0x380, 0x384, 0x388, 0x38c,
+            0x3f0, 0x3f4, 0x3fc,
         ];
     }
 
     impl oer_portable_mmio::Words for Spi0FlashWords {
         const OWNED: &'static [usize] = &[
-            0x8, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x2c, 0x180, 0x184, 0x188, 0x37c, 0x380,
+            0x0, 0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x34, 0x3c, 0x40,
+            0x44, 0x48, 0x4c, 0x50, 0x54, 0xc0, 0xcc, 0xd4, 0xd8, 0xdc, 0xe0, 0xe4, 0x100, 0x104,
+            0x108, 0x10c, 0x110, 0x114, 0x118, 0x11c, 0x120, 0x124, 0x128, 0x12c, 0x130, 0x134,
+            0x138, 0x13c, 0x140, 0x144, 0x148, 0x14c, 0x150, 0x154, 0x158, 0x15c, 0x168, 0x16c,
+            0x174, 0x178, 0x17c, 0x180, 0x184, 0x188, 0x18c, 0x190, 0x194, 0x198, 0x19c, 0x1a0,
+            0x200, 0x204, 0x208, 0x20c, 0x210, 0x214, 0x218, 0x240, 0x244, 0x248, 0x24c, 0x250,
+            0x254, 0x258, 0x25c, 0x260, 0x264, 0x268, 0x26c, 0x270, 0x274, 0x278, 0x27c, 0x280,
+            0x284, 0x288, 0x28c, 0x290, 0x294, 0x298, 0x29c, 0x2a0, 0x2a4, 0x2a8, 0x2ac, 0x2b0,
+            0x2b4, 0x2b8, 0x2bc, 0x2c0, 0x2c4, 0x2c8, 0x2cc, 0x2d0, 0x2d4, 0x2d8, 0x2dc, 0x2e0,
+            0x2e4, 0x2e8, 0x2ec, 0x2f0, 0x2f4, 0x2f8, 0x2fc, 0x37c, 0x380, 0x384, 0x388, 0x38c,
+            0x3f0, 0x3f4, 0x3fc,
         ];
         const OBSERVED: &'static [usize] = &[];
     }
@@ -292204,6 +293361,18 @@ pub mod spi_mem_c {
     }
 
     impl<P: oer_portable_mmio::Placement> Spi0Flash<P> {
+        /// Read `SPI_MEM_CMD`.
+        #[inline]
+        pub fn read_spi_mem_cmd(&self) -> spi_mem_cmd::R {
+            spi_mem_cmd::R(self.0.read::<0x0>())
+        }
+
+        /// Read `ADDR`.
+        #[inline]
+        pub fn read_addr(&self) -> addr::R {
+            addr::R(self.0.read::<0x4>())
+        }
+
         /// Read `SPI_MEM_CTRL`.
         #[inline]
         pub fn read_spi_mem_ctrl(&self) -> spi_mem_ctrl::R {
@@ -292217,6 +293386,43 @@ pub mod spi_mem_c {
             let mut value = spi_mem_ctrl::W(self.0.read::<0x8>());
             change(&mut value);
             self.0.write::<0x8>(value.0);
+        }
+
+        /// Read `SPI_MEM_CTRL1`.
+        #[inline]
+        pub fn read_spi_mem_ctrl1(&self) -> spi_mem_ctrl1::R {
+            spi_mem_ctrl1::R(self.0.read::<0xc>())
+        }
+
+        /// Write to the write-trigger field `SPI_MEM_RXFIFO_RST` of `SPI_MEM_CTRL1`, starting its
+        /// hardware action once; every other field keeps the value read, every other trigger is zero.
+        #[inline]
+        pub fn trigger_spi_mem_ctrl1_spi_mem_rxfifo_rst(&mut self) {
+            self.0.write::<0xc>(
+                oer_portable_bounded::bits::U32::<2>::ZERO.place::<30>(self.0.read::<0xc>())
+                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<30>(0),
+            );
+        }
+
+        /// Write to the write-trigger field `SPI_MEM_TXFIFO_RST` of `SPI_MEM_CTRL1`, starting its
+        /// hardware action once; every other field keeps the value read, every other trigger is zero.
+        #[inline]
+        pub fn trigger_spi_mem_ctrl1_spi_mem_txfifo_rst(&mut self) {
+            self.0.write::<0xc>(
+                oer_portable_bounded::bits::U32::<2>::ZERO.place::<30>(self.0.read::<0xc>())
+                    | oer_portable_bounded::bits::U32::<1>::ONES.place::<31>(0),
+            );
+        }
+
+        /// Read `SPI_MEM_CTRL1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_ctrl1(&mut self, change: impl FnOnce(&mut spi_mem_ctrl1::W)) {
+            let mut value = spi_mem_ctrl1::W(
+                oer_portable_bounded::bits::U32::<2>::ZERO.place::<30>(self.0.read::<0xc>()),
+            );
+            change(&mut value);
+            self.0.write::<0xc>(value.0);
         }
 
         /// Read `SPI_MEM_CTRL2`.
@@ -292306,10 +293512,317 @@ pub mod spi_mem_c {
             self.0.write::<0x20>(value.0);
         }
 
+        /// Read `WORD_0024_OPAQUE`.
+        #[inline]
+        pub fn read_word_0024_opaque(&self) -> word_0024_opaque::R {
+            word_0024_opaque::R(self.0.read::<0x24>())
+        }
+
+        /// Read `WORD_0028_OPAQUE`.
+        #[inline]
+        pub fn read_word_0028_opaque(&self) -> word_0028_opaque::R {
+            word_0028_opaque::R(self.0.read::<0x28>())
+        }
+
         /// Read `SPI_MEM_RD_STATUS`.
         #[inline]
         pub fn read_spi_mem_rd_status(&self) -> spi_mem_rd_status::R {
             spi_mem_rd_status::R(self.0.read::<0x2c>())
+        }
+
+        /// Read `SPI_MEM_MISC`.
+        #[inline]
+        pub fn read_spi_mem_misc(&self) -> spi_mem_misc::R {
+            spi_mem_misc::R(self.0.read::<0x34>())
+        }
+
+        /// Read `SPI_MEM_MISC`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_misc(&mut self, change: impl FnOnce(&mut spi_mem_misc::W)) {
+            let mut value = spi_mem_misc::W(self.0.read::<0x34>());
+            change(&mut value);
+            self.0.write::<0x34>(value.0);
+        }
+
+        /// Read `SPI_MEM_CACHE_FCTRL`.
+        #[inline]
+        pub fn read_spi_mem_cache_fctrl(&self) -> spi_mem_cache_fctrl::R {
+            spi_mem_cache_fctrl::R(self.0.read::<0x3c>())
+        }
+
+        /// Read `SPI_MEM_CACHE_FCTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_cache_fctrl(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_cache_fctrl::W),
+        ) {
+            let mut value = spi_mem_cache_fctrl::W(self.0.read::<0x3c>());
+            change(&mut value);
+            self.0.write::<0x3c>(value.0);
+        }
+
+        /// Read `SPI_MEM_CACHE_SCTRL`.
+        #[inline]
+        pub fn read_spi_mem_cache_sctrl(&self) -> spi_mem_cache_sctrl::R {
+            spi_mem_cache_sctrl::R(self.0.read::<0x40>())
+        }
+
+        /// Read `SPI_MEM_SRAM_CMD`.
+        #[inline]
+        pub fn read_spi_mem_sram_cmd(&self) -> spi_mem_sram_cmd::R {
+            spi_mem_sram_cmd::R(self.0.read::<0x44>())
+        }
+
+        /// Read `SPI_MEM_SRAM_DRD_CMD`.
+        #[inline]
+        pub fn read_spi_mem_sram_drd_cmd(&self) -> spi_mem_sram_drd_cmd::R {
+            spi_mem_sram_drd_cmd::R(self.0.read::<0x48>())
+        }
+
+        /// Read `SPI_MEM_SRAM_DWR_CMD`.
+        #[inline]
+        pub fn read_spi_mem_sram_dwr_cmd(&self) -> spi_mem_sram_dwr_cmd::R {
+            spi_mem_sram_dwr_cmd::R(self.0.read::<0x4c>())
+        }
+
+        /// Read `SPI_MEM_SRAM_CLK`.
+        #[inline]
+        pub fn read_spi_mem_sram_clk(&self) -> spi_mem_sram_clk::R {
+            spi_mem_sram_clk::R(self.0.read::<0x50>())
+        }
+
+        /// Read `SPI_MEM_FSM`.
+        #[inline]
+        pub fn read_spi_mem_fsm(&self) -> spi_mem_fsm::R {
+            spi_mem_fsm::R(self.0.read::<0x54>())
+        }
+
+        /// Read `SPI_MEM_FSM`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_fsm(&mut self, change: impl FnOnce(&mut spi_mem_fsm::W)) {
+            let mut value = spi_mem_fsm::W(self.0.read::<0x54>());
+            change(&mut value);
+            self.0.write::<0x54>(value.0);
+        }
+
+        /// Read `SPI_MEM_INT_ENA`.
+        #[inline]
+        pub fn read_spi_mem_int_ena(&self) -> spi_mem_int_ena::R {
+            spi_mem_int_ena::R(self.0.read::<0xc0>())
+        }
+
+        /// Read `SPI_MEM_INT_ENA`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_int_ena(&mut self, change: impl FnOnce(&mut spi_mem_int_ena::W)) {
+            let mut value = spi_mem_int_ena::W(self.0.read::<0xc0>());
+            change(&mut value);
+            self.0.write::<0xc0>(value.0);
+        }
+
+        /// Read `SPI_MEM_INT_ST`.
+        #[inline]
+        pub fn read_spi_mem_int_st(&self) -> spi_mem_int_st::R {
+            spi_mem_int_st::R(self.0.read::<0xcc>())
+        }
+
+        /// Read `SPI_MEM_DDR`.
+        #[inline]
+        pub fn read_spi_mem_ddr(&self) -> spi_mem_ddr::R {
+            spi_mem_ddr::R(self.0.read::<0xd4>())
+        }
+
+        /// Read `SPI_MEM_DDR`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_ddr(&mut self, change: impl FnOnce(&mut spi_mem_ddr::W)) {
+            let mut value = spi_mem_ddr::W(self.0.read::<0xd4>());
+            change(&mut value);
+            self.0.write::<0xd4>(value.0);
+        }
+
+        /// Read `SPI_SMEM_DDR`.
+        #[inline]
+        pub fn read_spi_smem_ddr(&self) -> spi_smem_ddr::R {
+            spi_smem_ddr::R(self.0.read::<0xd8>())
+        }
+
+        /// Read `SPI_MEM_DLL_DLY_DB`.
+        #[inline]
+        pub fn read_spi_mem_dll_dly_db(&self) -> spi_mem_dll_dly_db::R {
+            spi_mem_dll_dly_db::R(self.0.read::<0xdc>())
+        }
+
+        /// Read `SPI_MEM_DLL_DB_ST0`.
+        #[inline]
+        pub fn read_spi_mem_dll_db_st0(&self) -> spi_mem_dll_db_st0::R {
+            spi_mem_dll_db_st0::R(self.0.read::<0xe0>())
+        }
+
+        /// Read `SPI_MEM_DLL_DB_ST1`.
+        #[inline]
+        pub fn read_spi_mem_dll_db_st1(&self) -> spi_mem_dll_db_st1::R {
+            spi_mem_dll_db_st1::R(self.0.read::<0xe4>())
+        }
+
+        /// Read `SPI_FMEM_PMS%s_ATTR`.
+        #[inline]
+        pub fn read_spi_fmem_pms_attr(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_fmem_pms_attr::R {
+            spi_fmem_pms_attr::R(self.0.read_indexed::<0x100, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_FMEM_PMS%s_ATTR`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_fmem_pms_attr(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut spi_fmem_pms_attr::W),
+        ) {
+            let mut value = spi_fmem_pms_attr::W(self.0.read_indexed::<0x100, 0x4, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x100, 0x4, 4>(index, value.0);
+        }
+
+        /// Read `SPI_FMEM_PMS%s_ADDR`.
+        #[inline]
+        pub fn read_spi_fmem_pms_addr(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_fmem_pms_addr::R {
+            spi_fmem_pms_addr::R(self.0.read_indexed::<0x110, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_FMEM_PMS%s_ADDR`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_fmem_pms_addr(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut spi_fmem_pms_addr::W),
+        ) {
+            let mut value = spi_fmem_pms_addr::W(self.0.read_indexed::<0x110, 0x4, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x110, 0x4, 4>(index, value.0);
+        }
+
+        /// Read `SPI_FMEM_PMS%s_SIZE`.
+        #[inline]
+        pub fn read_spi_fmem_pms_size(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_fmem_pms_size::R {
+            spi_fmem_pms_size::R(self.0.read_indexed::<0x120, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_FMEM_PMS%s_SIZE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_fmem_pms_size(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut spi_fmem_pms_size::W),
+        ) {
+            let mut value = spi_fmem_pms_size::W(self.0.read_indexed::<0x120, 0x4, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x120, 0x4, 4>(index, value.0);
+        }
+
+        /// Read `SPI_SMEM_PMS%s_ATTR`.
+        #[inline]
+        pub fn read_spi_smem_pms_attr(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_smem_pms_attr::R {
+            spi_smem_pms_attr::R(self.0.read_indexed::<0x130, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_SMEM_PMS%s_ATTR`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_smem_pms_attr(
+            &mut self,
+            index: oer_portable_bounded::Index<4>,
+            change: impl FnOnce(&mut spi_smem_pms_attr::W),
+        ) {
+            let mut value = spi_smem_pms_attr::W(self.0.read_indexed::<0x130, 0x4, 4>(index));
+            change(&mut value);
+            self.0.write_indexed::<0x130, 0x4, 4>(index, value.0);
+        }
+
+        /// Read `SPI_SMEM_PMS%s_ADDR`.
+        #[inline]
+        pub fn read_spi_smem_pms_addr(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_smem_pms_addr::R {
+            spi_smem_pms_addr::R(self.0.read_indexed::<0x140, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_SMEM_PMS%s_SIZE`.
+        #[inline]
+        pub fn read_spi_smem_pms_size(
+            &self,
+            index: oer_portable_bounded::Index<4>,
+        ) -> spi_smem_pms_size::R {
+            spi_smem_pms_size::R(self.0.read_indexed::<0x150, 0x4, 4>(index))
+        }
+
+        /// Read `SPI_MEM_ECC_CTRL`.
+        #[inline]
+        pub fn read_spi_mem_ecc_ctrl(&self) -> spi_mem_ecc_ctrl::R {
+            spi_mem_ecc_ctrl::R(self.0.read::<0x168>())
+        }
+
+        /// Read `SPI_MEM_ECC_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_ecc_ctrl(&mut self, change: impl FnOnce(&mut spi_mem_ecc_ctrl::W)) {
+            let mut value = spi_mem_ecc_ctrl::W(self.0.read::<0x168>());
+            change(&mut value);
+            self.0.write::<0x168>(value.0);
+        }
+
+        /// Read `SPI_MEM_ECC_ERR_ADDR`.
+        #[inline]
+        pub fn read_spi_mem_ecc_err_addr(&self) -> spi_mem_ecc_err_addr::R {
+            spi_mem_ecc_err_addr::R(self.0.read::<0x16c>())
+        }
+
+        /// Read `SPI_SMEM_ECC_CTRL`.
+        #[inline]
+        pub fn read_spi_smem_ecc_ctrl(&self) -> spi_smem_ecc_ctrl::R {
+            spi_smem_ecc_ctrl::R(self.0.read::<0x174>())
+        }
+
+        /// Read `SPI_SMEM_AXI_ADDR_CTRL`.
+        #[inline]
+        pub fn read_spi_smem_axi_addr_ctrl(&self) -> spi_smem_axi_addr_ctrl::R {
+            spi_smem_axi_addr_ctrl::R(self.0.read::<0x178>())
+        }
+
+        /// Read `SPI_MEM_AXI_ERR_RESP_EN`.
+        #[inline]
+        pub fn read_spi_mem_axi_err_resp_en(&self) -> spi_mem_axi_err_resp_en::R {
+            spi_mem_axi_err_resp_en::R(self.0.read::<0x17c>())
+        }
+
+        /// Read `SPI_MEM_AXI_ERR_RESP_EN`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_axi_err_resp_en(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_axi_err_resp_en::W),
+        ) {
+            let mut value = spi_mem_axi_err_resp_en::W(self.0.read::<0x17c>());
+            change(&mut value);
+            self.0.write::<0x17c>(value.0);
         }
 
         /// Read `SPI_MEM_TIMING_CALI`.
@@ -292372,6 +293885,1029 @@ pub mod spi_mem_c {
             self.0.write::<0x188>(value.0);
         }
 
+        /// Read `SPI_MEM_DOUT_MODE`.
+        #[inline]
+        pub fn read_spi_mem_dout_mode(&self) -> spi_mem_dout_mode::R {
+            spi_mem_dout_mode::R(self.0.read::<0x18c>())
+        }
+
+        /// Read `SPI_MEM_DOUT_MODE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_dout_mode(&mut self, change: impl FnOnce(&mut spi_mem_dout_mode::W)) {
+            let mut value = spi_mem_dout_mode::W(self.0.read::<0x18c>());
+            change(&mut value);
+            self.0.write::<0x18c>(value.0);
+        }
+
+        /// Read `SPI_SMEM_TIMING_CALI`.
+        #[inline]
+        pub fn read_spi_smem_timing_cali(&self) -> spi_smem_timing_cali::R {
+            spi_smem_timing_cali::R(self.0.read::<0x190>())
+        }
+
+        /// Read `SPI_SMEM_DIN_MODE`.
+        #[inline]
+        pub fn read_spi_smem_din_mode(&self) -> spi_smem_din_mode::R {
+            spi_smem_din_mode::R(self.0.read::<0x194>())
+        }
+
+        /// Read `SPI_SMEM_DIN_NUM`.
+        #[inline]
+        pub fn read_spi_smem_din_num(&self) -> spi_smem_din_num::R {
+            spi_smem_din_num::R(self.0.read::<0x198>())
+        }
+
+        /// Read `SPI_SMEM_DOUT_MODE`.
+        #[inline]
+        pub fn read_spi_smem_dout_mode(&self) -> spi_smem_dout_mode::R {
+            spi_smem_dout_mode::R(self.0.read::<0x19c>())
+        }
+
+        /// Read `SPI_SMEM_AC`.
+        #[inline]
+        pub fn read_spi_smem_ac(&self) -> spi_smem_ac::R {
+            spi_smem_ac::R(self.0.read::<0x1a0>())
+        }
+
+        /// Read `SPI_MEM_CLOCK_GATE`.
+        #[inline]
+        pub fn read_spi_mem_clock_gate(&self) -> spi_mem_clock_gate::R {
+            spi_mem_clock_gate::R(self.0.read::<0x200>())
+        }
+
+        /// Read `SPI_MEM_CLOCK_GATE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_clock_gate(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_clock_gate::W),
+        ) {
+            let mut value = spi_mem_clock_gate::W(self.0.read::<0x200>());
+            change(&mut value);
+            self.0.write::<0x200>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_EN`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_en(&self) -> spi_mem_nand_flash_en::R {
+            spi_mem_nand_flash_en::R(self.0.read::<0x204>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_EN`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_en(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_en::W),
+        ) {
+            let mut value = spi_mem_nand_flash_en::W(self.0.read::<0x204>());
+            change(&mut value);
+            self.0.write::<0x204>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_SR_ADDR0`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_sr_addr0(&self) -> spi_mem_nand_flash_sr_addr0::R {
+            spi_mem_nand_flash_sr_addr0::R(self.0.read::<0x208>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_SR_ADDR0`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_sr_addr0(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_sr_addr0::W),
+        ) {
+            let mut value = spi_mem_nand_flash_sr_addr0::W(self.0.read::<0x208>());
+            change(&mut value);
+            self.0.write::<0x208>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_SR_DIN0`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_sr_din0(&self) -> spi_mem_nand_flash_sr_din0::R {
+            spi_mem_nand_flash_sr_din0::R(self.0.read::<0x20c>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA0`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_cfg_data0(&self) -> spi_mem_nand_flash_cfg_data0::R {
+            spi_mem_nand_flash_cfg_data0::R(self.0.read::<0x210>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA0`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_cfg_data0(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_cfg_data0::W),
+        ) {
+            let mut value = spi_mem_nand_flash_cfg_data0::W(self.0.read::<0x210>());
+            change(&mut value);
+            self.0.write::<0x210>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA1`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_cfg_data1(&self) -> spi_mem_nand_flash_cfg_data1::R {
+            spi_mem_nand_flash_cfg_data1::R(self.0.read::<0x214>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_cfg_data1(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_cfg_data1::W),
+        ) {
+            let mut value = spi_mem_nand_flash_cfg_data1::W(self.0.read::<0x214>());
+            change(&mut value);
+            self.0.write::<0x214>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA2`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_cfg_data2(&self) -> spi_mem_nand_flash_cfg_data2::R {
+            spi_mem_nand_flash_cfg_data2::R(self.0.read::<0x218>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CFG_DATA2`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_cfg_data2(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_cfg_data2::W),
+        ) {
+            let mut value = spi_mem_nand_flash_cfg_data2::W(self.0.read::<0x218>());
+            change(&mut value);
+            self.0.write::<0x218>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CMD_LUT0`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_cmd_lut0(&self) -> spi_mem_nand_flash_cmd_lut0::R {
+            spi_mem_nand_flash_cmd_lut0::R(self.0.read::<0x240>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_CMD_LUT0`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_cmd_lut0(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_cmd_lut0::W),
+        ) {
+            let mut value = spi_mem_nand_flash_cmd_lut0::W(self.0.read::<0x240>());
+            change(&mut value);
+            self.0.write::<0x240>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT1`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut1(&self) -> nand_flash_cmd_lut1::R {
+            nand_flash_cmd_lut1::R(self.0.read::<0x244>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut1(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut1::W),
+        ) {
+            let mut value = nand_flash_cmd_lut1::W(self.0.read::<0x244>());
+            change(&mut value);
+            self.0.write::<0x244>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT2`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut2(&self) -> nand_flash_cmd_lut2::R {
+            nand_flash_cmd_lut2::R(self.0.read::<0x248>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT2`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut2(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut2::W),
+        ) {
+            let mut value = nand_flash_cmd_lut2::W(self.0.read::<0x248>());
+            change(&mut value);
+            self.0.write::<0x248>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT3`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut3(&self) -> nand_flash_cmd_lut3::R {
+            nand_flash_cmd_lut3::R(self.0.read::<0x24c>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT3`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut3(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut3::W),
+        ) {
+            let mut value = nand_flash_cmd_lut3::W(self.0.read::<0x24c>());
+            change(&mut value);
+            self.0.write::<0x24c>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT4`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut4(&self) -> nand_flash_cmd_lut4::R {
+            nand_flash_cmd_lut4::R(self.0.read::<0x250>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT4`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut4(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut4::W),
+        ) {
+            let mut value = nand_flash_cmd_lut4::W(self.0.read::<0x250>());
+            change(&mut value);
+            self.0.write::<0x250>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT5`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut5(&self) -> nand_flash_cmd_lut5::R {
+            nand_flash_cmd_lut5::R(self.0.read::<0x254>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT5`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut5(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut5::W),
+        ) {
+            let mut value = nand_flash_cmd_lut5::W(self.0.read::<0x254>());
+            change(&mut value);
+            self.0.write::<0x254>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT6`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut6(&self) -> nand_flash_cmd_lut6::R {
+            nand_flash_cmd_lut6::R(self.0.read::<0x258>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT6`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut6(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut6::W),
+        ) {
+            let mut value = nand_flash_cmd_lut6::W(self.0.read::<0x258>());
+            change(&mut value);
+            self.0.write::<0x258>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT7`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut7(&self) -> nand_flash_cmd_lut7::R {
+            nand_flash_cmd_lut7::R(self.0.read::<0x25c>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT7`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut7(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut7::W),
+        ) {
+            let mut value = nand_flash_cmd_lut7::W(self.0.read::<0x25c>());
+            change(&mut value);
+            self.0.write::<0x25c>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT8`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut8(&self) -> nand_flash_cmd_lut8::R {
+            nand_flash_cmd_lut8::R(self.0.read::<0x260>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT8`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut8(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut8::W),
+        ) {
+            let mut value = nand_flash_cmd_lut8::W(self.0.read::<0x260>());
+            change(&mut value);
+            self.0.write::<0x260>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT9`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut9(&self) -> nand_flash_cmd_lut9::R {
+            nand_flash_cmd_lut9::R(self.0.read::<0x264>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT9`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut9(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut9::W),
+        ) {
+            let mut value = nand_flash_cmd_lut9::W(self.0.read::<0x264>());
+            change(&mut value);
+            self.0.write::<0x264>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT10`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut10(&self) -> nand_flash_cmd_lut10::R {
+            nand_flash_cmd_lut10::R(self.0.read::<0x268>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT10`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut10(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut10::W),
+        ) {
+            let mut value = nand_flash_cmd_lut10::W(self.0.read::<0x268>());
+            change(&mut value);
+            self.0.write::<0x268>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT11`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut11(&self) -> nand_flash_cmd_lut11::R {
+            nand_flash_cmd_lut11::R(self.0.read::<0x26c>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT11`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut11(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut11::W),
+        ) {
+            let mut value = nand_flash_cmd_lut11::W(self.0.read::<0x26c>());
+            change(&mut value);
+            self.0.write::<0x26c>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT12`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut12(&self) -> nand_flash_cmd_lut12::R {
+            nand_flash_cmd_lut12::R(self.0.read::<0x270>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT12`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut12(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut12::W),
+        ) {
+            let mut value = nand_flash_cmd_lut12::W(self.0.read::<0x270>());
+            change(&mut value);
+            self.0.write::<0x270>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT13`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut13(&self) -> nand_flash_cmd_lut13::R {
+            nand_flash_cmd_lut13::R(self.0.read::<0x274>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT13`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut13(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut13::W),
+        ) {
+            let mut value = nand_flash_cmd_lut13::W(self.0.read::<0x274>());
+            change(&mut value);
+            self.0.write::<0x274>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT14`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut14(&self) -> nand_flash_cmd_lut14::R {
+            nand_flash_cmd_lut14::R(self.0.read::<0x278>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT14`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut14(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut14::W),
+        ) {
+            let mut value = nand_flash_cmd_lut14::W(self.0.read::<0x278>());
+            change(&mut value);
+            self.0.write::<0x278>(value.0);
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT15`.
+        #[inline]
+        pub fn read_nand_flash_cmd_lut15(&self) -> nand_flash_cmd_lut15::R {
+            nand_flash_cmd_lut15::R(self.0.read::<0x27c>())
+        }
+
+        /// Read `NAND_FLASH_CMD_LUT15`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_cmd_lut15(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_cmd_lut15::W),
+        ) {
+            let mut value = nand_flash_cmd_lut15::W(self.0.read::<0x27c>());
+            change(&mut value);
+            self.0.write::<0x27c>(value.0);
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_SPI_SEQ0`.
+        #[inline]
+        pub fn read_spi_mem_nand_flash_spi_seq0(&self) -> spi_mem_nand_flash_spi_seq0::R {
+            spi_mem_nand_flash_spi_seq0::R(self.0.read::<0x280>())
+        }
+
+        /// Read `SPI_MEM_NAND_FLASH_SPI_SEQ0`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_nand_flash_spi_seq0(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_nand_flash_spi_seq0::W),
+        ) {
+            let mut value = spi_mem_nand_flash_spi_seq0::W(self.0.read::<0x280>());
+            change(&mut value);
+            self.0.write::<0x280>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ1`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq1(&self) -> nand_flash_spi_seq1::R {
+            nand_flash_spi_seq1::R(self.0.read::<0x284>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq1(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq1::W),
+        ) {
+            let mut value = nand_flash_spi_seq1::W(self.0.read::<0x284>());
+            change(&mut value);
+            self.0.write::<0x284>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ2`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq2(&self) -> nand_flash_spi_seq2::R {
+            nand_flash_spi_seq2::R(self.0.read::<0x288>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ2`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq2(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq2::W),
+        ) {
+            let mut value = nand_flash_spi_seq2::W(self.0.read::<0x288>());
+            change(&mut value);
+            self.0.write::<0x288>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ3`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq3(&self) -> nand_flash_spi_seq3::R {
+            nand_flash_spi_seq3::R(self.0.read::<0x28c>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ3`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq3(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq3::W),
+        ) {
+            let mut value = nand_flash_spi_seq3::W(self.0.read::<0x28c>());
+            change(&mut value);
+            self.0.write::<0x28c>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ4`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq4(&self) -> nand_flash_spi_seq4::R {
+            nand_flash_spi_seq4::R(self.0.read::<0x290>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ4`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq4(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq4::W),
+        ) {
+            let mut value = nand_flash_spi_seq4::W(self.0.read::<0x290>());
+            change(&mut value);
+            self.0.write::<0x290>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ5`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq5(&self) -> nand_flash_spi_seq5::R {
+            nand_flash_spi_seq5::R(self.0.read::<0x294>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ5`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq5(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq5::W),
+        ) {
+            let mut value = nand_flash_spi_seq5::W(self.0.read::<0x294>());
+            change(&mut value);
+            self.0.write::<0x294>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ6`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq6(&self) -> nand_flash_spi_seq6::R {
+            nand_flash_spi_seq6::R(self.0.read::<0x298>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ6`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq6(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq6::W),
+        ) {
+            let mut value = nand_flash_spi_seq6::W(self.0.read::<0x298>());
+            change(&mut value);
+            self.0.write::<0x298>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ7`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq7(&self) -> nand_flash_spi_seq7::R {
+            nand_flash_spi_seq7::R(self.0.read::<0x29c>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ7`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq7(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq7::W),
+        ) {
+            let mut value = nand_flash_spi_seq7::W(self.0.read::<0x29c>());
+            change(&mut value);
+            self.0.write::<0x29c>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ8`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq8(&self) -> nand_flash_spi_seq8::R {
+            nand_flash_spi_seq8::R(self.0.read::<0x2a0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ8`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq8(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq8::W),
+        ) {
+            let mut value = nand_flash_spi_seq8::W(self.0.read::<0x2a0>());
+            change(&mut value);
+            self.0.write::<0x2a0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ9`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq9(&self) -> nand_flash_spi_seq9::R {
+            nand_flash_spi_seq9::R(self.0.read::<0x2a4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ9`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq9(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq9::W),
+        ) {
+            let mut value = nand_flash_spi_seq9::W(self.0.read::<0x2a4>());
+            change(&mut value);
+            self.0.write::<0x2a4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ10`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq10(&self) -> nand_flash_spi_seq10::R {
+            nand_flash_spi_seq10::R(self.0.read::<0x2a8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ10`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq10(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq10::W),
+        ) {
+            let mut value = nand_flash_spi_seq10::W(self.0.read::<0x2a8>());
+            change(&mut value);
+            self.0.write::<0x2a8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ11`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq11(&self) -> nand_flash_spi_seq11::R {
+            nand_flash_spi_seq11::R(self.0.read::<0x2ac>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ11`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq11(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq11::W),
+        ) {
+            let mut value = nand_flash_spi_seq11::W(self.0.read::<0x2ac>());
+            change(&mut value);
+            self.0.write::<0x2ac>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ12`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq12(&self) -> nand_flash_spi_seq12::R {
+            nand_flash_spi_seq12::R(self.0.read::<0x2b0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ12`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq12(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq12::W),
+        ) {
+            let mut value = nand_flash_spi_seq12::W(self.0.read::<0x2b0>());
+            change(&mut value);
+            self.0.write::<0x2b0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ13`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq13(&self) -> nand_flash_spi_seq13::R {
+            nand_flash_spi_seq13::R(self.0.read::<0x2b4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ13`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq13(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq13::W),
+        ) {
+            let mut value = nand_flash_spi_seq13::W(self.0.read::<0x2b4>());
+            change(&mut value);
+            self.0.write::<0x2b4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ14`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq14(&self) -> nand_flash_spi_seq14::R {
+            nand_flash_spi_seq14::R(self.0.read::<0x2b8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ14`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq14(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq14::W),
+        ) {
+            let mut value = nand_flash_spi_seq14::W(self.0.read::<0x2b8>());
+            change(&mut value);
+            self.0.write::<0x2b8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ15`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq15(&self) -> nand_flash_spi_seq15::R {
+            nand_flash_spi_seq15::R(self.0.read::<0x2bc>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ15`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq15(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq15::W),
+        ) {
+            let mut value = nand_flash_spi_seq15::W(self.0.read::<0x2bc>());
+            change(&mut value);
+            self.0.write::<0x2bc>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ16`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq16(&self) -> nand_flash_spi_seq16::R {
+            nand_flash_spi_seq16::R(self.0.read::<0x2c0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ16`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq16(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq16::W),
+        ) {
+            let mut value = nand_flash_spi_seq16::W(self.0.read::<0x2c0>());
+            change(&mut value);
+            self.0.write::<0x2c0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ17`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq17(&self) -> nand_flash_spi_seq17::R {
+            nand_flash_spi_seq17::R(self.0.read::<0x2c4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ17`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq17(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq17::W),
+        ) {
+            let mut value = nand_flash_spi_seq17::W(self.0.read::<0x2c4>());
+            change(&mut value);
+            self.0.write::<0x2c4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ18`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq18(&self) -> nand_flash_spi_seq18::R {
+            nand_flash_spi_seq18::R(self.0.read::<0x2c8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ18`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq18(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq18::W),
+        ) {
+            let mut value = nand_flash_spi_seq18::W(self.0.read::<0x2c8>());
+            change(&mut value);
+            self.0.write::<0x2c8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ19`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq19(&self) -> nand_flash_spi_seq19::R {
+            nand_flash_spi_seq19::R(self.0.read::<0x2cc>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ19`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq19(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq19::W),
+        ) {
+            let mut value = nand_flash_spi_seq19::W(self.0.read::<0x2cc>());
+            change(&mut value);
+            self.0.write::<0x2cc>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ20`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq20(&self) -> nand_flash_spi_seq20::R {
+            nand_flash_spi_seq20::R(self.0.read::<0x2d0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ20`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq20(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq20::W),
+        ) {
+            let mut value = nand_flash_spi_seq20::W(self.0.read::<0x2d0>());
+            change(&mut value);
+            self.0.write::<0x2d0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ21`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq21(&self) -> nand_flash_spi_seq21::R {
+            nand_flash_spi_seq21::R(self.0.read::<0x2d4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ21`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq21(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq21::W),
+        ) {
+            let mut value = nand_flash_spi_seq21::W(self.0.read::<0x2d4>());
+            change(&mut value);
+            self.0.write::<0x2d4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ22`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq22(&self) -> nand_flash_spi_seq22::R {
+            nand_flash_spi_seq22::R(self.0.read::<0x2d8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ22`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq22(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq22::W),
+        ) {
+            let mut value = nand_flash_spi_seq22::W(self.0.read::<0x2d8>());
+            change(&mut value);
+            self.0.write::<0x2d8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ23`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq23(&self) -> nand_flash_spi_seq23::R {
+            nand_flash_spi_seq23::R(self.0.read::<0x2dc>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ23`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq23(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq23::W),
+        ) {
+            let mut value = nand_flash_spi_seq23::W(self.0.read::<0x2dc>());
+            change(&mut value);
+            self.0.write::<0x2dc>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ24`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq24(&self) -> nand_flash_spi_seq24::R {
+            nand_flash_spi_seq24::R(self.0.read::<0x2e0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ24`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq24(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq24::W),
+        ) {
+            let mut value = nand_flash_spi_seq24::W(self.0.read::<0x2e0>());
+            change(&mut value);
+            self.0.write::<0x2e0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ25`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq25(&self) -> nand_flash_spi_seq25::R {
+            nand_flash_spi_seq25::R(self.0.read::<0x2e4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ25`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq25(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq25::W),
+        ) {
+            let mut value = nand_flash_spi_seq25::W(self.0.read::<0x2e4>());
+            change(&mut value);
+            self.0.write::<0x2e4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ26`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq26(&self) -> nand_flash_spi_seq26::R {
+            nand_flash_spi_seq26::R(self.0.read::<0x2e8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ26`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq26(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq26::W),
+        ) {
+            let mut value = nand_flash_spi_seq26::W(self.0.read::<0x2e8>());
+            change(&mut value);
+            self.0.write::<0x2e8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ27`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq27(&self) -> nand_flash_spi_seq27::R {
+            nand_flash_spi_seq27::R(self.0.read::<0x2ec>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ27`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq27(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq27::W),
+        ) {
+            let mut value = nand_flash_spi_seq27::W(self.0.read::<0x2ec>());
+            change(&mut value);
+            self.0.write::<0x2ec>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ28`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq28(&self) -> nand_flash_spi_seq28::R {
+            nand_flash_spi_seq28::R(self.0.read::<0x2f0>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ28`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq28(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq28::W),
+        ) {
+            let mut value = nand_flash_spi_seq28::W(self.0.read::<0x2f0>());
+            change(&mut value);
+            self.0.write::<0x2f0>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ29`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq29(&self) -> nand_flash_spi_seq29::R {
+            nand_flash_spi_seq29::R(self.0.read::<0x2f4>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ29`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq29(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq29::W),
+        ) {
+            let mut value = nand_flash_spi_seq29::W(self.0.read::<0x2f4>());
+            change(&mut value);
+            self.0.write::<0x2f4>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ30`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq30(&self) -> nand_flash_spi_seq30::R {
+            nand_flash_spi_seq30::R(self.0.read::<0x2f8>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ30`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq30(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq30::W),
+        ) {
+            let mut value = nand_flash_spi_seq30::W(self.0.read::<0x2f8>());
+            change(&mut value);
+            self.0.write::<0x2f8>(value.0);
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ31`.
+        #[inline]
+        pub fn read_nand_flash_spi_seq31(&self) -> nand_flash_spi_seq31::R {
+            nand_flash_spi_seq31::R(self.0.read::<0x2fc>())
+        }
+
+        /// Read `NAND_FLASH_SPI_SEQ31`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_nand_flash_spi_seq31(
+            &mut self,
+            change: impl FnOnce(&mut nand_flash_spi_seq31::W),
+        ) {
+            let mut value = nand_flash_spi_seq31::W(self.0.read::<0x2fc>());
+            change(&mut value);
+            self.0.write::<0x2fc>(value.0);
+        }
+
         /// Read `MMU_ITEM_CONTENT`.
         #[inline]
         pub fn read_mmu_item_content(&self) -> mmu_item_content::R {
@@ -292403,6 +294939,84 @@ pub mod spi_mem_c {
             let mut value = spi_mem_mmu_item_index::W(self.0.read::<0x380>());
             change(&mut value);
             self.0.write::<0x380>(value.0);
+        }
+
+        /// Read `SPI_MEM_MMU_POWER_CTRL`.
+        #[inline]
+        pub fn read_spi_mem_mmu_power_ctrl(&self) -> spi_mem_mmu_power_ctrl::R {
+            spi_mem_mmu_power_ctrl::R(self.0.read::<0x384>())
+        }
+
+        /// Read `SPI_MEM_MMU_POWER_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_mmu_power_ctrl(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_mmu_power_ctrl::W),
+        ) {
+            let mut value = spi_mem_mmu_power_ctrl::W(self.0.read::<0x384>());
+            change(&mut value);
+            self.0.write::<0x384>(value.0);
+        }
+
+        /// Read `SPI_MEM_DPA_CTRL`.
+        #[inline]
+        pub fn read_spi_mem_dpa_ctrl(&self) -> spi_mem_dpa_ctrl::R {
+            spi_mem_dpa_ctrl::R(self.0.read::<0x388>())
+        }
+
+        /// Read `SPI_MEM_DPA_CTRL`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_dpa_ctrl(&mut self, change: impl FnOnce(&mut spi_mem_dpa_ctrl::W)) {
+            let mut value = spi_mem_dpa_ctrl::W(self.0.read::<0x388>());
+            change(&mut value);
+            self.0.write::<0x388>(value.0);
+        }
+
+        /// Read `SPI_MEM_XTS_PSEUDO_ROUND_CONF`.
+        #[inline]
+        pub fn read_spi_mem_xts_pseudo_round_conf(&self) -> spi_mem_xts_pseudo_round_conf::R {
+            spi_mem_xts_pseudo_round_conf::R(self.0.read::<0x38c>())
+        }
+
+        /// Read `SPI_MEM_XTS_PSEUDO_ROUND_CONF`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_xts_pseudo_round_conf(
+            &mut self,
+            change: impl FnOnce(&mut spi_mem_xts_pseudo_round_conf::W),
+        ) {
+            let mut value = spi_mem_xts_pseudo_round_conf::W(self.0.read::<0x38c>());
+            change(&mut value);
+            self.0.write::<0x38c>(value.0);
+        }
+
+        /// Read `SPI_MEM_REGISTERRND_ECO_HIGH`.
+        #[inline]
+        pub fn read_spi_mem_registerrnd_eco_high(&self) -> spi_mem_registerrnd_eco_high::R {
+            spi_mem_registerrnd_eco_high::R(self.0.read::<0x3f0>())
+        }
+
+        /// Read `SPI_MEM_REGISTERRND_ECO_LOW`.
+        #[inline]
+        pub fn read_spi_mem_registerrnd_eco_low(&self) -> spi_mem_registerrnd_eco_low::R {
+            spi_mem_registerrnd_eco_low::R(self.0.read::<0x3f4>())
+        }
+
+        /// Read `SPI_MEM_DATE`.
+        #[inline]
+        pub fn read_spi_mem_date(&self) -> spi_mem_date::R {
+            spi_mem_date::R(self.0.read::<0x3fc>())
+        }
+
+        /// Read `SPI_MEM_DATE`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_date(&mut self, change: impl FnOnce(&mut spi_mem_date::W)) {
+            let mut value = spi_mem_date::W(self.0.read::<0x3fc>());
+            change(&mut value);
+            self.0.write::<0x3fc>(value.0);
         }
     }
 }

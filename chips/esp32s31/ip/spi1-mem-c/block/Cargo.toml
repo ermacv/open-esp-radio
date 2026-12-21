@@ -16,6 +16,7 @@ oer-portable-mmio = { path = "../../../../../portable/mmio" }
 [dev-dependencies]
 oer-devices-spi-nor-flash-device = { path = "../../../../../devices/spi-nor-flash/device" }
 oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
+oer-chips-esp32s31-ip-spi1-mem-c-model = { path = "../model" }
 oer-chips-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-address-space = { path = "../../../../../portable/address-space" }
 oer-tools-test-journal = { path = "../../../../../tools/test/journal" }

@@ -1,9 +1,9 @@
-use core::cell::Cell;
 use std::{vec, vec::Vec};
 
+use oer_chips_esp32s31_ip_spi1_mem_c_model::{CommandPort, Completion};
 use oer_chips_esp32s31_testing_models::regions;
 use oer_portable_mmio::Block;
-use oer_tools_test_journal::{Answers, JournalLog, Read, Write, offset};
+use oer_tools_test_journal::{Answers, JournalLog, Read, Write};
 
 use oer_chips_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 use oer_devices_spi_nor_flash_device::commands;
@@ -264,48 +264,40 @@ fn each_running_command_of_the_word_lends_the_port_back_unwritten() {
     }
 }
 
-/// The flash behind the port, as far as a read needs it: the command
-/// word reads running for `busy` reads after a start, then as before it;
-/// the data words read `input`.
+/// The flash behind the port, as far as a read needs it: the port's
+/// model, each transaction running for two reads of the command word,
+/// and the data words every one of them answers.
 struct Flash {
-    busy: Cell<u32>,
+    port: CommandPort,
     input: [u32; INPUT_WORDS],
+}
+
+impl Flash {
+    fn new(input: [u32; INPUT_WORDS]) -> Self {
+        Self {
+            port: CommandPort::new(regions::spi1::REGION, Completion::AfterBusyReads(2)),
+            input,
+        }
+    }
 }
 
 impl Answers for Flash {
     fn written(&self, write: &Write) {
-        if write.offset == offset!(oer_chips_esp32s31_pac::spi1_mem_c::cmd::OFFSET)
-            && write.word & oer_chips_esp32s31_pac::spi1_mem_c::cmd::BUSY != 0
-        {
-            self.busy.set(2);
+        if self.port.written(write).is_some() {
+            self.port.load(Some(self.input));
         }
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        let words = offset!(oer_chips_esp32s31_pac::spi1_mem_c::w::OFFSET);
-        if read.offset == offset!(oer_chips_esp32s31_pac::spi1_mem_c::cmd::OFFSET) {
-            let left = self.busy.get();
-            self.busy.set(left.saturating_sub(1));
-            if left == 0 { 0 } else { read.written() }
-        } else if let Some(word) = read
-            .offset
-            .get()
-            .checked_sub(words.get())
-            .and_then(|bytes| self.input.get(usize::try_from(bytes / 4).ok()?))
-        {
-            *word
-        } else {
-            read.written()
-        }
+        self.port.answer(read).unwrap_or_else(|| read.written())
     }
 }
 
 #[test]
 fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
-    let mut log = JournalLog::new(Flash {
-        busy: Cell::new(0),
-        input: Index::<INPUT_WORDS>::every().map(|index| 0x0101_0101 * index.to_u32()),
-    });
+    let mut log = JournalLog::new(Flash::new(
+        Index::<INPUT_WORDS>::every().map(|index| 0x0101_0101 * index.to_u32()),
+    ));
     let memory = log.block(regions::spi1::REGION, 0);
     let mut port = FlashCommandPort::new(Spi1Flash::new(
         Block::hooked(&log, memory).expect("the words"),
@@ -338,10 +330,7 @@ fn a_started_read_ends_when_every_command_ends_and_reads_its_words() {
 
 #[test]
 fn a_start_refused_gives_the_idle_view_back() {
-    let mut log = JournalLog::new(Flash {
-        busy: Cell::new(0),
-        input: [0; INPUT_WORDS],
-    });
+    let mut log = JournalLog::new(Flash::new([0; INPUT_WORDS]));
     let memory = log.block(regions::spi1::REGION, 0);
     let mut port = FlashCommandPort::new(Spi1Flash::new(
         Block::hooked(&log, memory).expect("the words"),
@@ -358,4 +347,139 @@ fn a_start_refused_gives_the_idle_view_back() {
     };
     drop(idle);
     assert!(port.idle().is_err(), "the port lent back while it runs");
+}
+
+/// The words the controller's reset gives the port's set-up.
+///
+/// SOURCE(esp32s31): stand run
+/// `research/711-spi0-reset-run-2026-12-21.md` §10 (board s31-c, after
+/// the flash controller's reset): `CTRL` 0x002ca00c, `CLOCK` 0x00030103,
+/// `RD_STATUS` not among the words that changed.
+fn reset() -> Vec<u32> {
+    let mut words = memory(0);
+    words[oer_chips_esp32s31_pac::spi1_mem_c::ctrl::OFFSET / 4] = 0x002c_a00c;
+    words[oer_chips_esp32s31_pac::spi1_mem_c::clock::OFFSET / 4] = 0x0003_0103;
+    words
+}
+
+#[test]
+fn the_set_up_clears_the_tuning_s_words_gives_the_loader_s_clock_and_leaves_the_rest() {
+    use oer_chips_esp32s31_pac::spi1_mem_c::{ctrl1, timing_cali};
+    let mut words = reset();
+    // The tuning's extra dummy, and the reset's wait after a command this
+    // port never starts.
+    let timing = timing_cali::OFFSET / 4;
+    words[timing] = 0x0a;
+    words[ctrl1::OFFSET / 4] = 0x003f_fffc;
+    let before = words.clone();
+    let mut port = FlashCommandPort::host(&mut words).expect("host memory holds it");
+    assert_eq!(port.compare(), Words::Differs);
+    port.set_up();
+    assert_eq!(port.compare(), Words::Equal);
+    drop(port);
+    let clock = oer_chips_esp32s31_pac::spi1_mem_c::clock::OFFSET / 4;
+    assert_eq!(words[clock], 0x8000_0000, "the loader's clock word");
+    assert_eq!(words[timing], 0, "no extra dummy, no calibration");
+    for (index, (now, was)) in words.iter().zip(&before).enumerate() {
+        if index != clock && index != timing {
+            assert_eq!(now, was, "the word {index} is left");
+        }
+    }
+}
+
+#[test]
+fn a_divided_clock_a_timing_or_mode_bits_sent_make_the_compare_differ() {
+    use oer_chips_esp32s31_pac::spi1_mem_c::{clock, rd_status, timing_cali};
+    let set_up = || {
+        let mut words = reset();
+        FlashCommandPort::host(&mut words)
+            .expect("host memory holds it")
+            .set_up();
+        words
+    };
+    for (name, offset, bits) in [
+        ("the clock divided", clock::OFFSET, 0),
+        (
+            "the divider's count",
+            clock::OFFSET,
+            1 << clock::CLKCNT_N_START,
+        ),
+        (
+            "the divider's high count",
+            clock::OFFSET,
+            1 << clock::CLKCNT_H_START,
+        ),
+        (
+            "the divider's low count",
+            clock::OFFSET,
+            1 << clock::CLKCNT_L_START,
+        ),
+        (
+            "the timing's calibration on",
+            timing_cali::OFFSET,
+            1 << timing_cali::TIMING_CALI_START,
+        ),
+        (
+            "an extra dummy cycle",
+            timing_cali::OFFSET,
+            1 << timing_cali::EXTRA_DUMMY_CYCLELEN_START,
+        ),
+        (
+            "the status word's mode bits sent",
+            rd_status::OFFSET,
+            1 << rd_status::WB_MODE_EN_START,
+        ),
+    ] {
+        let mut words = set_up();
+        if bits == 0 {
+            Spi1Flash::host(&mut words)
+                .expect("host memory holds it")
+                .modify_clock(|w| {
+                    w.clear_clk_equ_sysclk();
+                });
+        } else {
+            words[offset / 4] |= bits;
+        }
+        let before = words.clone();
+        let port = FlashCommandPort::host(&mut words).expect("host memory holds it");
+        assert_eq!(port.compare(), Words::Differs, "{name}");
+        drop(port);
+        assert_eq!(words, before, "a compare writes nothing");
+    }
+}
+
+#[test]
+fn the_sweep_s_clock_dummy_input_and_extra_dummy_are_the_port_s_own_fields() {
+    let mut words = reset();
+    // The reset leaves the bit set already: a clear one shows the write.
+    Spi1Flash::host(&mut words)
+        .expect("host memory holds it")
+        .modify_ctrl(|w| {
+            w.clear_fdummy_rin();
+        });
+    let mut port = FlashCommandPort::host(&mut words).expect("host memory holds it");
+    port.select_tuning_clock();
+    port.select_dummy_input();
+    port.set_timing(U32::constant::<3>());
+    drop(port);
+    let view = Spi1Flash::host(&mut words).expect("host memory holds it");
+    let clock = view.read_clock();
+    assert!(clock.clk_equ_sysclk());
+    assert_eq!(
+        (clock.clkcnt_n(), clock.clkcnt_h(), clock.clkcnt_l()),
+        (0, 0, 0)
+    );
+    assert!(view.read_ctrl().fdummy_rin());
+    let timing = view.read_timing_cali();
+    assert!(timing.timing_cali());
+    assert_eq!(timing.extra_dummy_cyclelen().get(), 3);
+    drop(view);
+    FlashCommandPort::host(&mut words)
+        .expect("host memory holds it")
+        .set_timing(U32::constant::<0>());
+    let timing = Spi1Flash::host(&mut words)
+        .expect("host memory holds it")
+        .read_timing_cali();
+    assert!(!timing.timing_cali(), "no extra dummy, no calibration");
+    assert_eq!(timing.extra_dummy_cyclelen().get(), 0);
 }

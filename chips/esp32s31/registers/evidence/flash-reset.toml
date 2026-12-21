@@ -5,3 +5,19 @@ schema = 1
 [[sources]]
 id = "S31_FLASH_RESET_PROBE_WORDS"
 description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash-reset) reads the flash controllers' words and the flash MMU's entries before and after the flash controller's reset (HP_SYS_CLKRST FLASH_CTRL0 AXI and APB) to learn what the reset clears; the vendor never resets the flash controller after the ROM (ESP-IDF 4d80c1b2: no writer of REG_FLASH_AXI_RST_EN or REG_FLASH_APB_RST_EN in the tree), so the words' state after it is known only from a stand run."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_WORDS_24_28"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: with SPI0's base 0x20500000 it read-modifies the word at +0x28 (store 0x2f80ec06) and then the word at +0x24 (store 0x2f80ec12), each to 255 in bits 9:0 with bits 31:10 as read. The body names neither word and shows no reset value; the vendor's SPI0 header (spi_mem_c_reg.h) declares no register at either offset."
+
+[[sources]]
+id = "S31_FLASH_RESET_RUN_WORDS_24_28"
+description = "Stand run of the probe hil/probes/esp32s31-flash-reset at bbcf7e193 on s31-c (tasks/711, Q-E1; results sha256 1680ca1aae8fe3f06acb2d64d7f2820bbd2244830a8f2325907c815f8f01d9e8): SPI0's words at +0x24 and +0x28 read 0 before the flash controller's reset, on a board whose ROM had run SPI_init, and 0 after it."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_CACHE_FCTRL"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: on SPI0's CACHE_FCTRL (0x2050003c) it sets bit 31 (store 0x2f80eb22) and polls bit 31 of 0x20500178 until it is set, resets the controller, and at its end sets bit 0 (store 0x2f80ec24), clears bit 31 (store 0x2f80ec2c), calls spi_cache_mode_switch, which writes the cache's read, and sets bit 2 (store 0x2f80ec38)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_FLASH_MMU_PAGE_SIZE"
+description = "SOURCE: ESP-IDF 4d80c1b2 components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:126-174: mmu_ll_get_page_size and mmu_ll_set_page_size give the flash MMU's SPI_MMU_PAGE_SIZE as 0 for 256 KiB, 1 for 128 KiB, 2 for 64 KiB and 3 for 32 KiB, and the PSRAM MMU's as 0 for 64 KiB, 1 for 32 KiB, 2 for 16 KiB and 3 for 8 KiB. The rev0 ROM's Cache_FLASH_MMU_Init writes 2 (store 0x2f802ffc)."
