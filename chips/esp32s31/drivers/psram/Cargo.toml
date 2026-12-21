@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 octal PSRAM: its cold bring-up over its IP blocks, its mapping and the one loan of its bytes"
 
 [dependencies]
+oer-chips-esp32s31-knowledge = { path = "../../knowledge" }
 oer-chips-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-chips-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../ip/i2c-ana-mst/block" }

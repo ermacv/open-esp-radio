@@ -52,7 +52,7 @@ fn transact<P: Placement>(
     asks: usize,
 ) -> Option<u32> {
     let mut idle = port.idle().ok()?;
-    idle.configure(transaction);
+    idle.configure(transaction, ChipSelectLine::One);
     let mut running = idle.start().ok()?;
     for _ in 0..asks {
         match running.end() {
@@ -208,7 +208,7 @@ fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
     let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(2)));
     let mut port = port(&log, memory);
     let mut idle = port.idle().ok().expect("idle at first");
-    idle.configure(&read(0));
+    idle.configure(&read(0), ChipSelectLine::One);
     let running = idle.start().ok().expect("started");
     drop(running);
     assert!(port.idle().is_err());
@@ -275,14 +275,17 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
     let (log, memory) = journal(AsWritten);
     let mut port = port(&log, memory);
     let mut idle = port.idle().ok().expect("idle");
-    idle.configure(&read(0));
-    idle.configure(&Transaction {
-        mode: Mode::OctalDdr,
-        opcode: Opcode::constant::<8, 0x06>(),
-        address: AddressPhase::None,
-        dummy: Dummy::None,
-        data: Data::None,
-    });
+    idle.configure(&read(0), ChipSelectLine::One);
+    idle.configure(
+        &Transaction {
+            mode: Mode::OctalDdr,
+            opcode: Opcode::constant::<8, 0x06>(),
+            address: AddressPhase::None,
+            dummy: Dummy::None,
+            data: Data::None,
+        },
+        ChipSelectLine::Zero,
+    );
     let words = view(&log, memory);
     let user = words.read_user();
     assert!(user.usr_command());
@@ -298,6 +301,11 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
     );
     assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 0);
     assert_eq!(words.read_miso_dlen().usr_miso_dbitlen().get(), 0);
+    let misc = words.read_misc();
+    assert!(
+        misc.cs0_dis() == ChipSelect::Active && misc.cs1_dis() == ChipSelect::Disabled,
+        "the select given beside the transaction, alone"
+    );
     assert!(
         words.read_cache_fctrl().cache_usr_addr_4byte(),
         "no address phase leaves the four-byte flag as it was"
@@ -309,14 +317,17 @@ fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
     let (log, memory) = journal(AsWritten);
     let mut port = port(&log, memory);
     let mut idle = port.idle().ok().expect("idle");
-    idle.configure(&read(0));
-    idle.configure(&Transaction {
-        address: AddressPhase::Bits {
-            last_bit: Index::constant::<23>(),
-            value: 0x12_3456,
+    idle.configure(&read(0), ChipSelectLine::One);
+    idle.configure(
+        &Transaction {
+            address: AddressPhase::Bits {
+                last_bit: Index::constant::<23>(),
+                value: 0x12_3456,
+            },
+            ..read(0)
         },
-        ..read(0)
-    });
+        ChipSelectLine::One,
+    );
     let words = view(&log, memory);
     assert_eq!(words.read_user1().usr_addr_bitlen().get(), 23);
     assert_eq!(words.read_addr().usr_addr_value(), 0x12_3456);

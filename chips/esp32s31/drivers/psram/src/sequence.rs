@@ -7,6 +7,7 @@ use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
 use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_chips_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_chips_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
+use oer_chips_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_chips_family_boot::{
     Access,
     analog::{AnalogBus, FieldBus},
@@ -470,7 +471,9 @@ impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
         let mut idle = self
             .deadline
             .carry(wait, &mut *self.port, |port| port.idle())?;
-        idle.configure(transaction);
+        // The die's chip select is where the part wires it (the facts'
+        // `attach`): the adapter, which joins the die to the port, gives it.
+        idle.configure(transaction, PSRAM_CHIP_SELECT);
         // The start's first attempt writes the start bit; another command's
         // bit refuses it, and is waited out as the port's idle is.
         let running = self.deadline.carry(wait, idle, |idle| idle.start())?;

@@ -1364,6 +1364,7 @@ dependencies = [
  "oer-chips-esp32s31-ip-memspi2-block",
  "oer-chips-esp32s31-ip-memspi3-block",
  "oer-chips-esp32s31-ip-pmu-block",
+ "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
@@ -1570,6 +1571,7 @@ dependencies = [
 name = "oer-chips-esp32s31-ip-memspi3-block"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-portable-address-space",

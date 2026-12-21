@@ -8,6 +8,7 @@ repository.workspace = true
 description = "ESP32-S31 IP block: the PSRAM's command port (MEMSPI3), its clock and its user transactions to the PSRAM's mode registers"
 
 [dependencies]
+oer-chips-esp32s31-knowledge = { path = "../../../knowledge" }
 oer-chips-esp32s31-pac = { path = "../../../pac" }
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
 oer-portable-command-port = { path = "../../../../../portable/command-port" }
