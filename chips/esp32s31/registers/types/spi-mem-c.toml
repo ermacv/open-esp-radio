@@ -1025,6 +1025,30 @@ provenance = "derived"
 sources = ["ESP_IDF_4D59230D_ESP_HAL_CACHE_ESP32S31_INCLUDE_HAL_MMU_LL_H_L319", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L57", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L65", "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_EXT_MEM_DEFS_H_L75", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_C_REG_H_L6317"]
 provenance = "derived"
 
+[review.entity."WORD_0024_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0024_OPAQUE.BITS_0_9_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0028_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."WORD_0028_OPAQUE.BITS_0_9_OPAQUE"]
+sources = ["ROM_REV0_SPI_INIT_WORDS_24_28"]
+provenance = "observed"
+accuracy = "exact"
+completeness = "partial"
+
 [[registers]]
 name = "SPI_MEM_CMD"
 offset = 0x0
@@ -1423,6 +1447,28 @@ name = "SPI_MEM_USR_COMMAND_BITLEN"
 bits = "31:28"
 class = "plain"
 description = "The length in bits of command phase. The register value shall be (bit_num-1)"
+
+[[registers]]
+name = "WORD_0024_OPAQUE"
+offset = 0x24
+description = "A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. Its reset value and meaning are unknown."
+
+[[registers.fields]]
+name = "BITS_0_9_OPAQUE"
+bits = "9:0"
+class = "plain"
+description = "The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown."
+
+[[registers]]
+name = "WORD_0028_OPAQUE"
+offset = 0x28
+description = "A word the ROM's SPI_init read-modifies on SPI0; the vendor's header declares no register of SPI0 here. Its reset value and meaning are unknown."
+
+[[registers.fields]]
+name = "BITS_0_9_OPAQUE"
+bits = "9:0"
+class = "plain"
+description = "The low ten bits, which the ROM's SPI_init sets to 255 keeping the others; their meaning is unknown."
 
 [[registers]]
 name = "SPI_MEM_RD_STATUS"

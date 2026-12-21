@@ -25,6 +25,7 @@ oer-chips-esp32s31-ip-spi-mem-c-block = { path = "../../../chips/esp32s31/ip/spi
 oer-chips-esp32s31-ip-spi1-mem-c-block = { path = "../../../chips/esp32s31/ip/spi1-mem-c/block" }
 oer-chips-esp32s31-drivers-flash = { path = "../../../chips/esp32s31/drivers/flash" }
 oer-chips-family-boot = { path = "../../../chips/family/boot" }
+oer-portable-bounded = { path = "../../../portable/bounded" }
 oer-portable-clock = { path = "../../../portable/clock" }
 oer-portable-time = { path = "../../../portable/time" }
 oer-chips-esp32s31-platform-board = { path = "../../../chips/esp32s31/platform/board" }

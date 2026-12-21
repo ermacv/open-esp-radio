@@ -24,8 +24,9 @@
 use std::time::Duration;
 
 use oer_hil_services_flash_reset::{
-    FlashRead, Found, MMU_CHUNK, MmuEntries, Pulse, Pulsed, ReadFlash, ReadMmu, ReadWords, Request,
-    Start, Take, Taken, Words, WordsRead,
+    Controller, FlashRead, Found, MMU_CHUNK, MmuEntries, Pulse, Pulsed, ReadFlash, ReadMmu,
+    ReadRecord, ReadWords, RecordRead, Request, Start, Take, Taken, Words, WordsRead,
+    words::{CACHE_SIDE, COMMAND_PORT, WordName},
 };
 use oer_protocols_hil_protocol::{Endpoint, Service as _};
 use oer_tools_hil_harness::{Case, Cx, Failure, Scenario};
@@ -82,10 +83,12 @@ fn main() -> oer_tools_hil_harness::Main {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
     WordsBefore,
+    RecordBefore,
     MmuBefore,
     FlashBefore,
     Pulse,
     WordsAfter,
+    RecordAfter,
     MmuAfter,
     FlashAfter,
     Take,
@@ -97,10 +100,12 @@ impl Step {
     const fn stalled(self) -> &'static str {
         match self {
             Self::WordsBefore => "stalled-reading-the-words-before-the-reset",
+            Self::RecordBefore => "stalled-reading-the-record-before-the-reset",
             Self::MmuBefore => "stalled-reading-the-mmu-before-the-reset",
             Self::FlashBefore => "stalled-reading-the-flash-before-the-reset",
             Self::Pulse => "stalled-after-the-reset",
             Self::WordsAfter => "stalled-reading-the-words-after-the-reset",
+            Self::RecordAfter => "stalled-reading-the-record-after-the-reset",
             Self::MmuAfter => "stalled-reading-the-mmu-after-the-reset",
             Self::FlashAfter => "stalled-reading-the-flash",
             Self::Take => "stalled-in-the-take",
@@ -175,6 +180,7 @@ fn words(words: &Words) -> serde_json::Value {
     };
     serde_json::json!({
         "spi0": named(&CACHE_SIDE, &words.cache_side),
+        "spi0_ctrl1": format!("{:?}", words.cache_side_ctrl1),
         "spi0_ctrl2": format!("{:?}", words.cache_side_ctrl2),
         "spi0_timing_cali": format!("{:?}", words.cache_side_timing),
         "spi1": named(&COMMAND_PORT, &words.command_port),
@@ -191,6 +197,64 @@ fn read_words(cx: &mut Cx<'_>, step: Step) -> Result<Words, Failure> {
             "{step:?}: the driver holds the controllers"
         ))),
     }
+}
+
+/// A recorded word's name as measured: its reader's, in capitals, and its
+/// index in an array.
+fn name(word: &WordName) -> String {
+    let register = word
+        .reader
+        .strip_prefix("read_")
+        .unwrap_or(word.reader)
+        .to_uppercase();
+    match word.index {
+        Some(index) => format!("{register}[{index}]"),
+        None => register,
+    }
+}
+
+/// `values` as measured, each in hex beside its name of `names`.
+fn named(names: &[WordName], values: &[u32]) -> serde_json::Value {
+    names
+        .iter()
+        .zip(values)
+        .map(|(word, value)| (name(word), serde_json::json!(format!("{value:#010x}"))))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// Every recorded word of `controller`, chunk by chunk.
+fn read_record(
+    cx: &mut Cx<'_>,
+    step: Step,
+    controller: Controller,
+    names: &[WordName],
+) -> Result<serde_json::Value, Failure> {
+    let mut values = Vec::with_capacity(names.len());
+    while values.len() < names.len() {
+        let first =
+            u16::try_from(values.len()).map_err(|_| Failure::Incomplete("record".into()))?;
+        match ask(cx, step, ReadRecord { controller, first })? {
+            RecordRead::Read { values: read, .. } => values.extend_from_slice(&read),
+            RecordRead::OutOfList => {
+                return Err(Failure::Fail(format!("{step:?}: word {first} refused")));
+            }
+            RecordRead::Driven => {
+                return Err(Failure::Fail(format!(
+                    "{step:?}: the driver holds the controllers"
+                )));
+            }
+        }
+    }
+    Ok(named(names, &values))
+}
+
+/// Both controllers' records at `step`.
+fn read_records(cx: &mut Cx<'_>, step: Step) -> Result<serde_json::Value, Failure> {
+    Ok(serde_json::json!({
+        "spi0": read_record(cx, step, Controller::CacheSide, CACHE_SIDE)?,
+        "spi1": read_record(cx, step, Controller::CommandPort, COMMAND_PORT)?,
+    }))
 }
 
 /// The first two valid entries that map one flash page, the later first:
@@ -278,6 +342,8 @@ fn flash(read: FlashRead) -> serde_json::Value {
 fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let before = read_words(cx, Step::WordsBefore)?;
     cx.measure("before.words", words(&before));
+    let record = read_records(cx, Step::RecordBefore)?;
+    cx.measure("before.record", record);
     let entries = read_mmu(cx, Step::MmuBefore)?;
     cx.measure("before.mmu", mmu(&entries));
     let Some(&(entry, _)) = valid_entries(&entries).0.first() else {
@@ -314,6 +380,8 @@ fn run(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let after = read_words(cx, Step::WordsAfter)?;
     cx.measure("after.words", words(&after));
+    let record = read_records(cx, Step::RecordAfter)?;
+    cx.measure("after.record", record);
     let entries = read_mmu(cx, Step::MmuAfter)?;
     cx.measure("after.mmu", mmu(&entries));
     let read = ask(

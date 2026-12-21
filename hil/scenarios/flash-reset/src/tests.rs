@@ -21,10 +21,12 @@ fn a_missing_answer_names_its_step() {
 fn every_step_has_its_own_stall_verdict() {
     let steps = [
         Step::WordsBefore,
+        Step::RecordBefore,
         Step::MmuBefore,
         Step::FlashBefore,
         Step::Pulse,
         Step::WordsAfter,
+        Step::RecordAfter,
         Step::MmuAfter,
         Step::FlashAfter,
         Step::Take,
@@ -94,6 +96,24 @@ fn a_read_out_of_the_window_is_no_word() {
         Some(5)
     );
     assert!(word(Step::FlashTaken, FlashRead::OutOfWindow).is_err());
+}
+
+#[test]
+fn a_record_names_each_value_by_its_place_and_drops_what_is_past_the_list() {
+    let names = [
+        WordName {
+            reader: "read_spi_mem_ctrl",
+            index: None,
+        },
+        WordName {
+            reader: "read_w",
+            index: Some(3),
+        },
+    ];
+    assert_eq!(
+        named(&names, &[0x10, 0x20, 0x30]),
+        serde_json::json!({"SPI_MEM_CTRL": "0x00000010", "W[3]": "0x00000020"})
+    );
 }
 
 #[test]

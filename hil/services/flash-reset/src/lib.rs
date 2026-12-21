@@ -24,19 +24,26 @@
 //! The take gives the controllers' parts to the driver for good: the
 //! requests that read or reset them answer `Driven` from then on.
 
+pub mod words;
+
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// The flash MMU's entries one answer carries.
 pub const MMU_CHUNK: usize = 32;
 
+/// The recorded words one answer carries.
+pub const RECORD_CHUNK: usize = 32;
+
 oer_protocols_hil_protocol::messages! {
     endpoint ReadWords = "flash-reset/read-words" => WordsRead;
+    endpoint ReadRecord = "flash-reset/read-record" => RecordRead;
     endpoint Pulse = "flash-reset/pulse" => Pulsed;
     endpoint ReadMmu = "flash-reset/read-mmu" => MmuEntries;
     endpoint ReadFlash = "flash-reset/read-flash" => FlashRead;
     endpoint Take = "flash-reset/take" => Taken;
     topic WordsRead = "flash-reset/words";
+    topic RecordRead = "flash-reset/record";
     topic Taken = "flash-reset/taken";
     topic Pulsed = "flash-reset/pulsed";
     topic MmuEntries = "flash-reset/mmu-entries";
@@ -46,6 +53,23 @@ oer_protocols_hil_protocol::messages! {
 /// Read the words as they stand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadWords;
+
+/// Read [`RECORD_CHUNK`] of `controller`'s recorded words from `first`, an
+/// index of its list ([`words::CACHE_SIDE`], [`words::COMMAND_PORT`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadRecord {
+    pub controller: Controller,
+    pub first: u16,
+}
+
+/// A flash controller.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Controller {
+    /// SPI0, the cache's side.
+    CacheSide,
+    /// SPI1, the command port.
+    CommandPort,
+}
 
 /// Pulse the flash controller's reset (both resets asserted, then both
 /// released) with the hart's interrupts masked, and read the words before
@@ -83,12 +107,29 @@ pub enum WordsRead {
     Driven,
 }
 
+/// Recorded words of one controller.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RecordRead {
+    /// The words from `first`, each as the register holds it; past the
+    /// list's end, zeros the reader drops by the list's length.
+    Read {
+        first: u16,
+        values: [u32; RECORD_CHUNK],
+    },
+    /// `first` is no index of the controller's list.
+    OutOfList,
+    /// The driver holds the controllers: the take ran.
+    Driven,
+}
+
 /// The words read, each as the register holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Words {
     /// SPI0's `CTRL`, `USER`, `USER1`, `USER2`, `RD_STATUS` (the cache
     /// side's read), then `CLOCK`, `DIN_MODE`, `DIN_NUM`.
     pub cache_side: [u32; 8],
+    /// SPI0's `CTRL1` by its fields, for the reason of `CTRL2`.
+    pub cache_side_ctrl1: Ctrl1,
     /// SPI0's `CTRL2` by its fields: a write-trigger lane keeps it from a
     /// whole word's record.
     pub cache_side_ctrl2: Ctrl2,
@@ -98,6 +139,12 @@ pub struct Words {
     pub command_port: [u32; 6],
     pub resets: Resets,
 }
+
+/// SPI0's `CTRL1` lanes in this order: `CLK_MODE`, `AR_SIZE0_1_SUPPORT_EN`,
+/// `AW_SIZE0_1_SUPPORT_EN`, `RRESP_ECC_ERR_EN`, `AR_SPLICE_EN`,
+/// `AW_SPLICE_EN`, `RAM0_EN`, `DUAL_RAM_EN`, `FAST_WRITE_EN`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Ctrl1(pub [u32; 9]);
 
 /// SPI0's `CTRL2` lanes, each the field's image (`bits()`), in this order:
 /// `CS_SETUP_TIME`, `CS_HOLD_TIME`, `ECC_CS_HOLD_TIME`,
@@ -207,6 +254,7 @@ oer_protocols_hil_agent::service! {
     /// The flash reset's requests: each a command the boot hart runs.
     pub enum Request (sessions = false, observer = Observer, commands = Command, commander = Commander) {
         ReadWords(ReadWords) => command read_words,
+        ReadRecord(ReadRecord) => command read_record,
         Pulse(Pulse) => command pulse,
         ReadMmu(ReadMmu) => command read_mmu,
         ReadFlash(ReadFlash) => command read_flash,

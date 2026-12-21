@@ -2189,6 +2189,7 @@ dependencies = [
  "oer-chips-family-platform-runtime",
  "oer-hil-agent",
  "oer-hil-services-flash-reset",
+ "oer-portable-bounded",
  "oer-portable-clock",
  "oer-portable-diagnostics",
  "oer-portable-embassy-time",

@@ -5,3 +5,7 @@ schema = 1
 [[sources]]
 id = "S31_FLASH_RESET_PROBE_WORDS"
 description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash-reset) reads the flash controllers' words and the flash MMU's entries before and after the flash controller's reset (HP_SYS_CLKRST FLASH_CTRL0 AXI and APB) to learn what the reset clears; the vendor never resets the flash controller after the ROM (ESP-IDF 4d80c1b2: no writer of REG_FLASH_AXI_RST_EN or REG_FLASH_APB_RST_EN in the tree), so the words' state after it is known only from a stand run."
+
+[[sources]]
+id = "ROM_REV0_SPI_INIT_WORDS_24_28"
+description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, SPI_init at 0x2f80eb0e: with SPI0's base 0x20500000 it read-modifies the word at +0x28 (store 0x2f80ec06) and then the word at +0x24 (store 0x2f80ec12), each to 255 in bits 9:0 with bits 31:10 as read. The body names neither word and shows no reset value; the vendor's SPI0 header (spi_mem_c_reg.h) declares no register at either offset."

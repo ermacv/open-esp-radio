@@ -14,6 +14,7 @@ fn encoded_length(message: &impl Serialize) -> usize {
 
 const WORDS: Words = Words {
     cache_side: [u32::MAX; 8],
+    cache_side_ctrl1: Ctrl1([u32::MAX; 9]),
     cache_side_ctrl2: Ctrl2([u32::MAX; 7]),
     cache_side_timing: TimingCali([u32::MAX; 4]),
     command_port: [u32::MAX; 6],
@@ -47,6 +48,11 @@ fn the_largest_answer_and_every_request_fit_one_frame() {
     };
     assert!(encoded_length(&pulsed) <= MAX_POSTCARD_BYTES);
     assert!(encoded_length(&WordsRead::Read(WORDS)) <= MAX_POSTCARD_BYTES);
+    let record = RecordRead::Read {
+        first: u16::MAX,
+        values: [u32::MAX; RECORD_CHUNK],
+    };
+    assert!(encoded_length(&record) <= MAX_POSTCARD_BYTES);
     let taken = Taken::Done {
         first: DIFFERS,
         second: DIFFERS,
@@ -93,6 +99,17 @@ fn a_take_s_answer_keeps_what_each_take_found_apart() {
 }
 
 #[test]
-fn the_service_has_five_endpoints_and_their_answers() {
-    assert_eq!(Request::KEYS.len(), 10);
+fn the_service_has_six_endpoints_and_their_answers() {
+    assert_eq!(Request::KEYS.len(), 12);
+}
+
+#[test]
+fn each_recorded_word_has_a_name_of_its_own() {
+    for list in [words::CACHE_SIDE, words::COMMAND_PORT] {
+        assert!(!list.is_empty());
+        for (index, word) in list.iter().enumerate() {
+            assert!(word.reader.starts_with("read_"), "{word:?}");
+            assert!(!list.iter().skip(index + 1).any(|other| other == word));
+        }
+    }
 }

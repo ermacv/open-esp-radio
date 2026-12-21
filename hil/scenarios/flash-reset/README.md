@@ -5,11 +5,11 @@ The host program over the probe
 what the flash controller's reset clears (tasks/711, Q-C3), and the flash
 driver's take after it (B2). The case `flash-reset`, in this order:
 
-1. the words, the flash MMU's 1024 entries and the word at the start of
+1. the words, both controllers' whole records, the flash MMU's 1024 entries and the word at the start of
    the first valid entry's page, before the reset;
 2. the pulse, which answers the words read inside its masked stretch and
    the stretch's cycles;
-3. the words, the MMU and a word of the same page at `0x8000`, a line the
+3. the words, the records, the MMU and a word of the same page at `0x8000`, a line the
    read before did not bring into the cache, after it;
 4. the board's reset.
 

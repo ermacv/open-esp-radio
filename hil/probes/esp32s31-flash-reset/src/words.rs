@@ -12,8 +12,10 @@ use oer_chips_family_boot::cache::{FetchSuspendRegisters, SuspendWaits};
 use oer_chips_family_boot::flash::{self, FlashStart, StartOwners};
 use oer_chips_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 use oer_hil_services_flash_reset::{
-    Ctrl2, Found, MMU_CHUNK, ResetLine, ResetState, Resets, Start, TimingCali, Words,
+    Controller, Ctrl1, Ctrl2, Found, MMU_CHUNK, RECORD_CHUNK, ResetLine, ResetState, Resets, Start,
+    TimingCali, Words,
 };
+use oer_portable_bounded::Index;
 use oer_portable_time::{Duration, Instant};
 
 /// A reset as the service carries it.
@@ -35,6 +37,7 @@ pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
     let spi0 = &flash.cache_side;
     let spi1 = &flash.command_port;
     let resets = clocks.flash_controller_resets();
+    let ctrl1 = spi0.read_spi_mem_ctrl1();
     let ctrl2 = spi0.read_spi_mem_ctrl2();
     let timing = spi0.read_spi_mem_timing_cali();
     Words {
@@ -48,6 +51,17 @@ pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
             spi0.read_spi_mem_din_mode().record_word(),
             spi0.read_spi_mem_din_num().record_word(),
         ],
+        cache_side_ctrl1: Ctrl1([
+            ctrl1.spi_mem_clk_mode().get(),
+            u32::from(ctrl1.spi_ar_size0_1_support_en()),
+            u32::from(ctrl1.spi_aw_size0_1_support_en()),
+            u32::from(ctrl1.spi_mem_rresp_ecc_err_en()),
+            u32::from(ctrl1.spi_mem_ar_splice_en()),
+            u32::from(ctrl1.spi_mem_aw_splice_en()),
+            u32::from(ctrl1.spi_mem_ram0_en()),
+            u32::from(ctrl1.spi_mem_dual_ram_en()),
+            u32::from(ctrl1.spi_mem_fast_write_en()),
+        ]),
         cache_side_ctrl2: Ctrl2([
             ctrl2.spi_mem_cs_setup_time().get(),
             ctrl2.spi_mem_cs_hold_time().get(),
@@ -78,14 +92,67 @@ pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
     }
 }
 
+/// [`RECORD_CHUNK`] recorded words of `controller` from `first`, by the
+/// service's list; `None` past its end. Every word of the list is read, and
+/// the chunk answered: no word of it reads with a side effect
+/// (`record-words`).
+pub fn record(
+    flash: &FlashParts,
+    controller: Controller,
+    first: u16,
+) -> Option<[u32; RECORD_CHUNK]> {
+    macro_rules! values {
+        ($($reader:ident($($index:literal)?);)*) => {
+            [$(part!().$reader($(Index::constant::<$index>())?).record_word()),*]
+        };
+    }
+    match controller {
+        Controller::CacheSide => {
+            macro_rules! part {
+                () => {
+                    flash.cache_side
+                };
+            }
+            chunk(
+                &oer_hil_services_flash_reset::cache_side_words!(values),
+                first,
+            )
+        }
+        Controller::CommandPort => {
+            macro_rules! part {
+                () => {
+                    flash.command_port
+                };
+            }
+            chunk(
+                &oer_hil_services_flash_reset::command_port_words!(values),
+                first,
+            )
+        }
+    }
+}
+
+/// The words of `list` from `first`, zeros past its end; `None` if `first`
+/// is no index of it.
+fn chunk(list: &[u32], first: u16) -> Option<[u32; RECORD_CHUNK]> {
+    let from = list
+        .get(usize::from(first)..)
+        .filter(|from| !from.is_empty())?;
+    let mut values = [0; RECORD_CHUNK];
+    for (slot, value) in values.iter_mut().zip(from) {
+        *slot = *value;
+    }
+    Some(values)
+}
+
 /// Pulse the flash controller's reset, both resets asserted and then both
 /// released, and read the words, with this hart's interrupts masked from
 /// before the first write to after the last read. Its code lies in SRAM
 /// and reaches nothing outside it (the image's hot-reach report); its
 /// stack and the words it returns lie in PSRAM, which the cache keeps
 /// reaching (the flash controller's reset is not the PSRAM's). Nothing it
-/// runs reads the flash's window. The stretch is 82 instructions (the
-/// image's stretch report): 2 writes and 18 reads of registers over the
+/// runs reads the flash's window. The stretch is 101 instructions (the
+/// image's stretch report): 2 writes and 19 reads of registers over the
 /// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
 #[oer_portable_hot::hot(1)]

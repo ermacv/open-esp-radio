@@ -15,7 +15,7 @@ use oer_chips_esp32s31_platform_board as board;
 use oer_chips_esp32s31_platform_runtime::Esp32s31;
 use oer_chips_family_platform_executor::Executor;
 use oer_hil_services_flash_reset::{
-    self as service, FlashRead, MmuEntries, Pulsed, Request, Taken, WordsRead,
+    self as service, FlashRead, MmuEntries, Pulsed, RecordRead, Request, Taken, WordsRead,
 };
 use oer_portable_diagnostics::{Name, name};
 use oer_portable_embassy_time::EmbassyClock;
@@ -184,6 +184,19 @@ impl service::Commander for Owner {
         match &self.flash {
             Controllers::AtRest(flash) => WordsRead::Read(crate::words::read(flash, &self.clocks)),
             Controllers::Driven => WordsRead::Driven,
+        }
+    }
+
+    async fn read_record(&mut self, request: service::ReadRecord) -> RecordRead {
+        let Controllers::AtRest(flash) = &self.flash else {
+            return RecordRead::Driven;
+        };
+        match crate::words::record(flash, request.controller, request.first) {
+            Some(values) => RecordRead::Read {
+                first: request.first,
+                values,
+            },
+            None => RecordRead::OutOfList,
         }
     }
 
