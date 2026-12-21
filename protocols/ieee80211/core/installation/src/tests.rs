@@ -12,7 +12,6 @@
 
 extern crate std;
 
-use oer_portable_hand_over::{Circulating, Circulation, Ends, Whole};
 use oer_protocols_ieee80211_contracts_port::GateClosed;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::string::{String, ToString};
@@ -30,7 +29,7 @@ const NOW: Instant = Instant::from_micros(0);
 /// `deadline`.
 const DEADLINE: Instant = Instant::from_micros(1_000_000);
 
-type M<'id> = Machine<'id, u8, (), ()>;
+type M<'id> = Machine<'id, u8>;
 
 /// A state of the model: `pos goal tokens net wait`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -54,17 +53,12 @@ fn running<'id>() -> Running<'id> {
 
 /// A stop in progress.
 fn stopping<'id>() -> Stopping<'id> {
-    self::key().0.stop(StopFrom::Running(running(), ())).0
+    self::key().0.stop(StopFrom::Running(running()))
 }
 
 /// The machine in the model's state `s`, its request's deadline `deadline`;
 /// a retune in progress or failed holds `gate`, which is taken.
-fn build<'id>(
-    s: &S,
-    deadline: Option<Instant>,
-    gate: &mut Option<GateClosed<'id>>,
-    memory: &mut Option<Whole<'id>>,
-) -> M<'id> {
+fn build<'id>(s: &S, deadline: Option<Instant>, gate: &mut Option<GateClosed<'id>>) -> M<'id> {
     let (key, stopped, right) = key();
     let mut held = || {
         gate.take()
@@ -80,7 +74,7 @@ fn build<'id>(
             held(),
         )),
         "stopping" => Some(At::Stopping(stopping())),
-        "retired" => Some(At::Retired(key.retire(stopped, whole(&key, memory)))),
+        "retired" => Some(At::Retired(key.retire(stopped, key.units_home()))),
         "released" => None,
         other => panic!("no position {other}"),
     };
@@ -119,7 +113,6 @@ fn build<'id>(
             Some("memory") => Waited::Memory,
             Some(other) => panic!("no wait {other}"),
         },
-        opened: PhantomData,
     }
 }
 
@@ -154,7 +147,7 @@ fn project(m: &M<'_>) -> S {
 }
 
 /// The model's state of the view of a port that holds an installation.
-fn project_port(port: &Port<'_, '_, u8, (), ()>) -> S {
+fn project_port(port: &Port<'_, '_, u8>) -> S {
     project_parts(
         position_name(port.at.position()),
         tokens_name(*port.tokens),
@@ -320,7 +313,7 @@ fn run(
     answers: &[&'static str],
     deadline: Option<Instant>,
 ) -> Ran {
-    with_gate(|gate, transmit| run_branded(s, inp, permit, answers, deadline, gate, transmit))
+    with_gate(|gate| run_branded(s, inp, permit, answers, deadline, gate))
 }
 
 fn run_branded<'id>(
@@ -330,11 +323,9 @@ fn run_branded<'id>(
     answers: &[&'static str],
     deadline: Option<Instant>,
     gate: GateClosed<'id>,
-    transmit: Whole<'id>,
 ) -> Ran {
     let mut gate = Some(gate);
-    let mut memory = Some(transmit);
-    let mut machine = build(s, deadline, &mut gate, &mut memory);
+    let mut machine = build(s, deadline, &mut gate);
     let (rust, now) = input(inp, s.pos, permit, &mut gate, deadline);
     let (key, _, _) = key();
     let mut trace = Vec::new();
@@ -389,7 +380,7 @@ fn run_branded<'id>(
             }
             Step::StopData(resume) => {
                 let _stopped = ask!("stop_data", None, project_port(&resume.port));
-                resume.answer(())
+                resume.answer()
             }
             Step::PlacesRest(resume) => {
                 trace.push(Item::Tell("rest", project_port(&resume.port)));
@@ -399,13 +390,13 @@ fn run_branded<'id>(
             Step::MemoryHome(resume) => {
                 let answer = ask!("memory_home", None, project_port(&resume.port));
                 match answer {
-                    "home" => resume.home(whole(&key, &mut memory)),
+                    "home" => resume.home(key.units_home()),
                     _ => resume.pending(),
                 }
             }
-            Step::Retire(stopped, memory, resume) => {
+            Step::Retire(stopped, units, resume) => {
                 let _answer = ask!("retire", Some("stopped"), project_port(&resume.port));
-                resume.answer(key.retire(stopped, memory))
+                resume.answer(key.retire(stopped, units))
             }
             Step::Release(retired, right, releasing) => {
                 let _answer = ask!("release", Some("retired"), project(releasing.machine));
@@ -449,9 +440,9 @@ fn run_branded<'id>(
 }
 
 /// The port's answer to a start's poll the search names.
-fn start_poll<'id>(answer: &str) -> Result<StartPoll<'id, ()>, StartFailed<'id>> {
+fn start_poll<'id>(answer: &str) -> Result<StartPoll<'id>, StartFailed<'id>> {
     match answer {
-        "started" => Ok(StartPoll::Running(running(), ())),
+        "started" => Ok(StartPoll::Running(running())),
         "pending" => Ok(StartPoll::Pending(key().0.start(key().1))),
         _ => Err(StartFailed {
             stopped: key().1,
@@ -475,16 +466,16 @@ fn retune_poll<'id>(answer: &str) -> Result<RetunePoll<'id>, RetuneFailure<'id>>
 
 /// The position a stop's ask begins from; a retune's stop gives its closed
 /// gate back to the controller with the ask.
-fn stop_proof(ask: StopAsk<'_, ()>, at: S, trace: &mut Vec<Item>) -> &'static str {
+fn stop_proof(ask: StopAsk<'_>, at: S, trace: &mut Vec<Item>) -> &'static str {
     match ask {
-        StopAsk::Running(_, ()) => "running",
+        StopAsk::Running(_) => "running",
         StopAsk::Starting(_) => "starting",
-        StopAsk::Retuning(_, (), given) => {
+        StopAsk::Retuning(_, given) => {
             trace.push(Item::Tell("gate", at));
             let _back = given;
             "retuning"
         }
-        StopAsk::RetuneFailed(_, (), given) => {
+        StopAsk::RetuneFailed(_, given) => {
             trace.push(Item::Tell("gate", at));
             let _back = given;
             "retune_failed"
@@ -494,12 +485,12 @@ fn stop_proof(ask: StopAsk<'_, ()>, at: S, trace: &mut Vec<Item>) -> &'static st
 }
 
 /// What a tell says, by the model's name.
-fn tell_name(tell: Tell<'_, ()>) -> &'static str {
+fn tell_name(tell: Tell<'_>) -> &'static str {
     match tell {
         Tell::EndTokens(_) => "end_tokens",
         Tell::StopNetwork => "stop_network",
         Tell::EndBinding => "end_binding",
-        Tell::DataFlows(()) => "data_flows",
+        Tell::DataFlows => "data_flows",
         Tell::Gate(given) => {
             let _back = given;
             "gate"
@@ -1179,46 +1170,17 @@ fn printed(search: &Search) -> String {
     out
 }
 
-/// The memory whole: the network's units home and the brand's one transmit
-/// memory, which a step's one retirement takes.
-fn whole<'id>(key: &PortKey<'id>, memory: &mut Option<Whole<'id>>) -> MemoryWhole<'id> {
-    MemoryWhole::new(
-        key.units_home(),
-        memory
-            .take()
-            .expect("a step retires once: the brand's transmit memory is whole once"),
-    )
-}
-
-/// Run `body` with the closed gate of one installation and its transmit
-/// memory whole, under a brand of its own.
-fn with_gate<R>(body: impl for<'id> FnOnce(GateClosed<'id>, Whole<'id>) -> R) -> R {
+/// Run `body` with the closed gate of one installation, under a brand of
+/// its own.
+fn with_gate<R>(body: impl for<'id> FnOnce(GateClosed<'id>) -> R) -> R {
     let future = core::pin::pin!(oer_protocols_radio_port::branded(
         async |mint: oer_protocols_radio_port::Mint<
             '_,
             oer_protocols_ieee80211_contracts_port::GatePool,
         >,
-               grant| {
+               _grant| {
             let (closed, _issuer) = mint.into_pools();
-            let mut place = Circulation::<(), 1>::new();
-            let Circulating {
-                send,
-                receive,
-                raise: _,
-                take,
-                tickets,
-            } = place.split(grant);
-            body(
-                closed,
-                Circulation::reunite(
-                    Ends {
-                        send,
-                        receive,
-                        take,
-                    },
-                    tickets,
-                ),
-            )
+            body(closed)
         }
     ));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
@@ -1285,19 +1247,19 @@ fn a_placed_machine_halts_a_stopped_radio_at_once_and_returns_a_live_permit() {
 }
 
 #[test]
-fn a_started_radio_hands_the_data_the_opening_and_a_running_permit() {
+fn a_started_radio_tells_the_data_it_flows_and_gives_a_running_permit() {
     let (key, stopped, right) = key();
     let mut place = MaybeUninit::uninit();
-    let (machine, permit) = Machine::<'_, u8, u16, ()>::place(&mut place, stopped, right);
+    let (machine, permit) = Machine::<'_, u8>::place(&mut place, stopped, right);
     let Step::Start(StartAsk::Begin(stopped, CHANNEL), resume) =
         machine.step(Input::Request(Request::run(permit, CHANNEL, None)), NOW)
     else {
         panic!("a run of a stopped radio asks its start");
     };
-    let Step::Tell(Tell::DataFlows(3), resume) =
-        resume.answer(Ok(StartPoll::Running(key.started(key.start(stopped)), 3)))
+    let Step::Tell(Tell::DataFlows, resume) =
+        resume.answer(Ok(StartPoll::Running(key.started(key.start(stopped)))))
     else {
-        panic!("the data is told it flows, with the opening");
+        panic!("the data is told it flows");
     };
     let Step::Ended(Ended::Request(Ok(End::Started), Permit::Live(Live::Running(_))), _) =
         resume.go()
@@ -1317,8 +1279,8 @@ fn a_retune_rests_until_its_deadline_while_the_port_retunes() {
         net: None,
         wait: None,
     };
-    with_gate(|gate, _transmit| {
-        let mut machine = build(&running, None, &mut None, &mut None);
+    with_gate(|gate| {
+        let mut machine = build(&running, None, &mut None);
         let request = Request::retune(
             LiveRunning { brand: PhantomData },
             CHANNEL,
@@ -1339,8 +1301,8 @@ fn a_retune_rests_until_its_deadline_while_the_port_retunes() {
 }
 
 /// A halt of a running radio has one wait, the radio's stop: in its
-/// request's step the data stops at once, the radio's stop takes what it
-/// gave back, and the stop's end lends the places `Stopped` before the halt
+/// request's step the data stops at once, the radio's stop is asked, and
+/// the stop's end lends the places `Stopped` before the halt
 /// ends.
 #[test]
 fn a_halt_of_a_running_radio_stops_the_data_then_the_radio_and_rests_the_places_in_one_step() {
@@ -1351,13 +1313,13 @@ fn a_halt_of_a_running_radio_stops_the_data_then_the_radio_and_rests_the_places_
         net: None,
         wait: None,
     };
-    let mut machine = build(&running, None, &mut None, &mut None);
+    let mut machine = build(&running, None, &mut None);
     let request = Request::halt(Live::Running(LiveRunning { brand: PhantomData }), None);
     let Step::StopData(resume) = machine.step(Input::Request(request), NOW) else {
         panic!("the halt of a running radio stops the data first");
     };
-    let Step::Stop(StopAsk::Running(_, ()), resume) = resume.answer(()) else {
-        panic!("the radio's stop is asked in the same step, with what the data gave back");
+    let Step::Stop(StopAsk::Running(_), resume) = resume.answer() else {
+        panic!("the radio's stop is asked in the same step");
     };
     let Step::PlacesRest(resume) = resume.answer(StopPoll::Stopped(key().1)) else {
         panic!("the stop's end lends the places `Stopped`");
@@ -1384,7 +1346,7 @@ fn a_release_whose_deadline_passes_returns_a_permit_of_a_release_alone() {
         net: None,
         wait: None,
     };
-    let mut machine = build(&running, None, &mut None, &mut None);
+    let mut machine = build(&running, None, &mut None);
     let request = Request::release(
         Permit::Live(Live::Running(LiveRunning { brand: PhantomData })),
         Network::Stays,
@@ -1396,7 +1358,7 @@ fn a_release_whose_deadline_passes_returns_a_permit_of_a_release_alone() {
     let Step::StopData(resume) = resume.go() else {
         panic!("the release of a running radio stops the data first");
     };
-    let Step::Stop(StopAsk::Running(_, ()), resume) = resume.answer(()) else {
+    let Step::Stop(StopAsk::Running(_), resume) = resume.answer() else {
         panic!("the radio's stop is asked in the same step");
     };
     assert!(matches!(

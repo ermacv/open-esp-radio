@@ -9,25 +9,26 @@ its own: every instant and every arena is its caller's. It holds today:
   (`Told`): its transmit half and its receive half (below). It is written
   once where it lives (each form's `Engine::place`, of its layout's
   rights) and holds every place for the installation's life: a station's
-  plane with its long chains' and queues' places, or an access point's
-  queues' places, a lane each, and the long chains it does not use yet;
-  the gate's place, the key places, the group places, the agreements'
-  places and the rule's. Its state is a sum: the data is `Stopped`, with
-  the proof that its queues are closed, or flowing, and a peer is free or
-  linked with its link. A
+  plane or an access point's lanes, the gate's place, the key places, the
+  group places, the agreements' places and the rule's. The frames lie in
+  the port's book (`EngineTx`), each with the engine's record (`Frame`).
+  Its state is a sum: the data is `Stopped` or flowing, and a peer is free
+  or linked with its link. A
   controller acts through views of these places (`DataPlace`, `PeerPlace`,
   `GatePlace`, and on a station's linked peer `KeyPlace`), whose handles
   offer only the transitions their variant admits. `StoppedData::flows`
-  lends the opening's idle queue rights; `FlowingData::stop` answers at
-  once with the port's closing: every link ends, what waits goes up,
-  what the reorder retains goes back, the data's key ends (no end is
-  told: the stop is the end of the run's keys, a write that waited is
-  dropped, and the port's key stays installed until the rest), and each frame on the
-  air is reported lost with its fate unknown (`DataLoss::Indeterminate`)
-  and stays the port's. Stopped data reads no receive unit: what lands is
-  the port's until its stop. `StoppedData::rest` rests every place at
-  the radio's stop, by its `Stopped`, lent; the gate, open or closing at
-  the stop, comes back closed to the controller. The gate is the contract's
+  starts the data; `FlowingData::stop` answers at once: every link ends,
+  what the port holds of it on a free hardware queue is withdrawn, what
+  waits goes up, what the reorder retains goes back, the data's key ends
+  (no end is told: the stop is the end of the run's keys, a write that
+  waited is dropped, and the port's key stays installed until the rest),
+  and a chain on the air stays the port's. Stopped data reads no receive
+  unit: what lands is the port's until its stop. `StoppedData::rest`
+  rests every place at the radio's stop, by its `Stopped`, lent: each
+  chain the stop ended is settled, its frames lost with their fate
+  unknown (`DataLoss::Indeterminate`), and every frame left is withdrawn
+  (`DataLoss::LeftBehind`); the gate, open or closing at the stop, comes
+  back closed to the controller. The gate is the contract's
   place (`TransmitGate`: shut, open, closing), its closing the one
   operation that is polled; every write of a slot answers at once. The
   key places are the form's (`Form::Keys`, `KeyPlaces`): the station's key
@@ -43,7 +44,7 @@ its own: every instant and every arena is its caller's. It holds today:
   rule's right is held off (`ReceiveOff`), its controller asking for its
   rule until step 16 sets it through the engine; the group slots are held
   idle in their places the same way;
-- `plane`: the station's data transmission over the port's two long chains;
+- `plane`: the station's data transmission over the port's transmit book;
 - `numbers`: the link's transmit numbers (`TxNumbers`: each TID's QoS
   sequence space and the station's own space, which management frames and
   non-QoS data share; the pairwise key's transmit half with its CCMP packet
@@ -66,10 +67,7 @@ its own: every instant and every arena is its caller's. It holds today:
   access point's Maximum A-MPDU Length and the port's length at the
   aggregate's rate, and the rate's PPDU time limit,
   `PhyRate::max_txtime`) and the retry policy (`AggregateRetry`)
-  under the station's transmit agreements, and where the network places an
-  MSDU in its memory: its Ethernet header the headroom's last octets
-  (`MSDU_ETHERNET_OFFSET`), its payload after the headroom
-  (`MSDU_PAYLOAD_OFFSET`, the contract's `HEADROOM`).
+  under the station's transmit agreements.
 
 The engine's receive half. Each section that touches received units
 (`Engine::received` at the ring's signal, `returned` when the network gave
@@ -105,7 +103,7 @@ by reason (`FlowingData::refusals`): no place to wait and late each have
 their own count. After the data's stop nothing is delivered: what waited
 and what the ring stages go back unread, and the rights come home once
 nothing waits; the units the network holds are the installation machine's
-to wait for (`UnitsHome`, half of `MemoryWhole`). The rule is `design/engine-model-rx.py`'s, and
+to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
 
@@ -129,65 +127,76 @@ agreements: what the reorder retains goes back undelivered, and the stop
 ends the agreements by their places' writes before the key and the gate. An
 access point's receive agreements are phase D's: its banks stay free.
 
-The station's data transmission over the port's two long chains (its
-arenas, `First` and `Second`) and the four queues. `DataPlane::new` takes
-the installation's two idle long chains and the queues and builds their
-places once (`LongPlace`, `QueuePlaces`, closed), answering the proof
-`QueuesClosed` that `DataPlane::open` takes with the opening's idle
-rights; beside each book its chain's place is
-idle, open or on the air, of its marker's type. A chain goes on its TID's
-queue, whose place it leaves carried; while that queue carries a chain, the
-chain waits. A settlement frees the queue's place. The places are the plane's own
-state, as its books are: no transition takes them out. The data's stop
-calls `DataPlane::close`, which answers at once: what an arena holds
-unpublished goes up (`DataLoss::LeftBehind`), each frame a chain sent is
-reported lost with its fate unknown (`DataLoss::Indeterminate`) and stays
-in the port's chain, whose stop sends its body up, and the queues' places close, giving their rights to
-the port's closing. `DataPlane::rest` rests both long chains' places and
-empties both books at the radio's stop. The rate selection
-answers the kind the plane asks in its own type (`PlanRates::single`, a
-retry plan; `PlanRates::aggregate`, an aggregate's rates), so no answer is
-of a kind the plane did not ask.
+The station's data transmission over the port's transmit book
+(`TxPort`, bound as `EngineTx`: the port's capabilities and its book of
+`FRAMES` buffers of `BYTES` octets, a logical queue an access category,
+the engine's `Frame` record beside each frame). The plane holds no frame
+and no book of frames: the port carries each record and gives it back
+where it asks of it, at a publication, a settlement and a withdrawal.
 `DataPlane::link` takes one link's `DataLink` (header template,
 `AcAdmission`, retry policy, HT limits and each TID's `TxWindow`) into its
-`Linkage::Linked` variant, and `DataPlane::stop` ends it, after returning
-the frames of the arenas not on the air; `DataPlane::withdraw_unpublished` returns them alone, before a
-pairwise key changes. `DataPlane::intake` makes an MSDU one MPDU in place,
-as the standby arena takes it (`OpenLong::place`, `FramePlace::write`): its
-body stays in the network's memory, and its front (the header from the
-template with the next sequence number of its TID, the CCMP header of the
-key's next packet number, LLC/SNAP) is written into the port's headroom
-flush against the body, from the Ethernet header the network left there
-(`StaDataHeaderTemplate::write_before`, which cannot fail). The standby
-belongs to one TID, holds consecutive sequence numbers inside its window,
-within the TID's `PpduLimit` and the arena's slots; a TID without
-agreement takes one frame. An MSDU the standby cannot take waits in the
-network's queue (`Intake::Wait`).
+`Linkage::Linked` variant, a new generation of the link that every record
+laid under it carries; `DataPlane::stop` ends it and withdraws what the
+port holds of it on a free hardware queue (`DataLoss::LeftBehind`);
+`DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
+before a pairwise key changes.
 
-`DataPlane::publication` puts one arena on the air at a time, as the
-caller's rate plan gives its `Ppdu`: an arena holding frames from an
-earlier publication first, then the standby; more frames than one as an
-A-MPDU under the TID's agreement (`Ppdu::Aggregate`, with the access
-point's spacing and the protection the BSS asks), the longest prefix its
-rate admits going, else a single MPDU of the arena's first frame
-(`LongPpdu::Single`), so the frames of a TID whose agreement ended drain one
-MPDU at a time. `DataPlane::completed` reads the arena's end in place, settles it
-(`LongOnAir::settle`, which gives its queue back), then, when a
-BlockAck acknowledged every frame the arena held, publishes the other
-arena at once (`Settled::ahead`).
-Acknowledged frames are delivered; missing ones of an A-MPDU are kept in
-their places with the same numbers until their MSDU's lifetime or the
-policy's attempts run out, then dropped; attempts are a frame's, and a
-frame that did not go spent none. A single MPDU had the port's retry plan
+`DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
+frame, its priority and the instant): it copies the frame into the
+port's buffer behind the MPDU's front (the header from the template with
+the next sequence number of its TID, the CCMP header of the key's next
+packet number, LLC/SNAP), written by `StaDataHeaderTemplate::write_before`,
+which cannot fail; the network's memory goes home at once. An access
+category is laid while the frames that wait in its list, those not in the
+chain out, are fewer than its next publication takes (the TID's
+`PpduLimit` in subframes, one for a TID without an operational
+agreement): the frames a settlement kept count, and the hardware queue
+may be sending, so that the next chain is laid during this one's air and
+published in the turn of its settlement. The port's one read of a queue
+answers both numbers, the list and the chain out (`TxPort::queue`,
+`QueueNow::waiting`); an MSDU that cannot be laid now waits in the
+network's queue (`Intake::Wait`). A publication that went lifts the
+engine's blocks of its queues, so that what waited for it is laid beside
+the air in the same turn.
+
+`DataPlane::publish` asks the port to publish each access category's
+list as the caller's rate plan gives its PPDU (`Publishing::Went` or
+`Nothing`): the head's record names it, an A-MPDU under the TID's
+agreement when the record after the head joins (`Ppdu::Aggregate`, with
+the access point's spacing and the protection the BSS asks), else a single
+MPDU with its own retry plan (`Ppdu::Single`), so the frames of a TID
+whose agreement ended drain one MPDU at a time; each next record joins
+while it is of the head's TID and link, inside the window and within the
+bound. A head of an ended link is withdrawn, left behind. The rate
+selection answers the kind the plane asks in its own type
+(`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an aggregate's
+rates), so no answer is of a kind the plane did not ask.
+
+`DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
+acknowledged frames are delivered; missing ones of an A-MPDU are kept where
+they lie, marked Retry, with the same numbers, until their MSDU's lifetime
+or the policy's attempts run out, then dropped; attempts are a frame's, and
+a frame that did not go spent none. A single MPDU had the port's retry plan
 and is never sent again: it is delivered or dropped, under an agreement
 too. A drop under an agreement moves its window and owes a BlockAckReq
 (`Settled::bar`, which `Station::tx_block_ack_request` takes); the end's
 `RateLesson` teaches the rate selection, a single MPDU's response through
 the caller's ACK evidence, and `Settled::cost` is what the attempt cost.
+A chain of an ended link settles by releasing every frame, without moving
+any window or teaching rate selection. Each intake draws from the link's
+`TxNumbers`, which the link's holder keeps.
 
-An arena of an ended link settles by releasing every frame, without
-moving any window or teaching rate selection. Each intake draws from the
-link's `TxNumbers`, which the link's holder keeps.
+The data's stop withdraws what the port holds on a free hardware queue,
+each frame left behind; a chain still on the air is the port's. The
+radio's stop ends each such chain (its outcome `Indeterminate`,
+`Aborted`), and at the radio's stop the engine settles it, its frames
+lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws
+what rests behind it, so every frame laid is accounted for once.
+
+The plane's host consumer over the product's book
+(`src/plane/tests/book.rs`) lays, publishes and settles through
+`oer-chips-family-radio-ieee80211-transmit-book` over a model of its
+device.
 
 The data plane's publications and their retry stages follow the BSS's HE
 TXOP Duration RTS Threshold: while the access point advertises one, every

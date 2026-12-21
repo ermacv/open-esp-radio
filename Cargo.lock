@@ -1925,6 +1925,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-family-radio-ieee80211-transmit-book"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-protocols-ieee80211-contracts-port",
+ "oer-protocols-ieee80211-testing-conformance",
+ "oer-protocols-ieee80211-wire",
+]
+
+[[package]]
 name = "oer-chips-family-radio-modem-clock"
 version = "0.1.0"
 dependencies = [
@@ -2480,7 +2490,6 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "oer-portable-bounded",
- "oer-portable-hand-over",
  "oer-portable-time",
  "oer-portable-time-virtual",
  "oer-portable-wire",
@@ -2523,6 +2532,7 @@ name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-chips-family-radio-ieee80211-transmit-book",
  "oer-portable-bounded",
  "oer-portable-events",
  "oer-portable-time",
@@ -2542,7 +2552,6 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-installation"
 version = "0.1.0"
 dependencies = [
- "oer-portable-hand-over",
  "oer-portable-time",
  "oer-protocols-ieee80211-contracts-port",
  "oer-protocols-radio-port",
@@ -2671,7 +2680,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-testing-conformance"
 version = "0.1.0"
 dependencies = [
- "oer-portable-hand-over",
+ "oer-portable-bounded",
  "oer-portable-time",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",
@@ -2684,7 +2693,6 @@ name = "oer-protocols-ieee80211-testing-model"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
- "oer-portable-hand-over",
  "oer-portable-time",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-port",

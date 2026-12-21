@@ -1,5 +1,5 @@
-//! `drive` over the model port: a release's memory step, in both orders of
-//! its two answers (the network's units home, the transmit memory whole).
+//! `drive` over the model port: a release's memory step waits for the
+//! network's units.
 #![cfg_attr(
     test,
     allow(
@@ -11,42 +11,29 @@
 )]
 
 use core::mem::MaybeUninit;
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Waker};
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, Channel, ChannelWidth, MemoryWhole, PortPools, QueueRight, RegulatedChannel, Round,
-    Stopped, SupportedChannel, TransmitPort, UnitsHome,
+    Channel, ChannelWidth, PortPools, RegulatedChannel, Round, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_installation::{
     End, Ended, Input, Live, Network, Order, Permit, Request, Rest, Tell, Waited,
 };
-use oer_protocols_ieee80211_runtime::installation::{IdleOf, MachineOf, Parties, drive};
+use oer_protocols_ieee80211_runtime::installation::{MachineOf, Parties, drive};
 use oer_protocols_ieee80211_testing_conformance::data_mpdu;
-use oer_protocols_ieee80211_testing_model::{
-    ModelCaps, ModelDown, ModelEnded, ModelMemories, ModelMemory, ModelMsdu, ModelNetwork,
-    ModelPort, StationModel, model_memory,
-};
+use oer_protocols_ieee80211_testing_model::{ModelCaps, ModelPort, StationModel};
 use oer_protocols_radio_port::{Mint, branded};
 
 const NOW: Instant = Instant::from_micros(0);
 
 type Port<'id> = ModelPort<'id, StationModel>;
 
-/// The binding's side of the transmit memory.
-enum Binding<'id> {
-    Bound(ModelNetwork<'id>, ModelDown<'id>),
-    Ended(ModelEnded<'id>),
-    /// The memory whole went into the binding's answer.
-    Whole,
-}
-
 /// What the step told and answered, by name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Heard {
     EndBinding,
     EndTokens,
-    MemoryAsked,
     Held(Waited),
     Started,
     Released,
@@ -55,58 +42,22 @@ enum Heard {
 /// The parties beside the port: the data plane, the controller and the
 /// binding, as a test holds them.
 struct Party<'id> {
-    idle: Option<IdleOf<'id, Port<'id>>>,
     order: Option<Order<'id>>,
     permit: Option<Permit<'id>>,
-    binding: Binding<'id>,
     heard: Vec<Heard>,
 }
 
 impl<'id> Parties<'id, Port<'id>> for Party<'id> {
-    fn stop_data(
-        &mut self,
-    ) -> <Port<'id> as oer_protocols_ieee80211_contracts_port::RadioPort<'id>>::Closing {
-        match self.idle.take() {
-            Some(idle) => idle.map(|_, idle| Some(QueueRight::Idle(idle))),
-            None => ByCategory::from_fn(|_| None),
-        }
-    }
+    fn stop_data(&mut self) {}
     fn rest(&mut self, _stopped: &Stopped<'id>) {}
-    fn tell(&mut self, tell: Tell<'id, IdleOf<'id, Port<'id>>>) {
+    fn tell(&mut self, tell: Tell<'id>) {
         match tell {
-            Tell::DataFlows(idle) => self.idle = Some(idle),
             Tell::EndTokens(order) => {
                 self.heard.push(Heard::EndTokens);
                 self.order = Some(order);
             }
-            Tell::EndBinding => {
-                self.heard.push(Heard::EndBinding);
-                self.binding = match core::mem::replace(&mut self.binding, Binding::Whole) {
-                    Binding::Bound(network, down) => Binding::Ended(network.end(down)),
-                    ended @ (Binding::Ended(_) | Binding::Whole) => ended,
-                };
-            }
-            Tell::StopNetwork | Tell::Gate(_) => {}
-        }
-    }
-    fn memory_whole(
-        &mut self,
-        units: UnitsHome<'id>,
-        _cx: &mut Context<'_>,
-    ) -> Poll<MemoryWhole<'id>> {
-        self.heard.push(Heard::MemoryAsked);
-        match core::mem::replace(&mut self.binding, Binding::Whole) {
-            Binding::Ended(ended) => match ended.whole() {
-                Ok(whole) => Poll::Ready(MemoryWhole::new(units, whole)),
-                Err(ended) => {
-                    self.binding = Binding::Ended(ended);
-                    Poll::Pending
-                }
-            },
-            kept @ (Binding::Bound(..) | Binding::Whole) => {
-                self.binding = kept;
-                Poll::Pending
-            }
+            Tell::EndBinding => self.heard.push(Heard::EndBinding),
+            Tell::DataFlows | Tell::StopNetwork | Tell::Gate(_) => {}
         }
     }
     fn ended(&mut self, ended: Ended<'id>) {
@@ -148,25 +99,22 @@ fn step<'id>(
     }
 }
 
-/// Run `body` with a fresh installation of the model, its machine placed,
-/// the controller's first permit and the network's side of the memory.
+/// Run `body` with a fresh installation of the model, its machine placed
+/// and the controller's first permit.
 fn installed(
     channel: SupportedChannel<ModelCaps>,
     body: impl for<'id> FnOnce(&mut MachineOf<'id, Port<'id>>, Port<'id>, Party<'id>, Live<'id>),
 ) {
     let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, grant| {
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
-            let ModelMemories { network, down, up } = model_memory(grant);
-            let port = ModelPort::new(install.key, channel, up);
+            let port = ModelPort::new(install.key, channel);
             let mut place = MaybeUninit::uninit();
             let (machine, live) =
                 MachineOf::<Port<'_>>::place(&mut place, install.stopped, install.right);
             let party = Party {
-                idle: None,
                 order: None,
                 permit: None,
-                binding: Binding::Bound(network, down),
                 heard: Vec::new(),
             };
             body(machine, port, party, Live::Stopped(live));
@@ -176,11 +124,11 @@ fn installed(
     assert!(core::future::Future::poll(future, &mut cx).is_ready());
 }
 
-/// The units come home last: a unit lent at the release keeps them out.
-/// The binding is not asked while they are out, and its memory is whole
-/// once they come: the retirement is asked and the port released.
+/// A unit lent at the release keeps the network's units out: the step
+/// waits for them, and once they come the retirement is asked and the
+/// port released.
 #[test]
-fn the_units_home_last_find_the_binding_whole() {
+fn a_release_waits_for_the_units() {
     let channel = channel().expect("channel 1 is supported");
     installed(channel, |machine, mut port, mut party, live| {
         let Live::Stopped(stopped) = live else {
@@ -220,66 +168,18 @@ fn the_units_home_last_find_the_binding_whole() {
             &mut port,
             &mut party,
         );
-        assert!(
-            !party.heard.contains(&Heard::MemoryAsked),
-            "the binding is not asked while the units are out"
+        assert_eq!(
+            party.heard.last(),
+            Some(&Heard::Held(Waited::Memory)),
+            "the release waits while a unit is out"
         );
-        assert_eq!(party.heard.last(), Some(&Heard::Held(Waited::Memory)));
 
         drop(unit);
         step(machine, Input::Turn, &mut port, &mut party);
         assert_eq!(
-            party.heard[party.heard.len() - 2..],
-            [Heard::MemoryAsked, Heard::Released],
-            "the units home, the binding's memory whole: the port is released"
+            party.heard.last(),
+            Some(&Heard::Released),
+            "the units home: the port is released"
         );
     });
-}
-
-/// The transmit memory comes whole last: the binding holds a buffer out at
-/// the release. It is asked with the units home and answers nothing; once
-/// the buffer is up, it answers the whole memory and the port is released.
-#[test]
-fn the_transmit_memory_whole_last_is_not_lost() {
-    installed(
-        channel().expect("channel 1 is supported"),
-        |machine, mut port, mut party, live| {
-            let Binding::Bound(network, _) = &mut party.binding else {
-                panic!("the binding is bound");
-            };
-            let held: ModelMemory<'_> = network
-                .any(ModelMsdu {
-                    len: 20,
-                    front: [0; oer_protocols_ieee80211_contracts_port::HEADROOM],
-                })
-                .expect("a buffer is free");
-            step(
-                machine,
-                Input::Request(Request::release(Permit::Live(live), Network::Stays, None)),
-                &mut port,
-                &mut party,
-            );
-            assert_eq!(party.heard, [Heard::EndBinding, Heard::EndTokens]);
-            let order = party.order.take().expect("the release ended the tokens");
-            step(
-                machine,
-                Input::TokensEnded(order.ended()),
-                &mut port,
-                &mut party,
-            );
-            assert_eq!(
-                party.heard[2..],
-                [Heard::MemoryAsked, Heard::Held(Waited::Memory)],
-                "the binding is asked with the units home and holds a buffer out"
-            );
-
-            port.home(held);
-            step(machine, Input::Turn, &mut port, &mut party);
-            assert_eq!(
-                party.heard[4..],
-                [Heard::MemoryAsked, Heard::Released],
-                "the buffer up, the memory whole: the port is released"
-            );
-        },
-    );
 }

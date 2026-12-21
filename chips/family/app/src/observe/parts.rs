@@ -34,8 +34,8 @@ pub enum LibraryPart {
     Ip,
     Group,
     /// Inside the datapath actor: its spans, one whole turn and, within
-    /// it, the transmit service with the data arena's settlement, the
-    /// received units, the network's MSDUs into the standby arena and the
+    /// it, the transmit service with each chain's settlement, the
+    /// received units, the network's MSDUs laid into the port's book and the
     /// lifecycle's messages.
     Turn,
     Transmit,

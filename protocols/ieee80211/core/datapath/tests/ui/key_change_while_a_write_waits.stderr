@@ -1,5 +1,5 @@
 error[E0599]: no method named `change` found for struct `ChangingKey<'a, E>` in the current scope
-  --> tests/ui/key_change_while_a_write_waits.rs:20:21
+  --> tests/ui/key_change_while_a_write_waits.rs:21:21
    |
-20 |                 key.change(change); // ui-error: E0599
-   |                     ^^^^^^ method not found in `ChangingKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::First, oer_protocols_ieee80211_contracts_port::data::layout::Second), 32, (oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, 12>, Arenas, T, 1, 8, 2, 2, 32, 7>>`
+21 |                 key.change(change); // ui-error: E0599
+   |                     ^^^^^^ method not found in `ChangingKey<'_, Engine<'_, ModelPort<'_, oer_protocols_ieee80211_contracts_port::data::layout::RadioLayout<(oer_protocols_ieee80211_contracts_port::data::layout::InterfaceLayout<oer_protocols_ieee80211_contracts_port::owner::Station, 1, 2, 2>,)>, 8, Frame<1>>, Aggregating, T, 1, 8, 2, 2, u32, 2304, 32, 7>>`

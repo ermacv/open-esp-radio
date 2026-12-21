@@ -23,23 +23,23 @@
         reason = "test code: what the in-tests options of clippy.toml do not cover"
     )
 )]
-
 //! A model of hardware behind the port's contract
 //! (`design/port-contract-2026-11-16.md` of the notes repository), the
 //! subject of the conformance suite (`oer-protocols-ieee80211-testing-conformance`).
 //!
-//! [`ModelPort`] stands where a chip's port stands: it implements the
-//! every part of the port: the radio's life ([`RadioPort`]), its wake
-//! ([`PortWake`]), transmit ([`TransmitPort`]), the link's and the
-//! controller's commands ([`LinkCommands`], [`ControlCommands`]) and the
-//! receive round's primitives ([`ReceivePort`]) over a modelled MAC:
+//! [`ModelPort`] stands where a chip's port stands: it implements every
+//! part of the port: the radio's life ([`RadioPort`]), its wake
+//! ([`PortWake`]), the gate ([`GatePort`]), transmit ([`TxPort`]), the
+//! link's and the controller's commands ([`LinkCommands`],
+//! [`ControlCommands`]) and the receive round's primitives
+//! ([`ReceivePort`]) over a modelled MAC:
 //!
 //! - a ring of descriptors a test lands units on ([`ModelPort::land`]) and
 //!   staging places a round stages them into;
-//! - four transmit queues, each with its chain of one, and two long
-//!   chains, each chain's buffer reached by its type, a chain on the queue
-//!   its publication took, with an air a test sets for each
-//!   queue: it acknowledges, does not, times out or denies ([`Air`]);
+//! - [`MODEL_TX_BUFFERS`] transmit buffers of [`MODEL_TX_BYTES`] bytes, a
+//!   list of them an access category, and a hardware queue an access
+//!   category, with an air a test sets for each: it acknowledges, does
+//!   not, times out or denies ([`Air`]);
 //! - a MAC a test can tell not to go idle ([`ModelPort::hold_busy`]), so
 //!   that the stop's last resort runs: its block reset, then the
 //!   programming of the owner's taking again;
@@ -50,8 +50,9 @@
 //! - counts of its calls and of the ring's services ([`ModelPort::counts`]).
 //!
 //! It holds state about its modelled hardware only (rule 7 of the
-//! contract): the radio's phase, the ring's and the queues' positions,
-//! what is on the air, its latched facts and its counts.
+//! contract): the radio's phase, the ring's and the buffers' positions,
+//! what is on the air, its latched facts and its counts. The engine's
+//! records `R` it carries and gives back; it never reads them.
 
 extern crate std;
 
@@ -68,23 +69,24 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
+use oer_portable_bounded::Length;
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AggregateEnd, AggregateOutcome, Agreement, AgreementSlot, Air as OnAirAir,
-    AmpduCapabilities, AmpduLengthTable, ArenaOutcome, BlockAckReport, Buffers, ByCategory,
-    ChainOf, Channel, Complete, ControlCommands, DataPlanePort, EdcaParameterSet, Ended,
-    EthernetAddresses, Facts, First, FrameSet, GateClosed, GateOpen, GroupSlot, HEADROOM,
-    HardwareService, HeaderLen, Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause,
-    InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRole, Layout, LayoutRights,
-    Lendable, LinkCommands, LongChain, LongIn, LongPpdu, LowerMacCapabilities, MemoryWhole,
-    MpduLength, OnePpdu, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortSink, PortWake,
-    Protection, Queue, QueueRight, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort,
-    Receiving, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Second,
-    Signal, SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed,
-    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, SupportedBlockAck, SupportedChannel, TransmitPort, TxFacts, TxOutcome, TxSlot,
-    TxSlotOf, UnitsHome, ValueCommand, VifRole,
+    AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
+    Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, CHAIN_FRAMES,
+    ChainLength, Channel, ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts,
+    FrameSet, GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService,
+    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
+    InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
+    LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate,
+    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
+    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetryPlan, RetuneFailure,
+    RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd,
+    SingleOutcome, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
+    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
+    SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort, TxTypes, UnitsHome,
+    ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -168,25 +170,14 @@ impl Ieee80211Capabilities for ModelCaps {
     const CAPS: LowerMacCapabilities = MODEL_CAPABILITIES;
 }
 
-/// The subframes of one arena.
-pub const MODEL_ARENA_SLOTS: u8 = 32;
+/// The subframes of one aggregate the model sends.
+pub const MODEL_MAX_SUBFRAMES: u8 = 32;
 /// The model's staging places.
 pub const MODEL_PLACES: usize = 8;
-/// The model's octets in front of a transmit slot's headroom: not the
-/// S31's 8, so that a chip's number written where the port's belongs fails
-/// on the model.
-pub const MODEL_TX_FRONT: usize = 12;
-/// The model's octets behind a body and its MIC's room: not the S31's 4.
-pub const MODEL_TX_BEHIND: usize = 8;
-/// The longest body the model's transmit slots hold: the slots' owner's
-/// number (the suite sends bodies of 2 000).
-pub const MODEL_TX_BODY: usize = 2_048;
-/// The octets of a model transmit slot.
-pub const MODEL_TX_SLOT: usize = 2_128;
-/// What the model writes in its own octets in front of the headroom.
-const FRONT_OCTET: u8 = 0xf5;
-/// What the model writes in its own octets behind a body and its MIC.
-const BEHIND_OCTET: u8 = 0xb5;
+/// The model's transmit buffers.
+pub const MODEL_TX_BUFFERS: usize = 32;
+/// The bytes of a model transmit buffer: the longest MPDU it carries.
+pub const MODEL_TX_BYTES: usize = MODEL_MAX_MPDU;
 /// The descriptors of the model's ring.
 pub const MODEL_RING: usize = 16;
 /// The station's group key slots.
@@ -194,39 +185,29 @@ pub const MODEL_GROUPS: usize = 2;
 /// The receive agreements' slots.
 pub const MODEL_AGREEMENTS: usize = 2;
 
-/// The model's long chains: two, an aggregate's.
-pub type ModelLongs = (First, Second);
-/// The descriptors of one of the model's long chains.
-pub const MODEL_CHAIN_SLOTS: usize = MODEL_ARENA_SLOTS as usize;
-
-/// The layout of a station alone, with long chains of `SLOTS` descriptors.
-pub type StationModelOf<const SLOTS: usize> =
-    RadioLayout<ModelLongs, SLOTS, (InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;
-
 /// The layout of a station alone.
-pub type StationModel = StationModelOf<MODEL_CHAIN_SLOTS>;
+pub type StationModel = RadioLayout<(InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;
 
 /// The layout of an access point alone, with `PAIRWISE` pairwise key
 /// places, one a client.
-pub type AccessPointModel<const PAIRWISE: usize> = RadioLayout<
-    ModelLongs,
-    MODEL_CHAIN_SLOTS,
-    (InterfaceLayout<AccessPoint, PAIRWISE, MODEL_GROUPS, MODEL_AGREEMENTS>,),
->;
+pub type AccessPointModel<const PAIRWISE: usize> =
+    RadioLayout<(InterfaceLayout<AccessPoint, PAIRWISE, MODEL_GROUPS, MODEL_AGREEMENTS>,)>;
 
 /// The layout of a station and an access point, the access point with
 /// `PAIRWISE` pairwise key places, one a client.
-pub type StationAccessPointModel<const PAIRWISE: usize> = RadioLayout<
-    ModelLongs,
-    MODEL_CHAIN_SLOTS,
-    (
-        InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
-        InterfaceLayout<AccessPoint, PAIRWISE, MODEL_GROUPS, MODEL_AGREEMENTS>,
-    ),
->;
+pub type StationAccessPointModel<const PAIRWISE: usize> = RadioLayout<(
+    InterfaceLayout<Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS>,
+    InterfaceLayout<AccessPoint, PAIRWISE, MODEL_GROUPS, MODEL_AGREEMENTS>,
+)>;
 
 /// The model's rights of the layout `L`.
 pub type ModelRights<'id, L> = LayoutRights<'id, L>;
+
+/// A single's publication on the model: its retry plan at the model's
+/// rates.
+pub type ModelSingle<'id> = RetryPlan<PortRate<'id, ModelCaps>>;
+/// An aggregate's publication on the model.
+pub type ModelAggregate<'id> = AggregatePpdu<'id, ModelCaps>;
 
 mod served {
     /// The layouts the model serves, of this crate alone.
@@ -243,11 +224,11 @@ pub trait Served: served::Sealed + Layout {
     const ACCESS_POINT_PAIRWISE: usize;
 }
 
-impl<const SLOTS: usize> served::Sealed for StationModelOf<SLOTS> {}
+impl served::Sealed for StationModel {}
 impl<const PAIRWISE: usize> served::Sealed for AccessPointModel<PAIRWISE> {}
 impl<const PAIRWISE: usize> served::Sealed for StationAccessPointModel<PAIRWISE> {}
 
-impl<const SLOTS: usize> Served for StationModelOf<SLOTS> {
+impl Served for StationModel {
     const STATION_PAIRWISE: usize = 1;
     const ACCESS_POINT_PAIRWISE: usize = 0;
 }
@@ -261,13 +242,6 @@ impl<const PAIRWISE: usize> Served for StationAccessPointModel<PAIRWISE> {
     const STATION_PAIRWISE: usize = 1;
     const ACCESS_POINT_PAIRWISE: usize = PAIRWISE;
 }
-
-mod memory;
-
-pub use memory::{
-    MODEL_BUFFERS, ModelDown, ModelEnded, ModelMemories, ModelMemory, ModelMsdu, ModelNetwork,
-    ModelTicket, ModelUp, model_memory,
-};
 
 /// One publication of an arena, as the model put it on the air.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -323,28 +297,6 @@ pub enum Anomaly {
     /// A queue that did not let its ended chain go at the settlement.
     DetachStuck,
 }
-
-/// The model's right of an idle queue, of its category.
-#[derive(Debug, Eq, PartialEq)]
-pub struct ModelQueueIdle(WmmAccessCategory);
-
-impl ModelQueueIdle {
-    /// The category of its queue.
-    pub const fn category(&self) -> WmmAccessCategory {
-        self.0
-    }
-}
-
-/// The model's right of a queue with a chain on the air.
-#[derive(Debug, Eq, PartialEq)]
-pub struct ModelQueueBusy(WmmAccessCategory);
-
-/// The model's right of a queue whose chain ended.
-#[derive(Debug, Eq, PartialEq)]
-pub struct ModelQueueEnded(WmmAccessCategory);
-
-/// A queue's right of the model as the data's stop gives it.
-pub type ModelQueueRight = QueueRight<ModelQueueIdle, ModelQueueBusy, ModelQueueEnded>;
 
 /// What the model was asked to program, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -421,13 +373,6 @@ pub struct Counts {
     /// The units neither a data, a management nor a control frame: given
     /// back to the ring at their staging.
     pub dropped: u32,
-    /// The checks that found the model's own octets of a transmit slot
-    /// (in front of the headroom, behind the body and its MIC) not as it
-    /// wrote them, after a write or at a publication.
-    pub overwritten: u32,
-    /// The queue rights a stop took busy or ended: what was on the air
-    /// when the data stopped.
-    pub closed_busy: u32,
     /// The pairwise key writes (an installation or a removal) of an
     /// interface while a chain published under its protected links was on
     /// the air: what the port's barrier held before the engine's order
@@ -586,96 +531,61 @@ enum Phase {
     Stopping,
 }
 
-/// One frame of an arena.
-#[derive(Debug)]
-struct Frame<'id> {
-    memory: ModelMemory<'id>,
-    header: u8,
-    /// The headroom after the engine wrote the front.
-    front: [u8; HEADROOM],
-    /// The frame's transmit slot: the model's octets in front, the
-    /// headroom, the body, its MIC's room, the model's octets behind.
-    slot: Vec<u8>,
-    /// The publications it went in.
-    attempts: u8,
-}
+/// What the model writes in a transmit buffer before it lends it: the
+/// octets a frame did not write are never sent.
+const LEFT_OCTET: u8 = 0xa5;
 
-impl Frame<'_> {
-    /// The MPDU's front as it goes on the air: the Retry bit set when the
-    /// frame went before (IEEE Std 802.11-2020, 9.2.4.1.7).
-    fn on_air(&self) -> Vec<u8> {
-        let mut front: Vec<u8> = self
-            .front
-            .iter()
-            .skip(HEADROOM.saturating_sub(usize::from(self.header)))
-            .copied()
-            .collect();
-        if self.attempts > 0
-            && let Some(control) = front.get_mut(1)
-        {
-            // Retry is bit 11 of Frame Control: bit 3 of its second octet.
-            *control |= 0x08;
-        }
-        front
-    }
-}
-
-/// One chain of the model.
-#[derive(Debug, Default)]
-struct ArenaBuffer<'id> {
-    frames: Vec<Frame<'id>>,
-    /// The interface whose protected link the chain was opened for: its
-    /// frames go under that interface's pairwise key.
+/// A frame laid in one of the model's buffers.
+#[derive(Clone, Debug)]
+struct Laid<R> {
+    /// The engine's record, carried.
+    record: R,
+    /// The MPDU as the engine wrote it, and as a settlement rewrote it.
+    mpdu: Vec<u8>,
+    /// The interface whose protected link it was laid for: it goes under
+    /// that interface's pairwise key.
     under: Option<VifRole>,
-    sent: u8,
-    went: Went,
-    /// The queue the chain went on.
-    queue: Option<WmmAccessCategory>,
-    /// The kind it went as.
-    kind: Kind,
-    /// The rate the publication went at.
-    rate: Option<PhyRate>,
-    air: Option<Air>,
-    ended: Option<Ended<ArenaOutcome<(), (), ()>>>,
-    /// A chain of one's end.
-    ended_one: Option<Ended<SingleOutcome<(), ()>>>,
 }
 
-/// The kind a chain went as, which names the response its frame solicits
-/// when it goes alone.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum Kind {
-    /// Data: an ACK, or a BlockAck for an aggregate.
-    #[default]
-    Data,
-    /// An individual frame without acknowledgement: nothing.
-    NoAck,
-    /// A group frame: nothing.
-    Group,
-    /// A BlockAckReq: a BlockAck.
-    BlockAckRequest,
+/// Where a chain is: on the air with its publication, or ended with what
+/// the hardware observed of it.
+#[derive(Clone, Copy)]
+enum ChainIs<S, A> {
+    OnAir(Ppdu<S, A>),
+    Ended(Sent<S, A, (), (), ()>),
+}
+
+/// A chain on one of the model's hardware queues: the first `count`
+/// frames of its category's list.
+#[derive(Clone, Copy)]
+struct Chain<S, A> {
+    /// The category whose list it went from.
+    from: WmmAccessCategory,
+    /// The hardware queue it went on.
+    on: WmmAccessCategory,
+    count: ChainLength,
+    is: ChainIs<S, A>,
 }
 
 /// A fault of the modelled hardware a test switches on, to show a case of
 /// the suite fails on it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fault {
-    /// Every chain goes on the best effort queue whatever the right it was
-    /// published with: a second chain on a busy queue.
+    /// Every chain goes on the best effort queue whatever the category it
+    /// was published from: a second chain on a busy queue.
     ChainsOnBestEffort,
-    /// A stop leaves the chains on the air as they were: their ends never
-    /// come.
+    /// A stop leaves the chains on the air: a chain's end comes after the
+    /// stop.
     StopLeavesChains,
-    /// A stop ends the chains on the air and drops their bodies: none
-    /// comes up.
-    StopDropsBodies,
-    /// Every kind ends as acknowledged data: a frame that solicits nothing
-    /// waits for an ACK, a BlockAckReq takes an ACK for its BlockAck.
-    OneResponse,
-    /// A settlement keeps a role-written frame's memory: a frame published
-    /// without acknowledgement, to a group or as a BlockAckReq does not
-    /// come home.
-    RoleFramesStay,
+    /// A settlement puts a kept frame at its list's tail: the category's
+    /// order breaks.
+    KeptGoesLast,
+    /// A settlement's rewrite of a kept frame is lost: the frame goes again
+    /// as it was laid.
+    RewriteLost,
+    /// A settlement's write into a kept frame's record is lost: the frame
+    /// rests with the record it was laid with.
+    RecordUnwritten,
     /// A pairwise key's removal clears every other pairwise key place, of
     /// each interface: one interface's take-down takes another's keys.
     RemovalClearsOtherKeys,
@@ -686,8 +596,7 @@ pub enum Fault {
     /// the table they share loses another interface's entries.
     EndClearsOtherAgreements,
     /// A settlement finds the queue did not let its ended chain go: the
-    /// port raises its anomaly and keeps the queue busy, nothing comes
-    /// home.
+    /// port raises its anomaly and keeps the queue busy, it gives nothing.
     DetachStuck,
     /// A stop leaves the values (EDCA, the BSS color, HE) as the run wrote
     /// them: the next run starts from the last one's.
@@ -735,13 +644,8 @@ impl Drop for ModelLent {
 
 /// The model port of one installation of the layout `L`, staging received
 /// units into `PLACES` places ([`MODEL_PLACES`] unless a search names
-/// fewer).
-pub struct ModelPort<
-    'id,
-    L: Layout,
-    const PLACES: usize = MODEL_PLACES,
-    const TX_FRONT: usize = MODEL_TX_FRONT,
-> {
+/// fewer), carrying the engine's records `R`.
+pub struct ModelPort<'id, L: Layout, const PLACES: usize = MODEL_PLACES, R = ()> {
     key: PortKey<'id>,
     phase: Phase,
     channel: SupportedChannel<ModelCaps>,
@@ -754,8 +658,11 @@ pub struct ModelPort<
     /// The values written since the start.
     values: Values,
     anomaly: Option<Anomaly>,
-    /// Each chain's buffer, reached by the chain's type.
-    arenas: Buffers<ArenaBuffer<'id>, L::Longs>,
+    /// The frames laid, a list an access category: a chain is its list's
+    /// first frames.
+    lists: ByCategory<VecDeque<Laid<R>>>,
+    /// The chains on the hardware queues, in the order they went.
+    chains: Vec<Chain<ModelSingle<'id>, ModelAggregate<'id>>>,
     fault: Option<Fault>,
     /// The air of each queue.
     airs: ByCategory<Air>,
@@ -766,73 +673,17 @@ pub struct ModelPort<
     returns: Rc<Cell<u64>>,
     /// The frames the next aggregate's BlockAck acknowledges.
     acknowledge: Option<FrameSet>,
-    /// The most frames the next arena's publication sends: the prefix its
-    /// rate admits, as a test sets it.
-    prefix: Option<u8>,
-    /// Every arena's publication, in order.
+    /// Every publication, in order.
     published: Vec<Publication>,
-    /// Each memory's last written front, by its id.
-    fronts: Vec<(u32, Vec<u8>)>,
-    /// The port's end of the transmit memory: every body it was lent goes
-    /// up on it.
-    up: ModelUp<'id>,
     record: Vec<Programmed>,
     counts: Counts,
-    /// The transmit slots' geometry, checked at build.
-    tx: TxSlot<Self>,
     layout: core::marker::PhantomData<fn() -> L>,
 }
 
-/// A transmit slot as the model lays it out for `memory`: its own octets
-/// in front of the headroom and behind the body and its MIC's room, the
-/// network's front in the headroom, the body's octets (the memory's id),
-/// the MIC's room empty. A body longer than the slot's runs into the
-/// model's octets behind: [`whole`] finds them overwritten.
-fn lay_out<P>(tx: TxSlot<P>, memory: &ModelMemory<'_>) -> Vec<u8> {
-    let body = usize::from(memory.len());
-    let mut slot = std::vec![0; tx.len().max(tx.body_at().saturating_add(body))];
-    if let Some(front) = slot.get_mut(tx.front()) {
-        front.fill(FRONT_OCTET);
-    }
-    if let Some(behind) = tx.behind(body)
-        && let Some(octets) = slot.get_mut(behind)
-    {
-        octets.fill(BEHIND_OCTET);
-    }
-    let headroom = tx.headroom_at();
-    if let Some(room) = slot.get_mut(headroom..headroom.saturating_add(HEADROOM)) {
-        for (to, from) in room.iter_mut().zip(memory.front()) {
-            *to = *from;
-        }
-    }
-    let tag = oer_portable_bounded::bits::U8::<8>::field_u32::<0>(memory.id()).get();
-    if let Some(octets) = slot.get_mut(tx.body_at()..tx.body_at().saturating_add(body)) {
-        octets.fill(tag);
-    }
-    slot
-}
-
-/// Whether a slot's octets in front of the headroom and behind a body of
-/// `body` octets and its MIC's room are the model's, as [`lay_out`] wrote
-/// them.
-fn whole<P>(tx: TxSlot<P>, slot: &[u8], body: u16) -> bool {
-    let front = slot
-        .get(tx.front())
-        .is_some_and(|octets| octets.iter().all(|octet| *octet == FRONT_OCTET));
-    let behind = tx.behind(usize::from(body)).is_some_and(|range| {
-        slot.get(range)
-            .is_some_and(|octets| octets.iter().all(|octet| *octet == BEHIND_OCTET))
-    });
-    front && behind
-}
-
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
-    ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// The model of one installation, from what its mint gave the port, on
-    /// `channel` before its first start, its end of the transmit memory
-    /// `up`.
-    pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>, up: ModelUp<'id>) -> Self {
+    /// `channel` before its first start.
+    pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
         Self {
             key,
             phase: Phase::Stopped,
@@ -843,7 +694,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             access_point: InterfaceState::empty(L::ACCESS_POINT_PAIRWISE),
             values: Values::default(),
             anomaly: None,
-            arenas: Buffers::new(ArenaBuffer::default),
+            lists: ByCategory::from_fn(|_| VecDeque::new()),
+            chains: Vec::new(),
             fault: None,
             airs: ByCategory::from_fn(|_| Air::Ack),
             ring: VecDeque::new(),
@@ -851,13 +703,9 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             frontier: PLACES,
             returns: Rc::new(Cell::new(0)),
             acknowledge: None,
-            prefix: None,
             published: Vec::new(),
-            fronts: Vec::new(),
-            up,
             record: Vec::new(),
             counts: Counts::default(),
-            tx: TxSlotOf::<'id, Self, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT,
             layout: core::marker::PhantomData,
         }
     }
@@ -944,30 +792,15 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         }
     }
 
-    /// Let the next arena's publication send at most `frames` of its
-    /// frames, one at least: the prefix its rate admits.
-    pub const fn send_at_most(&mut self, frames: u8) {
-        self.prefix = Some(frames);
-    }
-
     /// Let the next aggregate's BlockAck acknowledge only the frames of
     /// `frames`, by their positions.
     pub const fn acknowledge(&mut self, frames: FrameSet) {
         self.acknowledge = Some(frames);
     }
 
-    /// Every arena's publication, in order.
+    /// Every publication, in order.
     pub fn published(&self) -> &[Publication] {
         &self.published
-    }
-
-    /// The front the engine last wrote in front of the memory `id`.
-    pub fn front(&self, id: u32) -> Option<&[u8]> {
-        self.fronts
-            .iter()
-            .rev()
-            .find(|(written, _)| *written == id)
-            .map(|(_, front)| front.as_slice())
     }
 
     /// What the model was asked to program since the last start.
@@ -1004,7 +837,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             parts: self.parts.held(),
             station: self.station.clone(),
             access_point: self.access_point.clone(),
-            on_air: self.arenas.each().any(|arena| arena.air.is_some()),
+            on_air: self.on_air(),
             lent: self
                 .places
                 .iter()
@@ -1019,7 +852,10 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     /// states: its phase, parts, slots, chains, queues' airs and
     /// levers. Its records and counts are history, not state,
     /// and are left out.
-    pub fn state_key(&self) -> std::string::String {
+    pub fn state_key(&self) -> std::string::String
+    where
+        R: core::fmt::Debug,
+    {
         std::format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
@@ -1029,10 +865,18 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             self.access_point,
             self.values,
             self.anomaly,
-            self.arenas.each().collect::<Vec<_>>(),
+            self.lists,
+            self.chains
+                .iter()
+                .map(|chain| (
+                    chain.from,
+                    chain.on,
+                    chain.count,
+                    matches!(chain.is, ChainIs::OnAir(_))
+                ))
+                .collect::<Vec<_>>(),
             self.airs,
             self.acknowledge,
-            self.prefix,
         )
     }
 
@@ -1056,32 +900,78 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         std::format!("{ring:?}|{places:?}|{}", self.returns.get())
     }
 
-    /// The network's names of the memories the long chains hold, in the
-    /// markers' order and each chain's.
-    pub fn long_memories(&self) -> Vec<u32> {
-        self.arenas
-            .longs()
-            .flat_map(|arena| arena.frames.iter().map(|frame| frame.memory.id()))
+    /// The records of the frames laid on `category`'s list, in its order.
+    pub fn queued(&self, category: WmmAccessCategory) -> Vec<R>
+    where
+        R: Copy,
+    {
+        self.lists
+            .at(category)
+            .iter()
+            .map(|frame| frame.record)
             .collect()
     }
 
-    /// The network's names of the memories the long chain on the air
-    /// holds, in its order: none when no long chain is on the air.
-    pub fn on_air_memories(&self) -> Vec<u32> {
-        self.arenas
-            .longs()
-            .find(|arena| arena.air.is_some())
-            .map(|arena| arena.frames.iter().map(|frame| frame.memory.id()).collect())
-            .unwrap_or_default()
+    /// The MPDUs laid on `category`'s list, as they are now, in its order.
+    pub fn mpdus(&self, category: WmmAccessCategory) -> Vec<Vec<u8>> {
+        self.lists
+            .at(category)
+            .iter()
+            .map(|frame| frame.mpdu.clone())
+            .collect()
+    }
+
+    /// The frames laid, on every list.
+    fn laid(&self) -> usize {
+        self.lists.each().map(|(_, list)| list.len()).sum()
+    }
+
+    /// Whether a chain is on the air: published, its end not yet come.
+    fn on_air(&self) -> bool {
+        self.chains
+            .iter()
+            .any(|chain| matches!(chain.is, ChainIs::OnAir(_)))
     }
 
     /// The chains the hardware queue of `category` carries: one at most,
     /// but under a fault.
     pub fn chains_on(&self, category: WmmAccessCategory) -> usize {
-        self.arenas
-            .each()
-            .filter(|arena| arena.air.is_some() && arena.queue == Some(category))
+        self.chains
+            .iter()
+            .filter(|chain| chain.on == category)
             .count()
+    }
+
+    /// Each chain on the air whose queue's air, as it is set now, answers
+    /// ends, as the hardware's completion: an aggregate's BlockAck
+    /// acknowledges what the lever names, once.
+    fn answer(&mut self) {
+        for chain in &mut self.chains {
+            let ChainIs::OnAir(ppdu) = chain.is else {
+                continue;
+            };
+            let air = *self.airs.at(chain.on);
+            if air == Air::Hold {
+                continue;
+            }
+            let on_air = on_air_at(&ppdu);
+            chain.is = ChainIs::Ended(match ppdu {
+                Ppdu::Single(plan) => Sent::Single {
+                    plan,
+                    outcome: single_end(on_air, air),
+                },
+                Ppdu::Aggregate(plan) => {
+                    let sent = FrameSet::prefix(chain.count);
+                    let (outcome, acknowledged) =
+                        aggregate_end(on_air, air, sent, self.acknowledge.take());
+                    Sent::Aggregate {
+                        plan,
+                        outcome,
+                        acknowledged,
+                    }
+                }
+            });
+        }
     }
 
     /// Switch `fault` on: the model misbehaves so from now on.
@@ -1124,21 +1014,30 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         }
     }
 
-    /// End what is on the air, as a stop's reset does: the bodies the
-    /// chains still hold are the port's again and go up; each chain is
-    /// empty for the next start. The fault leaves the chains as they were.
-    fn withdraw_air(&mut self) {
+    /// End what is on the air, as a stop's reset does: each chain on the
+    /// air ends aborted, its end not known, and every frame stays in its
+    /// list for the engine to settle and withdraw. The fault leaves the
+    /// chains on the air.
+    fn abort_air(&mut self) {
         if self.fault == Some(Fault::StopLeavesChains) {
             return;
         }
-        for arena in self.arenas.each_mut() {
-            for frame in arena.frames.drain(..) {
-                let (ticket, _) = frame.memory.into_parts();
-                if self.fault != Some(Fault::StopDropsBodies) {
-                    self.up.raise(ticket);
-                }
-            }
-            *arena = ArenaBuffer::default();
+        for chain in &mut self.chains {
+            let ChainIs::OnAir(ppdu) = chain.is else {
+                continue;
+            };
+            let aborted = TxOutcome::Indeterminate(IndeterminateCause::Aborted);
+            chain.is = ChainIs::Ended(match ppdu {
+                Ppdu::Single(plan) => Sent::Single {
+                    plan,
+                    outcome: aborted,
+                },
+                Ppdu::Aggregate(plan) => Sent::Aggregate {
+                    plan,
+                    outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
+                    acknowledged: FrameSet::EMPTY,
+                },
+            });
         }
     }
 
@@ -1150,9 +1049,9 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
             None
             | Some(
                 Fault::StopLeavesChains
-                | Fault::StopDropsBodies
-                | Fault::OneResponse
-                | Fault::RoleFramesStay
+                | Fault::KeptGoesLast
+                | Fault::RewriteLost
+                | Fault::RecordUnwritten
                 | Fault::RemovalClearsOtherKeys
                 | Fault::EndLeavesReceive
                 | Fault::EndClearsOtherAgreements
@@ -1162,215 +1061,49 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
         }
     }
 
-    fn air_of(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> Air {
-        *self.airs.at(category)
-    }
-
     fn free_places(&self) -> usize {
         self.places.iter().filter(|place| place.is_none()).count()
     }
 }
-
-/// What a publication asks of the model's air, from either kind's
-/// description: the aggregate's length limit (none for one MPDU), the kind,
-/// the rate and protection of an aggregate and of a frame alone.
-struct Going {
-    limit: u32,
-    kind: Kind,
-    aggregate: Option<(PhyRate, Protection)>,
-    alone: (PhyRate, Vec<Protection>),
-}
-
-/// A chain of one's description.
-fn going_one<K>(how: OnePpdu<'_, K>) -> Going {
-    let (kind, alone) = match how {
-        OnePpdu::Acked(plan) => (
-            Kind::Data,
-            (
-                plan.first().rate.get(),
-                plan.stages().map(|stage| stage.protection).collect(),
-            ),
+/// The rate a publication goes at and the protection it goes behind: an
+/// aggregate's, or each stage's of a single's plan.
+fn going(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> (Went, PhyRate, Vec<Protection>) {
+    match ppdu {
+        Ppdu::Single(plan) => (
+            Went::Single,
+            plan.first().rate.get(),
+            plan.stages().map(|stage| stage.protection).collect(),
         ),
-        OnePpdu::NoAck { rate, .. } => (
-            Kind::NoAck,
-            (rate.rate().get(), std::vec![Protection::None]),
+        Ppdu::Aggregate(aggregate) => (
+            Went::Aggregate,
+            aggregate.rate.rate().get(),
+            std::vec![aggregate.protection],
         ),
-        OnePpdu::Group { rate, .. } => (Kind::Group, (rate.get(), std::vec![Protection::None])),
-        OnePpdu::BlockAckRequest { plan, .. } => (
-            Kind::BlockAckRequest,
-            (
-                plan.first().rate.rate().get(),
-                plan.stages().map(|stage| stage.protection).collect(),
-            ),
-        ),
-    };
-    Going {
-        limit: 0,
-        kind,
-        aggregate: None,
-        alone,
     }
 }
 
-/// A long chain's description.
-fn going_long<K>(how: LongPpdu<'_, K>) -> Going {
-    match how {
-        LongPpdu::Single(plan) => Going {
-            limit: 0,
-            kind: Kind::Data,
-            aggregate: None,
-            alone: (
-                plan.first().rate.get(),
-                plan.stages().map(|stage| stage.protection).collect(),
-            ),
-        },
-        LongPpdu::Aggregate(aggregate) => Going {
-            limit: MODEL_AMPDU_LENGTHS
-                .at(aggregate.rate.rate().get())
-                .map_or(0, core::num::NonZeroU32::get),
-            kind: Kind::Data,
-            aggregate: Some((aggregate.rate.rate().get(), aggregate.protection)),
-            alone: (
-                aggregate.alone.first().rate.get(),
-                aggregate
-                    .alone
-                    .stages()
-                    .map(|stage| stage.protection)
-                    .collect(),
-            ),
-        },
+/// The air's record of the rate a chain went at.
+fn on_air_at(ppdu: &Ppdu<ModelSingle<'_>, ModelAggregate<'_>>) -> OnAirAir {
+    let (_, rate, _) = going(ppdu);
+    OnAirAir {
+        transmissions: NonZeroU16::MIN,
+        rate,
     }
 }
 
-/// A chain's publication in its buffer, the same for every chain: the
-/// prefix its rate admits goes on `on` at `air`; what went and its record.
-fn go(
-    buffer: &mut ArenaBuffer<'_>,
-    tx: TxSlot<impl Sized>,
-    counts: &mut Counts,
-    going: Going,
-    on: WmmAccessCategory,
-    air: Air,
-    prefix: Option<u8>,
-) -> (u8, Publication) {
-    let mut sent: u8 = 0;
-    let mut length: u32 = 0;
-    for frame in &buffer.frames {
-        // A subframe: its delimiter, its MPDU, its padding to four.
-        let mpdu = u32::from(frame.header).saturating_add(u32::from(frame.memory.len()));
-        let subframe = mpdu.saturating_add(4).saturating_add(3) & !3;
-        let next = length.saturating_add(subframe);
-        // The first frame goes whatever its length (below).
-        if next > going.limit {
-            break;
-        }
-        length = next;
-        sent = sent.saturating_add(1);
-    }
-    sent = sent
-        .max(1)
-        .min(u8::try_from(buffer.frames.len()).unwrap_or(u8::MAX))
-        .min(prefix.unwrap_or(u8::MAX).max(1));
-    let broken = buffer
-        .frames
-        .iter()
-        .filter(|frame| !whole(tx, &frame.slot, frame.memory.len()))
-        .count();
-    counts.overwritten = counts
-        .overwritten
-        .saturating_add(u32::try_from(broken).unwrap_or(u32::MAX));
-    buffer.sent = sent;
-    buffer.went = if sent > 1 {
-        Went::Aggregate
-    } else {
-        Went::Single
-    };
-    buffer.air = Some(air);
-    buffer.queue = Some(on);
-    buffer.kind = going.kind;
-    buffer.ended = None;
-    buffer.ended_one = None;
-    let (went_at, protection) = match (going.aggregate, buffer.went) {
-        (Some((rate, protection)), Went::Aggregate) => (rate, std::vec![protection]),
-        (_, _) => going.alone,
-    };
-    buffer.rate = Some(went_at);
-    let frames = buffer
-        .frames
-        .iter_mut()
-        .take(usize::from(sent))
-        .map(|frame| {
-            let front = frame.on_air();
-            frame.attempts = frame.attempts.saturating_add(1);
-            front
-        })
-        .collect();
-    (
-        sent,
-        Publication {
-            single: buffer.went,
-            rate: went_at,
-            protection,
-            frames,
-        },
-    )
-}
-
-/// The air's answer to a buffer on it, once its queue's air `air` answers:
-/// the rate it went at and the air, or nothing yet.
-fn answered(buffer: &mut ArenaBuffer<'_>, air: Air) -> Option<(OnAirAir, Air)> {
-    let rate = buffer.rate?;
-    let air = match (buffer.air, air) {
-        (None, _) | (Some(_), Air::Hold) => return None,
-        (Some(_), air) => air,
-    };
-    buffer.air = None;
-    Some((
-        OnAirAir {
-            transmissions: NonZeroU16::MIN,
-            rate,
-        },
-        air,
-    ))
-}
-
-/// One MPDU's end at `air` of a frame of `kind`: its outcome and whether
-/// its frame was acknowledged.
-fn single_end(kind: Kind, on_air: OnAirAir, air: Air) -> (SingleOutcome<(), ()>, bool) {
+/// One MPDU's end at `air`.
+fn single_end(on_air: OnAirAir, air: Air) -> SingleOutcome<(), ()> {
     match air {
-        Air::Timeout => (
-            TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
-            false,
-        ),
-        // A frame that solicits nothing is delivered whatever answers.
-        Air::Ack | Air::NoAck if matches!(kind, Kind::NoAck | Kind::Group) => (
-            TxOutcome::Ended(SingleEnd::Delivered {
-                air: on_air,
-                response: SingleResponse::Unsolicited,
-            }),
-            true,
-        ),
-        Air::Ack => (
-            TxOutcome::Ended(SingleEnd::Delivered {
-                air: on_air,
-                response: match kind {
-                    Kind::BlockAckRequest => SingleResponse::BlockAck {
-                        report: BlockAckReport::new(SequenceNumber::ZERO, 1),
-                        ack: (),
-                    },
-                    Kind::Data | Kind::NoAck | Kind::Group => SingleResponse::Ack(()),
-                },
-            }),
-            true,
-        ),
-        Air::NoAck => (TxOutcome::Ended(SingleEnd::AckTimeout(on_air)), false),
-        Air::Deny | Air::Hold => (
-            TxOutcome::Ended(SingleEnd::AirDenied {
-                denial: (),
-                air: None,
-            }),
-            false,
-        ),
+        Air::Timeout => TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
+        Air::Ack => TxOutcome::Ended(SingleEnd::Delivered {
+            air: on_air,
+            response: SingleResponse::Ack(()),
+        }),
+        Air::NoAck => TxOutcome::Ended(SingleEnd::AckTimeout(on_air)),
+        Air::Deny | Air::Hold => TxOutcome::Ended(SingleEnd::AirDenied {
+            denial: (),
+            air: None,
+        }),
     }
 }
 
@@ -1413,147 +1146,19 @@ fn aggregate_end(
     }
 }
 
-/// The kind whose response the air answers: the fault answers every kind
-/// as data.
-const fn answered_kind(buffer: &ArenaBuffer<'_>, fault: Option<Fault>) -> Kind {
-    match fault {
-        Some(Fault::OneResponse) => Kind::Data,
-        None
-        | Some(
-            Fault::ChainsOnBestEffort
-            | Fault::StopLeavesChains
-            | Fault::StopDropsBodies
-            | Fault::RoleFramesStay
-            | Fault::RemovalClearsOtherKeys
-            | Fault::EndLeavesReceive
-            | Fault::EndClearsOtherAgreements
-            | Fault::DetachStuck
-            | Fault::StopLeavesValues,
-        ) => buffer.kind,
-    }
-}
-
-/// A chain of one's end in its buffer, once its queue's air answers.
-fn end_one(buffer: &mut ArenaBuffer<'_>, air: Air, fault: Option<Fault>) {
-    if buffer.ended_one.is_some() {
-        return;
-    }
-    let kind = answered_kind(buffer, fault);
-    let Some((on_air, air)) = answered(buffer, air) else {
-        return;
-    };
-    let (outcome, acked) = single_end(kind, on_air, air);
-    buffer.ended_one = Some(Ended {
-        outcome,
-        sent: FrameSet::prefix(1),
-        acknowledged: if acked {
-            FrameSet::prefix(1)
-        } else {
-            FrameSet::EMPTY
-        },
-    });
-}
-
-/// A long chain's end in its buffer, once its queue's air answers: whether
-/// it answered now.
-fn end_long(
-    buffer: &mut ArenaBuffer<'_>,
-    air: Air,
-    sent: FrameSet,
-    acknowledge: Option<FrameSet>,
-    fault: Option<Fault>,
-) -> bool {
-    if buffer.ended.is_some() {
-        return false;
-    }
-    let kind = answered_kind(buffer, fault);
-    let went = buffer.went;
-    let Some((on_air, air)) = answered(buffer, air) else {
-        return false;
-    };
-    let (outcome, acknowledged) = match went {
-        Went::Single => {
-            let (outcome, acked) = single_end(kind, on_air, air);
-            (
-                ArenaOutcome::Single(outcome),
-                if acked { sent } else { FrameSet::EMPTY },
-            )
-        }
-        Went::Aggregate => {
-            let (outcome, acknowledged) = aggregate_end(on_air, air, sent, acknowledge);
-            (ArenaOutcome::Aggregate(outcome), acknowledged)
-        }
-    };
-    buffer.ended = Some(Ended {
-        outcome,
-        sent,
-        acknowledged,
-    });
-    true
-}
-
-/// A chain's settlement in its buffer, the same for every chain: the frames
-/// that did not go and those of `keep` stay, every other body goes home;
-/// how many stay. Under the fault a role-written frame stays too.
-fn settle_in<'id>(
-    buffer: &mut ArenaBuffer<'id>,
-    sent: FrameSet,
-    keep: FrameSet,
-    stays: Stays,
-    up: &ModelUp<'id>,
-) -> u8 {
-    let role = !matches!(buffer.kind, Kind::Data);
-    let mut stay = Vec::new();
-    for (position, frame) in buffer.frames.drain(..).enumerate() {
-        let position = u8::try_from(position).unwrap_or(u8::MAX);
-        // A frame that did not go stays, with no attempt spent.
-        if !sent.contains(position) || keep.contains(position) {
-            stay.push(frame);
-        } else if stays == Stays::RoleFrames && role {
-            // The fault: the memory never comes home.
-            drop(frame);
-        } else {
-            let (ticket, _) = frame.memory.into_parts();
-            up.raise(ticket);
-        }
-    }
-    let kept = u8::try_from(stay.len()).unwrap_or(u8::MAX);
-    *buffer = ArenaBuffer {
-        frames: stay,
-        ..ArenaBuffer::default()
-    };
-    kept
-}
-
-/// Whether a settlement keeps the role-written frames' memory: the fault.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Stays {
-    /// Every sent frame's memory comes home.
-    Nothing,
-    /// A role-written frame's memory stays.
-    RoleFrames,
-}
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortBase<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> PortBase<'id> for ModelPort<'id, L, PLACES, R> {
     type Caps = ModelCaps;
 
     type Layout = L;
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L, PLACES, R> {
     type Channel = SupportedChannel<ModelCaps>;
 
     type Released<'a>
         = ()
     where
         Self: 'a;
-
-    type Opened = ByCategory<ModelQueueIdle>;
-
-    type Closing = ByCategory<Option<ModelQueueRight>>;
 
     fn start(
         &mut self,
@@ -1575,7 +1180,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         starting: Starting<'id>,
         _cx: &mut Context<'_>,
         _now: Instant,
-    ) -> Result<StartPoll<'id, ByCategory<ModelQueueIdle>>, StartFailed<'id>> {
+    ) -> Result<StartPoll<'id>, StartFailed<'id>> {
         self.call();
         if let Some(cause) = self.start_failure.take() {
             self.take_down();
@@ -1586,10 +1191,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
             });
         }
         self.phase = Phase::Running;
-        Ok(StartPoll::Running(
-            self.key.started(starting),
-            ByCategory::from_fn(ModelQueueIdle),
-        ))
+        Ok(StartPoll::Running(self.key.started(starting)))
     }
 
     fn retune(
@@ -1626,22 +1228,10 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         Ok(RetunePoll::Running(self.key.retuned(retuning)))
     }
 
-    fn stop(
-        &mut self,
-        _right: &mut StopRight<'id>,
-        from: StopFrom<'id, ByCategory<Option<ModelQueueRight>>>,
-    ) -> Stopping<'id> {
+    fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.call();
         self.phase = Phase::Stopping;
-        let (stopping, closing) = self.key.stop(from);
-        if let Some(closing) = closing {
-            for (_, right) in closing.each() {
-                if matches!(right, Some(QueueRight::Busy(_) | QueueRight::Ended(_))) {
-                    self.counts.closed_busy = self.counts.closed_busy.saturating_add(1);
-                }
-            }
-        }
-        stopping
+        self.key.stop(from)
     }
 
     fn poll_stop(
@@ -1651,7 +1241,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         _now: Instant,
     ) -> StopPoll<'id> {
         self.call();
-        self.withdraw_air();
+        self.abort_air();
         self.take_down();
         if self.parts.take(Part::Busy) {
             // The MAC did not go idle within the bound: its own block's
@@ -1683,12 +1273,12 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
         }
     }
 
-    fn retire(&mut self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id> {
+    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
         self.call();
         // After a retirement the state is the state after the install.
         self.places.iter_mut().for_each(|place| *place = None);
         self.ring.clear();
-        self.key.retire(stopped, memory)
+        self.key.retire(stopped, units)
     }
 
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_> {
@@ -1702,29 +1292,26 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> RadioPort<'id>
 
     fn ampdu_capabilities(&self) -> AmpduCapabilities {
         AmpduCapabilities {
-            max_subframes: u16::from(MODEL_ARENA_SLOTS),
+            max_subframes: u16::from(MODEL_MAX_SUBFRAMES),
             formats: PhyFormat::Ht.set().union(PhyFormat::He.set()),
             max_length: &MODEL_AMPDU_LENGTHS,
         }
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortWake<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> PortWake<'id> for ModelPort<'id, L, PLACES, R> {
     fn poll_facts(&mut self, _cx: &mut Context<'_>) -> Facts {
         self.call();
         // A chain on the air raises once its queue's air, as it is set now,
         // answers; an end not yet settled stays raised.
-        let on_air = self.arenas.each().any(|arena| {
-            let answers = arena
-                .queue
-                .is_some_and(|queue| *self.airs.at(queue) != Air::Hold);
-            (arena.air.is_some() && answers) || arena.ended.is_some() || arena.ended_one.is_some()
-        });
+        self.answer();
+        let ended = self
+            .chains
+            .iter()
+            .any(|chain| matches!(chain.is, ChainIs::Ended(_)));
         let staging = self.anomaly != Some(Anomaly::WalkerLast);
         Facts {
-            tx: on_air.then_some(TxFacts::events(1)),
+            tx: ended.then_some(TxFacts::events(1)),
             tbtt: Signal::Quiet,
             rx: if staging && !self.ring.is_empty() && self.free_places() > 0 {
                 Signal::Raised
@@ -1744,286 +1331,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> PortWake<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
-    type Link<I: InterfaceRole> = ModelLink;
-
-    type Memory = ModelMemory<'id>;
-
-    const TX_FRONT: usize = TX_FRONT;
-
-    const TX_BEHIND: usize = MODEL_TX_BEHIND;
-
-    type Ack = ();
-
-    type BlockAck = ();
-
-    type Denial = ();
-
-    type QueueIdle = ModelQueueIdle;
-
-    type QueueBusy = ModelQueueBusy;
-
-    type QueueEnded = ModelQueueEnded;
-
-    fn open_chain<I: InterfaceRole, C: ChainOf<'id, L>>(
-        &mut self,
-        _token: Sealed,
-        chain: &C,
-        link: &Self::Link<I>,
-        _tid: Tid,
-    ) {
-        // A chain's buffer is empty from its settlement or withdrawal on:
-        // its opening finds it so.
-        self.call();
-        chain.buffer(&mut self.arenas).under = link.protected.then_some(I::ROLE);
-    }
-
-    fn place_frame<C: ChainOf<'id, L>>(
-        &mut self,
-        _token: Sealed,
-        _chain: &C,
-        frames: u8,
-        _length: MpduLength<Self::Caps>,
-    ) -> Result<(), Complete> {
-        self.call();
-        if usize::from(frames) >= C::DESCRIPTORS {
-            return Err(Complete);
-        }
-        Ok(())
-    }
-
-    fn write_frame<C: ChainOf<'id, L>>(
-        &mut self,
-        _token: Sealed,
-        chain: &C,
-        body: Self::Memory,
-        header: impl FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
-    ) {
-        let mut slot = lay_out(self.tx, &body);
-        let headroom = self.tx.headroom_at();
-        // The engine writes the front into the slot's headroom itself.
-        let written = match slot
-            .get_mut(headroom..headroom.saturating_add(HEADROOM))
-            .and_then(|room| <&mut [u8; HEADROOM]>::try_from(room).ok())
-        {
-            Some(room) => header(room),
-            None => {
-                // The slot holds its headroom by its geometry.
-                self.counts.overwritten = self.counts.overwritten.saturating_add(1);
-                let mut room = *body.front();
-                header(&mut room)
-            }
-        };
-        let mut front = [0; HEADROOM];
-        if let Some(room) = slot.get(headroom..headroom.saturating_add(HEADROOM)) {
-            for (to, from) in front.iter_mut().zip(room) {
-                *to = *from;
-            }
-        }
-        if !whole(self.tx, &slot, body.len()) {
-            self.counts.overwritten = self.counts.overwritten.saturating_add(1);
-        }
-        let header = u8::try_from(written.get()).unwrap_or(u8::MAX);
-        self.fronts.retain(|(id, _)| *id != body.id());
-        self.fronts.push((
-            body.id(),
-            front
-                .iter()
-                .skip(HEADROOM.saturating_sub(written.get()))
-                .copied()
-                .collect(),
-        ));
-        chain.buffer(&mut self.arenas).frames.push(Frame {
-            memory: body,
-            header,
-            front,
-            slot,
-            attempts: 0,
-        });
-    }
-
-    fn publish_one(
-        &mut self,
-        _token: Sealed,
-        queue: &Queue<'id>,
-        idle: &ModelQueueIdle,
-        how: OnePpdu<'id, Self::Caps>,
-        _gate: &GateOpen<'id>,
-        _now: Instant,
-    ) -> ModelQueueBusy {
-        self.call();
-        let ModelQueueIdle(category) = *idle;
-        let on = self.on(queue.category());
-        let air = self.air_of(on);
-        let prefix = self.prefix.take();
-        let tx = self.tx;
-        let buffer = ChainOf::<L>::buffer(queue, &mut self.arenas);
-        let (_sent, record) = go(
-            buffer,
-            tx,
-            &mut self.counts,
-            going_one(how),
-            on,
-            air,
-            prefix,
-        );
-        self.published.push(record);
-        ModelQueueBusy(category)
-    }
-
-    fn publish_long<M: LongIn<L::Longs>, const SLOTS: usize>(
-        &mut self,
-        _token: Sealed,
-        chain: &LongChain<'id, M, SLOTS>,
-        idle: &ModelQueueIdle,
-        how: LongPpdu<'id, Self::Caps>,
-        _gate: &GateOpen<'id>,
-        _now: Instant,
-    ) -> (u8, ModelQueueBusy) {
-        self.call();
-        let ModelQueueIdle(category) = *idle;
-        let on = self.on(category);
-        let air = self.air_of(on);
-        let prefix = self.prefix.take();
-        let tx = self.tx;
-        // The chain's buffer, selected by its type; what follows is the same
-        // for every chain.
-        let buffer = ChainOf::<L>::buffer(chain, &mut self.arenas);
-        let (sent, record) = go(
-            buffer,
-            tx,
-            &mut self.counts,
-            going_long(how),
-            on,
-            air,
-            prefix,
-        );
-        self.published.push(record);
-        (sent, ModelQueueBusy(category))
-    }
-
-    fn ended_one(
-        &mut self,
-        _token: Sealed,
-        queue: &Queue<'id>,
-        busy: &ModelQueueBusy,
-        _facts: TxFacts,
-        _now: Instant,
-    ) -> Option<(ModelQueueEnded, &Ended<SingleOutcome<(), ()>>)> {
-        self.call();
-        let fault = self.fault;
-        // The air of the chain's queue answers at the end, as it is set
-        // then.
-        let on = ChainOf::<L>::buffer_ref(queue, &self.arenas).queue?;
-        let air = self.air_of(on);
-        let buffer = ChainOf::<L>::buffer(queue, &mut self.arenas);
-        end_one(buffer, air, fault);
-        let ModelQueueBusy(category) = *busy;
-        buffer
-            .ended_one
-            .as_ref()
-            .map(|end| (ModelQueueEnded(category), end))
-    }
-
-    fn ended_long<M: LongIn<L::Longs>, const SLOTS: usize>(
-        &mut self,
-        _token: Sealed,
-        chain: &LongChain<'id, M, SLOTS>,
-        busy: &ModelQueueBusy,
-        sent: u8,
-        _facts: TxFacts,
-        _now: Instant,
-    ) -> Option<(ModelQueueEnded, &Ended<ArenaOutcome<(), (), ()>>)> {
-        self.call();
-        let acknowledge = self.acknowledge.take();
-        let fault = self.fault;
-        let Some(on) = ChainOf::<L>::buffer_ref(chain, &self.arenas).queue else {
-            self.acknowledge = acknowledge;
-            return None;
-        };
-        let air = self.air_of(on);
-        let buffer = ChainOf::<L>::buffer(chain, &mut self.arenas);
-        if !end_long(buffer, air, FrameSet::prefix(sent), acknowledge, fault) {
-            self.acknowledge = acknowledge;
-        }
-        let ModelQueueBusy(category) = *busy;
-        ChainOf::<L>::buffer_ref(chain, &self.arenas)
-            .ended
-            .as_ref()
-            .map(|end| (ModelQueueEnded(category), end))
-    }
-
-    fn settle_chain<C: ChainOf<'id, L>>(
-        &mut self,
-        _token: Sealed,
-        chain: &C,
-        ended: &ModelQueueEnded,
-        sent: u8,
-        keep: FrameSet,
-    ) -> Result<(u8, ModelQueueIdle), ModelQueueBusy> {
-        self.call();
-        let ModelQueueEnded(category) = *ended;
-        if self.fault == Some(Fault::DetachStuck) {
-            self.raise(Anomaly::DetachStuck);
-            return Err(ModelQueueBusy(category));
-        }
-        // A long chain holds no role-written frame: the fault is a chain of
-        // one's.
-        let kept = settle_in(
-            chain.buffer(&mut self.arenas),
-            FrameSet::prefix(sent),
-            keep,
-            Stays::Nothing,
-            &self.up,
-        );
-        Ok((kept, ModelQueueIdle(category)))
-    }
-
-    fn settle_one(
-        &mut self,
-        _token: Sealed,
-        queue: &Queue<'id>,
-        ended: &ModelQueueEnded,
-    ) -> Result<ModelQueueIdle, ModelQueueBusy> {
-        self.call();
-        let ModelQueueEnded(category) = *ended;
-        if self.fault == Some(Fault::DetachStuck) {
-            self.raise(Anomaly::DetachStuck);
-            return Err(ModelQueueBusy(category));
-        }
-        let stays = if self.fault == Some(Fault::RoleFramesStay) {
-            Stays::RoleFrames
-        } else {
-            Stays::Nothing
-        };
-        settle_in(
-            ChainOf::<L>::buffer(queue, &mut self.arenas),
-            FrameSet::prefix(1),
-            FrameSet::EMPTY,
-            stays,
-            &self.up,
-        );
-        Ok(ModelQueueIdle(category))
-    }
-
-    fn withdraw_chain<C: ChainOf<'id, L>>(&mut self, _token: Sealed, chain: &C) {
-        self.call();
-        let buffer = chain.buffer(&mut self.arenas);
-        for frame in buffer.frames.drain(..) {
-            let (ticket, _) = frame.memory.into_parts();
-            self.up.raise(ticket);
-        }
-        *buffer = ArenaBuffer::default();
-    }
-
-    fn home(&mut self, body: ModelMemory<'id>) {
-        self.call();
-        let (ticket, _) = body.into_parts();
-        self.up.raise(ticket);
-    }
-
+impl<'id, L: Served, const PLACES: usize, R> GatePort<'id> for ModelPort<'id, L, PLACES, R> {
     fn serve(
         &mut self,
         _facts: TxFacts,
@@ -2055,7 +1363,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
     ) -> Poll<()> {
         let (_, _) = (now, sink);
         self.call();
-        if self.arenas.each().any(|arena| arena.air.is_some()) {
+        self.answer();
+        if self.on_air() {
             // The barrier waits for what is on the air.
             return Poll::Pending;
         }
@@ -2065,27 +1374,198 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> TransmitPort<'i
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> DataPlanePort<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
+impl<'id, L: Served, const PLACES: usize, R> TxTypes for ModelPort<'id, L, PLACES, R> {
+    type Link<I: InterfaceRole> = ModelLink;
+    type Ack = ();
+    type BlockAck = ();
+    type Denial = ();
+}
+
+impl<'id, L: Served, const PLACES: usize, R: Copy>
+    TxPort<
+        WmmAccessCategory,
+        R,
+        ModelSingle<'id>,
+        ModelAggregate<'id>,
+        MODEL_TX_BYTES,
+        MODEL_TX_BUFFERS,
+    > for ModelPort<'id, L, PLACES, R>
 {
-    fn lend(&mut self, opened: ByCategory<ModelQueueIdle>) -> ByCategory<ModelQueueIdle> {
+    fn lay<I: InterfaceRole>(
+        &mut self,
+        queue: WmmAccessCategory,
+        link: &ModelLink,
+        record: R,
+        write: impl FnOnce(&mut [u8]) -> Length<MODEL_TX_BYTES>,
+    ) -> Result<(), NoBuffer> {
         self.call();
-        opened
+        if self.laid() >= MODEL_TX_BUFFERS {
+            return Err(NoBuffer);
+        }
+        // The buffer as the last frame left it: the model's own octet.
+        let mut buffer = std::vec![LEFT_OCTET; MODEL_TX_BYTES];
+        let length = write(&mut buffer).get();
+        buffer.truncate(length);
+        self.lists.at_mut(queue).push_back(Laid {
+            record,
+            mpdu: buffer,
+            under: link.protected.then_some(I::ROLE),
+        });
+        Ok(())
     }
 
-    fn close(
+    fn publish(
         &mut self,
-        _token: Sealed,
-        rights: ByCategory<Option<ModelQueueRight>>,
-    ) -> ByCategory<Option<ModelQueueRight>> {
+        queue: WmmAccessCategory,
+        publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>>,
+    ) -> Published {
+        // A publication answers no chain: a chain ends at the next
+        // settlement or service, after the time its air took.
         self.call();
-        rights
+        if self.chains.iter().any(|chain| chain.from == queue) {
+            return Published::Busy;
+        }
+        let list = self.lists.at(queue);
+        let mut frames = list.iter();
+        let Some(head) = frames.next() else {
+            return Published::Nothing;
+        };
+        let next = list.get(1).map(|frame| &frame.record);
+        let Some(ppdu) = publication.first(&head.record, next) else {
+            return Published::Nothing;
+        };
+        // A chain holds at most `CHAIN_FRAMES`, as the book's: the count is
+        // exact.
+        let count = match ppdu {
+            Ppdu::Single(_) => ChainLength::constant::<1>(),
+            Ppdu::Aggregate(_) => frames
+                .take_while(|frame| publication.joins(&frame.record) == Joins::Yes)
+                .take(CHAIN_FRAMES.saturating_sub(1))
+                .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
+        };
+        let (single, rate, protection) = going(&ppdu);
+        self.published.push(Publication {
+            single,
+            rate,
+            protection,
+            frames: list
+                .iter()
+                .take(count.get())
+                .map(|frame| frame.mpdu.clone())
+                .collect(),
+        });
+        self.chains.push(Chain {
+            from: queue,
+            on: self.on(queue),
+            count,
+            is: ChainIs::OnAir(ppdu),
+        });
+        Published::Sent
+    }
+
+    fn settle<T: Settlement<R>>(
+        &mut self,
+        ended: impl FnOnce(WmmAccessCategory, SentOf<Self, ModelSingle<'id>, ModelAggregate<'id>>) -> T,
+    ) -> Option<T> {
+        self.call();
+        self.answer();
+        let (at, sent) = self
+            .chains
+            .iter()
+            .enumerate()
+            .find_map(|(at, chain)| match chain.is {
+                ChainIs::Ended(sent) => Some((at, sent)),
+                ChainIs::OnAir(_) => None,
+            })?;
+        if self.fault == Some(Fault::DetachStuck) {
+            // The queue does not let the chain go: the port raises its
+            // anomaly and the chain stays, giving nothing.
+            self.raise(Anomaly::DetachStuck);
+            return None;
+        }
+        let chain = self.chains.remove(at);
+        let mut settlement = ended(chain.from, sent);
+        let fault = self.fault;
+        let list = self.lists.at_mut(chain.from);
+        let mut kept = VecDeque::new();
+        for mut frame in list
+            .drain(..chain.count.get().min(list.len()))
+            .collect::<Vec<_>>()
+        {
+            let mut written = frame.record;
+            let delivery = settlement.frame(&mut written);
+            if fault != Some(Fault::RecordUnwritten) {
+                frame.record = written;
+            }
+            match delivery {
+                Delivery::Leaves => settlement.done(frame.record),
+                Delivery::Kept => {
+                    let mut mpdu = frame.mpdu.clone();
+                    settlement.retry(&frame.record, &mut mpdu);
+                    if fault != Some(Fault::RewriteLost) {
+                        frame.mpdu = mpdu;
+                    }
+                    kept.push_back(frame);
+                }
+            }
+        }
+        if fault == Some(Fault::KeptGoesLast) {
+            list.extend(kept);
+        } else {
+            for frame in kept.into_iter().rev() {
+                list.push_front(frame);
+            }
+        }
+        Some(settlement)
+    }
+
+    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<MODEL_TX_BUFFERS> {
+        // A lay refuses past the buffers: the count is exact.
+        let laid = self
+            .lists
+            .at(queue)
+            .iter()
+            .fold(Length::ZERO, |laid, _| laid.increment());
+        let chain = self.chains.iter().find(|chain| chain.from == queue);
+        // The model's chain out of a category is that category's own.
+        let out = chain.map_or(ChainLength::ZERO, |chain| chain.count);
+        let hardware = match chain {
+            None => HardwareIs::Free,
+            Some(Chain {
+                is: ChainIs::Ended(_),
+                ..
+            }) => HardwareIs::Ended,
+            // The air the chain is on ends it at the port's next call
+            // unless it holds it.
+            Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
+            Some(_) => HardwareIs::Ended,
+        };
+        QueueNow {
+            laid,
+            out,
+            hardware,
+        }
+    }
+
+    fn withdraw(
+        &mut self,
+        queue: WmmAccessCategory,
+        mut chosen: impl FnMut(&R) -> bool,
+    ) -> Withdrawn<R> {
+        self.call();
+        if self.chains.iter().any(|chain| chain.from == queue) {
+            return Withdrawn::Busy;
+        }
+        let list = self.lists.at_mut(queue);
+        let Some(at) = list.iter().position(|frame| chosen(&frame.record)) else {
+            return Withdrawn::None;
+        };
+        list.remove(at)
+            .map_or(Withdrawn::None, |frame| Withdrawn::Taken(frame.record))
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> LinkCommands<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> LinkCommands<'id> for ModelPort<'id, L, PLACES, R> {
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
         _token: Sealed,
@@ -2126,9 +1606,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> LinkCommands<'i
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ControlCommands<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<'id, L, PLACES, R> {
     fn sample_clock(&mut self) -> Result<Ieee80211Instant, ClockError> {
         self.call();
         Ok(Ieee80211Instant::from_micros(0))
@@ -2224,9 +1702,7 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ControlCommands
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
-    ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
     /// What the hardware holds of the interface `I`: each interface's
     /// state is its own, reached by its role.
     const fn of<I: InterfaceRole>(&mut self) -> &mut InterfaceState {
@@ -2283,19 +1759,22 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize>
     /// A pairwise key of `I` is written: a chain under its protected
     /// links still on the air is counted.
     fn key_written<I: InterfaceRole>(&mut self) {
-        let under = self
-            .arenas
-            .each()
-            .any(|arena| arena.air.is_some() && arena.under == Some(I::ROLE));
+        let lists = &self.lists;
+        let under = self.chains.iter().any(|chain| {
+            matches!(chain.is, ChainIs::OnAir(_))
+                && lists
+                    .at(chain.from)
+                    .iter()
+                    .take(chain.count.get())
+                    .any(|frame| frame.under == Some(I::ROLE))
+        });
         if under {
             self.counts.keys_under_air = self.counts.keys_under_air.saturating_add(1);
         }
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ReceivePort<'id>
-    for ModelPort<'id, L, PLACES, TX_FRONT>
-{
+impl<'id, L: Served, const PLACES: usize, R> ReceivePort<'id> for ModelPort<'id, L, PLACES, R> {
     type Meta = RxMeta;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
@@ -2409,173 +1888,8 @@ impl<'id, L: Served, const PLACES: usize, const TX_FRONT: usize> ReceivePort<'id
 }
 
 #[cfg(test)]
-mod tx_slot {
-    use super::*;
-
-    type Port = ModelPort<'static, StationModel>;
-    const SLOT: TxSlot<Port> = TxSlotOf::<'static, Port, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT;
-
-    /// The slot of buffer 7 laid out with a body of `len` octets.
-    fn laid_out(len: u16) -> Vec<u8> {
-        let mut slot = Vec::new();
-        memory::with_network(|network| {
-            let memory = network
-                .memory(
-                    7,
-                    ModelMsdu {
-                        len,
-                        front: [0x11; HEADROOM],
-                    },
-                )
-                .expect("buffer 7 is free");
-            slot = lay_out(SLOT, &memory);
-        });
-        slot
-    }
-
-    /// The model lays its own octets out in front of the headroom and
-    /// behind the body and its MIC's room, and finds them whole.
-    #[test]
-    fn a_slot_is_laid_out_around_the_body_and_found_whole() {
-        let body = 100;
-        let slot = laid_out(body);
-        assert_eq!(slot.len(), MODEL_TX_SLOT);
-        assert!(
-            slot[..MODEL_TX_FRONT]
-                .iter()
-                .all(|octet| *octet == FRONT_OCTET)
-        );
-        assert_eq!(
-            &slot[MODEL_TX_FRONT..MODEL_TX_FRONT + HEADROOM],
-            &[0x11; HEADROOM]
-        );
-        let body_at = MODEL_TX_FRONT + HEADROOM;
-        assert_eq!(body_at % 4, 0, "the body lies on a word");
-        assert!(slot[body_at..body_at + 100].iter().all(|octet| *octet == 7));
-        let behind = body_at + 100 + oer_protocols_ieee80211_contracts_port::MIC_ROOM;
-        assert_eq!(SLOT.behind(100), Some(behind..behind + MODEL_TX_BEHIND));
-        assert!(
-            slot[behind - 8..behind].iter().all(|octet| *octet == 0),
-            "the MIC's room"
-        );
-        assert!(
-            slot[behind..behind + MODEL_TX_BEHIND]
-                .iter()
-                .all(|octet| *octet == BEHIND_OCTET)
-        );
-        assert!(whole(SLOT, &slot, body));
-    }
-
-    /// An octet written in front of the headroom, or behind the body and
-    /// its MIC, is found; one in the MIC's room is not the model's.
-    #[test]
-    fn an_octet_written_outside_the_headroom_and_the_body_is_found() {
-        let body = 100;
-        let behind = SLOT.behind(100).unwrap().start;
-        for at in [0, MODEL_TX_FRONT - 1, behind, behind + MODEL_TX_BEHIND - 1] {
-            let mut slot = laid_out(body);
-            slot[at] ^= 1;
-            assert!(!whole(SLOT, &slot, body), "an octet at {at}");
-        }
-        let mut slot = laid_out(body);
-        slot[behind - 1] ^= 1;
-        assert!(
-            whole(SLOT, &slot, body),
-            "the MIC's room is the port's to fill"
-        );
-    }
-
-    /// A body longer than the slot's runs into the model's octets behind.
-    #[test]
-    fn a_body_longer_than_the_slots_is_found() {
-        let body = MODEL_TX_BODY as u16 + 1;
-        let slot = laid_out(body);
-        assert!(!whole(SLOT, &slot, body));
-    }
-
-    /// The slot refuses at run time what it refuses at build.
-    #[test]
-    fn the_constructor_refuses_at_run_time_what_the_build_refuses() {
-        use oer_protocols_ieee80211_contracts_port::{TxSlotRefused, tx_slot};
-        let needed = tx_slot::<Port>(MODEL_TX_BODY).unwrap();
-        assert_eq!(
-            needed,
-            MODEL_TX_FRONT + HEADROOM + MODEL_TX_BODY + 8 + MODEL_TX_BEHIND
-        );
-        assert!(TxSlot::<Port>::new(MODEL_TX_BODY, needed).is_ok());
-        assert_eq!(
-            TxSlot::<Port>::new(MODEL_TX_BODY, needed - 1).err(),
-            Some(TxSlotRefused::Short)
-        );
-        // The longest front and the body against the MPDU the model sends
-        // without its MIC and FCS: 42 + 2 262 = 2 304.
-        assert!(TxSlot::<Port>::new(2_262, 4_096).is_ok());
-        assert_eq!(
-            TxSlot::<Port>::new(2_263, 4_096).err(),
-            Some(TxSlotRefused::MpduTooLong)
-        );
-        assert_eq!(
-            TxSlot::<ModelPort<'static, StationModel, MODEL_PLACES, 14>>::new(100, 4_096).err(),
-            Some(TxSlotRefused::BodyOffWord)
-        );
-        assert_eq!(
-            TxSlot::<Port>::new(usize::MAX, usize::MAX).err(),
-            Some(TxSlotRefused::Overflow)
-        );
-    }
-}
-
-#[cfg(test)]
 mod places {
     use super::*;
-
-    /// A prefix takes the frames whose subframes fit the limit, an exact
-    /// fit included; the first frame goes whatever its length.
-    #[test]
-    fn a_prefix_takes_what_fits_its_limit_exactly() {
-        type Port = ModelPort<'static, StationModel>;
-        const SLOT: TxSlot<Port> = TxSlotOf::<'static, Port, MODEL_TX_BODY, MODEL_TX_SLOT>::SLOT;
-        let rate = PhyRate::Legacy(oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M);
-        let going = |limit| Going {
-            limit,
-            kind: Kind::Data,
-            aggregate: Some((rate, Protection::None)),
-            alone: (rate, std::vec![Protection::None]),
-        };
-        // A subframe: 26 + 96 octets, its delimiter, padded to four: 128.
-        let air = |limit, count| {
-            let mut sent = 0;
-            memory::with_network(|network| {
-                let mut buffer = ArenaBuffer::default();
-                for id in 1..=count {
-                    let msdu = ModelMsdu {
-                        len: 96,
-                        front: [0; HEADROOM],
-                    };
-                    buffer.frames.push(Frame {
-                        memory: network.memory(id, msdu).expect("the buffer is free"),
-                        header: 26,
-                        front: [0; HEADROOM],
-                        slot: Vec::new(),
-                        attempts: 0,
-                    });
-                }
-                (sent, _) = go(
-                    &mut buffer,
-                    SLOT,
-                    &mut Counts::default(),
-                    going(limit),
-                    WmmAccessCategory::BestEffort,
-                    Air::Ack,
-                    None,
-                );
-            });
-            sent
-        };
-        assert_eq!(air(256, 3), 2, "two subframes fit exactly");
-        assert_eq!(air(255, 3), 1, "one fits, the second does not");
-        assert_eq!(air(0, 3), 1, "the first frame goes whatever its length");
-    }
 
     /// The model holds a pairwise key place for each of its layout's: a
     /// station's one, an access point's one a client.

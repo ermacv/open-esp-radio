@@ -17,11 +17,6 @@
 //! fails answers [`RetuneFailed`], which only a stop leaves, and a stop
 //! always ends in [`Stopped`].
 //!
-//! A confirmed start gives the port's opening ([`RadioPort::Opened`]),
-//! which the data's start takes; a stop of an opened radio takes what the
-//! data's stop gave back ([`RadioPort::Closing`]). Neither is read by the
-//! life.
-//!
 //! Only this crate builds a right. A port makes the next one from the one
 //! it was given with its [`PortKey`], which the installation's mint gives
 //! the port alone ([`PortPools`]); a core holds the rights the machine
@@ -80,49 +75,28 @@ right!(
     Stopping
 );
 right!(
-    /// The units the network held are home: the receive half of
-    /// [`MemoryWhole`].
+    /// The units the network held are home: what a retirement takes.
     UnitsHome
 );
 
-/// The port's memory is whole, both directions: every receive unit the
-/// network held is home, and the transmit memory's circulation is reunited
-/// (every buffer back, its four ends given up). What a retirement takes.
-#[must_use = "a retirement takes it"]
-#[derive(Debug)]
-pub struct MemoryWhole<'id> {
-    units: UnitsHome<'id>,
-    _transmit: oer_portable_hand_over::Whole<'id>,
-}
-
-impl<'id> MemoryWhole<'id> {
-    /// The two halves, each its own proof: it cannot refuse.
-    pub const fn new(units: UnitsHome<'id>, transmit: oer_portable_hand_over::Whole<'id>) -> Self {
-        Self {
-            units,
-            _transmit: transmit,
-        }
-    }
-}
 right!(
     /// The installation is retired: what a release takes.
     Retired
 );
 
 /// Where a stop begins: a start in progress, or an opened radio (running,
-/// a retune in progress or failed) with `K`, what the data's stop gave
-/// back of its opening.
+/// a retune in progress or failed).
 #[must_use = "a stop begins from it"]
 #[derive(Debug)]
-pub enum StopFrom<'id, K> {
+pub enum StopFrom<'id> {
     /// A start is in progress: nothing is opened.
     Starting(Starting<'id>),
     /// The radio runs.
-    Running(Running<'id>, K),
+    Running(Running<'id>),
     /// A retune is in progress.
-    Retuning(Retuning<'id>, K),
+    Retuning(Retuning<'id>),
     /// A retune failed.
-    RetuneFailed(RetuneFailed<'id>, K),
+    RetuneFailed(RetuneFailed<'id>),
 }
 
 /// The port's authority to make the next right from the one it was given.
@@ -172,16 +146,13 @@ impl<'id> PortKey<'id> {
         RetuneFailed { brand }
     }
 
-    /// A stop began, from the position `from` names; what it carries of
-    /// an opening is the port's, given back here.
-    pub fn stop<K>(&self, from: StopFrom<'id, K>) -> (Stopping<'id>, Option<K>) {
+    /// A stop began, from the position `from` names.
+    pub fn stop(&self, from: StopFrom<'id>) -> Stopping<'id> {
         match from {
-            StopFrom::Starting(Starting { brand }) => (Stopping { brand }, None),
-            StopFrom::Running(Running { brand }, closing)
-            | StopFrom::Retuning(Retuning { brand }, closing)
-            | StopFrom::RetuneFailed(RetuneFailed { brand }, closing) => {
-                (Stopping { brand }, Some(closing))
-            }
+            StopFrom::Starting(Starting { brand })
+            | StopFrom::Running(Running { brand })
+            | StopFrom::Retuning(Retuning { brand })
+            | StopFrom::RetuneFailed(RetuneFailed { brand }) => Stopping { brand },
         }
     }
 
@@ -196,13 +167,10 @@ impl<'id> PortKey<'id> {
         UnitsHome { brand: PhantomData }
     }
 
-    /// The installation is retired, its memory whole.
-    pub fn retire(&self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id> {
+    /// The installation is retired, the network's units home.
+    pub fn retire(&self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id> {
         let Stopped { brand } = stopped;
-        let MemoryWhole {
-            units: UnitsHome { brand: _ },
-            _transmit: _,
-        } = memory;
+        let UnitsHome { brand: _ } = units;
         Retired { brand }
     }
 
@@ -237,13 +205,13 @@ pub enum StartFailure {
     Bound,
 }
 
-/// A start's poll; `O` is the port's opening.
+/// A start's poll.
 #[derive(Debug)]
-pub enum StartPoll<'id, O> {
+pub enum StartPoll<'id> {
     /// Still in progress; the port's facts wake.
     Pending(Starting<'id>),
-    /// The radio runs, and its opening, which the data's start takes.
-    Running(Running<'id>, O),
+    /// The radio runs.
+    Running(Running<'id>),
 }
 
 /// A start that failed: the port stopped what it began before it
@@ -349,12 +317,6 @@ pub trait RadioPort<'id>: PortBase<'id> {
     type Released<'a>
     where
         Self: 'a;
-    /// What a confirmed start gives beside the running radio: the data's
-    /// start takes it ([`DataPlanePort::lend`](crate::DataPlanePort::lend)).
-    type Opened;
-    /// What a stop of an opened radio takes: the data's stop gives it
-    /// ([`DataPlanePort::close`](crate::DataPlanePort::close)).
-    type Closing;
 
     /// Begin a start of the stopped radio on `channel`.
     fn start(
@@ -374,7 +336,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
         starting: Starting<'id>,
         cx: &mut core::task::Context<'_>,
         now: oer_portable_time::Instant,
-    ) -> Result<StartPoll<'id, Self::Opened>, StartFailed<'id>>;
+    ) -> Result<StartPoll<'id>, StartFailed<'id>>;
 
     /// Begin a retune of the running radio to `channel`, under the
     /// installation's closed gate.
@@ -399,11 +361,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>>;
 
     /// Begin the radio's stop from a start in progress or an opened radio.
-    fn stop(
-        &mut self,
-        right: &mut StopRight<'id>,
-        from: StopFrom<'id, Self::Closing>,
-    ) -> Stopping<'id>;
+    fn stop(&mut self, right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id>;
 
     /// Poll a stop. It always ends in [`Stopped`], with what the hardware
     /// held of every interface ended: its pairwise and group keys, its
@@ -425,7 +383,7 @@ pub trait RadioPort<'id>: PortBase<'id> {
     /// Retire the stopped installation, its memory whole. It cannot
     /// refuse. Its stop took every interface down and gave every body it
     /// held up; the data's places stay with their owner and rest.
-    fn retire(&mut self, stopped: Stopped<'id>, memory: MemoryWhole<'id>) -> Retired<'id>;
+    fn retire(&mut self, stopped: Stopped<'id>, units: UnitsHome<'id>) -> Retired<'id>;
 
     /// Release the retired installation, with the stop's right.
     fn release(&mut self, retired: Retired<'id>, right: StopRight<'id>) -> Self::Released<'_>;
