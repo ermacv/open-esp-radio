@@ -180,16 +180,25 @@ pub struct MappedCommand {
     pub dummy: Dummy,
 }
 
-/// How a cache-side port reaches a memory it maps for reads and writes:
-/// the phases' mode, the address's length less one (the cache gives the
-/// address) and each direction's command. The data is the cache's. A
-/// device states it; a port writes it once and names no device.
+/// The write of a mapped access: none, for a memory the cache only reads
+/// (a flash), or the command sent before each write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MappedWrite {
+    None,
+    Command(MappedCommand),
+}
+
+/// How a cache-side port reaches a memory it maps: the phases' mode, the
+/// address's length less one (the cache gives the address), the read's
+/// command and the write's, if the memory takes writes. The data is the
+/// cache's. A device states it; a port writes it once and names no
+/// device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappedAccess {
     pub mode: Mode,
     pub address_last_bit: Index<32>,
     pub read: MappedCommand,
-    pub write: MappedCommand,
+    pub write: MappedWrite,
 }
 
 /// A chip select's times around a transaction, in the port's bus clock

@@ -45,7 +45,7 @@ use oer_chips_esp32s31_pac::{
     spi_mem_s::{MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content},
 };
 use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, Mode};
+use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, MappedWrite, Mode};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -159,7 +159,10 @@ impl<P: Placement> PsramController<P> {
             Dummy::Cycles(last) => (true, U32::from(last)),
         };
         let (read_dummy, read_cycles) = dummy(access.read.dummy);
-        let (write_dummy, write_cycles) = dummy(access.write.dummy);
+        let (write, (write_dummy, write_cycles)) = match access.write {
+            MappedWrite::None => (None, (false, U32::constant::<0>())),
+            MappedWrite::Command(command) => (Some(command.opcode), dummy(command.dummy)),
+        };
         let four_bytes = access.address_last_bit.get() == 31;
         let words = &mut self.words;
         words.modify_cache_sctrl(|w| {
@@ -170,7 +173,7 @@ impl<P: Placement> PsramController<P> {
                 .set_sram_rdummy_cyclelen(read_cycles)
                 .set_sram_wdummy_cyclelen(write_cycles)
                 .set_sram_addr_bitlen(U32::from(access.address_last_bit))
-                .set_cache_sram_usr_wcmd();
+                .assign_cache_sram_usr_wcmd(write.is_some());
             match access.mode {
                 Mode::OctalDdr => w.set_sram_oct(),
             };
@@ -186,15 +189,19 @@ impl<P: Placement> PsramController<P> {
                     .clear_sdout_hex();
             }),
         }
-        let (read, write) = (access.read.opcode, access.write.opcode);
+        let read = access.read.opcode;
         words.modify_sram_drd_cmd(|w| {
             w.set_cache_sram_usr_rd_cmd_bitlen(U32::from(read.last_bit()))
                 .set_cache_sram_usr_rd_cmd_value(read.value());
         });
-        words.modify_sram_dwr_cmd(|w| {
-            w.set_cache_sram_usr_wr_cmd_bitlen(U32::from(write.last_bit()))
-                .set_cache_sram_usr_wr_cmd_value(write.value());
-        });
+        // A memory without a mapped write leaves the write's command word
+        // as it is: its enable above is cleared.
+        if let Some(write) = write {
+            words.modify_sram_dwr_cmd(|w| {
+                w.set_cache_sram_usr_wr_cmd_bitlen(U32::from(write.last_bit()))
+                    .set_cache_sram_usr_wr_cmd_value(write.value());
+            });
+        }
         words.modify_ctrl1(|w| {
             w.set_ar_splice_en().set_aw_splice_en();
         });

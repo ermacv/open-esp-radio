@@ -6,7 +6,7 @@ use oer_chips_esp32s31_pac::{
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
 use oer_chips_esp32s31_testing_models::regions;
-use oer_portable_command_port::{MappedCommand, Opcode};
+use oer_portable_command_port::{MappedCommand, MappedWrite, Opcode};
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{AsWritten, JournalBlock, JournalLog};
 
@@ -108,11 +108,33 @@ const ACCESS: MappedAccess = MappedAccess {
         opcode: Opcode::constant::<16, 0x0000>(),
         dummy: Dummy::constant::<34>(),
     },
-    write: MappedCommand {
+    write: MappedWrite::Command(MappedCommand {
         opcode: Opcode::constant::<16, 0x8080>(),
         dummy: Dummy::constant::<16>(),
-    },
+    }),
 };
+
+#[test]
+fn a_memory_without_a_mapped_write_clears_the_write_and_keeps_its_command_word() {
+    for fill in [0, u32::MAX] {
+        let (log, memory) = journal(fill);
+        let found = words(&log, memory).read_sram_dwr_cmd();
+        PsramController::new(words(&log, memory)).configure_cache_access(&MappedAccess {
+            write: MappedWrite::None,
+            ..ACCESS
+        });
+        let view = words(&log, memory);
+        let sctrl = view.read_cache_sctrl();
+        assert!(!sctrl.cache_sram_usr_wcmd() && !sctrl.usr_wr_sram_dummy());
+        assert_eq!(sctrl.sram_wdummy_cyclelen().get(), 0);
+        assert!(sctrl.cache_sram_usr_rcmd(), "the read is kept");
+        assert_eq!(
+            view.read_sram_dwr_cmd(),
+            found,
+            "the write's command word as found"
+        );
+    }
+}
 
 #[test]
 fn a_direction_without_dummy_cycles_and_a_shorter_address_are_written_as_given() {

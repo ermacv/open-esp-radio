@@ -256,8 +256,8 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
     );
     assert!(
         output.contains(
-            "write: MappedCommand {\nopcode: Opcode::constant::<16, 0x8080>(),\n\
-             dummy: Dummy::constant::<2>(),\n}"
+            "write: MappedWrite::Command(MappedCommand {\nopcode: Opcode::constant::<16, 0x8080>(),\n\
+             dummy: Dummy::constant::<2>(),\n})"
         ),
         "{output}"
     );
@@ -281,6 +281,22 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
         output.contains("mr2_density: match super::registers::mr2::DENSITY.place(5) {"),
         "{output}"
     );
+}
+
+#[test]
+fn a_memory_without_a_mapped_write_renders_none_for_it() {
+    let output = load(&format!(
+        "{TYPE}{}",
+        MAPPED.replace(
+            "write = { name = \"SYNC_WRITE\", opcode = { bits = 16, value = 0x8080 }, dummy = 2 }\n",
+            ""
+        )
+    ))
+    .expect("the device loads")
+    .render()
+    .expect("the device renders");
+    assert!(output.contains("write: MappedWrite::None,"), "{output}");
+    assert!(!output.contains("MappedWrite::Command"), "{output}");
 }
 
 #[test]

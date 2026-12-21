@@ -126,7 +126,9 @@ struct MappedEntry {
     mode: ModeEntry,
     address_bits: u32,
     read: MappedCommandEntry,
-    write: MappedCommandEntry,
+    /// Absent for a memory the cache only reads.
+    #[serde(default)]
+    write: Option<MappedCommandEntry>,
     sources: Vec<String>,
 }
 
@@ -394,7 +396,7 @@ impl Device {
             if mapped.address_bits == 0 || mapped.address_bits > ADDRESS_BITS {
                 return Err(Error::new(&identity, "its address is 1 to 32 bits"));
             }
-            for direction in [&mapped.read, &mapped.write] {
+            for direction in core::iter::once(&mapped.read).chain(&mapped.write) {
                 let identity = format!("{name}.{}", direction.name);
                 if !names::valid(&direction.name) || !commands.insert(direction.name.as_str()) {
                     return Err(Error::new(
@@ -663,7 +665,10 @@ fn render_mapped(output: &mut String, mapped: &MappedEntry) {
         )
     };
     let read = command(&mapped.read);
-    let write = command(&mapped.write);
+    let write = match &mapped.write {
+        Some(write) => format!("MappedWrite::Command({})", command(write)),
+        None => "MappedWrite::None".to_owned(),
+    };
     let mode = match mapped.mode {
         ModeEntry::OctalDdr => "Mode::OctalDdr",
     };
@@ -671,15 +676,21 @@ fn render_mapped(output: &mut String, mapped: &MappedEntry) {
         "/// How a cache-side port reaches the device's memory.\n\
          pub mod mapped {\n\
          use oer_portable_bounded::Index;\n\
-         use oer_portable_command_port::{Dummy, MappedAccess, MappedCommand, Mode, Opcode};\n\n",
+         use oer_portable_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Mode, Opcode};\n\n",
     );
-    crate::line(
-        output,
-        format_args!(
-            "/// The read `{}` and the write `{}`.",
-            mapped.read.name, mapped.write.name
+    match &mapped.write {
+        Some(write) => crate::line(
+            output,
+            format_args!(
+                "/// The read `{}` and the write `{}`.",
+                mapped.read.name, write.name
+            ),
         ),
-    );
+        None => crate::line(
+            output,
+            format_args!("/// The read `{}`; no mapped write.", mapped.read.name),
+        ),
+    }
     names::push_doc(output, &mapped.description, "");
     crate::line(
         output,

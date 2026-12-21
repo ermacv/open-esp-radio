@@ -4,7 +4,9 @@
 use std::vec::Vec;
 
 use oer_portable_bounded::Index;
-use oer_portable_command_port::{AddressPhase, Data, Dummy, Mode, Opcode, Transaction};
+use oer_portable_command_port::{
+    AddressPhase, Data, Dummy, MappedWrite, Mode, Opcode, Transaction,
+};
 
 use super::*;
 
@@ -126,12 +128,15 @@ fn the_250_mhz_row_agrees_with_the_mapped_access_and_the_mode_registers() {
     let speed = speeds::MHZ_250;
     assert_eq!(speed.mode_register_read, Dummy::constant::<16>());
     let access = mapped::access(speed.sync_read, speed.sync_write);
+    let MappedWrite::Command(write) = access.write else {
+        panic!("the die takes mapped writes");
+    };
     assert_eq!(
-        (access.read.opcode.value(), access.write.opcode.value()),
+        (access.read.opcode.value(), write.opcode.value()),
         (0x0000, 0x8080)
     );
     assert_eq!(
-        (access.read.dummy, access.write.dummy),
+        (access.read.dummy, write.dummy),
         (Dummy::constant::<34>(), Dummy::constant::<16>())
     );
     assert_eq!(access.address_last_bit.get(), 31);
