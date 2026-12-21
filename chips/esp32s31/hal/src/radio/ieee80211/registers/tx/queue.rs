@@ -174,19 +174,6 @@ pub(crate) fn acknowledge_completion<P: Placement>(
 }
 
 #[inline(always)]
-pub(crate) fn acknowledge_collision<P: Placement>(
-    registers: &mut WifiMacTxCommon<P>,
-    queue: MacTxQueueIndex,
-) {
-    match queue {
-        MacTxQueueIndex::Zero => registers.trigger_queue_state_clear_collision_queue_0(),
-        MacTxQueueIndex::One => registers.trigger_queue_state_clear_collision_queue_1(),
-        MacTxQueueIndex::Two => registers.trigger_queue_state_clear_collision_queue_2(),
-        MacTxQueueIndex::Three => registers.trigger_queue_state_clear_collision_queue_3(),
-    }
-}
-
-#[inline(always)]
 pub(crate) fn acknowledge_timeout<P: Placement>(
     registers: &mut WifiMacTxCommon<P>,
     queue: MacTxQueueIndex,

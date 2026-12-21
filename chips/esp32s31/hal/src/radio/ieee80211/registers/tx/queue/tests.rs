@@ -61,18 +61,9 @@ fn completion_acknowledge_keeps_every_sampled_event() {
 }
 
 #[test]
-fn collision_and_timeout_clears_strobe_one_queue_each() {
+fn a_timeout_clear_strobes_one_queue_each() {
     for queue in MacTxQueueIndex::ALL {
         let before = HostWords::filled(0);
-        let mut memory = before.clone();
-        {
-            let mut owners = memory.owners();
-            acknowledge_collision(&mut owners.registers.mac.wifi_mac_tx_common, queue);
-        }
-        let collision = before.changes(&memory);
-        assert_eq!(collision.len(), 1);
-        assert_eq!(collision[0].2, 1 << queue.get());
-
         let mut memory = before.clone();
         {
             let mut owners = memory.owners();
@@ -80,7 +71,6 @@ fn collision_and_timeout_clears_strobe_one_queue_each() {
         }
         let timeout = before.changes(&memory);
         assert_eq!(timeout.len(), 1);
-        assert_eq!(timeout[0].1, collision[0].1);
         assert_eq!(timeout[0].2, 1 << (16 + queue.get()));
     }
 }

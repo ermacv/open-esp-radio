@@ -8,17 +8,15 @@ use crate::layouts::{DmaRef, WifiTxDmaDescriptor};
 
 use core::marker::PhantomData;
 
-use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
 use crate::types::{MacPlcpRate as PlcpRate, MacRtsRate as RtsRate};
 use oer_chips_esp32s31_pac::wifi_mac::{
     control_n::PlcpFormat, length_control::TxopListSelect, plcp1::VectorFormat,
 };
 use oer_portable_bounded::bits::U32;
-use oer_portable_memory::{HardwareOwnedTxDma, PreparedTxDma};
 
 use crate::radio::ieee80211::registers::{
     MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
-    WifiDescriptorAddressLow, WifiRadioRegisters,
+    WifiRadioRegisters,
 };
 
 mod quantities;
@@ -27,8 +25,6 @@ pub use quantities::{
     MacHeSpatialReuse, MacHtLength, MacLegacyLength, MacTxDescriptorCount, MacTxKey,
     MacTxPowerCode, MacTxTimeout,
 };
-
-const DESCRIPTOR_ADDRESS_LOW_MASK: u32 = WifiDescriptorAddressLow::MAX;
 
 /// Read-only state of one ordinary hardware TX queue.
 ///
@@ -141,34 +137,6 @@ pub struct MacTxPtiProgram {
     pub pti_0: MacPti,
     pub pti_3: MacPti,
     pub count: MacTxPtiCount,
-}
-
-/// Why a queue was not prepared for a chain. Whatever the reason, its chain
-/// stays with its owner: nothing was handed to the hardware.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacTxPrepareRefused {
-    /// The queue still runs a chain; nothing was written. Its completion
-    /// frees it.
-    QueueActive,
-    /// A retry does not change the answer.
-    Fault(MacTxPrepareFault),
-}
-
-/// A refusal of a chain that no later attempt changes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacTxPrepareFault {
-    /// The queue names another chain, at this address: it was prepared for
-    /// that one since, or the hardware reads back something else. Nothing
-    /// was started.
-    ChainNotNamed { named: u32 },
-}
-
-/// Whether a program's descriptor address names the authority's chain.
-fn tx_descriptor_head_matches(
-    authority_head: DmaRef<WifiTxDmaDescriptor>,
-    descriptor_address_low: u32,
-) -> bool {
-    descriptor_address_low == authority_head.address().get() & DESCRIPTOR_ADDRESS_LOW_MASK
 }
 
 /// The preamble of a DSSS or CCK PPDU, as `oer_protocols_ieee80211_wire`'s
@@ -878,13 +846,6 @@ impl MacHtAmpduCompletionObservation {
     }
 }
 
-/// Hardware edge which must precede reuse of one TX descriptor chain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacTxDetachReason {
-    Collision,
-    Completed,
-}
-
 /// The fixed settle of a queue's abort, between forcing CCA and the
 /// queue's detach.
 ///
@@ -906,49 +867,10 @@ pub enum MacTxAbortOutcome<T> {
     Aborted(T),
 }
 
-/// A queue's proof that it let its chain go, which a storage's release
-/// takes: a detach names the descriptor the queue held, which the storage
-/// confirms is its own; an abort ([`MacTxQueueAborted`]) disabled the queue
-/// that held the storage's published chain and reads no address back.
-pub trait MacTxQueueReleased: sealed::Released {
-    /// The release of the chain whose head is `descriptor_head`, or the
-    /// detached queue's other chain.
-    fn releases(&self, descriptor_head: u32) -> Result<(), ForeignChain>;
-}
-
-/// A detached queue held a chain whose head is not the storage's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ForeignChain;
-
-mod sealed {
-    pub trait Released {}
-}
-
-impl sealed::Released for MacTxQueueDetached<'_> {}
-impl MacTxQueueReleased for MacTxQueueDetached<'_> {
-    fn releases(&self, descriptor_head: u32) -> Result<(), ForeignChain> {
-        if self.confirms_descriptor_head(descriptor_head) {
-            Ok(())
-        } else {
-            Err(ForeignChain)
-        }
-    }
-}
-
-impl sealed::Released for MacTxQueueAborted<'_> {}
-impl MacTxQueueReleased for MacTxQueueAborted<'_> {
-    /// The abort holds the queue the storage published to: no address is
-    /// read back, and nothing is left to confirm.
-    fn releases(&self, _descriptor_head: u32) -> Result<(), ForeignChain> {
-        Ok(())
-    }
-}
-
 /// Proof that an abort disabled one queue while it was still valid, so the
 /// queue no longer owns its TX chain.
 ///
-/// It borrows the register owner, as [`MacTxQueueDetached`] does, and is
-/// made only by [`WifiRadioRegisters::abort_mac_tx`]. It carries no
+/// It borrows the register owner and is made only by [`WifiRadioRegisters::abort_mac_tx`]. It carries no
 /// descriptor address: the abort reads none back to decide.
 pub struct MacTxQueueAborted<'registers> {
     _registers: PhantomData<&'registers mut ()>,
@@ -976,55 +898,6 @@ pub enum MacTxAbortCause {
     /// The caller gave up on the queue: the air can hold it past its
     /// programmed timeout without that edge, so the abort needs none.
     Forced,
-}
-
-/// Result of one finite queue-detach transaction.
-#[derive(Debug, Eq, PartialEq)]
-pub enum MacTxDetachOutcome<T> {
-    /// The requested collision edge was not pending.
-    NoEvent,
-    /// The abort found VALID already clear and no proof the queue let go:
-    /// it keeps its descriptors until its completion ends them.
-    OnAir,
-    /// The edge existed, but queue disable/invalid readback did not converge.
-    Failed,
-    /// Queue ownership was returned and the callback consumed its proof.
-    Detached(T),
-}
-
-/// Non-forgeable proof that one hardware queue no longer owns its TX chain.
-///
-/// The value borrows the register owner, so it cannot be retained while that
-/// same owner starts another queue transaction. Its fields and target
-/// constructor remain private to this crate; safe production code can obtain
-/// it only from [`WifiRadioRegisters::with_detached_mac_tx`]. Validation builds
-/// additionally expose an isolated model constructor for compiled probes.
-pub struct MacTxQueueDetached<'registers> {
-    descriptor_address_low: u32,
-    _registers: PhantomData<&'registers mut ()>,
-}
-
-impl MacTxQueueDetached<'_> {
-    fn from_descriptor_address_low(descriptor_address_low: u32) -> Self {
-        Self {
-            descriptor_address_low,
-            _registers: PhantomData,
-        }
-    }
-
-    /// Check that the detached queue referenced this descriptor chain.
-    pub const fn confirms_descriptor_head(&self, descriptor_head: u32) -> bool {
-        self.descriptor_address_low == descriptor_head & DESCRIPTOR_ADDRESS_LOW_MASK
-    }
-
-    /// Construct a detach edge in a native model with no asynchronous DMA.
-    #[cfg(any(test, feature = "test-support"))]
-    pub const fn new_model(descriptor_head: u32) -> Self {
-        Self {
-            descriptor_address_low: descriptor_head & DESCRIPTOR_ADDRESS_LOW_MASK,
-            _registers: PhantomData,
-        }
-    }
 }
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
@@ -1098,113 +971,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         vectors.modify_pti(bank, |w| {
             w.set_count(program.count.field());
         });
-    }
-
-    /// Prepare one legacy queue whose descriptor chain is retained by `dma`.
-    pub fn prepare_bound_legacy_mac_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacLegacyTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.begin_mac_tx(queue)?;
-        self.write_legacy_mac_tx(queue, dma.descriptor_head(), program);
-        queue::configure_protection(
-            &mut self.mac.wifi_mac_tx_queue_control,
-            queue,
-            program.control().protection,
-        );
-        Ok(())
-    }
-
-    /// Prepare one HT queue whose descriptor chain is retained by `dma`.
-    pub fn prepare_bound_ht_mac_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHtTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.begin_mac_tx(queue)?;
-        self.write_ht_mac_tx(queue, dma.descriptor_head(), program);
-        queue::configure_protection(
-            &mut self.mac.wifi_mac_tx_queue_control,
-            queue,
-            program.control().protection,
-        );
-        Ok(())
-    }
-
-    /// Prepare one HE queue whose descriptor chain is retained by `dma`.
-    pub fn prepare_bound_he_mac_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHeTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.begin_mac_tx(queue)?;
-        self.write_he_mac_tx(queue, dma.descriptor_head(), program);
-        queue::configure_protection(
-            &mut self.mac.wifi_mac_tx_queue_control,
-            queue,
-            program.control().protection,
-        );
-        Ok(())
-    }
-
-    /// Hand `publication`'s chain to the hardware and start `queue`.
-    ///
-    /// The chain stays with its owner until the queue is seen to name it, in
-    /// this one exclusive call: a queue prepared for another chain since
-    /// refuses, and nothing is started. `handed_over` runs after that check
-    /// and before the hardware can complete the queue, for the owner to
-    /// publish its software state.
-    pub fn start_bound_mac_tx<D: CommitTxDma>(
-        &mut self,
-        publication: D,
-        queue: MacTxQueueIndex,
-        handed_over: impl FnOnce(),
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.prepared_chain(&publication, queue)?;
-        handed_over();
-        publication.commit(|started| self.start_prepared_mac_tx(started, queue));
-        Ok(())
-    }
-
-    /// Whether the queue names `dma`'s chain.
-    fn prepared_chain(
-        &self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-    ) -> Result<(), MacTxPrepareRefused> {
-        let named = self
-            .mac
-            .wifi_mac_tx_queue_control
-            .read_control_n(queue::bank(queue))
-            .descriptor_address_low()
-            .get();
-        if tx_descriptor_head_matches(dma.descriptor_head(), named) {
-            Ok(())
-        } else {
-            Err(MacTxPrepareRefused::Fault(
-                MacTxPrepareFault::ChainNotNamed { named },
-            ))
-        }
-    }
-
-    /// The idle check and `hal_mac_tx_config_timeout` of one ordinary queue,
-    /// before any vector write.
-    ///
-    /// SOURCE: complete hal_mac_tx_config_timeout. This precedes every
-    /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
-    fn begin_mac_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxPrepareRefused> {
-        let control_state = self
-            .mac
-            .wifi_mac_tx_queue_control
-            .read_control_n(queue::bank(queue));
-        if control_state.enable() || control_state.valid() {
-            return Err(MacTxPrepareRefused::QueueActive);
-        }
-        Ok(())
     }
 
     /// `hal_mac_tx_config_timeout`: the queue's timeout, before any vector
@@ -1742,23 +1508,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.publish_packet_pti(queue, parameters.queue);
     }
 
-    pub(crate) fn start_prepared_mac_tx(
-        &mut self,
-        _hardware_owned: &impl HardwareOwnedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-    ) {
-        oer_portable_riscv::fence();
-        // SOURCE: publication prefix of `libpp[hal_mac_tx.o]::hal_mac_txq_enable` offsets 0x00..0x1e, before libpp[lmac.o]::GetAccess. It reads the
-        // already prepared CONTROL word and ORs only ENABLE|VALID before
-        // writing it back. In particular, it does not reconstruct PLCP0 from
-        // the caller's earlier software image: formatter leaves may have
-        // changed control fields after the initial PLCP0 publication.
-        // The remaining vendor body updates access/HE bookkeeping and
-        // statistics; equivalence of this prefix does not cover that body.
-        queue::publish_queue(&mut self.mac.wifi_mac_tx_queue_control, queue);
-        oer_portable_riscv::fence();
-    }
-
     pub fn take_mac_tx_completion(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1910,9 +1659,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
     /// protection writes), then the publication prefix of
-    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`, as
-    /// [`Self::prepare_bound_legacy_mac_tx`] and
-    /// [`Self::start_bound_mac_tx`] do without their checks.
+    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`.
     pub fn start_chain_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1949,7 +1696,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ///
     /// SOURCE: `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
     /// completion; the read of the two bits is this HAL's observation of the
-    /// disable, as [`Self::with_detached_mac_tx`] has it.
+    /// disable.
     pub fn detach_completed_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
@@ -1961,47 +1708,6 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             return Err(MacTxDetachStuck);
         }
         Ok(())
-    }
-
-    /// Execute one detach transaction and consume its proof before allowing
-    /// this register owner to be borrowed for another queue operation.
-    pub fn with_detached_mac_tx<'registers, R>(
-        &'registers mut self,
-        queue: MacTxQueueIndex,
-        reason: MacTxDetachReason,
-        detached: impl FnOnce(MacTxQueueDetached<'registers>) -> R,
-    ) -> MacTxDetachOutcome<R> {
-        let common = &mut self.mac.wifi_mac_tx_common;
-        let queue_control = &mut self.mac.wifi_mac_tx_queue_control;
-        let descriptor_address_low = queue_control
-            .read_control_n(queue::bank(queue))
-            .descriptor_address_low()
-            .get();
-        match reason {
-            MacTxDetachReason::Collision => {
-                if !queue::collision_pending(common, queue) {
-                    return MacTxDetachOutcome::NoEvent;
-                }
-                // SOURCE: complete `libpp[lmac.o]::lmacProcessCollisions`
-                // reaches disable before clearing the collision edge.
-                queue::disable_queue(queue_control, queue);
-                oer_portable_riscv::fence();
-                queue::acknowledge_collision(common, queue);
-            }
-            MacTxDetachReason::Completed => {
-                // A completion edge was consumed separately before this
-                // transaction. Disable is still required even if hardware
-                // already cleared ENABLE|VALID while completing the PPDU.
-                queue::disable_queue(queue_control, queue);
-            }
-        }
-        oer_portable_riscv::fence();
-        if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
-            return MacTxDetachOutcome::Failed;
-        }
-        MacTxDetachOutcome::Detached(detached(MacTxQueueDetached::from_descriptor_address_low(
-            descriptor_address_low,
-        )))
     }
 }
 

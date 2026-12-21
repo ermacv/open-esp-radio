@@ -434,7 +434,9 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
             assert_eq!(bench.end(QUEUE), Ending::OnAir, "{name}: still nothing");
             assert_eq!(bench.raised.0, 1, "{name}: raised once");
             // The MAC's reset ends it aborted.
-            bench.air.reset(&MacStopReset::for_host_model().transmit);
+            bench
+                .air
+                .ended_by_reset(&MacStopReset::for_host_model().transmit);
             let Ending::Settled(9, observation) = bench.end(QUEUE) else {
                 panic!("{name}: the reset's end settles")
             };
@@ -491,7 +493,9 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
         assert_eq!(bench.raised.0, 1);
         assert_eq!(bench.air.anomaly(QUEUE), Some(TxAnomaly::DetachStuck));
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(6));
-        bench.air.reset(&MacStopReset::for_host_model().transmit);
+        bench
+            .air
+            .ended_by_reset(&MacStopReset::for_host_model().transmit);
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(6));
     });
 }
@@ -525,7 +529,9 @@ fn the_reset_ends_a_sending_chain_aborted_and_keeps_an_ended_one() {
                 panic!("ended")
             };
         }
-        bench.air.reset(&MacStopReset::for_host_model().transmit);
+        bench
+            .air
+            .ended_by_reset(&MacStopReset::for_host_model().transmit);
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(1));
         assert_eq!(bench.air_is(second), AirIs::Ended(2));
         let Ending::Settled(1, first) = bench.end(QUEUE) else {

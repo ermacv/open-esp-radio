@@ -67,7 +67,7 @@ fn mac(cx: &mut Cx<'_>) -> Result<(service::MacCounters, service::DecodeCounters
 
 /// A window of `millis`: its counts, the signal of the sender's single
 /// units and the foreign units it named.
-fn window(
+pub(crate) fn window(
     cx: &mut Cx<'_>,
     millis: u32,
 ) -> Result<(service::Counts, service::Signal, Vec<service::ForeignUnit>), Failure> {

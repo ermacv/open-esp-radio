@@ -187,3 +187,24 @@ fn a_rewrite_lends_the_mpdu_and_leaves_the_entry_and_the_control_word() {
     assert_eq!(installation.buffers.at[0].entry, entry);
     assert_eq!(words(&installation), before);
 }
+
+#[test]
+fn a_buffer_s_bytes_are_its_entry_its_mpdu_and_its_tail_as_they_lie() {
+    let mut installation = installation();
+    let second = Index::<COUNT>::residue(1);
+    installation.lay(second, TxMic::Ccmp128, frame(3));
+    installation.mpdu(second)[0] = 9;
+    let bytes = installation.bytes(second);
+    assert_eq!(bytes.entry, &installation.buffers.at[1].entry);
+    assert_eq!(bytes.mpdu[0], 9);
+    assert_eq!(bytes.mpdu[1..MPDU], [3; MPDU - 1]);
+    // The MIC's room after the MPDU is zeroed by the lay; the rest of the
+    // room is the writer's.
+    assert_eq!(bytes.mpdu[MPDU..MPDU + 8], [0; 8]);
+    assert_eq!(bytes.mpdu[MPDU + 12..], [0xee; BYTES - MPDU - 12]);
+    assert_eq!(bytes.tail, &[0; TX_TAIL_BYTES]);
+    // Another buffer's bytes are its own: untouched.
+    let first = installation.bytes(Index::FIRST);
+    assert_eq!(first.mpdu, &[0; BYTES]);
+    assert_eq!(first.entry, &[0; 8]);
+}

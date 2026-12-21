@@ -414,6 +414,7 @@ pub(crate) enum Answer {
     Sent(service::Sent),
     SentOne(service::SentOne),
     Bursted(service::Bursted),
+    KeyedSent(service::KeyedSent),
 }
 
 impl From<service::LevelRestarted> for Answer {
@@ -476,6 +477,12 @@ impl From<service::SentOne> for Answer {
     }
 }
 
+impl From<service::KeyedSent> for Answer {
+    fn from(answer: service::KeyedSent) -> Self {
+        Self::KeyedSent(answer)
+    }
+}
+
 impl From<service::Bursted> for Answer {
     fn from(answer: service::Bursted) -> Self {
         Self::Bursted(answer)
@@ -498,6 +505,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Targeted(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::SentOne(answer) => frame.write(answer),
+            Self::KeyedSent(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -734,6 +742,7 @@ fn refuse(
         SenderCommand::Round(_) => answer(identity, || service::Sent::Refused(refusal)),
         SenderCommand::Single(_) => answer(identity, || service::SentOne::Refused(refusal)),
         SenderCommand::Burst(_) => answer(identity, || service::Bursted::Refused(refusal)),
+        SenderCommand::Keyed(_) => answer(identity, || service::KeyedSent::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal));
         }
@@ -893,7 +902,7 @@ async fn worker(
         mac_irq.publish_mac_interrupt_mask(
             oer_chips_esp32s31_hal::radio::ieee80211::init::MAC_STATION_INTERRUPT_MASK,
         );
-        let (frames, ordinary) = transmit::prepare(&sources)?;
+        let sender = transmit::prepare(&mut sources, queues)?;
         Ok((
             (
                 open,
@@ -906,12 +915,10 @@ async fn worker(
             clocks_on,
             ring,
             enabled,
-            queues,
             mac_irq,
             power_irq,
             station,
-            frames,
-            ordinary,
+            sender,
         ))
     };
     let (
@@ -921,12 +928,10 @@ async fn worker(
         clocks_on,
         mut ring,
         enabled,
-        queues,
         mut mac_irq,
         _power_irq,
         station,
-        frames,
-        mut ordinary,
+        mut sender,
     ) = match up.await {
         Ok(up) => up,
         Err((phase, index)) => {
@@ -1000,6 +1005,47 @@ async fn worker(
             SenderCommand::Burst(_) if matches!(steps, Steps::Failed) => {
                 answer(id, || service::Bursted::Refused(Refusal::StepFailed));
             }
+            SenderCommand::Keyed(_) if matches!(steps, Steps::Failed) => {
+                answer(id, || service::KeyedSent::Refused(Refusal::StepFailed));
+            }
+            SenderCommand::Keyed(request) => {
+                let Some(peer) = receiver else {
+                    answer(id, || service::KeyedSent::Refused(Refusal::NoReceiver));
+                    continue;
+                };
+                if !service::SINGLE_LENGTHS.contains(&request.length) {
+                    answer(id, || {
+                        service::KeyedSent::Refused(Refusal::LengthOutOfRange)
+                    });
+                    continue;
+                }
+                let sent = apart!(sender.keyed(
+                    &mut access,
+                    &timer,
+                    transmit::Data {
+                        addresses: transmit::Addresses {
+                            receiver: peer,
+                            transmitter: station,
+                            bssid: peer,
+                        },
+                        length: usize::from(request.length),
+                        sequence: 0,
+                        rate: service::Rate::Ofdm6M,
+                    },
+                    request.frames,
+                    &mut sequence,
+                ));
+                match sent {
+                    Ok(sent) => answer(id, || sent),
+                    Err((phase, index)) => {
+                        answer(id, || {
+                            service::KeyedSent::Failed(service::Failure { phase, index })
+                        });
+                        // The frame may still be the hardware's.
+                        steps = Steps::Failed;
+                    }
+                }
+            }
             SenderCommand::Burst(request) => {
                 let Some(peer) = receiver else {
                     answer(id, || service::Bursted::Refused(Refusal::NoReceiver));
@@ -1019,53 +1065,52 @@ async fn worker(
                     }
                     let sent = match request.to {
                         service::To::Receiver { length } => {
-                            transmit::single(
-                                &frames,
-                                &mut ordinary,
-                                &mut access,
-                                transmit::Data {
-                                    addresses: transmit::Addresses {
-                                        receiver: peer,
-                                        transmitter: station,
-                                        bssid: peer,
+                            sender
+                                .single(
+                                    &mut access,
+                                    transmit::Data {
+                                        addresses: transmit::Addresses {
+                                            receiver: peer,
+                                            transmitter: station,
+                                            bssid: peer,
+                                        },
+                                        length: usize::from(length),
+                                        sequence: next(&mut sequence),
+                                        rate: request.rate,
                                     },
-                                    length: usize::from(length),
-                                    sequence: next(&mut sequence),
-                                    rate: request.rate,
-                                },
-                                &timer,
-                            )
-                            .await
+                                    &timer,
+                                )
+                                .await
                         }
                         service::To::ProbeRequest { length } => {
-                            transmit::probe_request(
-                                &frames,
-                                &mut ordinary,
-                                &mut access,
-                                station,
-                                usize::from(length),
-                                next(&mut sequence),
-                                &timer,
-                            )
-                            .await
+                            sender
+                                .probe_request(
+                                    &mut access,
+                                    station,
+                                    usize::from(length),
+                                    next(&mut sequence),
+                                    &timer,
+                                )
+                                .await
                         }
                     };
                     match sent {
                         Ok(end) => {
                             ended = ended.saturating_add(1);
-                            acknowledged = acknowledged.saturating_add(u16::from(end.status == 0));
+                            acknowledged = acknowledged.saturating_add(u16::from(matches!(
+                                end,
+                                service::FrameEnd::Acknowledged | service::FrameEnd::Sent
+                            )));
+                            // Given back by the hardware's timeout: the
+                            // burst goes on with the next frame.
+                            reclaimed = reclaimed.saturating_add(u16::from(
+                                end == service::FrameEnd::ContentionLimit,
+                            ));
                         }
-                        Err(failed) => match transmit::frame_after(failed) {
-                            // Taken back by the queue's abort: the burst
-                            // goes on with the next frame.
-                            transmit::Frame::Reclaimed => {
-                                reclaimed = reclaimed.saturating_add(1);
-                            }
-                            transmit::Frame::Held => {
-                                failure = Some(failed);
-                                break;
-                            }
-                        },
+                        Err(failed) => {
+                            failure = Some(failed);
+                            break;
+                        }
                     }
                 }
                 match failure {
@@ -1093,27 +1138,24 @@ async fn worker(
                     answer(id, || service::SentOne::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
-                match transmit::single(
-                    &frames,
-                    &mut ordinary,
-                    &mut access,
-                    transmit::Data {
-                        addresses: transmit::Addresses {
-                            receiver: peer,
-                            transmitter: station,
-                            bssid: peer,
+                match sender
+                    .single(
+                        &mut access,
+                        transmit::Data {
+                            addresses: transmit::Addresses {
+                                receiver: peer,
+                                transmitter: station,
+                                bssid: peer,
+                            },
+                            length: usize::from(request.length),
+                            sequence: next(&mut sequence),
+                            rate: service::Rate::Ofdm6M,
                         },
-                        length: usize::from(request.length),
-                        sequence: next(&mut sequence),
-                        rate: service::Rate::Ofdm6M,
-                    },
-                    &timer,
-                )
-                .await
+                        &timer,
+                    )
+                    .await
                 {
-                    Ok(ended) => answer(id, || service::SentOne::Ended {
-                        status: ended.status,
-                    }),
+                    Ok(end) => answer(id, || service::SentOne::Ended { end }),
                     Err((phase, index)) => {
                         answer(id, || {
                             service::SentOne::Failed(service::Failure { phase, index })
@@ -1138,8 +1180,7 @@ async fn worker(
                 // written into the task's place (tasks/676).
                 let sent = apart!(amsdu::series(
                     amsdu::AmsduParts {
-                        frames: &frames,
-                        ordinary: &mut ordinary,
+                        sender: &mut sender,
                         station,
                         peer,
                         rounds: request.rounds,
@@ -1168,7 +1209,7 @@ async fn worker(
                                 round: stop.round,
                                 tag: stop.tag,
                                 micros,
-                                bound_millis: transmit::COMPLETION_MS,
+                                bound_millis: transmit::BOUND_MS,
                                 queue: transmit::queue_state(&mut access),
                             })
                         });
@@ -1181,16 +1222,16 @@ async fn worker(
             }
             SenderCommand::Stop(_) => {
                 let began = EmbassyClock.now();
-                let _stopped = stop(
+                let (_reset, transmit_reset, _parts, _place) = stop(
                     open.radio(),
                     &mut access,
                     &mut mac_irq,
                     &clocks_on,
                     ring,
                     enabled,
-                    queues,
                     cycles,
                 );
+                sender.retire(&mut access, &timer, transmit_reset);
                 let micros = u32::try_from(
                     EmbassyClock
                         .now()

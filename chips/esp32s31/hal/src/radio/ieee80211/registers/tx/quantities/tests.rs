@@ -3,11 +3,19 @@
 use super::*;
 
 #[test]
-fn a_legacy_length_is_the_mpdu_and_its_fcs() {
-    assert_eq!(MacLegacyLength::of_mpdu(Length::<2304>::ZERO).get(), 4);
+fn a_legacy_length_is_the_mpdu_its_mic_and_its_fcs() {
+    use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
     assert_eq!(
-        MacLegacyLength::of_mpdu(Length::<2304>::constant::<2304>()).get(),
-        2308
+        MacLegacyLength::of_psdu(TxPsdu::of(Length::<2304>::ZERO, TxMic::None)).get(),
+        4
+    );
+    assert_eq!(
+        MacLegacyLength::of_psdu(TxPsdu::of(
+            Length::<2304>::constant::<2304>(),
+            TxMic::Ccmp128
+        ))
+        .get(),
+        2316
     );
 }
 

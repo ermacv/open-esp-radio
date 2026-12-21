@@ -28,13 +28,11 @@ pub use crate::radio::ieee80211::registers::{
     MacRxHangStatistics, MacRxHangStatisticsDelta, MacRxLane, MacRxPrimaryStatistics,
     MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot, MacSppMode, MacStaApReceivePlan,
     MacStaPolicyMode, MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachOutcome,
-    MacTxDetachReason, MacTxDetachStuck, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxPowerPair,
-    MacTxPowerTable, MacTxPrepareFault, MacTxPrepareRefused, MacTxProgram, MacTxProtection,
-    MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached, MacTxQueueIndex,
-    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueReleased, MacTxQueueSettings,
-    MacTxStatisticsSnapshot, MacTxTimeout, RxBlockAckEntrySnapshot, StaTbttSchedule,
-    TxBlockAckPayload,
+    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxFlow,
+    MacTxKey, MacTxPowerCode, MacTxPowerPair, MacTxPowerTable, MacTxProgram, MacTxProtection,
+    MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxQueueOwnership,
+    MacTxQueuePending, MacTxQueueSettings, MacTxStatisticsSnapshot, MacTxTimeout,
+    RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
 };
 
 /// The generated names the HAL's public functions and fields take, under

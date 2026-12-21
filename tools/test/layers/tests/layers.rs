@@ -5795,15 +5795,14 @@ const PHY_DRIVER: &str = "the PHY under one owner: to the PHY driver, with the P
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 361, WIFI_DMA),
+    ("radio/ieee80211/dma/descriptor.rs", 320, WIFI_DMA),
     ("radio/ieee80211/dma/receive.rs", 831, RX_RING_ATOMS),
     (
         "radio/ieee80211/dma/transmit.rs",
-        257,
+        315,
         TX_INSTALLATION_ATOMS,
     ),
     ("radio/ieee80211/dma/space.rs", 86, WIFI_DMA),
-    ("radio/ieee80211/dma/tx_storage.rs", 541, WIFI_DMA),
     ("radio/phy/i2c.rs", 206, PHY_DRIVER),
     ("radio/phy/i2c/commands.rs", 522, PHY_DRIVER),
 ];
@@ -5954,11 +5953,6 @@ fn trait_object(word: &str) -> bool {
 /// list only shrinks.
 const TRAIT_OBJECTS: &[(&str, usize, &str)] = &[
     // Product code: each goes with a generic parameter or an enum.
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        2,
-        "chips/esp32s31/hal: `&mut dyn FnMut(&[u8])` of `read_chain`, removed by transmit",
-    ),
     (
         "chips/esp32s31/platform/runtime/src/sampler.rs",
         1,
@@ -7003,7 +6997,6 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ),
     ("protocols/network/core/src/owner.rs", BY_PUMP),
     ("portable/memory/src/waking_spsc", CORRECT),
-    ("portable/memory/src/pinned_tx", BY_TRANSMIT),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/dma/receive",
         BY_RECEIVE,
@@ -7194,7 +7187,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         2,
         BY_EXCEPTION_PATH,
     ),
-    ("portable/memory/src/pinned_tx.rs", 2, BY_TRANSMIT),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs",
         2,
@@ -7209,11 +7201,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs::_hart1", 1, BY_PUMP),
     ("chips/esp32s31/app/src/lib.rs::_note", 1, BY_PUMP),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs::_leaked",
-        1,
-        BY_TRANSMIT,
-    ),
     (
         "chips/esp32s31/hal/src/radio/ieee80211/registers/he/ofdma.rs::_initial",
         1,
@@ -7487,11 +7474,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// `Quarantin…`, `ResetRequired…`, `Unfinished…`), mentions by file. The
 /// list only shrinks.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        4,
-        BY_TRANSMIT,
-    ),
     ("chips/family/platform/executor/src/executor.rs", 2, BY_PUMP),
     ("chips/family/platform/executor/src/fault.rs", 4, BY_PUMP),
     ("chips/family/platform/executor/src/task.rs", 5, BY_PUMP),
@@ -9528,18 +9510,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "the receive ring's borrowed release: a completed unit / the receive ring's release proof: a completed unit / the receive ring's release proof: the block's reset",
     ),
     (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        "clippy::disallowed_types",
-        4,
-        "leaked lease: removed by step 12",
-    ),
-    (
-        "chips/esp32s31/hal/src/radio/ieee80211/dma/tx_storage.rs",
-        "unsafe_code",
-        2,
-        "publication token retains the initialized software-owned descriptor / start token is exposed only after the owner records hardware ownership",
-    ),
-    (
         "chips/esp32s31/hal/src/radio/phy/registers.rs",
         "dead_code",
         11,
@@ -9566,14 +9536,14 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     (
         "chips/esp32s31/hal/src/system/memory/dma_address.rs",
         "unsafe_code",
-        9,
-        "a byte of a placed region / a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / synthetic host identities are never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
+        8,
+        "a byte of a placed region / a checked layout within the consumed Placed / an address recorded from a typed one / an element of a placed table / host model addresses are recorded, never dereferenced / the checked subrange of the consumed Placed / the placed source of typed DMA addresses",
     ),
     (
         "chips/esp32s31/hal/src/system/memory/dma_static.rs",
         "unsafe_code",
-        5,
-        "the caller promises the placement / the consumed Placed proves static DMA storage / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address / the stability is the wrapped lease's",
+        3,
+        "the caller promises the placement / the placed source of the claimed value's address / the placement constructor's claim: a DMA static gives its value once, with its address",
     ),
     (
         "chips/esp32s31/hal/src/system/root.rs",
@@ -10333,12 +10303,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "portable/memory/src/lib.rs",
-        "unsafe_code",
-        5,
-        "TX prepare authority is implemented only by audited DMA owners / TX start authority is implemented only by audited DMA owners / constructor is the audited DMA-address authority boundary / constructor is the single stable-address proof boundary / implementing the stable-address invariant requires an audited pinned pool",
-    ),
-    (
-        "portable/memory/src/lib.rs",
         "clippy::arithmetic_side_effects",
         1,
         BY_TRANSMIT,
@@ -10360,12 +10324,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unsafe_code",
         5,
         "Acquire observed the immutable initialized payload / READY ends every write of the cell / exclusive reset owns the initialized retained value / one immutable value follows Release publication / the winning writer owns the unpublished cell",
-    ),
-    (
-        "portable/memory/src/pinned_tx.rs",
-        "unsafe_code",
-        8,
-        "TX slot exposes its contiguous storage to a typed lease / TX slot state machine is its Sync boundary / metadata wrapper retains the same audited stable DMA owner / network lease uniquely initializes its TX slot / radio lease proves the stable DMA backing contract / radio lease retains the pinned allocation / radio lease uniquely owns its pinned TX slot / wrapper retains the same audited stable DMA owner",
     ),
     (
         "portable/memory/src/placed.rs",

@@ -2515,15 +2515,17 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                 };
                 let began = EmbassyClock.now();
                 let stopped = receive.stop(running, hart).await;
-                let _stopped = stop_after_edge(
+                let (_reset, transmit, _parts, _place) = stop_after_edge(
                     open.radio(),
                     &mut access,
                     &clocks_on,
                     stopped.ring.into_ring(),
                     stopped.edge,
-                    queues,
                     cycles,
                 );
+                // No chain is on a transmit queue of the receiver: the
+                // reset's transmit part takes the four idle rights back.
+                transmit.retire(queues);
                 // The PHY is taken down after the MAC's stop, the sensor
                 // switched off after it.
                 drop(open);
@@ -2581,15 +2583,16 @@ async fn registered<'a, 'p, 't>(session: Session<'a, 'p, 't, '_>, resting: Resti
                     });
                     return Err(Down);
                 }
-                let (_reset, parts, place) = stop_after_edge(
+                let (_reset, transmit, parts, place) = stop_after_edge(
                     open.radio(),
                     &mut access,
                     &clocks_on,
                     ring.into_ring(),
                     edge,
-                    queues,
                     cycles,
                 );
+                // No chain is on a transmit queue of the receiver.
+                transmit.retire(queues);
                 let domain = open.radio();
                 let powered = WifiClocked::from_running(access, clocks_on).release_clocks(domain);
                 let Some(coexisting) = held.coex.take() else {
@@ -3045,15 +3048,16 @@ async fn turn<'h, 'q, 'p, 'e>(
         record: keeper_record,
         outcome: keeper_outcome,
     } = receive.stop(running, hart).await;
-    let (reset, parts, place) = stop_after_edge(
+    let (reset, transmit, parts, place) = stop_after_edge(
         open.radio(),
         &mut access,
         &clocks_on,
         ring.into_ring(),
         edge,
-        queues,
         cycles,
     );
+    // No chain is on a transmit queue of the receiver.
+    transmit.retire(queues);
     // What the keeper sent down before its end, given back up.
     if crate::receive::give_back_down(receive).is_err() {
         turns.access = Some((access, clocks_on));

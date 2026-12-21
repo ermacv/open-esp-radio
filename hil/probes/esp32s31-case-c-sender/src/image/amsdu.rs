@@ -2,17 +2,14 @@
 //! board to the receiving probe, in rounds, one frame of each of
 //! [`case_c`](crate::case_c)'s cases a round, each awaited, in the round's
 //! drawn order; counted per case and per the frame before it.
-use super::transmit::{Descriptor, Frames};
-#[cfg(not(feature = "ccmp"))]
-use super::transmit::{ORDINARY_SLOT, TIMEOUT, await_completion, start};
+use super::transmit::Sender;
 use super::{Failure, RadioAccess, Timer, service};
 #[cfg(not(feature = "ccmp"))]
 use crate::case_c::{CASES, before_index, byte, order};
 
 /// What a round borrows.
 pub(super) struct AmsduParts<'a> {
-    pub(super) frames: &'a Frames,
-    pub(super) ordinary: &'a mut Descriptor,
+    pub(super) sender: &'a mut Sender,
     pub(super) station: [u8; 6],
     pub(super) peer: [u8; 6],
     pub(super) rounds: u32,
@@ -38,7 +35,7 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 }
 
 /// The rounds, each frame awaited; per case, by the frame before it:
-/// acknowledged (status 0), ACK timeouts (status 5), other ends.
+/// acknowledged, ACK timeouts, other ends.
 /// The cases' ends are written into `cases`, the caller's place for them,
 /// emptied first (tasks/676).
 pub(super) async fn series(
@@ -66,8 +63,7 @@ async fn rounds(
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
     let AmsduParts {
-        frames,
-        ordinary,
+        sender,
         station,
         peer,
         rounds,
@@ -80,21 +76,10 @@ async fn rounds(
             let counter = case.counter(round);
             let length = case.length();
             let stop = at(round, case);
-            let lease = frames
-                .lease_frame(ORDINARY_SLOT, length, |offset| {
+            let ended = sender
+                .frame(access, timer, length, |offset| {
                     byte(case, station, peer, counter, offset)
                 })
-                .map_err(&stop)?;
-            start(
-                access,
-                ordinary,
-                lease,
-                length,
-                frames.air(service::Rate::Ofdm6M),
-                TIMEOUT,
-            )
-            .map_err(&stop)?;
-            let ended = await_completion(access, ordinary, timer)
                 .await
                 .map_err(&stop)?;
             let at = CASES.iter().position(|each| *each == case);
@@ -102,9 +87,9 @@ async fn rounds(
                 .and_then(|at| ends.get_mut(at))
                 .and_then(|row| row.get_mut(before_index(round, case)))
                 .and_then(|cell| {
-                    cell.get_mut(match ended.status {
-                        0 => 0,
-                        5 => 1,
+                    cell.get_mut(match ended {
+                        service::FrameEnd::Acknowledged => 0,
+                        service::FrameEnd::AckTimeout => 1,
                         _ => 2,
                     })
                 })

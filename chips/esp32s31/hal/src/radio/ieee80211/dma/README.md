@@ -39,14 +39,14 @@ Every table and storage is published by its DMA addresses in a
 DMA address, and the host models' `HostDma` (test support), where it is
 `HOST_ARENA_BASE` plus the field's offset. Every storage is placed
 ([`Placed`](../../dma_static.rs)): the receive ring's table is projected once
-(`RxTable::place`), its buffers are an arena over a placed static, and a TX
-storage takes its space when its placed binding is built (`pin::<S>`). The
+(`RxTable::place`), its buffers are an arena over a placed static, and a
+transmit installation takes its space when it claims its placed place
+(`TxInstallation::claim::<S>`). The
 link keeps every placed static in the DMA window and off an address with zero
 low DMA address bits (the rendered `runtime.x`), so no published address is checked
 against the window at run time; what the walker reports back (NEXT, LAST) is
 resolved against the ring. Test support supplies models of the hardware (the
-host space, the ring's model walker, the MAC's reading of a published chain,
-`CommitTxDma::read_chain`), never bypasses of these checks.
+host space, the ring's model walker), never bypasses of these checks.
 
 ## The receive ring over the arena
 
@@ -144,8 +144,7 @@ publication, acknowledgement and disable bodies. The operations have no native
 compiled vendor comparison and do not establish physical DMA quiescence or
 memory-ordering sufficiency on silicon.
 
-The [storage tests](tx_storage/tests.rs) exercise publication authority and
-its release. The chain's [tests](transmit/tests.rs) run over the MAC's
+The transmit installation's [tests](transmit/tests.rs) run over the MAC's
 registers on a journal, the transmit queues a device model
 (`registers::tx::model`). The old backend's MAC ownership tests
 (`chips/esp32s31/radio/ieee80211/backend/tests/cases/tx_ownership.rs` at the

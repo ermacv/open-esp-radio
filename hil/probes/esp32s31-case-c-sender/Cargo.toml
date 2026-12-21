@@ -6,7 +6,7 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish.workspace = true
-description = "Case C's sender: A-MSDU and provenance frames (or cell E's protected ones) to the peer it learns, on the receive ring's atoms over the radio domain it holds"
+description = "Case C's sender: A-MSDU and provenance frames (or cell E's protected ones), singles, bursts and the keyed check to the peer it learns, through the transmit book and the port's device, on the receive ring's atoms over the radio domain it holds"
 build = "build.rs"
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
@@ -38,6 +38,8 @@ oer-chips-esp32s31-hal = { path = "../../../chips/esp32s31/hal" }
 oer-chips-esp32s31-ip-i2c-ana-mst-block = { path = "../../../chips/esp32s31/ip/i2c-ana-mst/block" }
 oer-portable-mmio = { path = "../../../portable/mmio" }
 oer-chips-esp32s31-radio-phy = { path = "../../../chips/esp32s31/radio/phy" }
+oer-chips-esp32s31-radio-ieee80211-port = { path = "../../../chips/esp32s31/radio/ieee80211/port" }
+oer-chips-family-radio-ieee80211-transmit-book = { path = "../../../chips/family/radio/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-port = { path = "../../../protocols/ieee80211/contracts/port" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../../../protocols/ieee80211/core/security/cipher" }
@@ -69,10 +71,10 @@ critical-section-hart = "boot"
 hot = 1
 
 [package.metadata.open-radio.panic-budget]
-# Initial composition inventory: existing production/macro sites, no new
-# handwritten panic sites. This diagnostic image is not a panic-free product.
-runtime = { hal = 15, chips = 310, portable = 1, firmware = 23, unnamed = 5, hardware = 1 }
-bootstrap = { unnamed = 2 }
+# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
+# report with a target of 0, never a build gate.
+runtime = {}
+bootstrap = {}
 
 [dependencies]
 oer-portable-bounded = { path = "../../../portable/bounded" }

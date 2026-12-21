@@ -33,9 +33,8 @@ use super::receive::Unplaced;
 use super::space::DmaSpace;
 use crate::layouts::{
     DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
-    WifiTxDmaDescriptorNext, WifiTxMetadataEntryMut,
+    WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryMut,
 };
-use crate::radio::ieee80211::tx_frame::{TX_ENTRY_BYTES, TX_FCS_BYTES};
 use crate::system::memory::dma_address::PlacementProjection;
 use crate::system::memory::dma_static::Placed;
 
@@ -65,6 +64,12 @@ pub enum TxMic {
     /// CCMP-128: eight octets (IEEE 802.11-2020 12.5.3.2).
     Ccmp128,
 }
+
+/// The entry's bytes before a buffer's MPDU.
+pub const TX_ENTRY_BYTES: usize = WifiTxMetadataEntry::SIZE;
+
+/// The FCS the MAC appends after the MPDU and its MIC.
+pub const TX_FCS_BYTES: usize = 4;
 
 /// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
 /// FCS the MAC appends.
@@ -132,6 +137,17 @@ impl<const BYTES: usize> TxPsdu<BYTES> {
     pub const fn octets(self) -> usize {
         self.0
     }
+}
+
+/// A buffer's bytes as they lie ([`TxInstallation::bytes`]).
+#[derive(Clone, Copy, Debug)]
+pub struct TxBufferBytes<'b, const BYTES: usize> {
+    /// The TX metadata entry.
+    pub entry: &'b [u8; TX_ENTRY_BYTES],
+    /// The MPDU's room.
+    pub mpdu: &'b [u8; BYTES],
+    /// The MIC and FCS room.
+    pub tail: &'b [u8; TX_TAIL_BYTES],
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -282,6 +298,14 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
             .layout()
             .next()
             .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
+    }
+
+    /// The bytes of `buffer` as they lie: its entry, its MPDU's room and
+    /// its tail. The MAC only reads them; a reader that compares them
+    /// across a chain's life checks that.
+    pub fn bytes(&self, buffer: Index<N>) -> TxBufferBytes<'_, BYTES> {
+        let TxBuffer { entry, mpdu, tail } = buffer.entry(&self.buffers.at);
+        TxBufferBytes { entry, mpdu, tail }
     }
 
     /// The address of `buffer`'s descriptor: a chain's head for a start.

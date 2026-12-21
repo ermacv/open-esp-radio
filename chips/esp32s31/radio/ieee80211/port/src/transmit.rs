@@ -24,7 +24,7 @@
 //! A completion the hardware must not give, and a detach that leaves the
 //! queue enabled, raise one indication ([`TxIndication`]); the queue's
 //! chain stays where it is, and gives nothing, until the MAC's reset ends
-//! it ([`TxAir::reset`]).
+//! it ([`TxAir::ended_by_reset`]).
 //!
 //! This device sends singles: its aggregate is [`NoAggregate`], which has
 //! no value, until the chain of an aggregate names its acknowledged frames
@@ -327,7 +327,7 @@ impl<C: Copy, const N: usize, const BYTES: usize> TxAir<C, N, BYTES> {
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
     /// or held by an anomaly ends aborted, for its settlement; an ended one
     /// keeps what was observed.
-    pub fn reset(&mut self, reset: &TxStopReset) {
+    pub fn ended_by_reset(&mut self, reset: &TxStopReset) {
         let TxStopReset { .. } = reset;
         for air in &mut self.queues {
             if let Air::Sending { chain, .. } | Air::Faulted { chain, .. } = *air {

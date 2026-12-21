@@ -132,24 +132,7 @@ impl MacTxPowerCode {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacLegacyLength(U32<{ plcp1::LEGACY_SIGNAL_WIDTH }>);
 
-/// The octets of an MPDU's FCS, which the MAC appends.
-const FCS: usize = 4;
-
 impl MacLegacyLength {
-    /// The PSDU of an MPDU of `mpdu` octets and the FCS the MAC appends;
-    /// every MPDU of up to `MAX` octets fits the field.
-    pub const fn of_mpdu<const MAX: usize>(mpdu: Length<MAX>) -> Self {
-        const {
-            if MAX + FCS > plcp1::LEGACY_SIGNAL_MAX as usize {
-                panic!("the legacy signal holds every PSDU of the MPDU's bound");
-            }
-        };
-        // At most `MAX + FCS`, which fits the field.
-        Self(U32::field::<0>(word_of_usize(
-            mpdu.get().saturating_add(FCS),
-        )))
-    }
-
     /// The PSDU a lay of the installation made: every PSDU of a buffer of
     /// `BYTES` octets fits the field.
     pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {

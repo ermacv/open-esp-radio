@@ -18,15 +18,12 @@ pub use crate::types::{
 use crate::types::{
     MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-    MacHeTriggerTxQueueSnapshot, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtTxProgram,
-    MacKeyEntryIndex, MacLegacyTxProgram, MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex,
-    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortCause,
-    MacTxAbortOutcome, MacTxCompletionObservation, MacTxDetachOutcome, MacTxDetachReason,
-    MacTxPrepareRefused, MacTxQueueAborted, MacTxQueueDetached,
+    MacHeTriggerTxQueueSnapshot, MacHtAmpduCompletionObservation, MacKeyEntryIndex,
+    MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
+    MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortCause, MacTxAbortOutcome,
+    MacTxCompletionObservation, MacTxQueueAborted,
 };
 
-use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
-use oer_portable_memory::PreparedTxDma;
 use oer_portable_settle::SettleLimit;
 
 use crate::radio::ieee80211::registers::{
@@ -665,56 +662,8 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac_mut().set_he_ersu_ack_rate_profile(profile);
     }
 
-    pub fn prepare_bound_legacy_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacLegacyTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut()
-            .prepare_bound_legacy_mac_tx(dma, queue, program)
-    }
-
-    /// See [`WifiMacRegisters::start_bound_mac_tx`].
-    pub fn start_bound_tx<D: CommitTxDma>(
-        &mut self,
-        publication: D,
-        queue: MacTxQueueIndex,
-        handed_over: impl FnOnce(),
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut()
-            .start_bound_mac_tx(publication, queue, handed_over)
-    }
-
-    pub fn prepare_bound_ht_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHtTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut().prepare_bound_ht_mac_tx(dma, queue, program)
-    }
-
-    pub fn prepare_bound_he_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHeTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut().prepare_bound_he_mac_tx(dma, queue, program)
-    }
-
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
         self.pac().ordinary_tx_queue_snapshot(queue)
-    }
-
-    pub fn with_tx_queue_detached<R>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        reason: MacTxDetachReason,
-        detached: impl for<'detached> FnOnce(MacTxQueueDetached<'detached>) -> R,
-    ) -> MacTxDetachOutcome<R> {
-        self.pac_mut().with_detached_mac_tx(queue, reason, detached)
     }
 
     pub fn prepare_he_trigger_based_queue(

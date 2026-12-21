@@ -80,10 +80,10 @@ hot = 1
 instrumentation = ["cpu-load"]
 
 [package.metadata.open-radio.panic-budget]
-# Initial composition inventory: existing production/macro sites, no new
-# handwritten panic sites. This diagnostic image is not a panic-free product.
-runtime = { hal = 15, chips = 310, portable = 1, firmware = 23, unnamed = 5, hardware = 1 }
-bootstrap = { unnamed = 2 }
+# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
+# report with a target of 0, never a build gate.
+runtime = {}
+bootstrap = {}
 
 [dependencies]
 oer-portable-bounded = { path = "../../../portable/bounded" }

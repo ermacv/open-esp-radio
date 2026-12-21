@@ -10,12 +10,7 @@
 //! A placed static is claimed once as a [`Placed`]: the proof a storage needs
 //! before it publishes its own addresses to DMA hardware.
 
-use oer_portable_memory::{
-    Coherent, DmaIndexReturn, DmaReadPrepare, IndexedStableDmaLease, PinnedDmaTxNetworkLease,
-    PinnedDmaTxPool, PinnedDmaTxPoolHandle, PinnedDmaTxRadioLease, ReturningStableDmaBacking,
-    StableDmaBacking, StableDmaRegion, TaggedStableDmaBacking,
-    zeroed::{Zeroable, ZeroedStatic},
-};
+use oer_portable_memory::zeroed::{Zeroable, ZeroedStatic};
 
 /// A zero-initialised static placed in the DMA window, claimed once.
 pub struct DmaStatic<T>(ZeroedStatic<T>);
@@ -83,26 +78,6 @@ where
     }
 }
 
-/// Why [`Placed::bind_dma`] refused: the allocation's address in the space,
-/// or the caller's binding.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum DmaBindRefusal<E> {
-    /// The allocation has no DMA range in the space.
-    Address,
-    /// The caller's binding refused.
-    Bind(E),
-}
-
-impl<E> DmaBindRefusal<E> {
-    /// The caller's cause, `address` for an address refusal.
-    pub(crate) fn cause(self, address: E) -> E {
-        match self {
-            Self::Address => address,
-            Self::Bind(cause) => cause,
-        }
-    }
-}
-
 /// A value placed in the DMA window, claimed once from its [`DmaStatic`]:
 /// every address inside it lies in the window, off an address with zero low
 /// DMA address bits.
@@ -116,54 +91,7 @@ impl<T: 'static> core::fmt::Debug for Placed<T> {
     }
 }
 
-/// A bound allocation: the storage, its complete DMA range, its projection
-/// and the binding computed from them.
-type Bound<T, R> = (
-    &'static mut T,
-    oer_portable_memory::StableDmaRange<'static>,
-    crate::system::memory::dma_address::PlacementProjection,
-    R,
-);
-
 impl<T: 'static> Placed<T> {
-    /// Bind the allocation in space `S`: its complete DMA range and its
-    /// projection, then `bind`'s binding computed from them. A refusal of
-    /// the address, or of `bind`, returns the placement whole: the same
-    /// allocation, which `bind` saw only through a borrow, and nothing was
-    /// published to hardware. A refusal's cause is `Copy`, so it carries no
-    /// range proof of the allocation out beside the placement.
-    #[expect(unsafe_code, reason = "the consumed Placed proves static DMA storage")]
-    pub(crate) fn bind_dma<S: crate::radio::ieee80211::dma::space::DmaSpace, R, E: Copy>(
-        self,
-        bind: impl FnOnce(
-            &mut T,
-            &oer_portable_memory::StableDmaRange<'static>,
-            &crate::system::memory::dma_address::PlacementProjection,
-        ) -> Result<R, E>,
-    ) -> Result<Bound<T, R>, (DmaBindRefusal<E>, Self)> {
-        let (storage, projection) =
-            match crate::system::memory::dma_address::PlacementProjection::take::<S, _>(self) {
-                Ok(taken) => taken,
-                Err((_, placed)) => return Err((DmaBindRefusal::Address, placed)),
-            };
-        let start = match projection.address(storage) {
-            Ok(start) => start.get(),
-            Err(_) => return Err((DmaBindRefusal::Address, Self { value: storage })),
-        };
-        // SAFETY: Placed owns this unique static allocation in the DMA window.
-        // The returned storage owner must synchronize access for its complete
-        // DMA lifecycle; the proof contains no reference aliasing that owner.
-        let (storage, range) =
-            match unsafe { oer_portable_memory::StableDmaRange::from_owner(storage, start) } {
-                Ok(bound) => bound,
-                Err(storage) => return Err((DmaBindRefusal::Address, Self { value: storage })),
-            };
-        match bind(storage, &range, &projection) {
-            Ok(binding) => Ok((storage, range, projection, binding)),
-            Err(refused) => Err((DmaBindRefusal::Bind(refused), Self { value: storage })),
-        }
-    }
-
     pub(crate) fn as_ref(&self) -> &T {
         self.value
     }
@@ -187,210 +115,6 @@ impl<A: 'static, B: 'static> Placed<(A, B)> {
     pub fn split(self) -> (Placed<A>, Placed<B>) {
         let (first, second) = self.value;
         (Placed { value: first }, Placed { value: second })
-    }
-}
-
-/// A transmit pool placed in the DMA window ([`dma_static!`](crate::dma_static!)):
-/// the radio leases it issues are [`PlacedTxLease`]s, buffers the DMA
-/// hardware may read without a further address check. `P` is the pool's
-/// cache maintenance before a DMA reader receives a buffer.
-pub struct PlacedTxPool<
-    const FRAME_CAPACITY: usize,
-    const HEADROOM: usize,
-    const TRAILER: usize,
-    const QUEUE_DEPTH: usize,
-    P: DmaReadPrepare = Coherent,
-> {
-    handle: PinnedDmaTxPoolHandle<FRAME_CAPACITY, HEADROOM, TRAILER, QUEUE_DEPTH, P>,
-    regions: [crate::system::memory::dma_address::PlacedRegion; QUEUE_DEPTH],
-}
-
-impl<
-    const FRAME_CAPACITY: usize,
-    const HEADROOM: usize,
-    const TRAILER: usize,
-    const QUEUE_DEPTH: usize,
-    P: DmaReadPrepare,
-> PlacedTxPool<FRAME_CAPACITY, HEADROOM, TRAILER, QUEUE_DEPTH, P>
-{
-    /// Pin the `placed` pool.
-    ///
-    /// # Errors
-    /// Returns the unchanged placement if a slot region cannot be represented.
-    pub fn pin(
-        placed: Placed<PinnedDmaTxPool<FRAME_CAPACITY, HEADROOM, TRAILER, QUEUE_DEPTH, P>>,
-    ) -> Result<
-        Self,
-        (
-            crate::system::memory::dma_address::ProjectionError,
-            Placed<PinnedDmaTxPool<FRAME_CAPACITY, HEADROOM, TRAILER, QUEUE_DEPTH, P>>,
-        ),
-    > {
-        let (storage, regions) =
-            crate::system::memory::dma_address::PlacementProjection::pool_regions(placed)?;
-        Ok(Self {
-            handle: PinnedDmaTxPool::pin_static(storage),
-            regions,
-        })
-    }
-
-    /// A free slot for a unique network writer
-    /// ([`PinnedDmaTxPoolHandle::claim_network`]).
-    pub fn claim_network(
-        &self,
-        index: u8,
-    ) -> Result<
-        PinnedDmaTxNetworkLease<'static, FRAME_CAPACITY, HEADROOM, TRAILER>,
-        oer_portable_memory::PoolError,
-    > {
-        self.handle.claim_network(index)
-    }
-
-    /// A published slot for the radio, as a placed buffer
-    /// ([`PinnedDmaTxPoolHandle::claim_radio`]).
-    ///
-    /// # Errors
-    /// Refuses an index outside this pool before claiming a slot.
-    pub fn claim_radio(
-        &self,
-        index: u8,
-    ) -> Result<
-        PlacedTxLease<PinnedDmaTxRadioLease<'static, FRAME_CAPACITY, HEADROOM, TRAILER, P>>,
-        TxClaimError,
-    > {
-        let region = *self
-            .regions
-            .get(usize::from(index))
-            .ok_or(TxClaimError::Projection(
-                crate::system::memory::dma_address::ProjectionError::OutsideAllocation,
-            ))?;
-        Ok(PlacedTxLease {
-            lease: self.handle.claim_radio(index).map_err(TxClaimError::Pool)?,
-            region: Ok(region),
-        })
-    }
-
-    /// Slots held by a network, ready or radio stage.
-    pub fn claimed_slots(&self) -> usize {
-        self.handle.claimed_slots()
-    }
-}
-
-/// A refused pool claim, retaining the geometry or ownership observation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxClaimError {
-    Projection(crate::system::memory::dma_address::ProjectionError),
-    Pool(oer_portable_memory::PoolError),
-}
-
-/// A buffer lease of a pool placed in the DMA window: only
-/// [`PlacedTxPool::claim_radio`] makes one on the chip.
-pub struct PlacedTxLease<L> {
-    lease: L,
-    region: Result<
-        crate::system::memory::dma_address::PlacedRegion,
-        crate::system::memory::dma_address::ProjectionError,
-    >,
-}
-
-impl<L> PlacedTxLease<L> {
-    /// A host model's lease, as if placed: host builds have no DMA window.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn host(mut lease: L) -> Self
-    where
-        L: StableDmaBacking,
-    {
-        let region =
-            crate::system::memory::dma_address::model_region(lease.stable_dma_region().len());
-        Self { lease, region }
-    }
-
-    /// The lease.
-    pub fn into_inner(self) -> L {
-        self.lease
-    }
-}
-
-impl<L> core::ops::Deref for PlacedTxLease<L> {
-    type Target = L;
-
-    fn deref(&self) -> &L {
-        &self.lease
-    }
-}
-
-#[expect(unsafe_code, reason = "the stability is the wrapped lease's")]
-// SAFETY: immutable region metadata does not change the wrapped lease's
-// stability. The backing cannot be replaced through the wrapper.
-unsafe impl<L: StableDmaBacking> StableDmaBacking for PlacedTxLease<L> {
-    fn stable_dma_region(&mut self) -> StableDmaRegion<'_> {
-        self.lease.stable_dma_region()
-    }
-
-    fn prepare_for_dma_read(&mut self) {
-        self.lease.prepare_for_dma_read();
-    }
-}
-
-impl<L: IndexedStableDmaLease> IndexedStableDmaLease for PlacedTxLease<L> {
-    fn index(&self) -> u8 {
-        self.lease.index()
-    }
-}
-
-mod sealed {
-    pub trait Sealed {}
-}
-
-/// A stable DMA backing whose bytes lie in the DMA window: a
-/// [`PlacedTxLease`], or a pool wrapper around one. Sealed: placement is the
-/// HAL's to prove, so DMA engines may publish its address unchecked.
-pub trait PlacedBacking: StableDmaBacking + sealed::Sealed {
-    /// The region proved once at placement; this never samples the backing.
-    fn dma_region(
-        &self,
-    ) -> Result<
-        crate::system::memory::dma_address::PlacedRegion,
-        crate::system::memory::dma_address::ProjectionError,
-    >;
-}
-
-impl<L> sealed::Sealed for PlacedTxLease<L> {}
-impl<L: StableDmaBacking> PlacedBacking for PlacedTxLease<L> {
-    fn dma_region(
-        &self,
-    ) -> Result<
-        crate::system::memory::dma_address::PlacedRegion,
-        crate::system::memory::dma_address::ProjectionError,
-    > {
-        self.region
-    }
-}
-impl<T, B: PlacedBacking> sealed::Sealed for TaggedStableDmaBacking<T, B> {}
-impl<T, B: PlacedBacking> PlacedBacking for TaggedStableDmaBacking<T, B> {
-    fn dma_region(
-        &self,
-    ) -> Result<
-        crate::system::memory::dma_address::PlacedRegion,
-        crate::system::memory::dma_address::ProjectionError,
-    > {
-        core::ops::Deref::deref(self).dma_region()
-    }
-}
-impl<B: IndexedStableDmaLease + PlacedBacking, R: DmaIndexReturn> sealed::Sealed
-    for ReturningStableDmaBacking<B, R>
-{
-}
-impl<B: IndexedStableDmaLease + PlacedBacking, R: DmaIndexReturn> PlacedBacking
-    for ReturningStableDmaBacking<B, R>
-{
-    fn dma_region(
-        &self,
-    ) -> Result<
-        crate::system::memory::dma_address::PlacedRegion,
-        crate::system::memory::dma_address::ProjectionError,
-    > {
-        core::ops::Deref::deref(self).dma_region()
     }
 }
 
@@ -477,42 +201,5 @@ mod tests {
         let placed = CELL.take().unwrap();
         assert_eq!(*placed.into_inner(), [0; 4]);
         assert!(CELL.take().is_none());
-    }
-}
-
-#[cfg(test)]
-mod lease_region_tests {
-    use super::*;
-
-    #[test]
-    fn pool_placement_carries_distinct_immutable_regions_into_each_lease() {
-        let storage =
-            std::boxed::Box::leak(std::boxed::Box::new(PinnedDmaTxPool::<64, 8, 4, 2>::new()));
-        let pool = PlacedTxPool::pin(Placed::host(storage))
-            .unwrap_or_else(|_| panic!("placed pool geometry"));
-        assert!(pool.claim_radio(2).is_err());
-        assert!(pool.claim_network(2).is_err());
-        assert!(matches!(
-            pool.claim_radio(0),
-            Err(TxClaimError::Pool(oer_portable_memory::PoolError::State {
-                observed: 0,
-                ..
-            }))
-        ));
-        assert_eq!(pool.claimed_slots(), 0);
-        let mut previous = None;
-        for index in 0..2 {
-            pool.claim_network(index)
-                .unwrap()
-                .publish(oer_portable_bounded::Length::constant::<0>(), |_| {});
-            let mut lease = pool.claim_radio(index).unwrap();
-            let region = lease.dma_region().unwrap();
-            assert_eq!(region.len() as usize, lease.stable_dma_region().len());
-            assert_ne!(previous, Some(region));
-            previous = Some(region);
-            assert_eq!(lease.dma_region(), Ok(region));
-            drop(lease);
-        }
-        assert_eq!(pool.claimed_slots(), 0);
     }
 }

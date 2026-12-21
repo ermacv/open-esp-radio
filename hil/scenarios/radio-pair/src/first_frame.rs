@@ -231,13 +231,13 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
         } => keeper,
         other => return Err(Failure::Fail(format!("receiver: stop: {other:?}"))),
     };
-    let status = match ended {
-        SentOne::Ended { status } => status,
+    let end = match ended {
+        SentOne::Ended { end } => end,
         other => return Ok(Boot::Incomplete(format!("sender: single: {other:?}"))),
     };
     if units_down(&keeper) != 1 {
         return Ok(Boot::Incomplete(more_than_one(
-            length, &keeper, status, &windowed,
+            length, &keeper, end, &windowed,
         )));
     }
     let after_ring = ring(&after)?;
@@ -248,7 +248,7 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
     Ok(Boot::Complete(
         serde_json::json!({
             "length": length,
-            "status": status,
+            "end": format!("{end:?}"),
             "standing": after_ring.standing,
             "controls": after_ring.controls,
             "seats": after_ring.seats,
@@ -267,7 +267,7 @@ fn boot(cx: &mut Cx<'_>, length: u16, sender: [u8; 6]) -> Result<Boot, Failure> 
 fn more_than_one(
     length: u16,
     keeper: &service::KeeperRecord,
-    status: u32,
+    end: service::FrameEnd,
     windowed: &Windowed,
 ) -> String {
     let window = match windowed {
@@ -300,7 +300,7 @@ fn more_than_one(
         other => format!("{other:?}"),
     };
     format!(
-        "the keeper sent {} units down for one frame of {length}: {keeper:?}; the frame's end {status}; window: {window}",
+        "the keeper sent {} units down for one frame of {length}: {keeper:?}; the frame's end {end:?}; window: {window}",
         units_down(keeper)
     )
 }
@@ -446,9 +446,9 @@ mod tests {
             .into_iter()
             .collect(),
         };
-        let reason = more_than_one(252, &sent(1, 2), 0, &windowed);
+        let reason = more_than_one(252, &sent(1, 2), service::FrameEnd::Acknowledged, &windowed);
         assert!(reason.starts_with("the keeper sent 3 units down for one frame of 252"));
-        assert!(reason.contains("the frame's end 0"), "{reason}");
+        assert!(reason.contains("the frame's end Acknowledged"), "{reason}");
         assert!(
             reason.contains(
                 "the sender's 1, foreign 2: [02:00:00:00:09:29 244 Joined, none 14 Single]"

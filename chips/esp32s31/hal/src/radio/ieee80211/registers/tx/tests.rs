@@ -2,47 +2,17 @@
 //! what it keeps, and what it refuses.
 
 use super::*;
+use crate::radio::ieee80211::dma::transmit::{TxMic, TxPsdu};
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;
 use crate::{radio::ieee80211::registers::HostWords, system::memory::dma_address::model_reference};
 use core::num::NonZeroU16;
 use oer_portable_bounded::Length;
 use oer_portable_bounded::bits::{U8, U16};
-use oer_portable_memory::HardwareOwnedTxDma;
-
-/// A prepared chain of a host model: its head is recorded, never followed.
-struct ModelDma(DmaRef<WifiTxDmaDescriptor>);
-
-#[allow(unsafe_code, reason = "a host model's head is never dereferenced")]
-// SAFETY: host tests have no DMA engine; the head is only compared and
-// published into host memory.
-unsafe impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>> for ModelDma {
-    fn descriptor_head(&self) -> DmaRef<WifiTxDmaDescriptor> {
-        self.0
-    }
-}
-
-#[allow(unsafe_code, reason = "a host model's head is never dereferenced")]
-// SAFETY: as for `PreparedTxDma` above.
-unsafe impl HardwareOwnedTxDma<DmaRef<WifiTxDmaDescriptor>> for ModelDma {
-    fn descriptor_head(&self) -> DmaRef<WifiTxDmaDescriptor> {
-        self.0
-    }
-}
-
-impl crate::radio::ieee80211::dma::tx_storage::CommitOwner for ModelDma {}
-
-impl CommitTxDma for ModelDma {
-    type Started<'a> = ModelDma;
-
-    fn commit(self, start: impl for<'a> FnOnce(&Self::Started<'a>)) {
-        start(&self);
-    }
-}
 
 const HEAD: u32 = 0x2f01_2344;
 
-fn dma() -> ModelDma {
-    ModelDma(model_reference(HEAD))
+fn head() -> DmaRef<WifiTxDmaDescriptor> {
+    model_reference(HEAD)
 }
 
 /// The queue's values every program of these tests carries.
@@ -69,7 +39,10 @@ fn legacy_program() -> MacLegacyTxProgram {
         },
         rate: MacLegacyRate::Ofdm24M,
         // An MPDU of 287 octets: the signal is 0x123 with its FCS.
-        length: MacLegacyLength::of_mpdu(Length::<2304>::constant::<287>()),
+        length: MacLegacyLength::of_psdu(TxPsdu::of(
+            Length::<2304>::constant::<287>(),
+            TxMic::None,
+        )),
         data_power: MacTxPowerCode::new(0x33),
         response: MacLegacyTxResponse::Ack,
         queue: queue_settings(),
@@ -77,16 +50,13 @@ fn legacy_program() -> MacLegacyTxProgram {
 }
 
 #[test]
-fn a_legacy_preparation_publishes_six_words_of_the_reversed_bank() {
-    let dma = dma();
+fn a_legacy_start_publishes_six_words_of_the_reversed_bank() {
     let before = HostWords::filled(0);
     let mut memory = before.clone();
-    assert!(
-        memory
-            .owners()
-            .registers
-            .prepare_bound_legacy_mac_tx(&dma, MacTxQueueIndex::constant::<0>(), legacy_program(),)
-            .is_ok()
+    memory.owners().registers.start_chain_mac_tx(
+        MacTxQueueIndex::constant::<0>(),
+        head(),
+        MacTxProgram::Legacy(legacy_program()),
     );
 
     // CONTROL and CONFIG of the queue control, PLCP1, PTI, LENGTH_CONTROL
@@ -110,7 +80,7 @@ fn a_legacy_preparation_publishes_six_words_of_the_reversed_bank() {
     assert_eq!(control.bits_20_21_opaque().get(), 2);
     assert!(control.bit_22_opaque());
     assert_eq!(control.plcp_format().get(), 1);
-    assert!(!control.valid() && !control.enable());
+    assert!(control.valid() && control.enable());
     let config = queue_control.read_config(bank);
     assert_eq!(config.timeout().get(), 0x456);
     assert_eq!(config.aifsn().get(), 0x2);
@@ -146,14 +116,14 @@ fn a_legacy_preparation_publishes_six_words_of_the_reversed_bank() {
 
 #[test]
 fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
-    let dma = dma();
+    let dma = head();
     let mut memory = HostWords::filled(u32::MAX);
     // An idle queue control; the vectors hold every bit set.
     memory.wifi_mac_tx_queue_control.fill(0);
     let mut owners = memory.owners();
     owners.registers.program_legacy_mac_tx_ppdu(
         MacTxQueueIndex::constant::<0>(),
-        dma.0,
+        dma,
         legacy_program(),
     );
     let bank = queue::bank(MacTxQueueIndex::constant::<0>());
@@ -179,51 +149,6 @@ fn whole_word_publications_clear_every_other_field_while_updates_keep_them() {
         .wifi_mac_he_init_suffix
         .read_queue_control(queue::he_queue_control(MacTxQueueIndex::constant::<0>()));
     assert!(!he.trigger_based_enable() && he.qos_null_to_translated_bss());
-}
-
-#[test]
-fn a_busy_queue_is_not_prepared() {
-    let dma = dma();
-    let before = HostWords::filled(u32::MAX);
-    let mut memory = before.clone();
-    assert_eq!(
-        memory.owners().registers.prepare_bound_legacy_mac_tx(
-            &dma,
-            MacTxQueueIndex::constant::<1>(),
-            legacy_program(),
-        ),
-        Err(MacTxPrepareRefused::QueueActive)
-    );
-    assert!(before.changes(&memory).is_empty());
-}
-
-#[test]
-fn starting_a_bound_chain_sets_only_enable_and_valid() {
-    let dma = dma();
-    let mut memory = HostWords::filled(0);
-    memory.owners().registers.program_legacy_mac_tx_ppdu(
-        MacTxQueueIndex::constant::<2>(),
-        dma.0,
-        legacy_program(),
-    );
-    let before = memory.clone();
-    assert_eq!(
-        memory
-            .owners()
-            .registers
-            .start_bound_mac_tx(dma, MacTxQueueIndex::constant::<2>(), || {}),
-        Ok(())
-    );
-    let changes = before.changes(&memory);
-    assert_eq!(changes.len(), 1);
-    let control = memory
-        .owners()
-        .registers
-        .mac
-        .wifi_mac_tx_queue_control
-        .read_control_n(queue::bank(MacTxQueueIndex::constant::<2>()));
-    assert!(control.valid() && control.enable());
-    assert_eq!(control.descriptor_address_low().get(), HEAD & 0xf_ffff);
 }
 
 #[test]
@@ -279,20 +204,6 @@ fn no_completion_is_taken_while_none_is_pending() {
     );
     assert!(before.changes(&memory).is_empty());
     assert_eq!(clock.elapsed(), oer_portable_time::Duration::from_micros(0));
-}
-
-#[test]
-fn a_completed_queue_detaches_with_its_descriptor_head() {
-    let mut memory = HostWords::filled(u32::MAX);
-    let before = memory.clone();
-    let outcome = memory.owners().registers.with_detached_mac_tx(
-        MacTxQueueIndex::constant::<3>(),
-        MacTxDetachReason::Completed,
-        |detached| detached.confirms_descriptor_head(0x2fff_ffff),
-    );
-    assert_eq!(outcome, MacTxDetachOutcome::Detached(true));
-    // Only CONTROL lost ENABLE and VALID.
-    assert_eq!(before.changes(&memory).len(), 1);
 }
 
 /// A counter of one cycle a microsecond that moves one at every sample,
@@ -370,19 +281,6 @@ fn an_abort_that_finds_valid_clear_leaves_the_queue_to_its_completion() {
 }
 
 #[test]
-fn a_collision_detach_without_the_event_changes_nothing() {
-    let before = HostWords::filled(0);
-    let mut memory = before.clone();
-    let outcome = memory.owners().registers.with_detached_mac_tx(
-        MacTxQueueIndex::constant::<0>(),
-        MacTxDetachReason::Collision,
-        |_| (),
-    );
-    assert_eq!(outcome, MacTxDetachOutcome::NoEvent);
-    assert!(before.changes(&memory).is_empty());
-}
-
-#[test]
 fn pti_programs_the_reversed_bank_in_five_lane_edges() {
     let mut memory = HostWords::filled(0);
     let pti = |value| MacPti::new(value).expect("a four-bit PTI");
@@ -417,69 +315,6 @@ fn pti_programs_the_reversed_bank_in_five_lane_edges() {
     );
 }
 
-#[test]
-fn a_chain_is_not_started_on_a_queue_prepared_for_another_since() {
-    let first = dma();
-    let second = ModelDma(model_reference(HEAD + 4));
-    let mut memory = HostWords::filled(0);
-    let queue = MacTxQueueIndex::constant::<0>();
-    let first_program = legacy_program();
-    let second_program = legacy_program();
-    assert_eq!(
-        memory
-            .owners()
-            .registers
-            .prepare_bound_legacy_mac_tx(&first, queue, first_program),
-        Ok(())
-    );
-    assert_eq!(
-        memory
-            .owners()
-            .registers
-            .prepare_bound_legacy_mac_tx(&second, queue, second_program),
-        Ok(())
-    );
-
-    let handed_over = core::cell::Cell::new(false);
-    assert_eq!(
-        memory
-            .owners()
-            .registers
-            .start_bound_mac_tx(first, queue, || handed_over.set(true)),
-        Err(MacTxPrepareRefused::Fault(
-            MacTxPrepareFault::ChainNotNamed {
-                named: (HEAD + 4) & 0xf_ffff
-            }
-        ))
-    );
-    assert!(!handed_over.get(), "the first chain stays with its owner");
-    let control = |memory: &mut HostWords| {
-        memory
-            .owners()
-            .registers
-            .mac
-            .wifi_mac_tx_queue_control
-            .read_control_n(queue::bank(queue))
-    };
-    let stopped = control(&mut memory);
-    assert!(!stopped.enable() && !stopped.valid());
-
-    assert_eq!(
-        memory
-            .owners()
-            .registers
-            .start_bound_mac_tx(second, queue, || handed_over.set(true)),
-        Ok(())
-    );
-    assert!(handed_over.get());
-    let started = control(&mut memory);
-    assert!(started.enable() && started.valid());
-}
-
-/// Every non-HT rate of IEEE 802.11-2020 (clauses 15, 16 and 17: DSSS 1 and
-/// 2 Mb/s, CCK 5.5 and 11 Mb/s, each with its preamble, and the eight OFDM
-/// rates) against the value the register model names for it in
-/// `PLCP1%s.RATE` and in `LENGTH_CONTROL%s.RTS_RATE`.
 #[test]
 fn every_non_ht_rate_selects_the_models_rate_of_the_same_speed_and_preamble() {
     use MacDsssPreamble::{Long, Short};
@@ -667,7 +502,6 @@ fn every_he_mcs_selects_the_models_he_rate() {
 /// `CONFIG.INTERFACE` the interface itself, for each of the four.
 #[test]
 fn a_tx_queue_of_each_interface_carries_its_selector() {
-    let dma = dma();
     for (interface, selector) in [
         (MacInterface::Station, 0),
         (MacInterface::AccessPoint, 1),
@@ -678,11 +512,11 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
         let mut parameters = legacy_program().parameters;
         parameters.queue.interface = interface;
         let program = MacLegacyTxProgram::new(parameters);
-        memory
-            .owners()
-            .registers
-            .prepare_bound_legacy_mac_tx(&dma, MacTxQueueIndex::constant::<0>(), program)
-            .expect("an idle queue");
+        memory.owners().registers.start_chain_mac_tx(
+            MacTxQueueIndex::constant::<0>(),
+            head(),
+            MacTxProgram::Legacy(program),
+        );
         let owners = memory.owners();
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
         let plcp1 = owners
@@ -708,7 +542,7 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
         (GuardInterval::Short, HtChannelWidth::Mhz40),
         (GuardInterval::Normal, HtChannelWidth::Mhz20),
     ] {
-        let dma = dma();
+        let dma = head();
         let program = MacHtTxProgram::new(MacHtTxParameters {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
@@ -734,7 +568,7 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
         let mut owners = memory.owners();
         owners
             .registers
-            .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma.0, program);
+            .program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
         let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
         let signal = vectors.read_ht_signal(bank);
@@ -780,7 +614,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             U32::constant::<0xa>(),
         ),
     ] {
-        let dma = dma();
+        let dma = head();
         let program = MacHeTxProgram::new(MacHeTxParameters {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
@@ -809,7 +643,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
         let mut owners = memory.owners();
         owners
             .registers
-            .program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma.0, program);
+            .program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
         let bank = queue::bank(MacTxQueueIndex::constant::<0>());
         let vectors = &owners.registers.mac.wifi_mac_tx_queue_vector;
         let a1 = vectors.read_he_su_signal_a1(bank);
