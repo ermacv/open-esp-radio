@@ -7,6 +7,7 @@ use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request};
 use oer_chips_esp32s31_ip_memspi2_block::{self as memspi2, EntryIndex, PsramMmu};
 use oer_chips_esp32s31_ip_memspi3_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_chips_esp32s31_ip_pmu_block::{CurrentLimit, PsramSupplyLevel};
+use oer_chips_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
 use oer_chips_family_boot::{
     Access,
     analog::{AnalogBus, FieldBus},
@@ -16,13 +17,14 @@ use oer_chips_family_boot::{
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_devices_ap_octal_psram_device::{
-    CommandPort, Input, Placed, density, density_bytes, read_pair,
+    CHIP_SELECT, CommandPort, Input, Placed, density, density_bytes, mapped, read_pair,
     registers::{mr0, mr2, mr4, mr8},
+    speeds::{self, Speed},
     write_pair,
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
-use oer_portable_command_port::{Dummy, INPUT_WORDS, Transaction};
+use oer_portable_command_port::{INPUT_WORDS, MappedAccess, Transaction};
 use oer_portable_mmio::Placement;
 
 use crate::{
@@ -55,18 +57,20 @@ pub(crate) const PORT_CLOCK: memspi3::ClockDivider = const {
     }
 };
 
-/// A mode register read's dummy cycles at 250 MHz: the read latency's
-/// nine cycles less one, on both edges.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:31-33`
-/// (`AP_OCT_PSRAM_RD_REG_DUMMY_BITLEN` `2*(9-1)` at 250 MHz).
-const READ_DUMMY: Dummy = const {
+/// The die's row for the driver's clock: its mode registers' latency
+/// codes and the dummy cycles that agree with them, of the mode register
+/// read and of the cache's mapped read and write. The row is the die's
+/// facts' (`devices/ap-octal-psram/facts/type.toml`, `[[speeds]]`); the
+/// driver chooses it by its clock.
+const SPEED: Speed = const {
     if PSRAM_CLOCK.get() != 250_000_000 {
-        panic!("the read's dummy cycles are the 250-MHz clock's");
+        panic!("the die's row is the 250-MHz clock's");
     }
-    Dummy::constant::<16>()
+    speeds::MHZ_250
 };
+
+/// The cache's access to the die at the driver's clock.
+const ACCESS: MappedAccess = mapped::access(SPEED.sync_read, SPEED.sync_write);
 
 /// The PSRAM PHY supply's level, in millivolts.
 ///
@@ -109,26 +113,6 @@ pub(crate) const SUPPLY: PsramSupplyLevel = const {
     PsramSupplyLevel {
         dref: U32::affine::<1, 0, 16>(level.0),
         mul: U32::affine::<1, 0, 8>(level.1),
-    }
-};
-
-/// The read latency at 250 MHz, in MR0.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:33-38` (250 MHz:
-/// read latency 6, write latency 3).
-const READ_LATENCY: Placed = const {
-    match mr0::READ_LATENCY.place(6) {
-        Some(value) => value,
-        None => panic!("6 fits the read latency"),
-    }
-};
-
-/// The write latency at 250 MHz, in MR4 (same source as [`READ_LATENCY`]).
-const WRITE_LATENCY: Placed = const {
-    match mr4::WRITE_LATENCY.place(3) {
-        Some(value) => value,
-        None => panic!("3 fits the write latency"),
     }
 };
 
@@ -404,24 +388,29 @@ where
     port.set_clock(PORT_CLOCK);
     controller.enable_dll();
     pads.configure();
-    controller.set_chip_select_timing();
+    controller.set_chip_select_timing(CHIP_SELECT);
 
     let wait = waits.transaction;
     let port = &mut Port { port, deadline };
-    let [mr0, mr1] = read_pair(port, mr0::ADDRESS, READ_DUMMY, wait)?;
-    let mr0 = [DRIVE_STRENGTH, READ_LATENCY, FIXED_LATENCY]
+    let [mr0, mr1] = read_pair(port, mr0::ADDRESS, SPEED.mode_register_read, wait)?;
+    let mr0 = [DRIVE_STRENGTH, SPEED.mr0_read_latency, FIXED_LATENCY]
         .into_iter()
         .fold(mr0, |byte, value| value.apply(byte));
     write_pair(port, mr0::ADDRESS, [mr0, mr1], wait)?;
-    let [mr4, mr5] = read_pair(port, mr4::ADDRESS, READ_DUMMY, wait)?;
-    write_pair(port, mr4::ADDRESS, [WRITE_LATENCY.apply(mr4), mr5], wait)?;
-    let [mr8, mr9] = read_pair(port, mr8::ADDRESS, READ_DUMMY, wait)?;
+    let [mr4, mr5] = read_pair(port, mr4::ADDRESS, SPEED.mode_register_read, wait)?;
+    write_pair(
+        port,
+        mr4::ADDRESS,
+        [SPEED.mr4_write_latency.apply(mr4), mr5],
+        wait,
+    )?;
+    let [mr8, mr9] = read_pair(port, mr8::ADDRESS, SPEED.mode_register_read, wait)?;
     let mr8 = [BURST_LENGTH, BURST_TYPE, ROW_BOUNDARY_CROSSING, X8]
         .into_iter()
         .fold(mr8, |byte, value| value.apply(byte));
     write_pair(port, mr8::ADDRESS, [mr8, mr9], wait)?;
 
-    let [mr2, _] = read_pair(port, mr2::ADDRESS, READ_DUMMY, wait)?;
+    let [mr2, _] = read_pair(port, mr2::ADDRESS, SPEED.mode_register_read, wait)?;
     let code = mr2::DENSITY.extract(mr2);
     let found = density(code).ok_or(PsramStartFailure::UnsupportedDensity(code))?;
     let found = density_bytes(found);
@@ -429,7 +418,7 @@ where
         return Err(PsramStartFailure::DensityMismatch { found });
     }
 
-    controller.configure_cache_access();
+    controller.configure_cache_access(&ACCESS);
     Ok(())
 }
 
@@ -470,7 +459,9 @@ impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
         let mut idle = self
             .deadline
             .carry(wait, &mut *self.port, |port| port.idle())?;
-        idle.configure(transaction);
+        // The die's chip select is where the part wires it (the facts'
+        // `attach`): the adapter, which joins the die to the port, gives it.
+        idle.configure(transaction, PSRAM_CHIP_SELECT);
         // The start's first attempt writes the start bit; another command's
         // bit refuses it, and is waited out as the port's idle is.
         let running = self.deadline.carry(wait, idle, |idle| idle.start())?;

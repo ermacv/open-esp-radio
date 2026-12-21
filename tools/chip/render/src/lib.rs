@@ -111,16 +111,17 @@ pub fn lp_fast_source(facts: &Facts) -> Result<String> {
     ))
 }
 
-/// The module's flash capacity in bytes (`[module] flash` `size-mib`), as
+/// The flash's capacity in bytes (the `flash` device's `size-mib`), as
 /// the bootstrap's `include!` reads it: a `u32` literal.
 pub fn flash_capacity(facts: &Facts) -> Result<String> {
-    let module = facts
-        .module
-        .as_ref()
-        .ok_or_else(|| format!("{}: the flash capacity needs `[module]`", facts.id))?;
-    let bytes = module
-        .flash
-        .size_mib
+    let bytes = facts
+        .memory_mib(oer_tools_chip_facts::DeviceRole::Flash)
+        .ok_or_else(|| {
+            format!(
+                "{}: the flash capacity needs a sized `flash` device",
+                facts.id
+            )
+        })?
         .checked_mul(1 << 20)
         .ok_or("the module's flash capacity fits u32")?;
     Ok(format!("{bytes}u32\n"))
@@ -132,11 +133,10 @@ pub fn flash_capacity(facts: &Facts) -> Result<String> {
 /// table, where the image pipeline writes the image whose mapped segments
 /// lie at their window offsets.
 pub fn flash_image(facts: &Facts) -> Result<(String, String)> {
-    let module = facts
-        .module
-        .as_ref()
-        .ok_or_else(|| format!("{}: the flash image needs `[module]`", facts.id))?;
-    let flash_bytes = u64::from(module.flash.size_mib)
+    let flash_mib = facts
+        .memory_mib(oer_tools_chip_facts::DeviceRole::Flash)
+        .ok_or_else(|| format!("{}: the flash image needs a sized `flash` device", facts.id))?;
+    let flash_bytes = u64::from(flash_mib)
         .checked_mul(1 << 20)
         .ok_or("the module's flash capacity fits u64")?;
     let table = oer_tools_vendor_boot_chain::partitions::read(
@@ -177,6 +177,29 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
         range(window),
         staged.mmu_page_bytes,
     ))
+}
+
+/// Each device's chip select on its role's command port, as the knowledge
+/// crate's `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of
+/// `oer-portable-command-port`'s `ChipSelectLine`.
+pub fn devices(facts: &Facts) -> Result<String> {
+    let mut out = String::from("// Generated from the chip facts; edit the facts.\n");
+    for device in facts.devices() {
+        let oer_tools_chip_facts::Attach::CommandPort(attach) = device.attach;
+        let (role, name) = match device.role {
+            oer_tools_chip_facts::DeviceRole::Psram => ("psram", "PSRAM"),
+            oer_tools_chip_facts::DeviceRole::Flash => ("flash", "FLASH"),
+        };
+        let select = match attach.chip_select {
+            oer_tools_chip_facts::ChipSelect::Zero => "Zero",
+            oer_tools_chip_facts::ChipSelect::One => "One",
+        };
+        out.push_str(&format!(
+            "/// The `{role}` device's chip select on its command port.\n\
+             pub const {name}_CHIP_SELECT: ChipSelectLine = ChipSelectLine::{select};\n"
+        ));
+    }
+    Ok(out)
 }
 
 fn region(region: Region) -> String {
@@ -693,11 +716,39 @@ mod tests {
     }
 
     #[test]
+    fn each_device_s_chip_select_is_rendered_by_its_role() {
+        let mut facts = tracked("esp32s31");
+        let rendered = devices(&facts).unwrap();
+        assert!(
+            rendered.contains("pub const PSRAM_CHIP_SELECT: ChipSelectLine = ChipSelectLine::One;"),
+            "{rendered}"
+        );
+        assert!(
+            rendered
+                .contains("pub const FLASH_CHIP_SELECT: ChipSelectLine = ChipSelectLine::Zero;"),
+            "{rendered}"
+        );
+        facts.module = None;
+        assert!(!devices(&facts).unwrap().contains("FLASH_CHIP_SELECT"));
+    }
+
+    /// Sets the module's flash device's size.
+    fn flash_mib(facts: &mut Facts, mib: u32) {
+        let module = facts.module.as_mut().expect("the module");
+        let flash = module
+            .devices
+            .iter_mut()
+            .find(|device| device.role == oer_tools_chip_facts::DeviceRole::Flash)
+            .expect("the module's flash");
+        flash.size_mib = Some(mib);
+    }
+
+    #[test]
     fn the_flash_capacity_is_the_module_s_mebibytes() {
         let mut facts = tracked("esp32s31");
-        facts.module.as_mut().unwrap().flash.size_mib = 4;
+        flash_mib(&mut facts, 4);
         assert_eq!(flash_capacity(&facts).unwrap(), "4194304u32\n");
-        facts.module.as_mut().unwrap().flash.size_mib = 4096;
+        flash_mib(&mut facts, 4096);
         assert!(flash_capacity(&facts).is_err());
         facts.module = None;
         assert!(flash_capacity(&facts).is_err());
@@ -712,7 +763,7 @@ mod tests {
             file,
             "chips/esp32s31/vendor/esp-idf/partitions/applications.csv"
         );
-        facts.module.as_mut().unwrap().flash.size_mib = 0;
+        flash_mib(&mut facts, 0);
         assert!(
             flash_image(&facts).is_err(),
             "a table that does not fit the flash"

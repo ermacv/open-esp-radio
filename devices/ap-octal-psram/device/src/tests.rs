@@ -120,3 +120,35 @@ fn every_named_density_is_its_size_and_another_code_names_none() {
     assert_eq!(density(2), None);
     assert_eq!(density(5), Some(Density::Mib16));
 }
+
+#[test]
+fn the_250_mhz_row_agrees_with_the_mapped_access_and_the_mode_registers() {
+    let speed = speeds::MHZ_250;
+    assert_eq!(speed.mode_register_read, Dummy::constant::<16>());
+    let access = mapped::access(speed.sync_read, speed.sync_write);
+    assert_eq!(
+        (access.read.opcode.value(), access.write.opcode.value()),
+        (0x0000, 0x8080)
+    );
+    assert_eq!(
+        (access.read.dummy, access.write.dummy),
+        (Dummy::constant::<34>(), Dummy::constant::<16>())
+    );
+    assert_eq!(access.address_last_bit.get(), 31);
+    assert_eq!(
+        registers::mr0::READ_LATENCY.extract(speed.mr0_read_latency.apply(0)),
+        6
+    );
+    assert_eq!(
+        registers::mr4::WRITE_LATENCY.extract(speed.mr4_write_latency.apply(0)),
+        3
+    );
+    assert_eq!(
+        (
+            CHIP_SELECT.setup().get(),
+            CHIP_SELECT.hold().get(),
+            CHIP_SELECT.hold_delay().get()
+        ),
+        (3, 3, 2)
+    );
+}

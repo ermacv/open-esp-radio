@@ -476,9 +476,9 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
     }
     let (facts, _) =
         oer_tools_chip_facts::tracked::facts(chip).map_err(|error| error.to_string())?;
-    let module = facts
-        .module
-        .ok_or_else(|| format!("{chip}'s facts name no module, whose flash a peer build needs"))?;
+    let flash_mib = facts
+        .memory_mib(oer_tools_chip_facts::DeviceRole::Flash)
+        .ok_or_else(|| format!("{chip}'s facts fit no sized flash, which a peer build needs"))?;
     let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage(chip)
         .map_err(|error| error.to_string())?;
     let partitions = oer_tools_vendor_boot_chain::partitions::file(chip);
@@ -486,11 +486,11 @@ pub fn facts_defaults(chip: &str) -> Result<Option<FactsDefaults>> {
         .ok_or_else(|| format!("{partitions} is not a tracked file"))?;
     // SOURCE: ESP-IDF 4d80c1b2 `components/esptool_py/Kconfig.projbuild`,
     // choice `ESPTOOLPY_FLASHSIZE`: 1, 2, 4, 8, 16, 32, 64 and 128 MB.
-    if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&module.flash.size_mib) {
-        return Err(format!("ESP-IDF has no flash size of {} MiB", module.flash.size_mib).into());
+    if ![1, 2, 4, 8, 16, 32, 64, 128].contains(&flash_mib) {
+        return Err(format!("ESP-IDF has no flash size of {flash_mib} MiB").into());
     }
     Ok(Some(FactsDefaults {
-        flash_size_mib: module.flash.size_mib,
+        flash_size_mib: flash_mib,
         partition_table_offset: stage.partition_table,
         partitions,
         table,
@@ -1002,7 +1002,9 @@ mod tests {
     #[test]
     fn the_fragment_is_the_module_s_flash_and_the_chip_s_table() {
         let (facts, _) = oer_tools_chip_facts::tracked::facts("esp32s31").unwrap();
-        let module = facts.module.expect("the S31's module");
+        let flash_mib = facts
+            .memory_mib(oer_tools_chip_facts::DeviceRole::Flash)
+            .expect("the S31's flash");
         let (stage, _) = oer_tools_vendor_boot_chain::tracked::second_stage("esp32s31").unwrap();
         let defaults = facts_defaults("esp32s31").unwrap().unwrap();
         let fragment = defaults.render(Path::new("/checkout/chips/table.csv"));
@@ -1012,7 +1014,7 @@ mod tests {
                  CONFIG_PARTITION_TABLE_CUSTOM=y\n\
                  CONFIG_PARTITION_TABLE_CUSTOM_FILENAME=\"/checkout/chips/table.csv\"\n\
                  CONFIG_PARTITION_TABLE_OFFSET={:#x}\n",
-                module.flash.size_mib, stage.partition_table
+                flash_mib, stage.partition_table
             )),
             "{fragment}"
         );

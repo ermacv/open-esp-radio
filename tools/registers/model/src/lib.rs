@@ -182,12 +182,15 @@ fn facts(
         .map_err(|error| ChipError::Facts(error.to_string()))?
         .facts;
     let mut model = model_facts(&facts).map_err(ChipError::Facts)?;
-    // The part's PSRAM die: its directory, below the checkout, read by
-    // the shape alone.
-    if let Some(psram) = facts.part.as_ref().and_then(|part| part.psram.as_ref()) {
+    // The PSRAM's unit: its directory, below the checkout, read by the
+    // shape alone.
+    if let Some(unit) = facts
+        .device(oer_tools_chip_facts::DeviceRole::Psram)
+        .and_then(|psram| psram.device.as_deref())
+    {
         model.psram_device = Some(oer_tools_registers_shape::device::Device::load(
             fs,
-            &root.join(&psram.device),
+            &root.join(unit),
         )?);
     }
     Ok(model)

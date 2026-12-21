@@ -828,7 +828,7 @@ pub struct CommandPortInstance {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PartDevice {
-    /// `[part] psram.device`.
+    /// The `psram` device's unit (`[[part.devices]]`).
     Psram,
 }
 

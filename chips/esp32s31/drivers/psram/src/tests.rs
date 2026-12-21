@@ -13,6 +13,7 @@ use oer_chips_esp32s31_ip_i2c_ana_mst_block::{FieldValue, Request, routed_field}
 use oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_chips_esp32s31_ip_memspi2_block::{EntryIndex, PsramController, PsramMmu};
 use oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort;
+use oer_chips_esp32s31_ip_memspi3_model::Completion;
 use oer_chips_esp32s31_ip_pmu_block::{ActivePower, BootPower};
 use oer_chips_esp32s31_pac::{
     dictionaries::{ClockGate, MspiClockDivision, Reset},
@@ -24,7 +25,7 @@ use oer_chips_esp32s31_pac::{
     spi1_mem_s::Memspi3Psram,
 };
 use oer_chips_esp32s31_testing_models::{
-    psram_command_port::{Command, Completion, PsramCommandPort as Model, Transaction},
+    psram::{Psram as Model, Transaction},
     regions,
 };
 use oer_chips_family_boot::{
@@ -35,6 +36,7 @@ use oer_chips_family_boot::{
     wait::{BootBudget, BootDeadline, BootWait, BoundedWait, WaitFailure},
 };
 use oer_devices_ap_octal_psram_device::registers::mr2;
+use oer_devices_ap_octal_psram_model::Command;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};

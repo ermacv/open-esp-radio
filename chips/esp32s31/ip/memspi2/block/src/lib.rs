@@ -42,12 +42,10 @@ use oer_chips_esp32s31_knowledge::memory;
 use oer_chips_esp32s31_pac::{
     dictionaries::MspiClockDivision,
     instances,
-    spi_mem_s::{
-        MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content,
-        sram_drd_cmd::CacheSramUsrRdCmdValue, sram_dwr_cmd::CacheSramUsrWrCmdValue,
-    },
+    spi_mem_s::{MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content},
 };
 use oer_portable_bounded::{Index, bits::U32};
+use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, Mode};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -94,16 +92,6 @@ impl ClockDivider {
     }
 }
 
-/// The cache's 32-bit address phase, as its length − 1.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
-const ADDRESS_BITLEN: U32<6> = U32::constant::<{ 32 - 1 }>();
-
-/// The cache's 16-bit synchronous read and write commands, as length − 1.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
-const COMMAND_BITLEN: U32<4> = U32::constant::<{ 16 - 1 }>();
-
 /// The PSRAM's cache-side controller.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct PsramController<P: Placement = Fixed<{ instances::memspi2::BASE }>> {
@@ -138,62 +126,74 @@ impl<P: Placement> PsramController<P> {
         });
     }
 
-    /// The chip select's setup and hold of four cycles and its hold delay
-    /// of three, each field the cycles less one, and split transfers.
-    ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:55-58` (250
-    /// MHz: chip-select setup/hold 4, hold delay 3).
-    pub fn set_chip_select_timing(&mut self) {
+    /// The chip select's setup, hold and hold delay its device needs
+    /// (`timing`, each field the cycles less one), and split transfers.
+    /// The fields' widths hold every time a timing takes, a fact the
+    /// build checks.
+    pub fn set_chip_select_timing(&mut self, timing: ChipSelectTiming) {
         self.words.modify_smem_ac(|w| {
             w.set_cs_setup()
                 .set_cs_hold()
                 .set_split_trans_en()
-                .set_cs_setup_time(U32::constant::<{ 4 - 1 }>())
-                .set_cs_hold_time(U32::constant::<{ 4 - 1 }>())
-                .set_cs_hold_delay(U32::constant::<{ 3 - 1 }>());
+                .set_cs_setup_time(U32::from(timing.setup()))
+                .set_cs_hold_time(U32::from(timing.hold()))
+                .set_cs_hold_delay(U32::from(timing.hold_delay()));
         });
     }
 
-    /// The cache's octal DDR access to the PSRAM: its commands, 32-bit
-    /// addresses, dummy cycles of 34 bits on reads and 16 on writes (each
-    /// field the bits less one), octal lines, splices, and AXI accesses
-    /// allowed.
+    /// The cache's access to the memory behind the port, as its device
+    /// states it (`access`): each direction's command and dummy cycles,
+    /// the address's length and the mode's lines; and splices and AXI
+    /// accesses allowed. Each length field holds the length less one; a
+    /// direction without dummy cycles has its dummy phase disabled. The
+    /// four-byte address flag accompanies a 32-bit address.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:33-38` (250
-    /// MHz: dummy bits 34/16) and
     /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:130-150`
-    /// (the fields hold the bit count minus one: 33 and 15).
-    pub fn configure_cache_access(&mut self) {
+    /// (the dummy fields hold the bit count minus one) and
+    /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:339-346` (the
+    /// four-byte address enabled with a 32-bit address).
+    pub fn configure_cache_access(&mut self, access: &MappedAccess) {
+        let dummy = |dummy: Dummy| match dummy {
+            Dummy::None => (false, U32::constant::<0>()),
+            Dummy::Cycles(last) => (true, U32::from(last)),
+        };
+        let (read_dummy, read_cycles) = dummy(access.read.dummy);
+        let (write_dummy, write_cycles) = dummy(access.write.dummy);
+        let four_bytes = access.address_last_bit.get() == 31;
         let words = &mut self.words;
         words.modify_cache_sctrl(|w| {
-            w.set_cache_usr_saddr_4byte()
-                .set_usr_wr_sram_dummy()
-                .set_usr_rd_sram_dummy()
+            w.assign_cache_usr_saddr_4byte(four_bytes)
+                .assign_usr_wr_sram_dummy(write_dummy)
+                .assign_usr_rd_sram_dummy(read_dummy)
                 .set_cache_sram_usr_rcmd()
-                .set_sram_rdummy_cyclelen(U32::constant::<{ 34 - 1 }>())
-                .set_sram_wdummy_cyclelen(U32::constant::<{ 16 - 1 }>())
-                .set_sram_addr_bitlen(ADDRESS_BITLEN)
-                .set_cache_sram_usr_wcmd()
-                .set_sram_oct();
+                .set_sram_rdummy_cyclelen(read_cycles)
+                .set_sram_wdummy_cyclelen(write_cycles)
+                .set_sram_addr_bitlen(U32::from(access.address_last_bit))
+                .set_cache_sram_usr_wcmd();
+            match access.mode {
+                Mode::OctalDdr => w.set_sram_oct(),
+            };
         });
-        words.modify_sram_cmd(|w| {
-            w.set_sdin_oct()
-                .set_sdout_oct()
-                .set_saddr_oct()
-                .set_scmd_oct()
-                .set_sdummy_wout()
-                .clear_sdin_hex()
-                .clear_sdout_hex();
-        });
+        match access.mode {
+            Mode::OctalDdr => words.modify_sram_cmd(|w| {
+                w.set_sdin_oct()
+                    .set_sdout_oct()
+                    .set_saddr_oct()
+                    .set_scmd_oct()
+                    .set_sdummy_wout()
+                    .clear_sdin_hex()
+                    .clear_sdout_hex();
+            }),
+        }
+        let (read, write) = (access.read.opcode, access.write.opcode);
         words.modify_sram_drd_cmd(|w| {
-            w.set_cache_sram_usr_rd_cmd_bitlen(COMMAND_BITLEN)
-                .set_cache_sram_usr_rd_cmd_value(CacheSramUsrRdCmdValue::SyncRead);
+            w.set_cache_sram_usr_rd_cmd_bitlen(U32::from(read.last_bit()))
+                .set_cache_sram_usr_rd_cmd_value(read.value());
         });
         words.modify_sram_dwr_cmd(|w| {
-            w.set_cache_sram_usr_wr_cmd_bitlen(COMMAND_BITLEN)
-                .set_cache_sram_usr_wr_cmd_value(CacheSramUsrWrCmdValue::SyncWrite);
+            w.set_cache_sram_usr_wr_cmd_bitlen(U32::from(write.last_bit()))
+                .set_cache_sram_usr_wr_cmd_value(write.value());
         });
         words.modify_ctrl1(|w| {
             w.set_ar_splice_en().set_aw_splice_en();

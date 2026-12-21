@@ -1363,11 +1363,14 @@ dependencies = [
  "oer-chips-esp32s31-ip-iomux-mspi-pin-block",
  "oer-chips-esp32s31-ip-memspi2-block",
  "oer-chips-esp32s31-ip-memspi3-block",
+ "oer-chips-esp32s31-ip-memspi3-model",
  "oer-chips-esp32s31-ip-pmu-block",
+ "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-chips-family-boot",
  "oer-devices-ap-octal-psram-device",
+ "oer-devices-ap-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-clock",
@@ -1562,6 +1565,7 @@ dependencies = [
  "oer-chips-esp32s31-testing-models",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-tools-test-journal",
 ]
@@ -1570,11 +1574,24 @@ dependencies = [
 name = "oer-chips-esp32s31-ip-memspi3-block"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-memspi3-model",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
+ "oer-devices-ap-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
  "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-memspi3-model"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
  "oer-portable-mmio",
  "oer-tools-test-journal",
 ]
@@ -1605,6 +1622,7 @@ name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
 ]
@@ -1734,11 +1752,11 @@ dependencies = [
 name = "oer-chips-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
+ "oer-chips-esp32s31-ip-memspi3-model",
  "oer-chips-esp32s31-pac",
- "oer-devices-ap-octal-psram-device",
+ "oer-devices-ap-octal-psram-model",
  "oer-portable-address-space",
  "oer-portable-bounded",
- "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-portable-settle",
  "oer-portable-time",
@@ -1969,6 +1987,14 @@ dependencies = [
  "oer-portable-byte-registers",
  "oer-portable-command-port",
  "oer-tools-registers-shape",
+]
+
+[[package]]
+name = "oer-devices-ap-octal-psram-model"
+version = "0.1.0"
+dependencies = [
+ "oer-devices-ap-octal-psram-device",
+ "oer-portable-command-port",
 ]
 
 [[package]]

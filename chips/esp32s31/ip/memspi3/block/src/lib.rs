@@ -16,7 +16,8 @@
 //! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its
 //! bus clock and its user transactions, each a
 //! [`Transaction`](oer_portable_command_port::Transaction) the device
-//! behind it builds, to the PSRAM's chip select.
+//! behind it builds, to the chip select its composition gives beside it
+//! (the facts' `attach`: the block names no device's select).
 //!
 //! A transaction is a value of the port, in three views, each with only
 //! the operations its state has:
@@ -48,9 +49,7 @@
 //! `OPI_DTR`: ESP-IDF 4d80c1b2
 //! `components/esp_rom/include/esp_rom_spiflash.h:24-37` and
 //! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:741`,
-//! esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:332`. The chip select:
-//! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:859-861`
-//! and esp-hal `oct_hex.rs:362-366` (chip select 1 the PSRAM's). The ROM's
+//! esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:332`. The ROM's
 //! four-byte address flag (`CACHE_FCTRL.CACHE_USR_ADDR_4BYTE`) also
 //! controls user commands on this port: it must accompany a 32-bit
 //! address. SOURCE: HW5_PSRAM_USER_ADDRESS_20261026, runs
@@ -66,7 +65,9 @@ use oer_chips_esp32s31_pac::{
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{AddressPhase, Data, Dummy, INPUT_WORDS, Mode, Transaction};
+use oer_portable_command_port::{
+    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, Mode, Transaction,
+};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -163,11 +164,12 @@ pub struct Idle<'a, P: Placement> {
 impl<'a, P: Placement> Idle<'a, P> {
     /// Set `transaction` up to its start: its mode, its phases and
     /// address (the effects of the ROM's `esp_rom_spi_set_op_mode(3, …)`
-    /// and `esp_rom_spi_cmd_config(3, …)`), its output word and the
-    /// PSRAM's chip select. Each phase is enabled with its length less
-    /// one, or disabled with zero; the lengths' types hold every length
-    /// the fields take, a fact the build checks.
-    pub fn configure(&mut self, transaction: &Transaction) {
+    /// and `esp_rom_spi_cmd_config(3, …)`), its output word, and `select`,
+    /// the chip select its composition wired the device to, active alone.
+    /// Each phase is enabled with its length less one, or disabled with
+    /// zero; the lengths' types hold every length the fields take, a fact
+    /// the build checks.
+    pub fn configure(&mut self, transaction: &Transaction, select: ChipSelectLine) {
         match transaction.mode {
             Mode::OctalDdr => self.set_octal_ddr_mode(),
         }
@@ -235,9 +237,12 @@ impl<'a, P: Placement> Idle<'a, P> {
         if let Some(word) = word {
             words.write_w(FIRST_WORD, word);
         }
+        let (cs0, cs1) = match select {
+            ChipSelectLine::Zero => (ChipSelect::Active, ChipSelect::Disabled),
+            ChipSelectLine::One => (ChipSelect::Disabled, ChipSelect::Active),
+        };
         words.modify_misc(|w| {
-            w.set_cs1_dis(ChipSelect::Active)
-                .set_cs0_dis(ChipSelect::Disabled);
+            w.set_cs1_dis(cs1).set_cs0_dis(cs0);
         });
     }
 

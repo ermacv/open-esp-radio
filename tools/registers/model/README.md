@@ -1262,8 +1262,9 @@ transport identity, never a CPU address.
 
 A device the part's package holds beside the SoC (its in-package PSRAM)
 is reached through a memory controller's user transactions. The part's
-facts name the device by its directory (`[part] psram = { size-mib,
-device = "devices/<device>" }` in `chips/<chip>/facts/parts/`), and the
+facts name the device by its directory (the `psram` entry of
+`[[part.devices]]` in `chips/<chip>/facts/parts/`, `device =
+"devices/<device>"`), and the
 model reads its type from there by the shape, to check the instance; the
 root's `[[command-port.instances]]` names the instance, its `port` (an
 MMIO instance), which of the part's `device`s it is (`psram`) and its
@@ -1275,7 +1276,7 @@ The PAC renders nothing of the device: its crate renders its type.
 
 | Crate | Reads | Depends on |
 | --- | --- | --- |
-| `oer-tools-registers-shape` | a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands; their render | `portable/bounded`, `tools/os/durable`: no chip, no `tools/chip` crate |
+| `oer-tools-registers-shape` | a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/bounded`, `tools/os/durable`: no chip, no `tools/chip` crate |
 | `oer-tools-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `tools/chip/*` |
 | a device's crate recipe (`devices/<device>/build.rs`) | its own directory | the shape alone |
 

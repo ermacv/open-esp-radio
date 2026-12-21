@@ -6,14 +6,14 @@ rust-version.workspace = true
 license = "Apache-2.0"
 repository.workspace = true
 publish = false
-description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the analog bus master, the PHY's blocks, the regions, the PSRAM behind its command port, a host's busy script and a counter that jumps"
+description = "ESP32-S31 device models for the register journal that more than one crate's tests read: the analog bus master, the PHY's blocks, the regions, the PSRAM die on its command port (the composition of the die's and the port's models), a host's busy script and a counter that jumps"
 
 [dependencies]
 oer-chips-esp32s31-pac = { path = "../../pac" }
-oer-devices-ap-octal-psram-device = { path = "../../../../devices/ap-octal-psram/device" }
+oer-chips-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
+oer-devices-ap-octal-psram-model = { path = "../../../../devices/ap-octal-psram/model" }
 oer-portable-address-space = { path = "../../../../portable/address-space" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
-oer-portable-command-port = { path = "../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-settle = { path = "../../../../portable/settle" }
 oer-portable-time = { path = "../../../../portable/time" }

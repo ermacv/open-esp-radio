@@ -1245,48 +1245,134 @@ pub enum Start {
     PowerOn,
 }
 
-/// The `[part]` table: the part of the chip, its ordering code, with what
-/// its package holds beside the SoC.
+/// The `[part]` table: the part of the chip, its ordering code, with the
+/// devices its package holds beside the SoC.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Part {
     pub name: String,
-    /// The in-package PSRAM; `None` for a part without one.
-    pub psram: Option<PartPsram>,
+    /// The devices the package holds (the PSRAM die); none for a part
+    /// without one.
+    #[serde(default)]
+    pub devices: Vec<LayerDevice>,
 }
 
-/// The part's in-package PSRAM.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct PartPsram {
-    pub size_mib: u32,
-    /// The die: its directory below the checkout (`devices/<device>`),
-    /// whose type the register model reads by this path and refuses when
-    /// it does not load.
-    pub device: String,
-}
-
-/// The `[module]` table: the module that carries the part, with its
-/// flash.
+/// The `[module]` table: the module that carries the part, with the
+/// devices it fits (its flash).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Module {
     pub name: String,
-    pub flash: ModuleFlash,
+    #[serde(default)]
+    pub devices: Vec<LayerDevice>,
 }
 
-/// The module's flash.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ModuleFlash {
-    pub size_mib: u32,
-}
-
-/// The `[board]` table: the board that carries the module.
+/// The `[board]` table: the board that carries the module, with the
+/// devices it fits beside it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Board {
     pub name: String,
+    #[serde(default)]
+    pub devices: Vec<LayerDevice>,
+}
+
+/// A device a layer fits beside the SoC, in one form at the part, the
+/// module and the board: the layer that fixes the device's presence names
+/// it, and no later layer names its role again.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LayerDevice {
+    /// What the chip uses the device as.
+    pub role: DeviceRole,
+    /// The device's unit: its directory below the checkout
+    /// (`devices/<device>`), whose facts the register model reads by this
+    /// path and refuses when they do not load. `None` while the device has
+    /// no unit (the module's flash, until its unit is written).
+    pub device: Option<String>,
+    /// A memory's size in MiB; `None` for a device that is no memory.
+    pub size_mib: Option<u32>,
+    /// Where the composition wires the device.
+    pub attach: Attach,
+}
+
+/// What the chip uses a device beside it as.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeviceRole {
+    /// The memory the PSRAM controller maps.
+    Psram,
+    /// The memory the flash controller maps, which the image is read from.
+    Flash,
+}
+
+/// A device's transport and its address on it: an enum of transports, of
+/// which the command port is the one the chip's facts hold today.
+///
+/// Read as the command port's form while it is the one transport, so a
+/// refusal names its field; a second transport makes it a tagged enum.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(from = "CommandPortAttach", into = "CommandPortAttach")]
+pub enum Attach {
+    CommandPort(CommandPortAttach),
+}
+
+impl From<CommandPortAttach> for Attach {
+    fn from(attach: CommandPortAttach) -> Self {
+        Self::CommandPort(attach)
+    }
+}
+
+impl From<Attach> for CommandPortAttach {
+    fn from(attach: Attach) -> Self {
+        match attach {
+            Attach::CommandPort(attach) => attach,
+        }
+    }
+}
+
+/// A device on a memory controller's command port.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CommandPortAttach {
+    /// The controller's port by its role; the chip's model maps it to its
+    /// instance.
+    pub port: DeviceRole,
+    /// The chip select the device is wired to.
+    pub chip_select: ChipSelect,
+}
+
+/// One of a memory controller's two chip selects.
+///
+/// SOURCE: chips/esp32s31/registers/types/spi1-mem-s.toml (`MISC`'s
+/// `CS0_DIS`, `CS1_DIS`) and spi1-mem-c.toml (`SPI_MEM_CS0_DIS`,
+/// `SPI_MEM_CS1_DIS`): the command ports' two chip-select lines.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub enum ChipSelect {
+    Zero,
+    One,
+}
+
+impl TryFrom<u8> for ChipSelect {
+    type Error = String;
+
+    fn try_from(line: u8) -> core::result::Result<Self, String> {
+        match line {
+            0 => Ok(Self::Zero),
+            1 => Ok(Self::One),
+            line => Err(format!("chip select {line}: a command port has 0 and 1")),
+        }
+    }
+}
+
+impl From<ChipSelect> for u8 {
+    fn from(line: ChipSelect) -> Self {
+        match line {
+            ChipSelect::Zero => 0,
+            ChipSelect::One => 1,
+        }
+    }
 }
 
 #[cfg(test)]

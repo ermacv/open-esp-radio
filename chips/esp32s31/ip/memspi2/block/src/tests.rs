@@ -6,6 +6,7 @@ use oer_chips_esp32s31_pac::{
     spi_mem_s::{Memspi2Psram, Memspi2PsramMmu},
 };
 use oer_chips_esp32s31_testing_models::regions;
+use oer_portable_command_port::{MappedCommand, Opcode};
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{AsWritten, JournalBlock, JournalLog};
 
@@ -78,9 +79,13 @@ fn the_dll_is_enabled_in_both_timing_words() {
 }
 
 #[test]
-fn the_chip_select_holds_four_cycles_with_a_delay_of_three() {
+fn the_chip_select_holds_the_times_its_device_states() {
     let (log, memory) = journal(0);
-    PsramController::new(words(&log, memory)).set_chip_select_timing();
+    PsramController::new(words(&log, memory)).set_chip_select_timing(ChipSelectTiming::constant::<
+        4,
+        4,
+        3,
+    >());
     let ac = words(&log, memory).read_smem_ac();
     assert!(ac.cs_setup() && ac.cs_hold() && ac.split_trans_en());
     assert_eq!(
@@ -94,11 +99,58 @@ fn the_chip_select_holds_four_cycles_with_a_delay_of_three() {
     );
 }
 
+/// An access as an octal die states it: 16-bit commands, a 32-bit
+/// address, 34 dummy cycles on reads and 16 on writes.
+const ACCESS: MappedAccess = MappedAccess {
+    mode: Mode::OctalDdr,
+    address_last_bit: Index::constant::<31>(),
+    read: MappedCommand {
+        opcode: Opcode::constant::<16, 0x0000>(),
+        dummy: Dummy::constant::<34>(),
+    },
+    write: MappedCommand {
+        opcode: Opcode::constant::<16, 0x8080>(),
+        dummy: Dummy::constant::<16>(),
+    },
+};
+
+#[test]
+fn a_direction_without_dummy_cycles_and_a_shorter_address_are_written_as_given() {
+    let (log, memory) = journal(u32::MAX);
+    PsramController::new(words(&log, memory)).configure_cache_access(&MappedAccess {
+        address_last_bit: Index::constant::<23>(),
+        read: MappedCommand {
+            opcode: Opcode::constant::<8, 0x0b>(),
+            dummy: Dummy::None,
+        },
+        ..ACCESS
+    });
+    let view = words(&log, memory);
+    let sctrl = view.read_cache_sctrl();
+    assert!(!sctrl.usr_rd_sram_dummy() && sctrl.usr_wr_sram_dummy());
+    assert!(!sctrl.cache_usr_saddr_4byte(), "a 24-bit address");
+    assert_eq!(
+        (
+            sctrl.sram_rdummy_cyclelen().get(),
+            sctrl.sram_addr_bitlen().get()
+        ),
+        (0, 23)
+    );
+    let read = view.read_sram_drd_cmd();
+    assert_eq!(
+        (
+            read.cache_sram_usr_rd_cmd_bitlen().get(),
+            read.cache_sram_usr_rd_cmd_value()
+        ),
+        (7, 0x0b)
+    );
+}
+
 #[test]
 fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
     for fill in [0, u32::MAX] {
         let (log, memory) = journal(fill);
-        PsramController::new(words(&log, memory)).configure_cache_access();
+        PsramController::new(words(&log, memory)).configure_cache_access(&ACCESS);
         let view = words(&log, memory);
         let sctrl = view.read_cache_sctrl();
         assert!(sctrl.cache_usr_saddr_4byte() && sctrl.sram_oct());
@@ -115,13 +167,16 @@ fn the_cache_reaches_the_psram_by_octal_ddr_commands_once_axi_is_allowed() {
         let cmd = view.read_sram_cmd();
         assert!(cmd.sdin_oct() && cmd.sdout_oct() && cmd.saddr_oct() && cmd.scmd_oct());
         assert!(!cmd.sdin_hex() && !cmd.sdout_hex());
+        let (read, write) = (view.read_sram_drd_cmd(), view.read_sram_dwr_cmd());
         assert_eq!(
-            u32::from(view.read_sram_drd_cmd().cache_sram_usr_rd_cmd_value()),
-            CacheSramUsrRdCmdValue::SyncRead.bits().get()
-        );
-        assert_eq!(
-            u32::from(view.read_sram_dwr_cmd().cache_sram_usr_wr_cmd_value()),
-            CacheSramUsrWrCmdValue::SyncWrite.bits().get()
+            (
+                read.cache_sram_usr_rd_cmd_bitlen().get(),
+                read.cache_sram_usr_rd_cmd_value(),
+                write.cache_sram_usr_wr_cmd_bitlen().get(),
+                write.cache_sram_usr_wr_cmd_value()
+            ),
+            (15, 0x0000, 15, 0x8080),
+            "each command's length less one and its value"
         );
         let ddr = view.read_smem_ddr();
         assert!(ddr.en() && ddr.var_dummy() && !ddr.rdat_swp() && !ddr.wdat_swp());

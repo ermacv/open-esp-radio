@@ -297449,39 +297449,6 @@ pub mod spi_mem_s {
         /// Positioned bits of `CACHE_SRAM_USR_RD_CMD_VALUE`.
         pub const CACHE_SRAM_USR_RD_CMD_VALUE_MASK: u32 = 0xffff;
 
-        /// The declared values of the `CACHE_SRAM_USR_RD_CMD_VALUE` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum CacheSramUsrRdCmdValue {
-            SyncRead = 0x0,
-        }
-
-        impl CacheSramUsrRdCmdValue {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
-                match self {
-                    CacheSramUsrRdCmdValue::SyncRead => {
-                        oer_portable_bounded::bits::U32::constant::<0x0>()
-                    }
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<0>(0)
-            }
-
-            /// The declared value `bits`, if it is one.
-            #[inline]
-            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
-                match bits.get() {
-                    0x0 => Some(Self::SyncRead),
-                    _ => None,
-                }
-            }
-        }
-
         /// Width of `CACHE_SRAM_USR_RD_CMD_BITLEN` in bits.
         pub const CACHE_SRAM_USR_RD_CMD_BITLEN_WIDTH: u32 = 4;
         /// Lowest bit of `CACHE_SRAM_USR_RD_CMD_BITLEN` in the register's word.
@@ -297502,16 +297469,6 @@ pub mod spi_mem_s {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
             }
 
-            /// The `CACHE_SRAM_USR_RD_CMD_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn cache_sram_usr_rd_cmd_value_variant(
-                self,
-            ) -> Option<CacheSramUsrRdCmdValue> {
-                CacheSramUsrRdCmdValue::from_bits(
-                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
-                )
-            }
-
             /// For SPI0,When cache mode is enable it is the length in bits of command phase for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
             pub const fn cache_sram_usr_rd_cmd_bitlen(self) -> oer_portable_bounded::bits::U32<4> {
@@ -297529,16 +297486,6 @@ pub mod spi_mem_s {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
             }
 
-            /// The `CACHE_SRAM_USR_RD_CMD_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn cache_sram_usr_rd_cmd_value_variant(
-                &self,
-            ) -> Option<CacheSramUsrRdCmdValue> {
-                CacheSramUsrRdCmdValue::from_bits(
-                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
-                )
-            }
-
             /// For SPI0,When cache mode is enable it is the length in bits of command phase for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
             pub const fn cache_sram_usr_rd_cmd_bitlen(&self) -> oer_portable_bounded::bits::U32<4> {
@@ -297547,11 +297494,8 @@ pub mod spi_mem_s {
 
             /// Set `CACHE_SRAM_USR_RD_CMD_VALUE`.
             #[inline]
-            pub fn set_cache_sram_usr_rd_cmd_value(
-                &mut self,
-                value: CacheSramUsrRdCmdValue,
-            ) -> &mut Self {
-                self.0 = value.bits().place::<0>(self.0);
+            pub fn set_cache_sram_usr_rd_cmd_value(&mut self, value: u16) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<16>::from(value).place::<0>(self.0);
                 self
             }
 
@@ -297592,39 +297536,6 @@ pub mod spi_mem_s {
         /// Positioned bits of `CACHE_SRAM_USR_WR_CMD_VALUE`.
         pub const CACHE_SRAM_USR_WR_CMD_VALUE_MASK: u32 = 0xffff;
 
-        /// The declared values of the `CACHE_SRAM_USR_WR_CMD_VALUE` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum CacheSramUsrWrCmdValue {
-            SyncWrite = 0x8080,
-        }
-
-        impl CacheSramUsrWrCmdValue {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
-                match self {
-                    CacheSramUsrWrCmdValue::SyncWrite => {
-                        oer_portable_bounded::bits::U32::constant::<0x8080>()
-                    }
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<0>(0)
-            }
-
-            /// The declared value `bits`, if it is one.
-            #[inline]
-            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
-                match bits.get() {
-                    0x8080 => Some(Self::SyncWrite),
-                    _ => None,
-                }
-            }
-        }
-
         /// Width of `CACHE_SRAM_USR_WR_CMD_BITLEN` in bits.
         pub const CACHE_SRAM_USR_WR_CMD_BITLEN_WIDTH: u32 = 4;
         /// Lowest bit of `CACHE_SRAM_USR_WR_CMD_BITLEN` in the register's word.
@@ -297645,16 +297556,6 @@ pub mod spi_mem_s {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
             }
 
-            /// The `CACHE_SRAM_USR_WR_CMD_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn cache_sram_usr_wr_cmd_value_variant(
-                self,
-            ) -> Option<CacheSramUsrWrCmdValue> {
-                CacheSramUsrWrCmdValue::from_bits(
-                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
-                )
-            }
-
             /// For SPI0,When cache mode is enable it is the in bits of command phase  for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
             pub const fn cache_sram_usr_wr_cmd_bitlen(self) -> oer_portable_bounded::bits::U32<4> {
@@ -297672,16 +297573,6 @@ pub mod spi_mem_s {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
             }
 
-            /// The `CACHE_SRAM_USR_WR_CMD_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn cache_sram_usr_wr_cmd_value_variant(
-                &self,
-            ) -> Option<CacheSramUsrWrCmdValue> {
-                CacheSramUsrWrCmdValue::from_bits(
-                    oer_portable_bounded::bits::U32::<16>::field::<0>(self.0),
-                )
-            }
-
             /// For SPI0,When cache mode is enable it is the in bits of command phase  for sram. The register value shall be (bit_num-1). This field is only for internal debugging purposes. Do not use it in applications.
             #[inline]
             pub const fn cache_sram_usr_wr_cmd_bitlen(&self) -> oer_portable_bounded::bits::U32<4> {
@@ -297690,11 +297581,8 @@ pub mod spi_mem_s {
 
             /// Set `CACHE_SRAM_USR_WR_CMD_VALUE`.
             #[inline]
-            pub fn set_cache_sram_usr_wr_cmd_value(
-                &mut self,
-                value: CacheSramUsrWrCmdValue,
-            ) -> &mut Self {
-                self.0 = value.bits().place::<0>(self.0);
+            pub fn set_cache_sram_usr_wr_cmd_value(&mut self, value: u16) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<16>::from(value).place::<0>(self.0);
                 self
             }
 
