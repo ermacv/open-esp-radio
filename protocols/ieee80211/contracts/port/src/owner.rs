@@ -1,5 +1,5 @@
 //! The lower-MAC port's validated values: what a caller states to a
-//! port's part ([`TransmitPort`](crate::TransmitPort), [`RadioPort`](crate::RadioPort)) or a command
+//! port's part ([`TxPort`](crate::TxPort), [`RadioPort`](crate::RadioPort)) or a command
 //! is checked here once, when it is made.
 //!
 //! Every refusal a caller's own state explains is a type here or in the
