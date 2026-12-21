@@ -1,0 +1,10 @@
+# The serial NOR flash's own facts: its read commands, as the S31's ROM
+# sends them.
+
+[[sources]]
+id = "S31_ROM_FLASH_READ_COMMANDS"
+description = "Pinned ESP32-S31 rev0 ROM (esp-rom-elfs 20260528, SHA-256 a52ad751...ab87), Blobray function records of _esp_rom_spiflash_read @0x2f80f0c2: by the read mode, QIO sends 0xEB with 8 more address bits and its dummy plus 4, DIO 0xBB with 4 more address bits and its dummy plus 2, QOUT 0x6B, DOUT 0x3B and fast read 0x0B with their dummy plus 8, slow read 0x03 with no dummy; spi_dummy_len_fix @0x2f80df7e stores zero to dummy_len_plus, so each dummy is the plus alone. ESP-IDF 4d80c1b2 components/esp_rom/esp32s31/include/esp32s31/rom/spi_flash.h:54-60: read addresses are 24 bits."
+
+[[sources]]
+id = "S31_ROM_FLASH_CACHE_READ"
+description = "Pinned ESP32-S31 rev0 ROM (esp-rom-elfs 20260528, SHA-256 a52ad751...ab87), Blobray function records of esp_rom_spiflash_config_readmode @0x2f80ed6e and spi_cache_mode_switch @0x2f80e99e: the cache side's read is the same command as the command port's user read for each mode (opcode, address length with the continuous-mode bits, dummy plus 4, 2 or 8); a stand read of the cache side after the vendor's loader in DIO (tasks/711, the flash reset run, research/711-spi0-reset-run-2026-12-21.md section 10): USER2 command value 0xbb of 8 bits, USER1 address length 28 bits and dummy 2 cycles, both less one."

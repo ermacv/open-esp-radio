@@ -873,8 +873,7 @@ fn check_command_ports(
                 .devices
                 .iter()
                 .filter(|device| device.port == instance.port)
-                .filter_map(|device| device.unit.as_ref())
-                .map(|unit| unit.name().to_owned())
+                .map(|device| device.unit.name().to_owned())
                 .collect(),
             sources: instance.sources.clone(),
         });

@@ -1,19 +1,22 @@
 use core::cell::RefCell;
 use std::{rc::Rc, vec, vec::Vec};
 
+use oer_portable_bounded::Index;
 use oer_portable_clock::Clock;
+use oer_portable_command_port::{
+    AddressPhase, CommandPort, Data, Dummy, INPUT_WORDS, Input, Opcode, SpiMode, Transaction,
+};
 use oer_portable_time::{Duration, Instant};
 use oer_portable_time_virtual::VirtualClock;
 
 use super::Ticking;
 use crate::{
-    Access, BootFailure, Busy, FlashFailure, WaitFailure,
+    Access, BootFailure, FlashFailure, WaitFailure,
     cache::{FetchSuspendRegisters, SuspendWaits},
     flash::{
-        FlashClockRegisters, FlashCommandRegisters, FlashGeometry, FlashReadMode, FlashStart,
-        FlashTiming, FlashTimingRegisters, StartOwners, TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS,
-        TuningOwners, TuningRegion, TuningWaits, XipWindow, page_count, read, select_window, take,
-        tune,
+        FlashClockRegisters, FlashGeometry, FlashPort, FlashReader, FlashStart, FlashTiming,
+        FlashTimingRegisters, StartOwners, TUNING_PAGE_BYTES, TUNING_SCRATCH_WORDS, TuningOwners,
+        TuningRegion, TuningWaits, XipWindow, page_count, read, select_window, take, tune,
     },
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -75,9 +78,9 @@ const WAITS: TuningWaits = TuningWaits {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Op {
-    Configure(FlashReadMode),
-    Transfer(u32, u32),
-    Start,
+    /// A transaction set up once no command ran, and started: its address
+    /// and its input's bytes.
+    Read(u32, u32),
     SelectClock,
     SelectInput,
     Apply(u8, bool),
@@ -96,10 +99,8 @@ enum Op {
 struct Model {
     clock: Rc<VirtualClock>,
     memory: Vec<u32>,
-    mode: FlashReadMode,
     status_mode_bits: bool,
     log: Vec<Op>,
-    transfer: (u32, u32),
     takes: Option<Duration>,
     running_until: Option<Instant>,
     buffer: [u32; 16],
@@ -138,10 +139,8 @@ fn model(clock: &Rc<VirtualClock>) -> Shared {
     Rc::new(RefCell::new(Model {
         clock: Rc::clone(clock),
         memory,
-        mode: FlashReadMode::Qio,
         status_mode_bits: false,
         log: Vec::new(),
-        transfer: (0, 0),
         takes: Some(Duration::from_micros(2)),
         running_until: None,
         buffer: [0; 16],
@@ -169,64 +168,112 @@ fn corrupt(word: u32, timing: Option<u8>, good: u16, tuned: bool) -> u32 {
 
 struct Port(Shared);
 
-impl FlashCommandRegisters for Port {
-    fn read_mode(&self, _: Access<'_>) -> FlashReadMode {
-        self.0.borrow().mode
+/// The port under a deadline: a transaction waits for no command to run,
+/// starts, and waits for its end, each under the wait.
+struct Transacting<'a, C: Clock + ?Sized> {
+    model: &'a Shared,
+    deadline: &'a BootDeadline<'a, C>,
+}
+
+/// The data words of the transaction that ended.
+struct Ended([u32; INPUT_WORDS]);
+
+impl Input for Ended {
+    fn word(&self, index: Index<INPUT_WORDS>) -> u32 {
+        self.0[index.get()]
     }
-    fn mode_bits_from_status(&self, _: Access<'_>) -> bool {
-        self.0.borrow().status_mode_bits
-    }
-    fn configure_read(&mut self, _: Access<'_>, mode: FlashReadMode) {
-        let mut model = self.0.borrow_mut();
-        assert!(
-            !model.running(),
-            "the phases change under a running command"
-        );
-        model.log.push(Op::Configure(mode));
-    }
-    fn set_transfer(
+}
+
+impl<C: Clock + ?Sized> CommandPort for Transacting<'_, C> {
+    type Mode = SpiMode;
+    type Wait = BootWait;
+    type Exhausted = WaitFailure;
+    type Ended<'a>
+        = Ended
+    where
+        Self: 'a;
+
+    fn transact(
         &mut self,
-        _: Access<'_>,
-        address: u32,
-        last: oer_portable_bounded::Index<{ crate::flash::CHUNK_WORDS }>,
-    ) {
-        let bytes = u32::try_from((last.get() + 1) * 4).expect("a chunk's bytes");
-        let mut model = self.0.borrow_mut();
-        assert!(
-            !model.running(),
-            "the transfer changes under a running command"
-        );
-        model.log.push(Op::Transfer(address, bytes));
-        model.transfer = (address, bytes);
-    }
-    fn start(&mut self, _: Access<'_>) -> Result<(), Busy> {
-        let mut model = self.0.borrow_mut();
-        let now = model.clock.now();
-        if model.running_until.is_some_and(|until| now < until) {
-            return Err(Busy);
+        transaction: &Transaction<SpiMode>,
+        wait: BootWait,
+    ) -> Result<Ended, WaitFailure> {
+        let model = self.model;
+        self.deadline
+            .poll(wait, || (!model.borrow().running()).then_some(()))?;
+        let AddressPhase::Bits { value: address, .. } = transaction.address else {
+            panic!("the boot's read has an address");
+        };
+        let Data::In { last_bit } = transaction.data else {
+            panic!("the boot's read reads");
+        };
+        let bytes = (last_bit.to_u32() + 1) / 8;
+        {
+            let mut model = model.borrow_mut();
+            let now = model.clock.now();
+            model.log.push(Op::Read(address, bytes));
+            model.running_until =
+                Some(model.takes.map_or(Instant::from_micros(u64::MAX), |takes| {
+                    now.saturating_add(takes)
+                }));
+            let first = (address / 4) as usize;
+            for index in 0..(bytes / 4) as usize {
+                let word = model.memory[first + index];
+                model.buffer[index] = corrupt(
+                    word,
+                    model.port_timing,
+                    model.direct_good,
+                    model.tuned_clock,
+                );
+            }
         }
-        model.log.push(Op::Start);
-        model.running_until = Some(model.takes.map_or(Instant::from_micros(u64::MAX), |takes| {
-            now.saturating_add(takes)
-        }));
-        let (address, bytes) = model.transfer;
-        let first = (address / 4) as usize;
-        for index in 0..(bytes / 4) as usize {
-            let word = model.memory[first + index];
-            model.buffer[index] = corrupt(
-                word,
-                model.port_timing,
-                model.direct_good,
-                model.tuned_clock,
-            );
+        self.deadline
+            .poll(wait, || (!model.borrow().running()).then_some(()))?;
+        Ok(Ended(model.borrow().buffer))
+    }
+}
+
+impl FlashPort for Port {
+    type Block = Shared;
+
+    fn command_port(&mut self, _: Access<'_>) -> &mut Shared {
+        &mut self.0
+    }
+}
+
+/// The reader the tests read by: a DIO read of the model's flash.
+struct Reader;
+
+impl FlashReader for Reader {
+    type Block = Shared;
+    type Mode = SpiMode;
+    type Port<'a, C: Clock + ?Sized + 'a> = Transacting<'a, C>;
+
+    fn port<'a, C: Clock + ?Sized>(
+        block: &'a mut Shared,
+        deadline: &'a BootDeadline<'a, C>,
+    ) -> Transacting<'a, C> {
+        Transacting {
+            model: block,
+            deadline,
         }
-        Ok(())
     }
-    fn busy(&self, _: Access<'_>) -> bool {
-        self.0.borrow().running()
+
+    fn read(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transaction<SpiMode> {
+        Transaction {
+            mode: SpiMode::DualIo,
+            opcode: Opcode::constant::<8, 0xbb>(),
+            address: AddressPhase::Bits {
+                last_bit: Index::constant::<27>(),
+                value: address,
+            },
+            dummy: Dummy::constant::<2>(),
+            data: Data::In { last_bit },
+        }
     }
-    fn data(&self, _: Access<'_>) -> [u32; 16] {
-        self.0.borrow().buffer
+
+    fn status_sends_mode_bits(block: &Shared) -> bool {
+        block.borrow().status_mode_bits
     }
 }
 
@@ -388,7 +435,7 @@ fn read_words(model: &Shared, address: u32, words: usize) -> Result<Vec<u32>, Bo
     let deadline = BootDeadline::start(&ticking, budget());
     let mut port = Port(Rc::clone(model));
     let mut destination = vec![0; words];
-    read(
+    read::<Reader, _, _>(
         &mut port,
         GEOMETRY,
         address,
@@ -400,22 +447,17 @@ fn read_words(model: &Shared, address: u32, words: usize) -> Result<Vec<u32>, Bo
 }
 
 #[test]
-fn a_read_sends_its_modes_command_once_then_one_user_command_per_sixty_four_bytes() {
+fn a_read_sends_the_boot_s_read_once_per_sixty_four_bytes() {
     let clock = Rc::new(VirtualClock::new());
     let model = model(&clock);
-    model.borrow_mut().mode = FlashReadMode::Dio;
     let words = read_words(&model, 0x100, 40).expect("reads");
     assert_eq!(words, model.borrow().memory[0x40..0x40 + 40]);
     assert_eq!(
         ops(&model),
         [
-            Op::Configure(FlashReadMode::Dio),
-            Op::Transfer(0x100, 64),
-            Op::Start,
-            Op::Transfer(0x140, 64),
-            Op::Start,
-            Op::Transfer(0x180, 32),
-            Op::Start,
+            Op::Read(0x100, 64),
+            Op::Read(0x140, 64),
+            Op::Read(0x180, 32),
         ]
     );
 }
@@ -555,7 +597,7 @@ fn tune_with_xip(
     let mut flash_clock = FlashClock(Rc::clone(model));
     let mut fetch = Fetch(Rc::clone(model));
     let mut scratch = vec![0; TUNING_SCRATCH_WORDS];
-    tune(
+    tune::<Reader, _, _, _, _, _>(
         TuningOwners {
             flash: &mut port,
             clock: &mut flash_clock,
@@ -574,7 +616,7 @@ fn tune_with_xip(
 fn without_reads(ops: &[Op]) -> Vec<Op> {
     ops.iter()
         .copied()
-        .filter(|op| !matches!(op, Op::Configure(_) | Op::Transfer(..) | Op::Start))
+        .filter(|op| !matches!(op, Op::Read(..)))
         .collect()
 }
 
@@ -651,7 +693,7 @@ fn a_page_that_reads_back_otherwise_at_the_chosen_timing_rolls_back() {
             base: region.physical_start,
         });
         let mut scratch = vec![0; TUNING_SCRATCH_WORDS];
-        tune(
+        tune::<Reader, _, _, _, _, _>(
             TuningOwners {
                 flash: &mut port,
                 clock: &mut flash_clock,

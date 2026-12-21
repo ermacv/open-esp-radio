@@ -17,5 +17,12 @@ take it; a port checks at compile time that its fields hold every length.
 Each mode's `longest_cycles` counts its longest transaction, from which a
 port's user names the bound of one transaction's wait.
 
-Its readers: the PSRAM's command port block (`chips/esp32s31/ip/memspi3/block`)
-and the PSRAM device (`devices/ap-octal-psram`).
+`CommandPort` is a port as an operation takes it: one transaction of the
+port's mode run to its end under one bounded wait, its input read after.
+A chip's driver implements it over its port block.
+
+Its readers: the PSRAM's command port block (`chips/esp32s31/ip/memspi3/block`),
+the flash's (`chips/esp32s31/ip/spi1-mem-c/block`), the PSRAM device
+(`devices/ap-octal-psram`), whose mode register operations run over
+`CommandPort`, the flash device (`devices/spi-nor-flash`), and the
+family's flash read (`chips/family/boot`), which reads the flash over it.

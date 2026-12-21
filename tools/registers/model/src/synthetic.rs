@@ -106,7 +106,7 @@ pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Resul
     #[serde(rename_all = "kebab-case", deny_unknown_fields)]
     struct Device {
         port: String,
-        unit: Option<String>,
+        unit: String,
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -162,13 +162,11 @@ pub fn facts_at(fs: &dyn oer_tools_os_durable::FileSystem, path: &Path) -> Resul
             .into_iter()
             .map(|device| {
                 Ok(FactsDevice {
-                    unit: device
-                        .unit
-                        .map(|unit| {
-                            oer_tools_registers_shape::device::Device::load(fs, Path::new(&unit))
-                        })
-                        .transpose()
-                        .map_err(|error| fail(error.to_string()))?,
+                    unit: oer_tools_registers_shape::device::Device::load(
+                        fs,
+                        Path::new(&device.unit),
+                    )
+                    .map_err(|error| fail(error.to_string()))?,
                     port: device.port,
                 })
             })

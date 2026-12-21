@@ -60,10 +60,12 @@ protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
 devices/ap-octal-psram/{facts, device, model}/
+devices/spi-nor-flash/{facts, device}/
 chips/esp32s31/{app, hal, knowledge, pac}/
-chips/esp32s31/drivers/{aes, brownout, cpu-clock, slow-clock}/
+chips/esp32s31/drivers/{aes, brownout, cpu-clock, flash, slow-clock}/
 chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,
-    lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, timg}/block/
+    lp-ana, lp-aon-clkrst, lp-wdt, memspi2, memspi3, pmu, spi1-mem-c,
+    timg}/block/
 chips/esp32s31/ip/memspi3/model/
 chips/esp32s31/platform/{board, bootstrap, layout, runtime}/
 chips/esp32s31/radio/phy/

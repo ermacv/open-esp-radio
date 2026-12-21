@@ -41,6 +41,13 @@ which leave the data cache and its PSRAM lines as they are,
 and disables RTC immediately before the jump. Staging precedes flash tuning.
 All waits keep their existing bounds under the same boot budget.
 
+The boot reads the flash through the chip's driver (on the S31,
+`drivers/flash` on the flash's command port, `ip/spi1-mem-c`), the
+binding's `BootProfile::FlashReader`: the flash owner lends it its command
+port's block for each read, and it runs the flash's read in the mode the
+ROM reads the first image in, a fact of the chip, as an
+`oer-portable-command-port` transaction.
+
 The PSRAM is the chip's driver (on the S31, `drivers/psram` on the PSRAM's
 IP blocks), called by the binding's `BootProfile::psram`, which returns the
 PSRAM's bytes, lent once. The family's `psram::map` alone makes the affine

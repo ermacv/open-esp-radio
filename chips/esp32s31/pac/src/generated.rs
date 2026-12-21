@@ -259392,56 +259392,6 @@ pub mod spi1_mem_c {
         /// Positioned bits of `SPI_MEM_USR_COMMAND_VALUE`.
         pub const USR_COMMAND_VALUE_MASK: u32 = 0xffff;
 
-        /// The declared values of the `SPI_MEM_USR_COMMAND_VALUE` field.
-        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-        pub enum UsrCommandValue {
-            QioRead = 0xeb,
-            DioRead = 0xbb,
-            QoutRead = 0x6b,
-            DoutRead = 0x3b,
-            FastRead = 0xb,
-            SlowRead = 0x3,
-        }
-
-        impl UsrCommandValue {
-            /// The value as the number of its field's width.
-            #[inline]
-            pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
-                match self {
-                    UsrCommandValue::QioRead => oer_portable_bounded::bits::U32::constant::<0xeb>(),
-                    UsrCommandValue::DioRead => oer_portable_bounded::bits::U32::constant::<0xbb>(),
-                    UsrCommandValue::QoutRead => {
-                        oer_portable_bounded::bits::U32::constant::<0x6b>()
-                    }
-                    UsrCommandValue::DoutRead => {
-                        oer_portable_bounded::bits::U32::constant::<0x3b>()
-                    }
-                    UsrCommandValue::FastRead => oer_portable_bounded::bits::U32::constant::<0xb>(),
-                    UsrCommandValue::SlowRead => oer_portable_bounded::bits::U32::constant::<0x3>(),
-                }
-            }
-
-            /// The value positioned in its register.
-            #[inline]
-            pub const fn register_bits(self) -> u32 {
-                self.bits().place::<0>(0)
-            }
-
-            /// The declared value `bits`, if it is one.
-            #[inline]
-            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
-                match bits.get() {
-                    0xeb => Some(Self::QioRead),
-                    0xbb => Some(Self::DioRead),
-                    0x6b => Some(Self::QoutRead),
-                    0x3b => Some(Self::DoutRead),
-                    0xb => Some(Self::FastRead),
-                    0x3 => Some(Self::SlowRead),
-                    _ => None,
-                }
-            }
-        }
-
         /// Width of `SPI_MEM_USR_COMMAND_BITLEN` in bits.
         pub const USR_COMMAND_BITLEN_WIDTH: u32 = 4;
         /// Lowest bit of `SPI_MEM_USR_COMMAND_BITLEN` in the register's word.
@@ -259460,14 +259410,6 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn usr_command_value(self) -> u16 {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
-            }
-
-            /// The `SPI_MEM_USR_COMMAND_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn usr_command_value_variant(self) -> Option<UsrCommandValue> {
-                UsrCommandValue::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(
-                    self.0,
-                ))
             }
 
             /// The length in bits of command phase. The register value shall be (bit_num-1)
@@ -259494,14 +259436,6 @@ pub mod spi1_mem_c {
                 oer_portable_bounded::bits::U16::<16>::field_u32::<0>(self.0).get()
             }
 
-            /// The `SPI_MEM_USR_COMMAND_VALUE` field as its declared value, if it is one.
-            #[inline]
-            pub const fn usr_command_value_variant(&self) -> Option<UsrCommandValue> {
-                UsrCommandValue::from_bits(oer_portable_bounded::bits::U32::<16>::field::<0>(
-                    self.0,
-                ))
-            }
-
             /// The length in bits of command phase. The register value shall be (bit_num-1)
             #[inline]
             pub const fn usr_command_bitlen(&self) -> oer_portable_bounded::bits::U32<4> {
@@ -259510,8 +259444,8 @@ pub mod spi1_mem_c {
 
             /// Set `SPI_MEM_USR_COMMAND_VALUE`.
             #[inline]
-            pub fn set_usr_command_value(&mut self, value: UsrCommandValue) -> &mut Self {
-                self.0 = value.bits().place::<0>(self.0);
+            pub fn set_usr_command_value(&mut self, value: u16) -> &mut Self {
+                self.0 = oer_portable_bounded::bits::U32::<16>::from(value).place::<0>(self.0);
                 self
             }
 
@@ -260106,60 +260040,30 @@ pub mod spi1_mem_c {
         }
     }
 
-    /// The `SPI_MEM_W0` register.
+    /// The `SPI_MEM_W%s` register.
     ///
     /// SPI1 memory data buffer0
-    pub mod w0 {
+    pub mod w {
         /// The bits of the register's declared fields.
         pub const FIELDS: u32 = 0xffffffff;
         /// The register's width in bits.
         pub const WIDTH: u32 = 32;
 
-        /// The register's byte offset in its block.
+        /// The first element's byte offset in its block.
         pub const OFFSET: usize = 0x58;
+        /// The byte distance between two elements.
+        pub const STRIDE: usize = 0x4;
+        /// The element count.
+        pub const COUNT: usize = 16;
 
-        /// Width of `SPI_MEM_BUF0` in bits.
-        pub const BUF0_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF0` in the register's word.
-        pub const BUF0_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF0`.
-        pub const BUF0_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF0`.
-        pub const BUF0_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf0(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W1` register.
-    ///
-    /// SPI1 memory data buffer1
-    pub mod w1 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x5c;
-
-        /// Width of `SPI_MEM_BUF1` in bits.
-        pub const BUF1_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF1` in the register's word.
-        pub const BUF1_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF1`.
-        pub const BUF1_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF1`.
-        pub const BUF1_MASK: u32 = 0xffffffff;
+        /// Width of `SPI_MEM_BUF` in bits.
+        pub const BUF_WIDTH: u32 = 32;
+        /// Lowest bit of `SPI_MEM_BUF` in the register's word.
+        pub const BUF_START: u32 = 0;
+        /// Greatest unsigned image of `SPI_MEM_BUF`.
+        pub const BUF_MAX: u32 = 0xffffffff;
+        /// Positioned bits of `SPI_MEM_BUF`.
+        pub const BUF_MASK: u32 = 0xffffffff;
 
         /// One observation of the register.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -260168,483 +260072,7 @@ pub mod spi1_mem_c {
         impl R {
             /// data buffer
             #[inline]
-            pub const fn buf1(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W2` register.
-    ///
-    /// SPI1 memory data buffer2
-    pub mod w2 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x60;
-
-        /// Width of `SPI_MEM_BUF2` in bits.
-        pub const BUF2_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF2` in the register's word.
-        pub const BUF2_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF2`.
-        pub const BUF2_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF2`.
-        pub const BUF2_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf2(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W3` register.
-    ///
-    /// SPI1 memory data buffer3
-    pub mod w3 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x64;
-
-        /// Width of `SPI_MEM_BUF3` in bits.
-        pub const BUF3_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF3` in the register's word.
-        pub const BUF3_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF3`.
-        pub const BUF3_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF3`.
-        pub const BUF3_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf3(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W4` register.
-    ///
-    /// SPI1 memory data buffer4
-    pub mod w4 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x68;
-
-        /// Width of `SPI_MEM_BUF4` in bits.
-        pub const BUF4_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF4` in the register's word.
-        pub const BUF4_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF4`.
-        pub const BUF4_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF4`.
-        pub const BUF4_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf4(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W5` register.
-    ///
-    /// SPI1 memory data buffer5
-    pub mod w5 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x6c;
-
-        /// Width of `SPI_MEM_BUF5` in bits.
-        pub const BUF5_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF5` in the register's word.
-        pub const BUF5_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF5`.
-        pub const BUF5_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF5`.
-        pub const BUF5_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf5(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W6` register.
-    ///
-    /// SPI1 memory data buffer6
-    pub mod w6 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x70;
-
-        /// Width of `SPI_MEM_BUF6` in bits.
-        pub const BUF6_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF6` in the register's word.
-        pub const BUF6_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF6`.
-        pub const BUF6_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF6`.
-        pub const BUF6_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf6(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W7` register.
-    ///
-    /// SPI1 memory data buffer7
-    pub mod w7 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x74;
-
-        /// Width of `SPI_MEM_BUF7` in bits.
-        pub const BUF7_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF7` in the register's word.
-        pub const BUF7_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF7`.
-        pub const BUF7_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF7`.
-        pub const BUF7_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf7(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W8` register.
-    ///
-    /// SPI1 memory data buffer8
-    pub mod w8 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x78;
-
-        /// Width of `SPI_MEM_BUF8` in bits.
-        pub const BUF8_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF8` in the register's word.
-        pub const BUF8_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF8`.
-        pub const BUF8_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF8`.
-        pub const BUF8_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf8(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W9` register.
-    ///
-    /// SPI1 memory data buffer9
-    pub mod w9 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x7c;
-
-        /// Width of `SPI_MEM_BUF9` in bits.
-        pub const BUF9_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF9` in the register's word.
-        pub const BUF9_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF9`.
-        pub const BUF9_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF9`.
-        pub const BUF9_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf9(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W10` register.
-    ///
-    /// SPI1 memory data buffer10
-    pub mod w10 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x80;
-
-        /// Width of `SPI_MEM_BUF10` in bits.
-        pub const BUF10_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF10` in the register's word.
-        pub const BUF10_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF10`.
-        pub const BUF10_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF10`.
-        pub const BUF10_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf10(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W11` register.
-    ///
-    /// SPI1 memory data buffer11
-    pub mod w11 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x84;
-
-        /// Width of `SPI_MEM_BUF11` in bits.
-        pub const BUF11_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF11` in the register's word.
-        pub const BUF11_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF11`.
-        pub const BUF11_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF11`.
-        pub const BUF11_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf11(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W12` register.
-    ///
-    /// SPI1 memory data buffer12
-    pub mod w12 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x88;
-
-        /// Width of `SPI_MEM_BUF12` in bits.
-        pub const BUF12_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF12` in the register's word.
-        pub const BUF12_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF12`.
-        pub const BUF12_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF12`.
-        pub const BUF12_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf12(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W13` register.
-    ///
-    /// SPI1 memory data buffer13
-    pub mod w13 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x8c;
-
-        /// Width of `SPI_MEM_BUF13` in bits.
-        pub const BUF13_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF13` in the register's word.
-        pub const BUF13_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF13`.
-        pub const BUF13_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF13`.
-        pub const BUF13_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf13(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W14` register.
-    ///
-    /// SPI1 memory data buffer14
-    pub mod w14 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x90;
-
-        /// Width of `SPI_MEM_BUF14` in bits.
-        pub const BUF14_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF14` in the register's word.
-        pub const BUF14_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF14`.
-        pub const BUF14_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF14`.
-        pub const BUF14_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf14(self) -> u32 {
-                self.0
-            }
-        }
-    }
-
-    /// The `SPI_MEM_W15` register.
-    ///
-    /// SPI1 memory data buffer15
-    pub mod w15 {
-        /// The bits of the register's declared fields.
-        pub const FIELDS: u32 = 0xffffffff;
-        /// The register's width in bits.
-        pub const WIDTH: u32 = 32;
-
-        /// The register's byte offset in its block.
-        pub const OFFSET: usize = 0x94;
-
-        /// Width of `SPI_MEM_BUF15` in bits.
-        pub const BUF15_WIDTH: u32 = 32;
-        /// Lowest bit of `SPI_MEM_BUF15` in the register's word.
-        pub const BUF15_START: u32 = 0;
-        /// Greatest unsigned image of `SPI_MEM_BUF15`.
-        pub const BUF15_MAX: u32 = 0xffffffff;
-        /// Positioned bits of `SPI_MEM_BUF15`.
-        pub const BUF15_MASK: u32 = 0xffffffff;
-
-        /// One observation of the register.
-        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        pub struct R(pub(super) u32);
-
-        impl R {
-            /// data buffer
-            #[inline]
-            pub const fn buf15(self) -> u32 {
+            pub const fn buf(self) -> u32 {
                 self.0
             }
         }
@@ -262779,15 +262207,15 @@ pub mod spi1_mem_c {
     impl oer_portable_mmio::Registers for Spi1FlashWords {
         type Sharing = oer_portable_mmio::sharing::Owned;
         const WORDS: &'static [usize] = &[
-            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x28, 0x2c, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x6c,
-            0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
+            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x28, 0x2c, 0x34, 0x58, 0x5c, 0x60, 0x64, 0x68,
+            0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
         ];
     }
 
     impl oer_portable_mmio::Words for Spi1FlashWords {
         const OWNED: &'static [usize] = &[
-            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x28, 0x2c, 0x58, 0x5c, 0x60, 0x64, 0x68, 0x6c,
-            0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
+            0x0, 0x4, 0x8, 0x14, 0x18, 0x1c, 0x20, 0x28, 0x2c, 0x34, 0x58, 0x5c, 0x60, 0x64, 0x68,
+            0x6c, 0x70, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x88, 0x8c, 0x90, 0x94, 0x180,
         ];
         const OBSERVED: &'static [usize] = &[];
     }
@@ -262956,212 +262384,32 @@ pub mod spi1_mem_c {
             rd_status::R(self.0.read::<0x2c>())
         }
 
-        /// Read `SPI_MEM_W0`.
+        /// Read `SPI_MEM_MISC`.
         #[inline]
-        pub fn read_w0(&self) -> w0::R {
-            w0::R(self.0.read::<0x58>())
+        pub fn read_misc(&self) -> misc::R {
+            misc::R(self.0.read::<0x34>())
         }
 
-        /// Store the data word `SPI_MEM_W0` whole: its one field `SPI_MEM_BUF0`, zero in every
+        /// Read `SPI_MEM_MISC`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_misc(&mut self, change: impl FnOnce(&mut misc::W)) {
+            let mut value = misc::W(self.0.read::<0x34>());
+            change(&mut value);
+            self.0.write::<0x34>(value.0);
+        }
+
+        /// Read `SPI_MEM_W%s`.
+        #[inline]
+        pub fn read_w(&self, index: oer_portable_bounded::Index<16>) -> w::R {
+            w::R(self.0.read_indexed::<0x58, 0x4, 16>(index))
+        }
+
+        /// Store the data word `SPI_MEM_W%s` whole: its one field `SPI_MEM_BUF`, zero in every
         /// other bit; the hardware also writes it, so it is never modified.
         #[inline]
-        pub fn write_w0(&mut self, value: u32) {
-            self.0.write::<0x58>(value);
-        }
-
-        /// Read `SPI_MEM_W1`.
-        #[inline]
-        pub fn read_w1(&self) -> w1::R {
-            w1::R(self.0.read::<0x5c>())
-        }
-
-        /// Store the data word `SPI_MEM_W1` whole: its one field `SPI_MEM_BUF1`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w1(&mut self, value: u32) {
-            self.0.write::<0x5c>(value);
-        }
-
-        /// Read `SPI_MEM_W2`.
-        #[inline]
-        pub fn read_w2(&self) -> w2::R {
-            w2::R(self.0.read::<0x60>())
-        }
-
-        /// Store the data word `SPI_MEM_W2` whole: its one field `SPI_MEM_BUF2`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w2(&mut self, value: u32) {
-            self.0.write::<0x60>(value);
-        }
-
-        /// Read `SPI_MEM_W3`.
-        #[inline]
-        pub fn read_w3(&self) -> w3::R {
-            w3::R(self.0.read::<0x64>())
-        }
-
-        /// Store the data word `SPI_MEM_W3` whole: its one field `SPI_MEM_BUF3`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w3(&mut self, value: u32) {
-            self.0.write::<0x64>(value);
-        }
-
-        /// Read `SPI_MEM_W4`.
-        #[inline]
-        pub fn read_w4(&self) -> w4::R {
-            w4::R(self.0.read::<0x68>())
-        }
-
-        /// Store the data word `SPI_MEM_W4` whole: its one field `SPI_MEM_BUF4`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w4(&mut self, value: u32) {
-            self.0.write::<0x68>(value);
-        }
-
-        /// Read `SPI_MEM_W5`.
-        #[inline]
-        pub fn read_w5(&self) -> w5::R {
-            w5::R(self.0.read::<0x6c>())
-        }
-
-        /// Store the data word `SPI_MEM_W5` whole: its one field `SPI_MEM_BUF5`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w5(&mut self, value: u32) {
-            self.0.write::<0x6c>(value);
-        }
-
-        /// Read `SPI_MEM_W6`.
-        #[inline]
-        pub fn read_w6(&self) -> w6::R {
-            w6::R(self.0.read::<0x70>())
-        }
-
-        /// Store the data word `SPI_MEM_W6` whole: its one field `SPI_MEM_BUF6`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w6(&mut self, value: u32) {
-            self.0.write::<0x70>(value);
-        }
-
-        /// Read `SPI_MEM_W7`.
-        #[inline]
-        pub fn read_w7(&self) -> w7::R {
-            w7::R(self.0.read::<0x74>())
-        }
-
-        /// Store the data word `SPI_MEM_W7` whole: its one field `SPI_MEM_BUF7`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w7(&mut self, value: u32) {
-            self.0.write::<0x74>(value);
-        }
-
-        /// Read `SPI_MEM_W8`.
-        #[inline]
-        pub fn read_w8(&self) -> w8::R {
-            w8::R(self.0.read::<0x78>())
-        }
-
-        /// Store the data word `SPI_MEM_W8` whole: its one field `SPI_MEM_BUF8`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w8(&mut self, value: u32) {
-            self.0.write::<0x78>(value);
-        }
-
-        /// Read `SPI_MEM_W9`.
-        #[inline]
-        pub fn read_w9(&self) -> w9::R {
-            w9::R(self.0.read::<0x7c>())
-        }
-
-        /// Store the data word `SPI_MEM_W9` whole: its one field `SPI_MEM_BUF9`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w9(&mut self, value: u32) {
-            self.0.write::<0x7c>(value);
-        }
-
-        /// Read `SPI_MEM_W10`.
-        #[inline]
-        pub fn read_w10(&self) -> w10::R {
-            w10::R(self.0.read::<0x80>())
-        }
-
-        /// Store the data word `SPI_MEM_W10` whole: its one field `SPI_MEM_BUF10`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w10(&mut self, value: u32) {
-            self.0.write::<0x80>(value);
-        }
-
-        /// Read `SPI_MEM_W11`.
-        #[inline]
-        pub fn read_w11(&self) -> w11::R {
-            w11::R(self.0.read::<0x84>())
-        }
-
-        /// Store the data word `SPI_MEM_W11` whole: its one field `SPI_MEM_BUF11`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w11(&mut self, value: u32) {
-            self.0.write::<0x84>(value);
-        }
-
-        /// Read `SPI_MEM_W12`.
-        #[inline]
-        pub fn read_w12(&self) -> w12::R {
-            w12::R(self.0.read::<0x88>())
-        }
-
-        /// Store the data word `SPI_MEM_W12` whole: its one field `SPI_MEM_BUF12`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w12(&mut self, value: u32) {
-            self.0.write::<0x88>(value);
-        }
-
-        /// Read `SPI_MEM_W13`.
-        #[inline]
-        pub fn read_w13(&self) -> w13::R {
-            w13::R(self.0.read::<0x8c>())
-        }
-
-        /// Store the data word `SPI_MEM_W13` whole: its one field `SPI_MEM_BUF13`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w13(&mut self, value: u32) {
-            self.0.write::<0x8c>(value);
-        }
-
-        /// Read `SPI_MEM_W14`.
-        #[inline]
-        pub fn read_w14(&self) -> w14::R {
-            w14::R(self.0.read::<0x90>())
-        }
-
-        /// Store the data word `SPI_MEM_W14` whole: its one field `SPI_MEM_BUF14`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w14(&mut self, value: u32) {
-            self.0.write::<0x90>(value);
-        }
-
-        /// Read `SPI_MEM_W15`.
-        #[inline]
-        pub fn read_w15(&self) -> w15::R {
-            w15::R(self.0.read::<0x94>())
-        }
-
-        /// Store the data word `SPI_MEM_W15` whole: its one field `SPI_MEM_BUF15`, zero in every
-        /// other bit; the hardware also writes it, so it is never modified.
-        #[inline]
-        pub fn write_w15(&mut self, value: u32) {
-            self.0.write::<0x94>(value);
+        pub fn write_w(&mut self, index: oer_portable_bounded::Index<16>, value: u32) {
+            self.0.write_indexed::<0x58, 0x4, 16>(index, value);
         }
 
         /// Read `SPI_MEM_TIMING_CALI`.

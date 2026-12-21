@@ -199,7 +199,29 @@ pub fn devices(facts: &Facts) -> Result<String> {
              pub const {name}_CHIP_SELECT: ChipSelectLine = ChipSelectLine::{select};\n"
         ));
     }
+    if let (Some(_), Some(rom)) = (
+        facts.device(oer_tools_chip_facts::DeviceRole::Flash),
+        &facts.rom,
+    ) {
+        let mode = boot_mode(rom.boot.first_image_mode);
+        out.push_str(&format!(
+            "/// The mode the ROM reads the flash's first image in\n\
+             /// (`[rom.boot] first-image-mode`), which the stages after it keep.\n\
+             pub const FLASH_BOOT_MODE: SpiMode = SpiMode::{mode};\n"
+        ));
+    }
     Ok(out)
+}
+
+/// The protocol mode (JESD251's, `oer-portable-command-port`'s `SpiMode`)
+/// of an image header's read mode `mode`.
+fn boot_mode(mode: oer_tools_chip_facts::FlashMode) -> &'static str {
+    match mode {
+        oer_tools_chip_facts::FlashMode::Qio => "QuadIo",
+        oer_tools_chip_facts::FlashMode::Qout => "QuadOutput",
+        oer_tools_chip_facts::FlashMode::Dio => "DualIo",
+        oer_tools_chip_facts::FlashMode::Dout => "DualOutput",
+    }
 }
 
 fn region(region: Region) -> String {
@@ -730,6 +752,24 @@ mod tests {
         );
         facts.module = None;
         assert!(!devices(&facts).unwrap().contains("FLASH_CHIP_SELECT"));
+    }
+
+    #[test]
+    fn the_flash_s_boot_mode_is_the_first_image_s_mode() {
+        let mut facts = tracked("esp32s31");
+        for (mode, wanted) in [
+            (oer_tools_chip_facts::FlashMode::Qio, "QuadIo"),
+            (oer_tools_chip_facts::FlashMode::Qout, "QuadOutput"),
+            (oer_tools_chip_facts::FlashMode::Dio, "DualIo"),
+            (oer_tools_chip_facts::FlashMode::Dout, "DualOutput"),
+        ] {
+            facts.rom.as_mut().unwrap().boot.first_image_mode = mode;
+            let wanted = format!("pub const FLASH_BOOT_MODE: SpiMode = SpiMode::{wanted};");
+            let rendered = devices(&facts).unwrap();
+            assert!(rendered.contains(&wanted), "{wanted}\n{rendered}");
+        }
+        facts.module = None;
+        assert!(!devices(&facts).unwrap().contains("FLASH_BOOT_MODE"));
     }
 
     /// Sets the module's flash device's size.

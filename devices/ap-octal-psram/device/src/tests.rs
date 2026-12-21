@@ -5,7 +5,7 @@ use std::vec::Vec;
 
 use oer_portable_bounded::Index;
 use oer_portable_command_port::{
-    AddressPhase, Data, Dummy, MappedWrite, OctalDdr, Opcode, Transaction,
+    AddressPhase, Data, Dummy, INPUT_WORDS, MappedWrite, OctalDdr, Opcode, Transaction,
 };
 
 use super::*;
@@ -29,6 +29,7 @@ impl Input for Ended {
 struct RanOut;
 
 impl CommandPort for Recorder {
+    type Mode = OctalDdr;
     type Wait = ();
     type Exhausted = RanOut;
     type Ended<'a> = Ended;

@@ -8,11 +8,11 @@
 use std::{vec, vec::Vec};
 
 use oer_chips_family_boot::{
-    Access, BootFailure, FlashFailure, MmuFailure, WaitFailure,
+    Access, BootFailure, MmuFailure, WaitFailure,
     cache::{
         CacheGeometry, FetchSuspendRegisters, SuspendWaits, publish_code, with_fetch_suspended,
     },
-    flash::{FlashGeometry, FlashReadMode, FlashStart, StartOwners, read, take},
+    flash::{FlashStart, StartOwners, take},
     mmu::{self, MmuTarget, MmuWindow},
     wait::{BootBudget, BootDeadline, BootWait},
 };
@@ -30,7 +30,7 @@ use oer_chips_esp32s31_pac::{
     cache::cache_host, hp_alive_sys::HpAliveSysPllClock as HpAliveSys,
     hp_sys_clkrst::HpSysClkrstBootClock as HpSysClkrst, instances,
     lp_aonclkrst::LpAonClkrstCpll as LpAonClkrst, pmu::PmuBootClock as Pmu,
-    spi_mem_c::Spi0Flash as Spi0, spi1_mem_c::Spi1Flash as Spi1,
+    spi_mem_c::Spi0Flash as Spi0,
 };
 
 fn memory(size: usize, fill: u32) -> Vec<u32> {
@@ -153,229 +153,6 @@ fn a_publication_starts_one_writeback_of_the_data_caches_whole_lines() {
     let ctrl = view.read_sync_ctrl();
     assert!(ctrl.writeback_ena(), "the writeback started");
     assert!(!ctrl.invalidate_ena() && !ctrl.clean_ena() && !ctrl.writeback_invalidate_ena());
-}
-
-const FLASH: FlashGeometry = FlashGeometry {
-    capacity: 16 * 1024 * 1024,
-};
-
-/// SPI1 in QIO mode, idle, its status word sending no mode bits.
-fn qio_spi1() -> Vec<u32> {
-    let mut words = memory(instances::spi1::SIZE, 0);
-    let mut view = Spi1::host(&mut words).expect("host memory holds it");
-    view.modify_ctrl(|w| {
-        w.set_fread_qio().set_fastrd_mode();
-    });
-    words
-}
-
-#[test]
-fn a_flash_read_sets_up_the_read_modes_command_then_starts_the_user_command() {
-    let mut spi0 = memory(instances::spi0::SIZE, 0);
-    let mut spi1 = qio_spi1();
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let mut owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    let mut destination = [0_u32; 4];
-    assert_eq!(
-        read(&mut owner, FLASH, 0x2000, &mut destination, wait, &deadline),
-        Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command")))
-    );
-    drop(owner);
-    let view = Spi1::host(&mut spi1).expect("host memory holds it");
-    let user = view.read_user();
-    assert!(user.usr_command() && user.usr_addr() && user.usr_dummy());
-    assert!(user.usr_miso() && !user.usr_mosi());
-    let user1 = view.read_user1();
-    assert_eq!(
-        user1.usr_addr_bitlen().get(),
-        31,
-        "24 address and 8 mode bits"
-    );
-    assert_eq!(user1.usr_dummy_cyclelen().get(), 3, "4 dummy cycles");
-    let user2 = view.read_user2();
-    assert_eq!(user2.usr_command_bitlen().get(), 7);
-    assert_eq!(user2.usr_command_value(), 0xeb);
-    assert_eq!(view.read_addr().usr_addr_value(), 0x2000);
-    assert_eq!(view.read_miso_dlen().usr_miso_dbitlen().get(), 127);
-    assert!(view.read_cmd().usr(), "the user command started");
-}
-
-#[test]
-fn each_read_mode_writes_its_rom_opcode_address_bits_and_dummy_cycles() {
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    // The controller's read-mode bits, then the ROM's flash read: opcode,
-    // address-phase bits, dummy cycles.
-    for (qio, fast, dio, quad, dual, mode, opcode, address_bits, dummy_cycles) in [
-        (
-            true,
-            true,
-            false,
-            false,
-            false,
-            FlashReadMode::Qio,
-            0xeb,
-            32,
-            4,
-        ),
-        (
-            false,
-            true,
-            true,
-            false,
-            false,
-            FlashReadMode::Dio,
-            0xbb,
-            28,
-            2,
-        ),
-        (
-            false,
-            true,
-            false,
-            true,
-            false,
-            FlashReadMode::Qout,
-            0x6b,
-            24,
-            8,
-        ),
-        (
-            false,
-            true,
-            false,
-            false,
-            true,
-            FlashReadMode::Dout,
-            0x3b,
-            24,
-            8,
-        ),
-        (
-            false,
-            true,
-            false,
-            false,
-            false,
-            FlashReadMode::FastRead,
-            0x0b,
-            24,
-            8,
-        ),
-        (
-            false,
-            false,
-            false,
-            false,
-            false,
-            FlashReadMode::SlowRead,
-            0x03,
-            24,
-            0,
-        ),
-    ] {
-        let mut spi0 = memory(instances::spi0::SIZE, 0);
-        let mut spi1 = memory(instances::spi1::SIZE, 0);
-        Spi1::host(&mut spi1)
-            .expect("host memory holds it")
-            .modify_ctrl(|w| {
-                w.assign_fread_qio(qio)
-                    .assign_fastrd_mode(fast)
-                    .assign_fread_dio(dio)
-                    .assign_fread_quad(quad)
-                    .assign_fread_dual(dual);
-            });
-        let virtual_clock = VirtualClock::new();
-        let ticking = Ticking(&virtual_clock);
-        let deadline = BootDeadline::start(&ticking, budget());
-        let mut owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
-        let mut destination = [0_u32; 1];
-        assert_eq!(
-            read(&mut owner, FLASH, 0, &mut destination, wait, &deadline),
-            Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command"))),
-            "{mode:?}"
-        );
-        drop(owner);
-        let view = Spi1::host(&mut spi1).expect("host memory holds it");
-        let user2 = view.read_user2();
-        assert_eq!(user2.usr_command_value(), opcode, "{mode:?}");
-        assert_eq!(user2.usr_command_bitlen().get(), 7, "an eight-bit command");
-        let user1 = view.read_user1();
-        assert_eq!(user1.usr_addr_bitlen().get() + 1, address_bits, "{mode:?}");
-        let user = view.read_user();
-        assert_eq!(user.usr_dummy(), dummy_cycles > 0, "{mode:?}");
-        if dummy_cycles > 0 {
-            assert_eq!(
-                user1.usr_dummy_cyclelen().get() + 1,
-                dummy_cycles,
-                "{mode:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_flash_read_waits_for_every_command_of_the_word_before_writing_its_phases() {
-    // Every command of SPI1's command word but the user one reads running.
-    let mut spi0 = memory(instances::spi0::SIZE, 0);
-    let mut spi1 = qio_spi1();
-    spi1[oer_chips_esp32s31_pac::spi1_mem_c::cmd::OFFSET / 4] =
-        oer_chips_esp32s31_pac::spi1_mem_c::cmd::BUSY
-            & !oer_chips_esp32s31_pac::spi1_mem_c::cmd::COMMANDS;
-    let before = spi1.clone();
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let mut owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    let mut destination = [0_u32; 1];
-    assert_eq!(
-        read(&mut owner, FLASH, 0, &mut destination, wait, &deadline),
-        Err(BootFailure::Wait(WaitFailure::TimedOut("flash-command")))
-    );
-    drop(owner);
-    assert_eq!(spi1, before, "no phase, address or length changed");
-}
-
-#[test]
-fn a_flash_read_while_the_status_word_sends_mode_bits_is_refused_unwritten() {
-    // All ones: the status word's mode-bit enable reads set.
-    let mut spi0 = memory(instances::spi0::SIZE, 0);
-    let mut spi1 = memory(instances::spi1::SIZE, u32::MAX);
-    let mut owner = FlashRegisters::host(&mut spi0, &mut spi1).expect("host memory holds them");
-    let virtual_clock = VirtualClock::new();
-    let ticking = Ticking(&virtual_clock);
-    let deadline = BootDeadline::start(&ticking, budget());
-    let wait = const {
-        match BootWait::new("flash-command", Duration::from_micros(50)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    };
-    let mut destination = [0_u32; 1];
-    assert_eq!(
-        read(&mut owner, FLASH, 0, &mut destination, wait, &deadline),
-        Err(BootFailure::Flash(FlashFailure::StatusModeBits))
-    );
-    drop(owner);
-    assert!(spi1.iter().all(|&word| word == u32::MAX), "nothing written");
 }
 
 const FLASH_WINDOW: MmuWindow = MmuWindow {

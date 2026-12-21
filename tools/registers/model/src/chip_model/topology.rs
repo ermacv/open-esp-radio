@@ -68,11 +68,11 @@ pub struct Facts {
 }
 
 /// A device the facts attach to a command port (`attach.port`), with its
-/// type read by the shape from its unit, none while it has no unit.
+/// type read by the shape from its unit.
 #[derive(Clone, Debug)]
 pub struct FactsDevice {
     pub port: String,
-    pub unit: Option<oer_tools_registers_shape::device::Device>,
+    pub unit: oer_tools_registers_shape::device::Device,
 }
 
 /// A place of the facts' memory map (`[memory]`, `[memory.attributes]`).

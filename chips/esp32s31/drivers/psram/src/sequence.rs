@@ -17,14 +17,16 @@ use oer_chips_family_boot::{
     wait::{BootDeadline, BootWait, WaitFailure},
 };
 use oer_devices_ap_octal_psram_device::{
-    CHIP_SELECT, CommandPort, Input, Placed, density, density_bytes, mapped, read_pair,
+    CHIP_SELECT, Placed, density, density_bytes, mapped, read_pair,
     registers::{mr0, mr2, mr4, mr8},
     speeds::{self, Speed},
     write_pair,
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
-use oer_portable_command_port::{INPUT_WORDS, MappedAccess, OctalDdr, Transaction};
+use oer_portable_command_port::{
+    CommandPort, INPUT_WORDS, Input, MappedAccess, OctalDdr, Transaction,
+};
 use oer_portable_mmio::Placement;
 
 use crate::{
@@ -440,6 +442,7 @@ impl<F: Placement> Input for Read<'_, F> {
 }
 
 impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
+    type Mode = OctalDdr;
     type Wait = BootWait;
     type Exhausted = WaitFailure;
     type Ended<'a>
