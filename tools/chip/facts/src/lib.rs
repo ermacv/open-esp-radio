@@ -397,6 +397,7 @@ impl Facts {
                 .collect(),
         ];
         let mut roles = alloc::collections::BTreeSet::new();
+        let mut selects = alloc::collections::BTreeSet::new();
         for device in layers.iter().flatten() {
             if !roles.insert(device.role) {
                 return Err(format!(
@@ -405,11 +406,12 @@ impl Facts {
                 )
                 .into());
             }
-            let Attach::CommandPort(attach) = device.attach;
-            if attach.port != device.role {
+            let Attach::CommandPort(attach) = &device.attach;
+            if !selects.insert((attach.port.as_str(), attach.chip_select)) {
                 return Err(format!(
-                    "the {:?} device is attached to the {:?} port",
-                    device.role, attach.port
+                    "a second device at {}'s chip select {}",
+                    attach.port,
+                    u8::from(attach.chip_select)
                 )
                 .into());
             }
@@ -1110,24 +1112,32 @@ pub(crate) mod tests {
         );
         let psram = s31.device(DeviceRole::Psram).expect("the part's PSRAM");
         assert_eq!(
-            (psram.size_mib, psram.device.as_deref(), psram.attach),
+            (
+                psram.size_mib,
+                psram.device.as_deref(),
+                psram.attach.clone()
+            ),
             (
                 Some(16),
                 Some("devices/ap-octal-psram"),
                 Attach::CommandPort(CommandPortAttach {
-                    port: DeviceRole::Psram,
+                    port: "MEMSPI3".to_owned(),
                     chip_select: ChipSelect::One,
                 })
             )
         );
         let flash = s31.device(DeviceRole::Flash).expect("the module's flash");
         assert_eq!(
-            (flash.size_mib, flash.device.as_deref(), flash.attach),
+            (
+                flash.size_mib,
+                flash.device.as_deref(),
+                flash.attach.clone()
+            ),
             (
                 Some(16),
                 None,
                 Attach::CommandPort(CommandPortAttach {
-                    port: DeviceRole::Flash,
+                    port: "SPI1".to_owned(),
                     chip_select: ChipSelect::Zero,
                 })
             )
@@ -1334,33 +1344,47 @@ pub(crate) mod tests {
         // The part fixes the PSRAM: a module naming it again is refused.
         let error = facts(&format!(
             "{CHIP}[part]\nname = 'p'\n{}[module]\nname = 'm'\n{}",
-            device("part", "psram", "psram", 1),
-            device("module", "psram", "psram", 1)
+            device("part", "psram", "PORT", 1),
+            device("module", "psram", "OTHER", 1)
         ))
         .expect_err("a second PSRAM");
         assert!(error.to_string().contains("second Psram"), "{error}");
     }
 
     #[test]
-    fn a_device_is_wired_to_its_role_s_port_at_a_chip_select_it_has() {
+    fn a_port_s_chip_select_holds_one_device_and_a_port_may_hold_two() {
         let error = facts(&format!(
-            "{CHIP}[part]\nname = 'p'\n{}",
-            device("part", "psram", "flash", 1)
+            "{CHIP}[part]\nname = 'p'\n{}[module]\nname = 'm'\n{}",
+            device("part", "psram", "PORT", 1),
+            device("module", "flash", "PORT", 1)
         ))
-        .expect_err("the PSRAM on the flash's port");
+        .expect_err("two devices at one select");
         assert!(
-            error.to_string().contains("attached to the Flash port"),
+            error
+                .to_string()
+                .contains("a second device at PORT's chip select 1"),
             "{error}"
         );
+        let shared = facts(&format!(
+            "{CHIP}[part]\nname = 'p'\n{}[module]\nname = 'm'\n{}",
+            device("part", "psram", "PORT", 1),
+            device("module", "flash", "PORT", 0)
+        ))
+        .expect("one port, two selects");
+        assert_eq!(shared.devices().len(), 2);
+    }
+
+    #[test]
+    fn a_device_is_wired_at_a_chip_select_its_port_has() {
         let error = facts(&format!(
             "{CHIP}[part]\nname = 'p'\n{}",
-            device("part", "psram", "psram", 2)
+            device("part", "psram", "PORT", 2)
         ))
         .expect_err("a third chip select");
         assert!(error.to_string().contains("chip select 2"), "{error}");
         let error = facts(&format!(
             "{CHIP}[board]\nname = 'b'\n{}",
-            device("board", "sensor", "psram", 0)
+            device("board", "sensor", "PORT", 0)
         ))
         .expect_err("a role the chip does not use");
         assert!(error.to_string().contains("sensor"), "{error}");
@@ -1371,7 +1395,7 @@ pub(crate) mod tests {
         let memory = |window: &str| {
             format!(
                 "{CHIP}[part]\nname = 'p'\n[[part.devices]]\nrole = 'psram'\n\
-                 device = 'D'\nsize-mib = 2\nattach = {{ port = 'psram', chip-select = 1 }}\n\
+                 device = 'D'\nsize-mib = 2\nattach = {{ port = 'MEMSPI3', chip-select = 1 }}\n\
                  [module]\nname = 'm'\n\
                  [memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
                  flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {window}\nstacks = 'sram'\n\

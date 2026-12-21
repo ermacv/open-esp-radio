@@ -1260,17 +1260,16 @@ transport identity, never a CPU address.
 
 ### Command ports
 
-A device the part's package holds beside the SoC (its in-package PSRAM)
-is reached through a memory controller's user transactions. The part's
-facts name the device by its directory (the `psram` entry of
-`[[part.devices]]` in `chips/<chip>/facts/parts/`, `device =
-"devices/<device>"`), and the
-model reads its type from there by the shape, to check the instance; the
-root's `[[command-port.instances]]` names the instance, its `port` (an
-MMIO instance), which of the part's `device`s it is (`psram`) and its
-`sources`. Loading refuses an instance whose part names no such device,
-a device whose type does not load, and a port that is no MMIO instance.
-The PAC renders nothing of the device: its crate renders its type.
+A device beside the SoC (the part's in-package PSRAM, the module's flash)
+is reached through a memory controller's user transactions. The root's
+`[[command-port.instances]]` names each such controller: its name, its
+`port` (an MMIO instance) and its `sources`. The facts' layers attach
+each device to a port (`attach.port` of a layer's `devices`) and name its
+unit (`device = "devices/<device>"`), whose type the model reads by the
+shape. Loading refuses a port that is no MMIO instance or is named
+twice, a device attached to no command port, and a unit whose type does
+not load. The PAC renders nothing of a device: its crate renders its
+type.
 
 ### The tool's cut
 

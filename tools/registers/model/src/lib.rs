@@ -182,16 +182,19 @@ fn facts(
         .map_err(|error| ChipError::Facts(error.to_string()))?
         .facts;
     let mut model = model_facts(&facts).map_err(ChipError::Facts)?;
-    // The PSRAM's unit: its directory, below the checkout, read by the
+    // Each device's unit: its directory, below the checkout, read by the
     // shape alone.
-    if let Some(unit) = facts
-        .device(oer_tools_chip_facts::DeviceRole::Psram)
-        .and_then(|psram| psram.device.as_deref())
-    {
-        model.psram_device = Some(oer_tools_registers_shape::device::Device::load(
-            fs,
-            &root.join(unit),
-        )?);
+    for device in facts.devices() {
+        let oer_tools_chip_facts::Attach::CommandPort(attach) = &device.attach;
+        let unit = device
+            .device
+            .as_deref()
+            .map(|unit| oer_tools_registers_shape::device::Device::load(fs, &root.join(unit)))
+            .transpose()?;
+        model.devices.push(chip_model::FactsDevice {
+            port: attach.port.clone(),
+            unit,
+        });
     }
     Ok(model)
 }
@@ -237,7 +240,7 @@ pub fn model_facts(
     Ok(chip_model::Facts {
         geometry,
         memory,
-        psram_device: None,
+        devices: Vec::new(),
     })
 }
 

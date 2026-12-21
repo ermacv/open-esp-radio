@@ -35,7 +35,17 @@ fn a_word_address_is_thirty_two_bits() {
 #[test]
 fn the_longest_octal_ddr_transaction_counts_each_phase_at_sixteen_bits_a_cycle() {
     // One cycle of command, two of address, 64 dummy, 32 of sixteen words.
-    assert_eq!(longest_cycles(Mode::OctalDdr), 1 + 2 + 64 + 32);
+    assert_eq!(OctalDdr.longest_cycles(), 1 + 2 + 64 + 32);
+}
+
+#[test]
+fn the_longest_single_edge_transaction_counts_each_phase_on_its_lines() {
+    // Sixteen command bits, a 32-bit address, 64 dummy, 512 data bits.
+    assert_eq!(SpiMode::Single.longest_cycles(), 16 + 32 + 64 + 512);
+    assert_eq!(SpiMode::DualOutput.longest_cycles(), 16 + 32 + 64 + 256);
+    assert_eq!(SpiMode::DualIo.longest_cycles(), 16 + 16 + 64 + 256);
+    assert_eq!(SpiMode::QuadOutput.longest_cycles(), 16 + 32 + 64 + 128);
+    assert_eq!(SpiMode::QuadIo.longest_cycles(), 16 + 8 + 64 + 128);
 }
 
 #[test]

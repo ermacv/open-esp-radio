@@ -30,21 +30,49 @@ mod tests;
 pub const INPUT_WORDS: usize = 16;
 
 /// How the phases are carried, named as JESD251 names a protocol mode
-/// (command-address-data: the lines of each phase, `D` where both clock
-/// edges carry bits).
+/// (command-address-data: the lines of each phase, `S` where one clock
+/// edge carries bits, `D` where both do). A mode is a transaction's type:
+/// a port takes the transactions of the modes its devices send, and has no
+/// arm for another.
+///
+/// 8D-8D-8D: eight lines on both edges in every phase.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Mode {
-    /// 8D-8D-8D: eight lines on both edges in every phase.
-    OctalDdr,
+pub struct OctalDdr;
+
+impl OctalDdr {
+    /// The clock cycles of the longest transaction in this mode (see
+    /// [`longest`]).
+    pub const fn longest_cycles(self) -> u32 {
+        longest([16, 16, 16])
+    }
 }
 
-impl Mode {
-    /// The bits one clock cycle carries in the command, the address and
-    /// the data phase.
-    const fn bits_per_cycle(self) -> [u32; 3] {
-        match self {
-            Self::OctalDdr => [16, 16, 16],
-        }
+/// The modes of one clock edge, the command on one line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SpiMode {
+    /// 1S-1S-1S: one line in every phase.
+    Single,
+    /// 1S-1S-2S: the data on two lines.
+    DualOutput,
+    /// 1S-2S-2S: the address and the data on two lines.
+    DualIo,
+    /// 1S-1S-4S: the data on four lines.
+    QuadOutput,
+    /// 1S-4S-4S: the address and the data on four lines.
+    QuadIo,
+}
+
+impl SpiMode {
+    /// The clock cycles of the longest transaction in this mode (see
+    /// [`longest`]).
+    pub const fn longest_cycles(self) -> u32 {
+        longest(match self {
+            Self::Single => [1, 1, 1],
+            Self::DualOutput => [1, 1, 2],
+            Self::DualIo => [1, 2, 2],
+            Self::QuadOutput => [1, 1, 4],
+            Self::QuadIo => [1, 4, 4],
+        })
     }
 }
 
@@ -154,10 +182,11 @@ pub enum Data {
     },
 }
 
-/// One transaction: what the port sends, how and what it reads.
+/// One transaction in a mode of type `M`: what the port sends, how and
+/// what it reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Transaction {
-    pub mode: Mode,
+pub struct Transaction<M> {
+    pub mode: M,
     pub opcode: Opcode,
     pub address: AddressPhase,
     pub dummy: Dummy,
@@ -180,16 +209,25 @@ pub struct MappedCommand {
     pub dummy: Dummy,
 }
 
-/// How a cache-side port reaches a memory it maps for reads and writes:
-/// the phases' mode, the address's length less one (the cache gives the
-/// address) and each direction's command. The data is the cache's. A
-/// device states it; a port writes it once and names no device.
+/// The write of a mapped access: none, for a memory the cache only reads
+/// (a flash), or the command sent before each write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappedAccess {
-    pub mode: Mode,
+pub enum MappedWrite {
+    None,
+    Command(MappedCommand),
+}
+
+/// How a cache-side port reaches a memory it maps: the phases' mode, the
+/// address's length less one (the cache gives the address), the read's
+/// command and the write's, if the memory takes writes. The data is the
+/// cache's. A device states it; a port writes it once and names no
+/// device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MappedAccess<M> {
+    pub mode: M,
     pub address_last_bit: Index<32>,
     pub read: MappedCommand,
-    pub write: MappedCommand,
+    pub write: MappedWrite,
 }
 
 /// A chip select's times around a transaction, in the port's bus clock
@@ -259,12 +297,13 @@ const fn cycles(bits: u32, per_cycle: u32) -> u32 {
     }
 }
 
-/// The clock cycles of the longest transaction in `mode`: a sixteen-bit
-/// command, a 32-bit address, 64 dummy cycles and [`INPUT_WORDS`] words
-/// in. A port's transaction lasts this many of its bus clock's cycles at
-/// most, besides its chip select's setup and hold.
-pub const fn longest_cycles(mode: Mode) -> u32 {
-    let [command, address, data] = mode.bits_per_cycle();
+/// The clock cycles of the longest transaction at `bits_per_cycle` (the
+/// bits one cycle carries in the command, the address and the data
+/// phase): a sixteen-bit command, a 32-bit address, 64 dummy cycles and
+/// [`INPUT_WORDS`] words in. A port's transaction lasts this many of its
+/// bus clock's cycles at most, besides its chip select's setup and hold.
+const fn longest(bits_per_cycle: [u32; 3]) -> u32 {
+    let [command, address, data] = bits_per_cycle;
     let input = Index::<{ INPUT_WORDS * 32 }>::constant::<{ INPUT_WORDS * 32 - 1 }>()
         .to_u32()
         .saturating_add(1);

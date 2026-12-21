@@ -2168,14 +2168,18 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 # The DMA window: the facts' internal SRAM, whose kind is `dma`
 # (chips/esp32s31/facts/chip.toml `[memory]`, `[memory.attributes]`).
 
-# The devices the part's package holds behind a memory controller's command
-# port. Each one's type is the one in the directory the part's facts name
-# (chips/esp32s31/facts/parts/), read by the shape.
+# The memory controllers whose user transactions reach a device beside the
+# SoC. Which devices sit on each is the facts' (`attach.port` of a layer's
+# `devices`), each one's type in its unit's directory, read by the shape.
 [[command-port.instances]]
 name = "PSRAM"
 port = "MEMSPI3"
-device = "psram"
 sources = ["ESP_IDF_4D59230D_S31_PSRAM_COMMAND_PORT"]
+
+[[command-port.instances]]
+name = "FLASH"
+port = "SPI1"
+sources = ["ESP_IDF_4D59230D_S31_FLASH_COMMAND_PORT"]
 
 [[ram-regions]]
 name = "dma-window"

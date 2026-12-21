@@ -24,7 +24,7 @@ use oer_devices_ap_octal_psram_device::{
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_clock::Clock;
-use oer_portable_command_port::{INPUT_WORDS, MappedAccess, Transaction};
+use oer_portable_command_port::{INPUT_WORDS, MappedAccess, OctalDdr, Transaction};
 use oer_portable_mmio::Placement;
 
 use crate::{
@@ -70,7 +70,7 @@ const SPEED: Speed = const {
 };
 
 /// The cache's access to the die at the driver's clock.
-const ACCESS: MappedAccess = mapped::access(SPEED.sync_read, SPEED.sync_write);
+const ACCESS: MappedAccess<OctalDdr> = mapped::access(SPEED.sync_read, SPEED.sync_write);
 
 /// The PSRAM PHY supply's level, in millivolts.
 ///
@@ -449,7 +449,7 @@ impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
 
     fn transact(
         &mut self,
-        transaction: &Transaction,
+        transaction: &Transaction<OctalDdr>,
         wait: BootWait,
     ) -> Result<Read<'_, F>, WaitFailure> {
         // Each poll runs under `wait` from its own start, and counts the

@@ -99,7 +99,7 @@ fn a_device_renders_its_registers_by_index_and_a_function_per_command() {
     assert!(output.contains("Read-only:"), "{output}");
     assert!(
         output.contains(
-            "pub const fn mode_register_read(address: u32, dummy: Dummy) -> Transaction {"
+            "pub const fn mode_register_read(address: u32, dummy: Dummy) -> Transaction<oer_portable_command_port::OctalDdr> {"
         ),
         "{output}"
     );
@@ -115,7 +115,7 @@ fn a_device_renders_its_registers_by_index_and_a_function_per_command() {
     // dummy cycles are not.
     assert!(
         output
-            .contains("pub const fn mode_register_write(address: u32, word: u32) -> Transaction {"),
+            .contains("pub const fn mode_register_write(address: u32, word: u32) -> Transaction<oer_portable_command_port::OctalDdr> {"),
         "{output}"
     );
     assert!(
@@ -247,7 +247,9 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
         .expect("the device renders");
     // The caller's dummy is a parameter; a fixed one is not.
     assert!(
-        output.contains("pub const fn access(sync_read: Dummy) -> MappedAccess {"),
+        output.contains(
+            "pub const fn access(sync_read: Dummy) -> MappedAccess<oer_portable_command_port::OctalDdr> {"
+        ),
         "{output}"
     );
     assert!(
@@ -256,8 +258,8 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
     );
     assert!(
         output.contains(
-            "write: MappedCommand {\nopcode: Opcode::constant::<16, 0x8080>(),\n\
-             dummy: Dummy::constant::<2>(),\n}"
+            "write: MappedWrite::Command(MappedCommand {\nopcode: Opcode::constant::<16, 0x8080>(),\n\
+             dummy: Dummy::constant::<2>(),\n})"
         ),
         "{output}"
     );
@@ -281,6 +283,22 @@ fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
         output.contains("mr2_density: match super::registers::mr2::DENSITY.place(5) {"),
         "{output}"
     );
+}
+
+#[test]
+fn a_memory_without_a_mapped_write_renders_none_for_it() {
+    let output = load(&format!(
+        "{TYPE}{}",
+        MAPPED.replace(
+            "write = { name = \"SYNC_WRITE\", opcode = { bits = 16, value = 0x8080 }, dummy = 2 }\n",
+            ""
+        )
+    ))
+    .expect("the device loads")
+    .render()
+    .expect("the device renders");
+    assert!(output.contains("write: MappedWrite::None,"), "{output}");
+    assert!(!output.contains("MappedWrite::Command"), "{output}");
 }
 
 #[test]
@@ -352,4 +370,99 @@ fn a_chip_select_s_times_are_one_to_thirty_two_cycles_and_cited() {
         "hold-delay = 3\nsources = []",
     );
     assert!(unsourced.contains("cite no source"), "{unsourced}");
+}
+
+/// A flash of one edge: no registers, a read of the caller's length that
+/// the cache may send too.
+const FLASH: &str = r#"
+[type]
+name = "FLASH"
+description = "A synthetic flash."
+space = "byte-registers"
+sources = ["SRC"]
+
+[review]
+sources = ["SRC"]
+provenance = "imported"
+accuracy = "exact"
+completeness = "complete"
+naming = "vendor"
+
+[[commands]]
+name = "DUAL_IO_READ"
+description = "Read on two lines."
+mode = "1S-2S-2S"
+opcode = { bits = 8, value = 0xbb }
+address-bits = 28
+dummy = 2
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["SRC"]
+"#;
+
+#[test]
+fn a_flash_renders_its_read_of_the_caller_s_length_and_its_mapped_read() {
+    let output = load(FLASH)
+        .expect("the flash loads")
+        .render()
+        .expect("the flash renders");
+    assert!(
+        output.contains(
+            "pub const fn dual_io_read(address: u32, last_bit: Index<{ oer_portable_command_port::INPUT_WORDS * 32 }>) -> Transaction<oer_portable_command_port::SpiMode> {"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("mode: oer_portable_command_port::SpiMode::DualIo,"),
+        "{output}"
+    );
+    assert!(output.contains("data: Data::In { last_bit },"), "{output}");
+    assert!(
+        output.contains(
+            "pub const fn dual_io_read() -> MappedAccess<oer_portable_command_port::SpiMode> {"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("address_last_bit: Index::constant::<27>(),"),
+        "{output}"
+    );
+    assert!(output.contains("write: MappedWrite::None,"), "{output}");
+}
+
+#[test]
+fn a_device_s_commands_are_of_one_kind_of_mode() {
+    let text = format!(
+        "{FLASH}\n[[commands]]\nname = \"OCTAL\"\ndescription = \"An octal command.\"\n\
+         mode = \"8D-8D-8D\"\nopcode = {{ bits = 16, value = 0x4040 }}\ndummy = 0\n\
+         sources = [\"SRC\"]\n"
+    );
+    let refused = load(&text).expect_err("a mix of modes");
+    assert!(refused.contains("one kind of mode"), "{refused}");
+}
+
+#[test]
+fn a_mapped_read_has_an_address_reads_and_fixes_its_dummy() {
+    for (from, to) in [
+        ("address-bits = 28\n", ""),
+        ("dummy = 2\n", "dummy = \"caller\"\n"),
+        ("data = { direction = \"in\", bits = \"caller\" }\n", ""),
+    ] {
+        assert!(FLASH.contains(from), "the edit applies: {from}");
+        let refused = load(&FLASH.replacen(from, to, 1)).expect_err("refused");
+        assert!(refused.contains("a mapped read has"), "{refused}");
+    }
+    let both = load(&format!(
+        "{FLASH}{}",
+        MAPPED.replace("8D-8D-8D", "1S-2S-2S")
+    ))
+    .expect_err("two statements of the mapped access");
+    assert!(both.contains("states its mapped access once"), "{both}");
+}
+
+#[test]
+fn only_a_read_s_length_is_the_caller_s() {
+    let refused = load(&FLASH.replace("direction = \"in\"", "direction = \"out\""))
+        .expect_err("an output of the caller's length");
+    assert!(refused.contains("only a read's length"), "{refused}");
 }

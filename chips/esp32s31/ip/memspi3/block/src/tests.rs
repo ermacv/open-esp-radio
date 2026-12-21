@@ -50,7 +50,7 @@ fn view<A: Answers>(
 /// refusal asked again up to `asks` times. `None` when it did not end.
 fn transact<P: Placement>(
     port: &mut PsramCommandPort<P>,
-    transaction: &Transaction,
+    transaction: &Transaction<OctalDdr>,
     asks: usize,
 ) -> Option<u32> {
     let mut idle = port.idle().ok()?;
@@ -66,9 +66,9 @@ fn transact<P: Placement>(
 }
 
 /// A mode register read of the AP octal die at `address`, 16 dummy cycles.
-fn read(address: u32) -> Transaction {
+fn read(address: u32) -> Transaction<OctalDdr> {
     Transaction {
-        mode: Mode::OctalDdr,
+        mode: OctalDdr,
         opcode: Opcode::constant::<16, 0x4040>(),
         address: AddressPhase::word(address),
         dummy: Dummy::constant::<16>(),
@@ -79,9 +79,9 @@ fn read(address: u32) -> Transaction {
 }
 
 /// A mode register write of the AP octal die at `address`.
-fn write(address: u32, word: u32) -> Transaction {
+fn write(address: u32, word: u32) -> Transaction<OctalDdr> {
     Transaction {
-        mode: Mode::OctalDdr,
+        mode: OctalDdr,
         opcode: Opcode::constant::<16, 0xc0c0>(),
         address: AddressPhase::word(address),
         dummy: Dummy::None,
@@ -280,7 +280,7 @@ fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
     idle.configure(&read(0), ChipSelectLine::One);
     idle.configure(
         &Transaction {
-            mode: Mode::OctalDdr,
+            mode: OctalDdr,
             opcode: Opcode::constant::<8, 0x06>(),
             address: AddressPhase::None,
             dummy: Dummy::None,

@@ -881,8 +881,7 @@ fn only_the_memory_pll_s_active_state_power_changes() {
 
 #[test]
 fn a_transaction_s_wait_covers_the_longest_transaction_at_the_port_s_clock() {
-    let longest =
-        oer_portable_command_port::longest_cycles(oer_portable_command_port::Mode::OctalDdr);
+    let longest = oer_portable_command_port::OctalDdr.longest_cycles();
     let bound = crate::TRANSACTION_WAIT.bound().as_micros();
     let cycles = bound * u64::from(crate::PSRAM_CLOCK.get()) / 1_000_000;
     assert!(

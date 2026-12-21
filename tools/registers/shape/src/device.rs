@@ -114,6 +114,10 @@ struct CommandEntry {
     dummy: DummyEntry,
     #[serde(default)]
     data: Option<DataEntry>,
+    /// A read a cache-side port may send for each mapped read: its address
+    /// is the cache's, its data the cache's line.
+    #[serde(default)]
+    mapped: bool,
     sources: Vec<String>,
 }
 
@@ -126,7 +130,9 @@ struct MappedEntry {
     mode: ModeEntry,
     address_bits: u32,
     read: MappedCommandEntry,
-    write: MappedCommandEntry,
+    /// Absent for a memory the cache only reads.
+    #[serde(default)]
+    write: Option<MappedCommandEntry>,
     sources: Vec<String>,
 }
 
@@ -165,8 +171,42 @@ struct SpeedEntry {
 /// The lines and edges of a command's phases, as JESD251 names them.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 enum ModeEntry {
+    #[serde(rename = "1S-1S-1S")]
+    Single,
+    #[serde(rename = "1S-1S-2S")]
+    DualOutput,
+    #[serde(rename = "1S-2S-2S")]
+    DualIo,
+    #[serde(rename = "1S-1S-4S")]
+    QuadOutput,
+    #[serde(rename = "1S-4S-4S")]
+    QuadIo,
     #[serde(rename = "8D-8D-8D")]
     OctalDdr,
+}
+
+impl ModeEntry {
+    /// The mode's value in the command port's crate.
+    const fn rendered(self) -> &'static str {
+        match self {
+            Self::Single => "oer_portable_command_port::SpiMode::Single",
+            Self::DualOutput => "oer_portable_command_port::SpiMode::DualOutput",
+            Self::DualIo => "oer_portable_command_port::SpiMode::DualIo",
+            Self::QuadOutput => "oer_portable_command_port::SpiMode::QuadOutput",
+            Self::QuadIo => "oer_portable_command_port::SpiMode::QuadIo",
+            Self::OctalDdr => "oer_portable_command_port::OctalDdr",
+        }
+    }
+
+    /// The type of the mode's transactions.
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::OctalDdr => "oer_portable_command_port::OctalDdr",
+            Self::Single | Self::DualOutput | Self::DualIo | Self::QuadOutput | Self::QuadIo => {
+                "oer_portable_command_port::SpiMode"
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -195,7 +235,16 @@ enum DummyName {
 #[serde(deny_unknown_fields)]
 struct DataEntry {
     direction: Direction,
-    bits: u32,
+    bits: DataBits,
+}
+
+/// A data phase's length: a count of bits, or the caller's (a read of as
+/// many words as it asks).
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged)]
+enum DataBits {
+    Bits(u32),
+    Named(DummyName),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -366,18 +415,75 @@ impl Device {
                     "its dummy phase is at most 64 cycles",
                 ));
             }
-            if let Some(DataEntry { direction, bits }) = command.data {
-                let most = match direction {
-                    Direction::In => INPUT_BITS,
-                    Direction::Out => OUTPUT_BITS,
-                };
-                if bits == 0 || bits > most {
+            match command.data {
+                Some(DataEntry {
+                    direction,
+                    bits: DataBits::Bits(bits),
+                }) => {
+                    let most = match direction {
+                        Direction::In => INPUT_BITS,
+                        Direction::Out => OUTPUT_BITS,
+                    };
+                    if bits == 0 || bits > most {
+                        return Err(Error::new(
+                            &identity,
+                            format!("its data is 1 to {most} bits"),
+                        ));
+                    }
+                }
+                Some(DataEntry {
+                    direction: Direction::Out,
+                    bits: DataBits::Named(DummyName::Caller),
+                }) => {
                     return Err(Error::new(
                         &identity,
-                        format!("its data is 1 to {most} bits"),
+                        "only a read's length may be the caller's",
+                    ));
+                }
+                Some(DataEntry {
+                    direction: Direction::In,
+                    bits: DataBits::Named(DummyName::Caller),
+                })
+                | None => {}
+            }
+            if command.mapped {
+                if file.mapped.is_some() {
+                    return Err(Error::new(
+                        &identity,
+                        "a device states its mapped access once: by `[mapped]` or by its mapped reads",
+                    ));
+                }
+                let reads = matches!(
+                    command.data,
+                    Some(DataEntry {
+                        direction: Direction::In,
+                        ..
+                    })
+                );
+                if command.address_bits.is_none()
+                    || !reads
+                    || matches!(command.dummy, DummyEntry::Named(_))
+                {
+                    return Err(Error::new(
+                        &identity,
+                        "a mapped read has an address, reads data and fixes its dummy cycles",
                     ));
                 }
             }
+        }
+        // A port takes the transactions of one kind of mode, the
+        // transaction's type: a device's commands are of one.
+        let kinds = file
+            .commands
+            .iter()
+            .map(|command| command.mode.kind())
+            .chain(file.mapped.iter().map(|mapped| mapped.mode.kind()))
+            .collect::<BTreeSet<_>>();
+        if kinds.len() > 1 {
+            return Err(Error::new(
+                &name,
+                "a device's commands are of one kind of mode: 8D-8D-8D, or those of one edge",
+            ));
         }
         let mut callers = BTreeSet::new();
         for command in &file.commands {
@@ -394,7 +500,7 @@ impl Device {
             if mapped.address_bits == 0 || mapped.address_bits > ADDRESS_BITS {
                 return Err(Error::new(&identity, "its address is 1 to 32 bits"));
             }
-            for direction in [&mapped.read, &mapped.write] {
+            for direction in core::iter::once(&mapped.read).chain(&mapped.write) {
                 let identity = format!("{name}.{}", direction.name);
                 if !names::valid(&direction.name) || !commands.insert(direction.name.as_str()) {
                     return Err(Error::new(
@@ -536,10 +642,11 @@ impl Device {
             &mut BTreeMap::new(),
         )?;
         output.push_str("}\n\n");
-        render_commands(&mut output, &self.file.commands);
+        render_commands(&mut output, &self.file.commands)?;
         if let Some(mapped) = &self.file.mapped {
             render_mapped(&mut output, mapped);
         }
+        render_mapped_reads(&mut output, &self.file.commands);
         if let Some(timing) = &self.file.chip_select {
             crate::line(
                 &mut output,
@@ -663,35 +770,84 @@ fn render_mapped(output: &mut String, mapped: &MappedEntry) {
         )
     };
     let read = command(&mapped.read);
-    let write = command(&mapped.write);
-    let mode = match mapped.mode {
-        ModeEntry::OctalDdr => "Mode::OctalDdr",
+    let write = match &mapped.write {
+        Some(write) => format!("MappedWrite::Command({})", command(write)),
+        None => "MappedWrite::None".to_owned(),
     };
+    let mode = mapped.mode.rendered();
     output.push_str(
         "/// How a cache-side port reaches the device's memory.\n\
          pub mod mapped {\n\
          use oer_portable_bounded::Index;\n\
-         use oer_portable_command_port::{Dummy, MappedAccess, MappedCommand, Mode, Opcode};\n\n",
+         use oer_portable_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
     );
-    crate::line(
-        output,
-        format_args!(
-            "/// The read `{}` and the write `{}`.",
-            mapped.read.name, mapped.write.name
+    match &mapped.write {
+        Some(write) => crate::line(
+            output,
+            format_args!(
+                "/// The read `{}` and the write `{}`.",
+                mapped.read.name, write.name
+            ),
         ),
-    );
+        None => crate::line(
+            output,
+            format_args!("/// The read `{}`; no mapped write.", mapped.read.name),
+        ),
+    }
     names::push_doc(output, &mapped.description, "");
     crate::line(
         output,
         format_args!(
-            "///\n/// SOURCE: {}.\npub const fn access({}) -> MappedAccess {{\nMappedAccess {{\n\
+            "///\n/// SOURCE: {}.\npub const fn access({}) -> MappedAccess<{}> {{\nMappedAccess {{\n\
              mode: {mode},\naddress_last_bit: Index::constant::<{}>(),\nread: {read},\n\
              write: {write},\n}}\n}}\n}}\n",
             mapped.sources.join(", "),
             parameters.join(", "),
+            mapped.mode.kind(),
             mapped.address_bits.saturating_sub(1),
         ),
     );
+}
+
+/// The mapped reads, each a function that gives the access a cache-side
+/// port writes to read the memory by it: no write.
+fn render_mapped_reads(output: &mut String, commands: &[CommandEntry]) {
+    let mut reads = commands.iter().filter(|command| command.mapped).peekable();
+    if reads.peek().is_none() {
+        return;
+    }
+    output.push_str(
+        "/// How a cache-side port reads the device's memory: one access for each\n\
+         /// read it may send.\n\
+         pub mod mapped {\n\
+         use oer_portable_bounded::Index;\n\
+         use oer_portable_command_port::{Dummy, MappedAccess, MappedCommand, MappedWrite, Opcode};\n\n",
+    );
+    for command in reads {
+        let cycles = match command.dummy {
+            DummyEntry::Cycles(cycles) => cycles,
+            DummyEntry::Named(DummyName::Caller) => 0,
+        };
+        crate::line(
+            output,
+            format_args!(
+                "/// The cache's reads by `{}`; no mapped write.\n///\n/// SOURCE: {}.\n\
+                 pub const fn {}() -> MappedAccess<{}> {{\nMappedAccess {{\nmode: {},\n\
+                 address_last_bit: Index::constant::<{}>(),\nread: MappedCommand {{\n\
+                 opcode: Opcode::constant::<{}, 0x{:x}>(),\ndummy: Dummy::constant::<{cycles}>(),\n}},\n\
+                 write: MappedWrite::None,\n}}\n}}\n",
+                command.name,
+                command.sources.join(", "),
+                names::ident(&names::snake(&command.name)),
+                command.mode.kind(),
+                command.mode.rendered(),
+                command.address_bits.unwrap_or(1).saturating_sub(1),
+                command.opcode.bits,
+                command.opcode.value,
+            ),
+        );
+    }
+    output.push_str("}\n");
 }
 
 /// A device crate's recipe: the device at `directory` read from the host's
@@ -756,15 +912,15 @@ fn or(own: &[String], fallback: &[String]) -> Vec<String> {
 /// The commands as functions that build their transactions: the address,
 /// the caller's dummy cycles and the output word are their parameters,
 /// where the command has them.
-fn render_commands(output: &mut String, commands: &[CommandEntry]) {
+fn render_commands(output: &mut String, commands: &[CommandEntry]) -> Result<(), Error> {
     if commands.is_empty() {
-        return;
+        return Ok(());
     }
     output.push_str(
         "/// The device's commands: each a function that builds its transaction.\n\
          pub mod commands {\n\
          use oer_portable_bounded::Index;\n\
-         use oer_portable_command_port::{AddressPhase, Data, Dummy, Mode, Opcode, Transaction};\n\n",
+         use oer_portable_command_port::{AddressPhase, Data, Dummy, Opcode, Transaction};\n\n",
     );
     for command in commands {
         let mut parameters = Vec::new();
@@ -789,14 +945,30 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) {
             None => "Data::None".to_owned(),
             Some(DataEntry {
                 direction: Direction::In,
-                bits,
+                bits: DataBits::Bits(bits),
             }) => format!(
                 "Data::In {{\nlast_bit: Index::constant::<{}>(),\n}}",
                 bits.saturating_sub(1)
             ),
             Some(DataEntry {
+                direction: Direction::In,
+                bits: DataBits::Named(DummyName::Caller),
+            }) => {
+                parameters.push("last_bit: Index<{ oer_portable_command_port::INPUT_WORDS * 32 }>");
+                "Data::In { last_bit }".to_owned()
+            }
+            Some(DataEntry {
                 direction: Direction::Out,
-                bits,
+                bits: DataBits::Named(DummyName::Caller),
+            }) => {
+                return Err(Error::new(
+                    &command.name,
+                    "only a read's length may be the caller's",
+                ));
+            }
+            Some(DataEntry {
+                direction: Direction::Out,
+                bits: DataBits::Bits(bits),
             }) => {
                 parameters.push("word: u32");
                 format!(
@@ -805,20 +977,19 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) {
                 )
             }
         };
-        let mode = match command.mode {
-            ModeEntry::OctalDdr => "Mode::OctalDdr",
-        };
+        let mode = command.mode.rendered();
         crate::line(output, format_args!("/// `{}`.", command.name));
         names::push_doc(output, &command.description, "");
         crate::line(
             output,
             format_args!(
-                "///\n/// SOURCE: {}.\npub const fn {}({}) -> Transaction {{\nTransaction {{\n\
+                "///\n/// SOURCE: {}.\npub const fn {}({}) -> Transaction<{}> {{\nTransaction {{\n\
              mode: {mode},\nopcode: Opcode::constant::<{}, 0x{:x}>(),\naddress: {address},\n\
              {},\ndata: {data},\n}}\n}}\n",
                 command.sources.join(", "),
                 names::ident(&names::snake(&command.name)),
                 parameters.join(", "),
+                command.mode.kind(),
                 command.opcode.bits,
                 command.opcode.value,
                 if dummy.is_empty() {
@@ -830,4 +1001,5 @@ fn render_commands(output: &mut String, commands: &[CommandEntry]) {
         );
     }
     output.push_str("}\n");
+    Ok(())
 }

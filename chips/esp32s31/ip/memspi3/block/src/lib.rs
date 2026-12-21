@@ -66,7 +66,7 @@ use oer_chips_esp32s31_pac::{
 };
 use oer_portable_bounded::{Index, bits::U32};
 use oer_portable_command_port::{
-    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, Mode, Transaction,
+    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, OctalDdr, Transaction,
 };
 use oer_portable_mmio::{Fixed, Placement};
 
@@ -169,10 +169,8 @@ impl<'a, P: Placement> Idle<'a, P> {
     /// Each phase is enabled with its length less one, or disabled with
     /// zero; the lengths' types hold every length the fields take, a fact
     /// the build checks.
-    pub fn configure(&mut self, transaction: &Transaction, select: ChipSelectLine) {
-        match transaction.mode {
-            Mode::OctalDdr => self.set_octal_ddr_mode(),
-        }
+    pub fn configure(&mut self, transaction: &Transaction<OctalDdr>, select: ChipSelectLine) {
+        self.set_octal_ddr_mode();
         let words = &mut self.port.words;
         let opcode = transaction.opcode;
         words.modify_user2(|w| {

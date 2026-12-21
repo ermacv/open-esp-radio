@@ -811,33 +811,15 @@ pub struct CommandPortSpace {
     pub instances: Vec<CommandPortInstance>,
 }
 
-/// One device behind a command port: its registers are the `byte-registers`
-/// type the part's facts name for it, by index.
+/// A memory controller whose user transactions reach the devices the
+/// facts attach to it (`attach.port`).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CommandPortInstance {
     pub name: String,
-    /// The MMIO instance whose user transactions reach the device.
+    /// The MMIO instance whose user transactions reach the devices.
     pub port: String,
-    /// Which of the part's devices it is.
-    pub device: PartDevice,
     pub sources: Vec<String>,
-}
-
-/// A device the part's package holds beside the SoC, as its facts name it.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "kebab-case")]
-pub enum PartDevice {
-    /// The `psram` device's unit (`[[part.devices]]`).
-    Psram,
-}
-
-impl PartDevice {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Psram => "psram",
-        }
-    }
 }
 
 /// A RAM region memory layouts are placed in, as the root writes it: a

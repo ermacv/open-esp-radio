@@ -113,8 +113,7 @@ pub const PSRAM_CLOCK: Hertz = const {
 /// The ROM's `esp_rom_spi_cmd_config` and its callers poll `CMD.USR`
 /// without a time limit; this bound is the driver's.
 pub const TRANSACTION_WAIT: BootWait = const {
-    let cycles =
-        oer_portable_command_port::longest_cycles(oer_portable_command_port::Mode::OctalDdr);
+    let cycles = oer_portable_command_port::OctalDdr.longest_cycles();
     let micros = match (
         (cycles as u64).checked_mul(1_000_000),
         (PSRAM_CLOCK.get() as u64).checked_sub(1),
