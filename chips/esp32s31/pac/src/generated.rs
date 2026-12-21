@@ -343543,6 +343543,214 @@ pub mod wifi_mac {
             }
         }
 
+        /// The completion's DETAIL byte when its STATUS is TX_ERROR, as lmacProcessTxError dispatches it. A value it does not name goes to lmacProcessAckTimeout. The device's code chooses this dictionary by the status; no field names it.
+        ///
+        /// SOURCE: BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221.
+        /// The declared values of the `TX_ERROR_DETAIL` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum TxErrorDetail {
+            /// lmacProcessTxError sends it to lmacProcessCtsTimeout. Read from the vendor handler's branches; not observed on a stand.
+            CtsTimeout = 0x0,
+            /// lmacProcessTxError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision1 = 0x1,
+            /// lmacProcessTxError sends it to lmacProcessAckTimeout, as every value it does not name. Read from the vendor handler's branches; not observed on a stand.
+            AckTimeout = 0x2,
+            /// lmacProcessTxError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision3 = 0x3,
+            /// lmacProcessTxError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision4 = 0x4,
+            /// lmacProcessTxError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision5 = 0x5,
+            /// lmacProcessTxError sets the queue's state to 6 and calls lmacProcessTxseckiderr. Read from the vendor handler's branches; not observed on a stand.
+            SecurityKeyIndexError = 0xc0,
+        }
+
+        impl TxErrorDetail {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    TxErrorDetail::CtsTimeout => oer_portable_bounded::bits::U32::constant::<0x0>(),
+                    TxErrorDetail::Collision1 => oer_portable_bounded::bits::U32::constant::<0x1>(),
+                    TxErrorDetail::AckTimeout => oer_portable_bounded::bits::U32::constant::<0x2>(),
+                    TxErrorDetail::Collision3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
+                    TxErrorDetail::Collision4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
+                    TxErrorDetail::Collision5 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    TxErrorDetail::SecurityKeyIndexError => {
+                        oer_portable_bounded::bits::U32::constant::<0xc0>()
+                    }
+                }
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
+                    0x0 => Some(Self::CtsTimeout),
+                    0x1 => Some(Self::Collision1),
+                    0x2 => Some(Self::AckTimeout),
+                    0x3 => Some(Self::Collision3),
+                    0x4 => Some(Self::Collision4),
+                    0x5 => Some(Self::Collision5),
+                    0xc0 => Some(Self::SecurityKeyIndexError),
+                    _ => None,
+                }
+            }
+        }
+
+        impl From<TxErrorDetail> for u8 {
+            #[inline]
+            fn from(value: TxErrorDetail) -> Self {
+                value.bits().to_u8()
+            }
+        }
+
+        /// The completion's DETAIL byte when its STATUS is RTS_ERROR, as lmacProcessTxRtsError dispatches it. A value it does not name is only logged by the vendor. The device's code chooses this dictionary by the status; no field names it.
+        ///
+        /// SOURCE: BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221.
+        /// The declared values of the `RTS_ERROR_DETAIL` dictionary.
+        #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+        pub enum RtsErrorDetail {
+            /// lmacProcessTxRtsError logs it off-channel and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision1 = 0x1,
+            /// lmacProcessTxRtsError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision3 = 0x3,
+            /// lmacProcessTxRtsError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision4 = 0x4,
+            /// lmacProcessTxRtsError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            Collision5 = 0x5,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA0 = 0xa0,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA1 = 0xa1,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA2 = 0xa2,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA3 = 0xa3,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA4 = 0xa4,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA5 = 0xa5,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA6 = 0xa6,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA7 = 0xa7,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA8 = 0xa8,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionA9 = 0xa9,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionAa = 0xaa,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionAb = 0xab,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionAc = 0xac,
+            /// lmacProcessTxRtsError asks is_off_channel, logs, and sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
+            OffChannelCollisionAd = 0xad,
+            /// lmacProcessTxRtsError sets the queue's state to 6 and ends the frame exchange (lmacEndFrameExchangeSequence(queue, 1, 0)). Read from the vendor handler's branches; not observed on a stand.
+            SecurityKeyIndexError = 0xc0,
+        }
+
+        impl RtsErrorDetail {
+            /// The value as the number of its field's width.
+            #[inline]
+            pub const fn bits(self) -> oer_portable_bounded::bits::U32<8> {
+                match self {
+                    RtsErrorDetail::Collision1 => {
+                        oer_portable_bounded::bits::U32::constant::<0x1>()
+                    }
+                    RtsErrorDetail::Collision3 => {
+                        oer_portable_bounded::bits::U32::constant::<0x3>()
+                    }
+                    RtsErrorDetail::Collision4 => {
+                        oer_portable_bounded::bits::U32::constant::<0x4>()
+                    }
+                    RtsErrorDetail::Collision5 => {
+                        oer_portable_bounded::bits::U32::constant::<0x5>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA0 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa0>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA1 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa1>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA2 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa2>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA3 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa3>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA4 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa4>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA5 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa5>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA6 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa6>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA7 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa7>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA8 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa8>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionA9 => {
+                        oer_portable_bounded::bits::U32::constant::<0xa9>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionAa => {
+                        oer_portable_bounded::bits::U32::constant::<0xaa>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionAb => {
+                        oer_portable_bounded::bits::U32::constant::<0xab>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionAc => {
+                        oer_portable_bounded::bits::U32::constant::<0xac>()
+                    }
+                    RtsErrorDetail::OffChannelCollisionAd => {
+                        oer_portable_bounded::bits::U32::constant::<0xad>()
+                    }
+                    RtsErrorDetail::SecurityKeyIndexError => {
+                        oer_portable_bounded::bits::U32::constant::<0xc0>()
+                    }
+                }
+            }
+
+            /// The declared value `bits`, if it is one.
+            #[inline]
+            pub const fn from_bits(bits: oer_portable_bounded::bits::U32<8>) -> Option<Self> {
+                match bits.get() {
+                    0x1 => Some(Self::Collision1),
+                    0x3 => Some(Self::Collision3),
+                    0x4 => Some(Self::Collision4),
+                    0x5 => Some(Self::Collision5),
+                    0xa0 => Some(Self::OffChannelCollisionA0),
+                    0xa1 => Some(Self::OffChannelCollisionA1),
+                    0xa2 => Some(Self::OffChannelCollisionA2),
+                    0xa3 => Some(Self::OffChannelCollisionA3),
+                    0xa4 => Some(Self::OffChannelCollisionA4),
+                    0xa5 => Some(Self::OffChannelCollisionA5),
+                    0xa6 => Some(Self::OffChannelCollisionA6),
+                    0xa7 => Some(Self::OffChannelCollisionA7),
+                    0xa8 => Some(Self::OffChannelCollisionA8),
+                    0xa9 => Some(Self::OffChannelCollisionA9),
+                    0xaa => Some(Self::OffChannelCollisionAa),
+                    0xab => Some(Self::OffChannelCollisionAb),
+                    0xac => Some(Self::OffChannelCollisionAc),
+                    0xad => Some(Self::OffChannelCollisionAd),
+                    0xc0 => Some(Self::SecurityKeyIndexError),
+                    _ => None,
+                }
+            }
+        }
+
+        impl From<RtsErrorDetail> for u8 {
+            #[inline]
+            fn from(value: RtsErrorDetail) -> Self {
+                value.bits().to_u8()
+            }
+        }
+
         /// An ER-SU ACK rate byte: the ordinary rate, or the extended-range one. hal_he_set_ersu_ack_rate writes the same byte to all four RATE fields of ERSU_ACK_RATE, argument zero selecting 0x80 and nonzero 0xa0.
         ///
         /// SOURCE: BLOB_LIBPP_HAL_HE_INIT_SUFFIX, BLOB_LIBPP_HAL_BF_CONFIG.
