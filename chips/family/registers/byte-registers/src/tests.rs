@@ -183,3 +183,28 @@ fn an_index_is_the_address_of_a_field_reached_by_index() {
     assert_eq!(placed.address().get(), 2);
     assert_eq!(placed.apply(0xf8), 0xfd);
 }
+
+/// A seven-bit dictionary: the widest a shift below eight bits checks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Seven;
+
+impl crate::Dictionary for Seven {
+    const WIDTH: u8 = 7;
+}
+
+/// An eight-bit dictionary: every byte fits, so no shift is checked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Eight;
+
+impl crate::Dictionary for Eight {
+    const WIDTH: u8 = 8;
+}
+
+#[test]
+fn a_seven_bit_dictionary_refuses_a_code_of_eight_bits_and_an_eight_bit_one_takes_every_byte() {
+    assert_eq!(crate::Code::<Seven>::new(0x7f).map(Code::get), Some(0x7f));
+    assert!(crate::Code::<Seven>::new(0x80).is_none());
+    assert!(crate::Code::<Seven>::new(0xff).is_none());
+    assert_eq!(crate::Code::<Eight>::new(0xff).map(Code::get), Some(0xff));
+    assert_eq!(crate::Code::<Eight>::new(0x80).map(Code::get), Some(0x80));
+}

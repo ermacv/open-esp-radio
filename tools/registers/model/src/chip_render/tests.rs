@@ -929,3 +929,32 @@ fn a_command_port_names_an_mmio_instance_as_its_port() {
     let error = try_render(&behind_a_command_port("NOWHERE", Some("DIE"))).expect_err("no port");
     assert!(error.contains("NOWHERE"), "{error}");
 }
+
+#[test]
+fn a_second_command_port_instance_of_the_same_device_is_refused() {
+    let mut edits = behind_a_command_port("COUNTER", Some("DIE"));
+    edits.push((
+        "chip.toml",
+        "[[layout-placements]]".to_owned(),
+        "[[command-port.instances]]\nname = \"PSRAM2\"\nport = \"COUNTER\"\ndevice = \"psram\"\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]".to_owned(),
+    ));
+    let error = try_render(&edits).expect_err("the die twice");
+    assert!(error.contains("PSRAM2"), "{error}");
+    assert!(error.contains("psram device is declared twice"), "{error}");
+}
+
+#[test]
+fn a_device_register_with_a_read_safe_epoch_is_refused_by_the_renderer() {
+    let mut edits = behind_a_command_port("COUNTER", Some("DIE"));
+    edits[0].2 = DIE.replacen(
+        "offset = 0x2\nwidth = 8\n",
+        "offset = 0x2\nwidth = 8\nread-safe = { epoch = \"booted\", comparison-mask = 0x7, sources = [\"SRC_HEADER\"] }\n",
+        1,
+    );
+    assert!(edits[0].2.contains("read-safe"), "the edit applies");
+    let error = try_render(&edits).expect_err("a read-safe epoch on a device");
+    assert!(
+        error.contains("a read-safe epoch is the analog capture's, no device's"),
+        "{error}"
+    );
+}
