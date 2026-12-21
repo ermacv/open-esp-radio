@@ -138,12 +138,27 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         wait: BootWait,
         mut attempt: impl FnMut() -> Option<T>,
     ) -> Result<T, WaitFailure> {
+        self.carry(wait, (), |()| attempt().ok_or(()))
+    }
+
+    /// [`poll`](Self::poll) through a state: each attempt takes `state` and
+    /// gives its next one, or the state back to be tried again, so a view a
+    /// refusal returns is the next attempt's own. The same limits as
+    /// [`poll`](Self::poll); a failure drops the state last refused.
+    pub fn carry<T, U>(
+        &self,
+        wait: BootWait,
+        state: T,
+        mut attempt: impl FnMut(T) -> Result<U, T>,
+    ) -> Result<U, WaitFailure> {
         let limit = self.clock.now().saturating_add(wait.bound);
+        let mut state = state;
         loop {
             let now = self.clock.now();
-            if let Some(value) = attempt() {
-                return Ok(value);
-            }
+            state = match attempt(state) {
+                Ok(next) => return Ok(next),
+                Err(refused) => refused,
+            };
             if now >= self.end {
                 return Err(WaitFailure::DeadlineExceeded(wait.name));
             }

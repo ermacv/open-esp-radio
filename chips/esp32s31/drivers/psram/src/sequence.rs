@@ -450,25 +450,6 @@ where
     Ok(())
 }
 
-/// Poll `step` under `wait` until it gives its next view, the refused view
-/// kept between the attempts: each attempt makes the reads its view's step
-/// makes, and nothing else.
-fn until<T, U, K: Clock + ?Sized>(
-    deadline: &BootDeadline<'_, K>,
-    wait: BootWait,
-    view: T,
-    mut step: impl FnMut(T) -> Result<U, T>,
-) -> Result<U, WaitFailure> {
-    let mut held = Some(view);
-    deadline.poll(wait, || match step(held.take()?) {
-        Ok(next) => Some(next),
-        Err(view) => {
-            held = Some(view);
-            None
-        }
-    })
-}
-
 /// One mode register transaction to its end: the port idle, its phases set,
 /// its start admitted, its end; the ended port, whose input word a read
 /// reads.
@@ -480,15 +461,15 @@ fn transact<'p, F: Placement, K: Clock + ?Sized>(
     deadline: &BootDeadline<'_, K>,
 ) -> Result<Ended<'p, F>, WaitFailure> {
     // The phases change only while no command runs.
-    let mut idle = until(deadline, wait, port, |port| port.idle())?;
+    let mut idle = deadline.carry(wait, port, |port| port.idle())?;
     idle.set_octal_ddr_mode();
     idle.configure(command);
     if let Some(word) = output {
         idle.set_output(word);
     }
     idle.select_psram();
-    let running = until(deadline, wait, idle, |idle| idle.start())?;
-    until(deadline, wait, running, |running| running.end())
+    let running = deadline.carry(wait, idle, |idle| idle.start())?;
+    deadline.carry(wait, running, |running| running.end())
 }
 
 /// Read the mode register pair at `address`: the register, its neighbour.
