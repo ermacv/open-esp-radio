@@ -38,22 +38,24 @@ use oer_chips_family_boot::{
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Block, hook::Hooked};
 use oer_portable_time::{Duration, Instant};
-use oer_portable_time_virtual::VirtualClock;
-use oer_tools_test_journal::{Direction, JournalBlock, JournalLog, offset};
+use oer_portable_time_virtual::VirtualCounter;
+use oer_tools_test_journal::{
+    Answers, Direction, JournalBlock, JournalLog, Read, Region, Write, offset,
+};
 
 use crate::sequence::{Mmu, start};
 use crate::{PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
 const MIB: u32 = 1024 * 1024;
 
-/// Virtual time that moves a microsecond at every read.
-struct Ticking<'a>(&'a VirtualClock);
+/// The journal's time, moved a microsecond at every read: the journal
+/// stamps each write with it.
+struct Ticking<'a>(&'a VirtualCounter);
 
 impl Clock for Ticking<'_> {
     fn now(&self) -> Instant {
-        self.0
-            .advance(Duration::from_micros(1))
-            .expect("the test's virtual time does not overflow")
+        self.0.advance(1);
+        Instant::from_micros(u64::from(self.0.now()))
     }
 }
 
@@ -100,7 +102,7 @@ const REGISTERS: [u8; 10] = [0xa5, 0x0d, 0xc5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa5, 0xa
 /// The analog bus, off: switched on, it writes a field to its end, or
 /// never ends one, and notes where in the journal and when it wrote.
 struct Bus<'a> {
-    clock: &'a VirtualClock,
+    clock: &'a VirtualCounter,
     accesses: &'a dyn Fn() -> usize,
     stuck: bool,
     seen: RefCell<Vec<Seen>>,
@@ -139,7 +141,7 @@ impl FieldBus for BusOn<'_, '_> {
         self.0.seen.borrow_mut().push(Seen::Field {
             value,
             after: (self.0.accesses)(),
-            at: Clock::now(self.0.clock),
+            at: Instant::from_micros(u64::from(self.0.clock.now())),
         });
         Ok(())
     }
@@ -182,7 +184,25 @@ impl CacheSyncRegisters for Cache {
     }
 }
 
-type Log = JournalLog<Model>;
+/// The command port's model, and the journal time of every write.
+struct Timed {
+    model: Model,
+    writes: RefCell<Vec<(Region, oer_portable_address_space::Offset, u64)>>,
+}
+
+impl Answers for Timed {
+    fn written(&self, write: &Write) {
+        self.model.written(write);
+        self.writes
+            .borrow_mut()
+            .push((write.region, write.offset, write.now.as_micros()));
+    }
+    fn answer(&self, read: &Read) -> u32 {
+        Answers::answer(&self.model, read)
+    }
+}
+
+type Log = JournalLog<Timed>;
 
 /// The journal's memories, one a block the bring-up writes.
 struct Memories {
@@ -195,7 +215,10 @@ struct Memories {
 }
 
 fn journal(registers: [u8; 10], completion: Completion) -> (Log, Memories) {
-    let mut log = JournalLog::new(Model::new(registers, completion));
+    let mut log = JournalLog::new(Timed {
+        model: Model::new(registers, completion),
+        writes: RefCell::new(Vec::new()),
+    });
     let memories = Memories {
         clkrst: log.block(regions::hp_sys_clkrst::REGION, 0),
         pmu: log.block(regions::pmu::REGION, 0),
@@ -226,13 +249,12 @@ struct Run {
 /// Bring the PSRAM up over `log`, the analog bus stuck or not, the cache's
 /// engine stuck or not.
 fn run(log: &Log, memories: &Memories, profile: PsramProfile, stuck: (bool, bool)) -> Run {
-    let clock = VirtualClock::new();
-    let ticking = Ticking(&clock);
+    let ticking = Ticking(log.time());
     let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
     let deadline = BootDeadline::start(&ticking, budget);
     let accesses = || log.accesses().len();
     let mut bus = Bus {
-        clock: &clock,
+        clock: log.time(),
         accesses: &accesses,
         stuck: stuck.0,
         seen: RefCell::new(Vec::new()),
@@ -345,7 +367,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     // MR4 write latency 3; MR8 burst length 3, row-boundary crossing,
     // burst type and x16 clear; every other bit and every neighbour as
     // read.
-    let registers = log.answers().registers();
+    let registers = log.answers().model.registers();
     assert_eq!(registers[0], (0xa5 & 0b1100_0000) | (6 << 2) | (1 << 5));
     assert_eq!(registers[4], (0xa5 & 0b0001_1111) | (3 << 5));
     assert_eq!(registers[8], (0xa5 & 0b1011_0000) | 0b11 | (1 << 3));
@@ -354,7 +376,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         [0x0d, 0xa5, 0xa5]
     );
     assert_eq!(registers[2], 0xc5, "MR2 is read, never written");
-    let transactions = log.answers().transactions();
+    let transactions = log.answers().model.transactions();
     let write = |address: u8, pair: [u8; 2]| Transaction {
         command: Some(Command::ModeRegisterWrite),
         address: u32::from(address),
@@ -537,9 +559,23 @@ fn the_analog_write_waits_the_supply_s_settle_after_the_supply_is_powered() {
     let Some(Seen::Field { at, .. }) = run.bus.get(1).copied() else {
         panic!("the field is written: {:?}", run.bus);
     };
-    // The run's clock starts at zero and the supply's hold is its first
-    // wait: the write comes at least the settle after the start.
-    assert!(at.saturating_duration_since(Instant::from_micros(0)) >= WAITS.supply_settle.bound());
+    // The supply's last write (its current limit lifted) and the memory
+    // PLL's analog write, on the journal's one time: the settle lies
+    // between them, and no other wait of the run does.
+    let supply = offset!(oer_chips_esp32s31_pac::pmu::ext_ldo_ctrl::OFFSET);
+    let lifted = log
+        .answers()
+        .writes
+        .borrow()
+        .iter()
+        .rev()
+        .find(|(region, offset, _)| *region == regions::pmu::REGION && *offset == supply)
+        .map(|(_, _, now)| *now)
+        .unwrap();
+    let settled = at.as_micros().checked_sub(lifted).unwrap();
+    let bound = WAITS.supply_settle.bound().as_micros();
+    assert!(settled >= bound, "{settled} µs after the supply");
+    assert!(settled < bound + 50, "{settled} µs: only the settle");
 }
 
 #[test]
@@ -563,7 +599,7 @@ fn an_analog_write_that_does_not_end_keeps_the_owner_before_the_memory_pll_is_se
         .is_empty(),
         "no reference set"
     );
-    assert!(log.answers().transactions().is_empty());
+    assert!(log.answers().model.transactions().is_empty());
 }
 
 #[test]
@@ -634,7 +670,7 @@ fn a_mode_register_command_that_never_ends_stops_the_bring_up_unmapped() {
         )))
     );
     assert!(run.owner_returned, "the failure gives the owner back");
-    assert_eq!(log.answers().transactions(), [read(0)], "one start");
+    assert_eq!(log.answers().model.transactions(), [read(0)], "one start");
     assert!(run.cache.seen.is_empty());
 }
 
