@@ -135,6 +135,48 @@ fn the_psram_controller_s_resets_move_together_and_its_clocks_open() {
 }
 
 #[test]
+fn the_flash_controller_s_resets_move_together_and_keep_its_clock() {
+    let mut memory = words(0);
+    let mut clocks = device(&mut memory);
+    let clock = FlashClock {
+        system: ClockGate::Enabled,
+        pll: ClockGate::Enabled,
+        core: ClockGate::Enabled,
+        source: U32::constant::<1>(),
+        divider: 3,
+    };
+    clocks.set_flash_clock(clock);
+    for reset in [Reset::Asserted, Reset::Released] {
+        clocks.reset_flash_controller(reset);
+        drop(clocks);
+        let view = HpSysClkrstBootClock::host(&mut memory).expect("host memory holds it");
+        let flash = view.read_flash_ctrl0();
+        assert_eq!(flash.reg_flash_axi_rst_en(), reset);
+        assert_eq!(flash.reg_flash_apb_rst_en(), reset);
+        assert_eq!(
+            view.read_psram_ctrl0().reg_psram_axi_rst_en(),
+            Reset::Released
+        );
+        drop(view);
+        clocks = device(&mut memory);
+        assert_eq!(clocks.flash_clock(), clock, "the clock's fields are kept");
+        assert_eq!(
+            clocks.flash_controller_resets(),
+            FlashControllerResets {
+                axi: ResetLine {
+                    state: reset,
+                    held_out: false,
+                },
+                apb: ResetLine {
+                    state: reset,
+                    held_out: false,
+                },
+            }
+        );
+    }
+}
+
+#[test]
 fn a_calibration_s_stop_bit_is_cleared_to_start_and_set_to_stop() {
     let mut memory = words(0);
     let mut clocks = device(&mut memory);

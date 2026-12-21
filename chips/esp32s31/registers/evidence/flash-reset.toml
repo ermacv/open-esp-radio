@@ -1,0 +1,7 @@
+# The flash reset probe's question (tasks/711, Q-C3): what the flash
+# controller's reset clears.
+schema = 1
+
+[[sources]]
+id = "S31_FLASH_RESET_PROBE_WORDS"
+description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash-reset) reads the flash controllers' words and the flash MMU's entries before and after the flash controller's reset (HP_SYS_CLKRST FLASH_CTRL0 AXI and APB) to learn what the reset clears; the vendor never resets the flash controller after the ROM (ESP-IDF 4d80c1b2: no writer of REG_FLASH_AXI_RST_EN or REG_FLASH_APB_RST_EN in the tree), so the words' state after it is known only from a stand run."

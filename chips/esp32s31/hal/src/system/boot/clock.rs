@@ -113,6 +113,9 @@ impl CpuFrequency {
 /// the runtime's adoption.
 ///
 /// Read-only adoption authority: it gives no clock-programming operation.
+/// After the sample, the port's finish takes the clock tree's keeper out of
+/// it, to rest in the runtime's hardware; the CPLL divider's partition ends
+/// there.
 pub struct RuntimeCpuClock {
     clocks: BootClocks,
     divider: CpllDivider,
@@ -122,10 +125,15 @@ impl RuntimeCpuClock {
     pub(crate) fn new(clocks: BootClocks, divider: CpllDivider) -> Self {
         Self { clocks, divider }
     }
+
+    /// The clock tree's keeper, the one writer of its words.
+    pub(crate) fn into_keeper(self) -> BootClocks {
+        self.clocks
+    }
 }
 
 impl oer_chips_family_boot::adoption::CpuClock for RuntimeCpuClock {
-    fn sample(self) -> oer_chips_family_boot::adoption::CpuRate {
+    fn sample(&self) -> oer_chips_family_boot::adoption::CpuRate {
         #[cfg(target_arch = "riscv32")]
         {
             let cpu = self.clocks.cpu_divider();
@@ -139,7 +147,7 @@ impl oer_chips_family_boot::adoption::CpuClock for RuntimeCpuClock {
         // The host has no CPU clock to read: its adoption counts nothing.
         #[cfg(not(target_arch = "riscv32"))]
         {
-            let _ = (self.clocks, self.divider);
+            let _ = (&self.clocks, &self.divider);
             oer_chips_family_boot::adoption::CpuRate::Unsupported(
                 oer_chips_family_boot::adoption::UnsupportedCpuClock::UnknownRate,
             )

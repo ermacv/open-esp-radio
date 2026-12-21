@@ -257947,6 +257947,13 @@ pub mod spi1_mem_c {
             pub const fn fread_qio(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<24>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -258583,6 +258590,13 @@ pub mod spi1_mem_c {
             pub const fn clk_equ_sysclk(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -258876,6 +258890,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn usr_command(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -259299,6 +259320,13 @@ pub mod spi1_mem_c {
             pub const fn usr_addr_bitlen(self) -> oer_portable_bounded::bits::U32<6> {
                 oer_portable_bounded::bits::U32::<6>::field::<26>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -259446,6 +259474,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn usr_command_bitlen(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -262537,6 +262572,13 @@ pub mod spi1_mem_c {
             #[inline]
             pub const fn extra_dummy_cyclelen(self) -> oer_portable_bounded::bits::U32<3> {
                 oer_portable_bounded::bits::U32::<3>::field::<2>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -269294,6 +269336,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_data_ie_always_on(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -270487,6 +270536,13 @@ pub mod spi_mem_c {
                     oer_portable_bounded::bits::U32::<1>::field::<31>(self.0).get(),
                 )
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -270648,6 +270704,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_usr_dummy(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<29>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -270882,6 +270945,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_usr_addr_bitlen(self) -> oer_portable_bounded::bits::U32<6> {
                 oer_portable_bounded::bits::U32::<6>::field::<26>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -270977,6 +271047,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_usr_command_bitlen(self) -> oer_portable_bounded::bits::U32<4> {
                 oer_portable_bounded::bits::U32::<4>::field::<28>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -271079,6 +271156,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_wb_mode_en(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<27>(self.0).get() != 0
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
     }
@@ -277009,6 +277093,13 @@ pub mod spi_mem_c {
             pub const fn spi_mem_dins_mode(self) -> oer_portable_bounded::bits::U32<3> {
                 oer_portable_bounded::bits::U32::<3>::field::<24>(self.0)
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -277315,6 +277406,13 @@ pub mod spi_mem_c {
             #[inline]
             pub const fn spi_mem_dins_num(self) -> oer_portable_bounded::bits::U32<2> {
                 oer_portable_bounded::bits::U32::<2>::field::<16>(self.0)
+            }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
             }
         }
 
@@ -292033,6 +292131,13 @@ pub mod spi_mem_c {
             pub const fn sensitive(self) -> bool {
                 oer_portable_bounded::bits::U32::<1>::field::<13>(self.0).get() != 0
             }
+
+            /// The whole word as the hardware has it, for a diagnostic record
+            /// and nothing else: it decides nothing.
+            #[inline]
+            pub const fn record_word(self) -> u32 {
+                self.0
+            }
         }
 
         /// The register's value while it is changed.
@@ -292803,11 +292908,15 @@ pub mod spi_mem_c {
 
     impl oer_portable_mmio::Registers for Spi0FlashWords {
         type Sharing = oer_portable_mmio::sharing::Owned;
-        const WORDS: &'static [usize] = &[0x8, 0x10, 0x14, 0x18, 0x180, 0x184, 0x188, 0x37c, 0x380];
+        const WORDS: &'static [usize] = &[
+            0x8, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x2c, 0x180, 0x184, 0x188, 0x37c, 0x380,
+        ];
     }
 
     impl oer_portable_mmio::Words for Spi0FlashWords {
-        const OWNED: &'static [usize] = &[0x8, 0x10, 0x14, 0x18, 0x180, 0x184, 0x188, 0x37c, 0x380];
+        const OWNED: &'static [usize] = &[
+            0x8, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x2c, 0x180, 0x184, 0x188, 0x37c, 0x380,
+        ];
         const OBSERVED: &'static [usize] = &[];
     }
 
@@ -292902,6 +293011,42 @@ pub mod spi_mem_c {
             let mut value = spi_mem_user::W(self.0.read::<0x18>());
             change(&mut value);
             self.0.write::<0x18>(value.0);
+        }
+
+        /// Read `SPI_MEM_USER1`.
+        #[inline]
+        pub fn read_spi_mem_user1(&self) -> spi_mem_user1::R {
+            spi_mem_user1::R(self.0.read::<0x1c>())
+        }
+
+        /// Read `SPI_MEM_USER1`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_user1(&mut self, change: impl FnOnce(&mut spi_mem_user1::W)) {
+            let mut value = spi_mem_user1::W(self.0.read::<0x1c>());
+            change(&mut value);
+            self.0.write::<0x1c>(value.0);
+        }
+
+        /// Read `SPI_MEM_USER2`.
+        #[inline]
+        pub fn read_spi_mem_user2(&self) -> spi_mem_user2::R {
+            spi_mem_user2::R(self.0.read::<0x20>())
+        }
+
+        /// Read `SPI_MEM_USER2`, change fields and write it back; every other bit keeps
+        /// the value read, every write-trigger field is zero.
+        #[inline]
+        pub fn modify_spi_mem_user2(&mut self, change: impl FnOnce(&mut spi_mem_user2::W)) {
+            let mut value = spi_mem_user2::W(self.0.read::<0x20>());
+            change(&mut value);
+            self.0.write::<0x20>(value.0);
+        }
+
+        /// Read `SPI_MEM_RD_STATUS`.
+        #[inline]
+        pub fn read_spi_mem_rd_status(&self) -> spi_mem_rd_status::R {
+            spi_mem_rd_status::R(self.0.read::<0x2c>())
         }
 
         /// Read `SPI_MEM_TIMING_CALI`.

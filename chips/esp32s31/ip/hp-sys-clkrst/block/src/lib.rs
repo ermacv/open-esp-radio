@@ -173,6 +173,21 @@ pub struct FlashClock {
 /// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:414-433`: source 1 is MPLL.
 const PSRAM_MEMORY_PLL_SOURCE: U32<2> = U32::constant::<1>();
 
+/// The flash controller's two resets (`FLASH_CTRL0`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlashControllerResets {
+    pub axi: ResetLine,
+    pub apb: ResetLine,
+}
+
+/// One reset: its state, and whether it is held out of reset
+/// (`FORCE_NORST`), which a reset then does not reach.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResetLine {
+    pub state: Reset,
+    pub held_out: bool,
+}
+
 /// The boot clock words of `HP_SYS_CLKRST`.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BootClocks<P: Placement = Fixed<{ instances::hp_sys_clkrst::BASE }>> {
@@ -324,6 +339,37 @@ impl<P: Placement> BootClocks<P> {
         self.part.modify_psram_ctrl0(|w| {
             w.set_reg_psram_axi_rst_en(reset)
                 .set_reg_psram_apb_rst_en(reset);
+        });
+    }
+
+    /// The flash controller's resets as they read now.
+    pub fn flash_controller_resets(&self) -> FlashControllerResets {
+        let word = self.part.read_flash_ctrl0();
+        FlashControllerResets {
+            axi: ResetLine {
+                state: word.reg_flash_axi_rst_en(),
+                held_out: word.reg_flash_axi_force_norst(),
+            },
+            apb: ResetLine {
+                state: word.reg_flash_apb_rst_en(),
+                held_out: word.reg_flash_apb_force_norst(),
+            },
+        }
+    }
+
+    /// Put both of the flash controller's resets (AXI and APB) in `reset`,
+    /// as the PSRAM's pair. The vendor never resets the flash's controller
+    /// after the ROM; the pair's use is a stand run's (tasks/711, Q-C3).
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:981-1005`
+    /// (`FLASH_CTRL0`'s `REG_FLASH_AXI_RST_EN`, `REG_FLASH_APB_RST_EN`);
+    /// the PSRAM's pair in
+    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:393-399`.
+    pub fn reset_flash_controller(&mut self, reset: Reset) {
+        self.part.modify_flash_ctrl0(|w| {
+            w.set_reg_flash_axi_rst_en(reset)
+                .set_reg_flash_apb_rst_en(reset);
         });
     }
 
