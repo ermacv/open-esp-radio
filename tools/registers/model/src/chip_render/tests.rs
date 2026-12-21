@@ -855,6 +855,16 @@ description = "The die's header."
 /// The synthetic chip with the die at `die/` behind `port`'s command port,
 /// its part naming `device` as its PSRAM die's directory.
 fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str, String, String)> {
+    attached_to(port, "COUNTER", device)
+}
+
+/// The fixture with a command port on the MMIO instance `port` and one
+/// device the facts attach to `attached`, its unit `device`.
+fn attached_to(
+    port: &str,
+    attached: &str,
+    device: Option<&str>,
+) -> Vec<(&'static str, String, String)> {
     let mut edits = vec![
         ("die/facts/type.toml", String::new(), DIE.to_owned()),
         (
@@ -866,17 +876,16 @@ fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str,
             "chip.toml",
             "[[layout-placements]]".to_owned(),
             format!(
-                "[[command-port.instances]]\nname = \"PSRAM\"\nport = \"{port}\"\ndevice = \"psram\"\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]"
+                "[[command-port.instances]]\nname = \"PSRAM\"\nport = \"{port}\"\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]"
             ),
         ),
     ];
-    if let Some(device) = device {
-        edits.push((
-            "platform.toml",
-            "kind = \"dma\"\n".to_owned(),
-            format!("kind = \"dma\"\n\n[part]\npsram-device = \"{device}\"\n"),
-        ));
-    }
+    let unit = device.map_or_else(String::new, |device| format!("unit = \"{device}\"\n"));
+    edits.push((
+        "platform.toml",
+        "kind = \"dma\"\n".to_owned(),
+        format!("kind = \"dma\"\n\n[[devices]]\nport = \"{attached}\"\n{unit}"),
+    ));
     edits
 }
 
@@ -891,8 +900,8 @@ fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
         panic!("one command port");
     };
     assert_eq!(
-        (port.port.as_str(), port.device_type.as_str()),
-        ("COUNTER", "DIE")
+        (port.port.as_str(), port.device_types.as_slice()),
+        ("COUNTER", ["DIE".to_owned()].as_slice())
     );
     let output = try_render(&behind_a_command_port("COUNTER", Some("/fixture/die")))
         .expect("the chip renders");
@@ -903,9 +912,25 @@ fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
 }
 
 #[test]
-fn a_command_port_whose_part_names_no_device_is_refused() {
-    let error = try_render(&behind_a_command_port("COUNTER", None)).expect_err("no die");
-    assert!(error.contains("name no psram device"), "{error}");
+fn a_device_without_a_unit_is_on_its_port_without_a_type() {
+    let (model, _) = synthetic::load(
+        &synthetic::edited(&behind_a_command_port("COUNTER", None)).expect("fixture"),
+    )
+    .expect("a device without its unit loads");
+    let [port] = model.command_ports() else {
+        panic!("one command port");
+    };
+    assert!(port.device_types.is_empty());
+}
+
+#[test]
+fn a_device_attached_to_no_command_port_is_refused() {
+    let error = try_render(&attached_to("COUNTER", "ELSEWHERE", Some("/fixture/die")))
+        .expect_err("no such command port");
+    assert!(
+        error.contains("attach a device to ELSEWHERE, which is no command port"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -928,14 +953,17 @@ fn a_command_port_names_an_mmio_instance_as_its_port() {
 }
 
 #[test]
-fn a_second_command_port_instance_of_the_same_device_is_refused() {
+fn a_second_command_port_on_the_same_controller_is_refused() {
     let mut edits = behind_a_command_port("COUNTER", Some("/fixture/die"));
     edits.push((
         "chip.toml",
         "[[layout-placements]]".to_owned(),
-        "[[command-port.instances]]\nname = \"PSRAM2\"\nport = \"COUNTER\"\ndevice = \"psram\"\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]".to_owned(),
+        "[[command-port.instances]]\nname = \"PSRAM2\"\nport = \"COUNTER\"\nsources = [\"SRC_HEADER\"]\n\n[[layout-placements]]".to_owned(),
     ));
-    let error = try_render(&edits).expect_err("the die twice");
+    let error = try_render(&edits).expect_err("the controller twice");
     assert!(error.contains("PSRAM2"), "{error}");
-    assert!(error.contains("psram device is declared twice"), "{error}");
+    assert!(
+        error.contains("command port COUNTER is declared twice"),
+        "{error}"
+    );
 }

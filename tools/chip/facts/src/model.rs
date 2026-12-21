@@ -1311,7 +1311,7 @@ pub enum DeviceRole {
 ///
 /// Read as the command port's form while it is the one transport, so a
 /// refusal names its field; a second transport makes it a tagged enum.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(from = "CommandPortAttach", into = "CommandPortAttach")]
 pub enum Attach {
     CommandPort(CommandPortAttach),
@@ -1332,12 +1332,13 @@ impl From<Attach> for CommandPortAttach {
 }
 
 /// A device on a memory controller's command port.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CommandPortAttach {
-    /// The controller's port by its role; the chip's model maps it to its
-    /// instance.
-    pub port: DeviceRole,
+    /// The controller's instance as the chip's register model names it
+    /// (`MEMSPI3`), which the register model checks is a command port.
+    /// Two devices may share a port at its two chip selects.
+    pub port: String,
     /// The chip select the device is wired to.
     pub chip_select: ChipSelect,
 }
@@ -1347,7 +1348,7 @@ pub struct CommandPortAttach {
 /// SOURCE: chips/esp32s31/registers/types/spi1-mem-s.toml (`MISC`'s
 /// `CS0_DIS`, `CS1_DIS`) and spi1-mem-c.toml (`SPI_MEM_CS0_DIS`,
 /// `SPI_MEM_CS1_DIS`): the command ports' two chip-select lines.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub enum ChipSelect {
     Zero,

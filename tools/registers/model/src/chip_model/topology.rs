@@ -62,10 +62,17 @@ pub struct Facts {
     pub geometry: Option<Geometry>,
     /// The places of the facts' memory map, with their bounds and kinds.
     pub memory: Vec<FactsMemory>,
-    /// The die the part holds as its PSRAM, its type read by the shape
-    /// from the directory the `psram` device names; none for a part
-    /// without PSRAM or a chip without facts.
-    pub psram_device: Option<oer_tools_registers_shape::device::Device>,
+    /// The devices the facts' layers attach, each with its type read by
+    /// the shape from its unit; none for a chip without facts.
+    pub devices: Vec<FactsDevice>,
+}
+
+/// A device the facts attach to a command port (`attach.port`), with its
+/// type read by the shape from its unit, none while it has no unit.
+#[derive(Clone, Debug)]
+pub struct FactsDevice {
+    pub port: String,
+    pub unit: Option<oer_tools_registers_shape::device::Device>,
 }
 
 /// A place of the facts' memory map (`[memory]`, `[memory.attributes]`).
@@ -78,16 +85,6 @@ pub struct FactsMemory {
 }
 
 impl Facts {
-    /// The device the part's facts name for `device`.
-    pub fn device(
-        &self,
-        device: super::PartDevice,
-    ) -> Option<&oer_tools_registers_shape::device::Device> {
-        match device {
-            super::PartDevice::Psram => self.psram_device.as_ref(),
-        }
-    }
-
     /// The place `place` of the memory map, none where the facts do not
     /// state it.
     pub fn memory(&self, place: oer_tools_chip_facts::MemoryPlace) -> Option<FactsMemory> {

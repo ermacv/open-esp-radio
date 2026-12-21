@@ -185,7 +185,7 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
 pub fn devices(facts: &Facts) -> Result<String> {
     let mut out = String::from("// Generated from the chip facts; edit the facts.\n");
     for device in facts.devices() {
-        let oer_tools_chip_facts::Attach::CommandPort(attach) = device.attach;
+        let oer_tools_chip_facts::Attach::CommandPort(attach) = &device.attach;
         let (role, name) = match device.role {
             oer_tools_chip_facts::DeviceRole::Psram => ("psram", "PSRAM"),
             oer_tools_chip_facts::DeviceRole::Flash => ("flash", "FLASH"),

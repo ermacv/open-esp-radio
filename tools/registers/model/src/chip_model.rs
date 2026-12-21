@@ -26,7 +26,7 @@ mod error;
 mod facts;
 mod source;
 mod topology;
-pub use topology::{Facts, FactsMemory, Geometry};
+pub use topology::{Facts, FactsDevice, FactsMemory, Geometry};
 
 pub use block_type::{BlockType, Element};
 use block_type::{Context, ExpansionBudget, check_name};
@@ -37,10 +37,10 @@ pub use source::{
     AddressView, AnalogInstance, AnalogSpace, ClockSource, Command, CommandPortInstance,
     CommandPortSpace, Control, Definitions, Dictionary, Dim, Extent, Field, FieldClass, Flag,
     FlagSet, GateGroup, Group, Instance, Integer, Interrupt, InterruptOutput, InterruptPair,
-    InterruptSources, LayoutPlacement, Mux, OpaqueReview, PartDevice, Pointer, PointerEncoding,
-    ROOT_SCHEMA, RamRegion, RamRegionRow, ReadSafe, RegionOrigin, Register, Reserved, Reset,
-    ReviewOverride, RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader,
-    TypeReview, UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
+    InterruptSources, LayoutPlacement, Mux, OpaqueReview, Pointer, PointerEncoding, ROOT_SCHEMA,
+    RamRegion, RamRegionRow, ReadSafe, RegionOrigin, Register, Reserved, Reset, ReviewOverride,
+    RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview,
+    UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
 };
 
 /// Where an expanded register is.
@@ -52,16 +52,17 @@ pub enum Location {
     AnalogI2c(AnalogAddress),
 }
 
-/// A device behind a command port, its type the one the part's facts name
-/// (`devices/<device>`, read by the shape).
+/// A memory controller's command port and the devices the facts attach to
+/// it, each with its type read by the shape from its unit
+/// (`devices/<device>`).
 #[derive(Clone, Debug)]
 pub struct CommandPort {
     pub name: String,
-    /// The MMIO instance whose user transactions reach the device.
+    /// The MMIO instance whose user transactions reach the devices.
     pub port: String,
-    pub device: PartDevice,
-    /// The name of the device's type.
-    pub device_type: String,
+    /// The names of the types of the devices attached to it that have a
+    /// unit, in the facts' order.
+    pub device_types: Vec<String>,
     pub sources: Vec<String>,
 }
 
@@ -833,10 +834,9 @@ fn check_analog(
     Ok(())
 }
 
-/// Each command-port instance names an MMIO instance as its port and a
-/// device of the part, whose facts name its directory: an instance whose
-/// part holds no such device is refused. The device's type was read and
-/// checked by the shape when the facts were.
+/// Each command-port instance names an MMIO instance as its port, once;
+/// every device the facts attach names a command port. A device's type was
+/// read and checked by the shape when the facts were.
 fn check_command_ports(
     context: Context<'_>,
     root: &RootFile,
@@ -856,29 +856,41 @@ fn check_command_ports(
         if !root.instances.iter().any(|mmio| mmio.name == instance.port) {
             return Err(fail(ErrorKind::UnknownInstance(instance.port.clone())));
         }
-        let Some(device) = facts.device(instance.device) else {
-            return Err(fail(ErrorKind::CommandPort(format!(
-                "the part's facts name no {} device",
-                instance.device.label()
-            ))));
-        };
         if ports
             .iter()
-            .any(|port: &CommandPort| port.device == instance.device)
+            .any(|port: &CommandPort| port.port == instance.port)
         {
             return Err(fail(ErrorKind::Duplicate(format!(
-                "{} device",
-                instance.device.label()
+                "command port {}",
+                instance.port
             ))));
         }
         context.sources(&instance.name, &instance.sources)?;
         ports.push(CommandPort {
             name: instance.name.clone(),
             port: instance.port.clone(),
-            device: instance.device,
-            device_type: device.name().to_owned(),
+            device_types: facts
+                .devices
+                .iter()
+                .filter(|device| device.port == instance.port)
+                .filter_map(|device| device.unit.as_ref())
+                .map(|unit| unit.name().to_owned())
+                .collect(),
             sources: instance.sources.clone(),
         });
+    }
+    if let Some(device) = facts
+        .devices
+        .iter()
+        .find(|device| !ports.iter().any(|port| port.port == device.port))
+    {
+        return Err(context.error(
+            &device.port,
+            ErrorKind::CommandPort(format!(
+                "the facts attach a device to {}, which is no command port",
+                device.port
+            )),
+        ));
     }
     Ok(ports)
 }

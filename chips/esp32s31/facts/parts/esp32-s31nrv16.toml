@@ -35,4 +35,4 @@ name = "ESP32-S31NRV16"
 role = "psram"
 device = "devices/ap-octal-psram"
 size-mib = 16
-attach = { port = "psram", chip-select = 1 }
+attach = { port = "MEMSPI3", chip-select = 1 }

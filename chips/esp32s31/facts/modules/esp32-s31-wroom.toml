@@ -28,4 +28,4 @@ name = "ESP32-S31-WROOM-3-N16R16"
 [[module.devices]]
 role = "flash"
 size-mib = 16
-attach = { port = "flash", chip-select = 0 }
+attach = { port = "SPI1", chip-select = 0 }

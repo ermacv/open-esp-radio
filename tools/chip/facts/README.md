@@ -20,10 +20,12 @@ tools load.
 A device beside the SoC has one form at every layer, an entry of its
 layer's `devices`: its `role` (`psram`, `flash`), its unit (`device`, the
 directory `devices/<device>`, absent while it has none), a memory's
-`size-mib` and its `attach` (`port`, the role of the memory controller's
-command port, and `chip-select`, 0 or 1). The layer that fixes a device's
-presence names it; a role is named by one layer alone, and a device is
-wired to its role's port. `Facts::devices` is the one reader of the lists.
+`size-mib` and its `attach` (`port`, the memory controller's instance as
+the chip's register model names it, which that model checks is a command
+port, and `chip-select`, 0 or 1). The layer that fixes a device's presence
+names it; a role is named by one layer alone, and a port's chip select
+holds one device: two devices may share a port at its two selects.
+`Facts::devices` is the one reader of the lists.
 
 A chip resolves from its board (at most one per chip until images name
 theirs), down through its module, the module's part, the ROM of the part's

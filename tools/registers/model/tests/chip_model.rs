@@ -393,7 +393,7 @@ fn facts() -> Facts {
             size: 0x1_0000,
             kind: oer_tools_chip_facts::RegionKind::Dma,
         }],
-        psram_device: None,
+        devices: Vec::new(),
     }
 }
 

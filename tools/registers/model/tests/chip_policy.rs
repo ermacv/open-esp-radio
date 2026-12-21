@@ -666,7 +666,7 @@ impl Fixture {
                 size: 0x1_0000,
                 kind: oer_tools_chip_facts::RegionKind::Dma,
             }],
-            psram_device: None,
+            devices: Vec::new(),
         };
         let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, &facts)?;
         Ok((evidence, model))
