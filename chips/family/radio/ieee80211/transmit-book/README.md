@@ -1,0 +1,53 @@
+# The book of a port's transmit buffers
+
+The port holds every transmit buffer for the installation's life; this
+crate is the order kept over them, as `receive-list` is for the receive
+ring. Its state is plain data: the engine's record a buffer (carried,
+never read), a link a buffer, a list an access category (the engine's
+logical queue) and the free list. An access category has one of the
+device's hardware queues, fixed where the book is placed; several
+categories may share one.
+
+The book implements the engine's side of the port contract
+([`TxPort`](../../../../../protocols/ieee80211/contracts/port/README.md)):
+
+- **lay** takes the free list's head, lets the producer write the frame
+  through the device (with its interface's link) and links it at its
+  category's tail;
+- **publish** asks the engine's publication of the head's record which
+  PPDU it begins and, for an aggregate, of each next record whether it
+  joins; the device links the frames by index as they come and starts the
+  chain with the book's value of it (`Chain`: its category, its count and
+  the publication), which it carries as a generic parameter it cannot
+  make;
+- **settle** walks the hardware queues in their order and settles the
+  first chain that ended: the device gives the chain's value back with the
+  hardware's observation, which the publication's kind reads (a single's
+  end, or an aggregate's end and the frames its response acknowledged),
+  and the book answers the engine's settlement with the category and the
+  chain as it went, then asks it of each frame: one that leaves goes to
+  the free list, one kept is marked Retry where it lies;
+- **withdraw** takes the oldest frame of a category the engine names,
+  while its hardware queue has no chain out.
+
+The book reaches the hardware only through a `Device` of the chip's atoms,
+which keeps what the hardware holds: a hardware queue free, sending or
+ended. A waiting frame is written (its entry at a lay, its MPDU at a
+settlement) only through a hardware queue's free view, which the device
+gives only while that queue runs no chain: the free view's `rewrite` lends
+a kept frame's MPDU bytes to the engine's settlement, which sets Retry in
+them. Nothing writes a frame while the hardware reads it. A hardware queue
+that holds an ended chain the device must let go gives nothing from then
+on: its device raised the port's indication, and the stop takes it down.
+
+At the stop the hardware queues are taken down first; their proof
+(`Stopped`) lets `Book::empty` free every buffer, the records dropped: the
+engine accounted for those frames at the data's stop.
+
+The tests run the book over a model of the device: every order of the
+operations to depth six over one hardware queue shared by two categories
+and over two hardware queues, each checking that every buffer is in
+exactly one list, that no frame is lost or doubled, that each category's
+order holds and that no byte changes on the air.
+
+The crate is sans-IO: no `unsafe`, no panic path.

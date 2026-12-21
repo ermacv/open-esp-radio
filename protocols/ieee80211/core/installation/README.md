@@ -13,7 +13,7 @@ no restart and no reinstall: a port is installed once.
 `Machine::step(input, now)` returns a `Step` that borrows the machine. A
 step that asks carries the right the call takes and a `Resume`, whose one
 method takes the port contract's own answer (the start's and the retune's
-poll results, `StopPoll`, the data's closing, `MemoryWhole`, `Retired`) and returns
+poll results, `StopPoll`, the data's stop, `UnitsHome`, `Retired`) and returns
 the next step,
 until the step rests (`Step::Rest`: a wake, with the instant of a
 deadline, or the next round). A poll's error is an answer too: a start
@@ -27,22 +27,21 @@ role.
 The machine is the one holder of the radio's rights (`Stopped`,
 `Starting`, `Running`, `Retuning`, `RetuneFailed`, `Stopping`, `Retired`)
 and of the stop's right, and of the data's rights while the data is
-stopped. A start gives the data its rights with the port's opening
-(`Tell::DataFlows`); an opened radio (running, retuning, a failed retune)
-leaves its position only by a stop, which takes what the data's stop gave
-back of the opening: the data is stopped first, asked again while it
-answers "still going", and the radio's stop is asked with the data home. A position holds
+stopped. A start tells the data it flows (`Tell::DataFlows`); an opened
+radio (running, retuning, a failed retune) leaves its position only by a
+stop: the data is stopped first, at once, and the radio's stop is asked
+in the same step. A position holds
 exactly the right its name says; a right a step carries out is the step's,
 and the machine's position is then out until the answer gives the next one.
 A stop lends the stop's right from the step (`Resume::right`); a pump has
 no other way to it (`tests/ui/stop_without_step.rs`, E0599). A retirement
-takes the memory whole (`MemoryWhole`: the network's units home and the
-transmit memory's circulation reunited, asked as one, `Step::MemoryHome`);
+takes the network's receive units home (`UnitsHome`, asked by
+`Step::MemoryHome`);
 the release takes the stop's right with the retirement, and after it no
 stop can be written. A release's request tells this port's binding to end
 (`Tell::EndBinding`), after the network's stop when the release stops it
 (`Tell::StopNetwork`): the binding sends nothing down from then on and
-takes up every transmit buffer and gives its receive units back; a
+gives its receive units back; a
 retired installation's binding ended at the release that retired it.
 
 A controller asks from its permit, which only the machine makes, typed by
