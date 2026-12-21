@@ -438,3 +438,100 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
     });
 }
+
+/// A partial BlockAck that acknowledges the third frame of three: the two
+/// before it are kept, neighbours, and stay at the front in the order they
+/// went; an MSDU laid after the settlement follows them, and the next
+/// aggregate carries the three in that order under their own numbers.
+#[test]
+fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
+    installed(|Installed { port: model, gate }| {
+        let single = model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
+        let aggregate = model.ampdu_rate(model.rate(ht()).unwrap()).unwrap();
+        let mut rates = World::rates(single, aggregate);
+        let mut place = MaybeUninit::uninit();
+        let book =
+            Book::<Frame<1>, BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
+        let mut device = Chips::new();
+        let mut tx = Transmit {
+            book: BookPort {
+                book,
+                device: &mut device,
+            },
+            brand: PhantomData,
+        };
+        let mut plane = DataPlane::new();
+        plane.link(link(LinkProtection::Open));
+        plane.aggregate_rate(Some(AggregateRate {
+            rate: ht(),
+            max_subframes: 8,
+            max_length: 65_535,
+        }));
+        plane.agreement(
+            BE,
+            Some(TxWindow {
+                head: SequenceNumber::ZERO,
+                size: 8,
+            }),
+        );
+        let now = Instant::from_micros(1);
+        let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
+        let mut lay = |plane: &mut DataPlane, tx: &mut _, tag: u8| {
+            let mut numbers =
+                TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
+            let intake = plane.intake(
+                tx,
+                &(),
+                Offered {
+                    frame: &ethernet(tag, PAYLOAD),
+                    priority: BE,
+                    now,
+                },
+                &mut numbers,
+                None::<&mut InstalledCcmpTxKey<TestKey>>,
+            );
+            assert_eq!(intake, Intake::Taken(BE));
+            sequences = numbers.into_parts().1.unwrap();
+        };
+        for tag in 1..=3 {
+            lay(&mut plane, &mut tx, tag);
+        }
+        let gate = gate.open_gate().unwrap();
+        assert_eq!(
+            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            Publishing::Went
+        );
+        let chain = tx.book.device.sent.last().unwrap().clone();
+        assert_eq!(chain.len(), 3, "one aggregate of the three");
+
+        // The peer acknowledges the third alone: the first two are kept.
+        tx.book.device.end(BEST_EFFORT, 0b100);
+        let mut told = Told::default();
+        let _ = plane.completed(&mut tx, now, &mut told).unwrap();
+        assert_eq!(
+            told.settled
+                .map(|settled| (settled.acknowledged, settled.retried)),
+            Some((1, 2))
+        );
+        lay(&mut plane, &mut tx, 4);
+        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
+
+        assert_eq!(
+            plane.publish(&mut tx, gate, &mut rates, &mut ()),
+            Publishing::Went
+        );
+        let again = tx.book.device.sent.last().unwrap().clone();
+        let seen: Vec<(u16, bool)> = again
+            .iter()
+            .map(|frame| (sequence(frame), retried(frame)))
+            .collect();
+        assert_eq!(seen, [(0, true), (1, true), (3, false)]);
+        assert_eq!(again[0][OPEN_FRONT..], chain[0][OPEN_FRONT..]);
+        assert_eq!(again[1][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
+        assert_eq!(again[2][OPEN_FRONT..], ethernet(4, PAYLOAD)[14..]);
+
+        tx.book.device.end(BEST_EFFORT, 0b111);
+        let _ = plane.completed(&mut tx, now, &mut Told::default()).unwrap();
+        assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
+    });
+}

@@ -705,6 +705,65 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
     );
 }
 
+/// Two neighbours kept and the next leaving: the frame that leaves is
+/// unlinked behind the second kept one, so both kept frames stay at the
+/// front in the order they went, and the frame after the chain follows.
+/// The next publication and a withdrawal read that order.
+#[test]
+fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
+    let mut place = MaybeUninit::uninit();
+    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let mut model = M::<6, 1>::new();
+    let mut engine = Engine::default();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    for _ in 0..4 {
+        assert!(engine.lay(&mut port, A).is_some());
+    }
+    assert_eq!(
+        port.publish(A, &mut Publication::aggregate(2)),
+        Published::Sent
+    );
+    port.device.finish(ONE);
+    // 0 and 1 kept, 2 leaves.
+    assert_eq!(settle_with(&mut port, 0b100), Some((A, std::vec![2])));
+    assert_eq!(records(port.book, A), [0, 1, 3]);
+    assert_eq!(
+        port.publish(A, &mut Publication::aggregate(9)),
+        Published::Sent
+    );
+    assert_eq!(
+        port.device.went.last().map(|(_, s)| s.clone()),
+        Some(Went::Aggregate(
+            2,
+            std::vec![(0, true), (1, true), (3, false)]
+        ))
+    );
+    port.device.finish(ONE);
+    // Nothing acknowledged: all three stay, in the same order.
+    assert_eq!(settle_with(&mut port, 0), Some((A, std::vec![])));
+    let mut asked = std::vec::Vec::new();
+    assert_eq!(
+        port.withdraw(A, |r| {
+            asked.push(r.msdu);
+            false
+        }),
+        Withdrawn::None
+    );
+    assert_eq!(asked, [0, 1, 3], "a withdrawal asks in the list's order");
+    assert_eq!(
+        port.withdraw(A, |r| r.msdu == 1),
+        Withdrawn::Taken(Rec {
+            msdu: 1,
+            attempts: 2
+        })
+    );
+    assert_eq!(records(book, A), [0, 3]);
+    each_in_one_list(book);
+}
+
 #[test]
 fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
     let mut place = MaybeUninit::uninit();
