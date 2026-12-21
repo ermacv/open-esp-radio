@@ -106,7 +106,13 @@ isolated verifier sessions, without a staged handoff or runtime dependency.
 A ready staged `Runtime` exists only after driver arming and board/context adoption.
 The split's `RuntimeCpuClock` holds the clock tree's and the CPLL divider's
 IP devices privately and implements only the family's read/publish adoption
-port over their read atoms, with no CPU-clock programming port. PSRAM controller, cache and MMU owners are retired.
+port over their read atoms, with no CPU-clock programming port. The
+adoption samples it in place and hands it to the port's finish, which
+rests the clock tree's keeper (`BootClocks`) in `Hardware::clocks` for the
+composition to lend (the flash controller's reset); the CPLL divider's
+partition ends there. `Hardware::flash` holds the flash's two
+controllers' partitions (`SPI0`, `SPI1`) at rest, which the runtime does
+not write. PSRAM controller, cache and MMU owners are retired.
 Refused console and core-control installation keep their existing reason names.
 
 The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's

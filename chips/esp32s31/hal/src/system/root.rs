@@ -84,7 +84,7 @@ pub struct Root {
 
 mod adoption;
 pub use adoption::{
-    Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
+    FlashParts, Hardware, PlatformParts, RuntimePort, RuntimeResources, WatchdogParts, Watchdogs,
 };
 
 impl Root {
@@ -347,6 +347,10 @@ impl Root {
                     enables1,
                 ),
                 wifi_interrupts: WifiInterruptBanks::new(wifi_interrupts),
+                flash: adoption::FlashParts {
+                    cache_side: boot.spi0_flash,
+                    command_port: boot.spi1_flash,
+                },
                 radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
                     wifi_mac,
                     wifi_mac_interface,

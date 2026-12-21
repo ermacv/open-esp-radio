@@ -63,14 +63,14 @@ fn refused_installation_stops_at_its_original_step_before_any_watchdog_write() {
 fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
     struct Clock(CpuRate);
     impl CpuClock for Clock {
-        fn sample(self) -> CpuRate {
+        fn sample(&self) -> CpuRate {
             self.0
         }
     }
     let rate = |hz| CpuHz::new(hz).expect("a test rate is nonzero");
     for hz in [40_000_000, 160_000_000, 320_000_000] {
         assert_eq!(
-            adopt_cpu_clock(Clock(CpuRate::Integer(rate(hz)))),
+            adopt_cpu_clock(&Clock(CpuRate::Integer(rate(hz)))),
             Ok(rate(hz))
         );
     }
@@ -82,12 +82,22 @@ fn the_adoption_gives_the_integer_rate_and_fails_an_unsupported_cpu_clock() {
         ),
     ] {
         assert_eq!(
-            adopt_cpu_clock(Clock(CpuRate::Unsupported(unsupported))),
+            adopt_cpu_clock(&Clock(CpuRate::Unsupported(unsupported))),
             Err(unsupported)
         );
         assert_eq!(unsupported.reason(), reason);
     }
     assert_eq!(CpuHz::new(0), None);
+}
+
+#[test]
+fn the_cpu_clock_s_owner_is_sampled_in_place_and_rests_in_the_output() {
+    let log = Log::new(None);
+    let owners = log.owners();
+    let clock = owners.cpu_clock.id;
+    let ready = initialize(owners, arm).ok();
+    assert_eq!(ready.map(|ready| ready.cpu_clock.id), Some(clock));
+    assert_eq!(log.operations().first(), Some(&Op::Cpu), "sampled first");
 }
 
 #[test]

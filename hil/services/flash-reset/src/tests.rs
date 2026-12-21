@@ -1,0 +1,67 @@
+extern crate std;
+
+use oer_protocols_hil_protocol::{MAX_POSTCARD_BYTES, Service};
+use serde::Serialize;
+
+use super::*;
+
+fn encoded_length(message: &impl Serialize) -> usize {
+    let mut buffer = [0_u8; 2 * MAX_POSTCARD_BYTES];
+    postcard::to_slice(message, &mut buffer)
+        .expect("a test message fits twice the frame")
+        .len()
+}
+
+const WORDS: Words = Words {
+    cache_side: [u32::MAX; 8],
+    cache_side_ctrl2: Ctrl2([u32::MAX; 7]),
+    cache_side_timing: TimingCali([u32::MAX; 4]),
+    command_port: [u32::MAX; 6],
+    resets: Resets {
+        axi: ResetLine {
+            state: ResetState::Asserted,
+            held_out: true,
+        },
+        apb: ResetLine {
+            state: ResetState::Asserted,
+            held_out: true,
+        },
+    },
+};
+
+#[test]
+fn the_largest_answer_and_every_request_fit_one_frame() {
+    let largest = MmuEntries::Read {
+        first: u16::MAX,
+        entries: [u32::MAX; MMU_CHUNK],
+    };
+    assert!(encoded_length(&largest) <= MAX_POSTCARD_BYTES);
+    let pulsed = Pulsed::Done {
+        words: WORDS,
+        cycles: u32::MAX,
+    };
+    assert!(encoded_length(&pulsed) <= MAX_POSTCARD_BYTES);
+    assert!(encoded_length(&ReadMmu { first: u16::MAX }) <= MAX_POSTCARD_BYTES);
+    assert!(
+        encoded_length(&ReadFlash {
+            entry: u16::MAX,
+            offset: u32::MAX
+        }) <= MAX_POSTCARD_BYTES
+    );
+}
+
+#[test]
+fn an_answer_comes_back_as_it_was_sent() {
+    let sent = Pulsed::Done {
+        words: WORDS,
+        cycles: 1234,
+    };
+    let mut buffer = [0_u8; MAX_POSTCARD_BYTES];
+    let bytes = postcard::to_slice(&sent, &mut buffer).unwrap();
+    assert_eq!(postcard::from_bytes::<Pulsed>(bytes).unwrap(), sent);
+}
+
+#[test]
+fn the_service_has_four_endpoints_and_their_answers() {
+    assert_eq!(Request::KEYS.len(), 8);
+}

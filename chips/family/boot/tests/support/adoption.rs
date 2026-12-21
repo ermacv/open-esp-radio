@@ -63,6 +63,8 @@ pub struct Part<'a> {
 pub struct Fake<'a>(PhantomData<&'a ()>);
 pub struct Hardware<'a> {
     pub cpu: adoption::CpuHz,
+    /// The CPU clock's owner, at rest after its sample.
+    pub cpu_clock: Part<'a>,
     pub resources: Part<'a>,
     pub watchdogs: Part<'a>,
 }
@@ -105,17 +107,23 @@ impl<'a> Port for Fake<'a> {
             Ok(())
         }
     }
-    fn finish(resources: Part<'a>, watchdogs: Part<'a>, cpu: adoption::CpuHz) -> Hardware<'a> {
+    fn finish(
+        resources: Part<'a>,
+        watchdogs: Part<'a>,
+        cpu: adoption::CpuHz,
+        cpu_clock: Part<'a>,
+    ) -> Hardware<'a> {
         resources.log.push(Op::Finish);
         Hardware {
             resources,
             cpu,
+            cpu_clock,
             watchdogs,
         }
     }
 }
 impl adoption::CpuClock for Part<'_> {
-    fn sample(self) -> adoption::CpuRate {
+    fn sample(&self) -> adoption::CpuRate {
         self.log.push(Op::Cpu);
         self.log.cpu
     }
