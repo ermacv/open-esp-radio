@@ -161,6 +161,16 @@ pub enum TxAnomaly {
     DetachStuck,
 }
 
+/// The device's diagnostic of an anomaly: what was observed, on which
+/// queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxAnomalyRecord {
+    /// The hardware queue.
+    pub queue: Index<TX_QUEUES>,
+    /// What the hardware did.
+    pub observed: TxAnomaly,
+}
+
 /// What the hardware observed of a chain's end: how it ended, with the
 /// rate its program sent at where the frame went.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -289,9 +299,9 @@ enum Air<C> {
         chain: C,
         observation: TxObservation,
     },
-    /// The hardware did what it must not: the chain stays until the MAC's
-    /// reset.
-    Faulted { chain: C, observed: TxAnomaly },
+    /// The chain has no end to wait for: it stays until the MAC's reset
+    /// ends it.
+    UntilReset { chain: C },
 }
 
 /// What a lay leaves of its buffer for the start of a chain it heads.
@@ -302,11 +312,14 @@ struct Laid<const BYTES: usize> {
 }
 
 /// The device's place for the MAC's opening: each queue's air, each
-/// buffer's lay, and the queues' rights of the opening, given back at its
-/// reset ([`TxAir::retire`]).
+/// buffer's lay, the diagnostic of the last anomaly, and the queues' rights
+/// of the opening, given back at its reset ([`TxAir::retire`]).
 pub struct TxAir<C, const N: usize, const BYTES: usize> {
     queues: [Air<C>; TX_QUEUES],
     laid: [Laid<BYTES>; N],
+    /// The last anomaly: a record for [`Self::anomaly`], which no
+    /// transition reads.
+    anomaly: Option<TxAnomalyRecord>,
     rights: TxQueues,
 }
 
@@ -323,6 +336,7 @@ impl<C: Copy, const N: usize, const BYTES: usize> TxAir<C, N, BYTES> {
                     interface: MacInterface::Station,
                     psdu: TxPsdu::of(Length::ZERO, TxMic::None),
                 }; N],
+                anomaly: None,
                 rights,
             },
         )
@@ -330,12 +344,12 @@ impl<C: Copy, const N: usize, const BYTES: usize> TxAir<C, N, BYTES> {
 
     /// The MAC's reset ended every queue's chain
     /// (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`): a chain on a queue
-    /// or held by an anomaly ends aborted, for its settlement; an ended one
+    /// or held for the reset ends aborted, for its settlement; an ended one
     /// keeps what was observed.
     pub fn ended_by_reset(&mut self, reset: &TxStopReset) {
         let TxStopReset { .. } = reset;
         for air in &mut self.queues {
-            if let Air::Sending { chain, .. } | Air::Faulted { chain, .. } = *air {
+            if let Air::Sending { chain, .. } | Air::UntilReset { chain } = *air {
                 *air = Air::Ended {
                     chain,
                     observation: TxObservation::Aborted,
@@ -353,13 +367,10 @@ impl<C: Copy, const N: usize, const BYTES: usize> TxAir<C, N, BYTES> {
         reset.retire(rights);
     }
 
-    /// What the hardware did that it must not, on `queue`, while its chain
-    /// is held for the reset: the diagnostic record.
-    pub fn anomaly(&self, queue: Index<TX_QUEUES>) -> Option<TxAnomaly> {
-        match queue.entry(&self.queues) {
-            Air::Faulted { observed, .. } => Some(*observed),
-            Air::Free | Air::Sending { .. } | Air::Ended { .. } => None,
-        }
+    /// The last thing the hardware did in this opening that it must not:
+    /// the diagnostic record, which the reset leaves.
+    pub fn anomaly(&self) -> Option<TxAnomalyRecord> {
+        self.anomaly
     }
 }
 
@@ -413,6 +424,21 @@ where
     fn becomes(&mut self, air: Air<C>) {
         *self.queue.slot(&mut self.device.air.queues) = air;
     }
+
+    /// The hardware did what it must not, as `observed`: the queue holds
+    /// `chain` until the MAC's reset, the observation goes to the
+    /// diagnostic, and the one who ends the port's life is told.
+    fn held_until_reset(&mut self, chain: C, observed: TxAnomaly)
+    where
+        R: TxIndication,
+    {
+        self.becomes(Air::UntilReset { chain });
+        self.device.air.anomaly = Some(TxAnomalyRecord {
+            queue: self.queue,
+            observed,
+        });
+        self.device.indication.raise();
+    }
 }
 
 /// The view of a free queue.
@@ -439,8 +465,8 @@ where
 enum OnAirIs {
     /// Its end is awaited.
     Awaiting(Awaited),
-    /// The hardware did what it must not: it ends at the MAC's reset.
-    Faulted,
+    /// It has no end to wait for before the MAC's reset.
+    UntilReset,
 }
 
 /// The view of a chain on the air, with the value its start carried.
@@ -501,7 +527,7 @@ where
     fn air_is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
         match *hardware.entry(&self.air.queues) {
             Air::Free => AirIs::Free,
-            Air::Sending { chain, .. } | Air::Faulted { chain, .. } => AirIs::Sending(chain),
+            Air::Sending { chain, .. } | Air::UntilReset { chain } => AirIs::Sending(chain),
             Air::Ended { chain, .. } => AirIs::Ended(chain),
         }
     }
@@ -523,13 +549,13 @@ where
                 chain,
                 is: OnAirIs::Awaiting(awaited),
             }),
-            Air::Faulted { chain, .. } => AirNow::OnAir(TxOnAir {
+            Air::UntilReset { chain } => AirNow::OnAir(TxOnAir {
                 view: TxView {
                     device: self,
                     queue: hardware,
                 },
                 chain,
-                is: OnAirIs::Faulted,
+                is: OnAirIs::UntilReset,
             }),
             Air::Ended { chain, observation } => AirNow::Ended(TxEnded {
                 view: TxView {
@@ -818,12 +844,11 @@ where
                 })
             }
             Read::Anomaly(observed) => {
-                view.becomes(Air::Faulted { chain, observed });
-                view.device.indication.raise();
+                view.held_until_reset(chain, observed);
                 Err(Self {
                     view,
                     chain,
-                    is: OnAirIs::Faulted,
+                    is: OnAirIs::UntilReset,
                 })
             }
         }
@@ -855,11 +880,7 @@ where
             TxObservation::TimedOut | TxObservation::Aborted
         );
         if completed && view.device.mac.detach_completed_tx(queue).is_err() {
-            view.becomes(Air::Faulted {
-                chain,
-                observed: TxAnomaly::DetachStuck,
-            });
-            view.device.indication.raise();
+            view.held_until_reset(chain, TxAnomaly::DetachStuck);
             return Err(Self {
                 view,
                 chain,

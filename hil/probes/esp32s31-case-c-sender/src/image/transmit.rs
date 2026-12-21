@@ -554,11 +554,11 @@ impl Sender {
                 });
             }
             if timer.now() >= end {
-                // The frame may still be the hardware's: what the device
-                // observed, if it holds the chain for the reset, names it.
+                // The frame may still be the hardware's: the device's
+                // diagnostic, if it holds an anomaly, names it.
                 return Err((
                     tx_phase::END,
-                    match self.air.anomaly(Index::FIRST) {
+                    match self.air.anomaly().map(|record| record.observed) {
                         None => 1,
                         Some(TxAnomaly::Completion(_)) => 2,
                         Some(TxAnomaly::DetachStuck) => 3,

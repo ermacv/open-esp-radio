@@ -428,7 +428,13 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
                 "{name}: the chain is held"
             );
             assert!(
-                matches!(bench.air.anomaly(QUEUE), Some(TxAnomaly::Completion(_))),
+                matches!(
+                    bench.air.anomaly(),
+                    Some(TxAnomalyRecord {
+                        queue: QUEUE,
+                        observed: TxAnomaly::Completion(_),
+                    })
+                ),
                 "{name}: the diagnostic"
             );
             assert_eq!(bench.end(QUEUE), Ending::OnAir, "{name}: still nothing");
@@ -445,8 +451,45 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
                 TxOutcome::Indeterminate(IndeterminateCause::Aborted),
                 "{name}"
             );
+            assert!(bench.air.anomaly().is_some(), "{name}: the record stays");
         });
     }
+}
+
+/// The diagnostic keeps the last anomaly with its queue; the queue of the
+/// earlier one still holds its chain.
+#[test]
+fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
+    bench(|bench| {
+        let second = Index::<TX_QUEUES>::constant::<1>();
+        assert_eq!(bench.air.anomaly(), None);
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 1);
+        bench.send::<Station>(
+            second,
+            Index::constant::<1>(),
+            &TxLink::OPEN,
+            Solicits::Ack,
+            2,
+        );
+        let refused = status(4, 16);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
+        assert_eq!(bench.end(QUEUE), Ending::OnAir);
+        assert_eq!(bench.air.anomaly().unwrap().queue, QUEUE);
+        bench.queues.take_on_air(MacTxQueueIndex::One);
+        bench.queues.end(MacTxQueueIndex::One);
+        bench.queues.stick(MacTxQueueIndex::One);
+        assert_eq!(bench.end(second), Ending::Unsettled);
+        assert_eq!(
+            bench.air.anomaly(),
+            Some(TxAnomalyRecord {
+                queue: second,
+                observed: TxAnomaly::DetachStuck,
+            })
+        );
+        assert_eq!(bench.end(QUEUE), Ending::OnAir, "the first is still held");
+        assert_eq!(bench.raised.0, 2, "one indication each");
+    });
 }
 
 #[test]
@@ -549,7 +592,13 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
         bench.queues.stick(MODEL_QUEUE);
         assert_eq!(bench.end(QUEUE), Ending::Unsettled);
         assert_eq!(bench.raised.0, 1);
-        assert_eq!(bench.air.anomaly(QUEUE), Some(TxAnomaly::DetachStuck));
+        assert_eq!(
+            bench.air.anomaly(),
+            Some(TxAnomalyRecord {
+                queue: QUEUE,
+                observed: TxAnomaly::DetachStuck,
+            })
+        );
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(6));
         bench
             .air
