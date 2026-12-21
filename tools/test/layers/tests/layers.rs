@@ -193,14 +193,16 @@ fn every_declared_layer_is_a_known_one() {
 }
 
 /// Whether the package at `path` must declare it is sans-IO: every package
-/// under `protocols/`, and every one under `portable/` above the unsafe
-/// boundary.
+/// under `protocols/` and `devices/`, and every one under `portable/` above
+/// the unsafe boundary.
 fn must_be_sans_io(path: &str) -> bool {
-    path.starts_with("protocols/") || (path.starts_with("portable/") && !below_the_boundary(path))
+    path.starts_with("protocols/")
+        || path.starts_with("devices/")
+        || (path.starts_with("portable/") && !below_the_boundary(path))
 }
 
 #[test]
-fn every_protocol_and_portable_package_above_the_boundary_declares_it_is_sans_io() {
+fn every_protocol_device_and_portable_package_above_the_boundary_declares_it_is_sans_io() {
     let undeclared = packages(&root())
         .into_iter()
         .filter(|(path, manifest)| must_be_sans_io(path) && !sans_io(manifest))
@@ -208,7 +210,7 @@ fn every_protocol_and_portable_package_above_the_boundary_declares_it_is_sans_io
         .collect::<Vec<_>>();
     assert!(
         undeclared.is_empty(),
-        "packages under protocols/ or portable/ above the unsafe boundary without \
+        "packages under protocols/, devices/ or portable/ above the unsafe boundary without \
          `layer = \"sans-io\"`: {undeclared:?}"
     );
 }
@@ -1138,6 +1140,11 @@ enum Role {
     /// `portable/mmio` and `portable/riscv`: volatile register access and
     /// architectural instructions.
     HardwareAccess,
+    /// `devices/<device>`: a part a package, a module or a board carries
+    /// beside the SoC, its type of the register model and its sans-IO
+    /// operations over a transport's interface of `portable/`. It names no
+    /// chip: the chip's driver joins it to the chip's blocks.
+    Device,
     /// A host library that only tests build into a product package: what it
     /// gives is reached through that package's `test-support` feature
     /// ([`test_support_breaches`]).
@@ -1159,7 +1166,6 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/pac", Role::Pac),
     ("chips/esp32s31/hal", Role::Hal),
     ("chips/family/registers/analog-i2c", Role::Facts),
-    ("chips/family/registers/byte-registers", Role::Facts),
     ("chips/family/drivers/receive-list", Role::HardwareDriver),
     (
         "chips/family/radio/ieee80211/transmit-book",
@@ -1274,6 +1280,7 @@ fn role(path: &str) -> Option<Role> {
         (Some("portable"), Some("mmio" | "riscv")) => Role::HardwareAccess,
         (Some("portable"), Some("embassy")) => Role::EmbassyAdapter,
         (Some("portable"), _) => Role::Portable,
+        (Some("devices"), _) => Role::Device,
         (Some("examples"), _) | (Some("hil"), Some("probes")) => Role::Image,
         (Some("tools"), _) => Role::Tool,
         _ => return None,
@@ -1341,8 +1348,13 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         ),
         // A driver on blocks: their devices and their placements, the family's
         // waits, and values.
+        // The devices beside the SoC it joins to them, too.
         Role::IpDriver => {
-            family_driver || matches!(to, Role::Ip | Role::Portable | Role::HardwareAccess)
+            family_driver
+                || matches!(
+                    to,
+                    Role::Ip | Role::Device | Role::Portable | Role::HardwareAccess
+                )
         }
         Role::PlatformContract => matches!(
             to,
@@ -1367,11 +1379,15 @@ fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         }
         // Test support records what hooked placements load and store.
         Role::TestSupport => matches!(to, Role::HardwareAccess | Role::Portable),
-        // A chip's models answer the journal over the PAC's words.
+        // A chip's models answer the journal over the PAC's words, and
+        // read a device's commands as the device builds them.
         Role::ChipModels => matches!(
             to,
-            Role::Pac | Role::Portable | Role::HardwareAccess | Role::TestSupport
+            Role::Pac | Role::Device | Role::Portable | Role::HardwareAccess | Role::TestSupport
         ),
+        // A device stands on values and transports' interfaces alone: no
+        // chip, no register access.
+        Role::Device => to == Role::Portable,
         Role::HardwareDriver => below_a_driver,
         Role::ChipAdapter => below_a_driver || to == Role::ChipAdapter,
         Role::CoreSidePolicy => matches!(

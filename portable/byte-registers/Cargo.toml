@@ -1,5 +1,5 @@
 [package]
-name = "oer-chips-family-registers-byte-registers"
+name = "oer-portable-byte-registers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

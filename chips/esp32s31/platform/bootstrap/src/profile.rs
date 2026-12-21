@@ -99,13 +99,16 @@ pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
             Err(_) => panic!("a boot wait has a nonzero bound"),
         }
     },
-    command: oer_chips_esp32s31_hal::system::boot::COMMAND_WAIT,
+    transaction: psram::TRANSACTION_WAIT,
     cache_sync: oer_chips_esp32s31_hal::system::boot::CACHE_SYNC,
 };
 
 const _: () = {
     let budget = oer_chips_esp32s31_hal::system::boot::BOOT_BUDGET;
-    if !budget.admits(PSRAM_WAITS.supply_settle) || !budget.admits(PSRAM_WAITS.memory_pll_analog) {
+    if !budget.admits(PSRAM_WAITS.supply_settle)
+        || !budget.admits(PSRAM_WAITS.memory_pll_analog)
+        || !budget.admits(PSRAM_WAITS.transaction)
+    {
         panic!("the boot budget admits the PSRAM bring-up's waits");
     }
 };

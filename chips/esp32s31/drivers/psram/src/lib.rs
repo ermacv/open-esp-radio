@@ -105,6 +105,38 @@ pub const PSRAM_CLOCK: Hertz = const {
     }
 };
 
+/// The wait of each poll of a command port's transaction, the port idle
+/// and the transaction's end, each from its own start (the set-up between
+/// them is the CPU's time, of no wait): the longest transaction a port runs (a 16-bit command, a
+/// 32-bit address, 64 dummy cycles and sixteen words in, 8D-8D-8D) at the
+/// port's bus clock, [`PSRAM_CLOCK`], rounded up to a whole microsecond.
+/// The ROM's `esp_rom_spi_cmd_config` and its callers poll `CMD.USR`
+/// without a time limit; this bound is the driver's.
+pub const TRANSACTION_WAIT: BootWait = const {
+    let cycles =
+        oer_portable_command_port::longest_cycles(oer_portable_command_port::Mode::OctalDdr);
+    let micros = match (
+        (cycles as u64).checked_mul(1_000_000),
+        (PSRAM_CLOCK.get() as u64).checked_sub(1),
+    ) {
+        (Some(scaled), Some(below)) => match scaled.checked_add(below) {
+            Some(rounded) => match rounded.checked_div(PSRAM_CLOCK.get() as u64) {
+                Some(micros) => micros,
+                None => panic!("a rate is nonzero"),
+            },
+            None => panic!("the cycles' time fits 64 bits"),
+        },
+        _ => panic!("the cycles' time fits 64 bits"),
+    };
+    match BootWait::new(
+        "psram-transaction",
+        oer_portable_time::Duration::from_micros(micros),
+    ) {
+        Ok(wait) => wait,
+        Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
 /// The board's octal PSRAM, at 250 MHz from the 500-MHz memory PLL.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PsramProfile {
@@ -143,9 +175,9 @@ pub struct PsramWaits {
     pub supply_settle: BootWait,
     /// Each wait of the memory PLL's analog write.
     pub memory_pll_analog: BootWait,
-    /// Each of a mode register transaction's three waits: the port idle,
-    /// its start admitted, its end.
-    pub command: BootWait,
+    /// Each poll of a mode register transaction, the port idle and its
+    /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
+    pub transaction: BootWait,
     /// The data cache's invalidation of the window.
     pub cache_sync: BootWait,
 }

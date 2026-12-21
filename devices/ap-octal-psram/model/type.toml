@@ -1,11 +1,10 @@
-# The AP Memory octal PSRAM die's mode registers: 8-bit registers by index,
-# reached through a memory controller's command port. The part's facts name
-# the die the package holds (`chips/esp32s31/facts/parts/`).
-schema = 3
+# The AP Memory octal PSRAM die: its 8-bit mode registers by index and the
+# commands that reach them, sent as transactions of a memory controller's
+# command port. A part's facts name the die by this directory.
 
 [type]
 name = "AP_OCT_PSRAM"
-description = "The AP Memory octal PSRAM die's mode registers, by index."
+description = "The AP Memory octal PSRAM die's mode registers, by index, and the commands that reach them."
 space = "byte-registers"
 sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
 
@@ -15,13 +14,6 @@ provenance = "reviewed"
 accuracy = "exact"
 completeness = "unknown"
 naming = "vendor"
-
-[[dictionaries]]
-name = "COMMAND"
-description = "The die's commands for its mode registers, sent as the command phase of a transaction on its command port."
-width = 16
-sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"]
-values = [{ name = "MODE_REGISTER_READ", value = 0x4040, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"] }, { name = "MODE_REGISTER_WRITE", value = 0xc0c0, sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS"] }]
 
 [[registers]]
 name = "MR0"
@@ -103,3 +95,23 @@ name = "X16"
 values = [{ name = "X8", value = 0 }, { name = "X16", value = 1 }]
 bits = "6"
 class = "plain"
+
+[[commands]]
+name = "MODE_REGISTER_READ"
+description = "Read the mode register at the address and the one after it: the first in the data's low byte."
+mode = "8D-8D-8D"
+opcode = { bits = 16, value = 0x4040 }
+address-bits = 32
+dummy = "caller"
+data = { direction = "in", bits = 16 }
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS", "ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
+
+[[commands]]
+name = "MODE_REGISTER_WRITE"
+description = "Write the mode register at the address and the one after it: the first from the data's low byte."
+mode = "8D-8D-8D"
+opcode = { bits = 16, value = 0xc0c0 }
+address-bits = 32
+dummy = 0
+data = { direction = "out", bits = 16 }
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS", "ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]

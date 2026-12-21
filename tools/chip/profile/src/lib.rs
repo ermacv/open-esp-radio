@@ -275,7 +275,9 @@ const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
 
 /// The files below `root` the LAB service reads, relative to `root` and
 /// sorted: every file of each `chips/<dir>/facts`, `chips/<dir>/registers`
-/// and `chips/<dir>/vendor/esp-idf`.
+/// and `chips/<dir>/vendor/esp-idf`, and of the `model/` of each device a
+/// chip's layers name ([`Facts::devices`]: `devices/<device>/model`), whose
+/// type the register model reads.
 /// The service reads its chip profiles ([`Profile::load`], [`Profile::all`])
 /// and the register models a reset cause names from them, so a copy of
 /// exactly these files serves as its repository: `cargo stand` carries one
@@ -292,7 +294,13 @@ pub fn service_inputs(fs: &dyn FileSystem, root: &Path) -> Result<Vec<PathBuf>> 
             )?;
         }
     }
+    for profile in Profile::all(fs, root)? {
+        for device in profile.facts.devices() {
+            walk(fs, root, &Path::new(device).join("model"), &mut files)?;
+        }
+    }
     files.sort();
+    files.dedup();
     Ok(files)
 }
 
@@ -344,8 +352,16 @@ mod tests {
             .unwrap();
         fs.put(&root.join("chips/esp32s31/pac/src/lib.rs"), b"")
             .unwrap();
+        // The device the part names: its type, not its code.
+        for file in ["model/type.toml", "model/sources.toml", "src/lib.rs"] {
+            fs.put(&root.join("devices/ap-octal-psram").join(file), b"")
+                .unwrap();
+        }
         let inputs = service_inputs(&fs, root).unwrap();
         assert!(inputs.contains(&PathBuf::from("chips/esp32s31/registers/chip.toml")));
+        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/model/type.toml")));
+        assert!(inputs.contains(&PathBuf::from("devices/ap-octal-psram/model/sources.toml")));
+        assert!(!inputs.contains(&PathBuf::from("devices/ap-octal-psram/src/lib.rs")));
         assert!(
             !inputs
                 .iter()

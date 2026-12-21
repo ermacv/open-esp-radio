@@ -975,7 +975,7 @@ mod analog_bus {
     use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
     use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
     use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
-    use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
+    use oer_portable_byte_registers::{ByteField, FieldValue};
     use oer_portable_settle::Unsettled;
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 

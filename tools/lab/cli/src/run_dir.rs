@@ -120,10 +120,18 @@ mod tests {
 
     const TOOL: &str = "/data/stand-tool";
 
-    fn tree(fs: &Memory, root: &str, facts: &[u8]) {
+    /// A checkout at `root` of the tracked facts, the chip's layer with
+    /// `facts` after it (a comment: another fact's bytes).
+    fn tree(fs: &Memory, root: &str, facts: &str) {
         let root = Path::new(root);
-        fs.put(&root.join("chips/esp32s31/facts/chip.toml"), facts)
-            .unwrap();
+        for (path, text) in oer_tools_chip_facts::tracked::FILES {
+            let text = if path.ends_with("esp32s31/facts/chip.toml") {
+                format!("{text}\n# {facts}\n")
+            } else {
+                (*text).to_owned()
+            };
+            fs.put(&root.join(path), text.as_bytes()).unwrap();
+        }
         fs.put(&root.join("chips/esp32s31/registers/chip.toml"), b"model")
             .unwrap();
         fs.put(&root.join("chips/esp32s31/pac/src/lib.rs"), b"not read")
@@ -144,9 +152,9 @@ mod tests {
     #[test]
     fn a_run_is_named_by_its_executable_and_the_service_s_files_alone() {
         let fs = Memory::new();
-        tree(&fs, "/a", b"facts");
-        tree(&fs, "/b", b"facts");
-        tree(&fs, "/c", b"other facts");
+        tree(&fs, "/a", "facts");
+        tree(&fs, "/b", "facts");
+        tree(&fs, "/c", "other facts");
         let a = run_of(&fs, "/a");
         assert_eq!(a.id.len(), 16);
         assert_eq!(
@@ -168,8 +176,8 @@ mod tests {
     fn publishing_names_the_run_current_and_removes_every_other() {
         let fs = Memory::new();
         let tool = Path::new(TOOL);
-        tree(&fs, "/a", b"facts");
-        tree(&fs, "/c", b"other facts");
+        tree(&fs, "/a", "facts");
+        tree(&fs, "/c", "other facts");
         assert!(!published(&fs, tool).unwrap());
         let a = run_of(&fs, "/a");
         publish(&fs, tool, &a).unwrap();

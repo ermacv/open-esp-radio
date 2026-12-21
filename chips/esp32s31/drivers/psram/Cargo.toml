@@ -16,15 +16,17 @@ oer-chips-esp32s31-ip-memspi2 = { path = "../../ip/memspi2" }
 oer-chips-esp32s31-ip-memspi3 = { path = "../../ip/memspi3" }
 oer-chips-esp32s31-ip-pmu = { path = "../../ip/pmu" }
 oer-chips-family-boot = { path = "../../../family/boot" }
+oer-devices-ap-octal-psram = { path = "../../../../devices/ap-octal-psram" }
 oer-portable-bounded = { path = "../../../../portable/bounded" }
 oer-portable-clock = { path = "../../../../portable/clock" }
+oer-portable-command-port = { path = "../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../portable/mmio" }
+oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
 oer-chips-esp32s31-pac = { path = "../../pac" }
 oer-chips-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-address-space = { path = "../../../../portable/address-space" }
-oer-portable-time = { path = "../../../../portable/time" }
 oer-portable-time-virtual = { path = "../../../../portable/time-virtual" }
 oer-tools-test-journal = { path = "../../../../tools/test/journal" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }

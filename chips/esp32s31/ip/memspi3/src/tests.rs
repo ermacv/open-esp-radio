@@ -7,14 +7,14 @@ use core::cell::Cell;
 use std::vec::Vec;
 
 use oer_chips_esp32s31_pac::{
-    command_port::psram::{dictionaries::Command, mr0, mr2},
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_chips_esp32s31_testing_models::{
-    psram_command_port::{Completion, PsramCommandPort as Model, Transaction},
+    psram_command_port::{Command, Completion, PsramCommandPort as Model, Transaction as Started},
     regions,
 };
+use oer_portable_command_port::Opcode;
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{
     Answers, AsWritten, Direction, JournalBlock, JournalLog, Read, Write, offset,
@@ -48,25 +48,46 @@ fn view<A: Answers>(
 /// refusal asked again up to `asks` times. `None` when it did not end.
 fn transact<P: Placement>(
     port: &mut PsramCommandPort<P>,
-    command: ModeRegisterCommand,
-    output: Option<u32>,
+    transaction: &Transaction,
     asks: usize,
 ) -> Option<u32> {
     let mut idle = port.idle().ok()?;
-    idle.set_octal_ddr_mode();
-    idle.configure(command);
-    if let Some(word) = output {
-        idle.set_output(word);
-    }
-    idle.select_psram();
+    idle.configure(transaction);
     let mut running = idle.start().ok()?;
     for _ in 0..asks {
         match running.end() {
-            Ok(ended) => return Some(ended.input()),
+            Ok(ended) => return Some(ended.word(Index::constant::<0>())),
             Err(back) => running = back,
         }
     }
     None
+}
+
+/// A mode register read of the AP octal die at `address`, 16 dummy cycles.
+fn read(address: u32) -> Transaction {
+    Transaction {
+        mode: Mode::OctalDdr,
+        opcode: Opcode::constant::<16, 0x4040>(),
+        address: AddressPhase::word(address),
+        dummy: Dummy::constant::<16>(),
+        data: Data::In {
+            last_bit: Index::constant::<15>(),
+        },
+    }
+}
+
+/// A mode register write of the AP octal die at `address`.
+fn write(address: u32, word: u32) -> Transaction {
+    Transaction {
+        mode: Mode::OctalDdr,
+        opcode: Opcode::constant::<16, 0xc0c0>(),
+        address: AddressPhase::word(address),
+        dummy: Dummy::None,
+        data: Data::Out {
+            last_bit: Index::constant::<15>(),
+            word,
+        },
+    }
 }
 
 const REGISTERS: [u8; 10] = [0x09, 0x8d, 0x05, 0, 0x40, 0, 0, 0, 0x02, 0];
@@ -109,19 +130,15 @@ fn the_clock_divides_by_two_or_runs_undivided() {
 #[test]
 fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select() {
     let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(3)));
-    let input = transact(
-        &mut port(&log, memory),
-        ModeRegisterCommand::Read(mr2::ADDRESS),
-        None,
-        4,
-    );
+    let input = transact(&mut port(&log, memory), &read(2), 4);
     assert_eq!(input, Some(u32::from(u16::from_le_bytes([0x05, 0]))));
     assert_eq!(
         log.answers().transactions(),
-        [Transaction {
+        [Started {
             command: Some(Command::ModeRegisterRead),
             address: 2,
-            output: 0
+            output: 0,
+            dummy_cycles: 16,
         }]
     );
     let words = view(&log, memory);
@@ -155,22 +172,18 @@ fn a_mode_register_read_answers_the_pair_in_octal_ddr_at_the_psram_s_chip_select
 fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
     let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(1)));
     let word = u32::from(u16::from_le_bytes([0x1a, 0x8d]));
-    let ended = transact(
-        &mut port(&log, memory),
-        ModeRegisterCommand::Write(mr0::ADDRESS),
-        Some(word),
-        2,
-    );
+    let ended = transact(&mut port(&log, memory), &write(0, word), 2);
     assert!(ended.is_some());
     let registers = log.answers().registers();
     assert_eq!((registers[0], registers[1]), (0x1a, 0x8d));
     assert_eq!(registers[2..], REGISTERS[2..], "no other register");
     assert_eq!(
         log.answers().transactions(),
-        [Transaction {
+        [Started {
             command: Some(Command::ModeRegisterWrite),
             address: 0,
-            output: word
+            output: word,
+            dummy_cycles: 0,
         }]
     );
     let words = view(&log, memory);
@@ -186,10 +199,7 @@ fn a_mode_register_write_leaves_its_word_s_two_bytes_in_the_pair() {
 fn a_transaction_that_never_ends_gives_its_running_view_back_at_every_ask() {
     let (log, memory) = journal(Model::new(REGISTERS, Completion::Never));
     let mut port = port(&log, memory);
-    assert_eq!(
-        transact(&mut port, ModeRegisterCommand::Read(mr0::ADDRESS), None, 50),
-        None
-    );
+    assert_eq!(transact(&mut port, &read(0), 50), None);
     assert!(port.idle().is_err(), "the port is not idle while it runs");
 }
 
@@ -198,7 +208,7 @@ fn the_port_is_lent_back_while_a_transaction_runs_and_idle_once_it_ended() {
     let (log, memory) = journal(Model::new(REGISTERS, Completion::AfterBusyReads(2)));
     let mut port = port(&log, memory);
     let mut idle = port.idle().ok().expect("idle at first");
-    idle.configure(ModeRegisterCommand::Read(mr0::ADDRESS));
+    idle.configure(&read(0));
     let running = idle.start().ok().expect("started");
     drop(running);
     assert!(port.idle().is_err());
@@ -258,4 +268,57 @@ fn a_start_the_hardware_does_not_take_gives_the_idle_view_back_unwritten() {
             .all(|access| access.direction == Direction::Read),
         "a refused start writes nothing"
     );
+}
+
+#[test]
+fn a_transaction_without_address_dummy_or_data_disables_those_phases() {
+    let (log, memory) = journal(AsWritten);
+    let mut port = port(&log, memory);
+    let mut idle = port.idle().ok().expect("idle");
+    idle.configure(&read(0));
+    idle.configure(&Transaction {
+        mode: Mode::OctalDdr,
+        opcode: Opcode::constant::<8, 0x06>(),
+        address: AddressPhase::None,
+        dummy: Dummy::None,
+        data: Data::None,
+    });
+    let words = view(&log, memory);
+    let user = words.read_user();
+    assert!(user.usr_command());
+    assert!(!user.usr_addr() && !user.usr_dummy() && !user.usr_mosi() && !user.usr_miso());
+    assert_eq!(words.read_user2().usr_command_bitlen().get(), 7);
+    assert_eq!(words.read_user2().usr_command_value(), 0x06);
+    assert_eq!(
+        (
+            words.read_user1().usr_addr_bitlen().get(),
+            words.read_user1().usr_dummy_cyclelen().get()
+        ),
+        (0, 0)
+    );
+    assert_eq!(words.read_mosi_dlen().usr_mosi_dbitlen().get(), 0);
+    assert_eq!(words.read_miso_dlen().usr_miso_dbitlen().get(), 0);
+    assert!(
+        words.read_cache_fctrl().cache_usr_addr_4byte(),
+        "no address phase leaves the four-byte flag as it was"
+    );
+}
+
+#[test]
+fn an_address_of_another_length_than_32_bits_clears_the_four_byte_flag() {
+    let (log, memory) = journal(AsWritten);
+    let mut port = port(&log, memory);
+    let mut idle = port.idle().ok().expect("idle");
+    idle.configure(&read(0));
+    idle.configure(&Transaction {
+        address: AddressPhase::Bits {
+            last_bit: Index::constant::<23>(),
+            value: 0x12_3456,
+        },
+        ..read(0)
+    });
+    let words = view(&log, memory);
+    assert_eq!(words.read_user1().usr_addr_bitlen().get(), 23);
+    assert_eq!(words.read_addr().usr_addr_value(), 0x12_3456);
+    assert!(!words.read_cache_fctrl().cache_usr_addr_4byte());
 }

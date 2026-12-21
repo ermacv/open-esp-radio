@@ -13,7 +13,7 @@ use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDivider;
 #[cfg(any(target_arch = "riscv32", test))]
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;
 use oer_chips_family_boot::adoption::CpuHz;
-use oer_chips_family_registers_byte_registers::FieldValue;
+use oer_portable_byte_registers::FieldValue;
 
 use super::CpuProfile;
 

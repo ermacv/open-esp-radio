@@ -8,6 +8,8 @@ use std::{
 use oer_tools_os_durable::FileSystem;
 use serde::{Deserialize, Serialize};
 
+use oer_tools_registers_shape::source::{Source, validate_id};
+
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -15,30 +17,9 @@ use crate::{Error, Result};
 pub struct RegisterEvidenceCatalog {
     pub schema: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<RegisterEvidenceSource>,
+    pub sources: Vec<Source>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ranges: Vec<RegisterEvidenceRange>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct RegisterEvidenceSource {
-    pub id: String,
-    pub description: String,
-    /// What kind of observation the source is, when it is one awaiting a
-    /// typed record: a hardware observation stays unattested until an
-    /// attestation bound to its run replaces it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<SourceKind>,
-}
-
-/// The kinds of evidence sources that carry a typed marker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SourceKind {
-    /// A hardware observation described in prose, not yet attested by a
-    /// run record.
-    UnattestedHilObservation,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -52,7 +33,7 @@ pub struct RegisterEvidenceRange {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RegisterEvidenceSet {
-    pub sources: Vec<RegisterEvidenceSource>,
+    pub sources: Vec<Source>,
     pub ranges: Vec<RegisterEvidenceRange>,
 }
 
@@ -77,7 +58,7 @@ impl RegisterEvidenceCatalog {
         }
         let mut sources = BTreeSet::new();
         for source in &self.sources {
-            validate_id(&source.id, "evidence source")?;
+            validate_id(&source.id, "evidence source").map_err(Error::message)?;
             if source.description.trim().is_empty() {
                 return Err(Error::message(format!(
                     "evidence source {:?} has no description",
@@ -94,7 +75,7 @@ impl RegisterEvidenceCatalog {
         let mut names = BTreeSet::new();
         let mut ranges = Vec::new();
         for range in &self.ranges {
-            validate_id(&range.name, "evidence range")?;
+            validate_id(&range.name, "evidence range").map_err(Error::message)?;
             if !names.insert(range.name.as_str()) {
                 return Err(Error::message(format!(
                     "duplicate evidence range {:?}",
@@ -230,19 +211,10 @@ fn validate_sources(owner: &str, sources: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn validate_id(value: &str, kind: &str) -> Result<()> {
-    if value.is_empty()
-        || !value
-            .bytes()
-            .all(|byte| byte == b'_' || byte == b'-' || byte.is_ascii_alphanumeric())
-    {
-        return Err(Error::message(format!("invalid {kind} id {value:?}")));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
+    use oer_tools_registers_shape::source::SourceKind;
+
     use super::*;
 
     #[test]
@@ -250,7 +222,7 @@ mod tests {
         let path = Path::new("fixture.toml");
         let mut catalog = RegisterEvidenceCatalog {
             schema: 1,
-            sources: vec![RegisterEvidenceSource {
+            sources: vec![Source {
                 id: "REVIEW".to_owned(),
                 description: "reviewed source".to_owned(),
                 kind: None,

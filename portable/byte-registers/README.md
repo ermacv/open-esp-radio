@@ -1,6 +1,6 @@
 # Byte register vocabulary (byte-registers)
 
-`oer-chips-family-registers-byte-registers` holds the values a space of
+`oer-portable-byte-registers` holds the values a space of
 8-bit registers by index is described in, whatever carries it: `ByteField`
 (bits `msb..=lsb` of one byte register, with checked insertion and
 extraction), `Dictionary` and its `Code` (a field's named values and a

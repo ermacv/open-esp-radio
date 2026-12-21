@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 
 use oer_portable_bounded::{Index, Length};
 
-use super::{push_field, render_dictionary};
-use crate::chip_model::Value;
+use super::{Value, push_field, render_dictionary};
 
 fn value(name: &str, code: u32, sources: &[&str]) -> Value {
     Value {
@@ -17,7 +16,7 @@ fn value(name: &str, code: u32, sources: &[&str]) -> Value {
     }
 }
 
-fn dictionary(values: &[Value]) -> Result<String, super::Error> {
+fn dictionary(values: &[Value]) -> Result<String, crate::Error> {
     let mut output = String::new();
     render_dictionary(
         &mut output,
@@ -44,14 +43,12 @@ fn a_field_s_values_are_an_enum_whose_codes_are_built_in_const_blocks() {
     );
     assert!(
         output.contains(
-            "impl oer_chips_family_registers_byte_registers::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
+            "impl oer_portable_byte_registers::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
         ),
         "{output}"
     );
     assert!(
-        output.contains(
-            "Self::Low => const {\nmatch oer_chips_family_registers_byte_registers::Code::new(2)"
-        ),
+        output.contains("Self::Low => const {\nmatch oer_portable_byte_registers::Code::new(2)"),
         "{output}"
     );
     // No second form: no code stands beside the enum as a bare byte.

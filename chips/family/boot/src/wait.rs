@@ -10,9 +10,19 @@
 //! runs one attempt after the limit was seen, so an interrupt between an
 //! attempt and the time check never fails a wait whose hardware completed
 //! meanwhile.
+//!
+//! A wait's bound is the least time it gives its hardware. The clock counts
+//! whole [`TICK`]s, so a wait begun late in a tick would see its first tick
+//! turn after as little as no time: its limit is the time read at its start
+//! plus its bound plus one tick, and a wait that fails fails one tick later
+//! than its bound alone would say.
 
 use oer_portable_clock::Clock;
 use oer_portable_time::{Duration, Instant};
+
+/// The unit of the clock a boot wait reads: one microsecond, the least
+/// step its time can show.
+pub const TICK: Duration = Duration::from_micros(1);
 
 /// One named boot wait: what it waits for and the longest it may take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +139,8 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
     }
 
     /// Repeat `attempt` until it yields a value, failing once `wait`'s bound
-    /// or the deadline has passed; the first attempt always runs, and so does
+    /// and one [`TICK`] (the least time the bound gives), or the deadline,
+    /// have passed; the first attempt always runs, and so does
     /// one after either limit was seen. The bound is counted from this
     /// wait's own start: what ran before it is counted against the deadline
     /// alone.
@@ -151,7 +162,12 @@ impl<'clock, C: Clock + ?Sized> BootDeadline<'clock, C> {
         state: T,
         mut attempt: impl FnMut(T) -> Result<U, T>,
     ) -> Result<U, WaitFailure> {
-        let limit = self.clock.now().saturating_add(wait.bound);
+        // One tick more: the start's tick may be nearly over when it is read.
+        let limit = self
+            .clock
+            .now()
+            .saturating_add(wait.bound)
+            .saturating_add(TICK);
         let mut state = state;
         loop {
             let now = self.clock.now();

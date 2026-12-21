@@ -40,7 +40,7 @@ use oer_chips_family_boot::{
     analog::{self, FieldBus},
     wait::{BoundedWait, WaitFailure},
 };
-use oer_chips_family_registers_byte_registers::FieldValue;
+use oer_portable_byte_registers::FieldValue;
 use oer_portable_clock::Clock;
 use oer_portable_mmio::{Fixed, Placement};
 

@@ -227,3 +227,49 @@ fn a_device_s_wait_counts_its_bound_from_its_own_start() {
         Err(WaitFailure::TimedOut("short"))
     );
 }
+
+/// Time kept in nanoseconds and shown in whole microseconds, moved
+/// `step_nanos` at every read: a clock whose tick turns between reads.
+struct Fine {
+    nanos: Cell<u64>,
+    step_nanos: Cell<u64>,
+}
+
+impl Clock for Fine {
+    fn now(&self) -> oer_portable_time::Instant {
+        let nanos = self.nanos.get() + self.step_nanos.get();
+        self.nanos.set(nanos);
+        oer_portable_time::Instant::from_micros(nanos / 1_000)
+    }
+}
+
+#[test]
+fn a_one_tick_wait_begun_at_a_tick_s_end_gives_its_hardware_the_whole_tick() {
+    const ONE_TICK: BootWait = match BootWait::new("one-tick", crate::wait::TICK) {
+        Ok(wait) => wait,
+        Err(_) => panic!("nonzero bound"),
+    };
+    // The wait starts 1 ns before the first tick's turn; the hardware ends
+    // one whole tick after that; each read moves the time 100 ns.
+    let clock = Fine {
+        nanos: Cell::new(899),
+        step_nanos: Cell::new(0),
+    };
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    clock.step_nanos.set(100);
+    // The wait's first read, which starts it, sees 999 ns.
+    let started = clock.nanos.get() + 100;
+    let value = deadline.poll(ONE_TICK, || {
+        (clock.nanos.get() >= started + 1_000).then_some(())
+    });
+    assert_eq!(value, Ok(()), "ended at {} ns", clock.nanos.get());
+    // A wait that never ends still ends, within two ticks of its start.
+    let started = clock.nanos.get();
+    let never = deadline.poll(ONE_TICK, || None::<()>);
+    assert_eq!(never, Err(WaitFailure::TimedOut("one-tick")));
+    assert!(
+        clock.nanos.get() - started <= 2_100,
+        "{} ns",
+        clock.nanos.get() - started
+    );
+}

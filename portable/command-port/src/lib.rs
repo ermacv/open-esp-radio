@@ -1,0 +1,192 @@
+//! A transaction of a memory controller's command port, whatever device is
+//! behind it: a command, an address, dummy cycles and data, and the lines
+//! and clock edges that carry them.
+//!
+//! A device builds the transactions of its commands; a port runs one to
+//! its end. These are values: they perform no access, and they name no
+//! chip and no device. Each length is held less one, as a port's length
+//! fields take it, in a bounded index whose bound every port admits: a
+//! port checks at compile time that its fields hold every length.
+
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+use oer_portable_bounded::Index;
+
+#[cfg(test)]
+mod tests;
+
+/// The most data words one transaction reads: sixteen.
+pub const INPUT_WORDS: usize = 16;
+
+/// How the phases are carried, named as JESD251 names a protocol mode
+/// (command-address-data: the lines of each phase, `D` where both clock
+/// edges carry bits).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mode {
+    /// 8D-8D-8D: eight lines on both edges in every phase.
+    OctalDdr,
+}
+
+impl Mode {
+    /// The bits one clock cycle carries in the command, the address and
+    /// the data phase.
+    const fn bits_per_cycle(self) -> [u32; 3] {
+        match self {
+            Self::OctalDdr => [16, 16, 16],
+        }
+    }
+}
+
+/// The command phase: its length, up to sixteen bits, and its value,
+/// which fits the length.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Opcode {
+    last_bit: Index<16>,
+    value: u16,
+}
+
+impl Opcode {
+    /// The command of `BITS` bits whose value is `VALUE`: a length outside
+    /// 1 to 16, or a value that does not fit it, refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_portable_command_port::Opcode::constant::<8, 0x100>();
+    /// ```
+    pub const fn constant<const BITS: usize, const VALUE: u16>() -> Self {
+        const {
+            if BITS == 0 || BITS > 16 {
+                panic!("a command is 1 to 16 bits long");
+            }
+            if BITS < 16 && VALUE >> BITS != 0 {
+                panic!("the command's value fits its length");
+            }
+            match Index::new(BITS.saturating_sub(1)) {
+                Ok(last_bit) => Self {
+                    last_bit,
+                    value: VALUE,
+                },
+                Err(_) => panic!("a command is 1 to 16 bits long"),
+            }
+        }
+    }
+
+    /// The length less one.
+    pub const fn last_bit(self) -> Index<16> {
+        self.last_bit
+    }
+
+    /// The value.
+    pub const fn value(self) -> u16 {
+        self.value
+    }
+}
+
+/// The address phase: none, or its length up to 32 bits and its value, of
+/// which the port sends the low `last_bit + 1` bits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AddressPhase {
+    None,
+    Bits { last_bit: Index<32>, value: u32 },
+}
+
+impl AddressPhase {
+    /// An address of 32 bits.
+    pub const fn word(value: u32) -> Self {
+        Self::Bits {
+            last_bit: Index::constant::<31>(),
+            value,
+        }
+    }
+}
+
+/// The dummy phase: none, or up to 64 cycles, held less one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dummy {
+    None,
+    Cycles(Index<64>),
+}
+
+impl Dummy {
+    /// `CYCLES` dummy cycles: zero is [`Self::None`], more than 64 refuses
+    /// to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_portable_command_port::Dummy::constant::<65>();
+    /// ```
+    pub const fn constant<const CYCLES: usize>() -> Self {
+        const {
+            if CYCLES > 64 {
+                panic!("a dummy phase is at most 64 cycles");
+            }
+            match CYCLES.checked_sub(1) {
+                None => Self::None,
+                Some(last) => match Index::new(last) {
+                    Ok(last) => Self::Cycles(last),
+                    Err(_) => panic!("a dummy phase is at most 64 cycles"),
+                },
+            }
+        }
+    }
+}
+
+/// The data phase: none; out, up to one word, its low `last_bit + 1` bits
+/// sent; or in, up to [`INPUT_WORDS`] words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Data {
+    None,
+    Out {
+        last_bit: Index<32>,
+        word: u32,
+    },
+    In {
+        last_bit: Index<{ INPUT_WORDS * 32 }>,
+    },
+}
+
+/// One transaction: what the port sends, how and what it reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Transaction {
+    pub mode: Mode,
+    pub opcode: Opcode,
+    pub address: AddressPhase,
+    pub dummy: Dummy,
+    pub data: Data,
+}
+
+/// The cycles that carry `bits` bits at `per_cycle` bits a cycle,
+/// rounded up.
+const fn cycles(bits: u32, per_cycle: u32) -> u32 {
+    match bits.checked_add(per_cycle.saturating_sub(1)) {
+        Some(sum) => match sum.checked_div(per_cycle) {
+            Some(cycles) => cycles,
+            None => u32::MAX,
+        },
+        None => u32::MAX,
+    }
+}
+
+/// The clock cycles of the longest transaction in `mode`: a sixteen-bit
+/// command, a 32-bit address, 64 dummy cycles and [`INPUT_WORDS`] words
+/// in. A port's transaction lasts this many of its bus clock's cycles at
+/// most, besides its chip select's setup and hold.
+pub const fn longest_cycles(mode: Mode) -> u32 {
+    let [command, address, data] = mode.bits_per_cycle();
+    let input = Index::<{ INPUT_WORDS * 32 }>::constant::<{ INPUT_WORDS * 32 - 1 }>()
+        .to_u32()
+        .saturating_add(1);
+    cycles(16, command)
+        .saturating_add(cycles(32, address))
+        .saturating_add(64)
+        .saturating_add(cycles(input, data))
+}

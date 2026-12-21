@@ -814,52 +814,53 @@ fn a_field_s_start_is_rendered_beside_its_width() {
     }
 }
 
-/// A die behind a command port: its mode register by index, a field with
-/// named values, and its commands as the type's dictionary.
+/// A die behind a command port, its directory `die/`: its mode register
+/// by index and one command, the shape's.
 const DIE: &str = r#"
-schema = 3
-
 [type]
 name = "DIE"
 description = "Synthetic die behind a command port."
 space = "byte-registers"
-sources = ["SRC_HEADER"]
+sources = ["SRC_DIE"]
 
 [review]
-sources = ["SRC_HEADER"]
+sources = ["SRC_DIE"]
 provenance = "imported"
 accuracy = "exact"
 completeness = "complete"
 naming = "vendor"
-
-[[dictionaries]]
-name = "COMMAND"
-description = "The die's register commands."
-width = 16
-sources = ["SRC_HEADER"]
-values = [{ name = "MODE_REGISTER_READ", value = 0x4040, sources = ["SRC_HEADER"] }, { name = "MODE_REGISTER_WRITE", value = 0xc0c0, sources = ["SRC_HEADER"] }]
 
 [[registers]]
 name = "MR2"
 offset = 0x2
 width = 8
 
-[[registers.fields]]
-name = "DENSITY"
-values = [{ name = "MIB_16", value = 0x5 }]
-bits = "2:0"
-class = "read-only"
+[[commands]]
+name = "MODE_REGISTER_READ"
+description = "Read a pair."
+mode = "8D-8D-8D"
+opcode = { bits = 16, value = 0x4040 }
+address-bits = 32
+dummy = "caller"
+data = { direction = "in", bits = 16 }
+sources = ["SRC_DIE"]
 "#;
 
-/// The synthetic chip with the die `DIE` behind `port`'s command port,
-/// its part naming `device` as its PSRAM die.
+const DIE_SOURCES: &str = r#"
+[[sources]]
+id = "SRC_DIE"
+description = "The die's header."
+"#;
+
+/// The synthetic chip with the die at `die/` behind `port`'s command port,
+/// its part naming `device` as its PSRAM die's directory.
 fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str, String, String)> {
     let mut edits = vec![
-        ("types/die.toml", String::new(), DIE.to_owned()),
+        ("die/model/type.toml", String::new(), DIE.to_owned()),
         (
-            "chip.toml",
-            "\"types/counter.toml\"]".to_owned(),
-            "\"types/counter.toml\", \"types/die.toml\"]".to_owned(),
+            "die/model/sources.toml",
+            String::new(),
+            DIE_SOURCES.to_owned(),
         ),
         (
             "chip.toml",
@@ -880,32 +881,25 @@ fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str,
 }
 
 #[test]
-fn a_device_behind_a_command_port_renders_its_registers_by_index_and_its_commands() {
-    let output =
-        try_render(&behind_a_command_port("COUNTER", Some("DIE"))).expect("the device renders");
-    let module = output
-        .split("pub mod command_port {")
-        .nth(1)
-        .expect("the command-port module");
-    assert!(
-        module.contains("pub use oer_chips_family_registers_byte_registers::ByteIndex as Address;"),
-        "{module}"
+fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
+    let (model, _) = synthetic::load(
+        &synthetic::edited(&behind_a_command_port("COUNTER", Some("/fixture/die")))
+            .expect("the fixture"),
+    )
+    .expect("the device loads");
+    let [port] = model.command_ports() else {
+        panic!("one command port");
+    };
+    assert_eq!(
+        (port.port.as_str(), port.device_type.as_str()),
+        ("COUNTER", "DIE")
     );
-    assert!(module.contains("pub mod psram {"), "{module}");
-    assert!(
-        module.contains("pub const ADDRESS: Address = Address::new(0x2);"),
-        "{module}"
-    );
-    assert!(
-        module.contains(
-            "pub const DENSITY: Field<Density> = match <Field>::new(Address::new(0x2), 2, 0)"
-        ),
-        "{module}"
-    );
-    assert!(module.contains("pub enum Command {"), "{module}");
-    assert!(module.contains("ModeRegisterRead"), "{module}");
-    // A device is no MMIO block: it renders in its port's module alone.
+    let output = try_render(&behind_a_command_port("COUNTER", Some("/fixture/die")))
+        .expect("the chip renders");
+    // The device's crate renders its type: the PAC holds none of it.
+    assert!(!output.contains("command_port"), "{output}");
     assert!(!output.contains("pub mod die {"), "{output}");
+    assert!(!output.contains("ModeRegisterRead"), "{output}");
 }
 
 #[test]
@@ -915,24 +909,27 @@ fn a_command_port_whose_part_names_no_device_is_refused() {
 }
 
 #[test]
-fn a_part_s_device_that_is_no_byte_registers_type_is_refused() {
-    let error =
-        try_render(&behind_a_command_port("COUNTER", Some("COUNTER"))).expect_err("an MMIO type");
-    assert!(error.contains("not a byte-registers one"), "{error}");
-    let error =
-        try_render(&behind_a_command_port("COUNTER", Some("MISSING"))).expect_err("no such type");
-    assert!(error.contains("MISSING"), "{error}");
+fn a_part_s_device_whose_type_does_not_load_is_refused() {
+    let error = try_render(&behind_a_command_port("COUNTER", Some("/fixture/missing")))
+        .expect_err("no such directory");
+    assert!(error.contains("missing"), "{error}");
+    let mut edits = behind_a_command_port("COUNTER", Some("/fixture/die"));
+    edits[0].2 = DIE.replacen("space = \"byte-registers\"", "space = \"mmio\"", 1);
+    assert!(edits[0].2.contains("\"mmio\""), "the edit applies");
+    let error = try_render(&edits).expect_err("not a byte-registers space");
+    assert!(error.contains("mmio"), "{error}");
 }
 
 #[test]
 fn a_command_port_names_an_mmio_instance_as_its_port() {
-    let error = try_render(&behind_a_command_port("NOWHERE", Some("DIE"))).expect_err("no port");
+    let error =
+        try_render(&behind_a_command_port("NOWHERE", Some("/fixture/die"))).expect_err("no port");
     assert!(error.contains("NOWHERE"), "{error}");
 }
 
 #[test]
 fn a_second_command_port_instance_of_the_same_device_is_refused() {
-    let mut edits = behind_a_command_port("COUNTER", Some("DIE"));
+    let mut edits = behind_a_command_port("COUNTER", Some("/fixture/die"));
     edits.push((
         "chip.toml",
         "[[layout-placements]]".to_owned(),
@@ -941,20 +938,4 @@ fn a_second_command_port_instance_of_the_same_device_is_refused() {
     let error = try_render(&edits).expect_err("the die twice");
     assert!(error.contains("PSRAM2"), "{error}");
     assert!(error.contains("psram device is declared twice"), "{error}");
-}
-
-#[test]
-fn a_device_register_with_a_read_safe_epoch_is_refused_by_the_renderer() {
-    let mut edits = behind_a_command_port("COUNTER", Some("DIE"));
-    edits[0].2 = DIE.replacen(
-        "offset = 0x2\nwidth = 8\n",
-        "offset = 0x2\nwidth = 8\nread-safe = { epoch = \"booted\", comparison-mask = 0x7, sources = [\"SRC_HEADER\"] }\n",
-        1,
-    );
-    assert!(edits[0].2.contains("read-safe"), "the edit applies");
-    let error = try_render(&edits).expect_err("a read-safe epoch on a device");
-    assert!(
-        error.contains("a read-safe epoch is the analog capture's, no device's"),
-        "{error}"
-    );
 }

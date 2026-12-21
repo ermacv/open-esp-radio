@@ -12,8 +12,9 @@ extends = "../rom-rev0.toml"
 # section 2.6 ("ESP32-S31 includes eight-line PSRAM with the operation
 # voltage of 1.8 V. Please note that PSRAM is not pinned out").
 #
-# The die is AP Memory's octal PSRAM, whose mode registers are the register
-# model's type `AP_OCT_PSRAM` (chips/esp32s31/registers/types/ap-oct-psram.toml).
+# The die is AP Memory's octal PSRAM, the device `devices/ap-octal-psram`:
+# its mode registers and commands are its type `AP_OCT_PSRAM`
+# (devices/ap-octal-psram/model/type.toml).
 # The datasheet names no maker. SOURCE: ESP-IDF 4d80c1b2
 # components/esp_psram/esp32s31/Kconfig.spiram:11-16 (the S31's one line
 # mode is octal) and components/esp_psram/device/CMakeLists.txt:9-13 (the
@@ -23,4 +24,4 @@ extends = "../rom-rev0.toml"
 # hw5-20261026-density-05 (HW5_PSRAM_USER_ADDRESS_20261026).
 [part]
 name = "ESP32-S31NRV16"
-psram = { size-mib = 16, device = "AP_OCT_PSRAM" }
+psram = { size-mib = 16, device = "devices/ap-octal-psram" }

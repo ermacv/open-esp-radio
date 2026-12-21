@@ -50,19 +50,18 @@ pub enum Location {
     Mmio { address: u64 },
     /// An analog-I2C byte: the block's code and the byte's index.
     AnalogI2c(AnalogAddress),
-    /// A byte register of a device behind a command port, by its index.
-    CommandPort { index: u8 },
 }
 
-/// A device behind a command port, its type the one the part's facts name.
+/// A device behind a command port, its type the one the part's facts name
+/// (`devices/<device>`, read by the shape).
 #[derive(Clone, Debug)]
 pub struct CommandPort {
     pub name: String,
     /// The MMIO instance whose user transactions reach the device.
     pub port: String,
     pub device: PartDevice,
-    /// The `byte-registers` type of the device's registers.
-    pub block_type: String,
+    /// The name of the device's type.
+    pub device_type: String,
     pub sources: Vec<String>,
 }
 
@@ -190,13 +189,13 @@ impl ChipModel {
         check_instances(context, &root, &types, harts, &ram_regions, &mut names)?;
         check_interrupts(context, &root, &types)?;
         check_analog(context, &root, &types, &mut names)?;
-        let command_ports = check_command_ports(context, &root, &types, facts, &mut names)?;
+        let command_ports = check_command_ports(context, &root, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
         crate::layouts::validate_layout_set(&layouts)
             .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
         facts::check(context, &types, &layouts, &ram_regions)?;
         let mut budget = ExpansionBudget::default();
-        let registers = expand(context, &root, &command_ports, &types, &mut budget)?;
+        let registers = expand(context, &root, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
         Ok(Self {
             path: path.to_owned(),
@@ -835,13 +834,12 @@ fn check_analog(
 }
 
 /// Each command-port instance names an MMIO instance as its port and a
-/// device of the part, whose facts name its `byte-registers` type: an
-/// instance whose part holds no such device, or names a type the root
-/// lacks or of another space, is refused.
+/// device of the part, whose facts name its directory: an instance whose
+/// part holds no such device is refused. The device's type was read and
+/// checked by the shape when the facts were.
 fn check_command_ports(
     context: Context<'_>,
     root: &RootFile,
-    types: &BTreeMap<String, BlockType>,
     facts: &Facts,
     names: &mut BTreeSet<String>,
 ) -> Result<Vec<CommandPort>, Error> {
@@ -858,22 +856,12 @@ fn check_command_ports(
         if !root.instances.iter().any(|mmio| mmio.name == instance.port) {
             return Err(fail(ErrorKind::UnknownInstance(instance.port.clone())));
         }
-        let Some(block_type) = facts.device(instance.device) else {
+        let Some(device) = facts.device(instance.device) else {
             return Err(fail(ErrorKind::CommandPort(format!(
                 "the part's facts name no {} device",
                 instance.device.label()
             ))));
         };
-        let found = types
-            .get(block_type)
-            .ok_or_else(|| fail(ErrorKind::UnknownType(block_type.to_owned())))?;
-        if found.space() != Space::ByteRegisters {
-            return Err(fail(ErrorKind::WrongSpace {
-                block_type: block_type.to_owned(),
-                expected: Space::ByteRegisters.label(),
-                found: found.space().label(),
-            }));
-        }
         if ports
             .iter()
             .any(|port: &CommandPort| port.device == instance.device)
@@ -888,7 +876,7 @@ fn check_command_ports(
             name: instance.name.clone(),
             port: instance.port.clone(),
             device: instance.device,
-            block_type: block_type.to_owned(),
+            device_type: device.name().to_owned(),
             sources: instance.sources.clone(),
         });
     }
@@ -956,7 +944,6 @@ fn place_layouts(
 fn expand(
     context: Context<'_>,
     root: &RootFile,
-    command_ports: &[CommandPort],
     types: &BTreeMap<String, BlockType>,
     budget: &mut ExpansionBudget,
 ) -> Result<Vec<ExpandedRegister>, Error> {
@@ -977,12 +964,7 @@ fn expand(
                 &instance.block_type,
                 Placed::Analog(instance.code),
             )
-        }))
-        .chain(
-            command_ports
-                .iter()
-                .map(|port| (&port.name, &port.block_type, Placed::CommandPort)),
-        );
+        }));
     let mut count = 0;
     for (instance, name, _) in placed.clone() {
         let block_type = types
@@ -1049,13 +1031,6 @@ fn expand(
                         ))
                     })?,
                 }),
-                Placed::CommandPort => Location::CommandPort {
-                    index: u8::try_from(element.offset.get()).map_err(|_| {
-                        fail(ErrorKind::RegisterGeometry(
-                            "a byte register's index is above 0xff".to_owned(),
-                        ))
-                    })?,
-                },
             };
             let register = block_type
                 .templates
@@ -1137,5 +1112,4 @@ fn expand(
 enum Placed {
     Mmio(u64),
     Analog(u8),
-    CommandPort,
 }

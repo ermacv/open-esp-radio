@@ -308,6 +308,18 @@ impl Facts {
             })
     }
 
+    /// The devices the chip's layers name beside the SoC, each its directory
+    /// below the checkout (`devices/<device>`): the part's PSRAM die. The
+    /// one reader of where a layer names a device; whoever needs a device's
+    /// files asks here.
+    pub fn devices(&self) -> Vec<&str> {
+        self.part
+            .iter()
+            .filter_map(|part| part.psram.as_ref())
+            .map(|psram| psram.device.as_str())
+            .collect()
+    }
+
     /// The facts of chip `id` from its resolved `table` (whose top layer is
     /// `origin`, for messages): every fact key, and no other.
     pub fn from_table(id: &str, origin: &str, mut table: Table) -> Result<Self> {
@@ -1046,8 +1058,9 @@ pub(crate) mod tests {
                 .as_ref()
                 .and_then(|part| part.psram.as_ref())
                 .map(|psram| (psram.size_mib, psram.device.as_str())),
-            Some((16, "AP_OCT_PSRAM"))
+            Some((16, "devices/ap-octal-psram"))
         );
+        assert_eq!(s31.devices(), ["devices/ap-octal-psram"]);
         assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
     }
 

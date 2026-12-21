@@ -14,7 +14,9 @@
 
 //! The PSRAM's command port, `MEMSPI3` (the vendor's `PSRAM_MSPI1`): the
 //! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its
-//! bus clock and its user transactions to the PSRAM's mode registers.
+//! bus clock and its user transactions, each a
+//! [`Transaction`](oer_portable_command_port::Transaction) the device
+//! behind it builds, to the PSRAM's chip select.
 //!
 //! A transaction is a value of the port, in three views, each with only
 //! the operations its state has:
@@ -39,7 +41,10 @@
 //! and `USER`'s write modes cleared) and `esp_rom_spi_cmd_config`
 //! @0x2f8114b6 (each phase enabled with its length − 1, or disabled with
 //! length 0; the address written when an address phase is set; the data
-//! words not read by the ROM beyond the 16 bits sent). Mode 7 is
+//! words not read by the ROM beyond the 16 bits sent; with no address
+//! phase, @0x2f8115b6-0x2f8115ca, the four-byte flag untouched; with
+//! another length than 32 bits, @0x2f8115b0-0x2f8115b2, the flag
+//! cleared). Mode 7 is
 //! `OPI_DTR`: ESP-IDF 4d80c1b2
 //! `components/esp_rom/include/esp_rom_spiflash.h:24-37` and
 //! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:741`,
@@ -55,21 +60,13 @@
 #[cfg(test)]
 extern crate std;
 
-pub use oer_chips_esp32s31_pac::command_port::Address;
-/// The PSRAM's mode registers as the model names them (their addresses,
-/// fields and dictionaries), and a field's value in its place: what the
-/// port's mode register transactions read and write.
-pub use oer_chips_esp32s31_pac::command_port::{
-    Placed,
-    psram::{mr0, mr1, mr2, mr4, mr8},
-};
 use oer_chips_esp32s31_pac::{
-    command_port::psram::dictionaries::Command,
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     instances,
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_portable_bounded::{Index, bits::U32};
+use oer_portable_command_port::{AddressPhase, Data, Dummy, INPUT_WORDS, Mode, Transaction};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -115,31 +112,6 @@ impl ClockDivider {
         }
     }
 }
-
-/// A transaction to a mode register pair of the PSRAM, at the address of
-/// its first register: a 16-bit command, a 32-bit address, then 16 data
-/// bits out (a write), or 16 dummy cycles and 16 data bits in (a read).
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:27-31,156-174,189-206`
-/// (16-bit command and data, 32-bit address) and `:33-38` (register dummy
-/// 16 at 250 MHz).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModeRegisterCommand {
-    /// Read the pair at the address.
-    Read(Address),
-    /// Write the pair at the address, its data the first output word.
-    Write(Address),
-}
-
-/// The command phase's 16 bits, as length − 1.
-const COMMAND_BITLEN: U32<4> = U32::constant::<{ 16 - 1 }>();
-/// The address phase's 32 bits, as length − 1.
-const ADDRESS_BITLEN: U32<6> = U32::constant::<{ 32 - 1 }>();
-/// A read's 16 dummy cycles, as length − 1.
-const READ_DUMMY: U32<6> = U32::constant::<{ 16 - 1 }>();
-/// The 16 data bits, as length − 1.
-const DATA_BITLEN: U32<10> = U32::constant::<{ 16 - 1 }>();
 
 /// The port's first data word.
 const FIRST_WORD: Index<16> = Index::constant::<0>();
@@ -189,9 +161,89 @@ pub struct Idle<'a, P: Placement> {
 }
 
 impl<'a, P: Placement> Idle<'a, P> {
+    /// Set `transaction` up to its start: its mode, its phases and
+    /// address (the effects of the ROM's `esp_rom_spi_set_op_mode(3, …)`
+    /// and `esp_rom_spi_cmd_config(3, …)`), its output word and the
+    /// PSRAM's chip select. Each phase is enabled with its length less
+    /// one, or disabled with zero; the lengths' types hold every length
+    /// the fields take, a fact the build checks.
+    pub fn configure(&mut self, transaction: &Transaction) {
+        match transaction.mode {
+            Mode::OctalDdr => self.set_octal_ddr_mode(),
+        }
+        let words = &mut self.port.words;
+        let opcode = transaction.opcode;
+        words.modify_user2(|w| {
+            w.set_usr_command_bitlen(U32::from(opcode.last_bit()))
+                .set_usr_command_value(opcode.value());
+        });
+        words.modify_user(|w| {
+            w.set_usr_command();
+            match transaction.address {
+                AddressPhase::None => w.clear_usr_addr(),
+                AddressPhase::Bits { .. } => w.set_usr_addr(),
+            };
+            match transaction.data {
+                Data::None => w.clear_usr_mosi().clear_usr_miso(),
+                Data::Out { .. } => w.set_usr_mosi().clear_usr_miso(),
+                Data::In { .. } => w.clear_usr_mosi().set_usr_miso(),
+            };
+            match transaction.dummy {
+                Dummy::None => w.clear_usr_dummy(),
+                Dummy::Cycles(_) => w.set_usr_dummy(),
+            };
+        });
+        let (address_bitlen, address) = match transaction.address {
+            AddressPhase::None => (U32::constant::<0>(), None),
+            AddressPhase::Bits { last_bit, value } => {
+                (U32::from(last_bit), Some((last_bit, value)))
+            }
+        };
+        let dummy = match transaction.dummy {
+            Dummy::None => U32::constant::<0>(),
+            Dummy::Cycles(last) => U32::from(last),
+        };
+        words.modify_user1(|w| {
+            w.set_usr_addr_bitlen(address_bitlen)
+                .set_usr_dummy_cyclelen(dummy);
+        });
+        if let Some((last_bit, value)) = address {
+            words.modify_addr(|w| {
+                w.set_usr_addr_value(value);
+            });
+            // The four-byte flag accompanies a 32-bit address and is
+            // cleared for another length.
+            words.modify_cache_fctrl(|w| {
+                if last_bit.get() == 31 {
+                    w.set_cache_usr_addr_4byte();
+                } else {
+                    w.clear_cache_usr_addr_4byte();
+                }
+            });
+        }
+        let (output, input, word) = match transaction.data {
+            Data::None => (U32::constant::<0>(), U32::constant::<0>(), None),
+            Data::Out { last_bit, word } => (U32::from(last_bit), U32::constant::<0>(), Some(word)),
+            Data::In { last_bit } => (U32::constant::<0>(), U32::from(last_bit), None),
+        };
+        words.modify_mosi_dlen(|w| {
+            w.set_usr_mosi_dbitlen(output);
+        });
+        words.modify_miso_dlen(|w| {
+            w.set_usr_miso_dbitlen(input);
+        });
+        if let Some(word) = word {
+            words.write_w(FIRST_WORD, word);
+        }
+        words.modify_misc(|w| {
+            w.set_cs1_dis(ChipSelect::Active)
+                .set_cs0_dis(ChipSelect::Disabled);
+        });
+    }
+
     /// Put the port in octal DDR mode: the effects of the ROM's
     /// `esp_rom_spi_set_op_mode(3, OPI_DTR)`.
-    pub fn set_octal_ddr_mode(&mut self) {
+    fn set_octal_ddr_mode(&mut self) {
         let words = &mut self.port.words;
         words.modify_ctrl(|w| {
             w.clear_fcmd_quad()
@@ -213,69 +265,6 @@ impl<'a, P: Placement> Idle<'a, P> {
         });
         words.modify_ddr(|w| {
             w.set_cmd_dis(DdrCommandEdge::Dual).set_en();
-        });
-    }
-
-    /// Set the transaction's phases and address: the effects of the ROM's
-    /// `esp_rom_spi_cmd_config(3, …)`. Each phase is enabled with its
-    /// length less one, or disabled with zero.
-    pub fn configure(&mut self, command: ModeRegisterCommand) {
-        let (opcode, address) = match command {
-            ModeRegisterCommand::Read(address) => (Command::ModeRegisterRead, address),
-            ModeRegisterCommand::Write(address) => (Command::ModeRegisterWrite, address),
-        };
-        let words = &mut self.port.words;
-        words.modify_user2(|w| {
-            w.set_usr_command_bitlen(COMMAND_BITLEN)
-                .set_usr_command_value(u16::from(opcode));
-        });
-        words.modify_user(|w| {
-            w.set_usr_command().set_usr_addr();
-            match command {
-                ModeRegisterCommand::Read(_) => {
-                    w.clear_usr_mosi().set_usr_miso().set_usr_dummy();
-                }
-                ModeRegisterCommand::Write(_) => {
-                    w.set_usr_mosi().clear_usr_miso().clear_usr_dummy();
-                }
-            }
-        });
-        let dummy = match command {
-            ModeRegisterCommand::Read(_) => READ_DUMMY,
-            ModeRegisterCommand::Write(_) => U32::constant::<0>(),
-        };
-        words.modify_user1(|w| {
-            w.set_usr_addr_bitlen(ADDRESS_BITLEN)
-                .set_usr_dummy_cyclelen(dummy);
-        });
-        words.modify_addr(|w| {
-            w.set_usr_addr_value(u32::from(address.get()));
-        });
-        words.modify_cache_fctrl(|w| {
-            w.set_cache_usr_addr_4byte();
-        });
-        let (output, input) = match command {
-            ModeRegisterCommand::Read(_) => (U32::constant::<0>(), DATA_BITLEN),
-            ModeRegisterCommand::Write(_) => (DATA_BITLEN, U32::constant::<0>()),
-        };
-        words.modify_mosi_dlen(|w| {
-            w.set_usr_mosi_dbitlen(output);
-        });
-        words.modify_miso_dlen(|w| {
-            w.set_usr_miso_dbitlen(input);
-        });
-    }
-
-    /// Set the first output data word.
-    pub fn set_output(&mut self, word: u32) {
-        self.port.words.write_w(FIRST_WORD, word);
-    }
-
-    /// Select the PSRAM's chip select, the flash's deselected.
-    pub fn select_psram(&mut self) {
-        self.port.words.modify_misc(|w| {
-            w.set_cs1_dis(ChipSelect::Active)
-                .set_cs0_dis(ChipSelect::Disabled);
         });
     }
 
@@ -319,8 +308,8 @@ pub struct Ended<'a, P: Placement> {
 }
 
 impl<P: Placement> Ended<'_, P> {
-    /// The first input data word of the transaction.
-    pub fn input(&self) -> u32 {
-        self.port.words.read_w(FIRST_WORD).buf()
+    /// The transaction's input data word at `index`.
+    pub fn word(&self, index: Index<INPUT_WORDS>) -> u32 {
+        self.port.words.read_w(index).buf()
     }
 }

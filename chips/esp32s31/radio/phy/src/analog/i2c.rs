@@ -111,9 +111,8 @@ pub fn configure_open_i2c_power(registers: &mut impl SharedPhyAccess) {
 }
 
 /// A field the PHY writes on its routed byte, and the value written.
-pub(crate) type FieldValue = oer_chips_family_registers_byte_registers::FieldValue<
-    oer_chips_esp32s31_ip_i2c_ana_mst::Request,
->;
+pub(crate) type FieldValue =
+    oer_portable_byte_registers::FieldValue<oer_chips_esp32s31_ip_i2c_ana_mst::Request>;
 
 /// The most waits one command on the bus makes, an observation settle each:
 /// a write's idle host before its start and its completion (a read waits
@@ -156,7 +155,7 @@ pub(crate) type Byte = oer_chips_esp32s31_ip_i2c_ana_mst::Request;
 
 /// A field the PHY reads on its routed byte (`routed_field!`), whose values
 /// are `V`: a code, or its field's dictionary.
-pub(crate) type RoutedField<V = u8> = oer_chips_family_registers_byte_registers::ByteField<Byte, V>;
+pub(crate) type RoutedField<V = u8> = oer_portable_byte_registers::ByteField<Byte, V>;
 
 /// The bus's fault at `site`, written to `record`.
 pub(crate) fn bus_fault(
