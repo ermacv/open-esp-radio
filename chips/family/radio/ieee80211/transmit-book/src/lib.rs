@@ -435,11 +435,14 @@ where
                     outcome: observation.single(),
                 },
                 Ppdu::Aggregate(plan) => {
-                    let (outcome, acknowledged) = observation.aggregate();
+                    let (outcome, response) = observation.aggregate();
+                    // The response's bits beyond the chain name no frame of
+                    // it: the settlement learns of the chain's frames alone.
+                    let chain = FrameSet::prefix(u8::try_from(count).unwrap_or(u8::MAX));
                     Sent::Aggregate {
                         plan,
                         outcome,
-                        acknowledged,
+                        acknowledged: FrameSet::from_bits(response.bits() & chain.bits()),
                     }
                 }
             };
