@@ -288,6 +288,14 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         Self { registers }
     }
 
+    /// The transactions over `registers` a host test lends, as over the
+    /// journal of register accesses
+    /// ([`with_mac`](crate::radio::ieee80211::registers::journal::with_mac)).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn over(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
+        Self { registers }
+    }
+
     /// Program `queue` for the chain whose first descriptor is `head` and
     /// start it. The caller's own state is the proof that the queue holds no
     /// chain: nothing is read.
@@ -307,6 +315,16 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         queue: MacTxQueueIndex,
     ) -> Option<MacTxCompletionObservation> {
         self.registers.take_mac_tx_completion(queue)
+    }
+
+    /// `queue`'s completion with the BlockAck it captured, taken and
+    /// acknowledged, if it rose.
+    /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
+    pub fn take_block_ack_completion(
+        &mut self,
+        queue: MacTxQueueIndex,
+    ) -> Option<MacHtAmpduCompletionObservation> {
+        self.registers.take_mac_block_ack_completion(queue)
     }
 
     /// Detach `queue` after its completion was taken.
@@ -697,13 +715,6 @@ impl<'registers> WifiMacHal<'registers> {
         detached: impl for<'detached> FnOnce(MacTxQueueDetached<'detached>) -> R,
     ) -> MacTxDetachOutcome<R> {
         self.pac_mut().with_detached_mac_tx(queue, reason, detached)
-    }
-
-    pub fn take_block_ack_completion(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacHtAmpduCompletionObservation> {
-        self.pac_mut().take_mac_block_ack_completion(queue)
     }
 
     pub fn prepare_he_trigger_based_queue(

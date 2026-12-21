@@ -11,7 +11,9 @@
 //! - A published queue reads VALID set until the air takes its chain
 //!   ([`MacTransmitQueues::take_on_air`]).
 //! - Once the chain is on the air, VALID reads clear.
-//! - [`MacTransmitQueues::end`] raises the queue's completion.
+//! - [`MacTransmitQueues::end`] raises the queue's completion; its result
+//!   word (the status and its detail) reads as the test gives it
+//!   ([`MacTransmitQueues::end_with`]), zero (success) otherwise.
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
@@ -22,11 +24,12 @@ use alloc::vec;
 use oer_chips_esp32s31_pac::{
     instances,
     wifi_mac::{
-        WifiMacTxQueueControl, complete_clear, complete_state, control_n, queue_state,
+        WifiMacTxQueueControl, complete_clear, complete_state, control_n, primary, queue_state,
         queue_state_clear,
     },
 };
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U32;
 use oer_tools_test_journal::{Answers, Read, Write, offset};
 
 use crate::types::MacTxQueueIndex;
@@ -61,6 +64,8 @@ struct Queue {
     stuck: Cell<bool>,
     /// The publications counted.
     publications: Cell<usize>,
+    /// The status and detail of the last end, in their fields' places.
+    result: Cell<u32>,
 }
 
 /// The MAC's four transmit queues, routed by `WIFI_MAC`, over `rest`, the
@@ -103,12 +108,27 @@ impl<A> MacTransmitQueues<A> {
         }
     }
 
-    /// `queue`'s chain on the air ends: its completion is raised.
+    /// `queue`'s chain on the air ends in success: its completion is
+    /// raised.
     pub fn end(&self, queue: MacTxQueueIndex) {
+        self.end_with(queue, U32::ZERO, U32::ZERO);
+    }
+
+    /// `queue`'s chain on the air ends with `status` and its `detail`: its
+    /// completion is raised.
+    pub fn end_with(
+        &self,
+        queue: MacTxQueueIndex,
+        status: U32<{ primary::STATUS_WIDTH }>,
+        detail: U32<{ primary::DETAIL_WIDTH }>,
+    ) {
         let queue = self.queue(queue);
         if queue.is.get() == QueueIs::OnAir {
             queue.is.set(QueueIs::Ended);
             queue.completion.set(true);
+            queue.result.set(
+                (status.get() << primary::STATUS_START) | (detail.get() << primary::DETAIL_START),
+            );
         }
     }
 
@@ -179,6 +199,10 @@ impl<A> MacTransmitQueues<A> {
             return Some(self.place(read.written(), TIMEOUT_STATE_MASKS, |queue| {
                 queue.timeout.get()
             }));
+        }
+        if let Some(queue) = result_queue(read.offset.get()) {
+            let fields = primary::STATUS_MASK | primary::DETAIL_MASK;
+            return Some(read.written() & !fields | self.queue(queue).result.get());
         }
         let queue = control_queue(read.offset.get())?;
         let held = self.queue(queue);
@@ -281,6 +305,14 @@ fn control_queue(at: u32) -> Option<MacTxQueueIndex> {
     QUEUES
         .into_iter()
         .find(|queue| control_word(*queue) == usize::try_from(at / 4).unwrap_or(usize::MAX))
+}
+
+/// The queue whose primary result word lies at byte `at`, if one does.
+fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
+    QUEUES.into_iter().find(|queue| {
+        (primary::OFFSET + primary::STRIDE * bank(*queue).get()) / 4
+            == usize::try_from(at / 4).unwrap_or(usize::MAX)
+    })
 }
 
 /// ENABLE and VALID of `queue`'s control word `word`, read through the

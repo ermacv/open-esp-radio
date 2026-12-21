@@ -96,13 +96,23 @@ impl MacTxPowerTable {
         Self { entries }
     }
 
-    pub const fn pair(&self, rate: u8) -> Option<MacTxPowerPair> {
-        let index = rate as usize;
-        if index < MAC_TX_POWER_RATE_COUNT {
-            Some(self.entries[index])
+    /// The pair of the rate whose `PLCP1%s.RATE` code is `rate`, by the
+    /// complete `hal_get_tx_pwr` remap: a code above 25 looks its entry up
+    /// ten lower. Every code of five bits has an entry: the remapped code
+    /// stays below 32, and the table holds 43.
+    pub fn at(&self, rate: oer_portable_bounded::bits::U32<5>) -> MacTxPowerPair {
+        let code = rate.get();
+        // A code above 25 is at most 31, so 21 at most after the remap.
+        let remapped = if code > 25 {
+            code.wrapping_sub(10)
         } else {
-            None
-        }
+            code
+        };
+        oer_portable_bounded::Index::<32>::of_number(
+            oer_portable_bounded::bits::U32::<5>::field::<0>(remapped),
+        )
+        .widen::<MAC_TX_POWER_RATE_COUNT>()
+        .read(&self.entries)
     }
 
     /// The primary byte of the entry rate `RATE` looks up. The entry is

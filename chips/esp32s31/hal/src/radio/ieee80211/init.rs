@@ -129,6 +129,12 @@ pub struct MacStopReset {
 }
 
 impl MacStopReset {
+    /// A proof for a host model of the stop, which reset no block.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn for_host_model() -> Self {
+        Self::after_stop()
+    }
+
     pub(crate) const fn after_stop() -> Self {
         Self {
             receive: RxStopReset { _private: () },

@@ -68,7 +68,10 @@ pub enum TxMic {
 
 /// The room after a buffer's MPDU: the longest MIC of [`TxMic`] and the
 /// FCS the MAC appends.
-pub const TX_TAIL_BYTES: usize = 8 + TX_FCS_BYTES;
+pub const TX_TAIL_BYTES: usize = TX_CCMP_MIC_BYTES + TX_FCS_BYTES;
+
+/// The octets of a CCMP-128 MIC (IEEE Std 802.11-2020, 12.5.3.2).
+pub const TX_CCMP_MIC_BYTES: usize = 8;
 
 /// One transmit buffer: the eight-byte TX metadata entry at its floor, the
 /// MPDU's `BYTES` after it, then the MIC and FCS room.
@@ -102,6 +105,35 @@ pub struct TxPlace<const N: usize, const BYTES: usize> {
 }
 
 /// What a link writes into a frame's entry: the PPDU's fields.
+/// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
+/// MPDU, its MIC and its FCS, which the MAC adds. At least the FCS and at
+/// most [`Self::MAX`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxPsdu<const BYTES: usize>(usize);
+
+impl<const BYTES: usize> TxPsdu<BYTES> {
+    /// The longest PSDU of the buffer: its MPDU room and the tail.
+    pub const MAX: usize = BYTES + TX_TAIL_BYTES;
+
+    /// The PSDU of an MPDU of `mpdu` octets with `mic`.
+    pub const fn of(mpdu: Length<BYTES>, mic: TxMic) -> Self {
+        // At most the room and the tail: `Self::MAX`.
+        Self(
+            mpdu.get()
+                .saturating_add(TX_FCS_BYTES)
+                .saturating_add(match mic {
+                    TxMic::None => 0,
+                    TxMic::Ccmp128 => TX_CCMP_MIC_BYTES,
+                }),
+        )
+    }
+
+    /// The octets.
+    pub const fn octets(self) -> usize {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TxPublication {
     /// `SINGLE`: the HE single-MPDU container.
@@ -176,12 +208,13 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
 
     /// Lay a frame in `buffer`, which no chain holds: `write` writes its
     /// MPDU and answers its length; the MAC appends `mic` and the FCS.
+    /// Answers the PSDU, which a program's length is made of.
     pub fn lay(
         &mut self,
         buffer: Index<N>,
         mic: TxMic,
         write: impl FnOnce(&mut [u8]) -> Length<BYTES>,
-    ) {
+    ) -> TxPsdu<BYTES> {
         let TxBuffer { entry, mpdu, tail } = buffer.slot(&mut self.buffers.at);
         let length = write(mpdu);
         // The MPDU with its MIC and FCS, and the transfer with the entry
@@ -193,8 +226,8 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 length.after::<{ TX_ENTRY_BYTES + TX_FCS_BYTES }, FIELD>(),
             ),
             TxMic::Ccmp128 => (
-                length.after::<{ 8 + TX_FCS_BYTES }, FIELD>(),
-                length.after::<{ TX_ENTRY_BYTES + 8 + TX_FCS_BYTES }, FIELD>(),
+                length.after::<{ TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
+                length.after::<{ TX_ENTRY_BYTES + TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
             ),
         };
         // The MIC and FCS room after the MPDU zeroed, in the MPDU's room
@@ -222,6 +255,7 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 .with_tx_last()
                 .with_tx_owned(),
         );
+        TxPsdu::of(length, mic)
     }
 
     /// The MPDU of the frame in `buffer`, which no chain holds, for its

@@ -86,6 +86,12 @@ pub struct TxQueues {
 }
 
 impl TxQueues {
+    /// The rights of a host model's opening, which opened no core.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn for_host_model() -> Self {
+        Self::opened()
+    }
+
     pub(crate) const fn opened() -> Self {
         Self {
             zero: TxIdle::new(),

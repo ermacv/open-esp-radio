@@ -569,6 +569,7 @@ pub use tx::{
     MacTxDetachStuck, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxPrepareFault, MacTxPrepareRefused,
     MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached,
     MacTxQueueOwnership, MacTxQueuePending, MacTxQueueReleased, MacTxQueueSettings, MacTxTimeout,
+    RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
     power_init::{
         MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerIndex, MacTxPowerPair,
         MacTxPowerTable,

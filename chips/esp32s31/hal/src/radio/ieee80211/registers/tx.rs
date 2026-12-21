@@ -468,7 +468,7 @@ impl MacHtMcs {
 }
 
 pub use oer_chips_esp32s31_pac::wifi_mac::dictionaries::{
-    FecCoding, GuardInterval, HtChannelWidth, TxCompletionStatus,
+    FecCoding, GuardInterval, HtChannelWidth, RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

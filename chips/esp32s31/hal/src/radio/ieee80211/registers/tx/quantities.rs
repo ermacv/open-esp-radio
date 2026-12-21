@@ -14,6 +14,7 @@ use oer_chips_esp32s31_pac::wifi_mac::{
 use oer_portable_bounded::Length;
 use oer_portable_bounded::bits::{U8, U16, U32};
 
+use crate::radio::ieee80211::dma::transmit::TxPsdu;
 use crate::radio::ieee80211::registers::MacKeyEntryIndex;
 
 /// The time a queue's chain may wait to go, in TU (1 024 µs): the queue
@@ -114,6 +115,12 @@ impl MacTxPowerCode {
         Self(code)
     }
 
+    /// The code of a calibrated gain-table index, as the vendor stores the
+    /// signed byte: its two's complement bits.
+    pub const fn of_index(index: i8) -> Self {
+        Self(u8::from_le_bytes(index.to_le_bytes()))
+    }
+
     /// The code as the power fields hold it.
     pub const fn get(self) -> u8 {
         self.0
@@ -143,6 +150,18 @@ impl MacLegacyLength {
         )))
     }
 
+    /// The PSDU a lay of the installation made: every PSDU of a buffer of
+    /// `BYTES` octets fits the field.
+    pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+        const {
+            if TxPsdu::<BYTES>::MAX > plcp1::LEGACY_SIGNAL_MAX as usize {
+                panic!("the legacy signal holds every PSDU of the buffer");
+            }
+        };
+        // At most `TxPsdu::MAX`, which fits the field.
+        Self(U32::field::<0>(word_of_usize(psdu.octets())))
+    }
+
     /// The octets.
     pub const fn get(self) -> u32 {
         self.0.get()
@@ -162,6 +181,20 @@ impl MacHtLength {
     /// `octets` octets.
     pub const fn octets(octets: NonZeroU16) -> Self {
         Self(octets)
+    }
+
+    /// The PSDU a lay of the installation made: every PSDU of a buffer of
+    /// `BYTES` octets fits HT-SIG's LENGTH.
+    pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+        const {
+            if TxPsdu::<BYTES>::MAX > u16::MAX as usize {
+                panic!("HT-SIG's LENGTH holds every PSDU of the buffer");
+            }
+        };
+        let [low, high, ..] = psdu.octets().to_le_bytes();
+        // A PSDU holds its FCS: four octets at least, so one more than
+        // its octets less one is its octets.
+        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
     }
 
     /// The octets as HT-SIG's LENGTH holds them.
@@ -189,6 +222,20 @@ impl MacHeApepLength {
     /// `octets` octets.
     pub const fn octets(octets: NonZeroU16) -> Self {
         Self(octets)
+    }
+
+    /// The PSDU a lay of the installation made: every PSDU of a buffer of
+    /// `BYTES` octets fits HT-SIG's LENGTH.
+    pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+        const {
+            if TxPsdu::<BYTES>::MAX > u16::MAX as usize {
+                panic!("HT-SIG's LENGTH holds every PSDU of the buffer");
+            }
+        };
+        let [low, high, ..] = psdu.octets().to_le_bytes();
+        // A PSDU holds its FCS: four octets at least, so one more than
+        // its octets less one is its octets.
+        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_sub(1)))
     }
 
     /// The octets.
