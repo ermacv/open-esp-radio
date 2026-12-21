@@ -1,0 +1,21 @@
+[package]
+name = "oer-chips-esp32s31-ip-memspi3-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+description = "ESP32-S31 MEMSPI3's host model: the PSRAM's command port, turning the writes to its words into the transaction it starts, and its command word's busy bit"
+
+[dependencies]
+oer-chips-esp32s31-pac = { path = "../../../pac" }
+oer-portable-address-space = { path = "../../../../../portable/address-space" }
+oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-tools-test-journal = { path = "../../../../../tools/test/journal" }
+
+[dev-dependencies]
+oer-portable-mmio = { path = "../../../../../portable/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

@@ -6,14 +6,16 @@
 use core::cell::Cell;
 use std::vec::Vec;
 
+use oer_chips_esp32s31_ip_memspi3_model::Completion;
 use oer_chips_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_chips_esp32s31_testing_models::{
-    psram_command_port::{Command, Completion, PsramCommandPort as Model, Transaction as Started},
+    psram::{Psram as Model, Transaction as Started},
     regions,
 };
+use oer_devices_ap_octal_psram_model::Command;
 use oer_portable_command_port::Opcode;
 use oer_portable_mmio::Block;
 use oer_tools_test_journal::{

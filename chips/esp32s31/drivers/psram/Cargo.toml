@@ -25,6 +25,8 @@ oer-portable-mmio = { path = "../../../../portable/mmio" }
 oer-portable-time = { path = "../../../../portable/time" }
 
 [dev-dependencies]
+oer-chips-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }
+oer-devices-ap-octal-psram-model = { path = "../../../../devices/ap-octal-psram/model" }
 oer-chips-esp32s31-pac = { path = "../../pac" }
 oer-chips-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-address-space = { path = "../../../../portable/address-space" }
