@@ -48,6 +48,7 @@ impl BootProfile for S31 {
     type Psram = boot::PsramParts;
     type Cache = boot::CacheRegisters;
     type Flash = boot::FlashRegisters;
+    type FlashReader = oer_chips_esp32s31_drivers_flash::BootReader;
     type WatchdogParts = WatchdogParts;
     type Watchdogs = Watchdogs;
     type ArmedWatchdogs = ArmedWatchdogs;

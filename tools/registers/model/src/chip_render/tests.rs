@@ -854,17 +854,13 @@ description = "The die's header."
 
 /// The synthetic chip with the die at `die/` behind `port`'s command port,
 /// its part naming `device` as its PSRAM die's directory.
-fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str, String, String)> {
+fn behind_a_command_port(port: &str, device: &str) -> Vec<(&'static str, String, String)> {
     attached_to(port, "COUNTER", device)
 }
 
 /// The fixture with a command port on the MMIO instance `port` and one
 /// device the facts attach to `attached`, its unit `device`.
-fn attached_to(
-    port: &str,
-    attached: &str,
-    device: Option<&str>,
-) -> Vec<(&'static str, String, String)> {
+fn attached_to(port: &str, attached: &str, device: &str) -> Vec<(&'static str, String, String)> {
     let mut edits = vec![
         ("die/facts/type.toml", String::new(), DIE.to_owned()),
         (
@@ -880,11 +876,10 @@ fn attached_to(
             ),
         ),
     ];
-    let unit = device.map_or_else(String::new, |device| format!("unit = \"{device}\"\n"));
     edits.push((
         "platform.toml",
         "kind = \"dma\"\n".to_owned(),
-        format!("kind = \"dma\"\n\n[[devices]]\nport = \"{attached}\"\n{unit}"),
+        format!("kind = \"dma\"\n\n[[devices]]\nport = \"{attached}\"\nunit = \"{device}\"\n"),
     ));
     edits
 }
@@ -892,8 +887,7 @@ fn attached_to(
 #[test]
 fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
     let (model, _) = synthetic::load(
-        &synthetic::edited(&behind_a_command_port("COUNTER", Some("/fixture/die")))
-            .expect("the fixture"),
+        &synthetic::edited(&behind_a_command_port("COUNTER", "/fixture/die")).expect("the fixture"),
     )
     .expect("the device loads");
     let [port] = model.command_ports() else {
@@ -903,8 +897,8 @@ fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
         (port.port.as_str(), port.device_types.as_slice()),
         ("COUNTER", ["DIE".to_owned()].as_slice())
     );
-    let output = try_render(&behind_a_command_port("COUNTER", Some("/fixture/die")))
-        .expect("the chip renders");
+    let output =
+        try_render(&behind_a_command_port("COUNTER", "/fixture/die")).expect("the chip renders");
     // The device's crate renders its type: the PAC holds none of it.
     assert!(!output.contains("command_port"), "{output}");
     assert!(!output.contains("pub mod die {"), "{output}");
@@ -912,20 +906,19 @@ fn a_device_behind_a_command_port_is_checked_and_renders_nothing_in_the_pac() {
 }
 
 #[test]
-fn a_device_without_a_unit_is_on_its_port_without_a_type() {
-    let (model, _) = synthetic::load(
-        &synthetic::edited(&behind_a_command_port("COUNTER", None)).expect("fixture"),
-    )
-    .expect("a device without its unit loads");
-    let [port] = model.command_ports() else {
-        panic!("one command port");
-    };
-    assert!(port.device_types.is_empty());
+fn a_device_names_its_unit() {
+    let mut edits = behind_a_command_port("COUNTER", "/fixture/die");
+    let (_, _, platform) = edits.last_mut().expect("the device's edit");
+    *platform = platform.replace("unit = \"/fixture/die\"\n", "");
+    let error = synthetic::edited(&edits)
+        .and_then(|fixture| synthetic::load(&fixture).map(|_| ()))
+        .expect_err("a device without its unit");
+    assert!(error.to_string().contains("unit"), "{error}");
 }
 
 #[test]
 fn a_device_attached_to_no_command_port_is_refused() {
-    let error = try_render(&attached_to("COUNTER", "ELSEWHERE", Some("/fixture/die")))
+    let error = try_render(&attached_to("COUNTER", "ELSEWHERE", "/fixture/die"))
         .expect_err("no such command port");
     assert!(
         error.contains("attach a device to ELSEWHERE, which is no command port"),
@@ -935,10 +928,10 @@ fn a_device_attached_to_no_command_port_is_refused() {
 
 #[test]
 fn a_part_s_device_whose_type_does_not_load_is_refused() {
-    let error = try_render(&behind_a_command_port("COUNTER", Some("/fixture/missing")))
+    let error = try_render(&behind_a_command_port("COUNTER", "/fixture/missing"))
         .expect_err("no such directory");
     assert!(error.contains("missing"), "{error}");
-    let mut edits = behind_a_command_port("COUNTER", Some("/fixture/die"));
+    let mut edits = behind_a_command_port("COUNTER", "/fixture/die");
     edits[0].2 = DIE.replacen("space = \"byte-registers\"", "space = \"mmio\"", 1);
     assert!(edits[0].2.contains("\"mmio\""), "the edit applies");
     let error = try_render(&edits).expect_err("not a byte-registers space");
@@ -947,14 +940,13 @@ fn a_part_s_device_whose_type_does_not_load_is_refused() {
 
 #[test]
 fn a_command_port_names_an_mmio_instance_as_its_port() {
-    let error =
-        try_render(&behind_a_command_port("NOWHERE", Some("/fixture/die"))).expect_err("no port");
+    let error = try_render(&behind_a_command_port("NOWHERE", "/fixture/die")).expect_err("no port");
     assert!(error.contains("NOWHERE"), "{error}");
 }
 
 #[test]
 fn a_second_command_port_on_the_same_controller_is_refused() {
-    let mut edits = behind_a_command_port("COUNTER", Some("/fixture/die"));
+    let mut edits = behind_a_command_port("COUNTER", "/fixture/die");
     edits.push((
         "chip.toml",
         "[[layout-placements]]".to_owned(),

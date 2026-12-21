@@ -20,46 +20,12 @@
 extern crate std;
 
 use oer_portable_bounded::Index;
-use oer_portable_command_port::{Dummy, INPUT_WORDS, OctalDdr, Transaction};
+use oer_portable_command_port::{CommandPort, Dummy, Input, OctalDdr};
 
 include!(concat!(env!("OUT_DIR"), "/device.rs"));
 
 #[cfg(test)]
 mod tests;
-
-/// A command port as the device's operations take it: one transaction run
-/// to its end under one wait, its input read after.
-///
-/// It lies here, with its one reader, until a second device reads it; it
-/// then enters `portable/` beside the transaction.
-pub trait CommandPort {
-    /// The wait one transaction runs under: one bounded poll.
-    type Wait: Copy;
-    /// How the wait ran out.
-    type Exhausted;
-    /// The port after its transaction ended, which reads its input.
-    type Ended<'a>: Input
-    where
-        Self: 'a;
-
-    /// Run `transaction` to its end under `wait`: the port idle, the
-    /// transaction set and started, its end.
-    ///
-    /// # Errors
-    ///
-    /// The wait ran out before the transaction ended.
-    fn transact(
-        &mut self,
-        transaction: &Transaction<OctalDdr>,
-        wait: Self::Wait,
-    ) -> Result<Self::Ended<'_>, Self::Exhausted>;
-}
-
-/// The input of an ended transaction.
-pub trait Input {
-    /// The input data word at `index`.
-    fn word(&self, index: Index<INPUT_WORDS>) -> u32;
-}
 
 /// Read the mode register pair at `address`: the register, then the one
 /// after it. `dummy` is the read latency's cycles at the clock the caller
@@ -68,7 +34,7 @@ pub trait Input {
 /// # Errors
 ///
 /// The transaction's wait ran out.
-pub fn read_pair<P: CommandPort>(
+pub fn read_pair<P: CommandPort<Mode = OctalDdr>>(
     port: &mut P,
     address: Address,
     dummy: Dummy,
@@ -88,7 +54,7 @@ pub fn read_pair<P: CommandPort>(
 /// # Errors
 ///
 /// The transaction's wait ran out.
-pub fn write_pair<P: CommandPort>(
+pub fn write_pair<P: CommandPort<Mode = OctalDdr>>(
     port: &mut P,
     address: Address,
     pair: [u8; 2],

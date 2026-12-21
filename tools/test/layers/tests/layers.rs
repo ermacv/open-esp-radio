@@ -1201,10 +1201,12 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/lp-wdt/block", Role::Ip),
     ("chips/esp32s31/ip/memspi2/block", Role::Ip),
     ("chips/esp32s31/ip/memspi3/block", Role::Ip),
+    ("chips/esp32s31/ip/spi1-mem-c/block", Role::Ip),
     ("chips/esp32s31/ip/iomux-mspi-pin/block", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/psram", Role::IpDriver),
+    ("chips/esp32s31/drivers/flash", Role::IpDriver),
     ("chips/esp32s31/drivers/brownout", Role::IpDriver),
     ("chips/esp32s31/drivers/slow-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/watchdog", Role::IpDriver),
@@ -6126,8 +6128,7 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("FetchSuspendRegisters::lock_done", SAMPLED_BIT),
     ("FetchSuspendRegisters::preload_done", SAMPLED_BIT),
     ("FetchSuspendRegisters::sync_done", SAMPLED_BIT),
-    ("FlashCommandRegisters::busy", SAMPLED_BIT),
-    ("FlashCommandRegisters::mode_bits_from_status", SAMPLED_BIT),
+    ("FlashReader::status_sends_mode_bits", SAMPLED_BIT),
     ("FramePort::is_fault", PHASE_C),
     (
         "FramePort::is_final",
@@ -12364,6 +12365,9 @@ mod pac_authority {
     /// The PSRAM's driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
     const PSRAM: &str = "chips/esp32s31/drivers/psram";
+    /// The flash's driver: its tests place the command port's partition
+    /// over host memory (a dev-dependency; its code names no PAC item).
+    const FLASH: &str = "chips/esp32s31/drivers/flash";
     const PAC: &str = "oer-chips-esp32s31-pac";
 
     fn inspect(
@@ -12400,8 +12404,10 @@ mod pac_authority {
                                 super::Role::Ip | super::Role::ChipModels | super::Role::BlockModel
                             )
                         )
-                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG | PSRAM)
-                            && key == "dev-dependencies");
+                        || (matches!(
+                            owner,
+                            CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG | PSRAM | FLASH
+                        ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }

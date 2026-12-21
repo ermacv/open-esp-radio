@@ -2,10 +2,6 @@
 schema = 1
 
 [[sources]]
-id = "S31_ROM_FLASH_READ_CODES"
-description = "SOURCE: pinned ESP32-S31 rev0 ROM (esp-rom-elfs 20260528, ROM ELF a52ad751...ab87 in vendor/artifacts.toml), Blobray records of _esp_rom_spiflash_read at 0x2f80f0c2: QIO 0xeb, DIO 0xbb, QOUT 0x6b, DOUT 0x3b, fast 0x0b, slow 0x03. Only opcode facts are recorded."
-
-[[sources]]
 id = "S31_CACHE_LINE_GEOMETRY"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_rom/esp32s31/include/esp32s31/rom/cache.h:31,45,160-166: L1 instruction/data cache lines contain 64 bytes."
 

@@ -1,0 +1,84 @@
+# A serial NOR flash, as a package, a module or a board carries it beside
+# the SoC: the read commands a command port and a cache-side port send it.
+# A module's facts name the flash by this directory. What sits on a module
+# (its maker, its JEDEC identifier, its parameter table) is not read: the
+# type is named by the commands it is sent.
+
+[type]
+name = "SPI_NOR_FLASH"
+description = "A serial NOR flash's read commands, of one clock edge, as the ROM sends them."
+space = "byte-registers"
+sources = ["S31_ROM_FLASH_READ_COMMANDS"]
+
+[review]
+sources = ["S31_ROM_FLASH_READ_COMMANDS"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "partial"
+naming = "vendor"
+
+[[commands]]
+name = "READ"
+description = "Read from the address on one line, with no dummy cycles."
+mode = "1S-1S-1S"
+opcode = { bits = 8, value = 0x03 }
+address-bits = 24
+dummy = 0
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]
+
+[[commands]]
+name = "FAST_READ"
+description = "Read from the address on one line, after eight dummy cycles."
+mode = "1S-1S-1S"
+opcode = { bits = 8, value = 0x0b }
+address-bits = 24
+dummy = 8
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]
+
+[[commands]]
+name = "DUAL_OUTPUT_READ"
+description = "Read from the address, the data on two lines, after eight dummy cycles."
+mode = "1S-1S-2S"
+opcode = { bits = 8, value = 0x3b }
+address-bits = 24
+dummy = 8
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]
+
+[[commands]]
+name = "DUAL_IO_READ"
+description = "Read from the address, the address and the data on two lines: the 24-bit address and four continuous-mode bits, as the ROM counts them, then two dummy cycles."
+mode = "1S-2S-2S"
+opcode = { bits = 8, value = 0xbb }
+address-bits = 28
+dummy = 2
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]
+
+[[commands]]
+name = "QUAD_OUTPUT_READ"
+description = "Read from the address, the data on four lines, after eight dummy cycles."
+mode = "1S-1S-4S"
+opcode = { bits = 8, value = 0x6b }
+address-bits = 24
+dummy = 8
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]
+
+[[commands]]
+name = "QUAD_IO_READ"
+description = "Read from the address, the address and the data on four lines: the 24-bit address and eight continuous-mode bits, as the ROM counts them, then four dummy cycles."
+mode = "1S-4S-4S"
+opcode = { bits = 8, value = 0xeb }
+address-bits = 32
+dummy = 4
+data = { direction = "in", bits = "caller" }
+mapped = true
+sources = ["S31_ROM_FLASH_READ_COMMANDS", "S31_ROM_FLASH_CACHE_READ"]

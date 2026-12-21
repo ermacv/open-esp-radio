@@ -1,26 +1,19 @@
 //! The boot's flash: a read through the SPI1 user command port, and the
 //! flash clock's timing sweep.
 //!
-//! **Read.** The boot reads flash itself, with the read command the ROM's
-//! `esp_rom_spiflash_read` picks for the controller's read mode (the mode
-//! the bootloader configured): the user command, address and dummy phases
-//! of that command, once no command of the command word runs, then for
-//! each chunk of at most [`CHUNK_WORDS`] words
-//! the address and the input length, the user command started once none
-//! runs, its completion waited for, and the data words copied out. A read
-//! outside the flash, or one whose address is not word aligned, is refused
-//! before any register is written. The boot programs and erases nothing.
+//! **Read.** The boot reads flash itself over the flash's command port,
+//! whose block the flash owner lends ([`FlashPort`]) and the chip's driver
+//! reads through ([`FlashReader`], an `oer-portable-command-port` port):
+//! for each chunk of at most [`INPUT_WORDS`] words, one transaction of the
+//! boot's read ([`FlashReader::read`], the read of the mode the ROM reads
+//! the first image in, chosen at compile time), run to its end under one
+//! wait, and its data words copied out. A read outside the flash, or one whose
+//! address is not word aligned, is refused before any register is
+//! written. The boot programs and erases nothing.
 //!
-//! SOURCE(esp32s31): pinned rev0 ROM (esp-rom-elfs 20260528, SHA-256
-//! a52ad751...ab87), Blobray function records of `_esp_rom_spiflash_read`
-//! @0x2f80f0c2 (the read mode decoded from `CTRL`, `USER` and `USER2` set),
-//! `esp_rom_spi_set_rd_cmd_bit_len` @0x2f80e020 (`USER1`, the address and
-//! dummy phases) and `SPI_read_data` @0x2f80e24a (`ADDR`, `MISO_DLEN`,
-//! `CMD.USR`, the data words); ESP-IDF 4d80c1b2
+//! SOURCE: ESP-IDF 4d80c1b2
 //! `components/esp_hal_mspi/spi_flash_hal_common.inc:239-252` (one read:
-//! address, input length, start, completion, data) and
-//! `components/esp_hal_mspi/esp32s31/include/hal/spimem_flash_ll.h:394-412`
-//! (the data words).
+//! address, input length, start, completion, data).
 //!
 //! **Take.** Before any owner sets up a PLL, the flash owner compares the
 //! flash clock and the chip-select times with the ones it wants and,
@@ -45,33 +38,17 @@
 //! sweep) and `esp-hal/src/flash/tuning.rs:6-53` (`page_count`,
 //! `select_window`, ported here).
 
+use oer_portable_bounded::Index;
 use oer_portable_clock::Clock;
+use oer_portable_command_port::{CommandPort, INPUT_WORDS, Input, Transaction};
 
 use crate::{
-    Access, BootFailure, Busy,
+    Access, BootFailure,
     cache::{
         FetchSuspendRegisters, SuspendWaits, resume_fetch, suspend_fetch, with_fetch_suspended,
     },
-    wait::{BootDeadline, BootWait},
+    wait::{BootDeadline, BootWait, WaitFailure},
 };
-
-/// The data words one user command reads at most: 64 bytes.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hal_mspi/include/hal/spi_flash_hal.h:28`
-/// (`SPI_FLASH_HAL_MAX_READ_BYTES`) and
-/// `components/soc/esp32s31/register/soc/spi1_mem_c_struct.h:1080` (`data_buf[16]`).
-pub const CHUNK_WORDS: usize = 16;
-
-/// The flash controller's read mode, as the bootloader configured it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlashReadMode {
-    Qio,
-    Dio,
-    Qout,
-    Dout,
-    FastRead,
-    SlowRead,
-}
 
 /// What the boot knows of its flash.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,30 +57,40 @@ pub struct FlashGeometry {
     pub capacity: u32,
 }
 
-/// The SPI1 user command port's words a read uses.
-pub trait FlashCommandRegisters {
-    /// The read mode the controller is configured for.
-    fn read_mode(&self, access: Access<'_>) -> FlashReadMode;
-    /// Whether the controller sends continuous-mode bits from its status
-    /// word; the boot's read sends them in the address phase instead.
-    fn mode_bits_from_status(&self, access: Access<'_>) -> bool;
-    /// Set the command, address and dummy phases of `mode`'s read command,
-    /// which the chip's port holds, with an input phase and no output phase.
-    fn configure_read(&mut self, access: Access<'_>, mode: FlashReadMode);
-    /// Set the next command's address and its input of `last + 1` words.
-    fn set_transfer(
-        &mut self,
-        access: Access<'_>,
-        address: u32,
-        last: oer_portable_bounded::Index<CHUNK_WORDS>,
-    );
-    /// Start the user command, or [`Busy`] while one runs.
-    fn start(&mut self, access: Access<'_>) -> Result<(), Busy>;
-    /// Whether any command of the command word still runs: the user
-    /// command or any other the word starts.
-    fn busy(&self, access: Access<'_>) -> bool;
-    /// The data words of the last command.
-    fn data(&self, access: Access<'_>) -> [u32; CHUNK_WORDS];
+/// The flash owner's command port: the block it lends a read.
+pub trait FlashPort {
+    /// The command port's block.
+    type Block;
+    /// The block, lent for one read.
+    fn command_port(&mut self, access: Access<'_>) -> &mut Self::Block;
+}
+
+/// The chip's flash reader: the driver that joins the flash to its
+/// command port's block, wired where the chip's facts say.
+pub trait FlashReader {
+    /// The command port's block it reads through.
+    type Block;
+    /// The mode of the boot's read.
+    type Mode;
+    /// The block under a deadline: each transaction's polls run under its
+    /// wait, each from its own start.
+    type Port<'a, C: Clock + ?Sized + 'a>: CommandPort<Mode = Self::Mode, Wait = BootWait, Exhausted = WaitFailure>
+    where
+        Self: 'a,
+        Self::Block: 'a;
+    /// The port over `block`, its polls under `deadline`.
+    fn port<'a, C: Clock + ?Sized>(
+        block: &'a mut Self::Block,
+        deadline: &'a BootDeadline<'a, C>,
+    ) -> Self::Port<'a, C>;
+    /// The boot's read of `last_bit + 1` bits from `address`: the flash's
+    /// read in the mode the chip's ROM reads the first image in, which
+    /// the stages after it keep (a fact of the chip, at compile time).
+    fn read(address: u32, last_bit: Index<{ INPUT_WORDS * 32 }>) -> Transaction<Self::Mode>;
+    /// Whether `block` sends continuous-mode bits from its status word, as
+    /// an earlier stage left it; the boot's read sends them in the address
+    /// phase instead.
+    fn status_sends_mode_bits(block: &Self::Block) -> bool;
 }
 
 /// Why a flash read or the flash timing was refused.
@@ -151,10 +138,11 @@ impl FlashFailure {
     }
 }
 
-/// Read `destination.len()` words of flash from `address`, each user
-/// command waited for with `wait` under `deadline`.
-pub fn read<R, C>(
-    registers: &mut R,
+/// Read `destination.len()` words of flash from `address` through
+/// `owner`'s command port, by `R`, each transaction run under `wait`
+/// within `deadline`.
+pub fn read<R, F, C>(
+    owner: &mut F,
     flash: FlashGeometry,
     address: u32,
     destination: &mut [u32],
@@ -162,7 +150,8 @@ pub fn read<R, C>(
     deadline: &BootDeadline<'_, C>,
 ) -> Result<(), BootFailure>
 where
-    R: FlashCommandRegisters,
+    R: FlashReader,
+    F: FlashPort<Block = R::Block>,
     C: Clock + ?Sized,
 {
     if !address.is_multiple_of(4) {
@@ -178,29 +167,24 @@ where
     {
         return Err(FlashFailure::OutsideFlash.into());
     }
-    if registers.mode_bits_from_status(Access::new()) {
+    let block = owner.command_port(Access::new());
+    if R::status_sends_mode_bits(block) {
         return Err(FlashFailure::StatusModeBits.into());
     }
-    let mode = registers.read_mode(Access::new());
-    // No phase of a running command changes: the whole command word is
-    // idle before the read configures it.
-    deadline.poll(wait, || (!registers.busy(Access::new())).then_some(()))?;
-    registers.configure_read(Access::new(), mode);
+    let mut port = R::port(block, deadline);
     let mut chunk_address = address;
     let mut words = destination.iter_mut();
     // The loop runs while the chunk's last word is a word of a chunk: with
     // no word left the number wraps past every index, and the read ends.
-    while let Ok(last) = oer_portable_bounded::Index::<CHUNK_WORDS>::new(
-        words.len().min(CHUNK_WORDS).wrapping_sub(1),
-    ) {
-        // `last + 1` words of four bytes, at most `4 · CHUNK_WORDS`.
+    while let Ok(last) = Index::<INPUT_WORDS>::new(words.len().min(INPUT_WORDS).wrapping_sub(1)) {
+        // `last + 1` words of four bytes, at most `4 · INPUT_WORDS`.
         let chunk_bytes = last.to_u32().wrapping_add(1).wrapping_mul(4);
-        registers.set_transfer(Access::new(), chunk_address, last);
-        deadline.poll(wait, || registers.start(Access::new()).ok())?;
-        deadline.poll(wait, || (!registers.busy(Access::new())).then_some(()))?;
-        let data = registers.data(Access::new());
-        for (word, &read) in words.by_ref().take(CHUNK_WORDS).zip(&data) {
-            *word = read;
+        // `32 · last + 31` bits less one, at most `32 · INPUT_WORDS − 1`,
+        // the bound's last index: the clamp never clamps.
+        let last_bit = Index::clamped(last.get().wrapping_mul(32).wrapping_add(31));
+        let ended = port.transact(&R::read(chunk_address, last_bit), wait)?;
+        for (word, index) in words.by_ref().take(INPUT_WORDS).zip(Index::every()) {
+            *word = ended.word(index);
         }
         chunk_address = chunk_address
             .checked_add(chunk_bytes)
@@ -293,8 +277,8 @@ pub struct StartOwners<'a, F, K, S> {
 /// [`FlashTimingRegisters::START_CHIP_SELECT`]. Equal, it writes nothing.
 /// Different, it writes both under a suspended instruction fetch, whichever
 /// differed. The controllers are not reset: the cache fetches through them,
-/// and a reset would drop the read mode and the timing an earlier stage
-/// set (the read mode is read as found by [`read`]).
+/// and a reset would drop the cache side's read mode and the timing an
+/// earlier stage set.
 ///
 /// The caller runs from internal SRAM, before any owner sets up a PLL the
 /// flash clock may come from.
@@ -461,7 +445,7 @@ pub struct TuningOwners<'a, F, K, S, X> {
 /// The caller runs from internal SRAM with interrupts masked and the
 /// branch predictor off: instruction fetch from flash is suspended while
 /// the timing changes.
-pub fn tune<F, K, S, X, C>(
+pub fn tune<R, F, K, S, X, C>(
     owners: TuningOwners<'_, F, K, S, X>,
     flash: FlashGeometry,
     region: TuningRegion,
@@ -471,7 +455,8 @@ pub fn tune<F, K, S, X, C>(
     deadline: &BootDeadline<'_, C>,
 ) -> Result<FlashTiming, BootFailure>
 where
-    F: FlashCommandRegisters + FlashTimingRegisters,
+    R: FlashReader,
+    F: FlashPort<Block = R::Block> + FlashTimingRegisters,
     K: FlashClockRegisters,
     S: FetchSuspendRegisters,
     X: XipWindow,
@@ -498,14 +483,14 @@ where
         return Err(FlashFailure::ScratchTooSmall.into());
     };
     let mut prefix = [0_u32; PREFIX_WORDS];
-    read(port, flash, 0, &mut prefix, waits.command, deadline)?;
+    read::<R, _, _>(port, flash, 0, &mut prefix, waits.command, deadline)?;
     let mut remaining = &mut *scratch;
     let mut address = region.physical_start;
     for _ in 0..pages {
         let (words, rest) = remaining
             .split_first_chunk_mut::<TUNING_PAGE_WORDS>()
             .ok_or(FlashFailure::ScratchTooSmall)?;
-        read(port, flash, address, words, waits.command, deadline)?;
+        read::<R, _, _>(port, flash, address, words, waits.command, deadline)?;
         address = address
             .checked_add(TUNING_PAGE_BYTES)
             .ok_or(FlashFailure::TuningRegion)?;
@@ -518,7 +503,7 @@ where
     clock.select_tuning_clock(Access::new());
     port.select_tuning_input(Access::new());
 
-    let swept = sweep(
+    let swept = sweep::<R, _, _, _, _>(
         port,
         cache,
         xip,
@@ -579,7 +564,7 @@ where
     clippy::too_many_arguments,
     reason = "one sweep over the owners, the references and its waits"
 )]
-fn sweep<F, S, X, C>(
+fn sweep<R, F, S, X, C>(
     port: &mut F,
     cache: &mut S,
     xip: &X,
@@ -593,7 +578,8 @@ fn sweep<F, S, X, C>(
     deadline: &BootDeadline<'_, C>,
 ) -> Result<FlashTiming, BootFailure>
 where
-    F: FlashCommandRegisters + FlashTimingRegisters,
+    R: FlashReader,
+    F: FlashPort<Block = R::Block> + FlashTimingRegisters,
     S: FetchSuspendRegisters,
     X: XipWindow,
     C: Clock + ?Sized,
@@ -607,7 +593,7 @@ where
     for (&timing, bit) in candidates.clone() {
         port.apply_timing(Access::new(), timing, false);
         let mut received = [0_u32; PREFIX_WORDS];
-        read(port, flash, 0, &mut received, waits.command, deadline)?;
+        read::<R, _, _>(port, flash, 0, &mut received, waits.command, deadline)?;
         if received == *prefix {
             direct_mask |= bit;
         }

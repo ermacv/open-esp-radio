@@ -40,7 +40,10 @@ pub trait BootProfile: Sized {
     type Cache: cache::CacheSyncRegisters
         + cache::FetchSuspendRegisters
         + cache::SecondaryFetchRegisters;
-    type Flash: flash::FlashCommandRegisters + flash::FlashTimingRegisters + mmu::MmuRegisters;
+    type Flash: flash::FlashPort + flash::FlashTimingRegisters + mmu::MmuRegisters;
+    /// The chip's flash driver, which reads the flash through the
+    /// command port the flash owner lends.
+    type FlashReader: flash::FlashReader<Block = <Self::Flash as flash::FlashPort>::Block>;
     type WatchdogParts;
     /// The watchdogs as the bootstrap takes them over.
     type Watchdogs;
@@ -323,7 +326,7 @@ where
     );
     let scratch =
         checked::<B, _>((resources.scratch)().ok_or(flash::FlashFailure::ScratchClaimed.into()));
-    let timing = checked::<B, _>(flash::tune(
+    let timing = checked::<B, _>(flash::tune::<B::FlashReader, _, _, _, _, _>(
         flash::TuningOwners {
             flash: &mut flash,
             clock: &mut clock,

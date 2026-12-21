@@ -336,7 +336,7 @@ impl Facts {
     pub fn device_units(&self) -> Vec<&str> {
         self.devices()
             .into_iter()
-            .filter_map(|device| device.device.as_deref())
+            .map(|device| device.device.as_str())
             .collect()
     }
 
@@ -1112,14 +1112,10 @@ pub(crate) mod tests {
         );
         let psram = s31.device(DeviceRole::Psram).expect("the part's PSRAM");
         assert_eq!(
-            (
-                psram.size_mib,
-                psram.device.as_deref(),
-                psram.attach.clone()
-            ),
+            (psram.size_mib, psram.device.as_str(), psram.attach.clone()),
             (
                 Some(16),
-                Some("devices/ap-octal-psram"),
+                "devices/ap-octal-psram",
                 Attach::CommandPort(CommandPortAttach {
                     port: "MEMSPI3".to_owned(),
                     chip_select: ChipSelect::One,
@@ -1128,21 +1124,20 @@ pub(crate) mod tests {
         );
         let flash = s31.device(DeviceRole::Flash).expect("the module's flash");
         assert_eq!(
-            (
-                flash.size_mib,
-                flash.device.as_deref(),
-                flash.attach.clone()
-            ),
+            (flash.size_mib, flash.device.as_str(), flash.attach.clone()),
             (
                 Some(16),
-                None,
+                "devices/spi-nor-flash",
                 Attach::CommandPort(CommandPortAttach {
                     port: "SPI1".to_owned(),
                     chip_select: ChipSelect::Zero,
                 })
             )
         );
-        assert_eq!(s31.device_units(), ["devices/ap-octal-psram"]);
+        assert_eq!(
+            s31.device_units(),
+            ["devices/ap-octal-psram", "devices/spi-nor-flash"]
+        );
         assert_eq!(
             s31.devices()
                 .iter()
@@ -1334,7 +1329,7 @@ pub(crate) mod tests {
     /// wired.
     fn device(table: &str, role: &str, port: &str, select: u8) -> String {
         format!(
-            "[[{table}.devices]]\nrole = '{role}'\nsize-mib = 2\n\
+            "[[{table}.devices]]\nrole = '{role}'\ndevice = 'D'\nsize-mib = 2\n\
              attach = {{ port = '{port}', chip-select = {select} }}\n"
         )
     }
@@ -1349,6 +1344,16 @@ pub(crate) mod tests {
         ))
         .expect_err("a second PSRAM");
         assert!(error.to_string().contains("second Psram"), "{error}");
+    }
+
+    #[test]
+    fn a_device_names_its_unit() {
+        let error = facts(&format!(
+            "{CHIP}[part]\nname = 'p'\n{}",
+            device("part", "psram", "PORT", 1).replace("device = 'D'\n", "")
+        ))
+        .expect_err("a device without its unit");
+        assert!(error.to_string().contains("device"), "{error}");
     }
 
     #[test]

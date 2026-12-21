@@ -186,11 +186,7 @@ fn facts(
     // shape alone.
     for device in facts.devices() {
         let oer_tools_chip_facts::Attach::CommandPort(attach) = &device.attach;
-        let unit = device
-            .device
-            .as_deref()
-            .map(|unit| oer_tools_registers_shape::device::Device::load(fs, &root.join(unit)))
-            .transpose()?;
+        let unit = oer_tools_registers_shape::device::Device::load(fs, &root.join(&device.device))?;
         model.devices.push(chip_model::FactsDevice {
             port: attach.port.clone(),
             unit,

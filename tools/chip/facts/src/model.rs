@@ -1287,9 +1287,8 @@ pub struct LayerDevice {
     pub role: DeviceRole,
     /// The device's unit: its directory below the checkout
     /// (`devices/<device>`), whose facts the register model reads by this
-    /// path and refuses when they do not load. `None` while the device has
-    /// no unit (the module's flash, until its unit is written).
-    pub device: Option<String>,
+    /// path and refuses when they do not load.
+    pub device: String,
     /// A memory's size in MiB; `None` for a device that is no memory.
     pub size_mib: Option<u32>,
     /// Where the composition wires the device.

@@ -193,6 +193,39 @@ pub struct Transaction<M> {
     pub data: Data,
 }
 
+/// A command port as an operation takes it: one transaction of its mode
+/// run to its end under one wait, its input read after.
+pub trait CommandPort {
+    /// The mode of the transactions the port runs.
+    type Mode;
+    /// The wait one transaction runs under: one bounded poll.
+    type Wait: Copy;
+    /// How the wait ran out.
+    type Exhausted;
+    /// The port after its transaction ended, which reads its input.
+    type Ended<'a>: Input
+    where
+        Self: 'a;
+
+    /// Run `transaction` to its end under `wait`: the port idle, the
+    /// transaction set and started, its end.
+    ///
+    /// # Errors
+    ///
+    /// The wait ran out before the transaction ended.
+    fn transact(
+        &mut self,
+        transaction: &Transaction<Self::Mode>,
+        wait: Self::Wait,
+    ) -> Result<Self::Ended<'_>, Self::Exhausted>;
+}
+
+/// The input of an ended transaction.
+pub trait Input {
+    /// The input data word at `index`.
+    fn word(&self, index: Index<INPUT_WORDS>) -> u32;
+}
+
 /// The chip-select line a device is wired to on its port: one of a
 /// memory controller's command port's two.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

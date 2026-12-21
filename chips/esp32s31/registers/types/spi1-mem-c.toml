@@ -454,8 +454,6 @@ reserved = { mask = 0xfff0000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTE
 
 [[registers.fields]]
 name = "SPI_MEM_USR_COMMAND_VALUE"
-values = [{ name = "QIO_READ", value = 235, sources = ["S31_ROM_FLASH_READ_CODES"] }, { name = "DIO_READ", value = 187, sources = ["S31_ROM_FLASH_READ_CODES"] }, { name = "QOUT_READ", value = 107, sources = ["S31_ROM_FLASH_READ_CODES"] }, { name = "DOUT_READ", value = 59, sources = ["S31_ROM_FLASH_READ_CODES"] }, { name = "FAST_READ", value = 11, sources = ["S31_ROM_FLASH_READ_CODES"] }, { name = "SLOW_READ", value = 3, sources = ["S31_ROM_FLASH_READ_CODES"] }]
-write-values-only = true
 bits = "15:0"
 class = "plain"
 description = "The value of command."
@@ -616,209 +614,15 @@ class = "debug-only"
 description = "For SPI1, address phase apply 4 signals. 1: enable 0: disable. The bit is the same with spi_mem_fread_qio."
 
 [[registers]]
-name = "SPI_MEM_W0"
+name = "SPI_MEM_W%s"
 offset = 0x58
+dim = { count = 16, stride = 0x4 }
 description = "SPI1 memory data buffer0"
 reset = { value = 0x0 }
 data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L731"] }
 
 [[registers.fields]]
-name = "SPI_MEM_BUF0"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W1"
-offset = 0x5c
-description = "SPI1 memory data buffer1"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L743"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF1"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W2"
-offset = 0x60
-description = "SPI1 memory data buffer2"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L755"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF2"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W3"
-offset = 0x64
-description = "SPI1 memory data buffer3"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L767"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF3"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W4"
-offset = 0x68
-description = "SPI1 memory data buffer4"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L779"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF4"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W5"
-offset = 0x6c
-description = "SPI1 memory data buffer5"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L791"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF5"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W6"
-offset = 0x70
-description = "SPI1 memory data buffer6"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L803"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF6"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W7"
-offset = 0x74
-description = "SPI1 memory data buffer7"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L815"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF7"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W8"
-offset = 0x78
-description = "SPI1 memory data buffer8"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L827"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF8"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W9"
-offset = 0x7c
-description = "SPI1 memory data buffer9"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L839"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF9"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W10"
-offset = 0x80
-description = "SPI1 memory data buffer10"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L851"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF10"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W11"
-offset = 0x84
-description = "SPI1 memory data buffer11"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L863"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF11"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W12"
-offset = 0x88
-description = "SPI1 memory data buffer12"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L875"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF12"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W13"
-offset = 0x8c
-description = "SPI1 memory data buffer13"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L887"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF13"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W14"
-offset = 0x90
-description = "SPI1 memory data buffer14"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L899"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF14"
-bits = "31:0"
-class = "hardware-written"
-description = "data buffer"
-
-[[registers]]
-name = "SPI_MEM_W15"
-offset = 0x94
-description = "SPI1 memory data buffer15"
-reset = { value = 0x0 }
-data-port = { sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L911"] }
-
-[[registers.fields]]
-name = "SPI_MEM_BUF15"
+name = "SPI_MEM_BUF"
 bits = "31:0"
 class = "hardware-written"
 description = "data buffer"

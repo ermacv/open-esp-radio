@@ -1354,6 +1354,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-flash"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-spi1-mem-c-block",
+ "oer-chips-esp32s31-knowledge",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-family-boot",
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-drivers-psram"
 version = "0.1.0"
 dependencies = [
@@ -1437,6 +1454,7 @@ dependencies = [
  "oer-chips-esp32s31-ip-memspi2-block",
  "oer-chips-esp32s31-ip-memspi3-block",
  "oer-chips-esp32s31-ip-pmu-block",
+ "oer-chips-esp32s31-ip-spi1-mem-c-block",
  "oer-chips-esp32s31-ip-timg-block",
  "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
@@ -1458,6 +1476,7 @@ dependencies = [
  "oer-portable-bounded",
  "oer-portable-byte-registers",
  "oer-portable-clock",
+ "oer-portable-command-port",
  "oer-portable-diagnostics",
  "oer-portable-hand-over",
  "oer-portable-memory",
@@ -1606,6 +1625,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-spi1-mem-c-block"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-devices-spi-nor-flash-device",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-command-port",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-ip-timg-block"
 version = "0.1.0"
 dependencies = [
@@ -1655,6 +1688,7 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-drivers-brownout",
  "oer-chips-esp32s31-drivers-cpu-clock",
+ "oer-chips-esp32s31-drivers-flash",
  "oer-chips-esp32s31-drivers-psram",
  "oer-chips-esp32s31-drivers-slow-clock",
  "oer-chips-esp32s31-drivers-watchdog",
@@ -1786,6 +1820,7 @@ dependencies = [
  "oer-chips-family-platform-layout",
  "oer-portable-bounded",
  "oer-portable-clock",
+ "oer-portable-command-port",
  "oer-portable-settle",
  "oer-portable-time",
  "oer-portable-time-virtual",
@@ -2001,6 +2036,16 @@ version = "0.1.0"
 dependencies = [
  "oer-devices-ap-octal-psram-device",
  "oer-portable-command-port",
+]
+
+[[package]]
+name = "oer-devices-spi-nor-flash-device"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bounded",
+ "oer-portable-byte-registers",
+ "oer-portable-command-port",
+ "oer-tools-registers-shape",
 ]
 
 [[package]]
