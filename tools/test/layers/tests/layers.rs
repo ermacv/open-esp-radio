@@ -119,6 +119,7 @@ const BELOW_THE_BOUNDARY: &[&str] = &[
     "tools/os/process",
     "tools/os/serial",
     "chips/esp32s31/platform/bootstrap",
+    "chips/esp32s31/drivers/psram",
     "hil/probes/",
 ];
 
@@ -1179,8 +1180,12 @@ const ROLES: &[(&str, Role)] = &[
     ("chips/esp32s31/ip/lp-ana", Role::Ip),
     ("chips/esp32s31/ip/timg", Role::Ip),
     ("chips/esp32s31/ip/lp-wdt", Role::Ip),
+    ("chips/esp32s31/ip/memspi2", Role::Ip),
+    ("chips/esp32s31/ip/memspi3", Role::Ip),
+    ("chips/esp32s31/ip/iomux-mspi-pin", Role::Ip),
     ("chips/esp32s31/testing/models", Role::ChipModels),
     ("chips/esp32s31/drivers/cpu-clock", Role::IpDriver),
+    ("chips/esp32s31/drivers/psram", Role::IpDriver),
     ("chips/esp32s31/drivers/brownout", Role::IpDriver),
     ("chips/esp32s31/drivers/slow-clock", Role::IpDriver),
     ("chips/esp32s31/drivers/watchdog", Role::IpDriver),
@@ -6082,7 +6087,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
     ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Produce::current", PHASE_C),
     ("Produce::register", PHASE_C),
-    ("PsramCommandRegisters::busy", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
@@ -6979,6 +6983,7 @@ const STEP_BY_PLACE: &[(&str, &str)] = &[
     ("chips/family/drivers/", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/aes", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/cpu-clock", BY_UNOWNED_ROWS),
+    ("chips/esp32s31/drivers/psram", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/brownout", BY_UNOWNED_ROWS),
     ("chips/esp32s31/drivers/slow-clock", BY_UNOWNED_ROWS),
     ("chips/esp32s31/ip/", BY_UNOWNED_ROWS),
@@ -9376,6 +9381,12 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "unknown, to read",
     ),
     (
+        "chips/esp32s31/drivers/psram/src/sequence.rs",
+        "unsafe_code",
+        1,
+        "the PSRAM's driver lends the bytes it mapped, once",
+    ),
+    (
         "chips/esp32s31/hal/src/lib.rs",
         "clippy::cast_possible_truncation",
         1,
@@ -9476,12 +9487,6 @@ const SILENCED: &[(&str, &str, usize, &str)] = &[
         "dead_code",
         11,
         "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition",
-    ),
-    (
-        "chips/esp32s31/hal/src/system/boot/psram.rs",
-        "unsafe_code",
-        1,
-        "the consumed HAL partition owns this PSRAM mapping",
     ),
     (
         "chips/esp32s31/hal/src/system/cores.rs",
@@ -12332,6 +12337,9 @@ mod pac_authority {
     /// clocks' partitions over the register journal (a dev-dependency; its
     /// code names no PAC item).
     const WATCHDOG: &str = "chips/esp32s31/drivers/watchdog";
+    /// The PSRAM's driver: its tests place its blocks' partitions over the
+    /// register journal (a dev-dependency; its code names no PAC item).
+    const PSRAM: &str = "chips/esp32s31/drivers/psram";
     const PAC: &str = "oer-chips-esp32s31-pac";
 
     fn inspect(
@@ -12366,7 +12374,7 @@ mod pac_authority {
                             super::role(owner),
                             Some(super::Role::Ip | super::Role::ChipModels)
                         )
-                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG)
+                        || (matches!(owner, CPU_CLOCK | BROWNOUT | SLOW_CLOCK | WATCHDOG | PSRAM)
                             && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));

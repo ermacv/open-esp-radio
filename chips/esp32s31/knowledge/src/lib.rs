@@ -4,6 +4,9 @@
 //! - [`ieee802154`]: the IEEE 802.15.4 receive sensitivity and RSSI
 //!   compensation.
 //! - [`tx_power`]: the BTBB provider's transmit-power levels.
+//! - [`memory`]: the memory map's MMU windows and the MMU's page, rendered
+//!   from the chip facts by the build recipe, read by the HAL and the
+//!   PSRAM controller's IP block.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -24,6 +27,12 @@ pub mod modem_clock;
 pub mod ieee802154;
 
 pub mod tx_power;
+
+/// The flash and PSRAM MMU windows, each its virtual addresses, and the
+/// MMU's page, rendered from the chip facts by the build recipe.
+pub mod memory {
+    include!(concat!(env!("OUT_DIR"), "/memory.rs"));
+}
 
 #[cfg(test)]
 extern crate std;

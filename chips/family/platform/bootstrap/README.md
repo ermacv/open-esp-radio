@@ -41,12 +41,13 @@ which leave the data cache and its PSRAM lines as they are,
 and disables RTC immediately before the jump. Staging precedes flash tuning.
 All waits keep their existing bounds under the same boot budget.
 
-The PSRAM driver owns its HAL controller/MMU adapter. Success returns a
-private-constructor affine `MappedPsram<R>`; failure retains that same owner.
-The chip adapter fixes its physical MMU window. Only consuming the successful
-witness for the fixed HAL owner lends a static mutable slice, retiring every
-remap authority first. Copyable range observations grant no loan. Staging
-retains the payload loan through publication and handoff.
+The PSRAM is the chip's driver (on the S31, `drivers/psram` on the PSRAM's
+IP blocks), called by the binding's `BootProfile::psram`, which returns the
+PSRAM's bytes, lent once. The family's `psram::map` alone makes the affine
+`MappedPsram<R>`; failure retains that same owner. The driver's adapter fixes
+its physical MMU window, and the driver retires the MMU's owner before it
+lends the slice. Copyable range observations grant no loan. Staging retains
+the payload loan through publication and handoff.
 
 The S31 slow clock is measured by the chip's driver (`drivers/slow-clock`
 on timer group zero's frequency counter, `ip/timg`, and its target word,
@@ -65,10 +66,10 @@ The analog bus is a device of the runner (`BootProfile::AnalogBus`, the
 family's `analog::AnalogBus`): the runner owns it off. For the brownout's
 threshold it switches the bus on and lends it on, by `&mut`, for that
 statement; the chip's binding lends the brownout's driver the master from
-it. To the PSRAM bring-up it lends the bus off; the bring-up
-switches it on for the memory PLL owner's one write, the PLL's analog
-settings before the PLL is powered (`MemoryClockRegisters::set_memory_pll_analog`,
-the values the chip's), so the bus is off for the rest of the PSRAM start.
+it. To the PSRAM's driver it lends the bus off; the driver
+switches it on for its one write, the memory PLL's analog setting before the
+PLL is powered (the value the binding's profile carries), so the bus is off
+for the rest of the PSRAM start.
 The bus's end switches it off. No user switches the bus on.
 
 All executable bootstrap code and ordinary constants stay in internal SRAM,

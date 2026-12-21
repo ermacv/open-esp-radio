@@ -109,12 +109,13 @@ IP devices privately and implements only the family's read/publish adoption
 port over their read atoms, with no CPU-clock programming port. PSRAM controller, cache and MMU owners are retired.
 Refused console and core-control installation keep their existing reason names.
 
-The PSRAM driver owns the controller/MMU adapter and returns affine
-`MappedPsram<PsramRegisters>`. Its physical window comes from the HAL adapter,
-not a caller-supplied range. `PsramRegisters::into_region` consumes that exact
-witness, retires remap authority and creates the one static mutable slice;
-the HAL performs no PSRAM bring-up. Chip UI twins reject repeated loans,
-remapping after a loan and foreign ranges or owners.
+The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
+devices (`PsramParts`: the cache's controller, the command port, the pads and
+the PSRAM MMU, each of its IP block), and the PSRAM's driver
+(`chips/esp32s31/drivers/psram`) brings the PSRAM up, maps it and lends its
+bytes once. The flash and PSRAM windows and the MMU's page are the chip
+knowledge's render of the facts (`oer-chips-esp32s31-knowledge`'s
+`memory`), which the HAL's `system::memory::map` gives as layout regions.
 
 The watchdog owners retain both timer groups' clock/reset words. Runtime
 startup selects XTAL and enables TIMG0 T0 through a private watchdog operation

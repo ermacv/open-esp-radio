@@ -1368,7 +1368,12 @@ registers = ["SPI_MEM_CMD", "SPI_MEM_ADDR", "SPI_MEM_CTRL", "SPI_MEM_CLOCK", "SP
 [[partitions.parts]]
 name = "Memspi2Psram"
 instance = "MEMSPI2"
-registers = ["CTRL1", "CACHE_FCTRL", "CACHE_SCTRL", "SRAM_CMD", "SRAM_DRD_CMD", "SRAM_DWR_CMD", "SRAM_CLK", "SMEM_DDR", "TIMING_CALI", "SMEM_TIMING_CALI", "SMEM_AC", "MMU_ITEM_CONTENT", "MMU_ITEM_INDEX"]
+registers = ["CTRL1", "CACHE_FCTRL", "CACHE_SCTRL", "SRAM_CMD", "SRAM_DRD_CMD", "SRAM_DWR_CMD", "SRAM_CLK", "SMEM_DDR", "TIMING_CALI", "SMEM_TIMING_CALI", "SMEM_AC"]
+
+[[partitions.parts]]
+name = "Memspi2PsramMmu"
+instance = "MEMSPI2"
+registers = ["MMU_ITEM_CONTENT", "MMU_ITEM_INDEX"]
 
 [[partitions.parts]]
 name = "Memspi3Psram"

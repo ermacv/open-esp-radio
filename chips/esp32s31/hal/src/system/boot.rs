@@ -2,7 +2,7 @@
 //! LP-fast, brownout and TRNG profiles live in `oer-chips-esp32s31-platform-bootstrap`.
 //! The remaining facts for the `oer-chips-family-boot` sequences are:
 //! the CPU clock profiles, the flash read commands and timing candidates,
-//! the octal PSRAM's profile, the named boot waits and the boot budget below
+//! the named boot waits and the boot budget below
 //! the RTC watchdog the bootloader armed.
 //!
 //! Every bound below is checked against the budget when the crate compiles.
@@ -14,7 +14,6 @@ mod cache;
 mod clock;
 mod flash;
 mod interim;
-mod psram;
 mod soc;
 
 pub use analog_clock::{
@@ -26,21 +25,30 @@ pub use clock::{
     SLOWEST_CPU, XTAL_HZ,
 };
 pub use flash::{FlashRegisters, FlashTimingCandidate, FlashTimingWords};
-pub use interim::{ActivePlls, BootClockTree};
+pub use interim::BootClockTree;
 pub use oer_chips_family_boot::{
     BootFailure,
     cache::{CacheGeometry, SuspendWaits},
     flash::{FlashGeometry, TuningWaits},
     mmu::MmuWindow,
-    psram::{OctalPsramProfile, PsramWaits},
     wait::{BootBudget, BootDeadline, BootWait},
 };
-pub use psram::PsramRegisters;
 pub use soc::Soc;
+
+/// The PSRAM's devices as the root hands them to the bootstrap: the
+/// cache's controller, the command port and the pads, which the PSRAM's
+/// driver is lent, and the PSRAM MMU, which it takes and retires with its
+/// loan of the PSRAM's bytes.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct PsramParts {
+    pub controller: oer_chips_esp32s31_ip_memspi2::PsramController,
+    pub port: oer_chips_esp32s31_ip_memspi3::PsramCommandPort,
+    pub pads: oer_chips_esp32s31_ip_iomux_mspi_pin::PsramPads,
+    pub mmu: oer_chips_esp32s31_ip_memspi2::PsramMmu,
+}
 
 use oer_chips_esp32s31_ip_hp_sys_clkrst::{BusDividers, CpuRoot, MemDivider};
 use oer_chips_esp32s31_ip_lp_aon_clkrst::CpllDividers;
-use oer_chips_esp32s31_ip_pmu::PsramSupplyLevel;
 use oer_portable_bounded::bits::U32;
 use oer_portable_time::Duration;
 
@@ -63,22 +71,6 @@ pub const FLASH_MMU_WINDOW: MmuWindow = MmuWindow {
     first_entry: 0,
     entries: oer_chips_esp32s31_pac::spi_mem_c::MMU_ENTRIES as u16,
     physical_pages: oer_chips_esp32s31_pac::spi_mem_c::mmu_item_content::PADDR_MAX + 1,
-};
-
-/// The PSRAM MMU's window: MMU pages from `[memory] psram-window`'s origin, 1024 entries of
-/// the PSRAM controller's table, each naming one of 1024 physical pages
-/// (its 10-bit page field).
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/soc/esp32s31/include/soc/ext_mem_defs.h:19,76,85,94`
-/// (`SOC_MMU_PAGE_SIZE`, `SOC_MMU_PSRAM_VALID_VAL_MASK` 0x3ff,
-/// `SOC_MMU_ENTRY_NUM`, `SOC_MMU_PSRAM_VADDR_BASE`).
-pub const PSRAM_MMU_WINDOW: MmuWindow = MmuWindow {
-    virtual_base: crate::system::memory::map::PSRAM_WINDOW.origin(),
-    page_bytes: crate::system::memory::map::MMU_PAGE_BYTES,
-    first_entry: 0,
-    entries: oer_chips_esp32s31_pac::spi_mem_s::MMU_ENTRIES as u16,
-    physical_pages: oer_chips_esp32s31_pac::spi_mem_s::mmu_item_content::PADDR_MAX + 1,
 };
 
 /// The CPU PLL's rate.
@@ -376,82 +368,6 @@ pub const FLASH_TIMING_CANDIDATES: [FlashTimingCandidate; 12] = [
     candidate::<2, 2, 4>(),
     candidate::<2, 1, 4>(),
 ];
-
-/// The PSRAM PHY supply's level, in millivolts.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hw_support/port/esp32s31/Kconfig.ldo:21-33`
-/// (`ESP_LDO_VOLTAGE_PSRAM_DOMAIN`, default 1800 mV).
-pub const PSRAM_SUPPLY_MV: u32 = 1800;
-
-/// The external LDO's reference and multiplier codes nearest `millivolts`:
-/// `vout = vref × (4 + mul) / 4 × 20`, `vref` 10 + dref below 9, else
-/// 20 + 2 × (dref − 9); the first closest pair in order.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_hal_pmu/esp32s31/include/hal/ldo_ll.h:61-94`
-/// (`ldo_ll_voltage_to_dref_mul`, without eFuse calibration).
-pub const fn psram_supply_level(millivolts: u32) -> PsramSupplyLevel {
-    use oer_portable_bounded::Index;
-    let mut best = u32::MAX;
-    let mut level = (Index::<16>::constant::<0>(), Index::<8>::constant::<0>());
-    // Each loop runs while its counter is a code of its field: the bound is
-    // the loop's own condition.
-    let mut code: u32 = 0;
-    while let Ok(dref) = Index::<16>::new(code as usize) {
-        let vref_20 = if code < 9 {
-            10 + code
-        } else {
-            20 + (code - 9) * 2
-        };
-        let mut step: u32 = 0;
-        while let Ok(mul) = Index::<8>::new(step as usize) {
-            let vout = vref_20 * 1000 * (4000 + step * 1000);
-            let diff = (millivolts * 80_000).abs_diff(vout);
-            if diff < best {
-                best = diff;
-                level = (dref, mul);
-            }
-            step += 1;
-        }
-        code += 1;
-    }
-    PsramSupplyLevel {
-        dref: U32::affine::<1, 0, 16>(level.0),
-        mul: U32::affine::<1, 0, 8>(level.1),
-    }
-}
-
-/// The memory PLL's rate, the PSRAM controllers' source.
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:60-61`
-/// (`AP_OCT_PSRAM_MPLL_DEFAULT_FREQ_MHZ` 500 at 250 MHz).
-pub const MPLL_HZ: u32 = 500_000_000;
-
-/// The octal PSRAM's clock.
-pub const PSRAM_HZ: u32 = 250_000_000;
-
-/// The board's octal PSRAM at 250 MHz, of `size` bytes (the module's).
-///
-/// SOURCE: ESP-IDF 4d80c1b2
-/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:33-38` (250 MHz:
-/// read latency 6, write latency 3). The chip select's timing, the cache's
-/// and the mode registers' dummy lengths are the port's
-/// (`boot/psram.rs`).
-pub const fn octal_psram(size: u32) -> OctalPsramProfile<PsramSupplyLevel> {
-    OctalPsramProfile {
-        supply: psram_supply_level(PSRAM_SUPPLY_MV),
-        divider: (MPLL_HZ / PSRAM_HZ) as u8,
-        read_latency: 6,
-        write_latency: 3,
-        size,
-    }
-}
-
-const _: () = if !(MPLL_HZ.is_multiple_of(PSRAM_HZ) && MPLL_HZ / PSRAM_HZ <= u8::MAX as u32) {
-    panic!("the PSRAM clock divides the memory PLL's")
-};
 
 const _: () = {
     let budget = BOOT_BUDGET;

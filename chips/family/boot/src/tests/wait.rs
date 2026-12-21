@@ -53,6 +53,44 @@ fn a_ready_wait_returns_at_its_first_attempt() {
 }
 
 #[test]
+fn a_carried_state_is_each_next_attempt_s_own_until_one_advances_it() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    // Each refusal gives back the state it was handed, one more: the next
+    // attempt takes exactly that.
+    let mut seen = std::vec::Vec::new();
+    let value = deadline.carry(WAIT, 0_u32, |state| {
+        seen.push(state);
+        if state == 3 {
+            Ok("advanced")
+        } else {
+            Err(state + 1)
+        }
+    });
+    assert_eq!(value, Ok("advanced"));
+    assert_eq!(seen, [0, 1, 2, 3]);
+}
+
+#[test]
+fn a_carried_state_never_advanced_fails_as_a_poll_does() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    let deadline = BootDeadline::start(&clock, budget(1_000));
+    let start = virtual_clock.now();
+    let value = deadline.carry(WAIT, (), Err::<(), ()>);
+    assert_eq!(value, Err(WaitFailure::TimedOut("test-wait")));
+    let waited = virtual_clock.now().saturating_duration_since(start);
+    assert!(waited >= WAIT.bound(), "{waited:?}");
+    assert!(waited < Duration::from_micros(60), "{waited:?}");
+    let short = BootDeadline::start(&clock, budget(20));
+    assert_eq!(
+        short.carry(WAIT, (), Err::<(), ()>),
+        Err(WaitFailure::DeadlineExceeded("test-wait"))
+    );
+}
+
+#[test]
 fn a_wait_past_its_bound_fails_with_its_name() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);

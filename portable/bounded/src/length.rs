@@ -64,6 +64,23 @@ impl<const MAX: usize> Length<MAX> {
         u16::from_be_bytes([high, low])
     }
 
+    /// The length as a 32-bit count. It is lossless: a maximum past
+    /// `u32::MAX` refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_portable_bounded::Length::<{ 1 << 32 }>::ZERO.to_u32();
+    /// ```
+    pub const fn to_u32(self) -> u32 {
+        const {
+            if MAX > u32::MAX as usize {
+                panic!("every length up to the maximum is a 32-bit count");
+            }
+        };
+        // `self.0 <= MAX <= u32::MAX`: the four low octets are the whole value.
+        let [.., b3, b2, b1, b0] = self.0.to_be_bytes();
+        u32::from_be_bytes([b3, b2, b1, b0])
+    }
+
     /// The length as an 8-bit count. It is lossless: a maximum past
     /// `u8::MAX` refuses to build.
     ///

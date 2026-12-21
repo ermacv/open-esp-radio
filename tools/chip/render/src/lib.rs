@@ -150,9 +150,9 @@ pub fn flash_image(facts: &Facts) -> Result<(String, String)> {
     ))
 }
 
-/// The memory map's windows the HAL maps and checks addresses against, and
-/// the MMU's page: `[memory] flash-xip`, `[memory] psram-window` and
-/// `[staged] mmu-page-bytes`.
+/// The memory map's windows the MMUs map, and the MMU's page:
+/// `[memory] flash-xip`, `[memory] psram-window` and `[staged]
+/// mmu-page-bytes`, each window its virtual addresses as a range.
 pub fn memory_map(facts: &Facts) -> Result<String> {
     let memory = facts
         .memory
@@ -168,13 +168,13 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
     Ok(format!(
         "// Generated from the chip facts; edit the facts.\n\
          /// `[memory] flash-xip`: the flash MMU's window.\n\
-         pub const FLASH_XIP: oer_chips_family_platform_layout::Region = {};\n\
+         pub const FLASH_XIP: core::ops::Range<u32> = {};\n\
          /// `[memory] psram-window`: the PSRAM MMU's window.\n\
-         pub const PSRAM_WINDOW: oer_chips_family_platform_layout::Region = {};\n\
+         pub const PSRAM_WINDOW: core::ops::Range<u32> = {};\n\
          /// `[staged] mmu-page-bytes`: the page of the MMU that maps both.\n\
          pub const MMU_PAGE_BYTES: u32 = {:#x};\n",
-        region(memory.flash_xip),
-        region(window),
+        range(memory.flash_xip),
+        range(window),
         staged.mmu_page_bytes,
     ))
 }
@@ -185,6 +185,12 @@ fn region(region: Region) -> String {
         region.origin(),
         region.length()
     )
+}
+
+/// A region's virtual addresses as a range: its end fits 32 bits, as the
+/// facts' region proves.
+fn range(region: Region) -> String {
+    format!("{:#010x}..{:#010x}", region.origin(), region.end())
 }
 
 /// What the shared linker scripts align to, each value its owner's fact
@@ -676,8 +682,8 @@ mod tests {
         facts.staged.as_mut().unwrap().mmu_page_bytes = 0x8000;
         let rust = memory_map(&facts).unwrap();
         for wanted in [
-            "pub const FLASH_XIP: oer_chips_family_platform_layout::Region = const { oer_chips_family_platform_layout::Region::new(0x10000000, 0x01000000)",
-            "pub const PSRAM_WINDOW: oer_chips_family_platform_layout::Region = const { oer_chips_family_platform_layout::Region::new(0x20000000, 0x02000000)",
+            "pub const FLASH_XIP: core::ops::Range<u32> = 0x10000000..0x11000000;",
+            "pub const PSRAM_WINDOW: core::ops::Range<u32> = 0x20000000..0x22000000;",
             "pub const MMU_PAGE_BYTES: u32 = 0x8000;",
         ] {
             assert!(rust.contains(wanted), "{wanted}\n{rust}");

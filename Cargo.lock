@@ -1354,6 +1354,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-drivers-psram"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-ip-hp-alive-sys",
+ "oer-chips-esp32s31-ip-hp-sys-clkrst",
+ "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-ip-iomux-mspi-pin",
+ "oer-chips-esp32s31-ip-memspi2",
+ "oer-chips-esp32s31-ip-memspi3",
+ "oer-chips-esp32s31-ip-pmu",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-chips-family-boot",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-clock",
+ "oer-portable-mmio",
+ "oer-portable-time",
+ "oer-portable-time-virtual",
+ "oer-tools-test-journal",
+ "oer-tools-test-ui-cases",
+ "tempfile",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-drivers-slow-clock"
 version = "0.1.0"
 dependencies = [
@@ -1400,9 +1425,12 @@ dependencies = [
  "oer-chips-esp32s31-ip-hp-alive-sys",
  "oer-chips-esp32s31-ip-hp-sys-clkrst",
  "oer-chips-esp32s31-ip-i2c-ana-mst",
+ "oer-chips-esp32s31-ip-iomux-mspi-pin",
  "oer-chips-esp32s31-ip-lp-ana",
  "oer-chips-esp32s31-ip-lp-aon-clkrst",
  "oer-chips-esp32s31-ip-lp-wdt",
+ "oer-chips-esp32s31-ip-memspi2",
+ "oer-chips-esp32s31-ip-memspi3",
  "oer-chips-esp32s31-ip-pmu",
  "oer-chips-esp32s31-ip-timg",
  "oer-chips-esp32s31-knowledge",
@@ -1442,7 +1470,6 @@ dependencies = [
  "pin-project",
  "serde_json",
  "static_cell",
- "tempfile",
 ]
 
 [[package]]
@@ -1483,6 +1510,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-iomux-mspi-pin"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-ip-lp-ana"
 version = "0.1.0"
 dependencies = [
@@ -1502,6 +1541,31 @@ dependencies = [
 
 [[package]]
 name = "oer-chips-esp32s31-ip-lp-wdt"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-memspi2"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-knowledge",
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-memspi3"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",
@@ -1538,6 +1602,8 @@ name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-tools-chip-facts",
+ "oer-tools-chip-render",
 ]
 
 [[package]]
@@ -1568,6 +1634,7 @@ version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-drivers-brownout",
  "oer-chips-esp32s31-drivers-cpu-clock",
+ "oer-chips-esp32s31-drivers-psram",
  "oer-chips-esp32s31-drivers-slow-clock",
  "oer-chips-esp32s31-drivers-watchdog",
  "oer-chips-esp32s31-hal",

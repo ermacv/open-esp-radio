@@ -1,5 +1,6 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_chips_esp32s31_drivers_cpu_clock as cpu_clock;
+use oer_chips_esp32s31_drivers_psram as psram;
 use oer_chips_esp32s31_drivers_watchdog as watchdog;
 use oer_chips_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag},
@@ -39,11 +40,11 @@ impl BootProfile for S31 {
     type Brownout = oer_chips_esp32s31_drivers_brownout::BrownoutDetector;
     type AnalogBus = boot::AnalogBus;
     type LpFast = boot::LpFastClock;
-    // The interim adapters of tasks/711 slice 1: the flash's and the
-    // PSRAM's slices remove them.
+    // The interim adapter of tasks/711 slice 1: the flash's slice removes
+    // it.
     type Clock = boot::BootClockTree;
-    type Active = boot::ActivePlls;
-    type Psram = boot::PsramRegisters;
+    type Active = oer_chips_esp32s31_ip_pmu::ActivePower<oer_chips_esp32s31_ip_pmu::Plls>;
+    type Psram = boot::PsramParts;
     type Cache = boot::CacheRegisters;
     type Flash = boot::FlashRegisters;
     type WatchdogParts = WatchdogParts;
@@ -58,7 +59,6 @@ impl BootProfile for S31 {
         oer_portable_bounded::bits::U32<5>,
         oer_portable_bounded::bits::U32<9>,
     > = super::ENTROPY;
-    const PSRAM_WAITS: boot::PsramWaits = super::PSRAM_WAITS;
     const CACHE: boot::CacheGeometry<boot::CacheMap> = boot::CACHE_GEOMETRY;
     const CACHE_SYNC: boot::BootWait = boot::CACHE_SYNC;
     const TUNING_WAITS: boot::TuningWaits = boot::TUNING_WAITS;
@@ -66,11 +66,6 @@ impl BootProfile for S31 {
 
     fn timings() -> &'static [boot::FlashTimingCandidate] {
         &boot::FLASH_TIMING_CANDIDATES
-    }
-    fn psram_profile(
-        size: u32,
-    ) -> boot::OctalPsramProfile<oer_chips_esp32s31_ip_pmu::PsramSupplyLevel> {
-        boot::octal_psram(size)
     }
     fn flash_geometry(capacity: u32) -> boot::FlashGeometry {
         boot::flash_geometry(capacity)
@@ -147,7 +142,7 @@ impl BootProfile for S31 {
                 divider: &mut clock.divider,
                 gates: &mut clock.gates,
                 power: &mut clock.power,
-                active: &mut active.0,
+                active,
             },
             profile.root,
             profile.dividers,
@@ -172,9 +167,38 @@ impl BootProfile for S31 {
     ) -> Result<(), oer_chips_family_boot::BootFailure> {
         super::apply_brownout(owner, bus, deadline)
     }
-    fn loan_psram(
-        mapped: oer_chips_family_boot::psram::MappedPsram<boot::PsramRegisters>,
-    ) -> &'static mut [u8] {
-        boot::PsramRegisters::into_region(mapped)
+    fn psram(
+        parts: boot::PsramParts,
+        clock: &mut Self::Clock,
+        analog: &mut Self::AnalogBus,
+        active: &mut Self::Active,
+        cache: &mut Self::Cache,
+        deadline: &boot::BootDeadline<'_, Self::Monotonic>,
+    ) -> Result<&'static mut [u8], oer_chips_family_boot::BootFailure> {
+        let boot::PsramParts {
+            mut controller,
+            mut port,
+            mut pads,
+            mmu,
+        } = parts;
+        psram::bring_up(
+            psram::PsramDevices {
+                clocks: &mut clock.clocks,
+                power: &mut clock.power,
+                gates: &mut clock.gates,
+                active,
+                analog,
+                controller: &mut controller,
+                port: &mut port,
+                pads: &mut pads,
+            },
+            mmu,
+            cache,
+            Self::CACHE,
+            super::PSRAM,
+            super::PSRAM_WAITS,
+            deadline,
+        )
+        .map_err(|not_mapped| super::psram_failure(not_mapped.failure()))
     }
 }

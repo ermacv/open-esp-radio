@@ -70,3 +70,17 @@ fn a_length_is_its_16_and_8_bit_count() {
     }
     assert_eq!(Length::<3>::constant::<3>().to_u8(), 3);
 }
+
+#[test]
+fn a_length_is_its_32_bit_count() {
+    for length in [0, 1, 0xffff, 0x1_0000, 0x0400_0000] {
+        let admitted = Length::<0x0400_0000>::new(length).unwrap();
+        assert_eq!(usize::try_from(admitted.to_u32()).unwrap(), length);
+    }
+    assert_eq!(
+        Length::<{ u32::MAX as usize }>::new(u32::MAX as usize)
+            .unwrap()
+            .to_u32(),
+        u32::MAX
+    );
+}

@@ -12,6 +12,9 @@
 //!   measurements, the PBUS table memory, the temperature sensor) and the
 //!   router of a run's accesses to them, read by the HAL, the PHY and
 //!   the vendor's runs.
+//! - [`psram_command_port`]: the PSRAM behind `MEMSPI3`'s command port,
+//!   its mode registers and transactions, read by the port's IP block and
+//!   the PSRAM's driver.
 //! - [`regions`]: the journal's region of each PAC instance a test places.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -30,4 +33,5 @@ pub mod analog_bus;
 pub mod counter;
 pub mod host_idle;
 pub mod phy;
+pub mod psram_command_port;
 pub mod regions;

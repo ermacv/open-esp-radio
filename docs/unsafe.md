@@ -102,7 +102,7 @@ gives the cell to one context at a time; a `SAFETY:` comment at each access name
 the state that holds it.
 
 Memory operations move into `oer-portable-memory`, architectural instructions into
-`oer-portable-riscv`, and PSRAM slice creation into its HAL owner. Their unsafe counts
+`oer-portable-riscv`, and PSRAM slice creation into the PSRAM's driver. Their unsafe counts
 may grow only by the relocated operations while the branch total falls and
 no calling crate's count grows. Runtime panic counts never increase. Image
 panic budgets report counts and sites without gating builds; zero reachable
@@ -161,6 +161,7 @@ Below it are, by directory (`/` ends a domain), for the S31 workspace:
 | The hot-code attribute | `portable/hot` |
 | The host's operating-system bindings | `tools/os/process`, `tools/os/serial` |
 | Bootstrap and probe images | `chips/esp32s31/platform/bootstrap/`, `hil/probes/` |
+| The loan of the PSRAM's bytes | `chips/esp32s31/drivers/psram` |
 
 `oer-chips-family-platform-executor`'s `level::place` holds a level task's place and every
 operation on it, each naming who may call it: its stage (`Empty`, `Start`,
@@ -828,15 +829,20 @@ needs:
 - Each board implements `AdoptsBootstrapMapping` for its PSRAM.
 - The bootstrap places the packed stage two and the flash tuning reference in
   its own read-only flash sections.
-- The family PSRAM driver owns the reset root's controller/MMU adapter while
-  running cold bring-up. Only success creates `MappedPsram<R>`, with private
-  fields and the same owner; failure retains it in `PsramError<R>`. The chip's
-  `PsramMemory` adapter fixes the MMU window, so caller-supplied geometry cannot
-  authorize a slice at an arbitrary address. The HAL's
-  `PsramRegisters::into_region` consumes the witness for its exact fixed owner
-  and retires remap authority before creating one `&'static mut [u8]`, at the
-  same single unsafe site. Observed ranges and other owners cannot authorize
-  that loan. Chip UI twins check these ownership boundaries. The safe `stage`
+- The PSRAM's driver (`oer-chips-esp32s31-drivers-psram`) takes the reset
+  root's PSRAM MMU (`PsramMmu`, its one fixed-place owner) by value and runs
+  the cold bring-up over the devices it is lent. The family's `psram::map`
+  alone creates `MappedPsram<R>`, with private fields and the same owner;
+  failure retains it in `PsramError<R>`, and the driver gives it back in
+  `NotMapped`. The driver's private `PsramMemory` adapter fixes the MMU
+  window (the chip facts' rendered base, the PAC's entries and page field),
+  so caller-supplied geometry cannot authorize a slice at an arbitrary
+  address. Its `bring_up` consumes the witness, retires the MMU's owner and
+  creates one `&'static mut [u8]`, at its single unsafe site; no public
+  function makes a slice from a witness. Observed ranges and other owners
+  cannot authorize that loan. Chip UI twins
+  (`chips/esp32s31/drivers/psram/tests/chip-ui`) check these ownership
+  boundaries. The safe `stage`
   uses slice offsets, checked ranges and volatile borrowed probe/CRC accesses,
   returning typed errors.
   Its `Staged` result retains the exclusive payload loan through publication

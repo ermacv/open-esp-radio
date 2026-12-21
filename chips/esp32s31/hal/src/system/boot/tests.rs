@@ -2,7 +2,7 @@ use oer_portable_time::Duration;
 
 use super::{
     BOOT_BUDGET, BOOTLOADER_RTC_WATCHDOG, ClockRates, CpuProfile, CpuRoot, FLASH_TIMING_CANDIDATES,
-    MAX_MEM_HZ, MemDivider, octal_psram, psram_supply_level,
+    MAX_MEM_HZ, MemDivider,
 };
 
 #[test]
@@ -47,21 +47,6 @@ fn both_profiles_share_the_cpll_so_switching_never_recalibrates_it() {
 fn the_boot_leaves_the_bootloader_most_of_its_rtc_watchdog() {
     let left = BOOTLOADER_RTC_WATCHDOG.saturating_sub(BOOT_BUDGET.duration());
     assert!(left >= Duration::from_secs(5), "{left:?}");
-}
-
-#[test]
-fn the_psram_supply_is_the_ldo_codes_that_give_exactly_1800_mv() {
-    let level = psram_supply_level(1800);
-    assert_eq!((level.dref.get(), level.mul.get()), (6, 5));
-    // vref 16 (10 + 6) with mul 5: the formula gives 1800 mV exactly.
-    assert_eq!((10 + 6) * (4 + 5) * 1000 * 1000, 1800 * 80_000);
-}
-
-#[test]
-fn the_octal_psram_divides_the_500_mhz_memory_pll_by_two() {
-    let profile = octal_psram(16 * 1024 * 1024);
-    assert_eq!(profile.divider, 2);
-    assert_eq!(profile.size, 16 * 1024 * 1024);
 }
 
 #[test]

@@ -54,6 +54,9 @@ oer-chips-esp32s31-ip-i2c-ana-mst = { path = "../ip/i2c-ana-mst" }
 oer-chips-esp32s31-ip-lp-ana = { path = "../ip/lp-ana" }
 oer-chips-esp32s31-ip-lp-wdt = { path = "../ip/lp-wdt" }
 oer-chips-esp32s31-ip-timg = { path = "../ip/timg" }
+oer-chips-esp32s31-ip-memspi2 = { path = "../ip/memspi2" }
+oer-chips-esp32s31-ip-memspi3 = { path = "../ip/memspi3" }
+oer-chips-esp32s31-ip-iomux-mspi-pin = { path = "../ip/iomux-mspi-pin" }
 oer-chips-family-radio-coex = { path = "../../family/radio/coex" }
 oer-chips-family-radio-modem-clock = { path = "../../family/radio/modem-clock" }
 oer-protocols-radio-coex = { path = "../../../protocols/radio/coex" }
@@ -80,7 +83,6 @@ oer-tools-test-journal = { path = "../../../tools/test/journal" }
 oer-portable-address-space = { path = "../../../portable/address-space" }
 oer-chips-esp32s31-testing-models = { path = "../testing/models" }
 serde_json = "=1.0.157"
-tempfile = "=3.27.0"
 
 [lints]
 workspace = true
