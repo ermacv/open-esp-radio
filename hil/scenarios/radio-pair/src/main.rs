@@ -289,12 +289,18 @@ const RESTORE: [Case; 1] = [Case {
     run: restore_fields::restore_fields,
 }];
 
-/// TRIAL (tasks/701, the third trial): the case of the sender built with
+/// TRIAL (tasks/701, the third trial): the cases of the sender built with
 /// `linked-chain`.
-const LINKED: [Case; 1] = [Case {
-    name: "linked-chain",
-    run: linked_chain::linked_chain,
-}];
+const LINKED: [Case; 2] = [
+    Case {
+        name: "linked-chain",
+        run: linked_chain::linked_chain,
+    },
+    Case {
+        name: "linked-aggregate",
+        run: linked_chain::linked_aggregate,
+    },
+];
 
 /// The scenario's cases by the receiver's build.
 const GROUPS: [oer_tools_hil_harness::Group; 5] = [

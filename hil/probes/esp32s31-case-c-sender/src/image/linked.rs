@@ -3,7 +3,8 @@
 //! receiver through the book's port (`TxPort`) over the HAL's transmit
 //! device on queue one. The buffers and their descriptors are one placed
 //! value, claimed once; the book holds up to [`CHAIN`] laid frames, one a
-//! buffer; each is sent as a single, its end awaited and settled through
+//! buffer; they are sent as singles or, for [`service::To::Aggregated`],
+//! all that wait as one HT A-MPDU, the end awaited and settled through
 //! the port. The probe's policy is the engine's here: the frame [`KEPT`]
 //! is kept once, whatever its status, and goes again with Retry; the
 //! frame [`WITHDRAWN`] is withdrawn from the first set of waiting frames;
@@ -17,17 +18,23 @@ use oer_chips_esp32s31_hal::radio::ieee80211::dma::transmit::device::{
 };
 use oer_chips_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_chips_esp32s31_hal::radio::ieee80211::registers::{Chip, MacTxProgram};
+use oer_chips_esp32s31_hal::radio::ieee80211::registers::{GuardInterval, HtChannelWidth};
 use oer_chips_esp32s31_hal::radio::ieee80211::tx_queue::{
     Queue0, Queue1, Queue2, Queue3, TxIdle, TxQueues, TxStopReset,
 };
 use oer_chips_esp32s31_hal::system::owner::RadioAccess;
-use oer_chips_esp32s31_hal::types::{MacLegacyTxProgram, MacTxAbortCause};
+use oer_chips_esp32s31_hal::types::{
+    MacHtMcs, MacHtProtectionSpacing, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram,
+    MacInterface, MacLegacyRate, MacLegacyTxProgram, MacTxAbortCause, MacTxControlFrame,
+    MacTxProtection, MacTxop,
+};
 use oer_chips_family_radio_ieee80211_transmit_book::{AirNow, Book, Chain, Device, OnAir, Port};
 use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::Occupied;
 use oer_protocols_ieee80211_contracts_port::trial::{
     Delivery, Joins, Ppdu, Published, Settlement, TxPort, Withdrawn,
 };
+use oer_protocols_ieee80211_wire::ampdu::length_after_append;
 use oer_protocols_ieee80211_wire::frame::set_retry_bit;
 
 /// The frames that wait at most: the place's buffers.
@@ -165,9 +172,14 @@ fn with_port<R>(
 
 /// What the frames of a burst came to.
 pub(super) struct Burst {
-    /// Sends that ended: every single, the kept frame's second included.
+    /// Frames whose chain completed: the kept frame's second send included.
     pub(super) ended: u16,
+    /// Frames whose chain completed with status 0.
     pub(super) acknowledged: u16,
+    /// Chains that completed.
+    pub(super) chains: u16,
+    /// The last completion's status that was not 0; 0 if none.
+    pub(super) status: u8,
     pub(super) reclaimed: u16,
     /// Frames kept and put back for another send with Retry.
     pub(super) retried: u16,
@@ -181,11 +193,19 @@ struct Settled<'b> {
     burst: &'b mut Burst,
     /// A kept frame whose bytes held no Frame Control.
     unmarked: bool,
+    /// Frames that left the book.
+    left: usize,
 }
 
 impl Settlement<Record> for Settled<'_> {
     fn frame(&mut self, record: &Record) -> Delivery {
-        match self.end {
+        if let TxEnd::Completed(observation) = self.end {
+            self.burst.ended = self.burst.ended.saturating_add(1);
+            if observation.status() == 0 {
+                self.burst.acknowledged = self.burst.acknowledged.saturating_add(1);
+            }
+        }
+        let delivery = match self.end {
             TxEnd::Aborted => {
                 self.burst.reclaimed = self.burst.reclaimed.saturating_add(1);
                 Delivery::Acknowledged
@@ -195,7 +215,11 @@ impl Settlement<Record> for Settled<'_> {
                 Delivery::Kept
             }
             TxEnd::Completed(_) => Delivery::Acknowledged,
+        };
+        if delivery == Delivery::Acknowledged {
+            self.left = self.left.saturating_add(1);
         }
+        delivery
     }
 
     fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
@@ -208,8 +232,9 @@ impl Settlement<Record> for Settled<'_> {
 }
 
 /// What a burst sends: `frames` non-QoS Data frames of `length` octets
-/// to `addresses.receiver` at `air`.
+/// to `addresses.receiver` at `air`, as singles or as aggregates (`ppdu`).
 pub(super) struct Wanted {
+    pub(super) ppdu: Ppdu,
     pub(super) air: Air,
     pub(super) addresses: Addresses,
     pub(super) length: usize,
@@ -217,8 +242,9 @@ pub(super) struct Wanted {
 }
 
 /// The frames `wanted` through the port: laid while a buffer is free, the
-/// oldest sent as a single, its end awaited and settled before the next;
-/// a frame's body after its header each byte its offset's low byte.
+/// oldest sent as a single or all that wait as one aggregate, its end
+/// awaited and settled before the next; a frame's body after its header
+/// each byte its offset's low byte.
 pub(super) async fn burst(
     held: &mut Held,
     access: &mut RadioAccess,
@@ -227,6 +253,7 @@ pub(super) async fn burst(
     timer: &(impl Timer + oer_portable_settle::SettleCounter),
 ) -> Result<Burst, Failure> {
     let Wanted {
+        ppdu,
         air,
         addresses,
         length,
@@ -235,40 +262,51 @@ pub(super) async fn burst(
     let mut burst = Burst {
         ended: 0,
         acknowledged: 0,
+        chains: 0,
+        status: 0,
         reclaimed: 0,
         retried: 0,
         withdrawn: 0,
     };
-    let program = MacTxProgram::Legacy(
+    let single = MacTxProgram::Legacy(
         MacLegacyTxProgram::new(transmit::parameters(length, air, TIMEOUT))
             .ok_or((phase::SEND, 1))?,
     );
     let mpdu = Length::<BYTES>::new(length).map_err(|_| (phase::PREPARE, 5))?;
     let mut offered = 0_u16;
+    // The frames in the book: an aggregate's program names them all.
+    let mut waiting = 0_usize;
     loop {
         while offered < frames {
             let number = super::next(sequence);
             let record = Record { msdu: offered };
-            let laid = with_port(held, access, program, |port| {
+            let laid = with_port(held, access, single, |port| {
                 port.lay(QUEUE, record, |bytes| frame(bytes, addresses, mpdu, number))
             });
             if laid.is_err() {
                 break;
             }
             offered = offered.saturating_add(1);
+            waiting = waiting.saturating_add(1);
         }
         if burst.withdrawn == 0 {
-            let withdrawn = with_port(held, access, program, |port| {
+            let withdrawn = with_port(held, access, single, |port| {
                 TxPort::<_, _, _, _, BYTES>::withdraw(port, QUEUE, |record| {
                     record.msdu == WITHDRAWN
                 })
             });
             if let Withdrawn::Taken(_) = withdrawn {
                 burst.withdrawn = 1;
+                waiting = waiting.saturating_sub(1);
             }
         }
+        let program = match ppdu {
+            Ppdu::Single => single,
+            Ppdu::Aggregate if waiting == 0 => single,
+            Ppdu::Aggregate => aggregate(length, air, waiting)?,
+        };
         let published = with_port(held, access, program, |port| {
-            TxPort::<_, _, _, _, BYTES>::publish(port, QUEUE, Ppdu::Single, |_| Joins::Yes)
+            TxPort::<_, _, _, _, BYTES>::publish(port, QUEUE, ppdu, |_| Joins::Yes)
         });
         match published {
             Published::Sent => {}
@@ -284,22 +322,76 @@ pub(super) async fn burst(
                     end,
                     burst: &mut burst,
                     unmarked: false,
+                    left: 0,
                 }
             })
-            .map(|settled| settled.unmarked)
+            .map(|settled| (settled.unmarked, settled.left))
         });
         match settled {
-            Ok(false) => {}
-            Ok(true) => return Err((phase::SETTLE, 2)),
+            Ok((false, left)) => waiting = waiting.saturating_sub(left),
+            Ok((true, _)) => return Err((phase::SETTLE, 2)),
             Err(_) => return Err((phase::SETTLE, 1)),
         }
         if let Some(TxEnd::Completed(observation)) = observed {
-            burst.ended = burst.ended.saturating_add(1);
-            if observation.status() == 0 {
-                burst.acknowledged = burst.acknowledged.saturating_add(1);
+            burst.chains = burst.chains.saturating_add(1);
+            if observation.status() != 0 {
+                burst.status = observation.status();
             }
         }
     }
+}
+
+/// The HT A-MPDU program of `count` frames of `length` octets at HT MCS 0,
+/// 20 MHz, the normal guard interval, no empty delimiters, answered by the
+/// peer's BlockAck if it gives one. Its length is the PSDUs' with their
+/// delimiters and padding (`ppCalTxAMPDULength`, the wire's
+/// [`length_after_append`]); its descriptor count is the frames'.
+///
+/// SOURCE: the legacy `HtAmpduTxConfig::pac_parameters` (tag
+/// `legacy-wifi-2026-11-20`, `backend/src/mac/tx.rs`), which put
+/// `HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29` on the air; the rate's control
+/// rate is its `vendor_control_rate` for MCS 0.
+fn aggregate(length: usize, air: Air, count: usize) -> Result<MacTxProgram, Failure> {
+    const FCS: u32 = 4;
+    let psdu = u32::try_from(length)
+        .ok()
+        .and_then(|length| length.checked_add(FCS))
+        .ok_or((phase::SEND, 3))?;
+    let mut total = length_after_append(0, None, psdu).ok_or((phase::SEND, 3))?;
+    for _ in 1..count {
+        total = length_after_append(total, Some((psdu, 0)), psdu).ok_or((phase::SEND, 3))?;
+    }
+    let parameters = MacHtTxParameters {
+        control: MacTxControlFrame {
+            protection: MacTxProtection::None,
+            rate: MacLegacyRate::Ofdm6M,
+            power_primary: 0,
+            power_alternate: 0,
+        },
+        rate: MacHtRate {
+            mcs: MacHtMcs::Mcs0,
+            guard_interval: GuardInterval::Normal,
+            channel_width: HtChannelWidth::Mhz20,
+        },
+        format: MacHtTxFormat::Ampdu,
+        length: u16::try_from(total).map_err(|_| (phase::SEND, 3))?,
+        descriptor_count: u8::try_from(count).map_err(|_| (phase::SEND, 3))?,
+        data_power_primary: air.power,
+        data_power_alternate: air.power,
+        protection_spacing: MacHtProtectionSpacing::Density0To4,
+        timeout: TIMEOUT,
+        scheduler_priority: 1,
+        packet_priority: 1,
+        priority_count: 1,
+        aifsn: 2,
+        contention_window: 0,
+        interface: MacInterface::Station,
+        hardware_key_selector: 0,
+        txop: MacTxop::None,
+    };
+    MacHtTxProgram::new(parameters)
+        .map(MacTxProgram::Ht)
+        .ok_or((phase::SEND, 4))
 }
 
 /// How the queue's air stood at a look.

@@ -772,6 +772,14 @@ enum Steps {
     Failed,
 }
 
+/// What a burst of singles sends, each frame's length in octets: the
+/// frames of [`service::To`] the ordinary queue sends.
+#[derive(Clone, Copy)]
+enum Single {
+    Receiver(u16),
+    ProbeRequest(u16),
+}
+
 /// The next frame number: `sequence`, then it moves on.
 fn next(sequence: &mut u16) -> u16 {
     let this = *sequence;
@@ -1016,18 +1024,28 @@ async fn worker(
                     answer(id, || service::Bursted::Refused(Refusal::NoReceiver));
                     continue;
                 };
-                if let service::To::Receiver { length } = request.to
+                if let service::To::Receiver { length } | service::To::Aggregated { length } =
+                    request.to
                     && !service::SINGLE_LENGTHS.contains(&length)
                 {
                     answer(id, || service::Bursted::Refused(Refusal::LengthOutOfRange));
                     continue;
                 }
                 #[cfg(feature = "linked-chain")]
-                if let service::To::Receiver { length } = request.to {
+                if let service::To::Receiver { length } | service::To::Aggregated { length } =
+                    request.to
+                {
+                    let ppdu = match request.to {
+                        service::To::Aggregated { .. } => {
+                            oer_protocols_ieee80211_contracts_port::trial::Ppdu::Aggregate
+                        }
+                        _ => oer_protocols_ieee80211_contracts_port::trial::Ppdu::Single,
+                    };
                     match linked::burst(
                         &mut queues,
                         &mut access,
                         linked::Wanted {
+                            ppdu,
                             air: frames.air(request.rate),
                             addresses: transmit::Addresses {
                                 receiver: peer,
@@ -1045,6 +1063,8 @@ async fn worker(
                         Ok(burst) => answer(id, || service::Bursted::Sent {
                             ended: burst.ended,
                             acknowledged: burst.acknowledged,
+                            chains: burst.chains,
+                            status: burst.status,
                             reclaimed: burst.reclaimed,
                             retried: burst.retried,
                             withdrawn: burst.withdrawn,
@@ -1058,14 +1078,24 @@ async fn worker(
                     }
                     continue;
                 }
+                // TRIAL (tasks/701): aggregates go through the book's port
+                // alone.
+                let single = match request.to {
+                    service::To::Receiver { length } => Single::Receiver(length),
+                    service::To::ProbeRequest { length } => Single::ProbeRequest(length),
+                    service::To::Aggregated { .. } => {
+                        answer(id, || service::Bursted::Refused(Refusal::NotBuilt));
+                        continue;
+                    }
+                };
                 let (mut ended, mut acknowledged, mut reclaimed) = (0_u16, 0_u16, 0_u16);
                 let mut failure = None;
                 for frame in 0..request.frames {
                     if frame != 0 && request.gap_micros != 0 {
                         wait_micros(&timer, u64::from(request.gap_micros)).await;
                     }
-                    let sent = match request.to {
-                        service::To::Receiver { length } => {
+                    let sent = match single {
+                        Single::Receiver(length) => {
                             transmit::single(
                                 &frames,
                                 &mut ordinary,
@@ -1084,7 +1114,7 @@ async fn worker(
                             )
                             .await
                         }
-                        service::To::ProbeRequest { length } => {
+                        Single::ProbeRequest(length) => {
                             transmit::probe_request(
                                 &frames,
                                 &mut ordinary,
@@ -1119,6 +1149,8 @@ async fn worker(
                     None => answer(id, || service::Bursted::Sent {
                         ended,
                         acknowledged,
+                        chains: ended,
+                        status: 0,
                         reclaimed,
                         retried: 0,
                         withdrawn: 0,

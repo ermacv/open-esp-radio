@@ -960,6 +960,11 @@ pub enum To {
     /// Non-QoS Data frames of `length` octets (without their FCS) to the
     /// receiver the host named ([`Target`]), which acknowledges each.
     Receiver { length: u16 },
+    /// TRIAL (tasks/701): the frames of [`To::Receiver`], all that wait in
+    /// the sender's book sent as one HT A-MPDU (MCS 0, 20 MHz) without a
+    /// Block Ack agreement; only a sender built with `linked-chain` sends
+    /// them, any other refuses [`Refusal::NotBuilt`].
+    Aggregated { length: u16 },
     /// Broadcast Probe Requests of [`PROBE_SSID`]: management frames no
     /// station acknowledges, and which no access point answers; `length`
     /// octets (without their FCS), the body filled out with Vendor
@@ -978,6 +983,12 @@ pub enum Bursted {
     Sent {
         ended: u16,
         acknowledged: u16,
+        /// TRIAL (tasks/701): the chains that completed, a single's or an
+        /// aggregate's.
+        chains: u16,
+        /// TRIAL (tasks/701): the last completion's status that was not 0;
+        /// 0 if none.
+        status: u8,
         /// Frames whose completion did not come within its bound: the
         /// sender aborted its queue and took each back, and the burst went
         /// on with the next.

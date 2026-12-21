@@ -411,6 +411,8 @@ fn the_largest_answer_of_each_endpoint_fits_one_frame() {
             encoded_length(&Bursted::Sent {
                 ended: u16::MAX,
                 acknowledged: u16::MAX,
+                chains: u16::MAX,
+                status: u8::MAX,
                 reclaimed: u16::MAX,
                 retried: u16::MAX,
                 withdrawn: u16::MAX,
@@ -462,6 +464,12 @@ fn every_request_fits_one_frame() {
         }),
         encoded_length(&Burst {
             to: To::Receiver { length: u16::MAX },
+            frames: u16::MAX,
+            gap_micros: u32::MAX,
+            rate: Rate::Ofdm6M,
+        }),
+        encoded_length(&Burst {
+            to: To::Aggregated { length: u16::MAX },
             frames: u16::MAX,
             gap_micros: u32::MAX,
             rate: Rate::Ofdm6M,
