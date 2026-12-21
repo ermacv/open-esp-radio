@@ -82,8 +82,8 @@ pub enum ErrorKind {
     Doorbell(String),
     #[error("port: {0}")]
     Port(String),
-    #[error("{0} is allowed only in an analog-I2C type")]
-    AnalogOnly(&'static str),
+    #[error("{0} is allowed only in a byte-registers type")]
+    ByteRegistersOnly(&'static str),
     #[error("read-safe: {0}")]
     ReadSafe(String),
     #[error("view: {0}")]
@@ -147,6 +147,8 @@ pub enum ErrorKind {
     Route(String),
     #[error("analog-I2C block code {0:#04x} is used twice")]
     DuplicateCode(u8),
+    #[error("command port: {0}")]
+    CommandPort(String),
     #[error("memory layouts: {0}")]
     Layouts(#[source] Box<crate::Error>),
     #[error("layout placement: {0}")]

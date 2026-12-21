@@ -1,7 +1,7 @@
 # The esp32s31 chip root: the block types, their instances, the interrupt
-# sources, the analog-I2C space, the RAM regions and the placement of the
-# memory layouts. `cargo registers import` wrote its first version; this
-# file, not the import, is the source of truth.
+# sources, the analog-I2C space, the devices behind command ports, the RAM
+# regions and the placement of the memory layouts. `cargo registers import`
+# wrote its first version; this file, not the import, is the source of truth.
 schema = 4
 definitions = "dictionaries.toml"
 chip = "esp32s31"
@@ -12,6 +12,7 @@ types = [
     "types/lp-apm.toml",
     "types/hp-apm.toml",
     "types/hp-mem-apm.toml",
+    "types/ap-oct-psram.toml",
     "types/apll.toml",
     "types/bbpll.toml",
     "types/bbtop.toml",
@@ -2167,6 +2168,16 @@ sources = ["BLOB_LIBPHY_PHY_I2C"]
 
 # The DMA window: the facts' internal SRAM, whose kind is `dma`
 # (chips/esp32s31/facts/chip.toml `[memory]`, `[memory.attributes]`).
+
+# The devices the part's package holds behind a memory controller's command
+# port. Each one's type is the one the part's facts name
+# (chips/esp32s31/facts/parts/).
+[[command-port.instances]]
+name = "PSRAM"
+port = "MEMSPI3"
+device = "psram"
+sources = ["ESP_IDF_4D59230D_S31_PSRAM_COMMAND_PORT"]
+
 [[ram-regions]]
 name = "dma-window"
 memory = "internal-sram"

@@ -228,7 +228,7 @@ schema = 3
 [type]
 name = "BBPLL"
 description = "Synthetic analog PLL block."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["SRC_HEADER"]
 
 [review]
@@ -393,6 +393,7 @@ fn facts() -> Facts {
             size: 0x1_0000,
             kind: oer_tools_chip_facts::RegionKind::Dma,
         }],
+        psram_device: None,
     }
 }
 
@@ -924,7 +925,7 @@ rejects!(
     "types/timg.toml",
     "offset = 0x70",
     "offset = 0x70\nread-safe = { epoch = \"boot\", sources = [\"SRC_USE\"] }",
-    ErrorKind::AnalogOnly(_)
+    ErrorKind::ByteRegistersOnly(_)
 );
 rejects!(
     read_safe_of_read_clears,

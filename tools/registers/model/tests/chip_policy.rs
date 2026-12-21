@@ -307,7 +307,7 @@ schema = 3
 [type]
 name = "PLL"
 description = "Synthetic analog PLL."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["SRC_HEADER"]
 
 [review]
@@ -666,6 +666,7 @@ impl Fixture {
                 size: 0x1_0000,
                 kind: oer_tools_chip_facts::RegionKind::Dma,
             }],
+            psram_device: None,
         };
         let model = ChipModel::load(&self.fs, &self.dir.join("root.toml"), &evidence, &facts)?;
         Ok((evidence, model))

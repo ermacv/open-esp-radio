@@ -44,6 +44,8 @@ use names::push_doc;
 
 mod analog;
 mod block;
+mod byte_registers;
+mod command_port;
 mod controls;
 mod irreducible;
 mod names;
@@ -73,7 +75,13 @@ impl Error {
 }
 
 /// Top-level module names the renderer itself uses.
-const RESERVED_MODULES: &[&str] = &["instances", "ownership", "layouts", "analog_i2c"];
+const RESERVED_MODULES: &[&str] = &[
+    "instances",
+    "ownership",
+    "layouts",
+    "analog_i2c",
+    "command_port",
+];
 
 /// Render the PAC of `model` under `policy`. The output is deterministic:
 /// it follows the root's, the types' and the policy's order.
@@ -225,6 +233,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
     }
     owners::render_root(&mut output, &ownership, policy, &plans)?;
     output.push_str(&analog::render(model)?);
+    output.push_str(&command_port::render(model)?);
     let regions = model
         .ram_regions()
         .iter()

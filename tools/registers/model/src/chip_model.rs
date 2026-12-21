@@ -3,7 +3,8 @@
 //! A block type is one hardware block without an address: its registers
 //! have offsets from the block's base. The root places instances of the
 //! types at absolute addresses and holds the chip's interrupt sources, its
-//! analog-I2C space, its RAM regions and the placement of memory layouts.
+//! analog-I2C space, the devices behind its command ports, its RAM regions
+//! and the placement of memory layouts.
 //! Loading checks every rule that needs no generator and expands every
 //! instance into registers and fields with absolute addresses and
 //! `INSTANCE.REGISTER.FIELD` identities. The format is specified in the
@@ -33,13 +34,13 @@ pub(crate) use block_type::{ONE_BIT, bits, parse_bits};
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 pub use error::{Error, ErrorKind};
 pub use source::{
-    AddressView, AnalogInstance, AnalogSpace, ClockSource, Command, Control, Definitions,
-    Dictionary, Dim, Extent, Field, FieldClass, Flag, FlagSet, GateGroup, Group, Instance, Integer,
-    Interrupt, InterruptOutput, InterruptPair, InterruptSources, LayoutPlacement, Mux,
-    OpaqueReview, Pointer, PointerEncoding, ROOT_SCHEMA, RamRegion, RamRegionRow, ReadSafe,
-    RegionOrigin, Register, Reserved, Reset, ReviewOverride, RootFile, SharedControl, Sourced,
-    Space, TYPE_SCHEMA, TypeFile, TypeHeader, TypeReview, UnboundInterrupt, Value, ValueRange,
-    View, Window, WriteRange,
+    AddressView, AnalogInstance, AnalogSpace, ClockSource, Command, CommandPortInstance,
+    CommandPortSpace, Control, Definitions, Dictionary, Dim, Extent, Field, FieldClass, Flag,
+    FlagSet, GateGroup, Group, Instance, Integer, Interrupt, InterruptOutput, InterruptPair,
+    InterruptSources, LayoutPlacement, Mux, OpaqueReview, PartDevice, Pointer, PointerEncoding,
+    ROOT_SCHEMA, RamRegion, RamRegionRow, ReadSafe, RegionOrigin, Register, Reserved, Reset,
+    ReviewOverride, RootFile, SharedControl, Sourced, Space, TYPE_SCHEMA, TypeFile, TypeHeader,
+    TypeReview, UnboundInterrupt, Value, ValueRange, View, Window, WriteRange,
 };
 
 /// Where an expanded register is.
@@ -49,6 +50,20 @@ pub enum Location {
     Mmio { address: u64 },
     /// An analog-I2C byte: the block's code and the byte's index.
     AnalogI2c(AnalogAddress),
+    /// A byte register of a device behind a command port, by its index.
+    CommandPort { index: u8 },
+}
+
+/// A device behind a command port, its type the one the part's facts name.
+#[derive(Clone, Debug)]
+pub struct CommandPort {
+    pub name: String,
+    /// The MMIO instance whose user transactions reach the device.
+    pub port: String,
+    pub device: PartDevice,
+    /// The `byte-registers` type of the device's registers.
+    pub block_type: String,
+    pub sources: Vec<String>,
 }
 
 /// One field of an expanded register.
@@ -102,6 +117,7 @@ pub struct ChipModel {
     definitions: Definitions,
     layouts: Vec<MemoryLayout>,
     registers: Vec<ExpandedRegister>,
+    command_ports: Vec<CommandPort>,
     controls: Vec<ExpandedControl>,
     gate_groups: Vec<ExpandedGateGroup>,
 }
@@ -174,12 +190,13 @@ impl ChipModel {
         check_instances(context, &root, &types, harts, &ram_regions, &mut names)?;
         check_interrupts(context, &root, &types)?;
         check_analog(context, &root, &types, &mut names)?;
+        let command_ports = check_command_ports(context, &root, &types, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
         crate::layouts::validate_layout_set(&layouts)
             .map_err(|error| context.error("", ErrorKind::Layouts(Box::new(error))))?;
         facts::check(context, &types, &layouts, &ram_regions)?;
         let mut budget = ExpansionBudget::default();
-        let registers = expand(context, &root, &types, &mut budget)?;
+        let registers = expand(context, &root, &command_ports, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
         Ok(Self {
             path: path.to_owned(),
@@ -190,6 +207,7 @@ impl ChipModel {
             definitions,
             layouts,
             registers,
+            command_ports,
             controls: controls.links,
             gate_groups: controls.groups,
         })
@@ -243,6 +261,12 @@ impl ChipModel {
 
     pub fn analog_instances(&self) -> &[AnalogInstance] {
         &self.root.analog_i2c.instances
+    }
+
+    /// The devices behind command ports, each with the type its part's
+    /// facts name.
+    pub fn command_ports(&self) -> &[CommandPort] {
+        &self.command_ports
     }
 
     /// The RAM regions, resolved: a place of the facts with the facts'
@@ -765,10 +789,10 @@ fn check_analog(
         let block_type = types
             .get(&instance.block_type)
             .ok_or_else(|| fail(ErrorKind::UnknownType(instance.block_type.clone())))?;
-        if block_type.space() != Space::AnalogI2c {
+        if block_type.space() != Space::ByteRegisters {
             return Err(fail(ErrorKind::WrongSpace {
                 block_type: instance.block_type.clone(),
-                expected: Space::AnalogI2c.label(),
+                expected: Space::ByteRegisters.label(),
                 found: block_type.space().label(),
             }));
         }
@@ -808,6 +832,67 @@ fn check_analog(
         }
     }
     Ok(())
+}
+
+/// Each command-port instance names an MMIO instance as its port and a
+/// device of the part, whose facts name its `byte-registers` type: an
+/// instance whose part holds no such device, or names a type the root
+/// lacks or of another space, is refused.
+fn check_command_ports(
+    context: Context<'_>,
+    root: &RootFile,
+    types: &BTreeMap<String, BlockType>,
+    facts: &Facts,
+    names: &mut BTreeSet<String>,
+) -> Result<Vec<CommandPort>, Error> {
+    let mut ports = Vec::new();
+    for instance in &root.command_port.instances {
+        let fail = |kind| context.error(&instance.name, kind);
+        check_name(&instance.name, false).map_err(fail)?;
+        if !names.insert(instance.name.clone()) {
+            return Err(fail(ErrorKind::Duplicate(format!(
+                "instance {}",
+                instance.name
+            ))));
+        }
+        if !root.instances.iter().any(|mmio| mmio.name == instance.port) {
+            return Err(fail(ErrorKind::UnknownInstance(instance.port.clone())));
+        }
+        let Some(block_type) = facts.device(instance.device) else {
+            return Err(fail(ErrorKind::CommandPort(format!(
+                "the part's facts name no {} device",
+                instance.device.label()
+            ))));
+        };
+        let found = types
+            .get(block_type)
+            .ok_or_else(|| fail(ErrorKind::UnknownType(block_type.to_owned())))?;
+        if found.space() != Space::ByteRegisters {
+            return Err(fail(ErrorKind::WrongSpace {
+                block_type: block_type.to_owned(),
+                expected: Space::ByteRegisters.label(),
+                found: found.space().label(),
+            }));
+        }
+        if ports
+            .iter()
+            .any(|port: &CommandPort| port.device == instance.device)
+        {
+            return Err(fail(ErrorKind::Duplicate(format!(
+                "{} device",
+                instance.device.label()
+            ))));
+        }
+        context.sources(&instance.name, &instance.sources)?;
+        ports.push(CommandPort {
+            name: instance.name.clone(),
+            port: instance.port.clone(),
+            device: instance.device,
+            block_type: block_type.to_owned(),
+            sources: instance.sources.clone(),
+        });
+    }
+    Ok(ports)
 }
 
 /// Every placement names a layout once and existing RAM regions; an array
@@ -871,6 +956,7 @@ fn place_layouts(
 fn expand(
     context: Context<'_>,
     root: &RootFile,
+    command_ports: &[CommandPort],
     types: &BTreeMap<String, BlockType>,
     budget: &mut ExpansionBudget,
 ) -> Result<Vec<ExpandedRegister>, Error> {
@@ -891,7 +977,12 @@ fn expand(
                 &instance.block_type,
                 Placed::Analog(instance.code),
             )
-        }));
+        }))
+        .chain(
+            command_ports
+                .iter()
+                .map(|port| (&port.name, &port.block_type, Placed::CommandPort)),
+        );
     let mut count = 0;
     for (instance, name, _) in placed.clone() {
         let block_type = types
@@ -958,6 +1049,13 @@ fn expand(
                         ))
                     })?,
                 }),
+                Placed::CommandPort => Location::CommandPort {
+                    index: u8::try_from(element.offset.get()).map_err(|_| {
+                        fail(ErrorKind::RegisterGeometry(
+                            "a byte register's index is above 0xff".to_owned(),
+                        ))
+                    })?,
+                },
             };
             let register = block_type
                 .templates
@@ -1039,4 +1137,5 @@ fn expand(
 enum Placed {
     Mmio(u64),
     Analog(u8),
+    CommandPort,
 }

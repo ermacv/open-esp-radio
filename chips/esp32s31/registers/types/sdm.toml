@@ -4,7 +4,7 @@ schema = 3
 [type]
 name = "SDM"
 description = "The SDM analog-I2C block (code 0x63)."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
 [review]

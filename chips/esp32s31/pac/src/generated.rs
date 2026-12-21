@@ -396071,9 +396071,9 @@ pub mod analog_i2c {
     };
     /// One field of an analog-I2C byte, whose values are `V`: a code, or
     /// the dictionary of its named values.
-    pub type Field<V = u8> = oer_chips_family_registers_analog_i2c::AnalogField<Address, V>;
+    pub type Field<V = u8> = oer_chips_family_registers_byte_registers::ByteField<Address, V>;
     /// A value placed in one field of an analog-I2C byte.
-    pub type Placed = oer_chips_family_registers_analog_i2c::FieldValue<Address>;
+    pub type Placed = oer_chips_family_registers_byte_registers::FieldValue<Address>;
 
     /// The block codes.
     pub mod blocks {
@@ -396771,17 +396771,17 @@ pub mod analog_i2c {
                 Mv2400,
             }
 
-            impl oer_chips_family_registers_analog_i2c::Dictionary for I2cBodThreshold {
+            impl oer_chips_family_registers_byte_registers::Dictionary for I2cBodThreshold {
                 const WIDTH: u8 = 3;
             }
 
             impl I2cBodThreshold {
                 /// The value's code, which fits its field.
-                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
                     match self {
                         Self::Mv2400 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(7) {
+                                match oer_chips_family_registers_byte_registers::Code::new(7) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -396789,7 +396789,7 @@ pub mod analog_i2c {
                         }
                         Self::Mv2510 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(6) {
+                                match oer_chips_family_registers_byte_registers::Code::new(6) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -396797,7 +396797,7 @@ pub mod analog_i2c {
                         }
                         Self::Mv2650 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(5) {
+                                match oer_chips_family_registers_byte_registers::Code::new(5) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -396805,7 +396805,7 @@ pub mod analog_i2c {
                         }
                         Self::Mv2790 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(4) {
+                                match oer_chips_family_registers_byte_registers::Code::new(4) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -396813,7 +396813,7 @@ pub mod analog_i2c {
                         }
                         Self::Mv2950 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(3) {
+                                match oer_chips_family_registers_byte_registers::Code::new(3) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -396821,7 +396821,7 @@ pub mod analog_i2c {
                         }
                         Self::Mv3140 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(2) {
+                                match oer_chips_family_registers_byte_registers::Code::new(2) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397304,17 +397304,17 @@ pub mod analog_i2c {
                 External,
             }
 
-            impl oer_chips_family_registers_analog_i2c::Dictionary for Dcode0SourceSelect {
+            impl oer_chips_family_registers_byte_registers::Dictionary for Dcode0SourceSelect {
                 const WIDTH: u8 = 1;
             }
 
             impl Dcode0SourceSelect {
                 /// The value's code, which fits its field.
-                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
                     match self {
                         Self::External => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397322,7 +397322,7 @@ pub mod analog_i2c {
                         }
                         Self::Internal => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397378,17 +397378,17 @@ pub mod analog_i2c {
                 External,
             }
 
-            impl oer_chips_family_registers_analog_i2c::Dictionary for Dcode1SourceSelect {
+            impl oer_chips_family_registers_byte_registers::Dictionary for Dcode1SourceSelect {
                 const WIDTH: u8 = 1;
             }
 
             impl Dcode1SourceSelect {
                 /// The value's code, which fits its field.
-                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
                     match self {
                         Self::External => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397396,7 +397396,7 @@ pub mod analog_i2c {
                         }
                         Self::Internal => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397727,17 +397727,17 @@ pub mod analog_i2c {
                 Low,
             }
 
-            impl oer_chips_family_registers_analog_i2c::Dictionary for AdcRateConfiguration {
+            impl oer_chips_family_registers_byte_registers::Dictionary for AdcRateConfiguration {
                 const WIDTH: u8 = 2;
             }
 
             impl AdcRateConfiguration {
                 /// The value's code, which fits its field.
-                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
                     match self {
                         Self::High => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -397745,7 +397745,7 @@ pub mod analog_i2c {
                         }
                         Self::Low => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(2) {
+                                match oer_chips_family_registers_byte_registers::Code::new(2) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -399033,17 +399033,17 @@ pub mod analog_i2c {
                 ArgumentAtLeast8,
             }
 
-            impl oer_chips_family_registers_analog_i2c::Dictionary for PhySetRateClass {
+            impl oer_chips_family_registers_byte_registers::Dictionary for PhySetRateClass {
                 const WIDTH: u8 = 3;
             }
 
             impl PhySetRateClass {
                 /// The value's code, which fits its field.
-                pub const fn code(self) -> oer_chips_family_registers_analog_i2c::Code<Self> {
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
                     match self {
                         Self::ArgumentAtLeast8 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(1) {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -399051,7 +399051,7 @@ pub mod analog_i2c {
                         }
                         Self::ArgumentBelow8 => {
                             const {
-                                match oer_chips_family_registers_analog_i2c::Code::new(0) {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
                                     Some(code) => code,
                                     None => panic!("the model's value fits its field"),
                                 }
@@ -399708,6 +399708,366 @@ pub mod analog_i2c {
             epoch: "r1-calibrated-radio",
         },
     ];
+}
+
+/// The devices behind the memory controllers' command ports: each
+/// device's register indices, fields and commands. These values
+/// perform no hardware access.
+pub mod command_port {
+    pub use oer_chips_family_registers_byte_registers::ByteIndex as Address;
+    /// One field of a device's byte register, whose values are `V`: a
+    /// code, or the dictionary of its named values.
+    pub type Field<V = u8> = oer_chips_family_registers_byte_registers::ByteField<Address, V>;
+    /// A value placed in one field of a device's byte register.
+    pub type Placed = oer_chips_family_registers_byte_registers::FieldValue<Address>;
+
+    /// The `PSRAM` device, the part's psram of type `AP_OCT_PSRAM`, reached by `MEMSPI3`'s
+    /// user transactions: a module per register (its `ADDRESS` and
+    /// fields) and its type's dictionaries.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_COMMAND_PORT.
+    pub mod psram {
+        /// Value lists fields of one meaning share, each with its sources.
+        pub mod dictionaries {
+            /// The die's commands for its mode registers, sent as the command phase of a transaction on its command port.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS.
+            /// The declared values of the `COMMAND` dictionary.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum Command {
+                ModeRegisterRead = 0x4040,
+                ModeRegisterWrite = 0xc0c0,
+            }
+
+            impl Command {
+                /// The value as the number of its field's width.
+                #[inline]
+                pub const fn bits(self) -> oer_portable_bounded::bits::U32<16> {
+                    match self {
+                        Command::ModeRegisterRead => {
+                            oer_portable_bounded::bits::U32::constant::<0x4040>()
+                        }
+                        Command::ModeRegisterWrite => {
+                            oer_portable_bounded::bits::U32::constant::<0xc0c0>()
+                        }
+                    }
+                }
+
+                /// The declared value `bits`, if it is one.
+                #[inline]
+                pub const fn from_bits(bits: oer_portable_bounded::bits::U32<16>) -> Option<Self> {
+                    match bits.get() {
+                        0x4040 => Some(Self::ModeRegisterRead),
+                        0xc0c0 => Some(Self::ModeRegisterWrite),
+                        _ => None,
+                    }
+                }
+            }
+
+            impl From<Command> for u16 {
+                #[inline]
+                fn from(value: Command) -> Self {
+                    value.bits().to_u16()
+                }
+            }
+        }
+
+        /// `MR0`.
+        pub mod mr0 {
+            use super::super::{Address, Field};
+
+            /// The register's byte.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ADDRESS: Address = Address::new(0x0);
+
+            /// Width of `DRIVE_STRENGTH`.
+            pub const DRIVE_STRENGTH_WIDTH: u32 = 2;
+            /// Greatest field image.
+            pub const DRIVE_STRENGTH_MAX: u8 = 3;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const DRIVE_STRENGTH: Field = match <Field>::new(Address::new(0x0), 1, 0) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+            /// Width of `READ_LATENCY`.
+            pub const READ_LATENCY_WIDTH: u32 = 3;
+            /// Greatest field image.
+            pub const READ_LATENCY_MAX: u8 = 7;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const READ_LATENCY: Field = match <Field>::new(Address::new(0x0), 4, 2) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+            /// Width of `LATENCY_TYPE`.
+            pub const LATENCY_TYPE_WIDTH: u32 = 1;
+            /// Greatest field image.
+            pub const LATENCY_TYPE_MAX: u8 = 1;
+            /// The named values of `LATENCY_TYPE`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum LatencyType {
+                /// Code 0. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+                Variable,
+                /// Code 1. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+                Fixed,
+            }
+
+            impl oer_chips_family_registers_byte_registers::Dictionary for LatencyType {
+                const WIDTH: u8 = 1;
+            }
+
+            impl LatencyType {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
+                    match self {
+                        Self::Fixed => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Variable => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS. Its values are [`LatencyType`]'s.
+            pub const LATENCY_TYPE: Field<LatencyType> = match <Field>::new(Address::new(0x0), 5, 5)
+            {
+                Some(field) => match field.typed() {
+                    Some(field) => field,
+                    None => panic!("the dictionary is the field's width"),
+                },
+                None => panic!("the model's field lies in its byte"),
+            };
+        }
+
+        /// `MR1`.
+        pub mod mr1 {
+            use super::super::{Address, Field};
+
+            /// The register's byte.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ADDRESS: Address = Address::new(0x1);
+
+            /// Width of `VENDOR_ID`.
+            pub const VENDOR_ID_WIDTH: u32 = 5;
+            /// Greatest field image.
+            pub const VENDOR_ID_MAX: u8 = 31;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const VENDOR_ID: Field = match <Field>::new(Address::new(0x1), 4, 0) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+        }
+
+        /// `MR2`.
+        pub mod mr2 {
+            use super::super::{Address, Field};
+
+            /// The register's byte.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ADDRESS: Address = Address::new(0x2);
+
+            /// Width of `DENSITY`.
+            pub const DENSITY_WIDTH: u32 = 3;
+            /// Greatest field image.
+            pub const DENSITY_MAX: u8 = 7;
+            /// The named values of `DENSITY`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum Density {
+                /// Code 1. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY.
+                Mib4,
+                /// Code 3. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY.
+                Mib8,
+                /// Code 5. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY.
+                Mib16,
+                /// Code 7. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY.
+                Mib32,
+                /// Code 6. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_DENSITY.
+                Mib64,
+            }
+
+            impl oer_chips_family_registers_byte_registers::Dictionary for Density {
+                const WIDTH: u8 = 3;
+            }
+
+            impl Density {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
+                    match self {
+                        Self::Mib16 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(5) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mib32 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(7) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mib4 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mib64 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(6) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::Mib8 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(3) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS. Its values are [`Density`]'s.
+            pub const DENSITY: Field<Density> = match <Field>::new(Address::new(0x2), 2, 0) {
+                Some(field) => match field.typed() {
+                    Some(field) => field,
+                    None => panic!("the dictionary is the field's width"),
+                },
+                None => panic!("the model's field lies in its byte"),
+            };
+        }
+
+        /// `MR4`.
+        pub mod mr4 {
+            use super::super::{Address, Field};
+
+            /// The register's byte.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ADDRESS: Address = Address::new(0x4);
+
+            /// Width of `WRITE_LATENCY`.
+            pub const WRITE_LATENCY_WIDTH: u32 = 3;
+            /// Greatest field image.
+            pub const WRITE_LATENCY_MAX: u8 = 7;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const WRITE_LATENCY: Field = match <Field>::new(Address::new(0x4), 7, 5) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+        }
+
+        /// `MR8`.
+        pub mod mr8 {
+            use super::super::{Address, Field};
+
+            /// The register's byte.
+            ///
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ADDRESS: Address = Address::new(0x8);
+
+            /// Width of `BURST_LENGTH`.
+            pub const BURST_LENGTH_WIDTH: u32 = 2;
+            /// Greatest field image.
+            pub const BURST_LENGTH_MAX: u8 = 3;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const BURST_LENGTH: Field = match <Field>::new(Address::new(0x8), 1, 0) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+            /// Width of `BURST_TYPE`.
+            pub const BURST_TYPE_WIDTH: u32 = 1;
+            /// Greatest field image.
+            pub const BURST_TYPE_MAX: u8 = 1;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const BURST_TYPE: Field = match <Field>::new(Address::new(0x8), 2, 2) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+            /// Width of `ROW_BOUNDARY_CROSSING`.
+            pub const ROW_BOUNDARY_CROSSING_WIDTH: u32 = 1;
+            /// Greatest field image.
+            pub const ROW_BOUNDARY_CROSSING_MAX: u8 = 1;
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+            pub const ROW_BOUNDARY_CROSSING: Field = match <Field>::new(Address::new(0x8), 3, 3) {
+                Some(field) => field,
+                None => panic!("the model's field lies in its byte"),
+            };
+            /// Width of `X16`.
+            pub const X16_WIDTH: u32 = 1;
+            /// Greatest field image.
+            pub const X16_MAX: u8 = 1;
+            /// The named values of `X16`.
+            #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+            pub enum X16 {
+                /// Code 0. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+                X8,
+                /// Code 1. SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS.
+                X16,
+            }
+
+            impl oer_chips_family_registers_byte_registers::Dictionary for X16 {
+                const WIDTH: u8 = 1;
+            }
+
+            impl X16 {
+                /// The value's code, which fits its field.
+                pub const fn code(self) -> oer_chips_family_registers_byte_registers::Code<Self> {
+                    match self {
+                        Self::X16 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(1) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                        Self::X8 => {
+                            const {
+                                match oer_chips_family_registers_byte_registers::Code::new(0) {
+                                    Some(code) => code,
+                                    None => panic!("the model's value fits its field"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// SOURCE: ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS. Its values are [`X16`]'s.
+            pub const X16: Field<X16> = match <Field>::new(Address::new(0x8), 6, 6) {
+                Some(field) => match field.typed() {
+                    Some(field) => field,
+                    None => panic!("the dictionary is the field's width"),
+                },
+                None => panic!("the model's field lies in its byte"),
+            };
+        }
+    }
 }
 
 /// Memory layouts: structures in RAM whose format the hardware defines,

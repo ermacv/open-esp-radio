@@ -4,7 +4,7 @@ schema = 3
 [type]
 name = "BBTOP"
 description = "The BBTOP analog-I2C block (code 0x67)."
-space = "analog-i2c"
+space = "byte-registers"
 sources = ["BLOB_LIBPHY_PHY_I2C"]
 
 [review]

@@ -138,22 +138,23 @@ pub enum Space {
     /// CPU memory-mapped registers of 8, 16 or 32 bits.
     #[default]
     Mmio,
-    /// Analog-I2C bytes, addressed by block code and index.
-    AnalogI2c,
+    /// 8-bit registers addressed by index: an analog-I2C block's, reached
+    /// by its code, or a device's, reached through a command port.
+    ByteRegisters,
 }
 
 impl Space {
     pub fn label(self) -> &'static str {
         match self {
             Self::Mmio => "mmio",
-            Self::AnalogI2c => "analog-i2c",
+            Self::ByteRegisters => "byte-registers",
         }
     }
 
     pub(crate) const fn default_width(self) -> Length<32> {
         match self {
             Self::Mmio => Length::constant::<32>(),
-            Self::AnalogI2c => Length::constant::<8>(),
+            Self::ByteRegisters => Length::constant::<8>(),
         }
     }
 }
@@ -629,7 +630,8 @@ pub struct Doorbell {
 }
 
 /// The chip root: includes, instances, interrupts, the analog-I2C space,
-/// RAM regions and the placement of memory layouts.
+/// the devices behind command ports, RAM regions and the placement of
+/// memory layouts.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RootFile {
@@ -656,6 +658,8 @@ pub struct RootFile {
     pub clock_sources: Vec<ClockSource>,
     #[serde(default)]
     pub analog_i2c: AnalogSpace,
+    #[serde(default)]
+    pub command_port: CommandPortSpace,
     #[serde(default)]
     pub ram_regions: Vec<RamRegionRow>,
     #[serde(default)]
@@ -797,6 +801,43 @@ pub struct AnalogInstance {
     pub sources: Vec<String>,
     #[serde(default)]
     pub routes: Vec<crate::analog::Route>,
+}
+
+/// The devices reached through a memory controller's command port.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CommandPortSpace {
+    #[serde(default)]
+    pub instances: Vec<CommandPortInstance>,
+}
+
+/// One device behind a command port: its registers are the `byte-registers`
+/// type the part's facts name for it, by index.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CommandPortInstance {
+    pub name: String,
+    /// The MMIO instance whose user transactions reach the device.
+    pub port: String,
+    /// Which of the part's devices it is.
+    pub device: PartDevice,
+    pub sources: Vec<String>,
+}
+
+/// A device the part's package holds beside the SoC, as its facts name it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PartDevice {
+    /// `[part] psram.device`.
+    Psram,
+}
+
+impl PartDevice {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Psram => "psram",
+        }
+    }
 }
 
 /// A RAM region memory layouts are placed in, as the root writes it: a

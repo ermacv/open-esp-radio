@@ -25,7 +25,7 @@ use oer_chips_esp32s31_pac::{
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_chips_esp32s31_ip_i2c_ana_mst::{self as analog_bus, Master, Request};
-use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
 use oer_portable_settle::Wait;
 
 pub mod ops;
@@ -252,7 +252,7 @@ impl<P: RadioPlacement> TemperatureReader<'_, P> {
 }
 
 /// The sensor's DAC field on its routed byte.
-const DAC: AnalogField<Request> = match analog_bus::routed_field(
+const DAC: ByteField<Request> = match analog_bus::routed_field(
     analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
 ) {
     Some(field) => field,

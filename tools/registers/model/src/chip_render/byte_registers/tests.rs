@@ -44,13 +44,13 @@ fn a_field_s_values_are_an_enum_whose_codes_are_built_in_const_blocks() {
     );
     assert!(
         output.contains(
-            "impl oer_chips_family_registers_analog_i2c::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
+            "impl oer_chips_family_registers_byte_registers::Dictionary for Rate {\nconst WIDTH: u8 = 2;"
         ),
         "{output}"
     );
     assert!(
         output.contains(
-            "Self::Low => const {\nmatch oer_chips_family_registers_analog_i2c::Code::new(2)"
+            "Self::Low => const {\nmatch oer_chips_family_registers_byte_registers::Code::new(2)"
         ),
         "{output}"
     );
@@ -91,7 +91,7 @@ fn a_field_with_a_dictionary_is_typed_with_it_and_one_without_is_not() {
         "BBPLL.RATE.RATE",
         "RATE",
         "SOURCE: SRC_FIELD.",
-        ((0x66, 4), place),
+        ("Address::new(0x66, 0x4)", place),
         Some("Rate"),
     )
     .expect("the field renders");
@@ -101,7 +101,7 @@ fn a_field_with_a_dictionary_is_typed_with_it_and_one_without_is_not() {
         "BBPLL.RATE.OTHER",
         "OTHER",
         "SOURCE: SRC_FIELD.",
-        ((0x66, 4), place),
+        ("Address::new(0x66, 0x4)", place),
         None,
     )
     .expect("the field renders");

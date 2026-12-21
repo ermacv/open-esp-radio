@@ -975,7 +975,7 @@ mod analog_bus {
     use oer_chips_esp32s31_testing_models::phy::devices::PhyDevices;
     use oer_chips_esp32s31_testing_models::phy::pbus::PbusScript;
     use oer_chips_esp32s31_testing_models::phy::pbus::WifiBaseband;
-    use oer_chips_family_registers_analog_i2c::{AnalogField, FieldValue};
+    use oer_chips_family_registers_byte_registers::{ByteField, FieldValue};
     use oer_portable_settle::Unsettled;
     use oer_tools_test_journal::{Answers, AsWritten, JournalLog};
 
@@ -1061,7 +1061,7 @@ mod analog_bus {
 
     use analog_i2c::ulp_bod::i2c_bod_threshold::I2cBodThreshold;
     const FIELD: Field<I2cBodThreshold> = analog_i2c::ulp_bod::i2c_bod_threshold::I2C_BOD_THRESHOLD;
-    const ROUTED_FIELD: AnalogField<Request, I2cBodThreshold> = match routed_field(FIELD) {
+    const ROUTED_FIELD: ByteField<Request, I2cBodThreshold> = match routed_field(FIELD) {
         Some(field) => field,
         None => panic!("a host serves the field's block"),
     };

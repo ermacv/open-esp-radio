@@ -68,7 +68,7 @@ chips/esp32s31/testing/models/
 chips/family/{app, boot}/
 chips/family/drivers/{efuse, pmu, receive-list, regi2c, system-timer,
     usb-serial-jtag, watchdog}/
-chips/family/registers/analog-i2c/
+chips/family/registers/{analog-i2c, byte-registers}/
 chips/family/platform/{bootstrap, executor, interrupt-table, layout, port,
     runtime}/
 chips/family/radio/{coex, modem-clock, phy, power}/
