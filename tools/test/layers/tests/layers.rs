@@ -8841,6 +8841,10 @@ const OPTION_SLOTS: &[(&str, &str)] = &[
     ("chips/esp32s31/app/src/lib.rs::Boot.timer", BY_PUMP),
     ("chips/esp32s31/app/src/lib.rs::Boot.timers", BY_PUMP),
     (
+        "chips/esp32s31/radio/ieee80211/port/src/transmit.rs::TxAir.anomaly",
+        "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it (tasks/712)",
+    ),
+    (
         "chips/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
         "correct: the A-MPDU walk of an HT or HE link, which no other link has (tasks/432)",
     ),
