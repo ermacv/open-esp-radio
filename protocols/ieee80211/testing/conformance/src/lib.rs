@@ -107,6 +107,8 @@ pub enum Acknowledged {
     Yes,
     /// No ACK came.
     No,
+    /// Its end is not known.
+    Unknown,
 }
 
 /// How the port's closed gates were used.
@@ -921,13 +923,13 @@ pub fn a_stop_ends_everything_on_the_air<'id, H, const G: usize, const A: usize>
     harness.send::<Station>(Ac::Voice);
     assert_eq!(harness.chains_on(Ac::Voice), 1, "the frame is on the air");
     stop(harness, &mut rights, running);
-    assert_eq!(
-        harness.chains_on(Ac::Voice),
-        0,
-        "the stop ended what was on the air"
-    );
     harness.release_air();
-    assert_eq!(harness.settle(), None, "nothing is left to settle");
+    assert_eq!(
+        harness.settle(),
+        Some((Ac::Voice, Acknowledged::Unknown)),
+        "the stop ended what was on the air, its end not known"
+    );
+    assert_eq!(harness.settle(), None, "nothing else is left to settle");
     // The stop took the open gate: its place gives it back closed.
     let stopped = rights.stopped.as_ref().expect("the radio is stopped");
     rights.gate = gate.rest(stopped);

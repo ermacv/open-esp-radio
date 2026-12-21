@@ -163,6 +163,9 @@ pub enum IndeterminateCause {
     HardwareTimeout,
     /// Hardware refused the attempt's key.
     KeyRefused,
+    /// The radio's stop ended the chain on the air: whether its frames
+    /// went is not known.
+    Aborted,
 }
 
 /// What transmissions cost by a backend's declared model, as air time:

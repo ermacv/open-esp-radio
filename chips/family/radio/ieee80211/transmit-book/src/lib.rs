@@ -20,6 +20,11 @@
 //! ([`Observation`]): the book walks that many frames from that
 //! category's head, one that leaves moved to the free list, one kept
 //! marked Retry where it lies.
+//!
+//! A list keeps its length as it links and unlinks a buffer, so a read of
+//! a category answers at once. The device's stop ends each chain on the
+//! air as aborted and leaves every list as it was: the engine settles
+//! those chains and withdraws what rests.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -45,8 +50,9 @@ use core::mem::MaybeUninit;
 
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, ByCategory, Delivery, FrameSet, InterfaceRole, Joins, NoBuffer, Ppdu,
-    Publish, Published, Sent, SentOf, Settlement, SingleOutcome, TxPort, TxTypes, Withdrawn,
+    AggregateOutcome, ByCategory, Delivery, FrameSet, HardwareIs, InterfaceRole, Joins, NoBuffer,
+    Ppdu, Publish, Published, QueueNow, Sent, SentOf, Settlement, SingleOutcome, TxPort, TxTypes,
+    Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -101,7 +107,9 @@ pub trait Observation {
 /// The chip's atoms over `N` buffers of `BYTES` bytes and `H` hardware
 /// queues, a chain out carried as `C` and sent as the engine's
 /// publications, a single's `S` or an aggregate's `A`: plain data, which
-/// the device's views hold as their state holds it.
+/// the device's views hold as their state holds it. Its stop ends each
+/// chain on the air: the chain is [`AirNow::Ended`], its observation an
+/// aborted end.
 pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S, A>:
     DeviceTypes
 {
@@ -117,6 +125,9 @@ pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy, S,
     type Ended<'d>: Ended<C, Free = Self::Free<'d>, Observation = <Self as DeviceTypes>::Observation>
     where
         Self: 'd;
+
+    /// What the air of `hardware` is now, read and changing nothing.
+    fn air_is(&self, hardware: Index<H>) -> HardwareIs;
 
     /// The air of `hardware` now.
     fn air(
@@ -198,35 +209,31 @@ pub trait Ended<C>: Sized {
     fn settle(self) -> Result<Settled<Self::Free, C, Self::Observation>, Self>;
 }
 
-/// A device's proof that its hardware queues were taken down: no chain is
-/// out and the hardware reads no buffer. Only the device's stop makes one.
-pub trait Stopped {}
-
 /// A list over the buffers: its first and last buffers and its length. The
 /// two buffers are read only while the length is not zero.
 #[derive(Clone, Copy)]
 struct List<const N: usize> {
     head: Index<N>,
     tail: Index<N>,
-    length: usize,
+    length: Length<N>,
 }
 
 impl<const N: usize> List<N> {
     const EMPTY: Self = Self {
         head: Index::FIRST,
         tail: Index::FIRST,
-        length: 0,
+        length: Length::ZERO,
     };
 
     /// `at` linked at the tail.
     fn push(&mut self, links: &mut [Index<N>; N], at: Index<N>) {
-        if self.length == 0 {
+        if self.length.get() == 0 {
             self.head = at;
         } else {
             *self.tail.slot(links) = at;
         }
         self.tail = at;
-        self.length = self.length.saturating_add(1);
+        self.length = self.length.increment();
     }
 
     /// `at`, whose list buffer before is `before` and after is `next`,
@@ -247,7 +254,7 @@ impl<const N: usize> List<N> {
                 }
             }
         }
-        self.length = self.length.saturating_sub(1);
+        self.length = self.length.decrement();
     }
 }
 
@@ -288,32 +295,11 @@ impl<R: Copy + Default, const N: usize, const H: usize> Book<R, N, H> {
     fn frames(&self, queue: WmmAccessCategory) -> impl Iterator<Item = (Index<N>, &R)> + '_ {
         let list = *self.queues.at(queue);
         let mut at = list.head;
-        (0..list.length).map(move |_| {
+        (0..list.length.get()).map(move |_| {
             let here = at;
             at = here.read(&self.links);
             (here, here.entry(&self.records))
         })
-    }
-
-    /// After the device's stop, every frame of every access category
-    /// dropped and every buffer free: the engine accounted for them at the
-    /// data's stop.
-    pub fn empty(&mut self, _stopped: &impl Stopped) {
-        let Self {
-            links,
-            queues,
-            free,
-            ..
-        } = self;
-        for (_, list) in queues.each_mut() {
-            let mut at = list.head;
-            for _ in 0..list.length {
-                let next = at.read(links);
-                free.push(links, at);
-                at = next;
-            }
-            *list = List::EMPTY;
-        }
     }
 }
 
@@ -343,7 +329,7 @@ impl<R, D: DeviceTypes, const N: usize, const H: usize> TxTypes for Port<'_, R, 
 }
 
 impl<R, D, S, A, const N: usize, const BYTES: usize, const H: usize>
-    TxPort<WmmAccessCategory, R, S, A, BYTES> for Port<'_, R, D, N, H>
+    TxPort<WmmAccessCategory, R, S, A, BYTES, N> for Port<'_, R, D, N, H>
 where
     R: Copy + Default,
     S: Copy,
@@ -359,7 +345,7 @@ where
     ) -> Result<(), NoBuffer> {
         let book = &mut *self.book;
         let free = book.free;
-        if free.length == 0 {
+        if free.length.get() == 0 {
             return Err(NoBuffer);
         }
         let at = free.head;
@@ -475,6 +461,13 @@ where
         None
     }
 
+    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<N> {
+        QueueNow {
+            laid: self.book.queues.at(queue).length,
+            hardware: self.device.air_is(*self.book.hardware.at(queue)),
+        }
+    }
+
     fn withdraw(
         &mut self,
         queue: WmmAccessCategory,
@@ -487,7 +480,7 @@ where
         let list = *book.queues.at(queue);
         let mut before = None;
         let mut at = list.head;
-        for _ in 0..list.length {
+        for _ in 0..list.length.get() {
             let next = at.read(&book.links);
             let record = at.read(&book.records);
             if chosen(&record) {

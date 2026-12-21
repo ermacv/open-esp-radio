@@ -10,8 +10,8 @@ use std::vec::Vec;
 
 use oer_portable_bounded::Length;
 use oer_protocols_ieee80211_contracts_port::{
-    Delivery, FrameSet, Joins, NoBuffer, Ppdu, Publish, Published, Sent, Settlement, Station,
-    TxPort, TxTypes, Withdrawn,
+    Delivery, FrameSet, HardwareIs, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish, Published,
+    QueueNow, Sent, Settlement, Station, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -34,9 +34,9 @@ impl Record {
 
 /// A port's transmit side under the suite, with the levers of its
 /// hardware: the records are the suite's.
-pub trait TxHarness<const BYTES: usize> {
-    /// The port.
-    type Port: TxPort<WmmAccessCategory, Record, Self::Single, Self::Aggregate, BYTES>;
+pub trait TxHarness<const BYTES: usize, const FRAMES: usize> {
+    /// The port, of `FRAMES` buffers.
+    type Port: TxPort<WmmAccessCategory, Record, Self::Single, Self::Aggregate, BYTES, FRAMES>;
     /// A single's publication the port takes.
     type Single: Copy;
     /// An aggregate's publication the port takes.
@@ -50,8 +50,6 @@ pub trait TxHarness<const BYTES: usize> {
     fn single(&self) -> Self::Single;
     /// An aggregate's publication.
     fn aggregate(&self) -> Self::Aggregate;
-    /// The port's transmit buffers.
-    fn buffers(&self) -> usize;
     /// The hardware queue of `category`.
     fn hardware(&self, category: WmmAccessCategory) -> usize;
     /// Keep the chains of `category`'s hardware queue on the air.
@@ -67,8 +65,8 @@ pub trait TxHarness<const BYTES: usize> {
     fn went(&mut self) -> Vec<Vec<Vec<u8>>>;
     /// The chains the hardware queue `hardware` carries now.
     fn chains_on(&self, hardware: usize) -> usize;
-    /// The port's stop: its hardware queues taken down and its buffers
-    /// emptied, then started again.
+    /// The port's stop: each chain on the air ended as aborted, every
+    /// queue's frames where they lay; then started again.
     fn stop(&mut self);
 }
 
@@ -92,7 +90,7 @@ fn mpdu(tag: u8, length: usize) -> Vec<u8> {
 }
 
 /// Lay the frame of `tag` on `category`, its MPDU `length` octets.
-fn lay<const BYTES: usize, H: TxHarness<BYTES>>(
+fn lay<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     category: WmmAccessCategory,
     tag: u8,
@@ -153,6 +151,8 @@ impl<S: Copy, A: Copy> Publish<Record, S, A> for Choice<S, A> {
 struct Settle {
     category: WmmAccessCategory,
     single: bool,
+    /// The cause of an indeterminate end.
+    unknown: Option<IndeterminateCause>,
     acknowledged: FrameSet,
     keep: Vec<u8>,
     asked: Vec<u8>,
@@ -166,13 +166,32 @@ impl Settle {
     ) -> impl FnOnce(WmmAccessCategory, Sent<S, A, K, B, D>) -> Self {
         let keep = keep.to_vec();
         move |category, sent| {
-            let (single, acknowledged) = match sent {
-                Sent::Single { .. } => (true, FrameSet::EMPTY),
-                Sent::Aggregate { acknowledged, .. } => (false, acknowledged),
+            let (single, acknowledged, unknown) = match sent {
+                Sent::Single { outcome, .. } => (
+                    true,
+                    FrameSet::EMPTY,
+                    match outcome {
+                        TxOutcome::Indeterminate(cause) => Some(cause),
+                        _ => None,
+                    },
+                ),
+                Sent::Aggregate {
+                    outcome,
+                    acknowledged,
+                    ..
+                } => (
+                    false,
+                    acknowledged,
+                    match outcome {
+                        TxOutcome::Indeterminate(cause) => Some(cause),
+                        _ => None,
+                    },
+                ),
             };
             Self {
                 category,
                 single,
+                unknown,
                 acknowledged,
                 keep,
                 asked: Vec::new(),
@@ -212,7 +231,7 @@ impl Settlement<Record> for Settle {
 
 /// Settle every ended chain: the settlements, in the order the port gave
 /// them.
-fn settle_all<const BYTES: usize, H: TxHarness<BYTES>>(
+fn settle_all<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
     harness: &mut H,
     keep: &[u8],
 ) -> Vec<Settle> {
@@ -225,8 +244,11 @@ fn settle_all<const BYTES: usize, H: TxHarness<BYTES>>(
 }
 
 /// Withdraw every frame of `category`, whose hardware queue is free.
-fn drain<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H, category: WmmAccessCategory) {
-    for _ in 0..=harness.buffers() {
+fn drain<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    category: WmmAccessCategory,
+) {
+    for _ in 0..=FRAMES {
         match harness.port().withdraw(category, |_| true) {
             Withdrawn::Taken(_) => {}
             Withdrawn::None => return,
@@ -239,7 +261,13 @@ fn drain<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H, category: Wmm
 /// **A frame goes as it was laid**: a frame laid goes on the air with the
 /// bytes its writer wrote and no other, a single of the head's record; its
 /// settlement asks it once and gives its record back.
-pub fn a_frame_goes_as_it_was_laid<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+pub fn a_frame_goes_as_it_was_laid<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
     use WmmAccessCategory as Ac;
     harness.answer(Ac::BestEffort, Answer::Ack);
     lay(harness, Ac::BestEffort, 7, 40).expect("a buffer is free");
@@ -277,10 +305,16 @@ pub fn a_frame_goes_as_it_was_laid<const BYTES: usize, H: TxHarness<BYTES>>(harn
 /// **A lay refuses without a buffer**: the port lays as many frames as it
 /// has buffers; the next lay is refused and its writer is not called; a
 /// settlement's frames free their buffers.
-pub fn a_lay_refuses_without_a_buffer<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+pub fn a_lay_refuses_without_a_buffer<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
     use WmmAccessCategory as Ac;
     harness.answer(Ac::Background, Answer::Ack);
-    let buffers = harness.buffers();
+    let buffers = FRAMES;
     for tag in 0..buffers {
         lay(harness, Ac::Background, tag as u8, 24).expect("a buffer is free");
     }
@@ -307,7 +341,11 @@ pub fn a_lay_refuses_without_a_buffer<const BYTES: usize, H: TxHarness<BYTES>>(h
 /// head's record, then each next record in order while it joins; the
 /// frames that joined go, in their order; a declined head sends nothing,
 /// and an empty queue asks nothing.
-pub fn a_publication_asks_the_head_then_each_next<const BYTES: usize, H: TxHarness<BYTES>>(
+pub fn a_publication_asks_the_head_then_each_next<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
@@ -367,7 +405,13 @@ pub fn a_publication_asks_the_head_then_each_next<const BYTES: usize, H: TxHarne
 /// **A busy queue gives nothing**: while a chain of a category is on the
 /// air, its publication and its withdrawal answer busy; a category of
 /// another hardware queue publishes; the hardware queue carries one chain.
-pub fn a_busy_queue_gives_nothing<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+pub fn a_busy_queue_gives_nothing<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
     use WmmAccessCategory as Ac;
     harness.hold(Ac::Voice);
     lay(harness, Ac::Voice, 1, 20).expect("a buffer is free");
@@ -425,7 +469,13 @@ pub fn a_busy_queue_gives_nothing<const BYTES: usize, H: TxHarness<BYTES>>(harne
 
 /// **Each ended chain settles once with its queue**: chains of two
 /// categories end; each settles once, naming its category; then nothing.
-pub fn each_ended_chain_settles_once<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+pub fn each_ended_chain_settles_once<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
     use WmmAccessCategory as Ac;
     let categories = [Ac::Background, Ac::Video];
     let single = harness.single();
@@ -463,7 +513,11 @@ pub fn each_ended_chain_settles_once<const BYTES: usize, H: TxHarness<BYTES>>(ha
 /// of three whose BlockAck acknowledged the first and the third; the
 /// settlement keeps the second, which stays at the front, ahead of a frame
 /// laid after, with its settlement's rewrite and nothing else changed.
-pub fn a_kept_frame_stays_at_the_front_as_rewritten<const BYTES: usize, H: TxHarness<BYTES>>(
+pub fn a_kept_frame_stays_at_the_front_as_rewritten<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
@@ -528,7 +582,11 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<const BYTES: usize, H: TxHar
 /// **A withdrawal takes the chosen frame**: of a queue whose hardware
 /// queue is free, the oldest frame the caller chooses comes back by its
 /// record; the others stay in their order; nothing chosen, nothing taken.
-pub fn a_withdrawal_takes_the_chosen_frame<const BYTES: usize, H: TxHarness<BYTES>>(
+pub fn a_withdrawal_takes_the_chosen_frame<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
@@ -559,10 +617,78 @@ pub fn a_withdrawal_takes_the_chosen_frame<const BYTES: usize, H: TxHarness<BYTE
     drop(settle_all(harness, &[]));
 }
 
-/// **A stop empties the port**: frames laid and a chain on the air; after
-/// the stop no chain is on the air, nothing settles, nothing is published
-/// and every buffer takes a frame again.
-pub fn a_stop_empties_the_port<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+/// The read of `category`: the frames it holds and its hardware queue's
+/// air.
+fn now<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+    category: WmmAccessCategory,
+) -> (usize, HardwareIs) {
+    let QueueNow { laid, hardware } = harness.port().queue(category);
+    (laid.get(), hardware)
+}
+
+/// **A read counts the frames and names the air**: a queue's read counts
+/// the frames laid in it, a chain out among them, and names its hardware
+/// queue's air: free, sending, ended; it changes nothing.
+pub fn a_read_counts_the_frames_and_names_the_air<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
+    use WmmAccessCategory as Ac;
+    harness.hold(Ac::Voice);
+    assert_eq!(now(harness, Ac::Voice), (0, HardwareIs::Free));
+    for tag in 1..=3 {
+        lay(harness, Ac::Voice, tag, 20).expect("a buffer is free");
+    }
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (3, HardwareIs::Free),
+        "each frame laid is counted"
+    );
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (3, HardwareIs::Free),
+        "a read changes nothing"
+    );
+    let single = harness.single();
+    let mut choice = Choice::new(Some(Ppdu::Single(single)), &[]);
+    assert_eq!(
+        harness.port().publish(Ac::Voice, &mut choice),
+        Published::Sent
+    );
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (3, HardwareIs::Sending),
+        "a chain out is among the frames counted"
+    );
+    harness.answer(Ac::Voice, Answer::Ack);
+    assert_eq!(now(harness, Ac::Voice), (3, HardwareIs::Ended));
+    let settled = settle_all(harness, &[]);
+    assert_eq!(settled.len(), 1);
+    assert_eq!(
+        now(harness, Ac::Voice),
+        (2, HardwareIs::Free),
+        "the frame that left is no longer counted"
+    );
+    drain(harness, Ac::Voice);
+    assert_eq!(now(harness, Ac::Voice), (0, HardwareIs::Free));
+    drop(harness.went());
+}
+
+/// **A stop ends the air and drops nothing**: frames laid and a chain on
+/// the air; after the stop the chain has ended, its end unknown as
+/// aborted, and settles once; every frame rests where it lay until it is
+/// withdrawn, and then every buffer takes a frame again.
+pub fn a_stop_ends_the_air_and_drops_nothing<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
+    harness: &mut H,
+) {
     use WmmAccessCategory as Ac;
     harness.hold(Ac::Voice);
     for tag in 1..=3 {
@@ -578,35 +704,56 @@ pub fn a_stop_empties_the_port<const BYTES: usize, H: TxHarness<BYTES>>(harness:
     harness.stop();
     drop(harness.went());
     assert_eq!(
-        harness.chains_on(harness.hardware(Ac::Voice)),
-        0,
-        "the stop ended what was on the air"
+        now(harness, Ac::Voice),
+        (3, HardwareIs::Ended),
+        "the stop ended the chain on the air and dropped no frame"
     );
+    // Video's hardware queue is voice's on a port of one.
+    let video = if harness.hardware(Ac::Video) == harness.hardware(Ac::Voice) {
+        HardwareIs::Ended
+    } else {
+        HardwareIs::Free
+    };
+    assert_eq!(now(harness, Ac::Video), (1, video));
+    let settled = settle_all(harness, &[]);
+    assert_eq!(settled.len(), 1, "the ended chain settles once");
+    assert_eq!(settled[0].category, Ac::Voice);
+    assert_eq!(
+        settled[0].unknown,
+        Some(IndeterminateCause::Aborted),
+        "its end is not known: the stop aborted it"
+    );
+    assert_eq!(settled[0].left, [1]);
+    assert_eq!(
+        harness.went(),
+        Vec::<Vec<Vec<u8>>>::new(),
+        "nothing went after the stop"
+    );
+    for (category, tags) in [(Ac::Voice, &[2_u8, 3][..]), (Ac::Video, &[4][..])] {
+        for &tag in tags {
+            assert_eq!(
+                harness.port().withdraw(category, |_| true),
+                Withdrawn::Taken(Record::laid(tag)),
+                "what rests after the stop is withdrawn in its order"
+            );
+        }
+        assert_eq!(now(harness, category), (0, HardwareIs::Free));
+    }
+    for tag in 0..FRAMES {
+        lay(harness, Ac::Background, tag as u8, 8).expect("every buffer is free again");
+    }
+    drain(harness, Ac::Background);
     harness.answer(Ac::Voice, Answer::Ack);
-    assert!(
-        harness.port().settle(Settle::of(&[])).is_none(),
-        "no chain settles after the stop"
-    );
-    for category in [Ac::Voice, Ac::Video] {
-        let mut choice = Choice::new(Some(Ppdu::Single(single)), &[]);
-        assert_eq!(
-            harness.port().publish(category, &mut choice),
-            Published::Nothing,
-            "the stop emptied every queue"
-        );
-        assert!(choice.asked.is_empty());
-    }
-    let buffers = harness.buffers();
-    for tag in 0..buffers {
-        lay(harness, Ac::Background, tag as u8, 8).expect("every buffer is free after the stop");
-    }
-    harness.stop();
 }
 
 /// **Nothing answers, nothing is acknowledged**: a chain the air does not
 /// answer settles with no frame acknowledged; its frames are asked and
 /// leave as the settlement says.
-pub fn an_unanswered_chain_acknowledges_nothing<const BYTES: usize, H: TxHarness<BYTES>>(
+pub fn an_unanswered_chain_acknowledges_nothing<
+    const BYTES: usize,
+    const FRAMES: usize,
+    H: TxHarness<BYTES, FRAMES>,
+>(
     harness: &mut H,
 ) {
     use WmmAccessCategory as Ac;
@@ -632,7 +779,9 @@ pub fn an_unanswered_chain_acknowledges_nothing<const BYTES: usize, H: TxHarness
 }
 
 /// Every case of the transmit side, each on the port as the last left it.
-pub fn every_case<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
+pub fn every_case<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
+    harness: &mut H,
+) {
     a_frame_goes_as_it_was_laid(harness);
     a_lay_refuses_without_a_buffer(harness);
     a_publication_asks_the_head_then_each_next(harness);
@@ -641,5 +790,6 @@ pub fn every_case<const BYTES: usize, H: TxHarness<BYTES>>(harness: &mut H) {
     a_kept_frame_stays_at_the_front_as_rewritten(harness);
     a_withdrawal_takes_the_chosen_frame(harness);
     an_unanswered_chain_acknowledges_nothing(harness);
-    a_stop_empties_the_port(harness);
+    a_read_counts_the_frames_and_names_the_air(harness);
+    a_stop_ends_the_air_and_drops_nothing(harness);
 }

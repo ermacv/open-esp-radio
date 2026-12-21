@@ -28,7 +28,12 @@ The book implements the engine's side of the port contract
   chain as it went, then asks it of each frame: one that leaves goes to
   the free list, one kept is marked Retry where it lies;
 - **withdraw** takes the oldest frame of a category the engine names,
-  while its hardware queue has no chain out.
+  asking the records oldest first until it names one, while its hardware
+  queue has no chain out.
+- **queue** reads a category at once and changes nothing: the frames in
+  its list, a chain out among them (the list keeps its length as it links
+  and unlinks a buffer), and its hardware queue's air (free, sending,
+  ended).
 
 The book reaches the hardware only through a `Device` of the chip's atoms,
 which keeps what the hardware holds: a hardware queue free, sending or
@@ -40,9 +45,10 @@ them. Nothing writes a frame while the hardware reads it. A hardware queue
 that holds an ended chain the device must let go gives nothing from then
 on: its device raised the port's indication, and the stop takes it down.
 
-At the stop the hardware queues are taken down first; their proof
-(`Stopped`) lets `Book::empty` free every buffer, the records dropped: the
-engine accounted for those frames at the data's stop.
+The device's stop ends each chain on the air as aborted, its end not
+known, and leaves every list as it was: no frame is dropped. The engine
+settles those chains and withdraws what rests, so every buffer is free
+again before the next start.
 
 The tests run the book over a model of the device: every order of the
 operations to depth six over one hardware queue shared by two categories

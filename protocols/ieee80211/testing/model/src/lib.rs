@@ -76,16 +76,16 @@ use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, Channel,
     ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts, FrameSet, GateClosed,
-    GateOpen, GatePort, GroupSlot, HardwareService, Ieee80211Capabilities, Ieee80211Instant,
-    IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout, InterfaceRole, Joins,
-    Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities, NoBuffer, OutsideTheUnit,
-    PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu, Protection, Publish,
-    Published, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Rest,
-    Retired, RetryPlan, RetuneFailure, RetunePoll, Retuning, Running, RxHead, RxMeta, Sent, SentOf,
-    Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged, StagedPlaces,
-    StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
-    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts, TxOutcome, TxPort,
-    TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
+    GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, Ieee80211Capabilities,
+    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities,
+    NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu,
+    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
+    ReceivePort, Receiving, Rest, Retired, RetryPlan, RetuneFailure, RetunePoll, Retuning, Running,
+    RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse,
+    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
+    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts,
+    TxOutcome, TxPort, TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -573,8 +573,8 @@ pub enum Fault {
     /// Every chain goes on the best effort queue whatever the category it
     /// was published from: a second chain on a busy queue.
     ChainsOnBestEffort,
-    /// A stop leaves the frames and the chains as they were: a chain's end
-    /// comes after the stop.
+    /// A stop leaves the chains on the air: a chain's end comes after the
+    /// stop.
     StopLeavesChains,
     /// A settlement puts a kept frame at its list's tail: the category's
     /// order breaks.
@@ -1004,18 +1004,30 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
         }
     }
 
-    /// End what is on the air and empty the buffers, as a stop's reset
-    /// does: every list is empty for the next start. The fault leaves the
-    /// frames and the chains as they were.
-    fn withdraw_air(&mut self) {
+    /// End what is on the air, as a stop's reset does: each chain on the
+    /// air ends aborted, its end not known, and every frame stays in its
+    /// list for the engine to settle and withdraw. The fault leaves the
+    /// chains on the air.
+    fn abort_air(&mut self) {
         if self.fault == Some(Fault::StopLeavesChains) {
             return;
         }
-        // The engine accounted for the frames at the data's stop: their
-        // records are dropped with them.
-        self.chains.clear();
-        for (_, list) in self.lists.each_mut() {
-            list.clear();
+        for chain in &mut self.chains {
+            let ChainIs::OnAir(ppdu) = chain.is else {
+                continue;
+            };
+            let aborted = TxOutcome::Indeterminate(IndeterminateCause::Aborted);
+            chain.is = ChainIs::Ended(match ppdu {
+                Ppdu::Single(plan) => Sent::Single {
+                    plan,
+                    outcome: aborted,
+                },
+                Ppdu::Aggregate(plan) => Sent::Aggregate {
+                    plan,
+                    outcome: TxOutcome::Indeterminate(IndeterminateCause::Aborted),
+                    acknowledged: FrameSet::EMPTY,
+                },
+            });
         }
     }
 
@@ -1219,7 +1231,7 @@ impl<'id, L: Served, const PLACES: usize, R> RadioPort<'id> for ModelPort<'id, L
         _now: Instant,
     ) -> StopPoll<'id> {
         self.call();
-        self.withdraw_air();
+        self.abort_air();
         self.take_down();
         if self.parts.take(Part::Busy) {
             // The MAC did not go idle within the bound: its own block's
@@ -1360,8 +1372,14 @@ impl<'id, L: Served, const PLACES: usize, R> TxTypes for ModelPort<'id, L, PLACE
 }
 
 impl<'id, L: Served, const PLACES: usize, R: Copy>
-    TxPort<WmmAccessCategory, R, ModelSingle<'id>, ModelAggregate<'id>, MODEL_TX_BYTES>
-    for ModelPort<'id, L, PLACES, R>
+    TxPort<
+        WmmAccessCategory,
+        R,
+        ModelSingle<'id>,
+        ModelAggregate<'id>,
+        MODEL_TX_BYTES,
+        MODEL_TX_BUFFERS,
+    > for ModelPort<'id, L, PLACES, R>
 {
     fn lay<I: InterfaceRole>(
         &mut self,
@@ -1486,6 +1504,27 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             }
         }
         Some(settlement)
+    }
+
+    fn queue(&self, queue: WmmAccessCategory) -> QueueNow<MODEL_TX_BUFFERS> {
+        // A lay refuses past the buffers: the count is exact.
+        let laid = self
+            .lists
+            .at(queue)
+            .iter()
+            .fold(Length::ZERO, |laid, _| laid.increment());
+        let hardware = match self.chains.iter().find(|chain| chain.from == queue) {
+            None => HardwareIs::Free,
+            Some(Chain {
+                is: ChainIs::Ended(_),
+                ..
+            }) => HardwareIs::Ended,
+            // The air the chain is on ends it at the port's next call
+            // unless it holds it.
+            Some(chain) if *self.airs.at(chain.on) == Air::Hold => HardwareIs::Sending,
+            Some(_) => HardwareIs::Ended,
+        };
+        QueueNow { laid, hardware }
     }
 
     fn withdraw(

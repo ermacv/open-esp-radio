@@ -185,6 +185,6 @@ pub use receive::{
     RxHead, RxHeader, Staged, StagedPlaces, Unit, UnitHandle,
 };
 pub use transmit::{
-    Delivery, Joins, NoBuffer, Ppdu, Publish, Published, Sent, SentOf, Settlement, TxPort, TxTypes,
-    Withdrawn,
+    Delivery, HardwareIs, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow, Sent, SentOf,
+    Settlement, TxPort, TxTypes, Withdrawn,
 };

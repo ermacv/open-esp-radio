@@ -124,6 +124,17 @@ impl<R> Settlement<R> for Leave {
 
 /// Whether the chain `sent` tells of was acknowledged.
 fn acknowledged<S, A, K, B, D>(sent: &Sent<S, A, K, B, D>) -> suite::Acknowledged {
+    if let Sent::Single {
+        outcome: TxOutcome::Indeterminate(_),
+        ..
+    }
+    | Sent::Aggregate {
+        outcome: TxOutcome::Indeterminate(_),
+        ..
+    } = sent
+    {
+        return suite::Acknowledged::Unknown;
+    }
     let yes = match sent {
         Sent::Single { outcome, .. } => matches!(
             outcome,
@@ -596,7 +607,7 @@ struct TxModel<'id> {
     read: usize,
 }
 
-impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES> for TxModel<'id> {
+impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxModel<'id> {
     type Port = TxPortOf<'id>;
     type Single = ModelSingle<'id>;
     type Aggregate = ModelAggregate<'id>;
@@ -612,9 +623,6 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES> for TxModel<'id> {
     }
     fn aggregate(&self) -> Self::Aggregate {
         aggregate(&self.port)
-    }
-    fn buffers(&self) -> usize {
-        MODEL_TX_BUFFERS
     }
     fn hardware(&self, category: WmmAccessCategory) -> usize {
         category as usize
@@ -744,13 +752,13 @@ fn a_busy_queue_fails_when_the_model_puts_every_chain_on_one() {
     });
 }
 
-/// The stop case fails on a model whose stop leaves the chains.
+/// The stop case fails on a model whose stop leaves the chains on the air.
 #[test]
-#[should_panic(expected = "the stop ended what was on the air")]
-fn a_stop_empties_the_port_fails_when_the_stop_leaves_the_chains() {
+#[should_panic(expected = "the stop ended the chain on the air")]
+fn a_stop_ends_the_air_fails_when_the_stop_leaves_the_chains() {
     transmitting(|model, _| {
         model.port.fault(Fault::StopLeavesChains);
-        suite::transmit::a_stop_empties_the_port(model);
+        suite::transmit::a_stop_ends_the_air_and_drops_nothing(model);
     });
 }
 

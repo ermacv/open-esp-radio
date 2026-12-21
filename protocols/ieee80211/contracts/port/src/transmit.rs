@@ -127,6 +127,27 @@ pub enum Withdrawn<R> {
     Busy,
 }
 
+/// A hardware queue's air, as a read of it answers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HardwareIs {
+    /// No chain out: a publication may go.
+    Free,
+    /// A chain is on the air.
+    Sending,
+    /// A chain ended: its settlement comes first.
+    Ended,
+}
+
+/// A logical queue now, read at once: the frames laid in its list, a chain
+/// out among them, and its hardware queue's air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct QueueNow<const FRAMES: usize> {
+    /// The frames in the queue's list.
+    pub laid: Length<FRAMES>,
+    /// Its hardware queue's air.
+    pub hardware: HardwareIs,
+}
+
 /// The types of a port's transmit side.
 pub trait TxTypes {
     /// The link of the interface `I` a frame is laid for: it names the
@@ -145,9 +166,18 @@ pub type SentOf<P, S, A> =
     Sent<S, A, <P as TxTypes>::Ack, <P as TxTypes>::BlockAck, <P as TxTypes>::Denial>;
 
 /// The transmit side of a port: frames of the engine's logical queues `Q`,
-/// each with the engine's record `R`, in buffers of `BYTES` bytes, sent as
-/// the engine's publications, a single's `S` or an aggregate's `A`.
-pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize>: TxTypes {
+/// each with the engine's record `R`, in `FRAMES` buffers of `BYTES` bytes,
+/// sent as the engine's publications, a single's `S` or an aggregate's
+/// `A`.
+///
+/// The radio's stop ends each chain on the air, its outcome
+/// [`Indeterminate`](crate::TxOutcome::Indeterminate) with
+/// [`Aborted`](crate::IndeterminateCause::Aborted), and drops no frame: the
+/// engine settles those chains and withdraws what rests, and so accounts
+/// for every frame it laid.
+pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const FRAMES: usize>:
+    TxTypes
+{
     /// Lay a frame of `link` at the tail of `queue`: `write` writes its
     /// MPDU into the buffer it is lent for the call and answers its length.
     ///
@@ -178,6 +208,11 @@ pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize>: TxType
         ended: impl FnOnce(Q, SentOf<Self, S, A>) -> T,
     ) -> Option<T>;
 
-    /// Withdraw the oldest frame of `queue` that `chosen` names.
+    /// The frames `queue` holds and its hardware queue's air, at once and
+    /// changing nothing.
+    fn queue(&self, queue: Q) -> QueueNow<FRAMES>;
+
+    /// Withdraw the oldest frame of `queue` that `chosen` names: `chosen`
+    /// is asked of the frames oldest first, until it names one.
     fn withdraw(&mut self, queue: Q, chosen: impl FnMut(&R) -> bool) -> Withdrawn<R>;
 }

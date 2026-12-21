@@ -84,3 +84,14 @@ fn a_length_is_its_32_bit_count() {
         u32::MAX
     );
 }
+
+/// A count goes up to its maximum and down to zero, and no further.
+#[test]
+fn a_count_moves_within_zero_and_its_maximum() {
+    let one = Length::<2>::ZERO.increment();
+    assert_eq!(one.get(), 1);
+    assert_eq!(one.increment().get(), 2);
+    assert_eq!(one.increment().increment().get(), 2);
+    assert_eq!(one.decrement().get(), 0);
+    assert_eq!(Length::<2>::ZERO.decrement().get(), 0);
+}
