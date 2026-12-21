@@ -5865,7 +5865,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."PRIMARY%s.STATUS"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -5896,7 +5896,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ALTERNATE%s.STATUS"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -6635,6 +6635,14 @@ sources = ["BLOB_MAC_MBSSID_INDEX_20261104"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
+
+
+[[dictionaries]]
+name = "TX_COMPLETION_STATUS"
+description = "A transmit queue's top-level completion status, the same four bits in PRIMARY and ALTERNATE: hal_mac_get_txq_complete selects one of the two words and lmacProcessTxComplete dispatches its bits 15:12. Status 3 and every status above 5 end in the vendor's wifi_assert and have no name."
+width = 4
+values = [{ name = "SUCCESS", value = 0x0, description = "lmacProcessTxSuccess: the frame exchange succeeded. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "RTS_ERROR", value = 0x1, description = "lmacProcessTxRtsError: the protection exchange failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "CTS_TIMEOUT", value = 0x2, description = "lmacProcessCtsTimeout: no CTS answered the protection frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "TX_ERROR", value = 0x4, description = "lmacProcessTxError: the transmission failed; the detail byte names how. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }, { name = "ACK_TIMEOUT", value = 0x5, description = "lmacProcessAckTimeout: no acknowledgement answered the frame. Read from the jump table of lmacProcessTxComplete; not observed on a stand.", sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"] }]
+sources = ["BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221"]
 
 [[registers]]
 name = "BSSID_LOW%s"
@@ -14485,6 +14493,7 @@ name = "STATUS"
 bits = "15:12"
 class = "read-only"
 description = "Four-bit top-level completion status selected by complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete and dispatched by complete libpp[lmac.o]::lmacProcessTxComplete."
+values = { dictionary = "TX_COMPLETION_STATUS" }
 
 [[registers.fields]]
 name = "ACK_SNR_ENCODED"
@@ -14521,6 +14530,7 @@ name = "STATUS"
 bits = "15:12"
 class = "read-only"
 description = "Four-bit top-level completion status used when the auxiliary selector chooses ALTERNATE."
+values = { dictionary = "TX_COMPLETION_STATUS" }
 
 [[registers.fields]]
 name = "BITS_8_11_OPAQUE"

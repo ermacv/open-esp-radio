@@ -327,7 +327,7 @@ fn complete(
     }
     let _lease = descriptor.detach();
     Ok(Ended {
-        status: u32::from(observation.status()),
+        status: observation.status().bits().get(),
     })
 }
 
