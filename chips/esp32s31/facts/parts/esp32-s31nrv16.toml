@@ -22,6 +22,17 @@ extends = "../rom-rev0.toml"
 # the stand read MR1 as 0x8d, vendor_id (bits 4:0) 0xd =
 # AP_OCT_PSRAM_VENDOR_ID_AP (esp_psram_impl_ap_oct.c:51), on s31-c, run
 # hw5-20261026-density-05 (HW5_PSRAM_USER_ADDRESS_20261026).
+#
+# The die is wired to the PSRAM controller's command port at chip select 1.
+# SOURCE: ESP-IDF 4d80c1b2
+# components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:859-861 and
+# esp-hal 1f646c5 esp-hal/src/psram/oct_hex.rs:362-366 (chip select 1 the
+# PSRAM's).
 [part]
 name = "ESP32-S31NRV16"
-psram = { size-mib = 16, device = "devices/ap-octal-psram" }
+
+[[part.devices]]
+role = "psram"
+device = "devices/ap-octal-psram"
+size-mib = 16
+attach = { port = "psram", chip-select = 1 }

@@ -7,6 +7,9 @@
 //! - [`memory`]: the memory map's MMU windows and the MMU's page, rendered
 //!   from the chip facts by the build recipe, read by the HAL and the
 //!   PSRAM controller's IP block.
+//! - [`devices`]: where the chip's layers wire the devices beside the SoC,
+//!   rendered from the chip facts, read by the drivers that join a device
+//!   to its port.
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -32,6 +35,22 @@ pub mod tx_power;
 /// MMU's page, rendered from the chip facts by the build recipe.
 pub mod memory {
     include!(concat!(env!("OUT_DIR"), "/memory.rs"));
+}
+
+/// Where the chip's part, module and board wire the devices beside the
+/// SoC: each device's chip select on its memory controller's command port,
+/// rendered from the chip facts by the build recipe.
+pub mod devices {
+    /// One of a memory controller's command port's two chip selects.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum ChipSelect {
+        /// Chip select 0.
+        Zero,
+        /// Chip select 1.
+        One,
+    }
+
+    include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 }
 
 #[cfg(test)]

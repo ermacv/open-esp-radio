@@ -308,15 +308,35 @@ impl Facts {
             })
     }
 
-    /// The devices the chip's layers name beside the SoC, each its directory
-    /// below the checkout (`devices/<device>`): the part's PSRAM die. The
-    /// one reader of where a layer names a device; whoever needs a device's
-    /// files asks here.
-    pub fn devices(&self) -> Vec<&str> {
-        self.part
-            .iter()
-            .filter_map(|part| part.psram.as_ref())
-            .map(|psram| psram.device.as_str())
+    /// The devices the chip's layers fit beside the SoC, the part's, the
+    /// module's and the board's, in that order. The one reader of where a
+    /// layer names a device; whoever needs a device's entry asks here.
+    pub fn devices(&self) -> Vec<&LayerDevice> {
+        let part = self.part.iter().flat_map(|part| part.devices.iter());
+        let module = self.module.iter().flat_map(|module| module.devices.iter());
+        let board = self.board.iter().flat_map(|board| board.devices.iter());
+        part.chain(module).chain(board).collect()
+    }
+
+    /// The device the layers fit for `role`, if one does.
+    pub fn device(&self, role: DeviceRole) -> Option<&LayerDevice> {
+        self.devices()
+            .into_iter()
+            .find(|device| device.role == role)
+    }
+
+    /// The size in MiB of the memory the layers fit for `role`, if they fit
+    /// one and state its size.
+    pub fn memory_mib(&self, role: DeviceRole) -> Option<u32> {
+        self.device(role).and_then(|device| device.size_mib)
+    }
+
+    /// The units of the devices the layers name, each its directory below
+    /// the checkout (`devices/<device>`).
+    pub fn device_units(&self) -> Vec<&str> {
+        self.devices()
+            .into_iter()
+            .filter_map(|device| device.device.as_deref())
             .collect()
     }
 
@@ -361,14 +381,49 @@ impl Facts {
 
     fn derive(stated: Stated) -> Result<Self> {
         let part = stated.part;
-        let psram_bytes = part
-            .as_ref()
-            .and_then(|part| part.psram.as_ref())
+        let layers = [
+            part.iter()
+                .flat_map(|part| part.devices.iter())
+                .collect::<Vec<_>>(),
+            stated
+                .module
+                .iter()
+                .flat_map(|module| module.devices.iter())
+                .collect(),
+            stated
+                .board
+                .iter()
+                .flat_map(|board| board.devices.iter())
+                .collect(),
+        ];
+        let mut roles = alloc::collections::BTreeSet::new();
+        for device in layers.iter().flatten() {
+            if !roles.insert(device.role) {
+                return Err(format!(
+                    "the layers fit a second {:?} device: a device's layer names it once",
+                    device.role
+                )
+                .into());
+            }
+            let Attach::CommandPort(attach) = device.attach;
+            if attach.port != device.role {
+                return Err(format!(
+                    "the {:?} device is attached to the {:?} port",
+                    device.role, attach.port
+                )
+                .into());
+            }
+        }
+        let psram_bytes = layers
+            .iter()
+            .flatten()
+            .find(|device| device.role == DeviceRole::Psram)
             .map(|psram| {
                 psram
                     .size_mib
+                    .ok_or_else(|| Error::from("the PSRAM device states no `size-mib`"))?
                     .checked_mul(1 << 20)
-                    .ok_or_else(|| Error::from("the part's PSRAM size overflows u32"))
+                    .ok_or_else(|| Error::from("the PSRAM's size overflows u32"))
             })
             .transpose()?;
         let memory = stated
@@ -1053,15 +1108,38 @@ pub(crate) mod tests {
             memory.runtime_psram,
             Some(Region::new(0x5001_0000, (16 << 20) - 0x1_0000).expect("valid region"))
         );
+        let psram = s31.device(DeviceRole::Psram).expect("the part's PSRAM");
         assert_eq!(
-            s31.part
-                .as_ref()
-                .and_then(|part| part.psram.as_ref())
-                .map(|psram| (psram.size_mib, psram.device.as_str())),
-            Some((16, "devices/ap-octal-psram"))
+            (psram.size_mib, psram.device.as_deref(), psram.attach),
+            (
+                Some(16),
+                Some("devices/ap-octal-psram"),
+                Attach::CommandPort(CommandPortAttach {
+                    port: DeviceRole::Psram,
+                    chip_select: ChipSelect::One,
+                })
+            )
         );
-        assert_eq!(s31.devices(), ["devices/ap-octal-psram"]);
-        assert_eq!(s31.module.map(|module| module.flash.size_mib), Some(16));
+        let flash = s31.device(DeviceRole::Flash).expect("the module's flash");
+        assert_eq!(
+            (flash.size_mib, flash.device.as_deref(), flash.attach),
+            (
+                Some(16),
+                None,
+                Attach::CommandPort(CommandPortAttach {
+                    port: DeviceRole::Flash,
+                    chip_select: ChipSelect::Zero,
+                })
+            )
+        );
+        assert_eq!(s31.device_units(), ["devices/ap-octal-psram"]);
+        assert_eq!(
+            s31.devices()
+                .iter()
+                .map(|device| device.role)
+                .collect::<Vec<_>>(),
+            [DeviceRole::Psram, DeviceRole::Flash]
+        );
     }
 
     #[test]
@@ -1242,22 +1320,59 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("psram-window"), "{error}");
     }
 
+    /// A layer's device entry: `role`, the unit, a size and where it is
+    /// wired.
+    fn device(table: &str, role: &str, port: &str, select: u8) -> String {
+        format!(
+            "[[{table}.devices]]\nrole = '{role}'\nsize-mib = 2\n\
+             attach = {{ port = '{port}', chip-select = {select} }}\n"
+        )
+    }
+
     #[test]
-    fn the_module_states_no_psram() {
-        // The PSRAM is the part's: a module's `psram` is no key of its table.
+    fn a_device_s_role_is_named_by_one_layer_alone() {
+        // The part fixes the PSRAM: a module naming it again is refused.
         let error = facts(&format!(
-            "{CHIP}[module]\nname = 'm'\nflash = {{ size-mib = 1 }}\npsram = {{ size-mib = 2 }}\n"
+            "{CHIP}[part]\nname = 'p'\n{}[module]\nname = 'm'\n{}",
+            device("part", "psram", "psram", 1),
+            device("module", "psram", "psram", 1)
         ))
-        .expect_err("the module's PSRAM");
-        assert!(error.to_string().contains("psram"), "{error}");
+        .expect_err("a second PSRAM");
+        assert!(error.to_string().contains("second Psram"), "{error}");
+    }
+
+    #[test]
+    fn a_device_is_wired_to_its_role_s_port_at_a_chip_select_it_has() {
+        let error = facts(&format!(
+            "{CHIP}[part]\nname = 'p'\n{}",
+            device("part", "psram", "flash", 1)
+        ))
+        .expect_err("the PSRAM on the flash's port");
+        assert!(
+            error.to_string().contains("attached to the Flash port"),
+            "{error}"
+        );
+        let error = facts(&format!(
+            "{CHIP}[part]\nname = 'p'\n{}",
+            device("part", "psram", "psram", 2)
+        ))
+        .expect_err("a third chip select");
+        assert!(error.to_string().contains("chip select 2"), "{error}");
+        let error = facts(&format!(
+            "{CHIP}[board]\nname = 'b'\n{}",
+            device("board", "sensor", "psram", 0)
+        ))
+        .expect_err("a role the chip does not use");
+        assert!(error.to_string().contains("sensor"), "{error}");
     }
 
     #[test]
     fn the_psram_fits_its_window() {
         let memory = |window: &str| {
             format!(
-                "{CHIP}[part]\nname = 'p'\npsram = {{ size-mib = 2, device = 'D' }}\n\
-                 [module]\nname = 'm'\nflash = {{ size-mib = 1 }}\n\
+                "{CHIP}[part]\nname = 'p'\n[[part.devices]]\nrole = 'psram'\n\
+                 device = 'D'\nsize-mib = 2\nattach = {{ port = 'psram', chip-select = 1 }}\n\
+                 [module]\nname = 'm'\n\
                  [memory]\ninternal-sram = {{ origin = 0, length = 16 }}\n\
                  flash-xip = {{ origin = 16, length = 16 }}\npsram-window = {window}\nstacks = 'sram'\n\
                  sections = {{ text = 'psram', rodata = 'psram', data = 'psram', bss = 'psram' }}\n\

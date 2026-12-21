@@ -16,6 +16,16 @@ extends = "../parts/esp32-s31nrv16.toml"
 # (2026-11-20), the feature list ("8-bit DDR PSRAM (in-package only)") and
 # section 2.6 ("PSRAM is not pinned out"): a module's PSRAM can be no other
 # than its chip's in-package one.
+#
+# The flash is wired to the flash controller's command port at chip select
+# 0. SOURCE: ESP-IDF 4d80c1b2 components/spi_flash/esp_flash_spi_init.c:
+# 122-141 (every target but the ESP32: the main flash on SPI1, `cs_num` 0).
+# The flash chip itself is not read: it has no unit until a stand run reads
+# its ID and its parameter table.
 [module]
 name = "ESP32-S31-WROOM-3-N16R16"
-flash = { size-mib = 16 }
+
+[[module.devices]]
+role = "flash"
+size-mib = 16
+attach = { port = "flash", chip-select = 0 }

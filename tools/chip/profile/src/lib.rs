@@ -295,7 +295,7 @@ pub fn service_inputs(fs: &dyn FileSystem, root: &Path) -> Result<Vec<PathBuf>> 
         }
     }
     for profile in Profile::all(fs, root)? {
-        for device in profile.facts.devices() {
+        for device in profile.facts.device_units() {
             walk(fs, root, &Path::new(device).join("facts"), &mut files)?;
         }
     }

@@ -1262,8 +1262,9 @@ transport identity, never a CPU address.
 
 A device the part's package holds beside the SoC (its in-package PSRAM)
 is reached through a memory controller's user transactions. The part's
-facts name the device by its directory (`[part] psram = { size-mib,
-device = "devices/<device>" }` in `chips/<chip>/facts/parts/`), and the
+facts name the device by its directory (the `psram` entry of
+`[[part.devices]]` in `chips/<chip>/facts/parts/`, `device =
+"devices/<device>"`), and the
 model reads its type from there by the shape, to check the instance; the
 root's `[[command-port.instances]]` names the instance, its `port` (an
 MMIO instance), which of the part's `device`s it is (`psram`) and its

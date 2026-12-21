@@ -219,11 +219,19 @@ struct PeerRom {
     boot: oer_tools_chip_facts::RomBoot,
 }
 
-/// A peer chip's `[module]`: its flash alone.
+/// A peer chip's `[module]`: its flash alone. The peer file is no layer of
+/// the chip facts (a chip without a profile), so it keeps its own form.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PeerModule {
-    flash: oer_tools_chip_facts::ModuleFlash,
+    flash: PeerFlash,
+}
+
+/// A peer module's flash: its size.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct PeerFlash {
+    size_mib: u32,
 }
 
 /// The identity the bundle of a catalog image's chip records, where its

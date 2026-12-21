@@ -1,4 +1,5 @@
-//! Renders the memory map's windows and the MMU's page from the chip facts.
+//! Renders the memory map's windows, the MMU's page and the devices'
+//! chip selects from the chip facts.
 use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -12,6 +13,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(
         out.join("memory.rs"),
         oer_tools_chip_render::memory_map(&facts)?,
+    )?;
+    std::fs::write(
+        out.join("devices.rs"),
+        oer_tools_chip_render::devices(&facts)?,
     )?;
     Ok(())
 }

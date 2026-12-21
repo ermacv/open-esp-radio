@@ -63,7 +63,7 @@ pub struct Facts {
     /// The places of the facts' memory map, with their bounds and kinds.
     pub memory: Vec<FactsMemory>,
     /// The die the part holds as its PSRAM, its type read by the shape
-    /// from the directory `[part] psram.device` names; none for a part
+    /// from the directory the `psram` device names; none for a part
     /// without PSRAM or a chip without facts.
     pub psram_device: Option<oer_tools_registers_shape::device::Device>,
 }

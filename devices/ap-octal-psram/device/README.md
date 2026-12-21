@@ -21,7 +21,8 @@ it; it then enters `portable/` beside the transaction. A chip's driver
 implements it over its port block, with one bounded wait for each
 transaction.
 
-The facts of a part that holds the die name this directory
-(`[part] psram = { size-mib, device = "devices/ap-octal-psram" }`); the
+The facts of a part that holds the die name this directory in its device
+list (`[[part.devices]]`, `role = "psram"`, `device =
+"devices/ap-octal-psram"`, with its size and its chip select); the
 chip's register model reads the type from it to check the command port's
 instance.

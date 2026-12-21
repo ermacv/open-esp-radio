@@ -28,12 +28,9 @@ pub fn rom(facts: &Facts) -> Result<&RomBoot> {
 
 /// The flash of `facts`' module, in MiB.
 pub fn flash_mib(facts: &Facts) -> Result<u32> {
-    Ok(facts
-        .module
-        .as_ref()
-        .ok_or_else(|| format!("{} names no module, so no flash", facts.id))?
-        .flash
-        .size_mib)
+    facts
+        .memory_mib(oer_tools_chip_facts::DeviceRole::Flash)
+        .ok_or_else(|| format!("{} fits no sized `flash` device", facts.id).into())
 }
 
 /// The MMU page that maps flash and PSRAM (`[staged] mmu-page-bytes`): an
