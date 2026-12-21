@@ -150,12 +150,43 @@ pub struct TxBufferBytes<'b, const BYTES: usize> {
     pub tail: &'b [u8; TX_TAIL_BYTES],
 }
 
+/// The entry's fields a publication writes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TxPublication {
-    /// `SINGLE`: the HE single-MPDU container.
-    pub single: bool,
+    /// `SINGLE`: the frame's container.
+    pub container: TxContainer,
     /// `DELI_NUM`: each subframe's delimiters beyond one, in an aggregate.
-    pub delimiters: u8,
+    pub delimiters: TxExtraDelimiters,
+}
+
+/// The container a frame is sent in: the entry's `SINGLE`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TxContainer {
+    /// An MPDU, or a subframe of an aggregate (`SINGLE` zero).
+    #[default]
+    Mpdu,
+    /// The HE single-MPDU container (`SINGLE` one).
+    HeSingleMpdu,
+}
+
+/// The count of delimiters each subframe of an aggregate carries beyond
+/// one: the entry's eight-bit `DELI_NUM`, every value of which is a count.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TxExtraDelimiters(u8);
+
+impl TxExtraDelimiters {
+    /// No delimiter beyond one.
+    pub const NONE: Self = Self(0);
+
+    /// `count` delimiters beyond one.
+    pub const fn new(count: u8) -> Self {
+        Self(count)
+    }
+
+    /// The count.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
 }
 
 /// The installation's buffers, their descriptors and the descriptors'
@@ -246,15 +277,16 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
                 length.after::<{ TX_ENTRY_BYTES + TX_CCMP_MIC_BYTES + TX_FCS_BYTES }, FIELD>(),
             ),
         };
-        // The MIC and FCS room after the MPDU zeroed, in the MPDU's room
-        // and the tail.
-        for byte in mpdu
-            .iter_mut()
-            .skip(length.get())
-            .chain(tail.iter_mut())
-            .take(psdu.get().saturating_sub(length.get()))
-        {
-            *byte = 0;
+        // The MIC and FCS room after the MPDU zeroed: its part in the
+        // MPDU's room, then its part in the tail. Both ranges lie in their
+        // rooms: the MPDU is at most `BYTES` and the PSDU at most
+        // `TX_TAIL_BYTES` past it, so neither `get_mut` answers `None`.
+        let end = psdu.get();
+        if let Some(room) = mpdu.get_mut(length.get()..end.min(BYTES)) {
+            room.fill(0);
+        }
+        if let Some(room) = tail.get_mut(..end.saturating_sub(BYTES)) {
+            room.fill(0);
         }
         let whole = Length::<BYTES>::constant::<BYTES>()
             .after::<{ TX_ENTRY_BYTES + TX_TAIL_BYTES }, FIELD>();
@@ -284,8 +316,13 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
     /// `buffer`, which no chain holds.
     pub fn publish(&mut self, buffer: Index<N>, publication: TxPublication) {
         let mut entry = WifiTxMetadataEntryMut::new(&mut buffer.slot(&mut self.buffers.at).entry);
-        let control = entry.control().with_single_assigned(publication.single);
-        let delimiters = entry.delimiters().with_deli_num(publication.delimiters);
+        let control = match publication.container {
+            TxContainer::Mpdu => entry.control().without_single(),
+            TxContainer::HeSingleMpdu => entry.control().with_single(),
+        };
+        let delimiters = entry
+            .delimiters()
+            .with_deli_num(publication.delimiters.get());
         entry.set_control(control);
         entry.set_delimiters(delimiters);
     }

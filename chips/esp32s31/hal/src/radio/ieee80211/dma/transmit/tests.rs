@@ -10,7 +10,10 @@ use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::Occupied;
 use oer_portable_memory::zeroed::ZeroedStatic;
 
-use super::{TX_TAIL_BYTES, TxBuffer, TxInstallation, TxMic, TxPlace, TxPublication};
+use super::{
+    TX_TAIL_BYTES, TxBuffer, TxContainer, TxExtraDelimiters, TxInstallation, TxMic, TxPlace,
+    TxPublication,
+};
 use crate::layouts::WifiTxMetadataEntry;
 use crate::radio::ieee80211::dma::space::HostDma;
 use crate::system::memory::dma_static::Placed;
@@ -145,8 +148,8 @@ fn a_publication_writes_its_entry_fields_and_keeps_the_length() {
     installation.publish(
         Index::FIRST,
         TxPublication {
-            single: true,
-            delimiters: 3,
+            container: TxContainer::HeSingleMpdu,
+            delimiters: TxExtraDelimiters::new(3),
         },
     );
     let entry = WifiTxMetadataEntry::new(&installation.buffers.at[0].entry);

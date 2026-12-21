@@ -3110,7 +3110,7 @@ where
                     now: turn.now,
                     head: Head::Asked,
                     contention: Contending {
-                        edca: form.edca,
+                        edca: &form.edca,
                         category,
                         window: *form.windows.at(category),
                     },
@@ -3488,7 +3488,7 @@ struct Singling<'a, 'r, K, L, R, D, const PEERS: usize> {
     now: Instant,
     head: Head<PEERS>,
     /// What a chain of the category contends by.
-    contention: Contending<K>,
+    contention: Contending<'a, K>,
     /// The source the start's backoff is drawn of.
     draws: &'r mut D,
 }

@@ -343545,7 +343545,7 @@ pub mod wifi_mac {
 
         /// The completion's DETAIL byte when its STATUS is TX_ERROR, as lmacProcessTxError dispatches it. A value it does not name goes to lmacProcessAckTimeout. The device's code chooses this dictionary by the status; no field names it.
         ///
-        /// SOURCE: BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221.
+        /// SOURCE: BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221, HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117.
         /// The declared values of the `TX_ERROR_DETAIL` dictionary.
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
         pub enum TxErrorDetail {
@@ -343561,6 +343561,10 @@ pub mod wifi_mac {
             Collision4 = 0x4,
             /// lmacProcessTxError sends it to lmacProcessCollision. Read from the vendor handler's branches; not observed on a stand.
             Collision5 = 0x5,
+            /// Observed on the stand: a transmit buffer holding a bare MPDU, without its entry before it and its FCS room after it, ended at once with this detail and nothing of it was on the air. lmacProcessTxError names no such value and sends it to lmacProcessAckTimeout. Which field of the frame the MAC refused is not established.
+            RefusedBeforeAir16 = 0x10,
+            /// Observed on the stand with REFUSED_BEFORE_AIR_16, for the same bare MPDU: ended at once, nothing on the air. lmacProcessTxError names no such value and sends it to lmacProcessAckTimeout. Which field of the frame the MAC refused is not established.
+            RefusedBeforeAir24 = 0x18,
             /// lmacProcessTxError sets the queue's state to 6 and calls lmacProcessTxseckiderr. Read from the vendor handler's branches; not observed on a stand.
             SecurityKeyIndexError = 0xc0,
         }
@@ -343576,6 +343580,12 @@ pub mod wifi_mac {
                     TxErrorDetail::Collision3 => oer_portable_bounded::bits::U32::constant::<0x3>(),
                     TxErrorDetail::Collision4 => oer_portable_bounded::bits::U32::constant::<0x4>(),
                     TxErrorDetail::Collision5 => oer_portable_bounded::bits::U32::constant::<0x5>(),
+                    TxErrorDetail::RefusedBeforeAir16 => {
+                        oer_portable_bounded::bits::U32::constant::<0x10>()
+                    }
+                    TxErrorDetail::RefusedBeforeAir24 => {
+                        oer_portable_bounded::bits::U32::constant::<0x18>()
+                    }
                     TxErrorDetail::SecurityKeyIndexError => {
                         oer_portable_bounded::bits::U32::constant::<0xc0>()
                     }
@@ -343592,6 +343602,8 @@ pub mod wifi_mac {
                     0x3 => Some(Self::Collision3),
                     0x4 => Some(Self::Collision4),
                     0x5 => Some(Self::Collision5),
+                    0x10 => Some(Self::RefusedBeforeAir16),
+                    0x18 => Some(Self::RefusedBeforeAir24),
                     0xc0 => Some(Self::SecurityKeyIndexError),
                     _ => None,
                 }

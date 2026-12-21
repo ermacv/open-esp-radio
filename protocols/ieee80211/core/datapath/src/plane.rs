@@ -912,25 +912,26 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
     {
         let mut went = Publishing::Nothing;
         for category in WmmAccessCategory::ALL {
-            let Linkage::Linked { link, windows } = &self.linkage else {
-                withdraw_named(port, category, |_| true, events, |_| {});
-                continue;
-            };
-            let contention = Contending {
-                edca: link.edca,
-                category,
-                window: *windows.at(category),
-            };
             // Longest run: the port's `FRAMES` buffers, a head of an ended
             // link or an expired one withdrawn each pass, and one pass that
             // publishes.
             for _ in 0..=FRAMES {
+                // The link's set is lent for the pass: a pass's withdrawal
+                // moves the TID's window, after the publication let it go.
+                let Linkage::Linked { link, windows } = &self.linkage else {
+                    withdraw_named(port, category, |_| true, events, |_| {});
+                    break;
+                };
                 let mut publication = Publication {
                     plane: &*self,
                     rates: &mut *rates,
                     now,
                     head: Head::Asked,
-                    contention,
+                    contention: Contending {
+                        edca: &link.edca,
+                        category,
+                        window: *windows.at(category),
+                    },
                     draws: &mut *draws,
                     brand: PhantomData,
                 };
@@ -1125,28 +1126,28 @@ struct Publication<'p, 'r, 'id, K, R, D> {
     now: Instant,
     head: Head,
     /// What a chain of the category contends by.
-    contention: Contending<K>,
+    contention: Contending<'p, K>,
     /// The source the start's backoff is drawn of.
     draws: &'r mut D,
     brand: PhantomData<fn(&'id ()) -> K>,
 }
 
 /// An access category's contention as its next start reads it: the link's
-/// set and the category's window.
-pub(crate) struct Contending<K> {
-    pub(crate) edca: SupportedEdca<K>,
+/// set, lent, and the category's window.
+pub(crate) struct Contending<'e, K> {
+    pub(crate) edca: &'e SupportedEdca<K>,
     pub(crate) category: WmmAccessCategory,
     pub(crate) window: WindowExponent<K>,
 }
 
-impl<K> Clone for Contending<K> {
+impl<K> Clone for Contending<'_, K> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<K> Copy for Contending<K> {}
+impl<K> Copy for Contending<'_, K> {}
 
-impl<K: Ieee80211Capabilities> Contending<K> {
+impl<K: Ieee80211Capabilities> Contending<'_, K> {
     /// The contention of one start, its backoff drawn of `draws`.
     pub(crate) fn start(self, draws: &mut impl BackoffSource) -> Contention<K> {
         self.edca

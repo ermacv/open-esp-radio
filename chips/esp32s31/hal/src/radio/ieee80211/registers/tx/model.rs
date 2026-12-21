@@ -14,6 +14,8 @@
 //! - [`MacTransmitQueues::end`] raises the queue's completion; its result
 //!   word (the status and its detail) reads as the test gives it
 //!   ([`MacTransmitQueues::end_with`]), zero (success) otherwise.
+//! - Every write that clears a queue's ENABLE is counted
+//!   ([`MacTransmitQueues::disables`]).
 //! - A queue the test sticks ([`MacTransmitQueues::stick`]) reads ENABLE and
 //!   VALID set whatever is written.
 
@@ -64,6 +66,8 @@ struct Queue {
     stuck: Cell<bool>,
     /// The publications counted.
     publications: Cell<usize>,
+    /// The writes that cleared ENABLE, counted.
+    disables: Cell<usize>,
     /// The status and detail of the last end, in their fields' places.
     result: Cell<u32>,
 }
@@ -98,6 +102,11 @@ impl<A> MacTransmitQueues<A> {
     /// How many times `queue` was published.
     pub fn publications(&self, queue: MacTxQueueIndex) -> usize {
         self.queue(queue).publications.get()
+    }
+
+    /// How many writes cleared `queue`'s ENABLE.
+    pub fn disables(&self, queue: MacTxQueueIndex) -> usize {
+        self.queue(queue).disables.get()
     }
 
     /// The air takes `queue`'s published chain.
@@ -168,6 +177,9 @@ impl<A> MacTransmitQueues<A> {
             return;
         };
         let held = self.queue(queue);
+        if !enable {
+            held.disables.set(held.disables.get().saturating_add(1));
+        }
         let is = match (held.is.get(), enable, valid) {
             (_, false, _) => QueueIs::Idle,
             (QueueIs::Idle, true, true) => {

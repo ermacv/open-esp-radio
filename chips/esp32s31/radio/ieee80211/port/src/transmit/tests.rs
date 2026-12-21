@@ -412,8 +412,8 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
     for (name, code) in [
         ("status 3", status(3, 0)),
         ("status 6", status(6, 0)),
-        ("TX error 16: no key in the entry", status(4, 16)),
-        ("TX error 24: no key in the entry", status(4, 24)),
+        ("TX error 16: refused before the air", status(4, 16)),
+        ("TX error 24: refused before the air", status(4, 24)),
         ("RTS error, unnamed", status(1, 0x40)),
     ] {
         bench(|bench| {
@@ -450,6 +450,39 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
 }
 
 #[test]
+fn a_block_ack_completion_without_its_bit_reads_as_no_block_ack() {
+    let tx = MacTxCompletionObservation::new_model(
+        MacTxCompletionStatus::Named(TxCompletionStatus::Success),
+        0,
+    );
+    let awaited = || Awaited {
+        rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+        solicits: Solicits::BlockAck,
+    };
+    let words = |received| {
+        Some(MacHtAmpduCompletionObservation::new_model(
+            tx, 0, 0, 0b1, received,
+        ))
+    };
+    assert!(
+        matches!(
+            read(tx, words(false), awaited()),
+            Read::End(TxObservation::AckTimeout(PhyRate::Legacy(
+                LegacyRate::Ofdm6M
+            )))
+        ),
+        "the words without their bit name no BlockAck"
+    );
+    assert!(
+        matches!(
+            read(tx, words(true), awaited()),
+            Read::End(TxObservation::BlockAcked(..))
+        ),
+        "with the bit, the BlockAck"
+    );
+}
+
+#[test]
 fn a_timeout_edge_before_the_air_took_the_chain_ends_it_kept_by_contention() {
     bench(|bench| {
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 4);
@@ -464,6 +497,31 @@ fn a_timeout_edge_before_the_air_took_the_chain_ends_it_kept_by_contention() {
         );
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "disabled");
         assert_eq!(bench.raised.0, 0);
+    });
+}
+
+#[test]
+fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
+    bench(|bench| {
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 4);
+        let before = bench.queues.disables(MODEL_QUEUE);
+        bench.queues.time_out(MODEL_QUEUE);
+        assert!(matches!(
+            bench.end(QUEUE),
+            Ending::Settled(4, TxObservation::TimedOut)
+        ));
+        assert_eq!(
+            bench.queues.disables(MODEL_QUEUE) - before,
+            1,
+            "the abort's disable alone: the settlement detaches nothing"
+        );
+        // A completed chain is detached at its settlement: one disable.
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 5);
+        let before = bench.queues.disables(MODEL_QUEUE);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end(MODEL_QUEUE);
+        assert!(matches!(bench.end(QUEUE), Ending::Settled(5, _)));
+        assert_eq!(bench.queues.disables(MODEL_QUEUE) - before, 1, "the detach");
     });
 }
 

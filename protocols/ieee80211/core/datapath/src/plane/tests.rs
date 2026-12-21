@@ -417,6 +417,7 @@ macro_rules! cases {
 cases! {
     a_failed_start_widens_its_categorys_window_and_a_delivery_takes_it_back_to_ecw_min => window_moves,
     a_set_changed_while_a_chain_is_on_the_air_governs_the_next_start => edca_while_on_air,
+    a_set_change_moves_each_window_inside_its_bounds_before_the_next_start => edca_holds_the_window,
     a_full_block_ack_releases_every_frame_in_order_and_moves_the_window => full_block_ack,
     a_partial_block_ack_keeps_the_missing_frames_first_in_the_book => partial_block_ack,
     only_an_answered_first_transmission_reports_its_holes => holes_of_first_transmissions,
@@ -573,35 +574,7 @@ fn edca_while_on_air(model: Installed<'_>) {
     // The access point announces AC_BE with AIFSN 7, ECWmin 2 and ECWmax 3
     // while the retry is on the air: the chain keeps what it started with,
     // and the window is held inside the new bounds.
-    use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
-    let standard = WmmParameterSet::STANDARD_DEFAULT;
-    let mut best_effort = standard.access_category(WmmAccessCategory::BestEffort);
-    best_effort.aifsn = oer_portable_bounded::bits::U8::constant::<7>();
-    best_effort.ecw_min = oer_portable_bounded::bits::U8::constant::<2>();
-    best_effort.ecw_max = oer_portable_bounded::bits::U8::constant::<3>();
-    // The records in ACI order: BE, BK, VI, VO.
-    let wmm = WmmParameterSet::new(
-        standard.parameter_set_count,
-        standard.uapsd,
-        [
-            best_effort,
-            standard.access_category(WmmAccessCategory::Background),
-            standard.access_category(WmmAccessCategory::Video),
-            standard.access_category(WmmAccessCategory::Voice),
-        ],
-    );
-    let lifetime = Duration::from_millis(100);
-    let edca = SupportedEdca::new(EdcaParameterSet::new(
-        wmm,
-        oer_protocols_ieee80211_contracts_port::ByCategory {
-            best_effort: lifetime,
-            background: lifetime,
-            video: lifetime,
-            voice: lifetime,
-        },
-    ))
-    .unwrap();
-    world.plane.edca(edca);
+    world.plane.edca(best_effort_set(7, 2, 3));
     assert_eq!(
         world.port.published().last().unwrap().aifsn,
         3,
@@ -623,6 +596,68 @@ fn edca_while_on_air(model: Installed<'_>) {
     world.taken(1, BE);
     world.publish();
     assert_eq!(last_backoff(&world), 3, "the new ECWmin");
+}
+
+/// The standard's defaults with AC_BE's AIFSN, ECWmin and ECWmax as
+/// given.
+fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedEdca<ModelCaps> {
+    use oer_portable_bounded::bits::U8;
+    use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let mut best_effort = standard.access_category(WmmAccessCategory::BestEffort);
+    best_effort.aifsn = U8::new(aifsn).unwrap();
+    best_effort.ecw_min = U8::new(ecw_min).unwrap();
+    best_effort.ecw_max = U8::new(ecw_max).unwrap();
+    // The records in ACI order: BE, BK, VI, VO.
+    let wmm = WmmParameterSet::new(
+        standard.parameter_set_count,
+        standard.uapsd,
+        [
+            best_effort,
+            standard.access_category(WmmAccessCategory::Background),
+            standard.access_category(WmmAccessCategory::Video),
+            standard.access_category(WmmAccessCategory::Voice),
+        ],
+    );
+    let lifetime = Duration::from_millis(100);
+    SupportedEdca::new(EdcaParameterSet::new(
+        wmm,
+        oer_protocols_ieee80211_contracts_port::ByCategory {
+            best_effort: lifetime,
+            background: lifetime,
+            video: lifetime,
+            voice: lifetime,
+        },
+    ))
+    .unwrap()
+}
+
+fn edca_holds_the_window(model: Installed<'_>) {
+    // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = Some(times(world.single, 8));
+    world.taken(0, BE);
+    world.publish();
+    world.answer(Air::NoAck);
+    world.settle();
+    // The window is 5 now, above the new set's ECWmax 3: the retry's start,
+    // with no failure between, contends in the window held at ECWmax.
+    world.plane.edca(best_effort_set(7, 2, 3));
+    world.publish();
+    let next = world.port.published().last().unwrap();
+    assert_eq!(
+        (next.aifsn, next.backoff),
+        (7, 7),
+        "held down to the new ECWmax"
+    );
+    world.answer(Air::Ack);
+    world.settle();
+    // The window is 2 now, below the next set's ECWmin 6: the next start
+    // contends in the window raised to ECWmin.
+    world.plane.edca(best_effort_set(3, 6, 8));
+    world.taken(1, BE);
+    world.publish();
+    assert_eq!(last_backoff(&world), 63, "raised to the new ECWmin");
 }
 
 /// A plan of `transmissions` at `rate`, one stage.

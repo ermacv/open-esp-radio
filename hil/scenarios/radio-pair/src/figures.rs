@@ -56,7 +56,9 @@ fn cycles_per_micro(cx: &mut Cx<'_>) -> Result<u32, Failure> {
 
 /// The MAC's and the decoder's counters now: the run's ambient air beside
 /// its figures.
-fn mac(cx: &mut Cx<'_>) -> Result<(service::MacCounters, service::DecodeCounters), Failure> {
+pub(crate) fn mac(
+    cx: &mut Cx<'_>,
+) -> Result<(service::MacCounters, service::DecodeCounters), Failure> {
     match cx.device(RECEIVER)?.call(ReceiveCounters, STEP)? {
         Counters::Counted { mac, decode, .. } => Ok((mac, decode)),
         other @ Counters::Refused(_) => {

@@ -383,38 +383,48 @@ where
     pub indication: &'a mut R,
 }
 
-/// The device's parts a view of one queue holds.
-pub struct TxView<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
+/// The view of one queue: the device, lent, and the queue. Two words, for
+/// the book asks each queue's at every poll.
+pub struct TxView<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    mac: &'d mut WifiMacHal<'m, M>,
-    installation: &'d mut TxInstallation<N, BYTES>,
-    air: &'d mut Air<C>,
-    laid: &'d [Laid<BYTES>; N],
-    program: &'d P,
-    powers: &'d MacTxPowerTable,
-    counter: &'d K,
-    indication: &'d mut R,
-    queue: MacTxQueueIndex,
+    device: &'d mut TxDevice<'a, 'm, M, P, K, R, C, N, BYTES>,
+    queue: Index<TX_QUEUES>,
+}
+
+impl<M, P, K, R, C, const N: usize, const BYTES: usize> TxView<'_, '_, '_, M, P, K, R, C, N, BYTES>
+where
+    M: MacPlacement,
+    K: SettleCounter + ?Sized,
+{
+    /// The queue as the MAC names it.
+    fn mac_queue(&self) -> MacTxQueueIndex {
+        self.queue.read(&MacTxQueueIndex::ALL)
+    }
+
+    /// The queue's air is `air` from now on.
+    fn becomes(&mut self, air: Air<C>) {
+        *self.queue.slot(&mut self.device.air.queues) = air;
+    }
 }
 
 /// The view of a free queue.
-pub struct TxFree<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>(
-    TxView<'d, 'm, M, P, K, R, C, N, BYTES>,
+pub struct TxFree<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>(
+    TxView<'d, 'a, 'm, M, P, K, R, C, N, BYTES>,
 )
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized;
 
 /// A single linked at `head` with its plan, not yet started.
-pub struct TxLinked<'d, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize>
+pub struct TxLinked<'d, 'a, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'm, M, P, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'm, M, P, K, R, C, N, BYTES>,
     head: Index<N>,
     plan: S,
 }
@@ -429,23 +439,23 @@ enum OnAirIs {
 }
 
 /// The view of a chain on the air, with the value its start carried.
-pub struct TxOnAir<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
+pub struct TxOnAir<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'm, M, P, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'm, M, P, K, R, C, N, BYTES>,
     chain: C,
     is: OnAirIs,
 }
 
 /// The view of an ended chain, with its value and what ended it.
-pub struct TxEnded<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
+pub struct TxEnded<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
 {
-    view: TxView<'d, 'm, M, P, K, R, C, N, BYTES>,
+    view: TxView<'d, 'a, 'm, M, P, K, R, C, N, BYTES>,
     chain: C,
     observation: TxObservation,
 }
@@ -460,8 +470,8 @@ where
     type Observation = TxObservation;
 }
 
-impl<'m, M, P, K, R, C, S, const N: usize, const BYTES: usize>
-    Device<N, BYTES, TX_QUEUES, C, S, NoAggregate> for TxDevice<'_, 'm, M, P, K, R, C, N, BYTES>
+impl<'a, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize>
+    Device<N, BYTES, TX_QUEUES, C, S, NoAggregate> for TxDevice<'a, 'm, M, P, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     P: QueueProgram<S>,
@@ -471,15 +481,15 @@ where
     S: Copy,
 {
     type Free<'d>
-        = TxFree<'d, 'm, M, P, K, R, C, N, BYTES>
+        = TxFree<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
     where
         Self: 'd;
     type OnAir<'d>
-        = TxOnAir<'d, 'm, M, P, K, R, C, N, BYTES>
+        = TxOnAir<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
     where
         Self: 'd;
     type Ended<'d>
-        = TxEnded<'d, 'm, M, P, K, R, C, N, BYTES>
+        = TxEnded<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
     where
         Self: 'd;
 
@@ -495,34 +505,32 @@ where
         &mut self,
         hardware: Index<TX_QUEUES>,
     ) -> AirNow<Self::Free<'_>, Self::OnAir<'_>, Self::Ended<'_>> {
-        let TxAir { queues, laid, .. } = &mut *self.air;
-        let air = hardware.slot(queues);
-        let state = *air;
-        let view = TxView {
-            mac: &mut *self.mac,
-            installation: &mut *self.installation,
-            air,
-            laid,
-            program: self.program,
-            powers: self.powers,
-            counter: self.counter,
-            indication: &mut *self.indication,
-            queue: hardware.read(&MacTxQueueIndex::ALL),
-        };
-        match state {
-            Air::Free => AirNow::Free(TxFree(view)),
+        match *hardware.entry(&self.air.queues) {
+            Air::Free => AirNow::Free(TxFree(TxView {
+                device: self,
+                queue: hardware,
+            })),
             Air::Sending { chain, awaited } => AirNow::OnAir(TxOnAir {
-                view,
+                view: TxView {
+                    device: self,
+                    queue: hardware,
+                },
                 chain,
                 is: OnAirIs::Awaiting(awaited),
             }),
             Air::Faulted { chain, .. } => AirNow::OnAir(TxOnAir {
-                view,
+                view: TxView {
+                    device: self,
+                    queue: hardware,
+                },
                 chain,
                 is: OnAirIs::Faulted,
             }),
             Air::Ended { chain, observation } => AirNow::Ended(TxEnded {
-                view,
+                view: TxView {
+                    device: self,
+                    queue: hardware,
+                },
                 chain,
                 observation,
             }),
@@ -552,8 +560,8 @@ const fn interface(role: VifRole) -> MacInterface {
     }
 }
 
-impl<'d, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize> Free<N, C, S, NoAggregate>
-    for TxFree<'d, 'm, M, P, K, R, C, N, BYTES>
+impl<'d, 'a, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize> Free<N, C, S, NoAggregate>
+    for TxFree<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     P: QueueProgram<S>,
@@ -562,22 +570,24 @@ where
     C: Copy,
     S: Copy,
 {
-    type Linked = TxLinked<'d, 'm, M, P, K, R, C, S, N, BYTES>;
-    type OnAir = TxOnAir<'d, 'm, M, P, K, R, C, N, BYTES>;
+    type Linked = TxLinked<'d, 'a, 'm, M, P, K, R, C, S, N, BYTES>;
+    type OnAir = TxOnAir<'d, 'a, 'm, M, P, K, R, C, N, BYTES>;
 
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
         // The descriptor's control word and the entry stay as the lay wrote
         // them: the MAC leaves them unchanged through a completion
         // (tasks/701, the singles' run of 2026-12-21: 0 of 320 completed
         // frames changed).
-        write(self.0.installation.mpdu(buffer));
+        write(self.0.device.installation.mpdu(buffer));
     }
 
     fn link_single(self, first: Index<N>, plan: &S) -> Self::Linked {
         let Self(view) = self;
         // A single of a non-HE PPDU: no HE container, no delimiters.
-        view.installation.publish(first, TxPublication::default());
-        view.installation.link(first, None);
+        view.device
+            .installation
+            .publish(first, TxPublication::default());
+        view.device.installation.link(first, None);
         TxLinked {
             view,
             head: first,
@@ -623,8 +633,8 @@ fn settings<K: Ieee80211Capabilities>(
     }
 }
 
-impl<'d, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize> Linked<C>
-    for TxLinked<'d, 'm, M, P, K, R, C, S, N, BYTES>
+impl<'d, 'a, 'm, M, P, K, R, C, S, const N: usize, const BYTES: usize> Linked<C>
+    for TxLinked<'d, 'a, 'm, M, P, K, R, C, S, N, BYTES>
 where
     M: MacPlacement,
     P: QueueProgram<S>,
@@ -632,7 +642,7 @@ where
     R: TxIndication,
     C: Copy,
 {
-    type OnAir = TxOnAir<'d, 'm, M, P, K, R, C, N, BYTES>;
+    type OnAir = TxOnAir<'d, 'a, 'm, M, P, K, R, C, N, BYTES>;
 
     fn start<Caps: Ieee80211Capabilities>(
         self,
@@ -640,22 +650,29 @@ where
         contention: Contention<Caps>,
         lifetime: RemainingLifetime,
     ) -> Self::OnAir {
-        let Self { view, head, plan } = self;
-        let laid = head.read(view.laid);
+        let Self {
+            mut view,
+            head,
+            plan,
+        } = self;
+        let queue = view.mac_queue();
+        let device = &mut *view.device;
+        let laid = head.read(&device.air.laid);
         let Programmed {
             program,
             rate,
             solicits,
-        } = view.program.single(
+        } = device.program.single(
             &plan,
             TxFrame { psdu: laid.psdu },
             settings(contention, lifetime, laid.interface),
-            view.powers,
+            device.powers,
         );
-        view.mac
-            .start_chain_tx(view.queue, view.installation.head(head), program);
+        device
+            .mac
+            .start_chain_tx(queue, device.installation.head(head), program);
         let awaited = Awaited { rate, solicits };
-        *view.air = Air::Sending { chain, awaited };
+        view.becomes(Air::Sending { chain, awaited });
         TxOnAir {
             view,
             chain,
@@ -678,10 +695,12 @@ enum Read {
 ///
 /// SOURCE: `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221` and
 /// `BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221` (the model's
-/// dictionaries); 4/16 and 4/24, which the vendor's branches send to the ACK
-/// timeout, are what the stand saw with no key in the entry (knowledge row
-/// 41, tasks/158 runs 12 to 18): never an ACK timeout, so never a retry,
-/// but an anomaly; 4/4 is the frame the stop cut (`research/699`, P13).
+/// dictionaries); `TX_ERROR_DETAIL`'s `REFUSED_BEFORE_AIR_16` and `_24`,
+/// which the vendor's branches send to the ACK timeout, are what the stand
+/// saw for a frame the MAC refused before the air
+/// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`, tasks/158 runs 12 to 18):
+/// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
+/// the stop cut (`research/699`, P13).
 fn read(
     tx: MacTxCompletionObservation,
     block_ack: Option<MacHtAmpduCompletionObservation>,
@@ -725,7 +744,9 @@ fn read(
                     | TxErrorDetail::Collision5,
                 ) => Read::End(TxObservation::Collision),
                 Some(TxErrorDetail::SecurityKeyIndexError) => Read::End(TxObservation::KeyRefused),
-                None if matches!(detail.get(), 16 | 24) => anomaly,
+                Some(TxErrorDetail::RefusedBeforeAir16 | TxErrorDetail::RefusedBeforeAir24) => {
+                    anomaly
+                }
                 None => Read::End(TxObservation::AckTimeout(rate)),
             }
         }
@@ -736,37 +757,42 @@ fn read(
     }
 }
 
-impl<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize> OnAir
-    for TxOnAir<'d, 'm, M, P, K, R, C, N, BYTES>
+impl<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize> OnAir
+    for TxOnAir<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
 {
-    type Ended = TxEnded<'d, 'm, M, P, K, R, C, N, BYTES>;
+    type Ended = TxEnded<'d, 'a, 'm, M, P, K, R, C, N, BYTES>;
 
     fn ended(self) -> Result<Self::Ended, Self> {
-        let Self { view, chain, is } = self;
+        let Self {
+            mut view,
+            chain,
+            is,
+        } = self;
         let OnAirIs::Awaiting(awaited) = is else {
             return Err(Self { view, chain, is });
         };
-        let queue = view.queue;
+        let queue = view.mac_queue();
+        let device = &mut *view.device;
         let taken = match awaited.solicits {
-            Solicits::BlockAck => view
+            Solicits::BlockAck => device
                 .mac
                 .take_block_ack_completion(queue)
                 .map(|block_ack| (block_ack.tx(), Some(block_ack))),
             Solicits::Nothing | Solicits::Ack => {
-                view.mac.take_tx_completion(queue).map(|tx| (tx, None))
+                device.mac.take_tx_completion(queue).map(|tx| (tx, None))
             }
         };
         let read = match taken {
             Some((tx, block_ack)) => read(tx, block_ack, awaited),
-            None => match view.mac.abort_tx_queue(
+            None => match device.mac.abort_tx_queue(
                 queue,
                 MacTxAbortCause::TimeoutEdge,
-                view.counter,
+                device.counter,
                 |_aborted| (),
             ) {
                 MacTxAbortOutcome::Aborted(()) => Read::End(TxObservation::TimedOut),
@@ -779,7 +805,7 @@ where
         };
         match read {
             Read::End(observation) => {
-                *view.air = Air::Ended { chain, observation };
+                view.becomes(Air::Ended { chain, observation });
                 Ok(TxEnded {
                     view,
                     chain,
@@ -787,8 +813,8 @@ where
                 })
             }
             Read::Anomaly(observed) => {
-                *view.air = Air::Faulted { chain, observed };
-                view.indication.raise();
+                view.becomes(Air::Faulted { chain, observed });
+                view.device.indication.raise();
                 Err(Self {
                     view,
                     chain,
@@ -799,42 +825,43 @@ where
     }
 }
 
-impl<'d, 'm, M, P, K, R, C, const N: usize, const BYTES: usize> Ended<C>
-    for TxEnded<'d, 'm, M, P, K, R, C, N, BYTES>
+impl<'d, 'a, 'm, M, P, K, R, C, const N: usize, const BYTES: usize> Ended<C>
+    for TxEnded<'d, 'a, 'm, M, P, K, R, C, N, BYTES>
 where
     M: MacPlacement,
     K: SettleCounter + ?Sized,
     R: TxIndication,
     C: Copy,
 {
-    type Free = TxFree<'d, 'm, M, P, K, R, C, N, BYTES>;
+    type Free = TxFree<'d, 'a, 'm, M, P, K, R, C, N, BYTES>;
     type Observation = TxObservation;
 
     fn settle(self) -> Result<Settled<Self::Free, C, TxObservation>, Self> {
         let Self {
-            view,
+            mut view,
             chain,
             observation,
         } = self;
+        let queue = view.mac_queue();
         // A completed queue is detached; a timed-out one the abort
         // disabled, an aborted one the MAC's reset ended.
         let completed = !matches!(
             observation,
             TxObservation::TimedOut | TxObservation::Aborted
         );
-        if completed && view.mac.detach_completed_tx(view.queue).is_err() {
-            *view.air = Air::Faulted {
+        if completed && view.device.mac.detach_completed_tx(queue).is_err() {
+            view.becomes(Air::Faulted {
                 chain,
                 observed: TxAnomaly::DetachStuck,
-            };
-            view.indication.raise();
+            });
+            view.device.indication.raise();
             return Err(Self {
                 view,
                 chain,
                 observation,
             });
         }
-        *view.air = Air::Free;
+        view.becomes(Air::Free);
         Ok(Settled {
             free: TxFree(view),
             chain,
