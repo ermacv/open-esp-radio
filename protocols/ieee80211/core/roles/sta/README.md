@@ -340,11 +340,12 @@ after checking its subtype and all three header addresses.
 `StaSecurity::Personal` carries both the SAE password and PSK PMK; AKM
 selection follows the BSS qualification.
 
-`Station::new` (and `init` in place) takes the station's two places with the
-channel arbiter (`StationResources`) and returns the machine and its three
-command credits. Its `GroupCapacity<GROUPS>` proof names how many group keys
-the port holds at once; a `const` item evaluates it, and a zero capacity
-fails the build, since any later profile may protect its link.
+`Station::build` makes the station in the place it is lent, where it stays. It
+takes the station's two places with the channel arbiter (`StationResources`)
+and returns the occupied place and the three command credits. Its
+`GroupCapacity<GROUPS>` proof names how many group keys the port holds at
+once; a `const` item evaluates it, and a zero capacity fails the build, since
+any later profile may protect its link.
 
 The station has no network until `Station::set_profile` gives it a
 `StaProfile`: the SSID and `StaSecurity`. Connect without one returns

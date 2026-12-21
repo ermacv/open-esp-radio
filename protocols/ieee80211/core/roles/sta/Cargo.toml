@@ -9,8 +9,6 @@ description = "Executor- and chip-independent Wi-Fi station MLME and policy"
 
 [features]
 default = []
-# Caller-owned construction and retirement without whole-value moves.
-placement = []
 # Resource accounting visible to host compositions that test retirement.
 test-support = []
 

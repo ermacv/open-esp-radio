@@ -36,8 +36,6 @@
 //! [`RequestSlot`] carries one request at a time from a client to a server
 //! and its answer back, in one place and without a lock. [`retained`] holds records in memory
 //! that survives a reset, one holder at a time.
-//! [`init_in_place!`] initializes a complete struct directly in borrowed
-//! storage, cleaning up its initialized fields if construction stops early.
 //! [`WakingSpscQueue`] wakes the sole consumer and producer task of an
 //! `oer-portable-hand-over` queue through ordinary atomic wakers.
 //! [`arena`] gives the custody of buffers the hardware reads or writes: a
@@ -45,11 +43,6 @@
 //! release proof.
 //! [`Occupied`] is a place that holds a value, the handle that says so; its
 //! vacating gives the value and the empty place back.
-//! [`StaticPlace`] reserves static backing for short-lived values and pinned
-//! futures without extending their input loans.
-
-#[doc(hidden)]
-pub extern crate core as __core;
 
 pub mod arena;
 mod claim_cell;
@@ -58,7 +51,6 @@ mod dma_address;
 mod dma_bytes;
 mod exchange;
 mod execution_context;
-mod init_in_place;
 mod occupied;
 mod once_value;
 mod request_slot;
@@ -78,8 +70,6 @@ pub use exchange::{Answered, Answering, Asking, Exchange, Reply};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution_context::HostContext;
 pub use execution_context::{Entered, ExecutionContext, Never};
-#[doc(hidden)]
-pub use init_in_place::__InitField;
 pub use occupied::Occupied;
 /// The local notify of a queue end: the default of every queue's notifies.
 pub use oer_portable_waker::AtomicWaker;
@@ -88,6 +78,3 @@ pub use volatile_cell::VolatileCell;
 pub use waking_spsc::{
     QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit, WakingSpscSender,
 };
-
-mod placed;
-pub use placed::{PlaceLoan, Placed, PollPlaced, init_array, poll_placed};

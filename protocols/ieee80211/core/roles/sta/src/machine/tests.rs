@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association_response};
+use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 use oer_portable_aes_software::SoftwareAes128;
 use oer_protocols_ieee80211_contracts_port::ArbiterPool;
@@ -441,25 +442,10 @@ fn build_station<'id, const G: usize>(
     Station<'id, Types<'id>, Caps, Callbacks>,
     StaCommandCredits<'id, TestConfigurationPath<'id>>,
 ) {
-    #[cfg(not(feature = "placement"))]
-    {
-        Station::new(config, resources, GroupCapacity::<G>::new())
-    }
-    #[cfg(feature = "placement")]
-    {
-        let mut storage = core::mem::MaybeUninit::uninit();
-        let mut credits = None;
-        let station = oer_portable_memory::Placed::init(&mut storage, |storage| {
-            let (station, granted) =
-                Station::init(storage, config, resources, GroupCapacity::<G>::new());
-            credits = Some(granted);
-            station
-        });
-        (
-            station.read(),
-            credits.expect("placed station command credits"),
-        )
-    }
+    let mut place = MaybeUninit::uninit();
+    let (station, credits) =
+        Station::build(&mut place, config, resources, GroupCapacity::<G>::new());
+    (station.vacate().0, credits)
 }
 
 /// The test network, protected by `security`.
@@ -2535,7 +2521,8 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
     const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
     installed(|mint| {
         let world = World::with_builder::<2>(mint, 3, |config, resources| {
-            let (mut station, credits) = Station::new(config, resources, CAPACITY);
+            let mut place = MaybeUninit::uninit();
+            let (mut station, credits) = Station::build(&mut place, config, resources, CAPACITY);
             station
                 .set_profile(test_profile(StaSecurity::Personal {
                     password: oer_protocols_ieee80211_core_security_rsn::sae::SaePassword::new(
@@ -2545,7 +2532,7 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
                     pmk: Pmk::from_bytes(PMK),
                 }))
                 .unwrap();
-            (station, credits)
+            (station.vacate().0, credits)
         });
         assert_eq!(
             world.station.policy(),
