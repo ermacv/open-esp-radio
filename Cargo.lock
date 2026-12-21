@@ -1575,7 +1575,6 @@ name = "oer-chips-esp32s31-ip-memspi3-block"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-ip-memspi3-model",
- "oer-chips-esp32s31-knowledge",
  "oer-chips-esp32s31-pac",
  "oer-chips-esp32s31-testing-models",
  "oer-devices-ap-octal-psram-model",
@@ -1623,6 +1622,7 @@ name = "oer-chips-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-tools-chip-facts",
  "oer-tools-chip-render",
 ]

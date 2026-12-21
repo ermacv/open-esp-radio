@@ -41,14 +41,7 @@ pub mod memory {
 /// SoC: each device's chip select on its memory controller's command port,
 /// rendered from the chip facts by the build recipe.
 pub mod devices {
-    /// One of a memory controller's command port's two chip selects.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum ChipSelect {
-        /// Chip select 0.
-        Zero,
-        /// Chip select 1.
-        One,
-    }
+    use oer_portable_command_port::ChipSelectLine;
 
     include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 }

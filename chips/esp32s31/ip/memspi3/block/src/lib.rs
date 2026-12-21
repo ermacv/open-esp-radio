@@ -59,14 +59,15 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_chips_esp32s31_knowledge::devices::ChipSelect as ChipSelectLine;
 use oer_chips_esp32s31_pac::{
     dictionaries::{DdrCommandEdge, MspiClockDivision},
     instances,
     spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
 };
 use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{AddressPhase, Data, Dummy, INPUT_WORDS, Mode, Transaction};
+use oer_portable_command_port::{
+    AddressPhase, ChipSelectLine, Data, Dummy, INPUT_WORDS, Mode, Transaction,
+};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]

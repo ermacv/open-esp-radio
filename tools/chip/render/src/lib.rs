@@ -180,8 +180,8 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
 }
 
 /// Each device's chip select on its role's command port, as the knowledge
-/// crate's `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of its
-/// `ChipSelect`.
+/// crate's `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of
+/// `oer-portable-command-port`'s `ChipSelectLine`.
 pub fn devices(facts: &Facts) -> Result<String> {
     let mut out = String::from("// Generated from the chip facts; edit the facts.\n");
     for device in facts.devices() {
@@ -196,7 +196,7 @@ pub fn devices(facts: &Facts) -> Result<String> {
         };
         out.push_str(&format!(
             "/// The `{role}` device's chip select on its command port.\n\
-             pub const {name}_CHIP_SELECT: ChipSelect = ChipSelect::{select};\n"
+             pub const {name}_CHIP_SELECT: ChipSelectLine = ChipSelectLine::{select};\n"
         ));
     }
     Ok(out)
@@ -720,11 +720,12 @@ mod tests {
         let mut facts = tracked("esp32s31");
         let rendered = devices(&facts).unwrap();
         assert!(
-            rendered.contains("pub const PSRAM_CHIP_SELECT: ChipSelect = ChipSelect::One;"),
+            rendered.contains("pub const PSRAM_CHIP_SELECT: ChipSelectLine = ChipSelectLine::One;"),
             "{rendered}"
         );
         assert!(
-            rendered.contains("pub const FLASH_CHIP_SELECT: ChipSelect = ChipSelect::Zero;"),
+            rendered
+                .contains("pub const FLASH_CHIP_SELECT: ChipSelectLine = ChipSelectLine::Zero;"),
             "{rendered}"
         );
         facts.module = None;

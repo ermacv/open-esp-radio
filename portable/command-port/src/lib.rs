@@ -164,6 +164,14 @@ pub struct Transaction {
     pub data: Data,
 }
 
+/// The chip-select line a device is wired to on its port: one of a
+/// memory controller's command port's two.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ChipSelectLine {
+    Zero,
+    One,
+}
+
 /// One direction of a mapped access: the command a cache-side port sends
 /// before each access and the dummy cycles after its address.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
