@@ -343557,6 +343557,7 @@ pub mod wifi_bb_brx {
 /// Words 0xc64-0xe1c: Complete dbg_read_rx_count decodes two eight-bit hang counters and two full-width combined hang/panic counters. All four remained zero during the connected open HE matrix baseline.
 /// Word 0xca4: WDEVTXRX_TAB three custom frame-type match and ACK-index profiles decoded by complete dbg_read_rx_misc.
 /// Word 0xcac: Shared MAC run/stop control. The cold open-RX frontier publishes zero; the complete vendor channel-switch chain requests quiescence here and later restarts the no-power-save profile.
+/// Words 0xd00-0xd20: The CONTROL words the vendor addresses for hardware transmit queues 7, 6 and 5, each 0x10 above its CONFIG word; their meaning is not established.
 /// Words 0xd2c-0xd30: The CONFIG and CONTROL words the vendor addresses for TX context 4, one bank below the four EDCA banks; their meaning is not established.
 /// Words 0xd34-0xd40: Four ascending physical banks represent logical EDCA queues 3,2,1,0.
 /// Words 0xd74-0xdb8: Eight interleaved hardware/software Buffer Status Report values and their shared control. Complete dbg_read_bsr_info names every exposed field. Complete hal_he_get_hw_txq_bsr independently proves the eight-byte stride and low twenty-bit hardware value. The independent blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb bodies prove the write-side scheduler interpretation: for logical queues zero through three they replace the corresponding software BSR low twenty bits with the sum of every linked frame-state halfword at offset 0x22, then OR the queue bit into CONTROL[7:0]. Complete dbg_read_tx_ppdu independently names that exact halfword msdu_len, proving that this is an original-MSDU byte sum rather than MPDU, PSDU or encoded A-MPDU length. Complete HE BlockAck response/deletion paths separately select and clear TID_BITMAP bits through hal_he_set_tid_bitmap and hal_he_clr_tid_bitmap. Open HE HIL observed TID_BITMAP=1 immediately after the successful TID0 AddBA transition while sustained DCM A-MPDU remained clean. A later rev0 HIL reproduced the complete ROM write order with a 47104-byte TID0 queue: CONTROL validity read back one while SOFTWARE_BSR already read zero. This qualifies the write-side address and validity edge but leaves the zero as a live-update/read-latch ambiguity until a real AP Trigger is observed.
@@ -370571,6 +370572,40 @@ pub mod wifi_mac {
         }
     }
 
+    /// The `TX_QUEUE_7_CONTROL` register.
+    ///
+    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 7, by its general formula 0xd70 - 16q, the 7th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 17 and 27, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
+    pub mod tx_queue_7_control {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0xd00;
+
+        /// Width of `BITS_0_31_OPAQUE` in bits.
+        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
+        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
+        pub const BITS_0_31_OPAQUE_START: u32 = 0;
+        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
+        /// Positioned bits of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
+            #[inline]
+            pub const fn bits_0_31_opaque(self) -> u32 {
+                self.0
+            }
+        }
+    }
+
     /// The `WORD_0D0C_OPAQUE` register.
     ///
     /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
@@ -370605,6 +370640,40 @@ pub mod wifi_mac {
         }
     }
 
+    /// The `TX_QUEUE_6_CONTROL` register.
+    ///
+    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 6, by its general formula 0xd70 - 16q, the 6th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 16 and 26, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
+    pub mod tx_queue_6_control {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0xd10;
+
+        /// Width of `BITS_0_31_OPAQUE` in bits.
+        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
+        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
+        pub const BITS_0_31_OPAQUE_START: u32 = 0;
+        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
+        /// Positioned bits of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
+            #[inline]
+            pub const fn bits_0_31_opaque(self) -> u32 {
+                self.0
+            }
+        }
+    }
+
     /// The `WORD_0D1C_OPAQUE` register.
     ///
     /// Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established.
@@ -370632,6 +370701,40 @@ pub mod wifi_mac {
 
         impl R {
             /// Observed source use; the individual hardware meaning is unknown.
+            #[inline]
+            pub const fn bits_0_31_opaque(self) -> u32 {
+                self.0
+            }
+        }
+    }
+
+    /// The `TX_QUEUE_5_CONTROL` register.
+    ///
+    /// The word the vendor addresses as the CONTROL word of hardware transmit queue 5, by its general formula 0xd70 - 16q, the 5th bank below CONTROL%s element 3 (queue 0). It is a separate register so that CONTROL%s keeps elements 0..3 and its reverse mapping. librftest Plcp0AddrGet returns this address from its constant table for selectors 15 and 25, and ConfAddrGet and BackOffCountGet pair those selectors with the CONFIG word 0x10 below it. No lmac software context exists for this queue. No reset, field meaning, read safety or hardware write effect is established. SOURCE: BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221.
+    pub mod tx_queue_5_control {
+        /// The bits of the register's declared fields.
+        pub const FIELDS: u32 = 0xffffffff;
+        /// The register's width in bits.
+        pub const WIDTH: u32 = 32;
+
+        /// The register's byte offset in its block.
+        pub const OFFSET: usize = 0xd20;
+
+        /// Width of `BITS_0_31_OPAQUE` in bits.
+        pub const BITS_0_31_OPAQUE_WIDTH: u32 = 32;
+        /// Lowest bit of `BITS_0_31_OPAQUE` in the register's word.
+        pub const BITS_0_31_OPAQUE_START: u32 = 0;
+        /// Greatest unsigned image of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MAX: u32 = 0xffffffff;
+        /// Positioned bits of `BITS_0_31_OPAQUE`.
+        pub const BITS_0_31_OPAQUE_MASK: u32 = 0xffffffff;
+
+        /// One observation of the register.
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub struct R(pub(super) u32);
+
+        impl R {
+            /// Observed source use; the individual hardware meaning is unknown. The vendor's constant names the word only; no access to it was found.
             #[inline]
             pub const fn bits_0_31_opaque(self) -> u32 {
                 self.0
