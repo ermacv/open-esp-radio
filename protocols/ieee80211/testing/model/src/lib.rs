@@ -911,6 +911,15 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
             .collect()
     }
 
+    /// The MPDUs laid on `category`'s list, as they are now, in its order.
+    pub fn mpdus(&self, category: WmmAccessCategory) -> Vec<Vec<u8>> {
+        self.lists
+            .at(category)
+            .iter()
+            .map(|frame| frame.mpdu.clone())
+            .collect()
+    }
+
     /// The frames laid, on every list.
     fn laid(&self) -> usize {
         self.lists.each().map(|(_, list)| list.len()).sum()
@@ -1409,8 +1418,9 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         queue: WmmAccessCategory,
         publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>>,
     ) -> Published {
+        // A publication answers no chain: a chain ends at the next
+        // settlement or service, after the time its air took.
         self.call();
-        self.answer();
         if self.chains.iter().any(|chain| chain.from == queue) {
             return Published::Busy;
         }

@@ -1,127 +1,84 @@
-//! The connected station's data plane over the port's two transmit arenas.
+//! The connected station's data plane over the port's transmit book.
 //!
 //! The plane holds what one link's data needs ([`DataLink`], handed over at
 //! connect and returned at stop): the header template, the access
 //! categories the link admits, each TID's operational transmit Block Ack
-//! window, the retry policy and the access point's HT limits. It also holds
-//! the right to each arena, in its place beside a book: what the plane
-//! knows of the frames the arena holds (their TID, first sequence number,
-//! octets, each MSDU's admission and the attempts each went in).
+//! window, the retry policy and the access point's HT limits, with each
+//! TID's A-MPDU bound at the aggregate rate. It holds no frame and no book
+//! of frames: the port's book holds each frame laid, with the engine's
+//! record beside it ([`Frame`]), and the plane reads a record back where
+//! the port asks of it.
 //!
 //! The sequence spaces and the pairwise key's packet numbers are the link's
 //! ([`TxNumbers`]), which its holder numbers the station's own frames from
 //! too (EAPOL, Block Ack negotiation): each intake draws from them.
 //!
-//! An MSDU becomes an MPDU once, in place, as the arena takes it
-//! ([`DataPlane::intake`]): its body stays in the network's memory and the
-//! plane writes the MPDU's front (its header, the CCMP header, LLC/SNAP)
-//! into the headroom the port lends, flush against the body, reading the
-//! Ethernet header the network left there; its sequence number and packet
-//! number are drawn there. The arena that is filled (the standby) belongs
-//! to one TID at a time and holds consecutive sequence numbers inside that
-//! TID's window, up to the TID's [`PpduLimit`] (one addition and one
-//! comparison per frame) and the arena's slots; a TID without an
-//! operational agreement takes one frame. An MSDU the standby cannot take
-//! now waits in the network's queue ([`Intake::Wait`]), its memory
-//! untouched.
+//! An MSDU becomes an MPDU once, as the port lays it
+//! ([`DataPlane::intake`]): the plane copies the network's Ethernet frame
+//! into the port's buffer behind the MPDU's front (its header, the CCMP
+//! header, LLC/SNAP), its sequence number and packet number drawn there.
+//! An access category's frames are laid only while its hardware queue is
+//! free, and no more than its next publication takes: the TID's
+//! [`PpduLimit`] in subframes, one for a TID without an operational
+//! agreement; the frames a settlement kept count. An MSDU that cannot be
+//! laid now waits in the network's queue ([`Intake::Wait`]).
 //!
-//! [`DataPlane::publication`] puts one arena on the air at a time, as one
-//! plan gives it: an arena holding frames that wait from an earlier
-//! publication first, then the standby. More frames than one go as an
-//! A-MPDU under the TID's agreement, the longest prefix the rate admits; one
-//! frame, or the frames of a TID without agreement, go as single MPDUs, the
-//! arena's first frame each time. [`DataPlane::completed`] reads the
-//! arena's end once, in section 4's order: the end, the standby published
-//! at once when a BlockAck acknowledged every frame that went, then the
-//! settlement. A frame acknowledged is delivered; a missing one is dropped
-//! once its MSDU's lifetime or the policy's attempts ran out, and kept in
-//! its place otherwise with the same sequence and packet numbers: the arena
-//! goes again before the standby. A frame that did not go stays in its
-//! place with no attempt spent. A frame dropped under an agreement moves
+//! [`DataPlane::publish`] asks the port to publish each access category's
+//! list: the head's record names the PPDU, an A-MPDU under its TID's
+//! agreement when the record after it joins, else a single MPDU with its
+//! own retry plan; each next record joins while it is of the head's TID
+//! and link, inside the window and within the bound. A head of an ended
+//! link is withdrawn, left behind. [`DataPlane::completed`] settles the
+//! first chain that ended: a frame acknowledged is delivered; a missing
+//! one is dropped once its MSDU's lifetime or the policy's attempts ran
+//! out, and kept where it lies otherwise, marked Retry, with the same
+//! sequence and packet numbers. A frame dropped under an agreement moves
 //! the TID's window, and the recipient's is owed a BlockAckReq
 //! ([`Settled::bar`]). The end also teaches the rate selection
 //! ([`RateLesson`]) and charges what it cost ([`crate::cost`]).
 //!
 //! The plane reads no clock: every instant is the caller's.
 
-use super::{AggregateRetry, DataProtection, ETHERNET_HEADER_LEN, PpduLimit, aggregate};
-use crate::cost::{aggregate_cost, single_cost};
-use crate::events::{AggregateSettled, DataEvent, DataLoss};
+use super::{AggregateRetry, DataProtection, ETHERNET_HEADER_LEN, PpduLimit};
+use crate::engine::ACCESS_POINT;
+use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
-use oer_portable_events::{EventSink, report};
+use crate::record::{
+    AggregatePlan, Ended, EngineTx, Frame, Settling, SinglePlan, settle_one, subframe,
+    withdraw_named,
+};
+use core::marker::PhantomData;
+use oer_portable_bounded::Length;
+use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, AggregatePpdu, AmpduRate, ArenaOutcome, ByCategory,
-    DataPlanePort, First, FrameSet, GateOpen, HEADROOM, HeaderLen, Layout, LongChain, LongIn,
-    LongIs, LongNow, LongPlace, LongPpdu, LongSettled, MpduLength, PhyRate, PortRate, Queue,
-    QueueNow, QueuePlaces, QueuesClosed, RadioPort, RetryPlan, RxMetadata, Second, SingleEnd,
-    SingleOutcome, SingleResponse, Stopped, TransmitPort, TxEstimate, TxFacts, TxOutcome,
+    AggregateOutcome, AggregatePpdu, AmpduRate, GateOpen, HardwareIs, Joins, MpduLength, NoBuffer,
+    PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome,
+    SingleResponse, Station, TxOutcome,
 };
+use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
     qos::AcAdmission,
     rate_control::BlockAckTally,
     rate_selection::{FrameRates, LinkGeneration, RateSelection},
-    sequence::SequenceSpace,
 };
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpHeader, CcmpKeyId},
     data::PeerQos,
-    data::{IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN},
     security::LinkProtection,
     sequence::SequenceNumber,
     station::{StaDataHeaderFields, StaDataHeaderTemplate},
 };
 
-/// The frame positions of one arena book: the width of its frame sets.
-const BOOK_FRAMES: usize = 64;
-
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
 const FCS_LEN: usize = 4;
 
-/// The longest front the station writes fits the headroom the port lends.
-const _: () = if StaDataHeaderTemplate::MAX_PREFIX_LEN > HEADROOM {
-    panic!("the station's longest data front exceeds the port's headroom")
-};
+/// The longest front the station writes: its MAC header, the CCMP header
+/// and LLC/SNAP.
+const FRONT: usize = StaDataHeaderTemplate::MAX_PREFIX_LEN;
 
-/// The front's length of each of the template's four kinds, checked once.
-const fn front_len<const LEN: usize>() -> HeaderLen {
-    const {
-        match HeaderLen::new(LEN) {
-            Some(len) => len,
-            None => panic!("a data front fits the headroom"),
-        }
-    }
-}
-
-/// The length of the front `header` writes, as the port reads it.
-const fn front_of(header: &StaDataHeaderTemplate) -> HeaderLen {
-    const LEGACY_OPEN: usize = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
-    const QOS_OPEN: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
-    const LEGACY_CCMP: usize =
-        IEEE80211_LEGACY_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
-    const QOS_CCMP: usize = IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
-    match (header.peer_qos(), header.protection()) {
-        (PeerQos::NonQos, LinkProtection::Open) => front_len::<LEGACY_OPEN>(),
-        (PeerQos::Qos, LinkProtection::Open) => front_len::<QOS_OPEN>(),
-        (PeerQos::NonQos, LinkProtection::Ccmp) => front_len::<LEGACY_CCMP>(),
-        (PeerQos::Qos, LinkProtection::Ccmp) => front_len::<QOS_CCMP>(),
-    }
-}
-
-/// One MSDU from the network: its Ethernet frame, its header the last
-/// [`ETHERNET_HEADER_LEN`] octets of the memory's headroom and its payload
-/// the body.
-#[derive(Debug, Eq, PartialEq)]
-pub struct OutboundMsdu<M> {
-    /// The network's memory holding it.
-    pub memory: M,
-    /// The length of its Ethernet frame.
-    pub length: usize,
-    /// Its user priority.
-    pub priority: WmmUserPriority,
-}
 /// What the access point's HT Capabilities ask of the station's A-MPDUs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtLimits {
@@ -261,38 +218,35 @@ pub enum IntakeRefusal {
 }
 
 /// What the plane did with an MSDU.
-#[derive(Debug, Eq, PartialEq)]
-pub enum Intake<M> {
-    /// The standby arena took it as one MPDU of this TID.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Intake {
+    /// The port laid it as one MPDU of this TID: its memory goes back to
+    /// the network.
     Taken(WmmUserPriority),
-    /// The standby cannot take it now, for the reason given. The MSDU,
-    /// unchanged, waits in its queue.
-    Wait(OutboundMsdu<M>, Waits),
-    /// The MSDU ends: its memory goes back to the network.
-    Refused {
-        /// The memory it came in.
-        memory: M,
-        /// Why.
-        reason: IntakeRefusal,
-    },
+    /// It cannot be laid now, for the reason given: it waits in its queue,
+    /// unchanged.
+    Wait(Waits),
+    /// The MSDU ends, for the reason given: its memory goes back to the
+    /// network.
+    Refused(IntakeRefusal),
 }
 
-/// Why the standby cannot take an MSDU now, and so what frees it.
+/// Why an MSDU cannot be laid now, and so what frees it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waits {
-    /// No arena is free, or the standby is full: the next settlement frees
-    /// one, for any TID.
-    Arena,
-    /// The standby holds another TID's frames, or this one's do not follow:
-    /// the next arena takes it.
-    Standby,
+    /// Its access category's hardware queue carries a chain, or its list
+    /// holds the next publication's frames: the category's next settlement
+    /// frees it.
+    Queue,
     /// Its sequence number lies beyond its TID's window: only that TID
     /// waits, until a settlement or a new agreement moves the window.
     Window,
+    /// The port holds no free buffer: any settlement frees one.
+    Buffers,
 }
 
-/// How an arena goes on the air, as the plane planned it; the caller gives
-/// it its rate.
+/// How a publication goes on the air, as the plane planned it; the caller
+/// gives it its rate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PpduKind {
     /// One MPDU that solicits an ACK.
@@ -305,24 +259,30 @@ pub enum PpduKind {
 }
 
 /// The publication the plane plans: the caller's rate plan answers it in
-/// the kind it asks ([`PlanRates`], [`DataPlane::publication`]).
+/// the kind it asks ([`PlanRates`], [`DataPlane::publish`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PpduPlan {
-    /// The arena that goes.
-    pub arena: ArenaSide,
     /// The TID of its frames.
     pub tid: WmmUserPriority,
-    /// Its frames.
-    pub frames: u8,
     /// Single MPDU or A-MPDU.
     pub kind: PpduKind,
+}
+
+impl PpduPlan {
+    /// The rate record the plan's rate comes from.
+    pub const fn frame_rates(&self) -> FrameRates {
+        match self.kind {
+            PpduKind::Single => FrameRates::Data,
+            PpduKind::Aggregate { .. } => FrameRates::Aggregate,
+        }
+    }
 }
 
 /// The rates of the plane's publications, asked by the kind the plane
 /// planned: a single MPDU's plan, or an aggregate's rate with its plan of a
 /// prefix of one frame. Each answers its own kind, so no answer is of a
 /// kind the plane did not ask; `None` when the policy gives none now, and
-/// the chain waits.
+/// the list waits.
 pub trait PlanRates<'id, K> {
     /// The plan of a single MPDU of `plan`.
     fn single(&mut self, plan: PpduPlan) -> Option<RetryPlan<PortRate<'id, K>>>;
@@ -336,16 +296,6 @@ pub struct AggregateRates<'id, K> {
     pub rate: AmpduRate<'id, K>,
     /// The plan of a prefix of one frame.
     pub alone: RetryPlan<PortRate<'id, K>>,
-}
-
-impl PpduPlan {
-    /// The rate record the plan's rate comes from.
-    pub const fn frame_rates(&self) -> FrameRates {
-        match self.kind {
-            PpduKind::Single => FrameRates::Data,
-            PpduKind::Aggregate { .. } => FrameRates::Aggregate,
-        }
-    }
 }
 
 /// What one arena's end teaches the rate selection, in the outcome form it
@@ -428,216 +378,42 @@ fn single_with<A, E, D>(
     })
 }
 
-/// What one arena's end settled.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Settled<A, B, D> {
-    /// The BlockAckReq owed: a frame was dropped under the TID's agreement,
-    /// whose window moved to this head.
+/// What one chain's end settled, for the engine: its tally, and the
+/// BlockAckReq owed when a frame was dropped under the TID's agreement,
+/// whose window moved to this head.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Settled<A, B, D> {
+    pub ended: Ended<A, B, D, 1>,
     pub bar: Option<(WmmUserPriority, SequenceNumber)>,
-    /// What the end teaches the rate selection; `None` for an arena of an
-    /// ended link.
-    pub lesson: Option<RateLesson<A, B, D>>,
-    /// Frames acknowledged.
-    pub delivered: u8,
-    /// Frames dropped.
-    pub dropped: u8,
-    /// Frames the arena keeps for its next publication: those kept for a
-    /// retry and those that did not go.
-    pub retried: u8,
-    /// The TID the arena held, and the cost of the attempt that ended: one
-    /// charge for the whole PPDU ([`crate::cost`]).
-    pub tid: WmmUserPriority,
-    pub cost: TxEstimate,
-    /// The other arena's publication, put on the air at once after this
-    /// settlement because the BlockAck acknowledged every frame that went.
-    pub ahead: Option<PpduPlan>,
 }
 
-/// One of the plane's two chains.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ArenaSide {
-    /// The first.
-    First,
-    /// The second.
-    Second,
-}
-
-/// What the plane knows of the frames one arena holds. Frames are named by
-/// their original position, the order intake took them in: position `o`
-/// carries the sequence number `first + o`. The arena holds the positions
-/// of `pending` in their order; a settlement compacts the arena, not the
-/// book.
-struct ArenaBook<'id, K> {
-    /// The link generation that filled it.
-    epoch: u32,
-    tid: WmmUserPriority,
-    /// The sequence number of original position 0.
-    first: SequenceNumber,
-    /// Original positions taken.
-    taken: u8,
-    /// Original positions the arena still holds.
-    pending: u64,
-    /// The subframe octets of the taken frames.
-    octets: u32,
-    /// What the book knows of each original position's frame.
-    frames: [BookFrame; BOOK_FRAMES],
-    /// The arena holds frames to retry and takes no more.
-    retained: bool,
-    /// How the publication on the air goes.
-    published: Option<Published<'id, K>>,
-}
-
-/// What a book knows of one frame.
-#[derive(Clone, Copy)]
-struct BookFrame {
-    /// Its PSDU on the air as one MPDU: the MPDU, its CCMP MIC and its FCS.
-    psdu: u16,
-    /// When its MSDU was admitted.
-    admitted: Instant,
-    /// The publications it went in that may have reached a receiver: a
-    /// frame's attempts, not the arena's.
-    attempts: u8,
-}
-
-impl BookFrame {
-    const EMPTY: Self = Self {
-        psdu: 0,
-        admitted: Instant::EPOCH,
-        attempts: 0,
-    };
-}
-
-/// The publication on the air, and what its end is charged by, read from
-/// the book when it went.
-struct Published<'id, K> {
-    /// The plan of the first frame going alone: the single's, or the
-    /// aggregate's prefix of one.
-    alone: RetryPlan<PortRate<'id, K>>,
-    /// The PSDU octets of the frames that went: a single's, which is one.
-    psdu: u32,
-    /// The subframe octets of the frames that went: an aggregate's.
-    octets: u32,
-}
-
-impl<K> Clone for Published<'_, K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for Published<'_, K> {}
-
-/// A frame's original position in its book, below [`BOOK_FRAMES`] by its
-/// constructor: its bit in a book's `pending` and its entry exist.
+/// Whether a publication sent a chain.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Position(u8);
-
-impl Position {
-    /// `position`, when a book has it.
-    const fn new(position: u8) -> Option<Self> {
-        if (position as usize) < BOOK_FRAMES {
-            Some(Self(position))
-        } else {
-            None
-        }
-    }
-
-    /// Its bit in a book's frame mask; the shift is below 64.
-    const fn bit(self) -> u64 {
-        1_u64.wrapping_shl(self.0 as u32)
-    }
+pub enum Publishing {
+    /// A chain went on the air.
+    Went,
+    /// No list had a chain to send.
+    Nothing,
 }
 
-/// The number of frames of a book's mask: at most 64, which a byte holds.
-const fn ones(bits: u64) -> u8 {
-    bits.count_ones() as u8
+/// One MSDU offered to the plane: its Ethernet frame, read where the
+/// network keeps it, its user priority and the instant it is offered.
+#[derive(Clone, Copy, Debug)]
+pub struct Offered<'f> {
+    /// Its Ethernet frame: its header, then its payload.
+    pub frame: &'f [u8],
+    /// Its user priority.
+    pub priority: WmmUserPriority,
+    /// The instant it is offered.
+    pub now: Instant,
 }
 
-impl<K> ArenaBook<'_, K> {
-    const fn new() -> Self {
-        Self {
-            epoch: 0,
-            tid: WmmUserPriority::UP0,
-            first: SequenceNumber::ZERO,
-            taken: 0,
-            pending: 0,
-            octets: 0,
-            frames: [BookFrame::EMPTY; BOOK_FRAMES],
-            retained: false,
-            published: None,
-        }
-    }
-
-    /// Frames the arena holds.
-    const fn count(&self) -> u8 {
-        ones(self.pending)
-    }
-
-    /// The frames the arena holds with their positions, in its order.
-    fn held(&self) -> impl Iterator<Item = (Position, &BookFrame)> {
-        let pending = self.pending;
-        // The entries are BOOK_FRAMES: each index is a position.
-        self.frames
-            .iter()
-            .zip(0_u8..)
-            .map(|(frame, position)| (Position(position), frame))
-            .filter(move |(position, _)| pending & position.bit() != 0)
-    }
-
-    /// The same, each frame's entry to change.
-    fn held_mut(&mut self) -> impl Iterator<Item = (Position, &mut BookFrame)> {
-        let pending = self.pending;
-        // The entries are BOOK_FRAMES: each index is a position.
-        self.frames
-            .iter_mut()
-            .zip(0_u8..)
-            .map(|(frame, position)| (Position(position), frame))
-            .filter(move |(position, _)| pending & position.bit() != 0)
-    }
-
-    /// Record `frame` at `position`.
-    fn set(&mut self, position: Position, psdu: u16, admitted: Instant) {
-        for (entry, at) in self.frames.iter_mut().zip(0_u8..) {
-            if at == position.0 {
-                entry.psdu = psdu;
-                entry.admitted = admitted;
-                entry.attempts = 0;
-            }
-        }
-    }
-
-    /// The arena holds no frame: its book starts again.
-    const fn clear(&mut self) {
-        self.taken = 0;
-        self.pending = 0;
-        self.octets = 0;
-        self.retained = false;
-    }
-
-    /// The oldest sequence number the arena holds of `tid` for the link
-    /// generation `epoch`.
-    fn oldest(&self, epoch: u32, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        if self.epoch != epoch || self.tid != tid || self.pending == 0 {
-            return None;
-        }
-        let (oldest, _) = self.held().next()?;
-        Some(self.first.wrapping_add(u16::from(oldest.0)))
-    }
-}
-
-/// The octets one frame of `psdu` takes in an aggregate: padded to four
-/// and its delimiter (IEEE Std 802.11-2020, 9.7.1).
-const fn subframe(psdu: u16) -> u32 {
-    const DELIMITER: u32 = 4;
-    // A `u16` padded to four and its delimiter stay far within a `u32`.
-    ((psdu as u32).saturating_add(3) & !3).saturating_add(DELIMITER)
-}
-
-/// The connected station's data plane over a port's two chains of `SLOTS`,
-/// with the four transmit queues' rights.
-pub struct DataPlane<'id, P: TransmitPort<'id>, const SLOTS: usize> {
+/// The connected station's data plane: plain data of its link, the
+/// aggregate rate's bounds and each TID's next number. The port holds the
+/// frames.
+pub struct DataPlane {
     linkage: Linkage,
-    /// The generation of the current link, which each book records.
+    /// The generation of the current link, which each record carries.
     epoch: u32,
     /// The port's A-MPDU limits at the aggregate rate.
     rate: Option<AggregateRate>,
@@ -646,130 +422,26 @@ pub struct DataPlane<'id, P: TransmitPort<'id>, const SLOTS: usize> {
     limits: [Option<PpduLimit>; 8],
     /// Each TID's sequence number after the last MPDU the link's data drew.
     next: [Option<SequenceNumber>; 8],
-    first: ArenaBook<'id, P::Caps>,
-    second: ArenaBook<'id, P::Caps>,
-    /// The two long chains' places, each beside its book, and the queues'.
-    places: Places<'id, P, SLOTS>,
 }
 
-/// The radio's two long chains, idle, as its bundle names them.
-pub type LongPair<'id, const SLOTS: usize> =
-    (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>);
-
-/// An end's outcome over the port `P` and its two frame sets, the frames
-/// that went and those acknowledged, copied out of the port's place.
-type EndOf<'id, P> = (
-    ArenaOutcome<
-        <P as TransmitPort<'id>>::Ack,
-        <P as TransmitPort<'id>>::BlockAck,
-        <P as TransmitPort<'id>>::Denial,
-    >,
-    FrameSet,
-    FrameSet,
-);
-
-/// The plane's places: its two long chains', each of its marker's type,
-/// and the four queues'.
-struct Places<'id, P: TransmitPort<'id>, const SLOTS: usize> {
-    first: LongPlace<'id, First, SLOTS>,
-    second: LongPlace<'id, Second, SLOTS>,
-    queues: QueuePlaces<'id, P>,
-}
-
-/// The place of the long chain of `side`, lent as `$right`, and the
-/// queues' as `$queues`, to `$body`: each side's is of its own marker's
-/// type, so `$body` is checked for both.
-macro_rules! on_side {
-    ($plane:expr, $side:expr, |$right:ident, $queues:ident| $body:expr) => {{
-        let Places {
-            first,
-            second,
-            queues: $queues,
-        } = &mut $plane.places;
-        match $side {
-            ArenaSide::First => {
-                let $right = first;
-                $body
-            }
-            ArenaSide::Second => {
-                let $right = second;
-                $body
-            }
-        }
-    }};
-}
-
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
-    /// The plane of the installation's two idle long chains, each beside
-    /// its book, and the four queues, closed, with the proof: built once,
-    /// for the installation's life. It holds no link.
-    pub fn new(
-        chains: (LongChain<'id, First, SLOTS>, LongChain<'id, Second, SLOTS>),
-        queues: ByCategory<Queue<'id>>,
-    ) -> (Self, QueuesClosed<'id>) {
-        let (first, second) = chains;
-        let (queues, closed) = QueuePlaces::closed(queues);
-        (
-            Self {
-                linkage: Linkage::Unlinked,
-                epoch: 0,
-                rate: None,
-                limits: [None; 8],
-                next: [None; 8],
-                first: ArenaBook::new(),
-                second: ArenaBook::new(),
-                places: Places {
-                    first: LongPlace::new(first),
-                    second: LongPlace::new(second),
-                    queues,
-                },
-            },
-            closed,
-        )
+impl Default for DataPlane {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    /// The data flows: the closed queues' places, as the proof says, take
-    /// the idle rights of the port's opening.
-    pub fn open(&mut self, closed: QueuesClosed<'id>, rights: ByCategory<P::QueueIdle>) {
-        self.places.queues.open(closed, rights);
-    }
-
-    /// Where the long chain of `side` is: its place answers.
-    const fn now(&self, side: ArenaSide) -> LongIs {
-        match side {
-            ArenaSide::First => self.places.first.now(),
-            ArenaSide::Second => self.places.second.now(),
+impl DataPlane {
+    /// The plane of no link.
+    pub const fn new() -> Self {
+        Self {
+            linkage: Linkage::Unlinked,
+            epoch: 0,
+            rate: None,
+            limits: [None; 8],
+            next: [None; 8],
         }
     }
 
-    /// Whether the chain of `side` is on the air, or ended and not yet
-    /// settled.
-    const fn side_on_air(&self, side: ArenaSide) -> bool {
-        matches!(self.now(side), LongIs::OnAir(..) | LongIs::Ended(..))
-    }
-
-    /// The chain of `side` is the standby: it is not on the air and takes
-    /// frames.
-    const fn takes(&self, side: ArenaSide) -> bool {
-        !self.side_on_air(side) && !self.side_book(side).retained
-    }
-
-    /// Whether the chain of `side` holds frames the next publication may
-    /// put on the air.
-    const fn side_publishable(&self, side: ArenaSide) -> bool {
-        matches!(self.now(side), LongIs::Open(_)) && self.side_book(side).pending != 0
-    }
-
-    /// The book of the chain of `side`.
-    const fn side_book(&self, side: ArenaSide) -> &ArenaBook<'id, P::Caps> {
-        match side {
-            ArenaSide::First => &self.first,
-            ArenaSide::Second => &self.second,
-        }
-    }
-}
-
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     /// The link, when the plane holds one.
     pub(crate) const fn current(&self) -> Option<&DataLink> {
         match &self.linkage {
@@ -786,98 +458,27 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         }
     }
 
-    /// The plane's whole state but its frames' admission instants, for the
-    /// engine's search: no lifetime expires within its bounds.
+    /// The link `record` was laid for, when it still holds.
+    fn link_of(&self, record: &Frame<1>) -> Option<&DataLink> {
+        self.current().filter(|_| record.link == self.epoch)
+    }
+
+    /// Whether `record` was laid for the link that holds now.
+    pub(crate) fn holds(&self, record: &Frame<1>) -> bool {
+        self.link_of(record).is_some()
+    }
+
+    /// The plane's whole state, for the engine's search.
     #[cfg(test)]
     pub(crate) fn key(&self) -> std::string::String {
-        let book = |book: &ArenaBook<'id, P::Caps>, right: std::string::String| {
-            let frames: std::vec::Vec<(u8, u16, u8)> = book
-                .held()
-                .map(|(position, frame)| (position.0, frame.psdu, frame.attempts))
-                .collect();
-            std::format!(
-                "{right}|{}|{:?}|{:?}|{}|{}|{}|{:?}|{}|{:?}",
-                book.epoch,
-                book.tid,
-                book.first,
-                book.taken,
-                book.pending,
-                book.octets,
-                frames,
-                book.retained,
-                book.published
-                    .map(|published| (published.psdu, published.octets)),
-            )
-        };
         std::format!(
-            "{:?}|{}|{:?}|{:?}|{:?}|{}|{}",
+            "{:?}|{}|{:?}|{:?}|{:?}",
             self.linkage,
             self.epoch,
             self.rate,
             self.limits,
             self.next,
-            book(&self.first, held_key(&self.places.first)),
-            book(&self.second, held_key(&self.places.second))
         )
-    }
-
-    /// The data's stop, at once: what a long chain holds unpublished the
-    /// port gives up; each queue's right, as its place holds it,
-    /// goes to the port's close, whose closing the radio's stop takes, and
-    /// the queues' places are closed, with the proof. It does not wait for
-    /// the air: a chain on the air keeps its frames in the port's chain,
-    /// its queue's right busy; each of its frames is lost to the data, the
-    /// prefix that went as [`DataLoss::Indeterminate`], the rest as
-    /// [`DataLoss::LeftBehind`]. It cannot refuse.
-    pub fn close(
-        &mut self,
-        port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
-    ) -> (<P as RadioPort<'id>>::Closing, QueuesClosed<'id>)
-    where
-        P: DataPlanePort<'id>,
-        P::Layout: Layout<Longs = (First, Second)>,
-    {
-        for side in [ArenaSide::First, ArenaSide::Second] {
-            self.withdraw(port, side, events);
-            let went = match self.now(side) {
-                LongIs::OnAir(sent, _) | LongIs::Ended(sent, _) => sent,
-                LongIs::Idle | LongIs::Open(_) => continue,
-            };
-            let count = self.book(side).count();
-            for _ in 0..went {
-                report(events, || DataEvent::DataLost(DataLoss::Indeterminate));
-            }
-            for _ in went..count {
-                report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            }
-        }
-        self.places.queues.close(port, |()| {})
-    }
-
-    /// The radio stopped: each long chain's place rests idle and its book
-    /// holds nothing. What a chain held on the air is the port's, ended by
-    /// the stop's reset. Nothing is refused.
-    pub fn rest(&mut self, stopped: &Stopped<'id>) {
-        self.places.first.rest(stopped);
-        self.places.second.rest(stopped);
-        self.first = ArenaBook::new();
-        self.second = ArenaBook::new();
-    }
-
-    /// The book of the arena of `side`: each book is its own arena's.
-    const fn book(&self, side: ArenaSide) -> &ArenaBook<'id, P::Caps> {
-        match side {
-            ArenaSide::First => &self.first,
-            ArenaSide::Second => &self.second,
-        }
-    }
-
-    const fn book_mut(&mut self, side: ArenaSide) -> &mut ArenaBook<'id, P::Caps> {
-        match side {
-            ArenaSide::First => &mut self.first,
-            ArenaSide::Second => &mut self.second,
-        }
     }
 
     /// Whether the plane holds a link.
@@ -903,9 +504,9 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     }
 
     /// The link is the plane's: it starts without an aggregate rate
-    /// ([`Self::aggregate_rate`]). Its caller links the station's one peer
-    /// when it is free, and ends the link ([`Self::stop`]) before it frees
-    /// the peer.
+    /// ([`Self::aggregate_rate`]), and every frame laid before it is of an
+    /// ended link. Its caller links the station's one peer when it is
+    /// free, and ends the link ([`Self::stop`]) before it frees the peer.
     pub fn link(&mut self, link: DataLink) {
         self.epoch = self.epoch.wrapping_add(1);
         self.rate = None;
@@ -914,53 +515,62 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         self.linkage = Linkage::Linked(link);
     }
 
-    /// End the link: every frame an arena holds unpublished the port gives
-    /// up, counted, and the link's place, its
-    /// agreements' windows with it, is free again. The arena on the air
-    /// settles at its end, its frames released.
-    pub fn stop(&mut self, port: &mut P, events: &mut impl EventSink<DataEvent>)
-    where
-        P::Layout: Layout<Longs = (First, Second)>,
+    /// End the link: every frame the port holds of it on a free hardware
+    /// queue is withdrawn, left behind, and the link's place, its
+    /// agreements' windows with it, is free again. A chain on the air
+    /// settles at its end, its frames leaving without a lesson; what rests
+    /// behind it is withdrawn at its category's next publication.
+    pub fn stop<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        events: &mut E,
+    ) where
+        P: EngineTx<'id, 1, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
     {
-        for side in [ArenaSide::First, ArenaSide::Second] {
-            self.withdraw(port, side, events);
-        }
         self.rate = None;
         self.limits = [None; 8];
         self.next = [None; 8];
         self.linkage = Linkage::Unlinked;
+        for category in WmmAccessCategory::ALL {
+            withdraw_named(port, category, |_| true, events, |_| {});
+        }
     }
 
-    /// Return every frame the arenas hold unpublished, keeping the link:
-    /// the frames written under the link's key before a new one replaces it
-    /// carry that key's packet numbers. What went up, a TID each, in
-    /// [`WmmUserPriority::select`]'s order.
-    pub fn withdraw_unpublished(
-        &mut self,
+    /// Withdraw every frame the port holds, keeping the link: the frames
+    /// written under the link's key before a new one replaces it carry
+    /// that key's packet numbers. Each is left behind. What went, a TID
+    /// each, in [`WmmUserPriority::select`]'s order. Its caller waited
+    /// for every hardware queue to be free.
+    pub fn withdraw_unpublished<'id, P, E, const BYTES: usize, const FRAMES: usize>(
+        &self,
         port: &mut P,
-        events: &mut impl EventSink<DataEvent>,
+        events: &mut E,
     ) -> [Withdrawn; 8]
     where
-        P::Layout: Layout<Longs = (First, Second)>,
+        P: EngineTx<'id, 1, BYTES, FRAMES>,
+        E: EventSink<DataEvent>,
     {
         let mut unsent: [Option<(SequenceNumber, SequenceNumber, u8)>; 8] = [None; 8];
         let mut transmitted = [false; 8];
-        for side in [ArenaSide::First, ArenaSide::Second] {
-            let book = self.book(side);
-            if book.epoch == self.epoch && matches!(self.now(side), LongIs::Open(_)) {
-                let tid = book.tid;
-                let first = book.first;
-                for (position, frame) in book.held() {
-                    let sequence = first.wrapping_add(u16::from(position.0));
-                    if frame.attempts == 0 {
-                        let run = tid.select_mut(&mut unsent);
-                        *run = Some(Withdrawn::widen(*run, sequence));
-                    } else {
-                        *tid.select_mut(&mut transmitted) = true;
+        for category in WmmAccessCategory::ALL {
+            withdraw_named(
+                port,
+                category,
+                |_| true,
+                events,
+                |record| {
+                    if !self.holds(&record) {
+                        return;
                     }
-                }
-            }
-            self.withdraw(port, side, events);
+                    if record.attempts == 0 {
+                        let run = record.tid.select_mut(&mut unsent);
+                        *run = Some(Withdrawn::widen(*run, record.sequence));
+                    } else {
+                        *record.tid.select_mut(&mut transmitted) = true;
+                    }
+                },
+            );
         }
         // `ALL` is in `select`'s order: the array is each TID's.
         WmmUserPriority::ALL.map(|tid| Withdrawn {
@@ -975,51 +585,11 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         *tid.select_mut(&mut self.next) = Some(next);
     }
 
-    /// Move `tid`'s window to its derived head: the head a BlockAckReq
-    /// names, when `tid` has a window.
+    /// Move `tid`'s window to its next number, the port holding nothing of
+    /// it: the head a BlockAckReq names, when `tid` has a window.
     pub fn rehead(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        self.advance(tid)
-    }
-
-    /// Whether an arena is on the air: its end is owed.
-    pub fn on_air(&self) -> bool {
-        self.side_on_air(ArenaSide::First) || self.side_on_air(ArenaSide::Second)
-    }
-
-    /// While an arena is on the air, the frames the standby still takes
-    /// before its PPDU bound, of the arena's `capacity`: the bound of the
-    /// TID it holds, or the whole arena while it holds none. `None` while
-    /// no arena is on the air: the next frame goes out at once.
-    pub fn standby_room(&self, capacity: u8) -> Option<u8> {
-        if !self.on_air() {
-            return None;
-        }
-        let Some(side) = self.standby() else {
-            return Some(0);
-        };
-        let book = self.book(side);
-        let count = book.count();
-        if count == 0 {
-            return Some(capacity);
-        }
-        let bound = (*book.tid.select(&self.limits))
-            .map_or(0, |limit| limit.subframe_count().min(capacity));
-        Some(bound.saturating_sub(count))
-    }
-
-    /// Withdraw every frame the arena of `side` holds while it is not on
-    /// the air, each lost to the data and given up by the port; its right
-    /// goes back to idle.
-    fn withdraw(&mut self, port: &mut P, side: ArenaSide, events: &mut impl EventSink<DataEvent>)
-    where
-        P::Layout: Layout<Longs = (First, Second)>,
-    {
-        if let Some(frames) = on_side!(self, side, |right, _queues| withdraw_held(right, port)) {
-            for _ in 0..frames {
-                report(events, || DataEvent::DataLost(DataLoss::LeftBehind));
-            }
-            self.book_mut(side).clear();
-        }
+        let next = (*tid.select(&self.next))?;
+        self.advance(tid, next)
     }
 
     /// The port's A-MPDU limits at the aggregate rate changed: every TID's
@@ -1038,9 +608,8 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     fn limit(&mut self, tid: WmmUserPriority) {
         let limit = self.current().and_then(|link| {
             // An aggregate needs the TID's agreement. Its window bounds an
-            // arena too, frame by frame at the intake (`TxWindow::ahead`):
-            // no MSDU beyond the window is written into an arena, so the
-            // window needs no term here.
+            // aggregate too, frame by frame at the intake (`TxWindow::ahead`)
+            // and at the publication: no window term here.
             let _window = (*tid.select(&link.windows))?;
             let ht = link.ht?;
             let rate = self.rate?;
@@ -1053,15 +622,9 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         *tid.select_mut(&mut self.limits) = limit;
     }
 
-    /// Whether `tid` aggregates: its agreement is operational on an HT link.
-    fn aggregates(&self, tid: WmmUserPriority) -> bool {
-        self.current()
-            .is_some_and(|link| link.ht.is_some() && tid.select(&link.windows).is_some())
-    }
-
     /// `tid`'s transmit agreement became operational with `window`, or
-    /// ended (`None`). An arena of more than one frame of a TID without
-    /// agreement goes as single MPDUs, one frame at a time.
+    /// ended (`None`). Frames of a TID without agreement go as single
+    /// MPDUs.
     pub fn agreement(&mut self, tid: WmmUserPriority, window: Option<TxWindow>) {
         let Some(link) = self.current_mut() else {
             return;
@@ -1070,57 +633,46 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
         self.limit(tid);
     }
 
-    /// The arena the next frame goes to: the one filled, else an empty one
-    /// the plane holds.
-    fn standby(&self) -> Option<ArenaSide> {
-        let sides = [ArenaSide::First, ArenaSide::Second];
-        sides
-            .into_iter()
-            .find(|side| self.takes(*side) && self.book(*side).pending != 0)
-            .or_else(|| sides.into_iter().find(|side| self.takes(*side)))
+    /// The frames `tid`'s next publication takes: its A-MPDU bound's
+    /// subframes under an agreement, one without.
+    fn publication_size(&self, tid: WmmUserPriority) -> usize {
+        (*tid.select(&self.limits)).map_or(1, |limit| limit.subframes())
     }
 
-    /// The TID whose frames the standby holds: only its next frames join
-    /// them. `None` while the standby holds none, or no arena takes frames.
-    pub fn standby_tid(&self) -> Option<WmmUserPriority> {
-        let book = self.book(self.standby()?);
-        (book.count() != 0).then_some(book.tid)
-    }
-}
-
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
-    /// Take `msdu`, admitted at `now`, into the standby arena of `port` as
-    /// one MPDU of the port's `link`: its body stays in place and its front
-    /// is written into the headroom from the link's template, with the next
+    /// Lay the `offered` MSDU into the port as one MPDU of the port's
+    /// `link`: its front written from the link's template, with the next
     /// sequence number of its TID in `numbers` and, on a protected link,
     /// the CCMP header of `key`'s next packet number. No sequence number
-    /// is drawn for an MSDU that waits or is refused.
-    pub fn intake<T: TxKey>(
+    /// is drawn for an MSDU that waits or is refused; a packet number is
+    /// drawn before the port's buffer is asked for, and one the port had
+    /// no buffer for is skipped.
+    pub fn intake<'id, P, T, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
-        link: &P::Link<oer_protocols_ieee80211_contracts_port::Station>,
-        msdu: OutboundMsdu<P::Memory>,
+        link: &P::Link<Station>,
+        offered: Offered<'_>,
         numbers: &mut TxNumbers,
         key: Option<&mut T>,
-        now: Instant,
-    ) -> Intake<P::Memory>
+    ) -> Intake
     where
-        P::Layout: Layout<Longs = (First, Second)>,
+        P: EngineTx<'id, 1, BYTES, FRAMES>,
+        T: TxKey,
     {
-        let refused = |msdu: OutboundMsdu<P::Memory>, reason| Intake::Refused {
-            memory: msdu.memory,
-            reason,
-        };
+        let Offered {
+            frame,
+            priority,
+            now,
+        } = offered;
         let Some(data) = self.current() else {
-            return refused(msdu, IntakeRefusal::NoLink);
+            return Intake::Refused(IntakeRefusal::NoLink);
         };
         let header = data.header;
         // The final priority names the frame's TID, its sequence space and
         // its access category; a non-QoS link has one queue, best effort.
         let tid = if header.peer_qos() == PeerQos::Qos {
-            match data.admission.admitted_user_priority(msdu.priority) {
+            match data.admission.admitted_user_priority(priority) {
                 Some(tid) => tid,
-                None => return refused(msdu, IntakeRefusal::NoAdmittedAccessCategory),
+                None => return Intake::Refused(IntakeRefusal::NoAdmittedAccessCategory),
             }
         } else {
             WmmUserPriority::UP0
@@ -1130,534 +682,172 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
             LinkProtection::Ccmp => DataProtection::Ccmp(()),
         };
         if (header.peer_qos() == PeerQos::Qos) != numbers.qos() {
-            return refused(msdu, IntakeRefusal::Numbering);
+            return Intake::Refused(IntakeRefusal::Numbering);
         }
         if let (DataProtection::Ccmp(()), None) = (protection, &key) {
-            return refused(msdu, IntakeRefusal::NoKey);
+            return Intake::Refused(IntakeRefusal::NoKey);
         }
-        let Some(payload) = msdu.length.checked_sub(ETHERNET_HEADER_LEN) else {
-            return refused(msdu, IntakeRefusal::ShortFrame);
+        let Some((ethernet, payload)) = frame.split_first_chunk::<ETHERNET_HEADER_LEN>() else {
+            return Intake::Refused(IntakeRefusal::ShortFrame);
         };
         let mic = match protection {
             DataProtection::Open => 0,
             DataProtection::Ccmp(()) => CCMP_MIC_LEN,
         };
-        let mpdu = header.prefix_len().checked_add(payload);
-        let (Some(length), Some(octets), Some(psdu)) = (
+        let prefix = header.prefix_len();
+        let mpdu = prefix.checked_add(payload.len());
+        let (Some(_), Some(length), Some(psdu)) = (
             mpdu.and_then(MpduLength::<P::Caps>::new),
-            mpdu.and_then(|mpdu| aggregate::subframe_octets(mpdu, protection)),
+            mpdu.and_then(|mpdu| Length::<BYTES>::new(mpdu).ok()),
             mpdu.and_then(|mpdu| mpdu.checked_add(mic)?.checked_add(FCS_LEN))
                 .and_then(|psdu| u16::try_from(psdu).ok()),
         ) else {
-            return refused(msdu, IntakeRefusal::TooLong);
+            return Intake::Refused(IntakeRefusal::TooLong);
         };
         let sequence = numbers.next(tid);
-        let window = *tid.select(&data.windows);
-        let Some(side) = self.standby() else {
-            return Intake::Wait(msdu, Waits::Arena);
-        };
-        if window.is_some_and(|window| window.ahead(sequence)) {
-            return Intake::Wait(msdu, Waits::Window);
+        if (*tid.select(&data.windows)).is_some_and(|window| window.ahead(sequence)) {
+            return Intake::Wait(Waits::Window);
         }
-        let book = self.book(side);
-        let count = book.count();
-        if count != 0 {
-            let limit = *tid.select(&self.limits);
-            let follows =
-                book.tid == tid && u16::from(book.taken) == book.first.forward_distance(sequence);
-            let fits = limit.is_some_and(|limit| {
-                usize::from(count) < limit.subframes()
-                    && book
-                        .octets
-                        .checked_add(octets)
-                        .is_some_and(|total| total <= limit.octets())
-            });
-            if !follows {
-                return Intake::Wait(msdu, Waits::Standby);
-            }
-            if !fits {
-                return Intake::Wait(msdu, Waits::Arena);
-            }
+        let category = tid.access_category();
+        let queue = port.queue(category);
+        // A category is laid while its hardware queue is free, up to its
+        // next publication: what a settlement kept counts.
+        if queue.hardware != HardwareIs::Free || queue.laid.get() >= self.publication_size(tid) {
+            return Intake::Wait(Waits::Queue);
         }
-        let epoch = self.epoch;
-        // An empty arena opens for the frame's TID: one that is open and
-        // holds nothing goes idle first, since it was opened for another.
-        if count == 0 {
-            on_side!(self, side, |right, _queues| reopen(right, port, link, tid));
-        }
-        // A book names 64 positions: a book that took them all takes no
-        // more until the arena empties, as a full arena.
-        let taken = self.book(side).taken;
-        let Some(position) = Position::new(if count == 0 { 0 } else { taken }) else {
-            return Intake::Wait(msdu, Waits::Arena);
-        };
-        let counter = numbers.counter(tid);
-        // The front is made once the chain has a place: its packet number
-        // is drawn then, and its sequence number taken after.
-        let front = || {
-            let ccmp = match (protection, key) {
-                (DataProtection::Open, _) => None,
-                (DataProtection::Ccmp(()), Some(key)) => match key.draw() {
-                    Ok(packet_number) => {
-                        Some(CcmpHeader::new(packet_number, CcmpKeyId::PAIRWISE).encode())
-                    }
-                    // The place goes unwritten: the arena keeps its slot.
-                    Err(_) => return Err(IntakeRefusal::PacketNumberExhausted),
-                },
-                (DataProtection::Ccmp(()), None) => return Err(IntakeRefusal::NoKey),
-            };
-            let sequence_number = counter.take();
-            Ok(move |headroom: &mut [u8; HEADROOM]| {
-                write_front(headroom, &header, tid, sequence_number, ccmp)
-            })
-        };
-        match on_side!(self, side, |right, _queues| {
-            write_in(right, port, length, msdu.memory, front)
-        }) {
-            Written::Placed => {}
-            // Its slots are full: the next settlement frees one.
-            Written::Full(memory) => {
-                return Intake::Wait(
-                    OutboundMsdu {
-                        memory,
-                        length: msdu.length,
-                        priority: msdu.priority,
-                    },
-                    Waits::Arena,
-                );
-            }
-            Written::Refused(memory, reason) => return Intake::Refused { memory, reason },
-        }
-        let book = self.book_mut(side);
-        if count == 0 {
-            book.epoch = epoch;
-            book.tid = tid;
-            book.first = sequence;
-            book.clear();
-        }
-        book.set(position, psdu, now);
-        book.pending |= position.bit();
-        book.taken = position.0.saturating_add(1);
-        book.octets = book.octets.saturating_add(octets);
-        *tid.select_mut(&mut self.next) = Some(sequence.wrapping_add(1));
-        Intake::Taken(tid)
-    }
-
-    /// Put the next arena on the air at `now`, as `how` gives the plane's
-    /// plan its rates: the arena whose frames wait from an earlier
-    /// publication first, then the standby; more frames than one as an
-    /// A-MPDU under the TID's agreement, else a single MPDU of its first
-    /// frame. The plan that went; `None` while an arena is on the air, none
-    /// holds a frame, or `how` gives nothing of the plan's kind.
-    pub fn publication(
-        &mut self,
-        port: &mut P,
-        gate: &GateOpen<'id>,
-        now: Instant,
-        how: &mut impl PlanRates<'id, P::Caps>,
-    ) -> Option<PpduPlan>
-    where
-        P::Layout: Layout<Longs = (First, Second)>,
-    {
-        let side = self.publishable()?;
-        self.publication_of(port, gate, now, side, how)
-    }
-
-    /// The publication of the arena of `side`, which holds a frame and is
-    /// open.
-    fn publication_of(
-        &mut self,
-        port: &mut P,
-        gate: &GateOpen<'id>,
-        now: Instant,
-        side: ArenaSide,
-        how: &mut impl PlanRates<'id, P::Caps>,
-    ) -> Option<PpduPlan>
-    where
-        P::Layout: Layout<Longs = (First, Second)>,
-    {
-        let link = self.current()?;
-        let book = self.book(side);
-        let frames = book.count();
-        // More frames than one of a TID without agreement go as single
-        // MPDUs, its first frame each time.
-        let kind = match link.ht {
-            Some(ht) if frames > 1 && self.aggregates(book.tid) => PpduKind::Aggregate {
-                spacing: ht.spacing,
+        let ccmp = match (protection, key) {
+            (DataProtection::Open, _) => None,
+            (DataProtection::Ccmp(()), Some(key)) => match key.draw() {
+                Ok(packet_number) => {
+                    Some(CcmpHeader::new(packet_number, CcmpKeyId::PAIRWISE).encode())
+                }
+                Err(_) => return Intake::Refused(IntakeRefusal::PacketNumberExhausted),
             },
-            _ => PpduKind::Single,
+            (DataProtection::Ccmp(()), None) => return Intake::Refused(IntakeRefusal::NoKey),
         };
-        let plan = PpduPlan {
-            arena: side,
-            tid: book.tid,
-            frames,
-            kind,
-        };
-        // Every individually addressed HE PPDU of a BSS that advertises an
-        // HE TXOP Duration RTS Threshold goes behind RTS/CTS, its retries
-        // and an aggregate alike: the plane estimates no TXOP duration.
-        let mut policy = oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::new(
-            oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
-        );
-        policy.install_bss(link.protection);
-        let protect = |rate: &oer_protocols_ieee80211_contracts_port::PortRate<'id, P::Caps>| {
-            policy.every_he_txop_protection(rate.get())
-        };
-        // The rate selection answers the kind the plan asks, in its own
-        // type: no answer is of another kind.
-        let (ppdu, alone) = match kind {
-            PpduKind::Single => {
-                let single = how.single(plan)?.with_protection(protect);
-                (LongPpdu::Single(single), single)
-            }
-            PpduKind::Aggregate { spacing } => {
-                let AggregateRates { rate, alone } = how.aggregate(plan)?;
-                let alone = alone.with_protection(protect);
-                (
-                    LongPpdu::Aggregate(AggregatePpdu {
-                        rate,
-                        spacing,
-                        protection: policy.every_he_txop_protection(rate.rate().get()),
-                        alone,
-                    }),
-                    alone,
-                )
-            }
-        };
-        // The chain goes on its TID's queue, which it takes; while the queue
-        // carries a chain, the chain waits.
-        let category = self.book(side).tid.access_category();
-        let sent = on_side!(self, side, |right, queues| publish_held(
-            right, queues, category, port, ppdu, gate, now
-        ))?;
-        let book = self.book_mut(side);
-        // What went: the chain's first frames, as many as the port sent.
-        let (psdu, octets) = book.held().take(usize::from(sent)).fold(
-            (0_u32, 0_u32),
-            |(psdu, octets), (_, frame)| {
-                (
-                    psdu.saturating_add(u32::from(frame.psdu)),
-                    octets.saturating_add(subframe(frame.psdu)),
-                )
-            },
-        );
-        book.published = Some(Published {
-            alone,
+        let record = Frame {
+            peer: ACCESS_POINT,
+            tid,
+            sequence,
+            link: self.epoch,
             psdu,
-            octets,
+            admitted: now,
+            attempts: 0,
+        };
+        let laid = port.lay::<Station>(category, link, record, |buffer| {
+            let mut front = [0_u8; FRONT];
+            write_front(&mut front, &header, ethernet, tid, sequence, ccmp);
+            // The front is flush against the end of its array: the MPDU is
+            // its last `prefix` octets, then the payload.
+            let octets = front
+                .iter()
+                .skip(FRONT.saturating_sub(prefix))
+                .chain(payload);
+            for (place, octet) in buffer.iter_mut().zip(octets) {
+                *place = *octet;
+            }
+            length
         });
-        Some(plan)
-    }
-
-    /// The arena the next publication puts on the air: none while one is on
-    /// the air, else the one whose frames wait from an earlier publication,
-    /// else the standby when it holds a frame.
-    pub fn publishable(&self) -> Option<ArenaSide> {
-        if self.on_air() {
-            return None;
+        match laid {
+            Ok(()) => {
+                // The number the MPDU carries is drawn now that it is laid.
+                *tid.select_mut(&mut self.next) = Some(numbers.counter(tid).take().wrapping_add(1));
+                Intake::Taken(tid)
+            }
+            Err(NoBuffer) => Intake::Wait(Waits::Buffers),
         }
-        let sides = [ArenaSide::First, ArenaSide::Second];
-        sides
-            .into_iter()
-            .find(|side| self.side_publishable(*side) && self.book(*side).retained)
-            .or_else(|| sides.into_iter().find(|side| self.side_publishable(*side)))
     }
-}
 
-/// The other arena's side.
-const fn other(side: ArenaSide) -> ArenaSide {
-    match side {
-        ArenaSide::First => ArenaSide::Second,
-        ArenaSide::Second => ArenaSide::First,
+    /// Publish each access category's list whose hardware queue is free, as
+    /// `rates` gives the plans their rates, behind the open gate: a head of
+    /// an ended link is withdrawn, left behind, and the list asked again.
+    /// Whether a chain went ([`Publishing`]).
+    pub fn publish<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &mut P,
+        _gate: &GateOpen<'id>,
+        rates: &mut R,
+        events: &mut E,
+    ) -> Publishing
+    where
+        P: EngineTx<'id, 1, BYTES, FRAMES>,
+        R: PlanRates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+    {
+        let mut went = Publishing::Nothing;
+        for category in WmmAccessCategory::ALL {
+            // Longest run: the port's `FRAMES` buffers, a head of an ended
+            // link withdrawn each pass, and one pass that publishes.
+            for _ in 0..=FRAMES {
+                let mut publication = Publication {
+                    plane: self,
+                    rates: &mut *rates,
+                    head: Head::Asked,
+                    brand: PhantomData,
+                };
+                match port.publish(category, &mut publication) {
+                    Published::Sent => {
+                        went = Publishing::Went;
+                        break;
+                    }
+                    Published::Busy => break,
+                    Published::Nothing => {}
+                }
+                if !matches!(publication.head, Head::EndedLink) {
+                    break;
+                }
+                // The head is the oldest frame the book asks: it is taken
+                // at once.
+                match port.withdraw(category, |record| !self.holds(record)) {
+                    oer_protocols_ieee80211_contracts_port::Withdrawn::Taken(_) => {
+                        oer_portable_events::report(events, || {
+                            DataEvent::DataLost(crate::events::DataLoss::LeftBehind)
+                        });
+                    }
+                    oer_protocols_ieee80211_contracts_port::Withdrawn::None
+                    | oer_protocols_ieee80211_contracts_port::Withdrawn::Busy => break,
+                }
+            }
+        }
+        went
     }
-}
 
-/// The set of the one position `position`.
-const fn only(position: u8) -> FrameSet {
-    FrameSet::from_bits(match 1_u64.checked_shl(position as u32) {
-        Some(bit) => bit,
-        None => 0,
-    })
-}
-
-/// Whether an aggregate's end may have reached a receiver.
-const fn reached<B, D>(outcome: &AggregateOutcome<B, D>) -> bool {
-    matches!(
-        outcome,
-        TxOutcome::Ended(
-            AggregateEnd::Delivered { .. }
-                | AggregateEnd::AckTimeout(_)
-                | AggregateEnd::CtsTimeout(Some(_))
-                | AggregateEnd::ContentionLimit(Some(_))
-                | AggregateEnd::AirDenied { air: Some(_), .. }
-        ) | TxOutcome::Indeterminate(_)
-    )
-}
-
-/// The rate an aggregate's last transmission went at.
-const fn aggregate_rate<B, D>(outcome: &AggregateOutcome<B, D>) -> Option<PhyRate> {
-    match outcome {
-        TxOutcome::Ended(
-            AggregateEnd::Delivered { air, .. }
-            | AggregateEnd::AckTimeout(air)
-            | AggregateEnd::CtsTimeout(Some(air))
-            | AggregateEnd::ContentionLimit(Some(air))
-            | AggregateEnd::AirDenied { air: Some(air), .. },
-        ) => Some(air.rate),
-        TxOutcome::Ended(
-            AggregateEnd::CtsTimeout(None)
-            | AggregateEnd::ContentionLimit(None)
-            | AggregateEnd::AirDenied { air: None, .. },
-        )
-        | TxOutcome::Expired { .. }
-        | TxOutcome::Withdrawn(_)
-        | TxOutcome::Indeterminate(_) => None,
-    }
-}
-
-/// What a single MPDU's miss lost it to.
-pub(crate) const fn single_loss<A, D>(outcome: &SingleOutcome<A, D>) -> DataLoss {
-    match outcome {
-        TxOutcome::Indeterminate(_) => DataLoss::Indeterminate,
-        TxOutcome::Ended(SingleEnd::ContentionLimit(_)) => DataLoss::ContentionLimited,
-        TxOutcome::Expired { .. } => DataLoss::Expired,
-        TxOutcome::Withdrawn(_) => DataLoss::LeftBehind,
-        TxOutcome::Ended(
-            SingleEnd::Delivered { .. }
-            | SingleEnd::AckTimeout(_)
-            | SingleEnd::CtsTimeout(_)
-            | SingleEnd::AirDenied { .. },
-        ) => DataLoss::RetryLimit,
-    }
-}
-
-impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
-    /// Read the end of the arena on the air at `now` and settle it: the
-    /// end, the settlement, which gives the queue's right back, then, when
-    /// its BlockAck acknowledged every frame the arena held and `gate` is
-    /// open, the other arena published at once as `how` gives its rates. Acknowledged frames are
-    /// delivered; an A-MPDU's missing ones are kept in their places while
-    /// their MSDU's lifetime and the policy's attempts last, dropped after;
-    /// a single MPDU's miss is dropped, its plan having been its retries;
-    /// frames that did not go stay with no attempt spent. Every memory that
-    /// leaves the arena the port gives up, in position order. An arena of an ended link releases every frame.
-    /// `None` while no arena is on the air or its end has not come.
-    pub fn completed(
+    /// Settle the first chain the port ended, at `now`: its tally, its
+    /// window moved and the BlockAckReq owed. `None` while no chain ended.
+    pub(crate) fn completed<'id, P, E, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
-        facts: TxFacts,
-        gate: Option<&GateOpen<'id>>,
         now: Instant,
-        how: &mut impl PlanRates<'id, P::Caps>,
-        events: &mut impl EventSink<DataEvent>,
+        events: &mut E,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial>>
     where
+        P: EngineTx<'id, 1, BYTES, FRAMES>,
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
-        P::Layout: Layout<Longs = (First, Second)>,
+        E: EventSink<DataEvent>,
     {
-        let side = [ArenaSide::First, ArenaSide::Second]
-            .into_iter()
-            .find(|side| self.side_on_air(*side))?;
-        // A chain on the air whose book holds no publication is one whose
-        // settlement the queue refused: its end is not read again, and the
-        // stop takes it as it is.
-        let published = self.book(side).published?;
-        let (outcome, sent, acknowledged) = on_side!(self, side, |right, queues| ended_held(
-            right, queues, port, facts, now
-        ))?;
-        let book = self.book(side);
-        let tid = book.tid;
-        let count = book.count();
-        let current = self.is_connected() && book.epoch == self.epoch;
-        let cost = match &outcome {
-            ArenaOutcome::Single(single) => single_cost(&published.alone, published.psdu, single),
-            ArenaOutcome::Aggregate(aggregate) => aggregate_cost(published.octets, aggregate),
-        };
-        let whole = current
-            && matches!(
-                outcome,
-                ArenaOutcome::Aggregate(TxOutcome::Ended(AggregateEnd::Delivered { .. }))
-            )
-            && acknowledged == sent
-            && sent.len() == u32::from(count);
         let retry = self.current().and_then(|link| link.retry);
-        self.book_mut(side).published = None;
-        if !current {
-            // An ended link's frames neither retry nor move its windows.
-            on_side!(self, side, |right, queues| settle_held(
-                right,
-                queues,
-                port,
-                FrameSet::EMPTY,
-                Afterward::Withdraw
-            ))?;
-            let book = self.book_mut(side);
-            book.clear();
-            return Some(Settled {
-                bar: None,
-                lesson: None,
-                delivered: 0,
-                dropped: 0,
-                retried: 0,
-                tid,
-                cost,
-                ahead: None,
-            });
-        }
-        let book = self.book_mut(side);
-        let sent_count = sent.count();
-        let mut decision = Decision::default();
-        match &outcome {
-            ArenaOutcome::Single(single) => {
-                if acknowledged.contains(0) {
-                    decision.delivered = 1;
-                } else {
-                    report(events, || DataEvent::DataLost(single_loss(single)));
-                    decision.dropped = 1;
-                }
-            }
-            ArenaOutcome::Aggregate(aggregate) => {
-                let reached = reached(aggregate);
-                let mut first = true;
-                for (position, (original, frame)) in (0..sent_count).zip(book.held_mut()) {
-                    frame.attempts = frame.attempts.saturating_add(u8::from(reached));
-                    let attempts = frame.attempts;
-                    first &= attempts == 1;
-                    if acknowledged.contains(position) {
-                        decision.delivered = decision.delivered.saturating_add(1);
-                        continue;
-                    }
-                    decision.missed = decision.missed.union(only(position));
-                    let admitted = frame.admitted;
-                    let loss = if matches!(aggregate, TxOutcome::Indeterminate(_)) {
-                        Some(DataLoss::Indeterminate)
-                    } else if retry.is_some_and(|retry| {
-                        // The MSDU's lifetime, dot11MaxTransmitMSDULifetime
-                        // (IEEE Std 802.11-2020, Annex C): the time after the
-                        // MSDU's initial transmission after which no further
-                        // attempt is made. Its age counts from its admission
-                        // to its arena, which its initial transmission
-                        // follows by at most the other arena's air time.
-                        now.checked_duration_since(admitted)
-                            .is_some_and(|age| age >= retry.lifetime)
-                    }) {
-                        Some(DataLoss::Expired)
-                    } else if retry.is_none_or(|retry| attempts >= retry.attempts) {
-                        Some(DataLoss::RetryLimit)
-                    } else {
-                        None
-                    };
-                    match loss {
-                        Some(loss) => {
-                            report(events, || DataEvent::DataLost(loss));
-                            decision.dropped = decision.dropped.saturating_add(1);
-                        }
-                        None => {
-                            decision.keep = decision.keep.union(only(position));
-                            decision.pending |= original.bit();
-                        }
-                    }
-                }
-                decision.first =
-                    first && matches!(aggregate, TxOutcome::Ended(AggregateEnd::Delivered { .. }));
-            }
-        }
-        // The frames that did not go stay, in their order.
-        for (original, _) in book.held().skip(usize::from(sent_count)) {
-            decision.pending |= original.bit();
-        }
-        let retried = ones(decision.pending);
-        let keep = decision.keep;
-        on_side!(self, side, |right, queues| settle_held(
-            right,
-            queues,
+        let ended = settle_one(
             port,
-            keep,
-            Afterward::Keep
-        ))?;
-        let book = self.book_mut(side);
-        if decision.pending == 0 {
-            book.clear();
-        } else {
-            book.pending = decision.pending;
-            book.retained = true;
-        }
-        let lesson = match outcome {
-            ArenaOutcome::Single(single) => Some(RateLesson::Single(single)),
-            ArenaOutcome::Aggregate(aggregate) => {
-                let tally = core::num::NonZeroU16::new(u16::from(sent_count))
-                    .and_then(|went| BlockAckTally::new(went, u16::from(decision.delivered)).ok());
-                tally.map(|tally| RateLesson::Aggregate {
-                    tally,
-                    outcome: aggregate,
-                })
-            }
-        };
-        if let ArenaOutcome::Aggregate(aggregate) = &outcome {
-            let settled = AggregateSettled {
-                members: sent_count,
-                acknowledged: decision.delivered,
-                retried: decision.keep.count(),
-                dropped: decision.dropped,
-                holes: decision.first.then_some(decision.missed.bits()),
-                rate: aggregate_rate(aggregate),
-            };
-            report(events, || DataEvent::AggregateSettled(settled));
-        }
-        // A whole BlockAck lets the other arena go at once: after the
-        // settlement, which gives back the queue's right it needs.
-        let ahead = match gate {
-            Some(gate) if whole && self.side_publishable(other(side)) => {
-                self.publication_of(port, gate, now, other(side), how)
-            }
+            Settling::Running { now, retry },
+            &|record: &Frame<1>| self.holds(record),
+            events,
+        )?;
+        let bar = match (ended.of, ended.window_to) {
+            (Some((_, tid)), Some(head)) => self
+                .advance(tid, head)
+                .filter(|_| ended.dropped != 0)
+                .map(|head| (tid, head)),
             _ => None,
         };
-        let head = self.advance(tid);
-        Some(Settled {
-            bar: head
-                .filter(|_| decision.dropped != 0)
-                .map(|head| (tid, head)),
-            lesson,
-            delivered: decision.delivered,
-            dropped: decision.dropped,
-            retried,
-            tid,
-            cost,
-            ahead,
-        })
+        Some(Settled { ended, bar })
     }
 
-    /// The oldest sequence number the arenas hold of `tid` on the current
-    /// link.
-    pub fn oldest_held(&self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        let epoch = self.epoch;
-        [
-            self.first.oldest(epoch, tid),
-            self.second.oldest(epoch, tid),
-        ]
-        .into_iter()
-        .flatten()
-        .reduce(|oldest, held| if held.precedes(oldest) { held } else { oldest })
-    }
-
-    /// Move `tid`'s window to the oldest sequence number the arenas still
-    /// hold of it, else to the one after the last its data drew; never
-    /// back. Its head, when `tid` has a window and its data drew a number.
-    fn advance(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        let epoch = self.epoch;
-        let oldest = [
-            self.first.oldest(epoch, tid),
-            self.second.oldest(epoch, tid),
-        ];
-        let next = (*tid.select(&self.next))?;
+    /// Move `tid`'s window to `head`, never back. Its head, when `tid` has
+    /// a window.
+    fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<SequenceNumber> {
         let link = self.current_mut()?;
-        let head =
-            oldest.into_iter().flatten().fold(
-                next,
-                |head, held| if held.precedes(head) { held } else { head },
-            );
         let window = tid.select_mut(&mut link.windows).as_mut()?;
         if window.head.precedes(head) {
             window.head = head;
@@ -1666,219 +856,194 @@ impl<'id, P: TransmitPort<'id>, const SLOTS: usize> DataPlane<'id, P, SLOTS> {
     }
 }
 
-/// What one end decides of an arena's frames.
-#[derive(Default)]
-struct Decision {
-    delivered: u8,
-    dropped: u8,
-    /// Arena positions of the frames that went and are kept for a retry.
-    keep: FrameSet,
-    /// The original positions the arena holds after the settlement.
-    pending: u64,
-    /// The positions this attempt left unacknowledged.
-    missed: FrameSet,
-    /// Every frame that went was at its first transmission, and the
-    /// aggregate was answered.
-    first: bool,
+/// The radio stopped, every chain on the air ended by its stop: each is
+/// settled, one a hardware queue, every frame of it lost with its fate
+/// unknown, and every frame left is withdrawn, left behind, so the port
+/// holds no frame after. Both forms rest so.
+pub(crate) fn rest_port<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    port: &mut P,
+    events: &mut E,
+) where
+    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P::Ack: Copy,
+    P::BlockAck: Copy,
+    P::Denial: Copy,
+    E: EventSink<DataEvent>,
+{
+    for _ in WmmAccessCategory::ALL {
+        let ended = settle_one(port, Settling::Resting, &|_: &Frame<PEERS>| true, events);
+        if ended.is_none() {
+            break;
+        }
+    }
+    for category in WmmAccessCategory::ALL {
+        withdraw_named(port, category, |_| true, events, |_| {});
+    }
 }
 
-/// Write the front of the MPDU of `header` into `headroom`, flush against
-/// its body, from the Ethernet header the network left at the headroom's
-/// end: the MAC header with `sequence_number` and the TID `priority`, the
-/// CCMP header `ccmp` on a protected link and LLC/SNAP. Its length.
+/// What a publication's head turned out to be.
+#[derive(Clone, Copy, Debug)]
+enum Head {
+    /// The port has not asked yet, or the head goes alone or waits.
+    Asked,
+    /// The head is of an ended link: nothing goes, and it is withdrawn.
+    EndedLink,
+    /// The head began an aggregate, whose frames join it.
+    Joining(Joining),
+}
+
+/// One access category's publication, asked by the port of its list's
+/// records ([`Publish`]).
+struct Publication<'p, 'r, 'id, K, R> {
+    plane: &'p DataPlane,
+    rates: &'r mut R,
+    head: Head,
+    brand: PhantomData<fn(&'id ()) -> K>,
+}
+
+/// An aggregate's frames as they join: the head's TID and link, the bound
+/// and window they join under, and what joined.
+#[derive(Clone, Copy, Debug)]
+struct Joining {
+    tid: WmmUserPriority,
+    link: u32,
+    limit: PpduLimit,
+    window: Option<TxWindow>,
+    count: usize,
+    octets: u32,
+}
+
+impl Joining {
+    /// Whether `record` joins: of the head's TID and link, inside the
+    /// window, within the bound.
+    fn fits(&self, record: &Frame<1>) -> bool {
+        record.tid == self.tid
+            && record.link == self.link
+            && self
+                .window
+                .is_none_or(|window| !window.ahead(record.sequence))
+            && self.count < self.limit.subframes()
+            && self
+                .octets
+                .checked_add(subframe(record.psdu))
+                .is_some_and(|octets| octets <= self.limit.octets())
+    }
+}
+
+impl Joining {
+    /// `record` joins when it fits: counted.
+    fn join(&mut self, record: &Frame<1>) -> Joins {
+        if !self.fits(record) {
+            return Joins::No;
+        }
+        self.count = self.count.saturating_add(1);
+        self.octets = self.octets.saturating_add(subframe(record.psdu));
+        Joins::Yes
+    }
+}
+
+impl<'id, K, R> Publish<Frame<1>, SinglePlan<'id, K>, AggregatePlan<'id, K>>
+    for Publication<'_, '_, 'id, K, R>
+where
+    R: PlanRates<'id, K>,
+{
+    fn first(
+        &mut self,
+        head: &Frame<1>,
+        next: Option<&Frame<1>>,
+    ) -> Option<Ppdu<SinglePlan<'id, K>, AggregatePlan<'id, K>>> {
+        let Some(link) = self.plane.link_of(head) else {
+            self.head = Head::EndedLink;
+            return None;
+        };
+        let tid = head.tid;
+        // An aggregate under the TID's agreement on an HT link, when the
+        // record after the head joins it; a single MPDU otherwise, with its
+        // own retry plan.
+        let joining = (*tid.select(&self.plane.limits)).map(|limit| Joining {
+            tid,
+            link: head.link,
+            limit,
+            window: *tid.select(&link.windows),
+            count: 1,
+            octets: subframe(head.psdu),
+        });
+        let aggregate = match (joining, next, link.ht) {
+            (Some(joining), Some(next), Some(ht)) if joining.fits(next) => Some((joining, ht)),
+            _ => None,
+        };
+        // Every individually addressed HE PPDU of a BSS that advertises an
+        // HE TXOP Duration RTS Threshold goes behind RTS/CTS, its retries
+        // and an aggregate alike: the plane estimates no TXOP duration.
+        let mut policy = oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::new(
+            oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold::Off,
+        );
+        policy.install_bss(link.protection);
+        let protect = |rate: &PortRate<'id, K>| policy.every_he_txop_protection(rate.get());
+        // The rate selection answers the kind the plan asks, in its own
+        // type: no answer is of another kind.
+        match aggregate {
+            None => {
+                let plan = PpduPlan {
+                    tid,
+                    kind: PpduKind::Single,
+                };
+                let single = self.rates.single(plan)?.with_protection(protect);
+                Some(Ppdu::Single(single))
+            }
+            Some((joining, ht)) => {
+                let plan = PpduPlan {
+                    tid,
+                    kind: PpduKind::Aggregate {
+                        spacing: ht.spacing,
+                    },
+                };
+                let AggregateRates { rate, alone } = self.rates.aggregate(plan)?;
+                self.head = Head::Joining(joining);
+                Some(Ppdu::Aggregate(AggregatePpdu {
+                    rate,
+                    spacing: ht.spacing,
+                    protection: policy.every_he_txop_protection(rate.rate().get()),
+                    alone: alone.with_protection(protect),
+                }))
+            }
+        }
+    }
+
+    fn joins(&mut self, next: &Frame<1>) -> Joins {
+        match &mut self.head {
+            Head::Joining(joining) => joining.join(next),
+            Head::Asked | Head::EndedLink => Joins::No,
+        }
+    }
+}
+
+/// Write the front of the MPDU of `header` flush against the end of
+/// `front`, from the network's Ethernet header `ethernet`: the MAC header
+/// with `sequence_number` and the TID `priority`, the CCMP header `ccmp` on
+/// a protected link and LLC/SNAP.
 fn write_front(
-    headroom: &mut [u8; HEADROOM],
+    front: &mut [u8; FRONT],
     header: &StaDataHeaderTemplate,
+    ethernet: &[u8; ETHERNET_HEADER_LEN],
     priority: WmmUserPriority,
     sequence_number: SequenceNumber,
     ccmp: Option<[u8; CCMP_HEADER_LEN]>,
-) -> HeaderLen {
+) {
     // The Ethernet header: destination, source, EtherType.
-    let [.., d0, d1, d2, d3, d4, d5, _, _, _, _, _, _, e0, e1] = *headroom;
+    let [d0, d1, d2, d3, d4, d5, _, _, _, _, _, _, e0, e1] = *ethernet;
     let fields = StaDataHeaderFields {
         destination: Eui48::new([d0, d1, d2, d3, d4, d5]),
         sequence_number,
         priority,
         ether_type: EtherType::from_octets([e0, e1]),
     };
-    header.write_before(fields, headroom);
+    header.write_before(fields, front);
     if let Some(ccmp) = ccmp {
         // The CCMP header follows the MAC header, before LLC/SNAP.
-        let [.., c0, c1, c2, c3, c4, c5, c6, c7, _, _, _, _, _, _, _, _] = headroom;
+        let [.., c0, c1, c2, c3, c4, c5, c6, c7, _, _, _, _, _, _, _, _] = front;
         let [p0, p1, p2, p3, p4, p5, p6, p7] = ccmp;
         (*c0, *c1, *c2, *c3, *c4, *c5, *c6, *c7) = (p0, p1, p2, p3, p4, p5, p6, p7);
-    }
-    front_of(header)
-}
-
-/// What a settlement leaves of a chain that kept frames.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Afterward {
-    /// Its frames are kept for their retry: the chain stays open.
-    Keep,
-    /// An ended link's: the kept frames go up too, and the chain is idle.
-    Withdraw,
-}
-
-/// A long chain's place's key for the engine's search.
-#[cfg(test)]
-fn held_key<M, const SLOTS: usize>(place: &LongPlace<'_, M, SLOTS>) -> std::string::String {
-    match place.now() {
-        LongIs::Idle => std::string::String::from("idle"),
-        LongIs::Open(frames) => std::format!("open{frames}"),
-        LongIs::OnAir(sent, _) => std::format!("air{}", FrameSet::prefix(sent).bits()),
-        LongIs::Ended(sent, _) => std::format!("ended{}", FrameSet::prefix(sent).bits()),
-    }
-}
-
-/// Withdraw the frames of the open chain of `place`, the port giving each
-/// up: it is idle after. How many it held, when it was open.
-fn withdraw_held<'id, P, M, const SLOTS: usize>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    port: &mut P,
-) -> Option<u8>
-where
-    P: TransmitPort<'id>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-{
-    match place.state() {
-        LongNow::Open(open) => {
-            let frames = open.frames();
-            open.withdraw(port);
-            Some(frames)
-        }
-        LongNow::Idle(_) | LongNow::OnAir(_) | LongNow::Ended(_) => None,
-    }
-}
-
-/// Open the chain of `place` for `link` and `tid`: an open one that holds
-/// nothing goes idle first. A chain on the air stays.
-fn reopen<'id, P, M, const SLOTS: usize>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    port: &mut P,
-    link: &P::Link<oer_protocols_ieee80211_contracts_port::Station>,
-    tid: WmmUserPriority,
-) where
-    P: TransmitPort<'id>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-{
-    let idle = match place.state() {
-        LongNow::Open(open) => open.withdraw(port),
-        LongNow::Idle(idle) => idle,
-        LongNow::OnAir(_) | LongNow::Ended(_) => return,
-    };
-    idle.open(port, link, tid.tid());
-}
-
-/// What a write into a chain did with the memory.
-enum Written<M> {
-    /// The frame is in its place.
-    Placed,
-    /// The chain has no free place: the memory comes back.
-    Full(M),
-    /// The front could not be made: the memory comes back, refused.
-    Refused(M, IntakeRefusal),
-}
-
-/// Write `memory` into the next place of length `length` of the open chain
-/// of `place`, its front made by `front` once the place is found.
-fn write_in<'id, P, M, const SLOTS: usize, W>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    port: &mut P,
-    length: MpduLength<P::Caps>,
-    memory: P::Memory,
-    front: impl FnOnce() -> Result<W, IntakeRefusal>,
-) -> Written<P::Memory>
-where
-    P: TransmitPort<'id>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-    W: FnOnce(&mut [u8; HEADROOM]) -> HeaderLen,
-{
-    let LongNow::Open(mut open) = place.state() else {
-        return Written::Full(memory);
-    };
-    let Ok(frame) = open.place(port, length) else {
-        return Written::Full(memory);
-    };
-    match front() {
-        Ok(front) => {
-            frame.write(memory, front);
-            Written::Placed
-        }
-        Err(reason) => Written::Refused(memory, reason),
-    }
-}
-
-/// Publish the open chain of `place` on the queue of `category` as `ppdu`,
-/// when that queue is free: how many frames went.
-fn publish_held<'id, P, M, const SLOTS: usize>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    queues: &mut QueuePlaces<'id, P>,
-    category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory,
-    port: &mut P,
-    ppdu: LongPpdu<'id, P::Caps>,
-    gate: &GateOpen<'id>,
-    now: Instant,
-) -> Option<u8>
-where
-    P: TransmitPort<'id>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-{
-    let (LongNow::Open(open), QueueNow::Free(free)) =
-        (place.state(), queues.at_mut(category).state())
-    else {
-        return None;
-    };
-    Some(open.publish(free, port, ppdu, gate, now).went())
-}
-
-/// The end of the chain on the air of `place`, read in place: its outcome,
-/// the frames that went and those acknowledged.
-fn ended_held<'id, P, M, const SLOTS: usize>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    queues: &mut QueuePlaces<'id, P>,
-    port: &mut P,
-    facts: TxFacts,
-    now: Instant,
-) -> Option<EndOf<'id, P>>
-where
-    P: TransmitPort<'id, Ack: Copy, BlockAck: Copy, Denial: Copy>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-{
-    let LongNow::OnAir(on_air) = place.state() else {
-        return None;
-    };
-    let (_ended, end) = on_air.ended(port, queues, facts, now).ok()?;
-    Some((end.outcome, end.sent, end.acknowledged))
-}
-
-/// Settle the ended chain of `place`, the frames of `keep` kept: its
-/// queue's place is free again. A chain that keeps frames stays open with
-/// them, or, for an ended link's, withdraws them too. `None` when it had
-/// not ended, or when its queue did not let it go: the port raised its
-/// indication, the chain stays on the air with its frames, and the stop
-/// takes it as it is.
-fn settle_held<'id, P, M, const SLOTS: usize>(
-    place: &mut LongPlace<'id, M, SLOTS>,
-    queues: &mut QueuePlaces<'id, P>,
-    port: &mut P,
-    keep: FrameSet,
-    afterward: Afterward,
-) -> Option<()>
-where
-    P: TransmitPort<'id>,
-    M: LongIn<<P::Layout as Layout>::Longs>,
-{
-    let LongNow::Ended(ended) = place.state() else {
-        return None;
-    };
-    match (ended.settle(port, keep, queues), afterward) {
-        (LongSettled::Kept(open), Afterward::Withdraw) => {
-            open.withdraw(port);
-            Some(())
-        }
-        (LongSettled::Kept(_) | LongSettled::Idle(_), _) => Some(()),
-        (LongSettled::OnAir(_), _) => None,
     }
 }
 

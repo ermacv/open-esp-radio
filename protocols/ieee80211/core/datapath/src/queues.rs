@@ -9,19 +9,28 @@
 //! one that had the least air. Several TIDs of one peer earn it no more air
 //! than one. A queue is ready while it holds an MSDU and waits for nothing
 //! ([`TxQueues::block`]). Each attempt that ended is charged once, whole, to
-//! its queue and its peer. A transmission of one queue is the quantum: an
-//! arena holds one TID, so the standby, once it holds frames, takes from its
-//! own queue only.
+//! its queue and its peer. A transmission of one queue is the quantum.
 //!
 //! The pool holds every MSDU the network can have out: its buffers bound
 //! it. An MSDU the pool cannot take stays in the network's queue.
 
-use crate::plane::OutboundMsdu;
 use oer_portable_bounded::Index;
 use oer_protocols_ieee80211_contracts_port::TxEstimate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::engine::Peer;
+
+/// One MSDU from the network: the network's handle of its memory, the
+/// length of its Ethernet frame and its user priority.
+#[derive(Debug, Eq, PartialEq)]
+pub struct OutboundMsdu<M> {
+    /// The network's handle of the memory holding it.
+    pub memory: M,
+    /// The length of its Ethernet frame.
+    pub length: usize,
+    /// Its user priority.
+    pub priority: WmmUserPriority,
+}
 
 /// No place: the end of a list.
 const END: u8 = u8::MAX;
@@ -267,6 +276,11 @@ impl<M, const POOL: usize, const PEERS: usize> TxQueues<M, POOL, PEERS> {
             self.activated(queue);
         }
         Ok(())
+    }
+
+    /// The oldest MSDU of `queue`, read where it waits.
+    pub fn oldest(&self, queue: QueueId<PEERS>) -> Option<&OutboundMsdu<M>> {
+        self.msdus.get(usize::from(self.head(queue)))?.as_ref()
     }
 
     /// The oldest MSDU of `queue`.

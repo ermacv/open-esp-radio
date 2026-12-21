@@ -9,7 +9,6 @@ use oer_protocols_ieee80211_contracts_port::VifRole;
 use oer_protocols_ieee80211_contracts_port::{RxCryptoStatus, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_testing_model::AccessPointModel;
 use oer_protocols_ieee80211_testing_model::Programmed;
-use oer_protocols_ieee80211_testing_model::Served;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -393,7 +392,7 @@ fn refusals_ap<const PEERS: usize, const POOL: usize>(
 }
 
 /// The tag of the unit the network holds last: its frame's last octet.
-fn lent_tag<L: Served>(around: &Around<'_, L>) -> u8 {
+fn lent_tag<L: Records>(around: &Around<'_, L>) -> u8 {
     let (unit, span) = around.net.lent.last().expect("a unit is lent");
     let bytes = around.port.place_bytes(unit.place()).unwrap();
     let end = usize::from(span.offset) + usize::from(span.length);
@@ -587,7 +586,7 @@ fn a_stop_delivers_nothing_and_sends_back_what_waited() {
         around.port.land(&data(2, IPV4, 2), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 2, "1 lent, 2 waits");
-        let _ = station_flowing(&mut *engine).stop(&mut around.turn());
+        station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(around.port.places_held(), 1, "2 went back");
         around.port.land(&data(3, IPV4, 3), meta());
         let _ = engine.received(&mut around.turn());
@@ -937,24 +936,25 @@ fn a_stop_ends_the_agreements_and_their_places_rest_free() {
         around.port.land(&qos_data(101, 1), meta());
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.port.places_held(), 1);
-        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+        station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(around.port.places_held(), 0, "101 went back");
         assert!(around.net.received.is_empty());
         assert!(matches!(engine.data(), DataPlace::Stopped(_)));
         let told = &mut around.told;
-        let (_running, idle) =
-            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+        let seen = &mut around.seen;
+        let _running =
+            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, told);
+                data.rest(stopped, port, seen, told);
             });
         assert_eq!(engine.places.agreements.view().retained(), 0);
         assert!(engine.places.agreements.view().association().is_none());
         let DataPlace::Stopped(data) = engine.data() else {
             panic!("the data is stopped");
         };
-        let _ = data.flows(idle);
+        let _ = data.flows();
         assert!(matches!(engine.data(), DataPlace::Flowing(_)));
     });
 }
@@ -972,7 +972,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
         agreed(&mut *engine, &mut around, 100);
         assert_eq!(agreement_writes(&around), [(0, true)]);
         assert!(!engine.places.agreements.is_free(), "the agreement runs");
-        let closing = station_flowing(&mut *engine).stop(&mut around.turn());
+        station_flowing(&mut *engine).stop(&mut around.turn());
         assert_eq!(
             agreement_writes(&around),
             [(0, true)],
@@ -983,12 +983,13 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             "the place holds the agreement until the rest"
         );
         let told = &mut around.told;
-        let (_running, idle) =
-            crate::model::cycle(&mut around.port, running, &mut right, closing, |stopped| {
+        let seen = &mut around.seen;
+        let _running =
+            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
                 let DataPlace::Stopped(mut data) = engine.data() else {
                     panic!("the data is stopped");
                 };
-                data.rest(stopped, told);
+                data.rest(stopped, port, seen, told);
             });
         assert!(
             engine.places.agreements.is_free(),
@@ -999,7 +1000,7 @@ fn a_halt_with_an_agreement_running_rests_its_place_free_and_the_second_run_adds
             [],
             "nothing is written since the radio's stop"
         );
-        super::flow_again(&mut *engine, &mut around, idle);
+        super::flow_again(&mut *engine, &mut around);
         around.port.land(&addba(200), meta());
         let _ = engine.received(&mut around.turn());
         let _ = engine.round(&mut around.turn());

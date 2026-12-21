@@ -15,13 +15,12 @@
 //! seen before; a seen state is not explored again. The properties are read
 //! through the engine's public API and the model port's.
 //!
-//! A publication is the port's choice of prefix: a step that published an
-//! aggregate of `k` frames is explored again with the port admitting each
-//! shorter prefix, one to `k - 1`.
+//! The port's book holds what was laid: an MSDU's memory comes home when
+//! its frame is laid, so the book's frames are read by the MSDU names their
+//! payloads carry.
 
 use super::*;
 use oer_protocols_ieee80211_contracts_port::GateClosed;
-use oer_protocols_ieee80211_testing_model::ModelQueueIdle;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::Went;
 use std::string::String;
@@ -33,7 +32,7 @@ const CAPACITY: u16 = 3;
 const POOL: usize = 3;
 const BUDGET: u8 = 2;
 const ATTEMPTS: u8 = 2;
-/// The longest path: every step spends a bound, ends an arena or answers
+/// The longest path: every step spends a bound, ends a chain or answers
 /// a round owed, so a longer one is a section that keeps owing work.
 const DEPTH: usize = 40;
 
@@ -45,7 +44,7 @@ pub(super) struct Bounds {
     pub requests: u8,
 }
 
-/// The answer the air gives the arena on it.
+/// The answer the air gives the chain on it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Answer {
     /// Every frame that went is acknowledged.
@@ -99,19 +98,12 @@ fn tid_index(tid: WmmUserPriority) -> usize {
 enum Move {
     /// The network offers an MSDU of a TID.
     Offer(usize),
-    /// The arena on the air ends.
+    /// The chain on the air ends.
     Ended(Answer),
     /// A request.
     Asked(Ask),
     /// The pump's turn: a round owed, or what waits for the air polled.
     Turn,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Step {
-    action: Move,
-    /// The most frames the step's first publication sends.
-    prefix: Option<u8>,
 }
 
 /// The stop's last answer.
@@ -125,8 +117,9 @@ enum Stop {
 struct Before {
     published: usize,
     keying: Awaited,
-    arenas: Vec<u32>,
-    /// The MSDUs the arenas keep for a retry, the air quiet.
+    /// The MSDUs whose frames the book holds.
+    laid: Vec<u32>,
+    /// The MSDUs the book keeps for a retry, the air quiet.
     kept: Vec<u32>,
     /// The MSDU of a single MPDU on the air.
     single: Option<u32>,
@@ -153,8 +146,6 @@ enum KeyTold {
 struct World<'w, 'id> {
     engine: &'w mut StationEngine<'id, POOL>,
     around: Around<'id, StationModel>,
-    /// The opening's idle queue rights, while the data is stopped.
-    idle: Option<ByCategory<ModelQueueIdle>>,
     /// The radio runs: a data's stop stops it and starts it again.
     running: Option<oer_protocols_ieee80211_contracts_port::Running<'id>>,
     right: oer_protocols_ieee80211_contracts_port::StopRight<'id>,
@@ -178,6 +169,9 @@ struct World<'w, 'id> {
     born: Vec<u32>,
     /// The times each MSDU's frame went on the air, by its id.
     aired: Vec<u8>,
+    /// Each MSDU's MPDU as it was laid, by its id: what the book held of
+    /// it once its memory came home.
+    written: Vec<Option<Vec<u8>>>,
     agreed: [bool; 2],
     hold: Option<usize>,
     /// Each offered MSDU's TID.
@@ -205,18 +199,14 @@ impl<'w, 'id> World<'w, 'id> {
     ) -> Self {
         let Running {
             port,
-            network,
-            down,
             data: rights,
-            idle,
             gate,
             running,
             right,
         } = run;
         Self {
             engine: StationEngine::place(slot, BUDGET, POLICY, rights),
-            around: Around::new(port, Net::new(network, down)),
-            idle: Some(idle),
+            around: Around::new(port, Net::new()),
             running: Some(running),
             right,
             gate: Some(gate),
@@ -236,6 +226,7 @@ impl<'w, 'id> World<'w, 'id> {
             generation: 0,
             born: Vec::new(),
             aired: Vec::new(),
+            written: Vec::new(),
             next: [None; 2],
             named: Vec::new(),
             carried: [None; 2],
@@ -388,7 +379,7 @@ impl<'w, 'id> World<'w, 'id> {
         if flowing && self.gate.is_some() {
             asks.push(Ask::OpenGate);
         }
-        if !flowing && self.idle.is_some() {
+        if !flowing && self.stop == Stop::Stopped {
             asks.push(Ask::Flows);
         }
         if flowing {
@@ -398,18 +389,16 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     /// Apply `step`; its problems are kept.
-    fn apply(&mut self, step: Step) {
-        if let Some(prefix) = step.prefix {
-            self.around.port.send_at_most(prefix);
-        }
+    fn apply(&mut self, step: Move) {
         let before = self.before();
-        let rest = match step.action {
+        let rest = match step {
             Move::Offer(tid) => {
                 self.left.offers -= 1;
                 self.offered += 1;
                 self.tids.push(tid);
                 self.born.push(self.generation);
                 self.aired.push(0);
+                self.written.push(None);
                 self.around.net.offer(self.offered, TIDS[tid], DESTINATION);
                 Some(self.engine.offered(&mut self.around.turn()))
             }
@@ -465,64 +454,59 @@ impl<'w, 'id> World<'w, 'id> {
                 *carried = Some(number.get());
             }
         }
-        self.check_step(&before, step.action);
+        for id in laid(&self.around) {
+            if let Some(written @ None) = self.written.get_mut(id as usize - 1) {
+                *written = mpdu_of(&self.around, id);
+            }
+        }
+        self.check_step(&before, step);
         self.check(rest);
     }
 
     /// What a step is checked against: the world before it.
     fn before(&self) -> Before {
-        let arenas = self.arena_ids();
+        let laid = laid(&self.around);
         let quiet = !self.on_air();
-        let kept = arenas
+        let kept = laid
             .iter()
             .copied()
             .filter(|id| quiet && self.aired_of(*id) > 0)
             .collect();
         let single = match self.around.port.published().last() {
             Some(went) if !quiet && went.single == Went::Single => {
-                self.on_air_ids().first().copied()
+                went.frames.first().and_then(|mpdu| named(mpdu))
             }
             _ => None,
         };
         Before {
             published: self.around.port.published().len(),
             keying: self.keying,
-            arenas,
+            laid,
             kept,
             single,
             hold: self.hold,
         }
     }
 
-    /// The MSDUs the arenas hold.
-    fn arena_ids(&self) -> Vec<u32> {
-        self.around.port.long_memories()
-    }
-
     fn aired_of(&self, id: u32) -> u8 {
         self.aired.get(id as usize - 1).copied().unwrap_or(0)
     }
 
-    /// The MSDUs of the arena on the air, in its order: a publication's.
-    fn on_air_ids(&self) -> Vec<u32> {
-        self.around.port.on_air_memories()
-    }
-
-    /// The model's checks of a publication and of the arenas, from what the
-    /// world sees: the publications, the arenas' MSDUs and their fronts.
+    /// The model's checks of a publication and of the book, from what the
+    /// world sees: the publications, the book's MSDUs and their MPDUs.
     fn check_step(&mut self, before: &Before, action: Move) {
         let published: Vec<Vec<Vec<u8>>> = self.around.port.published()[before.published..]
             .iter()
             .map(|went| went.frames.clone())
             .collect();
-        let after = self.arena_ids();
+        let after = laid(&self.around);
         // A named TID's intake waits until its agreement begins or its name
         // is released.
         let unholds = matches!(action, Move::Asked(Ask::Agree(_) | Ask::Named));
         if let Some(tid) = before.hold
             && !unholds
             && after.iter().any(|id| {
-                !before.arenas.contains(id) && self.tids.get(*id as usize - 1) == Some(&tid)
+                !before.laid.contains(id) && self.tids.get(*id as usize - 1) == Some(&tid)
             })
         {
             self.problems
@@ -531,21 +515,21 @@ impl<'w, 'id> World<'w, 'id> {
         for (index, frames) in published.iter().enumerate() {
             if before.keying == Awaited::Yes && self.keying == Awaited::Yes {
                 self.problems
-                    .push("an arena went while a key change awaited");
+                    .push("a chain went while a key change awaited");
             }
-            // One arena on the air at a time: the step's publication is the
-            // arena on the air after it, its frames the prefix that went.
-            let ids: Vec<u32> = self.on_air_ids().into_iter().take(frames.len()).collect();
-            if index == 0 && ids.len() != frames.len() {
+            // The MSDUs of the publication, by the names their payloads
+            // carry.
+            let ids: Vec<u32> = frames.iter().filter_map(|mpdu| named(mpdu)).collect();
+            if ids.len() != frames.len() {
                 self.problems
-                    .push("a publication's frames are not the arena's on the air");
+                    .push("a publication's frame carries no offered MSDU");
             }
             if index == 0
                 && !before.kept.is_empty()
                 && !ids.iter().any(|id| before.kept.contains(id))
             {
                 self.problems
-                    .push("the standby went before an arena kept for its retry");
+                    .push("a frame went before the frames kept for their retry");
             }
             for (front, id) in frames.iter().zip(&ids) {
                 if self.born.get(*id as usize - 1) != Some(&self.generation) {
@@ -567,9 +551,9 @@ impl<'w, 'id> World<'w, 'id> {
                     let oldest = after
                         .iter()
                         .filter(|held| self.born.get(**held as usize - 1) == Some(&self.generation))
-                        .filter_map(|held| self.around.port.front(*held))
+                        .filter_map(|held| mpdu_of(&self.around, *held))
                         .filter(|held| held[24] & 0x07 == up)
-                        .map(sequence)
+                        .map(|held| sequence(&held))
                         .min();
                     if oldest.is_some_and(|oldest| sequence(front) - oldest >= WINDOW) {
                         self.problems.push("a frame went beyond its window");
@@ -584,7 +568,7 @@ impl<'w, 'id> World<'w, 'id> {
         }
         if before.keying == Awaited::Yes
             && self.keying == Awaited::Yes
-            && after.iter().any(|id| !before.arenas.contains(id))
+            && after.iter().any(|id| !before.laid.contains(id))
         {
             self.problems
                 .push("an MSDU was written while a key change awaited");
@@ -602,18 +586,18 @@ impl<'w, 'id> World<'w, 'id> {
         self.check_blocked(&after);
     }
 
-    /// No MSDU numbered beyond its TID's window is in an arena: the window
-    /// begins at the oldest number the arenas hold of the TID, and one
+    /// No MSDU numbered beyond its TID's window is in the book: the window
+    /// begins at the oldest number the book holds of the TID, and one
     /// beyond it waits in its queue.
-    fn check_window(&mut self, arenas: &[u32]) {
+    fn check_window(&mut self, laid: &[u32]) {
         for (tid, up) in TIDS.iter().enumerate() {
             if !self.agreed[tid] {
                 continue;
             }
-            let numbers: Vec<u16> = arenas
+            let numbers: Vec<u16> = laid
                 .iter()
                 .filter(|id| self.born.get(**id as usize - 1) == Some(&self.generation))
-                .filter_map(|id| self.around.port.front(*id))
+                .filter_map(|id| mpdu_of(&self.around, *id))
                 .filter(|front| front[24] & 0x07 == up.value())
                 .map(|front| {
                     SequenceNumber::from_sequence_control(
@@ -628,15 +612,15 @@ impl<'w, 'id> World<'w, 'id> {
                 && newest - oldest >= WINDOW
             {
                 self.problems
-                    .push("an MSDU numbered beyond its TID's window is in an arena");
+                    .push("an MSDU numbered beyond its TID's window is in the book");
             }
         }
     }
 
-    /// A TID held by its window moves when its frames in the arenas
+    /// A TID held by its window moves when its frames in the book
     /// settle: with none there, the air quiet and nothing awaited, its
     /// queued MSDUs go.
-    fn check_blocked(&mut self, arenas: &[u32]) {
+    fn check_blocked(&mut self, laid: &[u32]) {
         if self.owed == Rest::Round
             || self.on_air()
             || self.awaits_an_end()
@@ -653,9 +637,9 @@ impl<'w, 'id> World<'w, 'id> {
             let mut ids = (1..=self.offered).filter(|id| self.tids[*id as usize - 1] == tid);
             let queued = ids
                 .clone()
-                .any(|id| !home.contains(&id) && !arenas.contains(&id) && !waiting.contains(&id));
-            let in_arenas = ids.any(|id| arenas.contains(&id));
-            if self.agreed[tid] && queued && !in_arenas {
+                .any(|id| !home.contains(&id) && !waiting.contains(&id));
+            let in_book = ids.any(|id| laid.contains(&id));
+            if self.agreed[tid] && queued && !in_book {
                 self.problems
                     .push("a TID is blocked by its window and nothing can move it");
             }
@@ -677,9 +661,8 @@ impl<'w, 'id> World<'w, 'id> {
                     self.problems.push(refused);
                     return None;
                 };
-                let idle = self.idle.take()?;
                 self.stop = Stop::NotAsked;
-                let _ = data.flows(idle);
+                let _ = data.flows();
                 return None;
             }
             Ask::CloseGate | Ask::OpenGate => {
@@ -825,12 +808,16 @@ impl<'w, 'id> World<'w, 'id> {
     fn stop_data(&mut self) {
         let keys = self.around.told.keys.len();
         let lost = self.lost();
+        // The frames of the chain on the air at the stop.
+        let aired = match self.around.port.published().last() {
+            Some(went) if self.on_air() => went.frames.len(),
+            _ => 0,
+        };
         let DataPlace::Flowing(flowing) = self.engine.data() else {
             self.problems.push("a stop of stopped data was asked");
             return;
         };
-        let closing = flowing.stop(&mut self.around.turn());
-        let home = self.around.net.home().len();
+        flowing.stop(&mut self.around.turn());
         if !matches!(self.engine.data(), DataPlace::Stopped(_)) {
             self.problems.push("the data's stop did not answer at once");
         }
@@ -848,25 +835,22 @@ impl<'w, 'id> World<'w, 'id> {
         };
         let engine = &mut *self.engine;
         let told = &mut self.around.told;
-        let (running, idle) = crate::model::cycle(
+        let seen = &mut self.around.seen;
+        let running = crate::model::cycle(
             &mut self.around.port,
             running,
             &mut self.right,
-            closing,
-            |stopped| {
+            |port, stopped| {
                 if let DataPlace::Stopped(mut data) = engine.data() {
-                    data.rest(stopped, told);
+                    data.rest(stopped, port, seen, told);
                 }
             },
         );
         self.running = Some(running);
-        self.idle = Some(idle);
         self.stop = Stop::Stopped;
-        // Each frame the port's chains held at the stop came up inside the
-        // radio's stop and was reported lost once, and nothing else was.
-        let reported = self.lost().saturating_sub(lost);
-        let came_up = self.around.net.home().len().saturating_sub(home);
-        if reported != came_up {
+        // Each frame of the chain the stop ended was reported lost once,
+        // its fate unknown, and nothing else was.
+        if self.lost().saturating_sub(lost) != aired {
             self.problems
                 .push("a frame the chains held at the stop was not reported unknown once");
         }
@@ -884,31 +868,32 @@ impl<'w, 'id> World<'w, 'id> {
 
     /// The MSDUs in each place.
     fn places(&mut self) -> (Vec<u32>, Vec<u32>, usize) {
-        let arenas = self.around.port.long_memories();
+        let laid = laid(&self.around);
         let waiting = self.around.net.offered();
-        (arenas, waiting, self.engine.queued())
+        (laid, waiting, self.engine.queued())
     }
 
     fn check(&mut self, rest: Option<Rest>) {
-        let (arenas, waiting, queued) = self.places();
+        let (laid, waiting, queued) = self.places();
         let home = &self.around.net.home();
-        // Memory comes home once: every offered MSDU is in exactly one place.
+        // Memory comes home once: every offered MSDU is in exactly one place,
+        // and what the book holds came home when it was laid.
         let mut sorted = home.clone();
         sorted.sort_unstable();
         sorted.dedup();
         if sorted.len() != home.len() {
             self.problems.push("an MSDU came home twice");
         }
-        if arenas.iter().any(|id| home.contains(id)) {
-            self.problems.push("an MSDU is home and in an arena");
+        if laid.iter().any(|id| !home.contains(id)) {
+            self.problems.push("an MSDU is in the book and not home");
         }
-        if home.len() + arenas.len() + waiting.len() + queued != self.offered as usize {
+        if home.len() + waiting.len() + queued != self.offered as usize {
             self.problems.push("an MSDU is in two places or in none");
         }
         // A stop from every state.
         if self.stop == Stop::Stopped && !self.flowing() {
-            if queued != 0 || !self.around.port.long_memories().is_empty() {
-                self.problems.push("the data stopped with memory out");
+            if queued != 0 || !laid.is_empty() {
+                self.problems.push("the data stopped with frames left");
             }
             if self.gate_not_closed() {
                 self.problems
@@ -950,8 +935,7 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     fn check_order(&mut self) {
-        let home = self.around.net.home();
-        let published = self.around.port.published();
+        let published = self.around.port.published().to_vec();
         for went in published.iter().skip(self.checked) {
             for front in &went.frames {
                 let retried = front[1] & 0x08 != 0;
@@ -969,7 +953,7 @@ impl<'w, 'id> World<'w, 'id> {
                     continue;
                 };
                 let mut expected = self.next[tid].unwrap_or(0);
-                while self.withdrawn_below_a_named_number(&home, tid, expected) {
+                while self.withdrawn_below_a_named_number(tid, expected) {
                     expected += 1;
                 }
                 if sequence != expected {
@@ -989,10 +973,10 @@ impl<'w, 'id> World<'w, 'id> {
     }
 
     /// Whether `sequence` of `tid` is a number this link drew for an MSDU
-    /// that went home before any transmission, below a number told for a
-    /// named TID: it named nothing to anyone, and the peer counts from the named
-    /// one. `home` is what came up so far.
-    fn withdrawn_below_a_named_number(&self, home: &[u32], tid: usize, sequence: u16) -> bool {
+    /// withdrawn from the book before any transmission, below a number told
+    /// for a named TID: it named nothing to anyone, and the peer counts from
+    /// the named one.
+    fn withdrawn_below_a_named_number(&self, tid: usize, sequence: u16) -> bool {
         let named_above = self
             .named
             .iter()
@@ -1000,7 +984,7 @@ impl<'w, 'id> World<'w, 'id> {
         if !named_above {
             return false;
         }
-        let (published_from, home_from) = self.link_from;
+        let (published_from, _) = self.link_from;
         let numbered = |front: &[u8]| {
             let control = oer_protocols_ieee80211_wire::sequence::SequenceControl::from_bytes([
                 front[22], front[23],
@@ -1015,10 +999,12 @@ impl<'w, 'id> World<'w, 'id> {
             .iter()
             .flat_map(|went| &went.frames)
             .any(|front| numbered(front) == wanted);
-        let withdrawn = home[home_from..]
-            .iter()
-            .filter_map(|id| self.around.port.front(*id))
-            .any(|front| numbered(front) == wanted);
+        let laid = laid(&self.around);
+        let withdrawn = (1..=self.offered)
+            .filter(|id| self.born.get(*id as usize - 1) == Some(&self.generation))
+            .filter(|id| !laid.contains(id))
+            .filter_map(|id| self.written.get(id as usize - 1).cloned().flatten())
+            .any(|front| numbered(&front) == wanted);
         withdrawn && !transmitted
     }
 
@@ -1029,7 +1015,7 @@ impl<'w, 'id> World<'w, 'id> {
         home.sort_unstable();
         let waiting: Vec<u32> = self.around.net.offered();
         std::format!(
-            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
+            "{:?}|{}|{:?}|{:?}|{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}",
             (self.left.offers, self.left.losses, self.left.requests),
             self.offered,
             self.owed,
@@ -1037,7 +1023,6 @@ impl<'w, 'id> World<'w, 'id> {
             self.agreed,
             self.hold,
             self.gate.is_some(),
-            self.idle.is_some(),
             self.tids,
             waiting,
             home,
@@ -1057,37 +1042,22 @@ struct Visit {
     problems: Vec<&'static str>,
     moves: Vec<Move>,
     key: String,
-    /// The frames the last step's first publication sent, when it chose its
-    /// prefix freely.
-    sent: Option<u8>,
 }
 
-fn replay(path: &[Step], bounds: Bounds) -> Visit {
+fn replay(path: &[Move], bounds: Bounds) -> Visit {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::uninit();
         let mut world = World::new(run, &mut slot, bounds);
-        let mut sent = None;
         for (index, step) in path.iter().enumerate() {
-            let last = index + 1 == path.len();
-            if last {
+            if index + 1 == path.len() {
                 world.problems.clear();
             }
-            let before = world.around.port.published().len();
             world.apply(*step);
-            if last && step.prefix.is_none() {
-                sent = world
-                    .around
-                    .port
-                    .published()
-                    .get(before)
-                    .map(|went| went.frames.len() as u8);
-            }
         }
         Visit {
             problems: core::mem::take(&mut world.problems),
             moves: world.moves(),
             key: world.key(),
-            sent,
         }
     })
 }
@@ -1110,7 +1080,7 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<Vec<Step>> = std::vec![Vec::new()];
+    let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
     while let Some(path) = stack.pop() {
         let visit = replay(&path, bounds);
         found.ways += 1;
@@ -1118,18 +1088,6 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         for problem in visit.problems {
             if !found.problems.iter().any(|(seen, _)| *seen == problem) {
                 found.problems.push((problem, std::format!("{path:?}")));
-            }
-        }
-        if let (Some(sent), Some(last)) = (visit.sent, path.last()) {
-            for prefix in 1..sent {
-                let mut sibling = path.clone();
-                if let Some(step) = sibling.last_mut() {
-                    *step = Step {
-                        action: last.action,
-                        prefix: Some(prefix),
-                    };
-                }
-                stack.push(sibling);
             }
         }
         // A state reached before is not explored again; the step into it
@@ -1161,10 +1119,7 @@ pub(super) fn search(bounds: Bounds, ceiling: usize) -> Found {
         }
         for action in visit.moves {
             let mut child = path.clone();
-            child.push(Step {
-                action,
-                prefix: None,
-            });
+            child.push(action);
             stack.push(child);
         }
     }

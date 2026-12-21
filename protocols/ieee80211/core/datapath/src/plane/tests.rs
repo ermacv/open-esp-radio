@@ -2,24 +2,30 @@
 
 use super::*;
 use crate::cost::{Response, transmission_micros};
-use crate::model::{Installed, installed};
+use crate::events::DataLoss;
+use crate::model::{Installed, StationPort, installed};
+use crate::record::subframe;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, PortRate, Protection, QueueRight, RadioPort, RetryPlan, RetryStage, RxMeta,
-    TransmitGate,
+    AggregateEnd, AggregateOutcome, FrameSet, SingleOutcome, SingleResponse, TxEstimate,
+};
+use oer_protocols_ieee80211_contracts_port::{
+    AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
     CcmpPacketNumberStep, InstalledCcmpTxKey, SoftwareCcmpKey,
 };
+use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
+use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
-use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{
-    Air, MODEL_CHAIN_SLOTS, MODEL_MAX_MPDU, ModelCaps, ModelLink, ModelMemory, ModelMsdu,
-    ModelNetwork, ModelPort, Went,
+    Air, MODEL_MAX_MPDU, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, ModelLink, Went,
 };
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
+use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
+use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::{FrameControlFields, sequence_control},
@@ -33,8 +39,7 @@ const DESTINATION: [u8; 6] = [2, 0, 0, 0, 0, 0x10];
 const PAYLOAD: usize = 100;
 const BE: WmmUserPriority = WmmUserPriority::UP0;
 const VIDEO: WmmUserPriority = WmmUserPriority::UP5;
-const BEST_EFFORT: oer_protocols_ieee80211_wire::qos::WmmAccessCategory =
-    oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort;
+const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 
 /// A QoS data front without CCMP: the QoS header and LLC/SNAP.
 const OPEN_FRONT: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
@@ -79,29 +84,14 @@ struct TestKey;
 
 impl SoftwareCcmpKey for TestKey {}
 
-/// The MSDU in the network's buffer `tag`: its Ethernet header at the end
-/// of its memory's headroom, its payload the body.
-fn msdu<'id>(
-    network: &mut ModelNetwork<'id>,
-    tag: u8,
-    priority: WmmUserPriority,
-) -> OutboundMsdu<ModelMemory<'id>> {
-    let mut front = [0; HEADROOM];
-    let ethernet = &mut front[crate::MSDU_ETHERNET_OFFSET..];
-    ethernet[..6].copy_from_slice(&DESTINATION);
-    ethernet[6..12].copy_from_slice(&STATION);
-    ethernet[12..14].copy_from_slice(&0x0800_u16.to_be_bytes());
-    let msdu = ModelMsdu {
-        len: PAYLOAD as u16,
-        front,
-    };
-    OutboundMsdu {
-        memory: network
-            .memory(u32::from(tag), msdu)
-            .expect("the buffer is free"),
-        length: ETHERNET_HEADER_LEN + PAYLOAD,
-        priority,
-    }
+/// The Ethernet frame of MSDU `tag`: its header, then `payload` octets.
+fn ethernet(tag: u8, payload: usize) -> Vec<u8> {
+    let mut frame = Vec::new();
+    frame.extend_from_slice(&DESTINATION);
+    frame.extend_from_slice(&STATION);
+    frame.extend_from_slice(&0x0800_u16.to_be_bytes());
+    frame.extend((0..payload).map(|octet| octet as u8 ^ tag));
+    frame
 }
 
 fn sequence(frame: &[u8]) -> u16 {
@@ -125,7 +115,6 @@ fn once<R>(rate: R) -> RetryPlan<R> {
     })
 }
 
-/// The plane over a running model installation.
 /// The rates a test's plane publishes at: the single's plan and the
 /// aggregate's rates, each answering its own kind.
 struct Both<'id> {
@@ -146,22 +135,55 @@ impl<'id> PlanRates<'id, ModelCaps> for Both<'id> {
     }
 }
 
+/// What a test reads of a settlement: the plane's own and what it told.
+struct Outcome {
+    tid: WmmUserPriority,
+    cost: TxEstimate,
+    lesson: Option<RateLesson<(), (), ()>>,
+    bar: Option<(WmmUserPriority, SequenceNumber)>,
+    /// An aggregate's acknowledged, dropped and retried frames, as its
+    /// settlement told them.
+    counts: Option<(u8, u8, u8)>,
+    /// Its holes, as it told them.
+    holes: Option<u64>,
+    /// The losses it told.
+    lost: Vec<DataLoss>,
+}
+
+/// The events of one settlement.
+#[derive(Default)]
+struct Told {
+    settled: Option<crate::events::AggregateSettled>,
+    lost: Vec<DataLoss>,
+}
+
+impl EventSink<DataEvent> for Told {
+    const ENABLED: bool = true;
+    fn event(&mut self, event: DataEvent) {
+        match event {
+            DataEvent::DataLost(loss) => self.lost.push(loss),
+            DataEvent::AggregateSettled(settled) => self.settled = Some(settled),
+            DataEvent::MsduRefused(_) => {}
+        }
+    }
+}
+
 struct World<'id> {
-    port: ModelPort<'id, StationModel>,
+    port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane<'id, ModelPort<'id, StationModel>, MODEL_CHAIN_SLOTS>,
+    plane: DataPlane,
     single: PortRate<'id, ModelCaps>,
     aggregate: AmpduRate<'id, ModelCaps>,
     /// The link's QoS sequence spaces, which each intake draws from.
     sequences: [SequenceCounter; 8],
     /// The station's pairwise key and its packet numbers.
     key: Option<InstalledCcmpTxKey<TestKey>>,
-    /// The network's side of the transmit memory.
-    network: ModelNetwork<'id>,
-    /// What came up and was read by [`Self::returned_sequences`].
-    read: usize,
+    /// The numbers that left the port's book and were not read yet.
+    left: Vec<u16>,
     /// The cost of each attempt that settled, in order.
     costs: Vec<TxEstimate>,
+    /// The test answered the chain on the air.
+    answered: bool,
     micros: u64,
 }
 
@@ -172,16 +194,8 @@ impl<'id> World<'id> {
 
     /// The plane whose aggregates go at `rate`, its singles at 24 Mb/s.
     fn at(model: Installed<'id>, link: DataLink, rate: PhyRate) -> Self {
-        let Installed {
-            port,
-            network,
-            arenas,
-            queues,
-            idle,
-            gate,
-        } = model;
-        let (mut plane, closed) = DataPlane::new(arenas, queues);
-        plane.open(closed, idle);
+        let Installed { port, gate } = model;
+        let mut plane = DataPlane::new();
         plane.link(link);
         plane.aggregate_rate(Some(AggregateRate {
             rate,
@@ -198,9 +212,9 @@ impl<'id> World<'id> {
             aggregate,
             sequences: [SequenceCounter::new(SequenceNumber::ZERO); 8],
             key: None,
-            network,
-            read: 0,
+            left: Vec::new(),
             costs: Vec::new(),
+            answered: false,
             micros: 1,
         }
     }
@@ -214,26 +228,23 @@ impl<'id> World<'id> {
         self.plane.agreement(tid, Some(TxWindow { head, size }));
     }
 
-    fn take(&mut self, tag: u8, tid: WmmUserPriority) -> Intake<ModelMemory<'id>> {
-        let msdu = self.msdu(tag, tid);
-        self.intake(msdu)
+    /// The numbers the port's book holds, every category's, oldest first.
+    fn listed(&self) -> Vec<u16> {
+        WmmAccessCategory::ALL
+            .iter()
+            .flat_map(|category| self.port.queued(*category))
+            .map(|record| record.sequence.get())
+            .collect()
     }
 
-    /// The MSDU in the network's buffer `tag`.
-    fn msdu(&mut self, tag: u8, tid: WmmUserPriority) -> OutboundMsdu<ModelMemory<'id>> {
-        msdu(&mut self.network, tag, tid)
+    /// Offer MSDU `tag` of `PAYLOAD` octets.
+    fn take(&mut self, tag: u8, tid: WmmUserPriority) -> Intake {
+        self.offer(&ethernet(tag, PAYLOAD), tid)
     }
 
-    /// The names of the buffers that came up and were not read yet.
-    fn returned(&mut self) -> Vec<u32> {
-        let up = self.network.came_up();
-        let new = up.get(self.read..).unwrap_or_default().to_vec();
-        self.read = up.len();
-        new
-    }
-
-    /// Offer `msdu` with the link's numbers.
-    fn intake(&mut self, msdu: OutboundMsdu<ModelMemory<'id>>) -> Intake<ModelMemory<'id>> {
+    /// Offer the Ethernet frame `frame` of `priority` with the link's
+    /// numbers and key.
+    fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
         let now = self.now();
         let mut numbers = TxNumbers::new(
             SequenceCounter::new(SequenceNumber::ZERO),
@@ -248,10 +259,13 @@ impl<'id> World<'id> {
         let intake = self.plane.intake(
             &mut self.port,
             &link,
-            msdu,
+            Offered {
+                frame,
+                priority,
+                now,
+            },
             &mut numbers,
             self.key.as_mut(),
-            now,
         );
         let (_, sequences) = numbers.into_parts();
         self.sequences = sequences.unwrap();
@@ -274,94 +288,69 @@ impl<'id> World<'id> {
         }
     }
 
-    /// Publish the next arena; its plan and the fronts the model sent.
-    fn publish(&mut self) -> (PpduPlan, Vec<Vec<u8>>) {
-        let now = self.now();
+    /// Publish what the book holds: what went last, and the MPDUs it sent.
+    fn publish(&mut self) -> (Went, Vec<Vec<u8>>) {
+        // The chain stays on the air until the test answers it.
+        self.port.set_air(BEST_EFFORT, Air::Hold);
+        self.answered = false;
         let mut how = Self::rates(self.single, self.aggregate);
-        let plan = self
-            .plane
-            .publication(
-                &mut self.port,
-                self.gate.open_gate().unwrap(),
-                now,
-                &mut how,
-            )
-            .unwrap();
-        let frames = self.port.published().last().unwrap().frames.clone();
-        (plan, frames)
+        let went = self.plane.publish(
+            &mut self.port,
+            self.gate.open_gate().unwrap(),
+            &mut how,
+            &mut (),
+        );
+        assert_eq!(went, Publishing::Went, "a chain went");
+        let publication = self.port.published().last().unwrap();
+        (publication.single, publication.frames.clone())
     }
 
     /// The next aggregate's BlockAck acknowledges the frames of `acked`.
     fn block_ack(&mut self, acked: FrameSet) {
-        self.port.set_air(BEST_EFFORT, Air::Ack);
         self.port.acknowledge(acked);
+        self.answer(Air::Ack);
     }
 
     fn answer(&mut self, air: Air) {
         self.port.set_air(BEST_EFFORT, air);
+        self.answered = true;
     }
 
-    fn settle_with(&mut self, events: &mut impl EventSink<DataEvent>) -> Settled<(), (), ()> {
+    /// Settle the chain that ended: what left the book is kept for
+    /// [`Self::returned_sequences`].
+    fn settle(&mut self) -> Outcome {
         let now = self.now();
-        let mut how = Self::rates(self.single, self.aggregate);
+        let before = self.listed();
+        // A chain the test did not answer is acknowledged whole.
+        if !self.answered {
+            self.answer(Air::Ack);
+        }
+        let mut told = Told::default();
         let settled = self
             .plane
-            .completed(
-                &mut self.port,
-                TxFacts::DUE,
-                self.gate.open_gate(),
-                now,
-                &mut how,
-                events,
-            )
+            .completed(&mut self.port, now, &mut told)
             .unwrap();
-        self.costs.push(settled.cost);
-        // Each test answers its next publication anew.
-        self.port.set_air(BEST_EFFORT, Air::Ack);
-        settled
+        let after = self.listed();
+        self.left
+            .extend(before.into_iter().filter(|number| !after.contains(number)));
+        self.costs.push(settled.ended.cost);
+        self.answered = false;
+        Outcome {
+            tid: settled.ended.of.map_or(BE, |(_, tid)| tid),
+            cost: settled.ended.cost,
+            lesson: settled.ended.lesson,
+            bar: settled.bar,
+            counts: told
+                .settled
+                .map(|settled| (settled.acknowledged, settled.dropped, settled.retried)),
+            holes: told.settled.and_then(|settled| settled.holes),
+            lost: told.lost,
+        }
     }
 
-    fn settle(&mut self) -> Settled<(), (), ()> {
-        self.settle_with(&mut ())
-    }
-
-    /// The holes of the aggregate that ended, as its settlement reports them.
-    fn settled_holes(&mut self) -> Option<u64> {
-        let mut holes = Holes(None);
-        self.settle_with(&mut holes);
-        holes.0
-    }
-
+    /// The numbers that left the book since the last read, in order.
     fn returned_sequences(&mut self) -> Vec<u16> {
-        let returned = self.returned();
-        returned
-            .into_iter()
-            .map(|id| sequence(self.port.front(id).unwrap()))
-            .collect()
-    }
-}
-
-/// The data's losses it saw.
-struct Lost(Vec<DataLoss>);
-
-impl EventSink<DataEvent> for Lost {
-    const ENABLED: bool = true;
-    fn event(&mut self, event: DataEvent) {
-        if let DataEvent::DataLost(loss) = event {
-            self.0.push(loss);
-        }
-    }
-}
-
-/// The holes of the settlement it saw.
-struct Holes(Option<u64>);
-
-impl EventSink<DataEvent> for Holes {
-    const ENABLED: bool = true;
-    fn event(&mut self, event: DataEvent) {
-        if let DataEvent::AggregateSettled(settled) = event {
-            self.0 = settled.holes;
-        }
+        core::mem::take(&mut self.left)
     }
 }
 
@@ -376,33 +365,30 @@ macro_rules! cases {
 
 cases! {
     a_full_block_ack_releases_every_frame_in_order_and_moves_the_window => full_block_ack,
-    a_partial_block_ack_retries_the_missing_frames_in_the_same_arena => partial_block_ack,
+    a_partial_block_ack_keeps_the_missing_frames_first_in_the_book => partial_block_ack,
     only_an_answered_first_transmission_reports_its_holes => holes_of_first_transmissions,
     frames_past_the_attempt_limit_are_dropped_and_owe_a_block_ack_request => attempt_limit,
     aged_frames_are_dropped_and_owe_a_block_ack_request => lifetime,
     a_sequence_number_past_the_window_waits => past_window,
-    another_tids_standby_makes_the_msdu_wait => other_tid,
+    a_category_is_laid_only_while_its_hardware_queue_is_free_and_up_to_its_publication => laid_while_free,
+    a_frame_of_another_tid_goes_in_its_own_publication => other_tid,
     a_protected_link_numbers_each_frame_and_refuses_without_key_or_link => key_and_link,
-    handover_and_stop_keep_the_sequence_numbers => round_trip,
+    a_stop_withdraws_what_waits_and_the_link_keeps_its_numbers => round_trip,
     the_stations_own_frames_share_the_sequence_spaces => shared_spaces,
     numbers_of_the_other_qos_kind_are_refused => numbering,
-    a_key_whose_numbers_are_spent_refuses_the_msdu_and_writes_nothing => spent_key,
-    withdrawing_unpublished_frames_keeps_the_link_and_the_arena_on_the_air => withdraw_unpublished,
+    a_key_whose_numbers_are_spent_refuses_the_msdu_and_lays_nothing => spent_key,
+    withdrawing_unpublished_frames_keeps_the_link => withdraw_unpublished,
     a_tid_without_agreement_goes_one_mpdu_at_a_time => single,
     a_lone_frame_under_an_agreement_goes_alone_and_owes_a_block_ack_request_when_dropped => lone_frame,
-    an_ended_agreement_drains_its_arenas_as_single_mpdus_without_drops => agreement_end,
-    the_standby_room_counts_down_to_the_tids_bound_while_an_arena_is_on_the_air => standby_room,
-    a_whole_block_ack_puts_the_standby_on_the_air_at_once_after_the_settlement => ahead_whole,
-    a_partial_block_ack_leaves_the_order_to_the_settlement => ahead_partial,
-    nothing_goes_ahead_of_a_settlement_without_frames_in_the_other_arena => ahead_empty,
+    an_ended_agreement_drains_its_kept_frames_as_single_mpdus_without_drops => agreement_end,
     each_attempt_is_charged_once_whole_for_its_tid => cost_split,
     a_single_mpdu_s_attempt_is_charged_and_a_withdrawn_frame_charges_nothing => cost_single,
     an_attempt_whose_end_is_unknown_is_charged_unknown => cost_unknown,
     a_prefix_the_rate_admits_goes_and_the_rest_stays_with_no_attempt_spent => prefix,
     an_aggregate_that_reached_no_receiver_spends_no_attempt_of_its_frames => unreached,
-    the_plane_closes_at_once_and_reports_each_frame_on_the_air_once => close_at_once,
-    a_plane_closed_with_an_open_chain_sends_its_frames_home => close_open_chain,
-    a_long_chain_the_queue_does_not_let_go_stays_on_the_air_and_the_close_gives_its_right_busy => detach_stuck,
+    a_head_of_an_ended_link_is_withdrawn_and_the_next_link_publishes => ended_link_head,
+    the_radio_s_stop_settles_each_chain_unknown_and_withdraws_the_rest => rest_at_stop,
+    an_mpdu_is_its_front_and_its_payload => mpdu_lengths,
 }
 
 /// The PSDU of an open QoS data MPDU of [`PAYLOAD`] octets: its front, its
@@ -421,7 +407,7 @@ fn cost_split(model: Installed<'_>) {
         world.taken(tag, BE);
     }
     world.publish();
-    // Frames 0 and 2 are acknowledged; 1 goes again alone in the arena.
+    // Frames 0 and 2 are acknowledged; 1 goes again.
     world.block_ack(positions(&[0, 2]));
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [0, 2]);
@@ -431,18 +417,18 @@ fn cost_split(model: Installed<'_>) {
         (settled.tid, settled.cost),
         (
             BE,
-            TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(whole)))
+            TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
         )
     );
-    world.taken(3, BE);
-    let (retry, _) = world.publish();
-    assert_eq!(retry.frames, 1);
+    // The kept frame alone: no frame after it joins, so it goes single.
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Single, 1));
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [1]);
     let alone = transmission_micros(world.single.get(), PSDU, Response::Ack).unwrap();
     assert_eq!(
         settled.cost,
-        TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(alone))),
+        TxEstimate::Estimated(Duration::from_micros(u64::from(alone))),
         "the retry's own attempt"
     );
     assert_eq!(world.costs.len(), 2);
@@ -457,16 +443,15 @@ fn cost_single(model: Installed<'_>) {
     let once = transmission_micros(world.single.get(), PSDU, Response::Ack).unwrap();
     assert_eq!(
         world.costs,
-        [TxEstimate::Estimated(
-            oer_portable_time::Duration::from_micros(u64::from(once))
-        )]
+        [TxEstimate::Estimated(Duration::from_micros(u64::from(
+            once
+        )))]
     );
-    world.costs.clear();
     // Withdrawn frames that never went leave with no attempt to charge.
     world.taken(1, BE);
     world.plane.withdraw_unpublished(&mut world.port, &mut ());
-    assert_eq!(world.returned_sequences(), [1]);
-    assert!(world.costs.is_empty());
+    assert!(world.listed().is_empty());
+    assert_eq!(world.costs.len(), 1);
 }
 
 fn cost_unknown(model: Installed<'_>) {
@@ -493,41 +478,30 @@ fn cost_unknown(model: Installed<'_>) {
         world.costs,
         [
             TxEstimate::Unknown,
-            TxEstimate::Estimated(oer_portable_time::Duration::from_micros(u64::from(whole)))
+            TxEstimate::Estimated(Duration::from_micros(u64::from(whole)))
         ]
     );
 }
 
-fn standby_room(model: Installed<'_>) {
+fn laid_while_free(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
-    let capacity = 32;
-    // Nothing on the air: the next frame goes out at once.
-    assert_eq!(world.plane.standby_room(capacity), None);
-    for tag in 0..2 {
+    // The TID's bound is 8 subframes: the ninth waits for the publication.
+    for tag in 0..8 {
         world.taken(tag, BE);
     }
-    assert_eq!(world.plane.standby_room(capacity), None);
+    assert_eq!(world.take(8, BE), Intake::Wait(Waits::Queue));
     world.publish();
-    // On the air with an empty standby: the whole arena.
-    assert_eq!(world.plane.standby_room(capacity), Some(capacity));
-    // The standby holds a BE frame: BE's bound of 8 subframes counts down.
-    for tag in 2..5 {
-        world.taken(tag, BE);
-    }
-    assert_eq!(world.plane.standby_room(capacity), Some(5));
-    for tag in 5..10 {
-        world.taken(tag, BE);
-    }
-    assert_eq!(world.plane.standby_room(capacity), Some(0));
-    assert!(matches!(world.take(10, BE), Intake::Wait(_, _)));
-    // The arena's own capacity bounds a wider TID bound.
-    assert_eq!(world.plane.standby_room(4), Some(0));
-    // Their whole BlockAck puts the standby on the air ahead of the
-    // settlement: the emptied arena is the standby now, and empty.
-    world.block_ack(FrameSet::prefix(2));
-    assert!(world.settle().ahead.is_some());
-    assert_eq!(world.plane.standby_room(capacity), Some(capacity));
+    // A chain is out on the category: nothing more is laid until it
+    // settles, nor is a number drawn for what waits.
+    assert_eq!(world.take(8, BE), Intake::Wait(Waits::Queue));
+    assert_eq!(world.sequences[0].peek().get(), 8);
+    world.block_ack(FrameSet::prefix(8));
+    world.settle();
+    world.taken(8, BE);
+    // Another category's hardware queue is its own.
+    world.publish();
+    world.taken(9, VIDEO);
 }
 
 fn full_block_ack(model: Installed<'_>) {
@@ -536,22 +510,15 @@ fn full_block_ack(model: Installed<'_>) {
     for tag in 0..4 {
         world.taken(tag, BE);
     }
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.frames, 4);
-    assert!(matches!(plan.kind, PpduKind::Aggregate { .. }));
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Aggregate, 4));
     assert_eq!(
         frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
         [0, 1, 2, 3]
     );
-    // The front is the QoS header and LLC/SNAP, flush against the body.
-    assert_eq!(frames[2].len(), OPEN_FRONT);
-    assert_eq!(frames[2][OPEN_FRONT - 2..], 0x0800_u16.to_be_bytes());
     world.block_ack(FrameSet::prefix(4));
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (4, 0, 0)
-    );
+    assert_eq!(settled.counts, Some((4, 0, 0)));
     assert_eq!(settled.bar, None);
     let Some(RateLesson::Aggregate { tally, outcome }) = settled.lesson else {
         panic!("an A-MPDU teaches its tally");
@@ -566,64 +533,7 @@ fn full_block_ack(model: Installed<'_>) {
     ));
     assert_eq!(world.returned_sequences(), [0, 1, 2, 3]);
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 4);
-    assert_eq!(world.plane.publishable(), None);
-}
-
-fn ahead_whole(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    for tag in 0..2 {
-        world.taken(tag, BE);
-    }
-    let (first, _) = world.publish();
-    for tag in 2..4 {
-        world.taken(tag, BE);
-    }
-    world.block_ack(FrameSet::prefix(2));
-    let settled = world.settle();
-    let ahead = settled.ahead.expect("the standby goes first");
-    assert_eq!(ahead.arena, other(first.arena));
-    assert_eq!(ahead.frames, 2);
-    assert!(world.plane.on_air());
-    assert_eq!(world.returned_sequences(), [0, 1]);
-    assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
-    // The settled arena takes the next frame while the standby is on the air,
-    // and goes ahead of the standby's settlement in its turn.
-    world.taken(4, BE);
-    world.block_ack(FrameSet::prefix(2));
-    let settled = world.settle();
-    assert_eq!(settled.delivered, 2);
-    assert_eq!(world.returned_sequences(), [2, 3]);
-    assert_eq!(settled.ahead.map(|plan| plan.arena), Some(first.arena));
-}
-
-fn ahead_partial(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    for tag in 0..2 {
-        world.taken(tag, BE);
-    }
-    let (first, _) = world.publish();
-    world.taken(2, BE);
-    world.taken(3, BE);
-    world.block_ack(positions(&[0]));
-    let settled = world.settle();
-    assert!(settled.ahead.is_none());
-    // The missing frame goes first, as the settlement decided.
-    assert_eq!(world.plane.publishable(), Some(first.arena));
-}
-
-fn ahead_empty(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    for tag in 0..2 {
-        world.taken(tag, BE);
-    }
-    world.publish();
-    world.block_ack(FrameSet::prefix(2));
-    let settled = world.settle();
-    assert!(settled.ahead.is_none());
-    assert_eq!(world.returned_sequences(), [0, 1]);
+    assert!(world.listed().is_empty());
 }
 
 fn partial_block_ack(model: Installed<'_>) {
@@ -632,45 +542,35 @@ fn partial_block_ack(model: Installed<'_>) {
     for tag in 0..4 {
         world.taken(tag, BE);
     }
-    let (first, _) = world.publish();
+    world.publish();
     world.block_ack(positions(&[0, 2]));
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (2, 0, 2)
-    );
+    assert_eq!(settled.counts, Some((2, 0, 2)));
     assert_eq!(settled.bar, None);
     assert_eq!(world.returned_sequences(), [0, 2]);
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
-    // The retained arena takes no frame: a new one goes to the other.
+    // The kept frames head the list; a new one goes behind them, and all
+    // three join the retry.
+    assert_eq!(world.listed(), [1, 3]);
     world.taken(4, BE);
-    assert_eq!(world.plane.publishable(), Some(first.arena));
-    let (retry, frames) = world.publish();
-    assert_eq!(retry.arena, first.arena);
-    assert_eq!(retry.frames, 2);
-    assert!(matches!(retry.kind, PpduKind::Aggregate { .. }));
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Aggregate);
     assert_eq!(
         frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
-        [1, 3]
+        [1, 3, 4]
     );
-    assert!(frames.iter().all(|frame| retried(frame)));
-    world.block_ack(FrameSet::prefix(2));
+    assert_eq!(
+        frames
+            .iter()
+            .map(|frame| retried(frame))
+            .collect::<Vec<_>>(),
+        [true, true, false]
+    );
+    world.block_ack(FrameSet::prefix(3));
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (2, 0, 0)
-    );
-    assert_eq!(world.returned_sequences(), [1, 3]);
-    // The standby's frame is the oldest the window has not settled; the
-    // whole BlockAck put it on the air ahead of the settlement.
-    assert_eq!(world.plane.window(BE).unwrap().head.get(), 4);
-    let lone = settled.ahead.expect("the standby went ahead");
-    assert_eq!(
-        (lone.arena, lone.kind),
-        (other(first.arena), PpduKind::Single)
-    );
-    let frames = &world.port.published().last().unwrap().frames;
-    assert_eq!(sequence(&frames[0]), 4);
+    assert_eq!(settled.counts, Some((3, 0, 0)));
+    assert_eq!(world.returned_sequences(), [1, 3, 4]);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 5);
 }
 
 fn holes_of_first_transmissions(model: Installed<'_>) {
@@ -681,11 +581,11 @@ fn holes_of_first_transmissions(model: Installed<'_>) {
     }
     world.publish();
     world.block_ack(positions(&[0, 2]));
-    assert_eq!(world.settled_holes(), Some(0b1010));
+    assert_eq!(world.settle().holes, Some(0b1010));
     // The retransmission's own hole is no position of the first aggregate.
     world.publish();
     world.block_ack(positions(&[0]));
-    assert_eq!(world.settled_holes(), None);
+    assert_eq!(world.settle().holes, None);
 }
 
 fn attempt_limit(model: Installed<'_>) {
@@ -702,7 +602,7 @@ fn attempt_limit(model: Installed<'_>) {
     world.publish();
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert_eq!((settled.dropped, settled.retried), (0, 3));
+    assert_eq!(settled.counts, Some((0, 0, 3)));
     let Some(RateLesson::Aggregate { outcome, .. }) = settled.lesson else {
         panic!("an unanswered A-MPDU teaches");
     };
@@ -713,7 +613,7 @@ fn attempt_limit(model: Installed<'_>) {
     world.publish();
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert_eq!((settled.dropped, settled.retried), (3, 0));
+    assert_eq!(settled.counts, Some((0, 3, 0)));
     assert_eq!(
         settled.bar.map(|(tid, head)| (tid, head.get())),
         Some((BE, 3))
@@ -734,10 +634,8 @@ fn lifetime(model: Installed<'_>) {
     // The first MSDU is 100 ms old, the others 50 ms.
     world.micros += 50_000;
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (1, 1, 1)
-    );
+    assert_eq!(settled.counts, Some((1, 1, 1)));
+    assert_eq!(settled.lost, [DataLoss::Expired]);
     // Frame 2 is still missing: the window stops at it.
     assert_eq!(
         settled.bar.map(|(tid, head)| (tid, head.get())),
@@ -752,14 +650,15 @@ fn past_window(model: Installed<'_>) {
     world.taken(0, BE);
     world.taken(1, BE);
     world.publish();
-    let Intake::Wait(waiting, _) = world.take(2, BE) else {
-        panic!("sequence number 2 lies past the window [0, 2)");
-    };
-    assert_eq!(waiting.memory.id(), 2, "MSDU 2 waits");
     world.block_ack(FrameSet::prefix(2));
     world.settle();
     assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
-    assert_eq!(world.intake(waiting), Intake::Taken(BE));
+    world.taken(2, BE);
+    world.taken(3, BE);
+    // Sequence number 4 lies past the window [2, 4): it waits, its number
+    // not drawn.
+    assert_eq!(world.take(4, BE), Intake::Wait(Waits::Window));
+    assert_eq!(world.sequences[0].peek().get(), 4);
     let (_, frames) = world.publish();
     assert_eq!(sequence(&frames[0]), 2);
 }
@@ -767,41 +666,47 @@ fn past_window(model: Installed<'_>) {
 fn other_tid(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
-    world.agree(VIDEO, 64);
+    world.agree(WmmUserPriority::UP3, 64);
     world.taken(0, BE);
-    let Intake::Wait(waiting, _) = world.take(1, VIDEO) else {
-        panic!("the standby belongs to TID 0");
-    };
+    world.taken(1, WmmUserPriority::UP3);
     world.taken(2, BE);
-    let (plan, _) = world.publish();
-    assert_eq!((plan.tid, plan.frames), (BE, 2));
-    assert_eq!(world.intake(waiting), Intake::Taken(VIDEO));
+    // TID 3 shares best effort's list: the aggregate takes TID 0's head and
+    // stops at the other TID.
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Single, 1));
+    assert_eq!(sequence(&frames[0]), 0);
+    world.settle();
+    let (_, frames) = world.publish();
+    assert_eq!(frames.len(), 1, "TID 3's frame goes alone");
+    world.settle();
+    let (_, frames) = world.publish();
+    assert_eq!(sequence(&frames[0]), 1, "TID 0's second number");
 }
 
 fn key_and_link(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
-    let Intake::Refused { reason, .. } = world.take(0, BE) else {
-        panic!("a protected link without its key refuses data");
-    };
-    assert_eq!(reason, IntakeRefusal::NoKey);
+    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
     world.key = Some(InstalledCcmpTxKey::install(
         TestKey,
         CcmpPacketNumberStep::ONE,
     ));
     world.taken(1, BE);
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.kind, PpduKind::Single);
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Single);
     let pn = CcmpHeader::new(CcmpPacketNumber::new(1).unwrap(), CcmpKeyId::PAIRWISE).encode();
     let at = IEEE80211_QOS_DATA_HEADER_LEN;
     assert_eq!(frames[0][at..at + CCMP_HEADER_LEN], pn);
-    assert_eq!(frames[0].len(), StaDataHeaderTemplate::MAX_PREFIX_LEN);
+    assert_eq!(
+        frames[0].len(),
+        StaDataHeaderTemplate::MAX_PREFIX_LEN + PAYLOAD
+    );
+    world.settle();
     // A frame longer than the port sends takes neither number.
-    let mut long = world.msdu(2, BE);
-    long.length = MODEL_MAX_MPDU;
-    let Intake::Refused { reason, .. } = world.intake(long) else {
-        panic!("an MPDU longer than the port sends is refused");
-    };
-    assert_eq!(reason, IntakeRefusal::TooLong);
+    let long = ethernet(2, MODEL_MAX_MPDU);
+    assert_eq!(
+        world.offer(&long, BE),
+        Intake::Refused(IntakeRefusal::TooLong)
+    );
     world.taken(3, BE);
     world.plane.stop(&mut world.port, &mut ());
     // The numbers stay the station's, advanced past every frame taken.
@@ -811,10 +716,7 @@ fn key_and_link(model: Installed<'_>) {
         CcmpPacketNumber::new(2).unwrap()
     );
     assert_eq!(world.sequences[0].peek().get(), 2);
-    let Intake::Refused { reason, .. } = world.take(4, BE) else {
-        panic!("a stopped plane refuses data");
-    };
-    assert_eq!(reason, IntakeRefusal::NoLink);
+    assert_eq!(world.take(4, BE), Intake::Refused(IntakeRefusal::NoLink));
 }
 
 fn round_trip(model: Installed<'_>) {
@@ -826,30 +728,31 @@ fn round_trip(model: Installed<'_>) {
     let Some(&link) = world.plane.current() else {
         panic!("the plane holds its link");
     };
-    world.plane.stop(&mut world.port, &mut ());
-    assert_eq!(world.returned_sequences(), [0, 1, 2]);
+    let mut told = Told::default();
+    world.plane.stop(&mut world.port, &mut told);
+    assert!(world.listed().is_empty());
+    assert_eq!(told.lost, [DataLoss::LeftBehind; 3]);
     assert_eq!(world.sequences[0].peek().get(), 3);
     assert_eq!(world.sequences[5].peek().get(), 0);
     world.plane.link(link);
     world.taken(3, BE);
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.kind, PpduKind::Single);
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Single);
     assert_eq!(sequence(&frames[0]), 3);
 }
 
 fn single(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.taken(0, BE);
-    let Intake::Wait(waiting, _) = world.take(1, BE) else {
-        panic!("a TID without agreement takes one MPDU at a time");
-    };
-    let (plan, _) = world.publish();
-    assert_eq!((plan.kind, plan.frames), (PpduKind::Single, 1));
-    let settled = world.settle();
     assert_eq!(
-        (settled.delivered, settled.dropped, settled.bar),
-        (1, 0, None)
+        world.take(1, BE),
+        Intake::Wait(Waits::Queue),
+        "a TID without agreement lays one MPDU at a time"
     );
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Single, 1));
+    let settled = world.settle();
+    assert_eq!((settled.counts, settled.bar), (None, None));
     assert!(matches!(
         settled.lesson,
         Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::Delivered {
@@ -861,14 +764,11 @@ fn single(model: Installed<'_>) {
     assert_eq!(world.plane.window(BE), None);
     // An unanswered single MPDU had the port's retry plan: it is dropped,
     // not published again.
-    assert_eq!(world.intake(waiting), Intake::Taken(BE));
+    world.taken(1, BE);
     world.publish();
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (0, 1, 0)
-    );
+    assert_eq!(settled.lost, [DataLoss::RetryLimit]);
     assert!(matches!(
         settled.lesson,
         Some(RateLesson::Single(TxOutcome::Ended(SingleEnd::AckTimeout(
@@ -876,18 +776,18 @@ fn single(model: Installed<'_>) {
         ))))
     ));
     assert_eq!(world.returned_sequences(), [1]);
-    assert_eq!(world.plane.publishable(), None);
+    assert!(world.listed().is_empty());
 }
 
 fn lone_frame(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     world.agree(BE, 64);
     world.taken(0, BE);
-    let (plan, _) = world.publish();
-    assert_eq!(plan.kind, PpduKind::Single);
+    let (went, _) = world.publish();
+    assert_eq!(went, Went::Single);
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert_eq!((settled.dropped, settled.retried), (1, 0));
+    assert_eq!(settled.lost.len(), 1);
     assert_eq!(
         settled.bar.map(|(tid, head)| (tid, head.get())),
         Some((BE, 1))
@@ -900,54 +800,32 @@ fn agreement_end(model: Installed<'_>) {
     for tag in 0..3 {
         world.taken(tag, BE);
     }
-    let (aggregate, _) = world.publish();
-    world.taken(3, BE);
-    world.taken(4, BE);
+    world.publish();
     world.plane.agreement(BE, None);
     world.block_ack(positions(&[0]));
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (1, 0, 2)
-    );
+    assert_eq!(settled.counts, Some((1, 0, 2)));
     assert_eq!(settled.bar, None);
     assert_eq!(world.returned_sequences(), [0]);
-    // The missing frames go one MPDU at a time from the same arena, with
-    // the Retry bit of their A-MPDU.
-    let (plan, frames) = world.publish();
-    assert_eq!(
-        (plan.arena, plan.kind, plan.frames),
-        (aggregate.arena, PpduKind::Single, 2)
-    );
-    assert_eq!(frames.len(), 1);
+    // The kept frames go one MPDU at a time, with the Retry bit of their
+    // A-MPDU.
+    let (went, frames) = world.publish();
+    assert_eq!((went, frames.len()), (Went::Single, 1));
     assert_eq!(sequence(&frames[0]), 1);
     assert!(retried(&frames[0]));
-    let settled = world.settle();
-    assert_eq!((settled.delivered, settled.retried), (1, 1));
+    world.settle();
     assert_eq!(world.returned_sequences(), [1]);
     let (_, frames) = world.publish();
     assert_eq!(sequence(&frames[0]), 2);
     world.answer(Air::NoAck);
     let settled = world.settle();
-    assert_eq!(
-        (settled.dropped, settled.retried, settled.bar),
-        (1, 0, None)
-    );
+    assert_eq!((settled.lost.len(), settled.bar), (1, None));
     assert_eq!(world.returned_sequences(), [2]);
-    // The standby filled under the agreement drains the same way; a frame
-    // that has not gone carries no Retry bit.
-    for expected in [3, 4] {
-        let (plan, frames) = world.publish();
-        assert_eq!(
-            (plan.arena, plan.kind),
-            (other(aggregate.arena), PpduKind::Single)
-        );
-        assert_eq!(sequence(&frames[0]), expected);
-        assert!(!retried(&frames[0]));
-        assert_eq!(world.settle().delivered, 1);
-        assert_eq!(world.returned_sequences(), [expected]);
-    }
-    assert_eq!(world.plane.publishable(), None);
+    // A frame laid after the agreement carries no Retry bit.
+    world.taken(3, BE);
+    let (_, frames) = world.publish();
+    assert_eq!(sequence(&frames[0]), 3);
+    assert!(!retried(&frames[0]));
 }
 
 fn shared_spaces(model: Installed<'_>) {
@@ -955,17 +833,16 @@ fn shared_spaces(model: Installed<'_>) {
     world.agree(BE, 64);
     world.taken(0, BE);
     // The station sends a frame of its own in TID 0's space between two
-    // MSDUs: the next MPDU follows it, and the standby keeps only
-    // consecutive numbers.
+    // MSDUs: the next MPDU follows it, and both MSDUs, inside the window,
+    // go in one aggregate.
     assert_eq!(world.sequences[0].take().get(), 1);
-    assert!(matches!(world.take(1, BE), Intake::Wait(_, _)));
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.frames, 1);
-    assert_eq!(sequence(&frames[0]), 0);
-    world.settle();
-    world.taken(2, BE);
-    let (_, frames) = world.publish();
-    assert_eq!(sequence(&frames[0]), 2);
+    world.taken(1, BE);
+    let (went, frames) = world.publish();
+    assert_eq!(went, Went::Aggregate);
+    assert_eq!(
+        frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
+        [0, 2]
+    );
 }
 
 /// A key whose packet numbers are spent.
@@ -980,41 +857,45 @@ impl TxKey for Spent {
 fn spent_key(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Ccmp));
     let now = world.now();
-    let seven = world.msdu(7, BE);
-    let Intake::Refused { reason, memory } = world.plane.intake(
+    let frame = ethernet(7, PAYLOAD);
+    let intake = world.plane.intake(
         &mut world.port,
         &ModelLink { protected: true },
-        seven,
+        Offered {
+            frame: &frame,
+            priority: BE,
+            now,
+        },
         &mut TxNumbers::new(
             SequenceCounter::new(SequenceNumber::ZERO),
             Some(world.sequences),
         ),
         Some(&mut Spent),
-        now,
-    ) else {
-        panic!("a key whose numbers are spent refuses the MSDU");
-    };
-    assert_eq!(reason, IntakeRefusal::PacketNumberExhausted);
-    assert_eq!(memory.id(), 7, "its memory comes back");
-    assert_eq!(world.port.front(7), None, "nothing was written");
+    );
+    assert_eq!(
+        intake,
+        Intake::Refused(IntakeRefusal::PacketNumberExhausted)
+    );
+    assert!(world.listed().is_empty(), "nothing was laid");
 }
 
 fn numbering(model: Installed<'_>) {
     let mut world = World::new(model, link(LinkProtection::Open));
     let mut numbers = TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), None);
     let now = world.now();
-    let zero = world.msdu(0, BE);
-    let Intake::Refused { reason, .. } = world.plane.intake(
+    let frame = ethernet(0, PAYLOAD);
+    let intake = world.plane.intake(
         &mut world.port,
         &ModelLink { protected: false },
-        zero,
+        Offered {
+            frame: &frame,
+            priority: BE,
+            now,
+        },
         &mut numbers,
         None::<&mut InstalledCcmpTxKey<TestKey>>,
-        now,
-    ) else {
-        panic!("a QoS template refuses the station's non-QoS space");
-    };
-    assert_eq!(reason, IntakeRefusal::Numbering);
+    );
+    assert_eq!(intake, Intake::Refused(IntakeRefusal::Numbering));
     assert_eq!(numbers.next(BE).get(), 0);
 }
 
@@ -1024,44 +905,49 @@ fn withdraw_unpublished(model: Installed<'_>) {
     world.taken(0, BE);
     world.taken(1, BE);
     world.publish();
+    world.block_ack(positions(&[0]));
+    world.settle();
     world.taken(2, BE);
-    assert!(world.plane.on_air() && world.plane.oldest_held(BE).is_some());
-    world.plane.withdraw_unpublished(&mut world.port, &mut ());
-    // The standby's frame goes back; the A-MPDU on the air settles later.
-    assert_eq!(world.returned_sequences(), [2]);
-    assert!(world.plane.is_connected() && world.plane.on_air());
-    world.block_ack(FrameSet::prefix(2));
-    assert_eq!(world.settle().delivered, 2);
-    assert!(!world.plane.on_air() && world.plane.oldest_held(BE).is_none());
+    // Frame 1 transmitted and kept, frame 2 never sent.
+    let withdrawn = world.plane.withdraw_unpublished(&mut world.port, &mut ());
+    assert!(world.listed().is_empty());
+    let went = BE.select(&withdrawn);
+    assert!(went.transmitted);
+    assert_eq!(
+        went.unsent
+            .map(|(oldest, newest, _)| (oldest.get(), newest.get())),
+        Some((2, 2))
+    );
+    assert!(world.plane.is_connected());
     world.taken(3, BE);
     let (_, frames) = world.publish();
     assert_eq!(sequence(&frames[0]), 3);
 }
 
-/// An aggregate of more frames than its rate admits sends its longest
-/// prefix; the rest stay in their places, spent no attempt, and go next.
+/// An aggregate of more frames than its bound admits sends its longest
+/// prefix; the rest stay in the book, spent no attempt, and go next.
 fn prefix(model: Installed<'_>) {
-    // HT MCS 7 at 20 MHz: the model admits 3 000 octets of an aggregate,
-    // two subframes of a 1 000-octet payload.
+    // An aggregate of at most 3 000 octets: two subframes of a 1 000-octet
+    // payload.
     let mut world = World::new(model, link(LinkProtection::Open));
+    world.plane.aggregate_rate(Some(AggregateRate {
+        rate: ht(),
+        max_subframes: 8,
+        max_length: 3_000,
+    }));
     world.agree(BE, 64);
     for tag in 0..8 {
-        let mut long = world.msdu(tag, BE);
-        long.length = ETHERNET_HEADER_LEN + 1_000;
-        long.memory.msdu.len = 1_000;
-        assert_eq!(world.intake(long), Intake::Taken(BE));
+        assert_eq!(world.offer(&ethernet(tag, 1_000), BE), Intake::Taken(BE));
     }
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.frames, 8);
+    let (_, frames) = world.publish();
     let went = frames.len();
-    assert!(went > 1 && went < 8, "a prefix of the eight: {went}");
+    assert_eq!(went, 2, "a prefix of the eight");
     world.answer(Air::NoAck);
     let settled = world.settle();
     // The ones that went are kept for a retry, the others stay unsent.
-    assert_eq!(settled.retried, 8);
-    assert_eq!(settled.dropped, 0);
-    let (retry, frames) = world.publish();
-    assert_eq!(retry.frames, 8);
+    assert_eq!(settled.counts, Some((0, 0, went as u8)));
+    assert_eq!(world.listed().len(), 8);
+    let (_, frames) = world.publish();
     // The frames that went once carry the Retry bit; the rest none.
     let retries = frames.iter().filter(|frame| retried(frame)).count();
     assert_eq!(retries, went.min(frames.len()));
@@ -1087,22 +973,95 @@ fn unreached(model: Installed<'_>) {
         world.answer(Air::Deny);
         let settled = world.settle();
         assert_eq!(
-            (settled.delivered, settled.dropped, settled.retried),
-            (0, 0, 3),
+            settled.counts,
+            Some((0, 0, 3)),
             "a denied air spends no attempt"
         );
         assert_eq!(settled.bar, None);
     }
-    let (plan, frames) = world.publish();
-    assert_eq!(plan.frames, 3);
+    let (_, frames) = world.publish();
     assert_eq!(frames.len(), 3);
     world.block_ack(FrameSet::prefix(3));
     let settled = world.settle();
-    assert_eq!(
-        (settled.delivered, settled.dropped, settled.retried),
-        (3, 0, 0)
-    );
+    assert_eq!(settled.counts, Some((3, 0, 0)));
     assert_eq!(world.returned_sequences(), [0, 1, 2]);
+}
+
+/// A link ends while its frames wait: the next link's publication finds
+/// them at the head, withdraws each, left behind, and sends its own.
+fn ended_link_head(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    let Some(&data) = world.plane.current() else {
+        panic!("the plane holds its link");
+    };
+    // The chain on the air settles at its end; what waits behind it is the
+    // next publication's to withdraw.
+    world.publish();
+    world.answer(Air::Hold);
+    world.plane.stop(&mut world.port, &mut ());
+    world.plane.link(data);
+    world.answer(Air::Ack);
+    let settled = world.settle();
+    assert!(
+        settled.lesson.is_none(),
+        "an ended link's chain teaches nothing"
+    );
+    assert!(settled.lost.is_empty(), "its frame leaves quietly");
+    world.taken(1, BE);
+    let (_, frames) = world.publish();
+    assert_eq!(
+        frames.iter().map(|f| sequence(f)).collect::<Vec<_>>(),
+        [1],
+        "the new link's frame goes, the old link's not again"
+    );
+}
+
+/// At the radio's stop the chain the stop ended is settled, every frame of
+/// it lost with its fate unknown, and every frame left is withdrawn, left
+/// behind: the book holds nothing after.
+fn rest_at_stop(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..2 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.taken(2, VIDEO);
+    // The radio's stop ended the chain on the air.
+    world.answer(Air::NoAck);
+    let mut told = Told::default();
+    rest_port::<_, _, 1, MODEL_TX_BYTES, MODEL_TX_BUFFERS>(&mut world.port, &mut told);
+    assert_eq!(
+        told.lost,
+        [
+            DataLoss::Indeterminate,
+            DataLoss::Indeterminate,
+            DataLoss::LeftBehind
+        ]
+    );
+    assert!(world.listed().is_empty());
+    assert_eq!(world.port.chains_on(BEST_EFFORT), 0);
+}
+
+/// An MPDU is its front (the QoS header and LLC/SNAP, 34 octets; IEEE Std
+/// 802.11-2020, 9.3.2.1; IETF RFC 1042) and its payload, and its PSDU adds
+/// the FCS.
+fn mpdu_lengths(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.taken(0, BE);
+    let record = world.port.queued(BEST_EFFORT)[0];
+    assert_eq!(u32::from(record.psdu), PSDU);
+    let (_, frames) = world.publish();
+    assert_eq!(frames[0].len(), OPEN_FRONT + PAYLOAD);
+    assert_eq!(
+        frames[0][OPEN_FRONT - 2..OPEN_FRONT],
+        0x0800_u16.to_be_bytes()
+    );
+    assert_eq!(
+        frames[0][OPEN_FRONT..],
+        ethernet(0, PAYLOAD)[ETHERNET_HEADER_LEN..]
+    );
 }
 
 /// The single MPDUs' outcomes a selection was taught, by their ACK SNR.
@@ -1220,7 +1179,6 @@ fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> 
         }
         let single = world.port.rate(rate).unwrap();
         let aggregate = world.aggregate;
-        let now = world.now();
         let mut how = Both {
             single: once(single)
                 .then(RetryStage {
@@ -1235,15 +1193,15 @@ fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> 
                 alone: once(single),
             },
         };
-        world
-            .plane
-            .publication(
+        assert_eq!(
+            world.plane.publish(
                 &mut world.port,
                 world.gate.open_gate().unwrap(),
-                now,
                 &mut how,
-            )
-            .unwrap();
+                &mut (),
+            ),
+            Publishing::Went
+        );
         let publication = world.port.published().last().unwrap();
         assert_eq!(
             publication.single,
@@ -1284,27 +1242,6 @@ fn without_a_threshold_or_at_an_ht_rate_nothing_is_protected() {
             assert!(protection.iter().all(|stage| *stage == Protection::None));
         }
     }
-}
-
-/// The front the plane writes is the MAC header, the CCMP header of a
-/// protected link and the LLC/SNAP header (IEEE Std 802.11-2020, 9.3.2.1:
-/// 24 octets, 26 with QoS Control; 12.5.3.2: 8 of CCMP; IETF RFC 1042: 8).
-#[test]
-fn a_front_is_its_mac_header_its_ccmp_header_and_its_llc_snap_header() {
-    let front = |qos, protection| {
-        let header = StaDataHeaderTemplate::new(
-            OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
-            Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT)).unwrap()).unwrap(),
-            qos,
-            protection,
-        )
-        .unwrap();
-        front_of(&header).get()
-    };
-    assert_eq!(front(PeerQos::NonQos, LinkProtection::Open), 32);
-    assert_eq!(front(PeerQos::Qos, LinkProtection::Open), 34);
-    assert_eq!(front(PeerQos::NonQos, LinkProtection::Ccmp), 40);
-    assert_eq!(front(PeerQos::Qos, LinkProtection::Ccmp), 42);
 }
 
 /// An A-MPDU subframe is its delimiter and its MPDU padded to four octets
@@ -1365,106 +1302,4 @@ fn withdrawn_numbers_rewind_the_counter_only_when_they_are_its_last_draws() {
     assert_eq!(none.rewind_to(number(6)), None);
 }
 
-/// The plane's close answers at once whatever its chains hold: a frame of
-/// an open chain goes home, left behind; a chain's frames on the air are
-/// reported lost, their fate unknown, once each, and stay the port's; each
-/// queue's right goes to the radio's stop as its place holds it.
-fn close_at_once(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    world.taken(0, BE);
-    world.taken(1, BE);
-    drop(world.publish());
-    world.taken(2, BE);
-    let mut lost = Lost(Vec::new());
-    let (rights, _closed) = world.plane.close(&mut world.port, &mut lost);
-    assert_eq!(world.returned(), [2], "the open chain's frame came up");
-    assert_eq!(
-        lost.0,
-        [
-            DataLoss::Indeterminate,
-            DataLoss::Indeterminate,
-            DataLoss::LeftBehind
-        ],
-        "each frame on the air unknown once, the open chain's left behind"
-    );
-    assert!(
-        matches!(rights.at(BE.access_category()), Some(QueueRight::Busy(_))),
-        "the queue on the air goes to the radio's stop busy"
-    );
-    assert!(
-        rights
-            .each()
-            .filter(|(category, _)| *category != BE.access_category())
-            .all(|(_, right)| matches!(right, Some(QueueRight::Idle(_)))),
-        "every other queue's right goes idle"
-    );
-}
-
-/// A long chain whose queue does not let it go at its settlement: the
-/// port raises its indication, the chain and its queue are on the air
-/// again, nothing comes home, and the plane's places give the queue's right
-/// to the radio's stop busy, as the port answered it.
-fn detach_stuck(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    for tag in 0..3 {
-        world.taken(tag, BE);
-    }
-    let (plan, _) = world.publish();
-    assert!(matches!(plan.kind, PpduKind::Aggregate { .. }));
-    world
-        .port
-        .fault(oer_protocols_ieee80211_testing_model::Fault::DetachStuck);
-    world.block_ack(positions(&[0, 1, 2]));
-    let now = world.now();
-    let mut how = World::rates(world.single, world.aggregate);
-    let settled = world.plane.completed(
-        &mut world.port,
-        TxFacts::DUE,
-        world.gate.open_gate(),
-        now,
-        &mut how,
-        &mut (),
-    );
-    assert!(settled.is_none(), "the chain did not settle");
-    assert!(world.returned().is_empty(), "nothing came up");
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    assert_eq!(
-        oer_protocols_ieee80211_contracts_port::PortWake::poll_facts(&mut world.port, &mut cx)
-            .needs_stop,
-        oer_protocols_ieee80211_contracts_port::Signal::Raised,
-        "the port raised its indication"
-    );
-    let World {
-        mut plane,
-        mut port,
-        ..
-    } = world;
-    let (rights, _closed) = plane.close(&mut port, &mut ());
-    assert!(
-        matches!(
-            rights.at(BE.access_category()),
-            Some(oer_protocols_ieee80211_contracts_port::QueueRight::Busy(_))
-        ),
-        "the radio's stop takes the queue's right busy"
-    );
-}
-
-/// A plane closed with only an open chain: its frames come home, each
-/// left behind, none unknown, and every queue's right goes idle.
-fn close_open_chain(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
-    world.agree(BE, 64);
-    world.taken(0, BE);
-    let mut lost = Lost(Vec::new());
-    let (rights, _closed) = world.plane.close(&mut world.port, &mut lost);
-    assert_eq!(world.returned(), [0], "the frame came up at the close");
-    assert_eq!(lost.0, [DataLoss::LeftBehind], "nothing was on the air");
-    assert!(
-        rights
-            .each()
-            .all(|(_, right)| matches!(right, Some(QueueRight::Idle(_)))),
-        "the port closes every queue's right idle"
-    );
-}
+mod book;

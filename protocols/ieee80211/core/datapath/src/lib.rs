@@ -28,30 +28,23 @@
 
 //! Executor- and chip-independent IEEE 802.11 data plane.
 //!
-//! It holds today the station's data transmission over the port's two
-//! data arenas ([`plane`]), the link's transmit numbers that plane and the
+//! It holds the interface's data engine ([`engine`]), the station's data
+//! transmission over the port's book ([`plane`]) and the records it lays
+//! there ([`record`]), the link's transmit numbers that plane and the
 //! link's holder draw from ([`numbers`]), the MAC's transmit queues
 //! ([`queues`]) and what the plane reports ([`events`]).
 //!
-//! An MSDU comes in the network's memory, its Ethernet header at the end
-//! of the headroom in front of its payload ([`MSDU_ETHERNET_OFFSET`]), and
-//! becomes one MPDU in place: the plane writes its front into the headroom,
-//! flush against the payload, once, as a data arena of the port takes it.
-//! What one attempt costs on the air is the plane's arithmetic ([`cost`]).
+//! An MSDU comes in the network's memory as its Ethernet frame, and is
+//! copied once into a buffer of the port as one MPDU: the plane writes its
+//! front from the link's template and its payload behind it, and the
+//! network's memory goes home at once. What one attempt costs on the air
+//! is the plane's arithmetic ([`cost`]).
 
 #[cfg(test)]
 extern crate std;
 
 /// The length of an Ethernet header: destination, source and EtherType.
 const ETHERNET_HEADER_LEN: usize = 14;
-
-/// Where an MSDU's payload starts in the network's memory: after the
-/// port's headroom, in front of which the plane writes the MPDU's front.
-pub const MSDU_PAYLOAD_OFFSET: usize = oer_protocols_ieee80211_contracts_port::HEADROOM;
-
-/// Where a network places an MSDU's Ethernet frame in its memory: its
-/// header the headroom's last octets, right before [`MSDU_PAYLOAD_OFFSET`].
-pub const MSDU_ETHERNET_OFFSET: usize = MSDU_PAYLOAD_OFFSET - ETHERNET_HEADER_LEN;
 
 /// The protection of a link's data MPDUs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -85,6 +78,7 @@ pub mod events;
 pub mod numbers;
 pub mod plane;
 pub mod queues;
+pub mod record;
 
 #[cfg(test)]
 mod model;

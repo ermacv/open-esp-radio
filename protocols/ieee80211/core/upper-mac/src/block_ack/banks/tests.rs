@@ -11,8 +11,7 @@ use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::data::forge_agreement_slots;
 use oer_protocols_ieee80211_contracts_port::{
-    Agreement, First, InstalledPairwise, InterfaceLayout, PairwiseSlot, PortBase, RadioLayout,
-    Station,
+    Agreement, InstalledPairwise, InterfaceLayout, PairwiseSlot, PortBase, RadioLayout, Station,
 };
 use oer_protocols_ieee80211_contracts_port::{
     Channel, ChannelWidth, HardwareService, LowerMacCapabilities, RateSupport, RxMeta,
@@ -199,7 +198,7 @@ struct Recording(Vec<Call>);
 
 impl<'id> PortBase<'id> for Recording {
     type Caps = Caps;
-    type Layout = RadioLayout<(First,), 16, (InterfaceLayout<Station, 1, 1, 2>,)>;
+    type Layout = RadioLayout<(InterfaceLayout<Station, 1, 1, 2>,)>;
 }
 
 impl<'id> LinkCommands<'id> for Recording {
