@@ -1,6 +1,6 @@
 //! The AP Memory octal PSRAM die, as a package, a module or a board
 //! carries it beside the SoC: its mode registers and its commands, the
-//! register model's type `AP_OCT_PSRAM` (`../type/`, rendered by this
+//! register model's type `AP_OCT_PSRAM` (its facts, `../facts/`, rendered by this
 //! crate's recipe), and its operations over a command port. It names no
 //! chip: the driver that joins it to a chip's blocks is the chip's.
 #![no_std]

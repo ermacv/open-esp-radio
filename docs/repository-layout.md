@@ -11,7 +11,7 @@ README or its crate documentation covers its API.
 | `tools/` | Host libraries and programs, grouped by domain; see [tools](../tools/README.md). A product crate's build recipe (`build.rs`, `[build-dependencies]`) depends on tools alone and compiles no crate of `chips/`, `protocols/`, `oer/`, `hil/` or `examples/` for the host; its code (`[dependencies]`) depends on no other tool. Of them only `tools/test/journal`, the register journal's test support, is a dependency of a product package: the HAL takes it, optionally, under its `test-support` feature, which only tests enable ([layer tests](../tools/test/layers/README.md#test-support)). `tools/analysis` is a general-purpose analyzer of binaries: it names no vendor and no chip, and depends only on itself, `portable/`, `tools/os/` and `tools/test/journal`; what is specific to a vendor or to this repository lives in `tools/vendor/`, `cargo blobray` (`tools/vendor/blobray`) among it |
 | `portable/` | Libraries bound to no chip, no vendor, no radio and no image: values and time, formats and records, the architecture's instructions and volatile access, memory and the hand-over |
 | `protocols/` | Radio and network formats, ports, cores, runtimes, host models and the HIL protocol and agent |
-| `devices/` | The parts a package, a module or a board carries beside the SoC: each `devices/<device>` holds its parts: its type of the register model (`type/`, rendered by the code's recipe) and its code, `device/`: its sans-IO operations over a transport's interface of `portable/`; it names no chip, and the driver that joins it to a chip's blocks is the chip's. A part's facts name the device by its directory |
+| `devices/` | The parts a package, a module or a board carries beside the SoC: each `devices/<device>` holds its parts: its facts (`facts/`: its type of the register model and the sources it cites, hand-written, from which the code's recipe renders) and its code, `device/`: its sans-IO operations over a transport's interface of `portable/`; it names no chip, and the driver that joins it to a chip's blocks is the chip's. A part's facts name the device by its directory |
 | `chips/` | The hardware layers: `family/` what every chip of the family shares, `<chip>/` one chip's register model, PAC, HAL, PHY, drivers, compositions, bootstrap and application entry (`app`) |
 | `oer/` | The application entry an image uses (`oer`), its chip selected by the build |
 | `examples/` | Examples on the application entry |
@@ -59,7 +59,7 @@ protocols/ieee80211/testing/{conformance, model}/
 protocols/network/{core, port, runtime, wire}/
 protocols/network/testing/model/
 protocols/radio/{coex, port, regulatory}/
-devices/ap-octal-psram/{type, device}/
+devices/ap-octal-psram/{facts, device}/
 chips/esp32s31/{app, hal, knowledge, pac}/
 chips/esp32s31/drivers/{aes, brownout, cpu-clock, slow-clock}/
 chips/esp32s31/ip/{hp-alive-sys, hp-sys-clkrst, i2c-ana-mst, iomux-mspi-pin,

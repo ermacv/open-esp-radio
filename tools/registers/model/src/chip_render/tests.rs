@@ -856,9 +856,9 @@ description = "The die's header."
 /// its part naming `device` as its PSRAM die's directory.
 fn behind_a_command_port(port: &str, device: Option<&str>) -> Vec<(&'static str, String, String)> {
     let mut edits = vec![
-        ("die/type/type.toml", String::new(), DIE.to_owned()),
+        ("die/facts/type.toml", String::new(), DIE.to_owned()),
         (
-            "die/type/sources.toml",
+            "die/facts/sources.toml",
             String::new(),
             DIE_SOURCES.to_owned(),
         ),

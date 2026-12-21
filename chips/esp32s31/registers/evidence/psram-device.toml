@@ -1,6 +1,6 @@
 # What the S31 knows of its in-package PSRAM die: which die the part
 # holds and the command port that reaches it. The die's own facts are its
-# device's (devices/ap-octal-psram/type/sources.toml).
+# device's (devices/ap-octal-psram/facts/sources.toml).
 schema = 1
 
 [[sources]]

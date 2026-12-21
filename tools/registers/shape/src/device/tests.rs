@@ -66,8 +66,8 @@ fn load(text: &str) -> Result<Device, String> {
         fs.put(Path::new(path), text.as_bytes())
             .expect("memory takes it")
     };
-    put("/die/type/type.toml", text);
-    put("/die/type/sources.toml", SOURCES);
+    put("/die/facts/type.toml", text);
+    put("/die/facts/sources.toml", SOURCES);
     Device::load(&fs, Path::new("/die")).map_err(|error| error.to_string())
 }
 
