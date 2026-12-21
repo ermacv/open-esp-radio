@@ -430,15 +430,10 @@ impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> 
     type OnAir = TxOnAir<'d, 'm, M, Q, C, N, ROOM>;
 
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
+        // The descriptor's control word stays as the lay wrote it: the MAC
+        // leaves it unchanged through a completion (tasks/701, the singles'
+        // run of 2026-12-21: 0 of 320 completed frames changed).
         write(&mut buffer.slot(&mut self.0.installation.buffers.at).mpdu);
-        // TRIAL: the descriptor owned again until the singles' run compares
-        // the word the MAC leaves with the word the lay wrote (tasks/701,
-        // ee04b44c).
-        let descriptor = buffer.entry(self.0.installation.descriptors);
-        descriptor
-            .layout()
-            .control()
-            .write(descriptor.word0().with_tx_owned());
     }
 
     fn link_single(self, first: Index<N>) -> Self::Linked {
