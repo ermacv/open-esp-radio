@@ -110,9 +110,9 @@ pub trait Free<const N: usize, C>: Sized {
     /// The chain on the air.
     type OnAir;
 
-    /// Ready the frame in `buffer`, which the hardware sent, for another
-    /// send: its Retry bit set (IEEE 802.11-2020 9.2.4.1.6).
-    fn mark_retry(&mut self, buffer: Index<N>);
+    /// Lend the MPDU of the frame in `buffer`, which the hardware sent and
+    /// no chain holds, to `write`: its bytes, for another send.
+    fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8]));
 
     /// Link `first` alone, as a single MPDU.
     fn link_single(self, first: Index<N>) -> Self::Linked;
@@ -281,6 +281,29 @@ impl<R: Copy + Default, const N: usize, const Q: usize, const H: usize> Book<R, 
     }
 }
 
+/// A device's proof that its hardware queues were taken down: no chain is
+/// out and the hardware reads no buffer. Only the device's stop makes one.
+pub trait Stopped {}
+
+impl<R: Copy + Default, const N: usize, const Q: usize, const H: usize> Book<R, N, Q, H> {
+    /// After the device's stop, every frame of every logical queue to
+    /// `not_sent`, oldest first a queue, in the queues' order, as not sent;
+    /// every buffer free.
+    pub fn empty(&mut self, _stopped: &impl Stopped, mut not_sent: impl FnMut(Index<Q>, R)) {
+        for queue in Index::<Q>::every() {
+            let list = queue.read(&self.queues);
+            let mut at = list.head;
+            for _ in 0..list.length {
+                let next = at.read(&self.links);
+                not_sent(queue, at.read(&self.records));
+                self.free.push(&mut self.links, at);
+                at = next;
+            }
+            *queue.slot(&mut self.queues) = List::EMPTY;
+        }
+    }
+}
+
 /// The port's transmit side: the book and the device, lent together.
 pub struct Port<'a, R, D, const N: usize, const Q: usize, const H: usize> {
     /// The book.
@@ -382,7 +405,7 @@ where
                     settlement.done(record);
                 }
                 Delivery::Kept => {
-                    free.mark_retry(at);
+                    free.rewrite(at, |mpdu| settlement.retry(&record, mpdu));
                     before = Some(at);
                 }
             }

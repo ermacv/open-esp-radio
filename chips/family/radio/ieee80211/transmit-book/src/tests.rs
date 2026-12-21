@@ -9,6 +9,8 @@ const BYTES: usize = 8;
 const Q: usize = 2;
 const A: Index<Q> = Index::constant::<0>();
 const B: Index<Q> = Index::constant::<1>();
+/// The byte of the model's Retry bit.
+const RETRY: usize = 2;
 
 /// The engine's record: its MSDU.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -16,13 +18,13 @@ struct Rec {
     msdu: u16,
 }
 
-/// What the device keeps of a buffer in the model: the bytes, the Retry
-/// bit and how many times the frame went since it was laid.
+/// What the device keeps of a buffer in the model: the bytes and how many
+/// times the frame went since it was laid. The model's Retry bit is the
+/// low bit of byte [`RETRY`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Buffer {
     bytes: [u8; BYTES],
     length: usize,
-    retry: bool,
     sends: u8,
 }
 
@@ -100,9 +102,17 @@ impl<const N: usize, const H: usize, C> Model<N, H, C> {
     fn going(&mut self, buffer: Index<N>) -> (Index<N>, Buffer) {
         assert!(!self.out(buffer), "a frame is in one chain at a time");
         let it = buffer.slot(&mut self.buffers);
-        assert_eq!(it.retry, it.sends > 0, "Retry only on a frame sent again");
+        assert_eq!(
+            Model::<N, H, C>::retry(it),
+            it.sends > 0,
+            "Retry only on a frame sent again"
+        );
         it.sends = it.sends.saturating_add(1);
         (buffer, *it)
+    }
+
+    fn retry(buffer: &Buffer) -> bool {
+        buffer.bytes[RETRY] & 1 == 1
     }
 
     fn msdu(buffer: &Buffer) -> u16 {
@@ -159,12 +169,14 @@ impl<'d, const N: usize, const H: usize, C> super::Free<N, C> for Free<'d, N, H,
     type Linked = LinkedView<'d, N, H, C>;
     type OnAir = OnAirView<'d, N, H, C>;
 
-    fn mark_retry(&mut self, buffer: Index<N>) {
+    fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
         assert!(
             !self.0.out(buffer),
             "a waiting frame is written in no chain"
         );
-        buffer.slot(&mut self.0.buffers).retry = true;
+        let it = buffer.slot(&mut self.0.buffers);
+        let length = it.length;
+        write(it.bytes.get_mut(..length).unwrap_or_default());
     }
 
     fn link_single(self, first: Index<N>) -> LinkedView<'d, N, H, C> {
@@ -201,7 +213,7 @@ impl<'d, const N: usize, const H: usize, C> Linked<C> for LinkedView<'d, N, H, C
         let Self(model, hardware, ppdu, frames) = self;
         let went: Vec<(u16, bool)> = frames
             .iter()
-            .map(|(_, b)| (Model::<N, H, C>::msdu(b), b.retry))
+            .map(|(_, b)| (Model::<N, H, C>::msdu(b), Model::<N, H, C>::retry(b)))
             .collect();
         let sent = match (ppdu, went.as_slice()) {
             (Ppdu::Single, [one]) => Sent::Single(*one),
@@ -267,13 +279,15 @@ impl<'d, const N: usize, const H: usize, C> Ended<C> for EndedView<'d, N, H, C> 
 /// The device of the tests: it carries the book's chain value.
 type M<const N: usize, const H: usize> = Model<N, H, Chain<Q>>;
 
-/// The engine's producer: the MSDU in the first two bytes.
+/// The engine's producer: the MSDU in the first two bytes, then the byte
+/// of the model's Retry bit, clear.
 fn frame(msdu: u16) -> impl FnOnce(&mut [u8]) -> Length<BYTES> {
     move |bytes: &mut [u8]| {
-        for (to, from) in bytes.iter_mut().zip(msdu.to_le_bytes()) {
+        let [low, high] = msdu.to_le_bytes();
+        for (to, from) in bytes.iter_mut().zip([low, high, 0]) {
             *to = from;
         }
-        Length::constant::<2>()
+        Length::constant::<3>()
     }
 }
 
@@ -312,6 +326,12 @@ impl Settlement<Rec> for ByPosition {
             Delivery::Acknowledged
         } else {
             Delivery::Kept
+        }
+    }
+
+    fn retry(&mut self, _: &Rec, mpdu: &mut [u8]) {
+        if let Some(byte) = mpdu.get_mut(RETRY) {
+            *byte |= 1;
         }
     }
 
@@ -879,4 +899,54 @@ fn a_buffer_and_a_logical_queue_cost_three_words_and_a_record() {
     assert_eq!(size_of::<Index<4>>(), size_of::<usize>());
     // A chain out, as the device carries it: two words.
     assert_eq!(size_of::<Chain<8>>(), 2 * size_of::<usize>());
+}
+
+/// The model's proof of a stop: every hardware queue taken down.
+struct ModelStopped;
+
+impl Stopped for ModelStopped {}
+
+#[test]
+fn the_stop_gives_every_frame_as_not_sent_in_its_queues_order_and_frees_every_buffer() {
+    const N: usize = 5;
+    let mut book = Book::<Rec, N, Q, 1>::new([ONE; Q]);
+    let mut model = M::<N, 1>::new();
+    let mut engine = Engine { next: [0; Q] };
+    {
+        let mut port = Port {
+            book: &mut book,
+            device: &mut model,
+        };
+        for queue in [A, B, A, A, B] {
+            assert!(engine.lay(&mut port, queue).is_some());
+        }
+        // A chain out when the stop comes: its frames are not sent either.
+        assert_eq!(
+            port.publish(A, Ppdu::Aggregate, |_| Joins::Yes),
+            Published::Sent
+        );
+    }
+    model.airs = core::array::from_fn(|_| ModelAir::Free);
+    let mut not_sent = Vec::new();
+    book.empty(&ModelStopped, |queue, record| {
+        not_sent.push((queue, record.msdu));
+    });
+    assert_eq!(
+        not_sent,
+        [(A, 0), (A, 1), (A, 2), (B, 0), (B, 1)],
+        "every frame once, oldest first a queue"
+    );
+    assert_eq!(records(&book, A), [] as [u16; 0]);
+    assert_eq!(records(&book, B), [] as [u16; 0]);
+    each_in_one_list(&book);
+    let mut port = Port {
+        book: &mut book,
+        device: &mut model,
+    };
+    for _ in 0..N {
+        assert!(
+            engine.lay(&mut port, B).is_some(),
+            "every buffer free again"
+        );
+    }
 }

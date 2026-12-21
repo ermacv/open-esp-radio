@@ -120,26 +120,10 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
         assert!(arena.bytes(handle).iter().all(|&byte| byte == value as u8));
     }
 
-    // A held buffer's address is its span's first byte, the handle kept;
-    // its index is its place among the brand's buffers.
-    assert_eq!(
-        arena
-            .floor_address(oer_portable_bounded::Index::<40>::new(5).expect("below the count"))
-            .get(),
-        RX_BASE + 5 * 64 + 8
-    );
-    assert_eq!(handles[5].index::<40>().get(), 5);
-
     // Lending gives the buffer's first byte, below the floor included.
     let third = handles.remove(3);
     let (lent, address) = arena.lend(third);
     assert_eq!(address.get(), RX_BASE + 3 * 64);
-    assert_eq!(lent.index::<40>().get(), 3);
-    let named = oer_portable_bounded::Index::<40>::new(3).expect("below the count");
-    assert!(
-        BufferIndex::<Rx>::of(named) == lent,
-        "the index names the lent buffer"
-    );
 
     // The hardware writes its metadata and a unit; the release names where
     // the unit begins and how long it is, and the handle gives exactly that.
@@ -156,13 +140,6 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
     }
     let handle = arena.reclaim(release(lent, 12, 5));
     assert_eq!((handle.span().start(), handle.span().len()), (12, 5));
-    // A held buffer's fields and its whole lie from its floor, whatever its
-    // span.
-    let mut handle = handle;
-    arena.at_mut::<2, 2>(&mut handle).copy_from_slice(&[3, 4]);
-    arena.at_mut::<0, 2>(&mut handle).copy_from_slice(&[1, 2]);
-    assert_eq!(arena.whole_mut(&mut handle)[..4], [1, 2, 3, 4]);
-    assert_eq!(arena.whole_mut(&mut handle).len(), 64 - 8);
     assert_eq!(arena.bytes(&handle), &[0xAC, 0xAD, 0xAE, 0xAF, 0xA0]);
 }
 

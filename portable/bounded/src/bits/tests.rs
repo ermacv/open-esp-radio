@@ -349,3 +349,13 @@ fn a_machine_word_number_cuts_and_places_like_the_others() {
         !(usize::MAX >> 1)
     );
 }
+
+#[test]
+fn a_length_into_a_field_keeps_every_value_up_to_its_maximum() {
+    for length in [0_usize, 1, 255, 256, 4095] {
+        let bounded = crate::Length::<4095>::new(length).expect("within the maximum");
+        assert_eq!(usize::from(U16::<12>::from(bounded).get()), length);
+    }
+    let whole = crate::Length::<{ u16::MAX as usize }>::new(usize::from(u16::MAX)).expect("max");
+    assert_eq!(U16::<16>::from(whole).get(), u16::MAX);
+}

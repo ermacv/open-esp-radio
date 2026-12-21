@@ -178,41 +178,12 @@ impl<M: Member> Set<M> {
         self.includes(Self::of(member))
     }
 
-    /// The set's members, in their order: a step a member, none for a
-    /// place that is not in the set.
+    /// The set's members, in their order.
     pub fn members(self) -> impl Iterator<Item = M> {
-        let mut rest = self.bits & Self::all().bits;
-        core::iter::from_fn(move || {
-            // An empty word has 128 trailing zeros: no member is there, and
-            // the walk ends.
-            let place = Index::<129>::trailing_zeros(u128::from(rest));
-            let member = M::ALL.get(place.get()).copied()?;
-            rest &= rest.wrapping_sub(1);
-            Some(member)
-        })
-    }
-}
-
-impl<const COUNT: usize> sealed::Sealed for Index<COUNT> {}
-
-/// An index of a table of at most 32 places is a member: its place is its
-/// number. A wider table refuses to build.
-impl<const COUNT: usize> Member for Index<COUNT> {
-    const ALL: &'static [Self] = {
-        if COUNT > 32 {
-            panic!("a set has one bit for each of at most 32 places");
-        }
-        &Self::EVERY
-    };
-
-    fn place(self) -> Index<32> {
-        const {
-            if COUNT > 32 {
-                panic!("a set has one bit for each of at most 32 places");
-            }
-        };
-        // Below 32 (checked above): the clamp is exact.
-        Index::clamped(self.get())
+        M::ALL
+            .iter()
+            .copied()
+            .filter(move |member| self.contains(*member))
     }
 }
 

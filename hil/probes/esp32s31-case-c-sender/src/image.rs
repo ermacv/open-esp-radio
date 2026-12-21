@@ -1027,15 +1027,17 @@ async fn worker(
                     match linked::burst(
                         &mut queues,
                         &mut access,
-                        frames.air(request.rate),
-                        transmit::Addresses {
-                            receiver: peer,
-                            transmitter: station,
-                            bssid: peer,
+                        linked::Wanted {
+                            air: frames.air(request.rate),
+                            addresses: transmit::Addresses {
+                                receiver: peer,
+                                transmitter: station,
+                                bssid: peer,
+                            },
+                            length: usize::from(length),
+                            frames: request.frames,
                         },
-                        usize::from(length),
                         &mut sequence,
-                        request.frames,
                         &timer,
                     )
                     .await
@@ -1044,7 +1046,8 @@ async fn worker(
                             ended: burst.ended,
                             acknowledged: burst.acknowledged,
                             reclaimed: burst.reclaimed,
-                            owned_after_end: burst.owned_after_end,
+                            changed_after_end: burst.changed_after_end,
+                            change: burst.change,
                             retried: burst.retried,
                             withdrawn: burst.withdrawn,
                         }),
@@ -1119,7 +1122,8 @@ async fn worker(
                         ended,
                         acknowledged,
                         reclaimed,
-                        owned_after_end: 0,
+                        changed_after_end: 0,
+                        change: [0; 2],
                         retried: 0,
                         withdrawn: 0,
                     }),

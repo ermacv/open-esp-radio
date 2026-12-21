@@ -1,7 +1,6 @@
 extern crate std;
 
-use crate::{Index, Member, Set};
-use std::vec::Vec;
+use crate::{Member, Set};
 
 crate::members! {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,22 +53,4 @@ fn a_latch_word_keeps_only_the_members_bits() {
     let set = Three::Second.set();
     assert_eq!(Set::<Three>::of_latch_word(set.latch_word()), set);
     assert_eq!(Set::<Three>::of_latch_word(u32::MAX), Set::all());
-}
-
-#[test]
-fn an_index_is_a_member_at_its_number_and_a_set_walks_its_members_alone() {
-    let set = Set::of(Index::<5>::constant::<4>()) | Set::of(Index::<5>::constant::<1>());
-    let members: Vec<usize> = set.members().map(Index::get).collect();
-    assert_eq!(members, [1, 4]);
-    assert!(set.contains(Index::<5>::constant::<4>()));
-    assert!(!set.contains(Index::<5>::constant::<0>()));
-    assert_eq!(Set::<Index<5>>::EMPTY.members().count(), 0);
-    assert_eq!(Set::<Index<32>>::all().members().count(), 32);
-    assert_eq!(
-        Set::of(Index::<32>::constant::<31>())
-            .members()
-            .map(Index::get)
-            .collect::<Vec<_>>(),
-        [31]
-    );
 }

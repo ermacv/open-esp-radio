@@ -73,6 +73,9 @@ pub enum Delivery {
 pub trait Settlement<R> {
     /// The next frame of the chain, oldest first.
     fn frame(&mut self, record: &R) -> Delivery;
+    /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
+    /// Retry bit set (IEEE 802.11-2020 9.2.4.1.6), in `mpdu`, its bytes.
+    fn retry(&mut self, record: &R, mpdu: &mut [u8]);
     /// The record of a frame [`Delivery::Acknowledged`], after it left its
     /// queue.
     fn done(&mut self, record: R);
