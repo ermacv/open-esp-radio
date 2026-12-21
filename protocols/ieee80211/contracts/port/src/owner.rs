@@ -150,11 +150,13 @@
 
 use core::marker::PhantomData;
 use oer_portable_bounded::Index;
+use oer_portable_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, GroupAddress, IndividualAddress};
+use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
 use oer_protocols_ieee80211_wire::frame::{
     FrameControl, MacHeader, QosAckPolicy, QosControl as QosControlField,
 };
-use oer_protocols_ieee80211_wire::qos::Tid;
+use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
 use crate::EdcaParameterSet;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -449,7 +451,8 @@ impl<K: Ieee80211Capabilities> SupportedBlockAck<K> {
 
 /// A VIF's EDCA table whose AIFSN, contention exponents and TXOP limits
 /// fit `K`, with `ECWmin <= ECWmax` and each MSDU lifetime in 0..=500 TU.
-/// Validation refuses the complete table without changing any record.
+/// [`Self::new`] refuses the complete table without changing any record;
+/// an access point's set enters by [`Self::received`].
 pub struct SupportedEdca<K> {
     parameters: EdcaParameterSet,
     brand: PhantomData<fn() -> K>,
@@ -482,7 +485,6 @@ impl<K> Eq for SupportedEdca<K> {}
 impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// `parameters`, when `K` applies every record of it.
     pub const fn new(parameters: EdcaParameterSet) -> Option<Self> {
-        use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
         const fn valid<K: Ieee80211Capabilities>(
             parameters: EdcaParameterSet,
             category: WmmAccessCategory,
@@ -506,6 +508,57 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
             parameters,
             brand: PhantomData,
         })
+    }
+
+    /// An access point's set `received` from the air, its ECWmin and ECWmax
+    /// taken as `K`'s largest exponent where they pass it, each MSDU's
+    /// lifetime the standard's default. `None` for a set that contradicts
+    /// itself (an ECWmin above its ECWmax, as received) and for an AIFSN or
+    /// a TXOP limit past `K`'s.
+    ///
+    /// The element's field holds exponents up to 15 (IEEE Std 802.11-2020,
+    /// 9.4.2.28) and the backoff's field of the hardware may hold no such
+    /// count. Refusing the set would refuse the access point. Limited, the
+    /// station backs off less than the access point asked, and only after
+    /// failures widened its window to the limit, or from the start where
+    /// ECWmin itself passes it.
+    pub const fn received(received: WmmParameterSet) -> Option<Self> {
+        const fn limited<K: Ieee80211Capabilities>(exponent: U8<4>) -> U8<4> {
+            if exponent.get() > K::CAPS.edca_max_cw_exponent {
+                // Below a four-bit value: the four bits hold it whole.
+                U8::<4>::field::<0>(K::CAPS.edca_max_cw_exponent)
+            } else {
+                exponent
+            }
+        }
+        const fn record<K: Ieee80211Capabilities>(
+            received: WmmParameterSet,
+            category: WmmAccessCategory,
+        ) -> Option<WmmAcParameters> {
+            let record = received.access_category(category);
+            if record.ecw_min.get() > record.ecw_max.get() {
+                return None;
+            }
+            Some(WmmAcParameters {
+                ecw_min: limited::<K>(record.ecw_min),
+                ecw_max: limited::<K>(record.ecw_max),
+                ..record
+            })
+        }
+        let (Some(best_effort), Some(background), Some(video), Some(voice)) = (
+            record::<K>(received, WmmAccessCategory::BestEffort),
+            record::<K>(received, WmmAccessCategory::Background),
+            record::<K>(received, WmmAccessCategory::Video),
+            record::<K>(received, WmmAccessCategory::Voice),
+        ) else {
+            return None;
+        };
+        // The records in ACI order.
+        Self::new(EdcaParameterSet::from_wmm(WmmParameterSet::new(
+            received.parameter_set_count,
+            received.uapsd,
+            [best_effort, background, video, voice],
+        )))
     }
 
     /// The parameter set.

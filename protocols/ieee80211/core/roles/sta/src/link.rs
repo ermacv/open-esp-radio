@@ -405,29 +405,36 @@ impl<P, K: Ieee80211Capabilities> LinkHandover<P, K> {
     }
 
     /// Record a [`LinkAction::Edca`] in the data plane's state of the link
-    /// while the holder keeps it; `false` once the plane holds it, and the
-    /// plane takes the set itself
+    /// while the holder keeps it. Once the plane holds it, or for a link
+    /// without one, nothing is recorded and the set comes back: the plane
+    /// takes it itself
     /// ([`DataPlane::edca`](oer_protocols_ieee80211_core_datapath::plane::DataPlane::edca)).
-    pub fn edca(&mut self, edca: SupportedEdca<K>) -> bool {
+    pub fn edca(&mut self, edca: SupportedEdca<K>) -> Result<(), SupportedEdca<K>> {
         match self.data.as_mut() {
             Some(data) => {
                 data.edca = edca;
-                true
+                Ok(())
             }
-            None => false,
+            None => Err(edca),
         }
     }
 
     /// Record a [`LinkAction::Agreement`] in the data plane's state of the
-    /// link while the holder keeps it; `false` once the plane holds it, and
-    /// the plane takes the agreement itself.
-    pub fn agreement(&mut self, tid: WmmUserPriority, window: Option<TxWindow>) -> bool {
+    /// link while the holder keeps it. Once the plane holds it, or for a
+    /// link without one, nothing is recorded and `tid`'s window comes back:
+    /// the plane takes the agreement itself
+    /// ([`DataPlane::agreement`](oer_protocols_ieee80211_core_datapath::plane::DataPlane::agreement)).
+    pub fn agreement(
+        &mut self,
+        tid: WmmUserPriority,
+        window: Option<TxWindow>,
+    ) -> Result<(), Option<TxWindow>> {
         match self.data.as_mut() {
             Some(data) => {
                 *tid.select_mut(&mut data.windows) = window;
-                true
+                Ok(())
             }
-            None => false,
+            None => Err(window),
         }
     }
 

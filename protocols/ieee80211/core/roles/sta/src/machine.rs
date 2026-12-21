@@ -851,9 +851,10 @@ pub enum StaDisconnectReason {
     /// HE element, or no longer admits HE20. The station keeps no other
     /// link in its place.
     HeNotGranted,
-    /// The access point's EDCA set in its Association Response lies outside
-    /// what the station's interface contends with
-    /// ([`SupportedEdca`]): the station sends nothing in that BSS.
+    /// The access point's EDCA set in its Association Response contradicts
+    /// itself (an ECWmin above its ECWmax) or holds an AIFSN or a TXOP limit
+    /// past the interface's ([`SupportedEdca::received`]): the station sends
+    /// nothing in that BSS.
     UnsupportedEdca,
     /// The complete monotonic deadline of an operation cannot be represented.
     DeadlineOverflow,
@@ -4949,13 +4950,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                 ) {
                                     Ok(associated) => {
                                         // The access point's EDCA set enters
-                                        // here and is refused here: the
-                                        // interface contends by no other.
-                                        match SupportedEdca::new(
-                                            oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
-                                                associated.edca,
-                                            ),
-                                        ) {
+                                        // here, its windows limited to the
+                                        // interface's, and is refused here:
+                                        // the interface contends by no other.
+                                        match SupportedEdca::received(associated.edca) {
                                             Some(edca) => {
                                                 join.step = JoinStep::NotifyAssociated {
                                                     association_id: response.association_id,
@@ -4971,9 +4969,9 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                                 };
                                                 Change::Keep
                                             }
-                                            None => leave_unkeyed(
-                                                StaDisconnectReason::UnsupportedEdca,
-                                            ),
+                                            None => {
+                                                leave_unkeyed(StaDisconnectReason::UnsupportedEdca)
+                                            }
                                         }
                                     }
                                     Err(error) => leave_unkeyed(if error.he() {
@@ -5123,13 +5121,11 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
         if let Ok(beacon) = parse_sta_beacon(frame, connected.bssid.get(), connected.association_id)
         {
-            // Another set enters here and is refused here: a set the
-            // interface does not contend with leaves the one in force.
+            // Another set enters here as the association's does; a refused
+            // one leaves the set in force.
             if let Some(edca) = beacon.observation.edca
                 && edca != connected.peer.associated.edca
-                && let Some(supported) = SupportedEdca::new(
-                    oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(edca),
-                )
+                && let Some(supported) = SupportedEdca::received(edca)
             {
                 connected.peer.associated.edca = edca;
                 connected.edca = supported;

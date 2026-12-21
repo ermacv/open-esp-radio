@@ -153,3 +153,63 @@ fn the_later_of_two_remaining_lifetimes_is_the_larger() {
     assert_eq!(older.max(newer), newer);
     assert_eq!(newer.max(older), newer);
 }
+
+/// The standard's default set with Best Effort's exponents.
+fn received(
+    ecw_min: oer_portable_bounded::bits::U8<4>,
+    ecw_max: oer_portable_bounded::bits::U8<4>,
+) -> oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet {
+    use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
+    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    WmmParameterSet::new(
+        7,
+        oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::Supported,
+        [
+            WmmAcParameters {
+                ecw_min,
+                ecw_max,
+                ..standard.access_category(WmmAccessCategory::BestEffort)
+            },
+            standard.access_category(WmmAccessCategory::Background),
+            standard.access_category(WmmAccessCategory::Video),
+            standard.access_category(WmmAccessCategory::Voice),
+        ],
+    )
+}
+
+/// A set from the air is limited to the backend's largest exponent, all
+/// else as received; our own set past it does not build.
+#[test]
+fn a_received_window_past_the_backends_is_taken_as_the_largest() {
+    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    for (min, max, held_min, held_max) in [
+        (4, 10, 4, 10),
+        (4, 15, 4, 10),
+        (11, 15, 10, 10),
+        (10, 11, 10, 10),
+    ] {
+        let set = SupportedEdca::<Backend>::received(received(four_bits(min), four_bits(max)));
+        assert_eq!(
+            set.unwrap().get().wmm(),
+            received(four_bits(held_min), four_bits(held_max)),
+            "ECWmin {min}, ECWmax {max}"
+        );
+    }
+    let ours = crate::EdcaParameterSet::from_wmm(received(four_bits(4), four_bits(15)));
+    assert_eq!(SupportedEdca::<Backend>::new(ours), None);
+}
+
+/// An ECWmin above its ECWmax is refused as received: the limit would make
+/// (15, 12) a set of equal exponents.
+#[test]
+fn a_received_set_that_contradicts_itself_is_refused() {
+    let four_bits = |value| oer_portable_bounded::bits::U8::<4>::new(value).unwrap();
+    for (min, max) in [(4, 3), (15, 12), (11, 10)] {
+        let set = received(four_bits(min), four_bits(max));
+        assert_eq!(
+            SupportedEdca::<Backend>::received(set),
+            None,
+            "{min}, {max}"
+        );
+    }
+}
