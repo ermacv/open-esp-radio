@@ -1,11 +1,4 @@
 //! The conformance suite over the model port.
-#![cfg_attr(
-    test,
-    expect(
-        clippy::cast_possible_truncation,
-        reason = "test code: a cast or a dropped result in a test loses no product's value"
-    )
-)]
 #![allow(
     clippy::disallowed_methods,
     reason = "a test: its harness polls with a no-op waker and fails by panicking"
@@ -13,25 +6,32 @@
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::disallowed_macros,
+    clippy::expect_used,
     clippy::indexing_slicing,
+    clippy::panic,
     clippy::unwrap_used,
     reason = "test code: a test may panic"
 )]
 
+use oer_portable_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::{
-    ByCategory, Channel, ChannelWidth, EthernetAddresses, GateNow, InterfaceRole, MpduLength,
-    PortPools, RadioPort, RegulatedChannel, Round, RxMeta, Station, StationReceive,
-    SupportedChannel, SupportedFilter, TransmitGate,
+    AggregatePpdu, Channel, ChannelWidth, Delivery, EthernetAddresses, FrameSet, InterfaceRole,
+    Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published, RadioPort,
+    ReceiveRule, RegulatedChannel, RetryPlan, RetryStage, Round, Running, RxMeta, Sent,
+    Settlement, SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll,
+    StopRight, SupportedChannel, SupportedFilter, TxOutcome, TxPort,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BODY, ModelCaps, ModelDown, ModelEnded, ModelLink,
-    ModelMemories, ModelMemory, ModelMsdu, ModelNetwork, ModelPort, ModelQueueIdle, Programmed,
-    Served, StationAccessPointModel, StationModel, StationModelOf, model_memory,
+    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelAggregate, ModelCaps, ModelLink,
+    ModelPort, ModelSingle, Programmed, Served, StationAccessPointModel, StationModel,
 };
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
+};
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_port::{Mint, branded};
 
 const ANOMALIES: [Anomaly; 4] = [
@@ -40,6 +40,9 @@ const ANOMALIES: [Anomaly; 4] = [
     Anomaly::WalkerLast,
     Anomaly::NoCompletion,
 ];
+
+/// The model port the cases run: its records are the suite's tags.
+type Port<'id, L> = ModelPort<'id, L, MODEL_PLACES, u8>;
 
 fn channel(number: u8) -> SupportedChannel<ModelCaps> {
     SupportedChannel::new(
@@ -52,24 +55,94 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
     .unwrap()
 }
 
-struct Model<'id, L: Served = StationModel> {
-    port: ModelPort<'id, L>,
-    /// The network's side of the transmit memory.
-    memory: Binding<'id>,
+/// A single at 6 Mb/s, sent once.
+fn single<'id, L: Served>(port: &Port<'id, L>) -> ModelSingle<'id> {
+    let rate = port
+        .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
+        .expect("the model sends 6 Mb/s");
+    RetryPlan::new(RetryStage {
+        rate,
+        transmissions: core::num::NonZeroU8::MIN,
+        protection: Protection::None,
+    })
 }
 
-/// The network's side of the transmit memory, as the binding holds it.
-enum Binding<'id> {
-    /// Bound: the network's side and the data plane's end.
-    Bound(ModelNetwork<'id>, ModelDown<'id>),
-    /// Told to end: it sends nothing down and waits for every buffer.
-    Ended(ModelEnded<'id>),
-    /// Reunited: the retirement took its proof; what came up, by name.
-    Whole(Vec<u32>),
+/// An aggregate at the model's short HT rate, a frame alone at 6 Mb/s.
+fn aggregate<'id, L: Served>(port: &Port<'id, L>) -> ModelAggregate<'id> {
+    let rate = PhyRate::Ht(
+        HtRate::new(
+            HtMcs::new(MODEL_SHORT_AMPDU_MCS).unwrap(),
+            PpduBandwidth::Mhz20,
+            HtGuardInterval::Normal,
+        )
+        .unwrap(),
+    );
+    let rate = port.rate(rate).expect("the model sends the HT rate");
+    AggregatePpdu {
+        rate: port
+            .ampdu_rate(rate)
+            .expect("the model aggregates at the HT rate"),
+        spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
+        protection: Protection::None,
+        alone: single(port),
+    }
+}
+
+/// A publication of one single.
+struct One<S>(S);
+
+impl<S: Copy, A> Publish<u8, S, A> for One<S> {
+    fn first(&mut self, _head: &u8) -> Option<Ppdu<S, A>> {
+        Some(Ppdu::Single(self.0))
+    }
+
+    fn joins(&mut self, _next: &u8) -> Joins {
+        Joins::No
+    }
+}
+
+/// A settlement every frame leaves: its queue and whether it was
+/// acknowledged.
+struct Leave {
+    category: WmmAccessCategory,
+    acknowledged: suite::Acknowledged,
+}
+
+impl Settlement<u8> for Leave {
+    fn frame(&mut self, _record: &u8) -> Delivery {
+        Delivery::Leaves
+    }
+
+    fn retry(&mut self, _record: &u8, _mpdu: &mut [u8]) {}
+
+    fn done(&mut self, _record: u8) {}
+}
+
+/// Whether the chain `sent` tells of was acknowledged.
+fn acknowledged<S, A, K, B, D>(sent: &Sent<S, A, K, B, D>) -> suite::Acknowledged {
+    let yes = match sent {
+        Sent::Single { outcome, .. } => matches!(
+            outcome,
+            TxOutcome::Ended(SingleEnd::Delivered {
+                response: SingleResponse::Ack(_),
+                ..
+            })
+        ),
+        Sent::Aggregate { acknowledged, .. } => !acknowledged.is_empty(),
+    };
+    if yes {
+        suite::Acknowledged::Yes
+    } else {
+        suite::Acknowledged::No
+    }
+}
+
+struct Model<'id, L: Served = StationModel> {
+    port: Port<'id, L>,
 }
 
 impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
-    type Port = ModelPort<'id, L>;
+    type Port = Port<'id, L>;
     type Record = Vec<Programmed>;
     type State = HardwareState;
     type Programmed = Programmed;
@@ -80,56 +153,6 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     }
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel {
         channel(6)
-    }
-    fn memory(&mut self, len: u16) -> Option<ModelMemory<'id>> {
-        let msdu = ModelMsdu {
-            len,
-            front: [0; oer_protocols_ieee80211_contracts_port::HEADROOM],
-        };
-        match &mut self.memory {
-            Binding::Bound(network, _) => network.any(msdu),
-            Binding::Ended(_) | Binding::Whole(_) => None,
-        }
-    }
-    fn name(memory: &ModelMemory<'id>) -> u32 {
-        memory.id()
-    }
-    fn came_up(&mut self) -> Vec<u32> {
-        match &mut self.memory {
-            Binding::Bound(network, _) => network.came_up(),
-            Binding::Ended(ended) => ended.came_up(),
-            Binding::Whole(came_up) => came_up.clone(),
-        }
-    }
-    fn end_binding(&mut self) {
-        self.memory = match core::mem::replace(&mut self.memory, Binding::Whole(Vec::new())) {
-            Binding::Bound(network, down) => Binding::Ended(network.end(down)),
-            ended @ (Binding::Ended(_) | Binding::Whole(_)) => ended,
-        };
-    }
-    fn transmit_whole(&mut self) -> Option<oer_portable_hand_over::Whole<'id>> {
-        match core::mem::replace(&mut self.memory, Binding::Whole(Vec::new())) {
-            Binding::Ended(mut ended) => {
-                let came_up = ended.came_up();
-                match ended.whole() {
-                    Ok(whole) => {
-                        self.memory = Binding::Whole(came_up);
-                        Some(whole)
-                    }
-                    Err(ended) => {
-                        self.memory = Binding::Ended(ended);
-                        None
-                    }
-                }
-            }
-            kept @ (Binding::Bound(..) | Binding::Whole(_)) => {
-                self.memory = kept;
-                None
-            }
-        }
-    }
-    fn link<I: InterfaceRole>(&self) -> ModelLink {
-        ModelLink { protected: false }
     }
     fn land(&mut self, bytes: &[u8]) {
         self.port
@@ -144,23 +167,40 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn hold_busy(&mut self) {
         self.port.hold_busy();
     }
-    fn chains_on(&self, category: oer_protocols_ieee80211_wire::qos::WmmAccessCategory) -> usize {
-        self.port.chains_on(category)
-    }
     fn hold_air(&mut self) {
-        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
+        for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Hold);
         }
     }
     fn release_air(&mut self) {
-        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
+        for category in WmmAccessCategory::ALL {
             self.port.set_air(category, Air::Ack);
         }
     }
-    fn answer_nothing(&mut self) {
-        for category in oer_protocols_ieee80211_wire::qos::WmmAccessCategory::ALL {
-            self.port.set_air(category, Air::NoAck);
-        }
+    fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
+        self.port
+            .lay::<I>(category, &ModelLink { protected: false }, 0, |buffer| {
+                buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
+                Length::new(suite::QOS_DATA.len()).unwrap()
+            })
+            .expect("a buffer is free");
+        let mut one = One(single(&self.port));
+        assert_eq!(
+            self.port.publish(category, &mut one),
+            Published::Sent,
+            "the frame goes"
+        );
+    }
+    fn settle(&mut self) -> Option<(WmmAccessCategory, suite::Acknowledged)> {
+        self.port
+            .settle(|category, sent| Leave {
+                category,
+                acknowledged: acknowledged(&sent),
+            })
+            .map(|leave| (leave.category, leave.acknowledged))
+    }
+    fn chains_on(&self, category: WmmAccessCategory) -> usize {
+        self.port.chains_on(category)
     }
     fn record(&self) -> Vec<Programmed> {
         self.port.record().to_vec()
@@ -181,13 +221,6 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
             suite::GateUse::WhileOpen
         }
     }
-    fn port_octets(&self) -> suite::PortOctets {
-        if self.port.counts().overwritten == 0 {
-            suite::PortOctets::Whole
-        } else {
-            suite::PortOctets::Overwritten
-        }
-    }
 }
 
 /// Run `body` with a fresh installation of the model's station.
@@ -197,12 +230,10 @@ fn installed(body: impl for<'id> FnOnce(Model<'id>, suite::Rights<'id, StationMo
 
 /// Run `body` with a fresh installation of the model of the layout `L`.
 fn installed_as<L: Served>(body: impl for<'id> FnOnce(Model<'id, L>, suite::Rights<'id, L>)) {
-    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, grant| {
+    let future = core::pin::pin!(branded(async |mint: Mint<'_, PortPools<L>>, _grant| {
         let install = mint.into_pools();
-        let ModelMemories { network, down, up } = model_memory(grant);
         let model = Model {
-            port: ModelPort::new(install.key, channel(1), up),
-            memory: Binding::Bound(network, down),
+            port: ModelPort::new(install.key, channel(1)),
         };
         body(
             model,
@@ -258,59 +289,6 @@ fn a_round_services_the_ring_once() {
 }
 
 #[test]
-fn a_publication_sends_the_prefix_its_rate_admits() {
-    // Six frames of 1 500 octets at a rate whose aggregate holds 6 500.
-    installed(|mut model, rights| {
-        suite::a_publication_sends_the_prefix_its_rate_admits(
-            &mut model,
-            rights,
-            MpduLength::new(1_526).unwrap(),
-            1_500,
-            6,
-        );
-    });
-}
-
-#[test]
-fn a_single_publication_sends_the_first_frame() {
-    installed(|mut model, rights| {
-        suite::a_single_publication_sends_the_first_frame(
-            &mut model,
-            rights,
-            MpduLength::new(1_526).unwrap(),
-            1_500,
-        );
-    });
-}
-
-#[test]
-fn the_ports_octets_stay_the_ports() {
-    // Three frames of the longest body the model's slots hold.
-    installed(|mut model, rights| {
-        suite::the_ports_octets_stay_the_ports(
-            &mut model,
-            rights,
-            MpduLength::new(MODEL_TX_BODY + 26).unwrap(),
-            MODEL_TX_BODY as u16,
-        );
-    });
-}
-
-#[test]
-fn an_aggregate_of_one_frame_ends_single() {
-    // Two frames of 2 000 octets where the aggregate holds 3 000.
-    installed(|mut model, rights| {
-        suite::an_aggregate_of_one_frame_ends_single(
-            &mut model,
-            rights,
-            MpduLength::new(2_026).unwrap(),
-            2_000,
-            MODEL_SHORT_AMPDU_MCS,
-        );
-    });
-}
-
-#[test]
 fn an_unclassifiable_frame_goes_back_at_its_staging() {
     installed(|mut model, rights| {
         suite::an_unclassifiable_frame_goes_back_at_its_staging(&mut model, rights, |model| {
@@ -330,20 +308,18 @@ fn a_retune_takes_a_gate_the_port_shut() {
 }
 
 #[test]
-fn a_release_with_the_network_staying_ends() {
-    installed(|mut model, rights| {
-        suite::a_release_with_the_network_staying_ends(&mut model, rights);
-    });
-}
-
-#[test]
 fn a_stop_ends_everything_on_the_air() {
     installed(|mut model, rights| suite::a_stop_ends_everything_on_the_air(&mut model, rights));
 }
 
+/// The case fails on a model whose stop leaves the chains on the air.
 #[test]
-fn no_call_returns_an_error() {
-    suite::no_call_returns_an_error::<ModelPort<'static, StationModel>>();
+#[should_panic(expected = "the stop ended what was on the air")]
+fn a_stop_ends_everything_on_the_air_fails_when_the_stop_leaves_them() {
+    installed(|mut model, rights| {
+        model.port.fault(Fault::StopLeavesChains);
+        suite::a_stop_ends_everything_on_the_air(&mut model, rights);
+    });
 }
 
 /// The addresses lie in the unit's twelve octets before the EtherType, and
@@ -415,102 +391,6 @@ fn a_stop_takes_every_place_in_any_state() {
                 .unwrap(),
             StationReceive::OtherBssManagement,
         );
-    });
-}
-
-/// A chain on best effort and a chain of one on voice, each on its own
-/// queue, each returning its own queue's right.
-#[test]
-fn chains_on_two_queues_end_each_with_its_queue() {
-    installed(|mut model, rights| {
-        suite::chains_on_two_queues_end_each_with_its_queue(&mut model, rights);
-    });
-}
-
-/// The case fails on a model that puts every chain on best effort: a
-/// second chain on a busy queue.
-#[test]
-#[should_panic(expected = "each chain is on the queue it was published on")]
-fn chains_on_two_queues_fails_when_the_model_puts_both_on_one() {
-    installed(|mut model, rights| {
-        model.port.fault(Fault::ChainsOnBestEffort);
-        suite::chains_on_two_queues_end_each_with_its_queue(&mut model, rights);
-    });
-}
-
-/// A stop with chains on two queues returns every chain, every queue's
-/// right and every frame's memory.
-#[test]
-fn a_stop_returns_every_chain_and_queue() {
-    installed(|mut model, rights| {
-        suite::a_stop_returns_every_chain_and_queue(&mut model, rights);
-    });
-}
-
-/// The case fails on a model whose stop leaves the chains on the air.
-#[test]
-#[should_panic(expected = "the stop ended what was on the air")]
-fn a_stop_returns_every_chain_and_queue_fails_when_the_stop_leaves_them() {
-    installed(|mut model, rights| {
-        model.port.fault(Fault::StopLeavesChains);
-        suite::a_stop_returns_every_chain_and_queue(&mut model, rights);
-    });
-}
-
-/// The case fails on a model whose stop drops the bodies it ends.
-#[test]
-#[should_panic(expected = "the stop sent the frame's body up")]
-fn a_stop_ends_everything_on_the_air_fails_when_the_stop_drops_bodies() {
-    installed(|mut model, rights| {
-        model.port.fault(Fault::StopDropsBodies);
-        suite::a_stop_ends_everything_on_the_air(&mut model, rights);
-    });
-}
-
-/// A layout whose long chains have one descriptor builds, and its chains of
-/// both kinds are on the air together, each in its own buffer and on its
-/// own queue: the radio numbers its chains once.
-#[test]
-fn chains_of_one_descriptor_of_both_kinds_are_apart() {
-    installed_as::<StationModelOf<1>>(|mut model, rights| {
-        suite::chains_on_two_queues_end_each_with_its_queue(&mut model, rights);
-    });
-}
-
-/// The four kinds of a publication, each on a queue's chain of one, each
-/// with its own response.
-#[test]
-fn each_kind_ends_with_its_own_response() {
-    installed(|mut model, rights| {
-        suite::each_kind_ends_with_its_own_response(&mut model, rights);
-    });
-}
-
-/// The case fails on a model that answers every kind as acknowledged data.
-#[test]
-#[should_panic(expected = "each kind ends with the response it solicits")]
-fn each_kind_ends_with_its_own_response_fails_when_the_model_answers_one_response() {
-    installed(|mut model, rights| {
-        model.port.fault(Fault::OneResponse);
-        suite::each_kind_ends_with_its_own_response(&mut model, rights);
-    });
-}
-
-/// A role's frame comes home by its handle at its end and at a stop.
-#[test]
-fn a_role_frame_comes_home_at_its_end_and_at_a_stop() {
-    installed(|mut model, rights| {
-        suite::a_role_frame_comes_home_at_its_end_and_at_a_stop(&mut model, rights);
-    });
-}
-
-/// The case fails on a model whose settlement keeps a role's frame.
-#[test]
-#[should_panic(expected = "the role's frame came up at its end")]
-fn a_role_frame_comes_home_fails_when_the_model_keeps_it() {
-    installed(|mut model, rights| {
-        model.port.fault(Fault::RoleFramesStay);
-        suite::a_role_frame_comes_home_at_its_end_and_at_a_stop(&mut model, rights);
     });
 }
 
@@ -615,56 +495,6 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
     });
 }
 
-/// A port of `PLACES` staging places of a fresh installation of the
-/// model's station, with its rights, to `body`.
-fn port_of<const PLACES: usize>(
-    body: impl for<'id> FnOnce(
-        ModelPort<'id, StationModel, PLACES>,
-        ModelNetwork<'id>,
-        oer_protocols_ieee80211_contracts_port::LayoutRights<'id, StationModel>,
-        oer_protocols_ieee80211_contracts_port::GateClosed<'id>,
-        ByCategory<ModelQueueIdle>,
-    ),
-) {
-    use oer_protocols_ieee80211_contracts_port::{DataPlanePort, RadioPort, StartPoll};
-    let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModel>>, grant| {
-            let install = mint.into_pools();
-            let ModelMemories { network, up, .. } = model_memory(grant);
-            let mut port = ModelPort::new(install.key, channel(1), up);
-            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            let starting = port.start(install.stopped, channel(1), suite::NOW);
-            match port.poll_start(starting, &mut cx, suite::NOW) {
-                Ok(StartPoll::Running(_running, opened)) => {
-                    let idle = port.lend(opened);
-                    body(port, network, install.data, install.gate, idle);
-                    true
-                }
-                Ok(StartPoll::Pending(_)) | Err(_) => false,
-            }
-        }
-    ));
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    assert_eq!(
-        core::future::Future::poll(future, &mut cx),
-        core::task::Poll::Ready(true),
-        "the model's start runs the radio"
-    );
-}
-
-/// The model's four queues' places, open with the idle rights `idle`.
-fn open_queues<'id, P, T>(
-    queues: ByCategory<oer_protocols_ieee80211_contracts_port::Queue<'id>>,
-    idle: ByCategory<P::QueueIdle>,
-) -> oer_protocols_ieee80211_contracts_port::QueuePlaces<'id, P, T>
-where
-    P: oer_protocols_ieee80211_contracts_port::TransmitPort<'id>,
-{
-    let (mut places, closed) = oer_protocols_ieee80211_contracts_port::QueuePlaces::closed(queues);
-    places.open(closed, idle);
-    places
-}
-
 /// The receive fact follows the ring and the staging places: raised while
 /// a frame waits and a place is free, quiet without a free place; a round's
 /// close asks for another round while frames wait and a place is free.
@@ -672,7 +502,7 @@ where
 fn the_receive_fact_follows_the_ring_and_its_places() {
     use oer_protocols_ieee80211_contracts_port::{PortWake, Rest, Signal};
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, _, _, _, _| {
+    port_of::<MODEL_PLACES>(|mut port| {
         assert_eq!(port.poll_facts(&mut cx).rx, Signal::Quiet, "nothing waits");
         for _ in 0..MODEL_PLACES + 2 {
             port.land(
@@ -689,7 +519,7 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
             "frames wait and places are free"
         );
     });
-    port_of::<0>(|mut port, _, _, _, _| {
+    port_of::<0>(|mut port| {
         port.land(
             &suite::data_mpdu(20),
             RxMeta::unavailable(channel(6).channel()),
@@ -704,215 +534,11 @@ fn the_receive_fact_follows_the_ring_and_its_places() {
     });
 }
 
-/// The queues' places are built closed, each of its category; the data's
-/// start opens them free; their close writes them closed again and gives
-/// each right idle to the port's closing; a second close finds no right;
-/// the closed places give the four queues back.
-#[test]
-fn queue_places_are_built_closed_open_free_and_close_idle() {
-    use oer_protocols_ieee80211_contracts_port::{QueueIs, QueueNow, QueuePlaces, QueueRight};
-    use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-    port_of::<MODEL_PLACES>(|mut port, _, (radio, _station), _gate, idle| {
-        let (mut places, closed) = QueuePlaces::<'_, _, u8>::closed(radio.queues);
-        for category in WmmAccessCategory::ALL {
-            assert_eq!(places.at(category).category(), category);
-            assert_eq!(places.at(category).now(), QueueIs::Closed);
-            assert!(matches!(places.at_mut(category).state(), QueueNow::Closed));
-        }
-        places.open(closed, idle);
-        for category in WmmAccessCategory::ALL {
-            assert_eq!(places.at(category).now(), QueueIs::Free);
-            assert_eq!(places.at(category).one(), None);
-            assert!(matches!(
-                places.at_mut(category).state(),
-                QueueNow::Free(free) if free.category() == category
-            ));
-        }
-        assert_eq!(places.each().count(), 4);
-        assert!(std::format!("{places:?}").contains("Voice"));
-        let mut kept = 0;
-        let (closing, _closed) = places.close(&mut port, |_| kept += 1);
-        assert!(
-            closing.each().all(|(category, right)| matches!(
-                right,
-                Some(QueueRight::Idle(idle)) if idle.category() == category
-            )),
-            "each right reaches the port's close idle, of its queue"
-        );
-        assert_eq!(kept, 0, "a free place keeps nothing of its holder's");
-        assert!(
-            places.each().all(|place| place.now() == QueueIs::Closed),
-            "the close leaves every place closed"
-        );
-        let (again, closed) = places.close(&mut port, |_| kept += 1);
-        assert!(
-            again.each().all(|(_, right)| right.is_none()),
-            "a closed place has no right to give"
-        );
-        assert_eq!(
-            places.into_queues(closed).map(|_, queue| queue.category()),
-            ByCategory::from_fn(|category| category),
-            "the four queues come back, each of its category"
-        );
-    });
-}
-
-/// A transmit core bound on the transmit part alone runs over the model.
-#[test]
-fn a_transmit_core_needs_the_transmit_part_alone() {
-    use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, Protection, RadioPort, RetryPlan,
-        RetryStage,
-    };
-    use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
-    fn header(_headroom: &mut [u8; HEADROOM]) -> HeaderLen {
-        HeaderLen::new(24).unwrap()
-    }
-    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, _), gate, idle| {
-        let mut place = TransmitGate::shut();
-        let GateNow::Shut(shut) = place.now() else {
-            panic!("the gate's place is shut");
-        };
-        let _ = shut.open(&mut port, gate);
-        let open = place.open_gate().expect("the gate is open");
-        let mut queues = open_queues(radio.queues, idle);
-        let rate = port
-            .rate(PhyRate::Legacy(
-                oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
-            ))
-            .unwrap();
-        suite::a_transmit_core_needs_the_transmit_part_alone::<_, Station, _>(
-            &mut port,
-            &mut queues,
-            Ac::Voice,
-            OneFrame {
-                link: &ModelLink { protected: false },
-                tid: Tid::constant::<0>(),
-                body: network
-                    .memory(
-                        1,
-                        ModelMsdu {
-                            len: 4,
-                            front: [0; HEADROOM],
-                        },
-                    )
-                    .expect("the buffer is free"),
-                header,
-            },
-            OnePpdu::Acked(RetryPlan::new(RetryStage {
-                rate,
-                transmissions: core::num::NonZeroU8::MIN,
-                protection: Protection::None,
-            })),
-            open,
-        );
-    });
-}
-
-/// The transmit fact follows the air: quiet while a chain is held, raised
-/// once its air answers, and still raised while its end waits to be
-/// settled; a queue's place keeps what its holder noted of its frame until
-/// its settlement.
-#[test]
-fn the_transmit_fact_follows_the_air_and_a_place_keeps_its_note() {
-    use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, OneFrame, OnePpdu, PhyRate, PortWake, Protection, QueueNow, RadioPort,
-        RetryPlan, RetryStage,
-    };
-    use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
-    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, _), gate, idle| {
-        let mut place = TransmitGate::shut();
-        let GateNow::Shut(shut) = place.now() else {
-            panic!("the gate's place is shut");
-        };
-        let _ = shut.open(&mut port, gate);
-        let open = place.open_gate().expect("the gate is open");
-        let mut queues = open_queues::<_, u8>(radio.queues, idle);
-        assert_eq!(port.poll_facts(&mut cx).tx, None, "nothing is on the air");
-        port.set_air(Ac::Voice, Air::Hold);
-        let rate = port
-            .rate(PhyRate::Legacy(
-                oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
-            ))
-            .unwrap();
-        let plan = RetryPlan::new(RetryStage {
-            rate,
-            transmissions: core::num::NonZeroU8::MIN,
-            protection: Protection::None,
-        });
-        let QueueNow::Free(free) = queues.at_mut(Ac::Voice).state() else {
-            panic!("voice is free");
-        };
-        let _ = free.send::<Station, _>(
-            &mut port,
-            OneFrame {
-                link: &ModelLink { protected: false },
-                tid: Tid::constant::<0>(),
-                body: network
-                    .memory(
-                        1,
-                        ModelMsdu {
-                            len: 4,
-                            front: [0; HEADROOM],
-                        },
-                    )
-                    .expect("the buffer is free"),
-                header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
-            },
-            OnePpdu::Acked(plan),
-            open,
-            suite::NOW,
-            7,
-        );
-        assert_eq!(queues.at(Ac::Voice).one(), Some(&7), "the note is kept");
-        assert_eq!(
-            port.poll_facts(&mut cx).tx,
-            None,
-            "a held chain raises nothing"
-        );
-        port.set_air(Ac::Voice, Air::Ack);
-        assert!(
-            port.poll_facts(&mut cx).tx.is_some(),
-            "an answered air raises"
-        );
-        let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
-            panic!("the frame is on the air");
-        };
-        let Ok((ended, _)) = one.ended(
-            &mut port,
-            oer_protocols_ieee80211_contracts_port::TxFacts::DUE,
-            suite::NOW,
-        ) else {
-            panic!("the frame ended");
-        };
-        port.set_air(Ac::Voice, Air::Hold);
-        assert!(
-            port.poll_facts(&mut cx).tx.is_some(),
-            "an end not yet settled stays raised"
-        );
-        let Ok((_free, note)) = ended.settle(&mut port, |note| *note) else {
-            panic!("the queue lets the frame go");
-        };
-        assert_eq!(note, 7);
-        assert_eq!(
-            queues.at(Ac::Voice).one(),
-            None,
-            "the note left with the frame"
-        );
-        assert_eq!(
-            port.poll_facts(&mut cx).tx,
-            None,
-            "nothing is on the air again"
-        );
-    });
-}
-
 /// The model's state key changes with what the hardware holds: a search
 /// that merges equal states merges no two different ones.
 #[test]
 fn the_state_key_changes_with_the_hardware() {
-    port_of::<MODEL_PLACES>(|mut port, _, _, _, _| {
+    port_of::<MODEL_PLACES>(|mut port| {
         let before = port.state_key();
         port.set_air(
             oer_protocols_ieee80211_wire::qos::WmmAccessCategory::Voice,
@@ -928,56 +554,267 @@ fn the_state_key_changes_with_the_hardware() {
     });
 }
 
-/// A long chain of one descriptor takes one frame and refuses a second
-/// place: its descriptors are full.
-#[test]
-fn a_full_long_chain_takes_no_more_frames() {
-    use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, LayoutRights, LongNow, LongPlace,
-    };
+/// A port of `PLACES` staging places of a fresh installation of the
+/// model's station, running, to `body`.
+fn port_of<const PLACES: usize>(body: impl for<'id> FnOnce(ModelPort<'id, StationModel, PLACES>)) {
     let future = core::pin::pin!(branded(
-        async |mint: Mint<'_, PortPools<StationModelOf<1>>>, grant| {
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
             let install = mint.into_pools();
-            let ModelMemories {
-                mut network, up, ..
-            } = model_memory(grant);
-            let mut port: ModelPort<'_, StationModelOf<1>> =
-                ModelPort::new(install.key, channel(1), up);
-            let (radio, _): LayoutRights<'_, StationModelOf<1>> = install.data;
-            let (first, _) = radio.chains;
-            let mut place = LongPlace::new(first);
-            let LongNow::Idle(idle) = place.state() else {
-                panic!("the chain is idle");
-            };
-            let mut open = idle.open::<Station, _>(
-                &mut port,
-                &ModelLink { protected: false },
-                oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
-            );
-            let length = MpduLength::new(30).unwrap();
-            let mut memory = |id| {
-                network
-                    .memory(
-                        id,
-                        ModelMsdu {
-                            len: 4,
-                            front: [0; HEADROOM],
-                        },
-                    )
-                    .expect("the buffer is free")
-            };
-            open.place(&mut port, length)
-                .expect("one descriptor is free")
-                .write(memory(1), |_headroom| HeaderLen::new(26).unwrap());
-            assert!(
-                open.place(&mut port, length).is_err(),
-                "a full chain takes no more"
-            );
-            assert_eq!(open.frames(), 1);
+            let mut port = ModelPort::new(install.key, channel(1));
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel(1), suite::NOW);
+            match port.poll_start(starting, &mut cx, suite::NOW) {
+                Ok(StartPoll::Running(_running)) => {
+                    body(port);
+                    true
+                }
+                Ok(StartPoll::Pending(_)) | Err(_) => false,
+            }
         }
     ));
     let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-    assert!(core::future::Future::poll(future, &mut cx).is_ready());
+    assert_eq!(
+        core::future::Future::poll(future, &mut cx),
+        core::task::Poll::Ready(true),
+        "the model's start runs the radio"
+    );
+}
+
+/// The model's transmit side under the suite's transmit cases: a running
+/// installation of the station, its stop's right kept for the stop lever.
+struct TxModel<'id> {
+    port: Port<'id, StationModel>,
+    right: StopRight<'id>,
+    /// The running radio: the stop lever takes it and the start that
+    /// follows gives it back.
+    running: Option<Running<'id>>,
+    /// The publications [`suite::transmit::TxHarness::went`] has read.
+    read: usize,
+}
+
+impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES> for TxModel<'id> {
+    type Port = Port<'id, StationModel>;
+    type Single = ModelSingle<'id>;
+    type Aggregate = ModelAggregate<'id>;
+
+    fn port(&mut self) -> &mut Self::Port {
+        &mut self.port
+    }
+    fn link(&self) -> ModelLink {
+        ModelLink { protected: false }
+    }
+    fn single(&self) -> Self::Single {
+        single(&self.port)
+    }
+    fn aggregate(&self) -> Self::Aggregate {
+        aggregate(&self.port)
+    }
+    fn buffers(&self) -> usize {
+        MODEL_TX_BUFFERS
+    }
+    fn hardware(&self, category: WmmAccessCategory) -> usize {
+        category as usize
+    }
+    fn hold(&mut self, category: WmmAccessCategory) {
+        self.port.set_air(category, Air::Hold);
+    }
+    fn answer(&mut self, category: WmmAccessCategory, answer: suite::transmit::Answer) {
+        let air = match answer {
+            suite::transmit::Answer::Ack => Air::Ack,
+            suite::transmit::Answer::Nothing => Air::NoAck,
+        };
+        self.port.set_air(category, air);
+    }
+    fn acknowledge(&mut self, frames: FrameSet) {
+        self.port.acknowledge(frames);
+    }
+    fn went(&mut self) -> Vec<Vec<Vec<u8>>> {
+        let published = self.port.published();
+        let went = published[self.read..]
+            .iter()
+            .map(|publication| publication.frames.clone())
+            .collect();
+        self.read = published.len();
+        went
+    }
+    fn chains_on(&self, hardware: usize) -> usize {
+        self.port.chains_on(WmmAccessCategory::ALL[hardware])
+    }
+    fn stop(&mut self) {
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        let running = self.running.take().expect("the radio runs");
+        let mut stopping = self.port.stop(&mut self.right, StopFrom::Running(running));
+        let stopped = loop {
+            match self.port.poll_stop(stopping, &mut cx, suite::NOW) {
+                StopPoll::Stopped(stopped) => break stopped,
+                StopPoll::Pending(again) => stopping = again,
+            }
+        };
+        let starting = self.port.start(stopped, channel(1), suite::NOW);
+        match self.port.poll_start(starting, &mut cx, suite::NOW) {
+            Ok(StartPoll::Running(running)) => self.running = Some(running),
+            Ok(StartPoll::Pending(_)) | Err(_) => panic!("the model's start runs the radio"),
+        }
+    }
+}
+
+/// Run `body` with the model's transmit side, its radio running, and the
+/// station's rights.
+fn transmitting(
+    body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, StationModel>),
+) {
+    let future = core::pin::pin!(branded(
+        async |mint: Mint<'_, PortPools<StationModel>>, _grant| {
+            let install = mint.into_pools();
+            let mut port = ModelPort::new(install.key, channel(1));
+            let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+            let starting = port.start(install.stopped, channel(1), suite::NOW);
+            let Ok(StartPoll::Running(running)) = port.poll_start(starting, &mut cx, suite::NOW)
+            else {
+                return false;
+            };
+            let mut model = TxModel {
+                port,
+                right: install.right,
+                running: Some(running),
+                read: 0,
+            };
+            body(&mut model, install.data);
+            true
+        }
+    ));
+    let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+    assert_eq!(
+        core::future::Future::poll(future, &mut cx),
+        core::task::Poll::Ready(true),
+        "the model's start runs the radio"
+    );
+}
+
+/// Lay one frame on `category` for the station's `link` and publish it as
+/// a single.
+fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, link: ModelLink) {
+    model
+        .port
+        .lay::<Station>(category, &link, 7, |buffer| {
+            buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
+            Length::new(suite::QOS_DATA.len()).unwrap()
+        })
+        .expect("a buffer is free");
+    let mut one = One(single(&model.port));
+    assert_eq!(
+        model.port.publish(category, &mut one),
+        Published::Sent,
+        "the frame goes"
+    );
+}
+
+/// Settle one ended chain, its frames leaving: the queue it names.
+fn settle_one(model: &mut TxModel<'_>) -> Option<WmmAccessCategory> {
+    model
+        .port
+        .settle(|category, _sent| Leave {
+            category,
+            acknowledged: suite::Acknowledged::No,
+        })
+        .map(|leave| leave.category)
+}
+
+/// Every transmit case of the suite, one after the other on one port.
+#[test]
+fn every_transmit_case() {
+    transmitting(|model, _| suite::transmit::every_case(model));
+}
+
+/// The busy case fails on a model that puts every chain on best effort:
+/// voice's chain goes on a queue the air answers, and ends while held.
+#[test]
+#[should_panic(expected = "a chain on the air does not settle")]
+fn a_busy_queue_fails_when_the_model_puts_every_chain_on_one() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::ChainsOnBestEffort);
+        suite::transmit::a_busy_queue_gives_nothing(model);
+    });
+}
+
+/// The stop case fails on a model whose stop leaves the chains.
+#[test]
+#[should_panic(expected = "the stop ended what was on the air")]
+fn a_stop_empties_the_port_fails_when_the_stop_leaves_the_chains() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::StopLeavesChains);
+        suite::transmit::a_stop_empties_the_port(model);
+    });
+}
+
+/// The kept frame's case fails on a model that puts it last.
+#[test]
+#[should_panic(expected = "the kept frame is the head")]
+fn a_kept_frame_fails_when_the_model_puts_it_last() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::KeptGoesLast);
+        suite::transmit::a_kept_frame_stays_at_the_front_as_rewritten(model);
+    });
+}
+
+/// The kept frame's case fails on a model that loses its rewrite.
+#[test]
+#[should_panic(expected = "the kept frame goes with its rewrite")]
+fn a_kept_frame_fails_when_the_model_loses_its_rewrite() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::RewriteLost);
+        suite::transmit::a_kept_frame_stays_at_the_front_as_rewritten(model);
+    });
+}
+
+/// The first case fails on a model that does not let an ended chain go.
+#[test]
+#[should_panic(expected = "one chain ended")]
+fn a_frame_goes_as_it_was_laid_fails_when_the_chain_is_stuck() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::DetachStuck);
+        suite::transmit::a_frame_goes_as_it_was_laid(model);
+    });
+}
+
+/// The transmit fact follows the air: quiet while a chain is held, raised
+/// once its air answers and while its end waits to be settled, quiet once
+/// it is settled.
+#[test]
+fn the_transmit_fact_follows_the_air() {
+    use oer_protocols_ieee80211_contracts_port::PortWake;
+    use WmmAccessCategory as Ac;
+    transmitting(|model, _| {
+        let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
+        assert_eq!(
+            model.port.poll_facts(&mut cx).tx,
+            None,
+            "nothing is on the air"
+        );
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { protected: false });
+        assert_eq!(
+            model.port.poll_facts(&mut cx).tx,
+            None,
+            "a held chain raises nothing"
+        );
+        model.port.set_air(Ac::Voice, Air::Ack);
+        assert!(
+            model.port.poll_facts(&mut cx).tx.is_some(),
+            "an answered air raises"
+        );
+        model.port.set_air(Ac::Voice, Air::Hold);
+        assert!(
+            model.port.poll_facts(&mut cx).tx.is_some(),
+            "an end not yet settled stays raised"
+        );
+        assert_eq!(settle_one(model), Some(Ac::Voice));
+        assert_eq!(
+            model.port.poll_facts(&mut cx).tx,
+            None,
+            "nothing is on the air again"
+        );
+    });
 }
 
 /// A pairwise key of the station written while a chain under the
@@ -985,53 +822,11 @@ fn a_full_long_chain_takes_no_more_frames() {
 /// its removal each; a key written once the chain ended is not.
 #[test]
 fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
-    use oer_protocols_ieee80211_contracts_port::{
-        HEADROOM, HeaderLen, KeyNow, KeyPlace, OneFrame, OnePpdu, PhyRate, Protection, QueueNow,
-        RetryPlan, RetryStage,
-    };
-    use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory as Ac};
-    port_of::<MODEL_PLACES>(|mut port, mut network, (radio, station), gate, idle| {
-        let mut place = TransmitGate::shut();
-        let GateNow::Shut(shut) = place.now() else {
-            panic!("the gate's place is shut");
-        };
-        let _ = shut.open(&mut port, gate);
-        let open = place.open_gate().expect("the gate is open");
-        let mut queues = open_queues(radio.queues, idle);
-        let rate = port
-            .rate(PhyRate::Legacy(
-                oer_protocols_ieee80211_wire::phy::LegacyRate::Ofdm6M,
-            ))
-            .unwrap();
-        port.set_air(Ac::Voice, Air::Hold);
-        let QueueNow::Free(free) = queues.at_mut(Ac::Voice).state() else {
-            panic!("voice is free");
-        };
-        let _ = free.send::<Station, _>(
-            &mut port,
-            OneFrame {
-                link: &ModelLink { protected: true },
-                tid: Tid::constant::<0>(),
-                body: network
-                    .memory(
-                        1,
-                        ModelMsdu {
-                            len: 4,
-                            front: [0; HEADROOM],
-                        },
-                    )
-                    .expect("the buffer is free"),
-                header: |_headroom: &mut [u8; HEADROOM]| HeaderLen::new(24).unwrap(),
-            },
-            OnePpdu::Acked(RetryPlan::new(RetryStage {
-                rate,
-                transmissions: core::num::NonZeroU8::MIN,
-                protection: Protection::None,
-            })),
-            open,
-            suite::NOW,
-            (),
-        );
+    use oer_protocols_ieee80211_contracts_port::{KeyNow, KeyPlace};
+    use WmmAccessCategory as Ac;
+    transmitting(|model, station| {
+        model.port.set_air(Ac::Voice, Air::Hold);
+        send_one(model, Ac::Voice, ModelLink { protected: true });
         let [pairwise] = station.pairwise;
         let mut key = KeyPlace::new(pairwise);
         let peer =
@@ -1042,34 +837,26 @@ fn a_key_written_under_a_protected_chain_on_the_air_is_counted() {
         let KeyNow::Empty(empty) = key.now() else {
             panic!("the key's place is empty");
         };
-        let live = empty.install(&mut port, peer, &secret, spp, ());
+        let live = empty.install(&mut model.port, peer, &secret, spp, ());
         assert_eq!(
-            port.counts().keys_under_air,
+            model.port.counts().keys_under_air,
             1,
             "the installation is counted"
         );
-        let _ = live.remove(&mut port, |()| {});
-        assert_eq!(port.counts().keys_under_air, 2, "the removal is counted");
-        port.set_air(Ac::Voice, Air::Ack);
-        let QueueNow::One(one) = queues.at_mut(Ac::Voice).state() else {
-            panic!("the frame is on the air");
-        };
-        let Ok((ended, _)) = one.ended(
-            &mut port,
-            oer_protocols_ieee80211_contracts_port::TxFacts::DUE,
-            suite::NOW,
-        ) else {
-            panic!("the frame ended");
-        };
-        let Ok(_) = ended.settle(&mut port, |()| ()) else {
-            panic!("the queue lets the frame go");
-        };
+        let _ = live.remove(&mut model.port, |()| {});
+        assert_eq!(
+            model.port.counts().keys_under_air,
+            2,
+            "the removal is counted"
+        );
+        model.port.set_air(Ac::Voice, Air::Ack);
+        assert_eq!(settle_one(model), Some(Ac::Voice));
         let KeyNow::Empty(empty) = key.now() else {
             panic!("the key's place is empty");
         };
-        let _ = empty.install(&mut port, peer, &secret, spp, ());
+        let _ = empty.install(&mut model.port, peer, &secret, spp, ());
         assert_eq!(
-            port.counts().keys_under_air,
+            model.port.counts().keys_under_air,
             2,
             "a key written with nothing on the air is not counted"
         );
