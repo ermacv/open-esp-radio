@@ -572,22 +572,6 @@ calling `placed`/`placed_link`; private table/slot/region constructors take
 typed starting addresses. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
 
-`PinnedDmaTxPool` retains each slot's contiguous headroom, frame and trailer
-bytes beside its CPU ownership metadata. Affine leases and atomic state
-transitions govern publication and return. A radio lease exposes only those
-bytes to DMA; its owner must prove hardware quiescence before release.
-Counting claimed slots observes ownership state and grants no release authority.
-
-`PlacedTxPool` validates each byte region before pinning the pool. The memory
-crate exposes only the slots' location observations, without access or
-lifetime authority. Each `PlacedTxLease` carries its checked immutable DMA
-region, and permits mutation of bytes through the stable-region loan without
-allowing replacement of its backing. `PlacedBacking::dma_region` only returns
-that cached proof without width, emptiness or containment admission.
-A rejected A-MPDU backing insertion returns the last slot and clears its
-metadata before reporting refusal; an empty region follows the same LIFO
-release path.
-
 Its `memory::dma_static` module holds the placement constructor:
 `DmaStatic::placed`, `unsafe` and called only by the `dma_static!` macro,
 whose section is the layout's `section!(".dma.bss", block)`; the rendered runtime

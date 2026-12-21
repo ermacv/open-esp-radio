@@ -81,7 +81,7 @@ fails it, and so does a stale entry.
 | | No new quarantine: `layers.rs` `memory_kept_out_and_quarantines_are_listed_and_only_shrink` (`KEPT_OUT`) lists the names (`Poison`, `Quarantin`, `ResetRequired`, `Unfinished`) and doors (`ManuallyDrop`, `mem::forget`, `Box::leak`) left, by file, and fails on a new one | build |
 | | That no quarantine is left | nothing |
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
-| | The quarantines left: the single-frame transmit storage leaks a lease the hardware may still read (`tx_storage.rs`, until the step "transmit"); a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
+| | The quarantines left: a binding refused at run time keeps its token and part in `Quarantined` (the interrupt table's `binding.rs`), and a peer client stays `Expired` after a late answer (the executor's `peer.rs`), both until the step "the pump, the entry and the images" | nothing |
 | Unsafe | `layers.rs` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the homes in `BELOW_THE_BOUNDARY`); `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-riscv`, ABI assembly only in its listed files) | build |
 | | Lints: `unsafe_op_in_unsafe_fn`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `unnecessary_safety_comment`, the pointer-cast lints | build |
 | | That a moved site raises no crate's count, and what new `unsafe` replaces | review |
