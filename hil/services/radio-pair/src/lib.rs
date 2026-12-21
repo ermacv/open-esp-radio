@@ -67,6 +67,8 @@ oer_protocols_hil_protocol::messages! {
     topic Turned = "radio-pair/turned";
     endpoint Burst = "radio-pair/burst" => Bursted;
     topic Bursted = "radio-pair/bursted";
+    endpoint Keyed = "radio-pair/keyed" => KeyedSent;
+    topic KeyedSent = "radio-pair/keyed-sent";
     endpoint HandOver = "radio-pair/hand-over" => HandedOver;
     topic HandedOver = "radio-pair/handed-over";
     endpoint PowerWords = "radio-pair/power-words" => SnapshotPage;
@@ -921,11 +923,36 @@ pub struct Single {
     pub length: u16,
 }
 
-/// The answer to [`Single`]: how the frame ended (its completion's status:
-/// 0 acknowledged, 5 an ACK timeout), or the failed step.
+/// How one transmission of a frame ended, as the port's settlement
+/// reported it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum FrameEnd {
+    /// Its ACK came.
+    Acknowledged,
+    /// It solicited no response and went.
+    Sent,
+    /// It drew no ACK.
+    AckTimeout,
+    /// Its protection drew no CTS.
+    CtsTimeout,
+    /// The air did not take it before its lifetime ended.
+    ContentionLimit,
+    /// It aged before it went.
+    Expired,
+    /// It was withdrawn before it went.
+    Withdrawn,
+    /// The hardware timed out without its completion.
+    HardwareTimeout,
+    /// The hardware refused its key.
+    KeyRefused,
+    /// The radio's stop ended it on the air.
+    Aborted,
+}
+
+/// The answer to [`Single`]: how the frame ended, or the failed step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum SentOne {
-    Ended { status: u32 },
+    Ended { end: FrameEnd },
     Failed(Failure),
     Refused(Refusal),
 }
@@ -972,23 +999,88 @@ pub enum To {
 pub const PROBE_SSID: &[u8] = b"oer-444-no-such-network";
 
 /// The answer to [`Burst`]: how many frames ended, how many of them
-/// acknowledged (status 0), and how many the sender took back.
+/// went as they should (acknowledged, or sent when they solicited
+/// nothing), and how many the air did not take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Bursted {
     Sent {
         ended: u16,
         acknowledged: u16,
-        /// Frames whose completion did not come within its bound: the
-        /// sender aborted its queue and took each back, and the burst went
-        /// on with the next.
+        /// Frames the air did not take before their lifetime ended: the
+        /// hardware's timeout gave each back, and the burst went on with
+        /// the next.
         reclaimed: u16,
     },
     Failed(Failure),
     Refused(Refusal),
 }
 
-/// One case's ends by the frame before it: acknowledged (status 0), ACK
-/// timeouts (status 5), and every other end in all.
+/// The keyed check (`tasks/712`): the receiver's pairwise key in the
+/// sender's key entry zero, then `frames` open non-QoS Data frames of
+/// `length` octets (without their FCS) to the receiver and `frames`
+/// protected ones, sealed by the sender's MAC, alternately; every second
+/// protected frame kept once and sent again with Retry. After every
+/// transmission the sender compares every byte of its transmit buffers
+/// with what it laid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Keyed {
+    pub frames: u16,
+    pub length: u16,
+}
+
+/// One kind's frames of [`Keyed`] and their transmissions' ends.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct KindEnds {
+    /// The frames.
+    pub frames: u16,
+    /// The frames sent a second time.
+    pub again: u16,
+    /// Transmissions acknowledged.
+    pub acknowledged: u16,
+    /// Transmissions that drew no ACK.
+    pub ack_timeouts: u16,
+    /// Transmissions that ended otherwise.
+    pub other: u16,
+}
+
+/// The first byte of a transmit buffer a comparison found changed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ChangedByte {
+    /// The frame's number in the check: the open ones even, the protected
+    /// odd.
+    pub frame: u16,
+    /// The buffer.
+    pub buffer: u8,
+    /// The byte's offset in its buffer: the metadata entry's eight first,
+    /// then the MPDU's room, then the MIC's and the FCS's.
+    pub offset: u16,
+    /// The byte as laid.
+    pub laid: u8,
+    /// The byte as found.
+    pub found: u8,
+}
+
+/// The answer to [`Keyed`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum KeyedSent {
+    Sent {
+        open: KindEnds,
+        keyed: KindEnds,
+        /// The bytes the comparisons found changed: zero, as the MAC only
+        /// reads a transmit buffer.
+        changed: u32,
+        first_changed: Option<ChangedByte>,
+        /// The Retry bits the sender set for the frames it kept.
+        retries: u16,
+        /// The anomalies the sender's device raised since its start.
+        raised: u32,
+    },
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// One case's ends by the frame before it: acknowledged, ACK timeouts,
+/// and every other end in all.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct CaseEnds {
     pub tag: u32,
@@ -1655,6 +1747,7 @@ oer_protocols_hil_agent::service! {
         Round(Round) => command round,
         Single(Single) => command single,
         Burst(Burst) => command burst,
+        Keyed(Keyed) => command keyed,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }

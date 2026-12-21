@@ -558,15 +558,17 @@ pub use rx::{
 };
 pub use tsf::StaTbttSchedule;
 pub use tx::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MAC_TX_TIMEOUT_MAX,
-    MacDsssPreamble, MacHeMcs, MacHeRate, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram,
-    MacHtAmpduCompletionObservation, MacHtMcs, MacHtProtectionSpacing, MacHtRate, MacHtTxFormat,
-    MacHtTxParameters, MacHtTxProgram, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
-    MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot, MacTxAbortCause, MacTxAbortOutcome,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDetachOutcome,
-    MacTxDetachReason, MacTxDetachStuck, MacTxFlow, MacTxPrepareFault, MacTxPrepareRefused,
-    MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueDetached,
-    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueReleased,
+    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff,
+    MacDsssPreamble, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeMcs,
+    MacHeMinimumMpduLength, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
+    MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength, MacHtMcs, MacHtProtectionSpacing,
+    MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
+    MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot,
+    MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation, MacTxCompletionStatus,
+    MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxFlow, MacTxKey, MacTxPowerCode,
+    MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership,
+    MacTxQueuePending, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
+    TxErrorDetail,
     power_init::{
         MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerIndex, MacTxPowerPair,
         MacTxPowerTable,

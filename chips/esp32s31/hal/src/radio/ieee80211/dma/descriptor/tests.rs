@@ -89,25 +89,6 @@ fn a_completed_word_carries_the_received_length_and_the_terminal_bit() {
 }
 
 #[test]
-fn a_tx_word_is_size_length_last_and_owned() {
-    assert_eq!(
-        tx_owned_word(512, 123).map(|word0| word0.word()),
-        Some(0xc01e_c200)
-    );
-    assert_eq!(
-        tx_owned_word(1664, 1664).map(|word0| word0.word()),
-        Some(0xc1a0_0680)
-    );
-    assert_eq!(tx_owned_word(64, 65), None);
-    assert_eq!(tx_owned_word(64, 0), None);
-    assert_eq!(tx_owned_word(0x4000, 1), None);
-    assert_eq!(
-        tx_owned_word(512, 123).map(|word0| word0.without_tx_last().word()),
-        Some(0x801e_c200)
-    );
-}
-
-#[test]
 fn the_mpdu_length_bound_is_the_length_field_width() {
     let bound = u16::try_from(MAX_ENCODED_MPDU_LEN).unwrap_or(u16::MAX);
     assert!(DescriptorBytes::new(bound).is_ok());
@@ -173,12 +154,4 @@ fn a_completed_rx_word_refuses_a_length_wider_than_sixteen_bits() {
     let armed = rx_armed_word(1600).expect("a capacity the field holds");
     assert!(rx_completed_word(armed, 64, true).is_some());
     assert_eq!(rx_completed_word(armed, WIDE, true), None);
-}
-
-#[test]
-fn a_tx_word_refuses_a_capacity_or_a_length_wider_than_sixteen_bits() {
-    assert!(tx_owned_word(1600, 64).is_some());
-    // The capacity's low bits (64) would hold a transfer of 32.
-    assert_eq!(tx_owned_word(WIDE, 32), None);
-    assert_eq!(tx_owned_word(1600, WIDE), None);
 }

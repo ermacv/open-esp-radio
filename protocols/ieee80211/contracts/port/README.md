@@ -167,7 +167,21 @@ no buffer, handle, index or view. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
 engine's too: the port gives it to its hardware as the rate and the format
 of the PPDU, carries it with the chain and gives it back at the chain's
-end, so the engine keeps nothing of what is on the air.
+end, so the engine keeps nothing of what is on the air. A chain that
+starts contends as its publication says, asked once before the start
+(`Publish::contention`): its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
+`contention`). The window is the engine's: it starts at ECWmin, doubles
+after a start that delivered nothing and kept a frame, up to ECWmax, and
+goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
+the draw is asked at each start of the source the engine's turn lends
+(`BackoffSource`). With it the chain's lifetime is asked once
+(`Publish::lifetime`, shown the chain's frames): the largest remaining
+MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
+`SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
+cuts a chain that waits too long on its queue cuts it at that time and
+gives its frames back kept; the engine drops the expired ones at the
+settlement. The category's TXOP limit stays in the link's set, the
+engine's. The device writes the values and keeps none.
 
 | Call | What it does | Its answer |
 | --- | --- | --- |
@@ -200,7 +214,7 @@ successor in the place. Nothing of a slot is begun and polled, and no
 right leaves its place (`tests/ui/a_key_write_is_the_places.rs`). When a
 write runs is its holder's order: the engine writes a link's key only
 while nothing written under the installed key is on the air. Values
-(EDCA, the BSS color, HE) are written by `set_values`; a stop leaves them
+(the BSS color, HE) are written by `set_values`; a stop leaves them
 as they were before the start, as it leaves every key place empty and
 every receive rule off: the radio's stop is the end of what a run wrote,
 and nothing of it is told or taken down by the run's controller.

@@ -513,8 +513,8 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         let seen = world.take();
         // The BSS, with the scan's color, before the receive configuration
-        // and the Authentication; the association after the EDCA set and
-        // before the connection.
+        // and the Authentication; the association before the link, which
+        // goes with its EDCA set, and before the connection.
         let bss = position(&seen, |seen| *seen == Seen::He(scanned_bss()));
         let configure = position(&seen, |seen| *seen == Seen::Configure("bss"));
         let authentication = position(&seen, |seen| {
@@ -536,7 +536,7 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
             "{seen:?}"
         );
         assert!(
-            authentication < edca && edca < association && association < connected,
+            authentication < association && association < edca && edca < connected,
             "{seen:?}"
         );
         let settings = he_settings(&seen);

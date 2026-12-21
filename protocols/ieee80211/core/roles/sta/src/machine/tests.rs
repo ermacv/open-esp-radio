@@ -416,7 +416,7 @@ struct World<'id, const G: usize = 2> {
 }
 
 /// The station's link as the test world holds it.
-type TestLink = crate::link::LinkHandover<EngineKey>;
+type TestLink = crate::link::LinkHandover<EngineKey, Caps>;
 
 /// What the station told its link's holder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -428,6 +428,7 @@ enum LinkSeen {
         u8,
         Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>,
     ),
+    Edca,
     Return,
     Sequence(u8),
 }
@@ -829,6 +830,7 @@ impl<'id, const G: usize> World<'id, G> {
                             crate::link::LinkAction::Agreement { tid, window } => {
                                 LinkSeen::Agreement(tid.value(), *window)
                             }
+                            crate::link::LinkAction::Edca(_) => LinkSeen::Edca,
                             crate::link::LinkAction::Return => LinkSeen::Return,
                             crate::link::LinkAction::Sequence(tid) => {
                                 LinkSeen::Sequence(tid.value())
@@ -875,7 +877,6 @@ impl<'id, const G: usize> World<'id, G> {
                         }
                     }
                     StaAction::Ready(id) => self.arbiter.ready(id),
-                    StaAction::SetEdca(edca) => self.seen.push(Seen::Edca(edca.get().wmm())),
                     StaAction::SetHe(he) => self.seen.push(Seen::He(he)),
                     StaAction::InstallPairwiseKey { key, spp, .. } => {
                         self.seen.push(Seen::InstallPairwise(*key.as_bytes()));
@@ -1019,11 +1020,15 @@ impl<'id, const G: usize> World<'id, G> {
     }
 
     /// Take one change the station made to its link, as the service does.
-    fn link_action(&mut self, action: crate::link::LinkAction) {
+    fn link_action(&mut self, action: crate::link::LinkAction<Caps>) {
         match action {
             // The engine's key goes with a protected link and comes back
             // with it.
-            crate::link::LinkAction::HandOver(link) => {
+            crate::link::LinkAction::HandOver(mut link) => {
+                // The set the link's chains contend by, from its handover on.
+                if let Some(data) = link.data_mut() {
+                    self.seen.push(Seen::Edca(data.edca.get().wmm()));
+                }
                 let key = if link.protection()
                     == oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
                 {
@@ -1047,7 +1052,14 @@ impl<'id, const G: usize> World<'id, G> {
                 .unwrap()
                 .carry(crate::link::Carriage::Carries),
             crate::link::LinkAction::Agreement { tid, window } => {
-                let _ = self.link.as_mut().unwrap().agreement(tid, window);
+                let link = self.link.as_mut().unwrap();
+                link.agreement(tid, window)
+                    .expect("the test's link keeps its data");
+            }
+            crate::link::LinkAction::Edca(edca) => {
+                self.seen.push(Seen::Edca(edca.get().wmm()));
+                let link = self.link.as_mut().unwrap();
+                link.edca(edca).expect("the test's link keeps its data");
             }
             crate::link::LinkAction::Return if self.switches.has(Switch::HoldLinkReturn) => {
                 self.switches.on(Switch::ReturnOwed)
@@ -1224,6 +1236,11 @@ impl<'id, const G: usize> World<'id, G> {
 /// A WMM Parameter element of `count` whose Best Effort record waits
 /// `aifsn` with `ecw_max`; the other records are the standard's.
 fn wmm_element(count: u8, aifsn: u8, ecw_max: u8) -> [u8; 26] {
+    wmm_element_of(count, aifsn, 4, ecw_max)
+}
+
+/// [`wmm_element`] with Best Effort's `ecw_min` too.
+fn wmm_element_of(count: u8, aifsn: u8, ecw_min: u8, ecw_max: u8) -> [u8; 26] {
     [
         221,
         24,
@@ -1236,7 +1253,7 @@ fn wmm_element(count: u8, aifsn: u8, ecw_max: u8) -> [u8; 26] {
         count,
         0,
         aifsn,
-        (ecw_max << 4) | 4,
+        (ecw_max << 4) | ecw_min,
         0,
         0,
         0x27,
@@ -1304,12 +1321,86 @@ fn the_station_contends_with_the_access_points_edca_set_and_follows_its_beacons(
             edca_seen(&mut world),
             [parse_wmm_parameter_element(&updated).unwrap()]
         );
-        // A set beyond the backend's contention window leaves the current
-        // one.
-        world.receive(at(34), &with_element(&beacon(), &wmm_element(4, 6, 15)));
-        assert_eq!(edca_seen(&mut world), []);
+        // A window past the interface's largest is taken as that largest.
+        world.receive(at(34), &with_element(&beacon(), &wmm_element(4, 7, 15)));
+        assert_eq!(
+            edca_seen(&mut world),
+            [parse_wmm_parameter_element(&wmm_element(4, 7, 10)).unwrap()]
+        );
+        // A set that contradicts itself leaves the one in force, also where
+        // both exponents pass the interface's largest.
+        for (at_ms, ecw_min, ecw_max) in [(35, 4, 3), (36, 15, 12)] {
+            let contradicting = wmm_element_of(5, 6, ecw_min, ecw_max);
+            world.receive(at(at_ms), &with_element(&beacon(), &contradicting));
+            assert_eq!(edca_seen(&mut world), []);
+        }
         assert!(world.station.is_connected());
     });
+}
+
+/// A station whose Association Request an access point answered with a Best
+/// Effort window of `ecw_min` and `ecw_max`.
+fn answered_with<'id>(mint: Mint<'id, TestPools>, ecw_min: u8, ecw_max: u8) -> World<'id> {
+    let mut world = World::new(mint, 3);
+    world.command(at(0), 1, StaCommand::Connect).unwrap();
+    world.run(at(0));
+    world.advance();
+    world.receive(at(13), &with_element(&beacon(), &wmm_element(1, 3, 10)));
+    world.advance();
+    world.answer_authentication(at(30), 0);
+    world.receive(
+        at(31),
+        &with_element(
+            &open_association_response(),
+            &wmm_element_of(2, 5, ecw_min, ecw_max),
+        ),
+    );
+    world.run(at(31));
+    world
+}
+
+/// An Association Response whose ECWmax passes the interface's largest
+/// connects, and no failure widens the link's window past that largest.
+#[test]
+fn an_association_whose_window_passes_the_interfaces_connects_with_the_largest() {
+    installed(|mint| {
+        let mut world = answered_with(mint, 4, 15);
+        assert!(world.station.is_connected());
+        let edca = world.link.as_mut().unwrap().data_mut().unwrap().edca;
+        let best_effort = oer_protocols_ieee80211_wire::qos::WmmAccessCategory::BestEffort;
+        let mut window = edca.least(best_effort);
+        assert_eq!(window.get().get(), 4);
+        for _ in 0..16 {
+            window = edca.widened(best_effort, window);
+        }
+        assert_eq!(window.get().get(), 10);
+    });
+}
+
+/// An Association Response whose EDCA set contradicts itself, also where
+/// both exponents pass the interface's largest, is refused where the set
+/// enters: the station connects to nothing, hands no link over and reports
+/// the refusal as its connect's failure.
+#[test]
+fn an_association_whose_edca_set_contradicts_itself_fails_the_connect() {
+    for (ecw_min, ecw_max) in [(4, 3), (15, 12)] {
+        installed(|mint| {
+            let mut world = answered_with(mint, ecw_min, ecw_max);
+            assert!(!world.station.is_connected());
+            assert!(world.station.peer().is_none());
+            assert!(!world.link_actions.contains(&LinkSeen::HandOver));
+            assert!(world.associated.is_none(), "no association is told");
+            let seen = world.take();
+            assert!(
+                !seen.iter().any(|seen| matches!(seen, Seen::Edca(_))),
+                "{seen:?}"
+            );
+            assert!(world.completed.iter().any(|terminal| matches!(
+                terminal.outcome,
+                StaCommandOutcome::ConnectFailed(StaDisconnectReason::UnsupportedEdca)
+            )));
+        });
+    }
 }
 
 #[test]
@@ -2550,6 +2641,9 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                 seen[1..],
                 [
                     Seen::InstallGroup(1),
+                    // The keyed link goes to its holder with the set its
+                    // chains contend by: a BSS without WMM, the DCF's.
+                    Seen::Edca(WmmParameterSet::DCF),
                     Seen::Transmit {
                         subtype: 0x0008,
                         on: 6
@@ -2962,11 +3056,13 @@ fn eapol_and_data_on_tid_7_share_one_counter_and_tid_0_runs_on_across_a_rekey() 
                 if let GateNow::Shut(shut) = gate.now() {
                     let _open = shut.open(&mut port, install.gate);
                 }
-                let mut plane = DataPlane::new();
+                let mut plane = DataPlane::<ModelCaps>::new();
                 plane.link(DataLink {
                     header,
-                    edca:
+                    edca: oer_protocols_ieee80211_contracts_port::SupportedEdca::new(
                         oer_protocols_ieee80211_contracts_port::EdcaParameterSet::STANDARD_DEFAULT,
+                    )
+                    .expect("the model contends by the standard's set"),
                     retry: None,
                     ht: None,
                     windows: [None; 8],
@@ -3694,8 +3790,6 @@ fn associated_is_the_first_action_after_the_association_response() {
                 poll!(world, at(31)),
                 Some(StaAction::Associated(_))
             ));
-            // Then the interface takes the association's EDCA set.
-            assert!(matches!(poll!(world, at(31)), Some(StaAction::SetEdca(_))));
             if protected {
                 assert!(poll!(world, at(31)).is_none());
                 assert!(matches!(

@@ -18,19 +18,16 @@ pub use crate::types::{
 use crate::types::{
     MacExtraSoftApRxBlockAckEntryIndex, MacHeAssociation, MacHeBeamformingReportProfile,
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
-    MacHeTriggerTxQueueSnapshot, MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtTxProgram,
-    MacKeyEntryIndex, MacLegacyTxProgram, MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex,
-    MacRxBlockAckStartingSequence, MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortCause,
-    MacTxAbortOutcome, MacTxCompletionObservation, MacTxDetachOutcome, MacTxDetachReason,
-    MacTxPrepareRefused, MacTxQueueAborted, MacTxQueueDetached,
+    MacHeTriggerTxQueueSnapshot, MacHtAmpduCompletionObservation, MacKeyEntryIndex,
+    MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
+    MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortCause, MacTxAbortOutcome,
+    MacTxCompletionObservation, MacTxQueueAborted,
 };
 
-use crate::radio::ieee80211::dma::tx_storage::CommitTxDma;
-use oer_portable_memory::PreparedTxDma;
 use oer_portable_settle::SettleLimit;
 
 use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters,
+    Chip, MacPlacement, MacTxDetachStuck, MacTxProgram, WifiRadioRegisters, WifiRxDmaRegisters,
 };
 
 /// Complete identity of one hardware MAC interface.
@@ -288,10 +285,65 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         Self { registers }
     }
 
-    /// The MAC's registers, for an operation of this crate that the HAL
-    /// is lent (a transmit chain's start and ends).
-    pub(crate) fn registers(&mut self) -> &mut WifiRadioRegisters<M> {
-        self.registers
+    /// The transactions over `registers` a host test lends, as over the
+    /// journal of register accesses
+    /// ([`with_mac`](crate::radio::ieee80211::registers::journal::with_mac)).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn over(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
+        Self { registers }
+    }
+
+    /// Program `queue` for the chain whose first descriptor is `head` and
+    /// start it. The caller's own state is the proof that the queue holds no
+    /// chain: nothing is read.
+    /// [`WifiRadioRegisters::start_chain_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::start_chain_mac_tx).
+    pub fn start_chain_tx(
+        &mut self,
+        queue: MacTxQueueIndex,
+        head: DmaRef<WifiTxDmaDescriptor>,
+        program: MacTxProgram,
+    ) {
+        self.registers.start_chain_mac_tx(queue, head, program);
+    }
+
+    /// `queue`'s completion, taken and acknowledged, if it rose.
+    pub fn take_tx_completion(
+        &mut self,
+        queue: MacTxQueueIndex,
+    ) -> Option<MacTxCompletionObservation> {
+        self.registers.take_mac_tx_completion(queue)
+    }
+
+    /// `queue`'s completion with the BlockAck it captured, taken and
+    /// acknowledged, if it rose.
+    /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
+    pub fn take_block_ack_completion(
+        &mut self,
+        queue: MacTxQueueIndex,
+    ) -> Option<MacHtAmpduCompletionObservation> {
+        self.registers.take_mac_block_ack_completion(queue)
+    }
+
+    /// Detach `queue` after its completion was taken.
+    /// [`WifiRadioRegisters::detach_completed_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::detach_completed_mac_tx).
+    ///
+    /// # Errors
+    ///
+    /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
+    /// which the hardware must not do; the queue keeps its chain.
+    pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
+        self.registers.detach_completed_mac_tx(queue)
+    }
+
+    /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
+    pub fn abort_tx_queue<K: oer_portable_settle::SettleCounter + ?Sized, R>(
+        &mut self,
+        queue: MacTxQueueIndex,
+        cause: MacTxAbortCause,
+        counter: &K,
+        aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
+    ) -> MacTxAbortOutcome<R> {
+        self.registers.abort_mac_tx(queue, cause, counter, aborted)
     }
 }
 
@@ -610,81 +662,8 @@ impl<'registers> WifiMacHal<'registers> {
         self.pac_mut().set_he_ersu_ack_rate_profile(profile);
     }
 
-    pub fn prepare_bound_legacy_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacLegacyTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut()
-            .prepare_bound_legacy_mac_tx(dma, queue, program)
-    }
-
-    /// See [`WifiMacRegisters::start_bound_mac_tx`].
-    pub fn start_bound_tx<D: CommitTxDma>(
-        &mut self,
-        publication: D,
-        queue: MacTxQueueIndex,
-        handed_over: impl FnOnce(),
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut()
-            .start_bound_mac_tx(publication, queue, handed_over)
-    }
-
-    pub fn prepare_bound_ht_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHtTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut().prepare_bound_ht_mac_tx(dma, queue, program)
-    }
-
-    pub fn prepare_bound_he_tx(
-        &mut self,
-        dma: &impl PreparedTxDma<DmaRef<WifiTxDmaDescriptor>>,
-        queue: MacTxQueueIndex,
-        program: MacHeTxProgram,
-    ) -> Result<(), MacTxPrepareRefused> {
-        self.pac_mut().prepare_bound_he_mac_tx(dma, queue, program)
-    }
-
-    pub fn take_tx_completion(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacTxCompletionObservation> {
-        self.pac_mut().take_mac_tx_completion(queue)
-    }
-
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
         self.pac().ordinary_tx_queue_snapshot(queue)
-    }
-
-    /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
-    pub fn abort_tx_queue<K: oer_portable_settle::SettleCounter + ?Sized, R>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        cause: MacTxAbortCause,
-        counter: &K,
-        aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
-    ) -> MacTxAbortOutcome<R> {
-        self.pac_mut().abort_mac_tx(queue, cause, counter, aborted)
-    }
-
-    pub fn with_tx_queue_detached<R>(
-        &mut self,
-        queue: MacTxQueueIndex,
-        reason: MacTxDetachReason,
-        detached: impl for<'detached> FnOnce(MacTxQueueDetached<'detached>) -> R,
-    ) -> MacTxDetachOutcome<R> {
-        self.pac_mut().with_detached_mac_tx(queue, reason, detached)
-    }
-
-    pub fn take_block_ack_completion(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacHtAmpduCompletionObservation> {
-        self.pac_mut().take_mac_block_ack_completion(queue)
     }
 
     pub fn prepare_he_trigger_based_queue(

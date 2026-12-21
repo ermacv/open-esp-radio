@@ -13,20 +13,9 @@
 
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, Air, PhyRate, PortRate, SingleEnd, SingleOutcome, TxEstimate,
-    TxOutcome, TxStage,
+    TxOutcome, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-
-/// The response a transmission solicits.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Response {
-    /// None.
-    None,
-    /// An Ack.
-    Ack,
-    /// A compressed BlockAck.
-    BlockAck,
-}
 
 /// SIFS at 2.4 GHz.
 ///
@@ -55,11 +44,11 @@ const BLOCK_ACK_OCTETS: u32 = 32;
 /// SOURCE: IEEE Std 802.11-2020 10.6.6.5.2 (a control response goes at a
 /// basic rate of the eliciting frame's modulation class), 15.4.3 and 17.4.3
 /// (TXTIME).
-pub fn response_micros(rate: PhyRate, response: Response) -> Option<u32> {
+pub fn response_micros(rate: PhyRate, response: TxResponse) -> Option<u32> {
     let octets = match response {
-        Response::None => return Some(0),
-        Response::Ack => ACK_OCTETS,
-        Response::BlockAck => BLOCK_ACK_OCTETS,
+        TxResponse::None => return Some(0),
+        TxResponse::Ack => ACK_OCTETS,
+        TxResponse::BlockAck => BLOCK_ACK_OCTETS,
     };
     let basic = match rate {
         PhyRate::Legacy(rate) if !rate.is_ofdm() => LegacyRate::Dsss1M,
@@ -72,7 +61,7 @@ pub fn response_micros(rate: PhyRate, response: Response) -> Option<u32> {
 }
 
 /// One transmission of `psdu_octets` at `rate` and its response.
-pub fn transmission_micros(rate: PhyRate, psdu_octets: u32, response: Response) -> Option<u32> {
+pub fn transmission_micros(rate: PhyRate, psdu_octets: u32, response: TxResponse) -> Option<u32> {
     micros(rate.max_ppdu_duration(psdu_octets)?)?.checked_add(response_micros(rate, response)?)
 }
 
@@ -93,7 +82,8 @@ const fn estimate(micros: Option<u32>) -> TxEstimate {
 }
 
 /// What a single's publication of `psdu_octets` cost, by its `stage` and
-/// its outcome: its transmissions at the stage's rate, each with its Ack.
+/// its outcome: its transmissions at the stage's rate, each with the
+/// response the stage solicits.
 pub fn single_cost<K, A, D>(
     stage: &TxStage<PortRate<'_, K>>,
     psdu_octets: u32,
@@ -122,7 +112,7 @@ pub fn single_cost<K, A, D>(
             cost.add(estimate(transmission_micros(
                 rate,
                 psdu_octets,
-                Response::Ack,
+                stage.response,
             )))
         },
     )
@@ -148,7 +138,7 @@ pub fn aggregate_cost<B, D>(psdu_octets: u32, outcome: &AggregateOutcome<B, D>) 
         | TxOutcome::Withdrawn(_) => return TxEstimate::NONE,
         TxOutcome::Indeterminate(_) => return TxEstimate::Unknown,
     };
-    let once = transmission_micros(air.rate, psdu_octets, Response::BlockAck);
+    let once = transmission_micros(air.rate, psdu_octets, TxResponse::BlockAck);
     estimate(once.and_then(|micros| micros.checked_mul(u32::from(air.transmissions.get()))))
 }
 

@@ -339,32 +339,6 @@ limits; `Rearmable`, the re-arm's), their constructors private to it, and
   `HW_RST_WIFIMAC_AFTER_STOP_REQUEST_20261119`,
   `HW_RST_WIFIMAC_RUNNING_RX_20261119`).
 
-The HAL's transmit chain (`radio::ieee80211::dma::transmit`) makes three
-release proofs, one for each of its ends, each a `Released::assume` for
-every lent seat with its own observation. A chain is named by its key `K`,
-whose one table and one idle (`TxChainIdle<K>`) `TxTable::claim` gives
-once. Every right goes by value: a start takes the chain's idle and the
-queue's idle right (`TxIdle<Q>`, one a queue an opening) and gives the busy
-right of its queue and chain (`TxBusy<Q, K>`); an end takes it and gives
-the idles back, or the busy right where it released nothing. The detach
-after a taken completion with ENABLE and VALID read clear
-(`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and the vendor's abort that
-found VALID set (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`) take only
-that right, so a right of another chain or queue does not build. The
-reset's end is lent the whole transmit part of the MAC block's reset after
-a stop (`TxStopReset`, before its split), which ended the chain of every
-queue (`HW_WIFIMAC_RESET_TX_CHAIN_UNCHANGED_20261118`,
-`HW_WIFIMAC_STOP_RESET_TX_CHAIN_UNCHANGED_20261220`): it asks for no
-pairing of the chain with a queue. What no type holds is named at each
-site: that the rights and the reset are of the MAC's present opening, on
-the receive side as well; the proof of "down" a start takes holds it.
-
-- `unsafe trait TxChainKey`, the chain key's claim of its one table. Its
-  one `unsafe impl` is the one `tx_chain!` writes over its own
-  `dma_static!` place, which nothing outside the expansion names; the
-  expansion builds in a crate that forbids `unsafe`, where a hand-written
-  `unsafe impl TxChainKey` does not (HAL `tests/ui/tx_chain_key_under_forbid.rs`).
-
 `oer-portable-memory::Occupied` is a place that holds a value, the handle a
 filling of `&mut MaybeUninit<T>` gives: three sites, its two dereferences
 and the read of `vacate`, which gives the value and the empty place back.
@@ -597,22 +571,6 @@ CPU and DMA geometry without borrowing the retained owner. Its safe `link`,
 calling `placed`/`placed_link`; private table/slot/region constructors take
 typed starting addresses. Fixed type geometry is checked in const blocks;
 dynamic refusal is `ProjectionError`.
-
-`PinnedDmaTxPool` retains each slot's contiguous headroom, frame and trailer
-bytes beside its CPU ownership metadata. Affine leases and atomic state
-transitions govern publication and return. A radio lease exposes only those
-bytes to DMA; its owner must prove hardware quiescence before release.
-Counting claimed slots observes ownership state and grants no release authority.
-
-`PlacedTxPool` validates each byte region before pinning the pool. The memory
-crate exposes only the slots' location observations, without access or
-lifetime authority. Each `PlacedTxLease` carries its checked immutable DMA
-region, and permits mutation of bytes through the stable-region loan without
-allowing replacement of its backing. `PlacedBacking::dma_region` only returns
-that cached proof without width, emptiness or containment admission.
-A rejected A-MPDU backing insertion returns the last slot and clears its
-metadata before reporting refusal; an empty region follows the same LIFO
-release path.
 
 Its `memory::dma_static` module holds the placement constructor:
 `DmaStatic::placed`, `unsafe` and called only by the `dma_static!` macro,

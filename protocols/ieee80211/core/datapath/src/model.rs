@@ -151,3 +151,15 @@ pub(crate) fn running_on<L: Records, const P: usize, T>(
         core::task::Poll::Pending => panic!("an installation's mint performs no async operation"),
     }
 }
+
+/// The tests' source of the backoff draws: every draw has every bit set,
+/// so each start's backoff is its window's whole CW (2^e - 1), which shows
+/// the window the start contended in.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FixedDraws;
+
+impl oer_protocols_ieee80211_contracts_port::BackoffSource for FixedDraws {
+    fn draw(&mut self) -> oer_protocols_ieee80211_contracts_port::BackoffDraw {
+        oer_protocols_ieee80211_contracts_port::BackoffDraw(u32::MAX)
+    }
+}

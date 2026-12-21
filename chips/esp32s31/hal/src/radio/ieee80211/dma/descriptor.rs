@@ -211,23 +211,6 @@ impl TxDescriptor {
         self.0.next().read().address()
     }
 
-    /// Writes address/link first and publishes the ownership word last.
-    #[inline]
-    pub(crate) fn publish_owned(
-        &self,
-        word0: WifiTxDmaDescriptorControl,
-        buffer: DmaWindowAddress,
-        next: Option<DmaRef<WifiTxDmaDescriptor>>,
-    ) {
-        self.0
-            .buffer()
-            .write(WifiTxDmaDescriptorBuffer::ZERO.with_address(buffer));
-        self.0
-            .next()
-            .write(WifiTxDmaDescriptorNext::ZERO.with_address(next));
-        self.0.control().write(word0);
-    }
-
     /// Returns all three words to zero: no buffer, no link, not owned.
     #[inline]
     pub(crate) fn clear(&self) {
@@ -331,30 +314,6 @@ pub const fn rx_landed_word(
         },
         None => panic!("a modelled capacity fits the size field"),
     }
-}
-
-/// Fresh single-node TX storage word: `TX_OWNED` and `TX_LAST` set, bit 29
-/// clear.
-///
-/// `capacity` is the complete DMA-visible allocation, the size field.
-/// `transfer_length` is the populated source range, the length field. A live
-/// vendor q0 observation confirms that TX retains the same
-/// capacity/used-length distinction as RX.
-pub const fn tx_owned_word(
-    capacity: u32,
-    transfer_length: u32,
-) -> Option<WifiTxDmaDescriptorControl> {
-    let Some(capacity) = capacity_field(capacity) else {
-        return None;
-    };
-    let Some(length) = field(transfer_length) else {
-        return None;
-    };
-    if transfer_length == 0 || transfer_length > capacity.get() as u32 {
-        return None;
-    }
-    let word0 = WifiTxDmaDescriptorControl::ZERO.with_size(capacity);
-    Some(word0.with_length(length).with_tx_last().with_tx_owned())
 }
 
 #[cfg(test)]

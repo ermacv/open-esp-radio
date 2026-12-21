@@ -477,11 +477,11 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // waits, the PHY record's searches, the counters, the stop, the level's
     // restart) and their seven answers: the two snapshots share their page.
     assert_eq!(shared.len(), 15);
-    // Each side's own: the sender four endpoints and four answers, the
-    // receiver ten and nine (the hand-over's, the take-down's, the warm
+    // Each side's own: the sender five endpoints and five answers (the
+    // keyed run's among them), the receiver ten and nine (the hand-over's, the take-down's, the warm
     // reset's, the restore fields' and the last pass's among them; the
     // power words answer with the page).
-    assert_eq!(sender.len(), 15 + 8);
+    assert_eq!(sender.len(), 15 + 10);
     assert_eq!(receiver.len(), 15 + 21);
 }
 

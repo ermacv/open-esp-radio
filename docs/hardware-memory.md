@@ -225,16 +225,15 @@ The generator emits, in the chip's PAC (`generated.rs`):
   panics), the shape `prefix.rs` already follows by hand; a byte layout
   with CPU-written fields also gets a writer over `&mut [u8; N]` with typed
   setters;
-- the placement as constants the HAL checks against (`StableDmaRange`,
-  `placement.rs`).
+- the placement as constants the HAL checks against (`placement.rs`).
 
 The PAC supplies layout types and accessors. Ordering, fences and the
 CPU/hardware ownership protocol belong to the HAL.
 
 ### 2. Protocol: the HAL
 
-Hand-written and typed, as in the receive ring (`receive.rs`) and the TX
-storage: the custody of each buffer (held or lent, the arena's), the
+Hand-written and typed, as in the receive ring (`receive.rs`) and the
+transmit installation (`transmit.rs`): the custody of each buffer (held or lent, the arena's), the
 publication order (buffer address, then `CONTROL` with `OWNER = 1`, a fence,
 the doorbell), the proofs of the start and the stop (`WalkerStart`,
 `WalkerEnabled`, `WalkerEdge`, `StopRequested`, `MacStopReset`), the reserved
@@ -257,31 +256,18 @@ uses `--orphan-handling=error`, so a mistyped section name cannot leave a
 static unplaced. A storage that publishes its own addresses
 binds from a `Placed` value: the receive ring's descriptor table is
 projected once (`RxTable::place`) and its buffers are an arena over a placed
-static (`arena!` over `dma_static!`); the TX storage pins only placed storage
-(`TxDmaStorage::pin`). Host models use `Placed::host` (test support).
-`DmaSpace` and `StableDmaRange` stay. The run-time window checks and the
+static (`arena!` over `dma_static!`); the transmit installation claims only
+a placed place (`TxInstallation::claim`). Host models use `Placed::host`
+(test support). `DmaSpace` stays. The run-time window checks and the
 firmware placement warning's DMA rules are gone: the link proves what they
 checked. `cargo fw` refuses an image that enables `test-support`.
 
-TX prepare and start authorities carry `DmaRef<WifiTxDmaDescriptor>` through
-the chip-independent `PreparedTxDma<Address>` and `HardwareOwnedTxDma<Address>`
-traits. `Placed` supplies a stable range whose extent comes from its complete
-allocation; descriptor and buffer ranges are checked subranges of it. The
-range proof retains the storage lifetime without holding a Rust reference
-that would alias the owner's mutable borrow. Only the final PAC register
-publication extracts the descriptor address bits.
-
-A transmit pool is placed the same way: `PlacedTxPool::pin` takes a
-`Placed<PinnedDmaTxPool>`, and its radio leases are `PlacedTxLease`s. The
-sealed `PlacedBacking` marks them, and the pool's wrappers around them, as
-buffers in the DMA window; the A-MPDU retention takes only `PlacedBacking`s and
-publishes their addresses without a window check. The ordinary descriptor
-(`TxDmaStorage`) holds no buffer of its own: it attaches one `PlacedBacking`
-while free and publishes that lease's address. The S31 Wi-Fi port writes
-every MPDU and aggregate subframe into one placed pool and publishes it
-through its queue's descriptor or an aggregate chain. A buffer lent from outside
-placed storage has no source yet; it returns as a loan type, checked once where
-the loan is made, with the first such buffer.
+A transmit buffer is memory the MAC only reads: it has no custody. The
+transmit installation (`dma::transmit`) holds its buffers and descriptors in
+one placed place; the port's transmit device lays a frame in a buffer, starts
+its queue with the buffer's first descriptor and takes the queue's right back
+at its completion or its abort. Only the final PAC register publication
+extracts the descriptor address bits.
 
 ## Where each DMA concern lives
 
@@ -297,9 +283,8 @@ Wi-Fi DMA splits by what each part answers:
 
 The ring and its storage stay in the HAL: safe code there, such as `commit`,
 `validate_live_ring` and the ring's cursor, is what proves that hardware
-released a buffer, so it stays with the owner of the block's registers. The
-`oer-portable-memory` contracts `PreparedTxDma` and `HardwareOwnedTxDma` state
-that obligation and leave it to that owner. An RX buffer stays beside the ring
+released a buffer, so it stays with the owner of the block's registers. An
+RX buffer stays beside the ring
 for the same reason: reading it needs the ring's proof.
 
 REGDMA is a different block: it saves and restores registers around sleep. It

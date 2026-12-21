@@ -24,7 +24,7 @@ use crate::life::{PortBase, RadioPort};
 use crate::receive::ReceivePort;
 use crate::{
     AmpduRate, GateOpen, Ieee80211Instant, InterfaceRole, Protection, StationHe, SupportedBlockAck,
-    SupportedEdca, TbttEvent, TxTypes,
+    TbttEvent, TxTypes,
 };
 
 /// The brand of one installation, invariant in `'id`.
@@ -295,9 +295,7 @@ impl<K> Clone for AggregatePpdu<'_, K> {
 impl<K> Copy for AggregatePpdu<'_, K> {}
 
 /// A write of values: it carries no right.
-pub enum ValueCommand<K> {
-    /// Set the station's EDCA parameters.
-    SetEdca(SupportedEdca<K>),
+pub enum ValueCommand {
     /// Set the BSS color.
     SetBssColor(oer_protocols_ieee80211_wire::he::BssColor),
     /// Set the station's HE state.
@@ -426,7 +424,7 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     /// Write values. A value written holds until the radio's stop, which
     /// leaves every value as it was before the start: the next run starts
     /// from none of the last one's.
-    fn set_values(&mut self, values: ValueCommand<Self::Caps>);
+    fn set_values(&mut self, values: ValueCommand);
 }
 
 /// What wakes the radio's level task: the port's facts and the instant

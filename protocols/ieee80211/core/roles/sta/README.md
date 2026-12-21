@@ -219,7 +219,14 @@ Module map:
   `Station::eapol`, management frames to `Station::receive`. The station
   holds and releases the link's data (`LinkAction::Hold`/`Release`: key
   confirmation, sleep, absences), tells each transmit agreement's change
-  and asks for the link back once it leaves (`LinkAction::Return`); the
+  and each EDCA set the access point's beacons announce
+  (`LinkAction::Edca`: the link goes with the association's set, checked
+  where it entered, `SupportedEdca::received`: a window past the
+  interface's largest is taken as that largest; a set that contradicts
+  itself, or an AIFSN or a TXOP limit past the interface's, fails the
+  association, `StaDisconnectReason::UnsupportedEdca`, and in a beacon
+  leaves the set in force), and asks for the link back once it
+  leaves (`LinkAction::Return`); the
   holder returns it (`LinkReturn`, `Station::link_returned`), which the
   station numbers on from. `Station::poll_link` gives the hand-over, hold,
   release and return the holder applies right after an input; every

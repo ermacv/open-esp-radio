@@ -12,7 +12,7 @@
 //! the probe draws no backoff.
 use super::amsdu::AmsduParts;
 use super::amsdu::{RoundStop, at};
-use super::transmit::{ORDINARY_SLOT, TIMEOUT, await_completion, start, tx_phase};
+use super::transmit::tx_phase;
 use super::*;
 use crate::case_c::{CASES, Case, TEMPORAL_KEY, byte, order, protected_byte};
 use oer_portable_aes_software::SoftwareAes128;
@@ -36,8 +36,7 @@ pub(super) async fn series(
     cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
 ) -> Result<(), RoundStop> {
     let AmsduParts {
-        frames,
-        ordinary,
+        sender,
         station,
         peer,
         rounds,
@@ -46,29 +45,18 @@ pub(super) async fn series(
         let case = Case::Provenance700;
         let counter = case.counter(hello);
         let stop = at(hello, case);
-        let lease = frames
-            .lease_frame(ORDINARY_SLOT, case.length(), |offset| {
+        sender
+            .frame(access, timer, case.length(), |offset| {
                 byte(case, station, peer, counter, offset)
             })
-            .map_err(&stop)?;
-        start(
-            access,
-            ordinary,
-            lease,
-            case.length(),
-            frames.air(service::Rate::Ofdm6M),
-            TIMEOUT,
-        )
-        .map_err(&stop)?;
-        await_completion(access, ordinary, timer)
             .await
             .map_err(&stop)?;
     }
     let association = CcmpAssociation::new(Spp::NotNegotiated);
     let key = Ccmp128Key::new(&TEMPORAL_KEY);
     let mut engine = SoftwareAes128;
-    // The sealed frame, kept for its one publication (a payload the frame
-    // pool copies into its slot).
+    // The sealed frame, kept for its one publication (a payload the book's
+    // lay copies into its buffer).
     let mut sealed = [0_u8; LONGEST];
     let mut ends: [Ends; CASES.len()] = [[0; 4]; CASES.len()];
     let mut pn = 0_u64;
@@ -92,27 +80,16 @@ pub(super) async fn series(
                 continue;
             }
             let frame: &[u8] = frame;
-            let lease = frames
-                .lease_frame(ORDINARY_SLOT, length, |offset| {
+            let ended = sender
+                .frame(access, timer, length, |offset| {
                     frame.get(offset).copied().unwrap_or(0)
                 })
-                .map_err(&stop)?;
-            start(
-                access,
-                ordinary,
-                lease,
-                length,
-                frames.air(service::Rate::Ofdm6M),
-                TIMEOUT,
-            )
-            .map_err(&stop)?;
-            let ended = await_completion(access, ordinary, timer)
                 .await
                 .map_err(&stop)?;
             if let Some(cell) = ends.get_mut(at).and_then(|row| {
-                row.get_mut(match ended.status {
-                    0 => 0,
-                    5 => 1,
+                row.get_mut(match ended {
+                    service::FrameEnd::Acknowledged => 0,
+                    service::FrameEnd::AckTimeout => 1,
                     _ => 2,
                 })
             }) {

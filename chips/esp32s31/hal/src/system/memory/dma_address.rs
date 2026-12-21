@@ -78,40 +78,7 @@ pub(crate) struct PlacementProjection {
     base: u32,
 }
 
-/// A pinned pool's projection: the pool and each buffer's placed region, or
-/// the refusal with the placement whole.
-type PoolRegions<const F: usize, const H: usize, const T: usize, const N: usize, P> = Result<
-    (
-        &'static mut oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-        [PlacedRegion; N],
-    ),
-    (
-        ProjectionError,
-        crate::system::memory::dma_static::Placed<
-            oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-        >,
-    ),
->;
-
 impl PlacementProjection {
-    /// Consume the only placement authority; callers cannot supply an address.
-    pub(crate) fn take<S: crate::radio::ieee80211::dma::space::DmaSpace, T>(
-        placed: crate::system::memory::dma_static::Placed<T>,
-    ) -> Result<
-        (&'static mut T, Self),
-        (
-            ProjectionError,
-            crate::system::memory::dma_static::Placed<T>,
-        ),
-    > {
-        let Some(base) = S::address(placed.as_ref(), core::ptr::from_ref(placed.as_ref())) else {
-            return Err((ProjectionError::AddressWidth, placed));
-        };
-        let storage = placed.into_inner();
-        let geometry = Self::from_storage(storage, base);
-        Ok((storage, geometry))
-    }
-
     fn from_storage<T>(storage: &T, base: u32) -> Self {
         Self {
             root: core::ptr::from_ref(storage).addr(),
@@ -203,42 +170,6 @@ impl PlacementProjection {
         PlacedRegion::new(start, len).ok_or(ProjectionError::AddressWidth)
     }
 
-    pub(crate) fn pool_regions<
-        const F: usize,
-        const H: usize,
-        const T: usize,
-        const N: usize,
-        P: oer_portable_memory::DmaReadPrepare,
-    >(
-        placed: crate::system::memory::dma_static::Placed<
-            oer_portable_memory::PinnedDmaTxPool<F, H, T, N, P>,
-        >,
-    ) -> PoolRegions<F, H, T, N, P> {
-        const {
-            if !(F + H + T > 0 && F + H + T <= u32::MAX as usize) {
-                panic!("build-time check: F + H + T > 0 && F + H + T <= u32::MAX as usize")
-            };
-        }
-        #[cfg(target_arch = "riscv32")]
-        type Space = crate::radio::ieee80211::dma::space::ChipDma;
-        #[cfg(not(target_arch = "riscv32"))]
-        type Space = crate::radio::ieee80211::dma::space::HostDma;
-        Self::try_with::<Space, _, _>(placed, |storage, projection| {
-            let whole = projection.checked_region(
-                projection.root,
-                projection.bytes,
-                align_of_val(storage),
-            )?;
-            let mut regions = [whole; N];
-            for (region, (pointer, bytes)) in
-                regions.iter_mut().zip(storage.dma_storage_locations())
-            {
-                *region = projection.checked_region(pointer.addr(), bytes, 1)?;
-            }
-            Ok(regions)
-        })
-    }
-
     pub(crate) fn link<L: DmaLayout>(&self, field: &L) -> Result<DmaRef<L>, ProjectionError> {
         self.link_at::<L>(core::ptr::from_ref(field).addr())
     }
@@ -288,20 +219,6 @@ impl PlacementProjection {
     pub(crate) fn region(&self, bytes: &[u8]) -> Result<PlacedRegion, ProjectionError> {
         self.checked_region(bytes.as_ptr().addr(), bytes.len(), 1)
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn model_region(len: usize) -> Result<PlacedRegion, ProjectionError> {
-    let len = u32::try_from(len).map_err(|_| ProjectionError::AddressWidth)?;
-    let base = crate::radio::ieee80211::dma::space::HOST_ARENA_BASE;
-    base.checked_add(len).ok_or(ProjectionError::AddressWidth)?;
-    #[expect(
-        unsafe_code,
-        reason = "synthetic host identities are never dereferenced"
-    )]
-    // SAFETY: the model compares this address only; no DMA actor exists.
-    let start = unsafe { placed(base) };
-    PlacedRegion::new(start, len).ok_or(ProjectionError::AddressWidth)
 }
 
 /// The DMA addresses of `len` `L`s laid out back to back in placed storage:

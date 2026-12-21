@@ -55,6 +55,7 @@ use oer_portable_receive_keeper::{Down, Ends, Place, Served, Stop};
 mod mac;
 mod port;
 mod ring;
+pub mod transmit;
 pub use mac::{MacEvents, MacRaise, MacSeen, mac_hand_over, wifi_interrupt};
 pub use port::{AtRest, KeeperParts, Receive, Running, Stopped};
 pub use ring::{HalRing, RingWords};

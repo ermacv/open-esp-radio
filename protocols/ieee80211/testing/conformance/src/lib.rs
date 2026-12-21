@@ -34,12 +34,12 @@ use std::vec::Vec;
 
 use oer_portable_time::Instant;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, EdcaParameterSet,
-    GateClosed, GateIs, GateNow, GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout,
-    InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands,
-    PortBase, PortSink, PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow,
-    RulePlace, StartPoll, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
-    Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, ValueCommand,
+    AccessPoint, AgreementIs, AgreementNow, AgreementPlace, ControlCommands, GateClosed, GateIs,
+    GateNow, GatePort, GroupIs, GroupNow, GroupPlace, InterfaceLayout, InterfaceRights,
+    InterfaceRole, KeyIs, KeyNow, KeyPlace, Layout, LayoutRights, LinkCommands, PortBase, PortSink,
+    PortWake, RadioLayout, RadioPort, RetunePoll, Round, RuleIs, RuleNow, RulePlace, StartPoll,
+    Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight, Stopped, TbttEvent,
+    TransmitGate, TxFacts, ValueCommand,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -432,9 +432,6 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     let agreements = home(agreements, "every agreement's slot is back");
     // The values the run writes are its own: the stop takes them back to
     // what they were before the start.
-    harness.port().set_values(ValueCommand::SetEdca(
-        SupportedEdca::new(EdcaParameterSet::STANDARD_DEFAULT).expect("the standard EDCA fits"),
-    ));
     harness.port().set_values(ValueCommand::SetBssColor(
         oer_protocols_ieee80211_wire::he::BssColor::new(5).expect("a BSS color"),
     ));

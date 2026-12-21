@@ -12,14 +12,17 @@ fn table_retains_both_bytes_and_vendor_rate_remap() {
         alternate: -(rate as i8),
     });
     let table = MacTxPowerTable::new(entries);
+    let code = |value: u32| oer_portable_bounded::bits::U32::<5>::new(value).expect("a code");
     assert_eq!(
-        table.pair(42),
-        Some(MacTxPowerPair {
-            primary: 42,
-            alternate: -42
-        })
+        table.at(code(25)),
+        MacTxPowerPair {
+            primary: 25,
+            alternate: -25
+        }
     );
-    assert_eq!(table.pair(43), None);
+    assert_eq!(table.at(code(26)).primary, 16);
+    assert_eq!(table.at(code(31)).primary, 21);
+    assert_eq!(table.at(code(0)).primary, 0);
     assert_eq!(table.primary::<25>(), 25);
     assert_eq!(table.primary::<26>(), 16);
     assert_eq!(table.primary::<52>(), 42);

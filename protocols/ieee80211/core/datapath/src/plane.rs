@@ -32,8 +32,9 @@
 //! pick; each next record joins while it is of the head's TID and link,
 //! inside the window and within the bound. A head of an ended link is
 //! withdrawn, left behind; a head whose MSDU outlived its access
-//! category's lifetime is withdrawn expired. [`DataPlane::completed`]
-//! settles the first chain that ended: a frame acknowledged is delivered;
+//! category's lifetime is withdrawn expired; a head whose plan is shorter
+//! now than its single transmissions is withdrawn at its retry limit. The
+//! engine's settlement (`DataPlane::completed`, the crate's own) settles the first chain that ended: a frame acknowledged is delivered;
 //! a missing one is dropped once its MSDU's lifetime ran out, or its
 //! aggregates the agreement's attempts, or its single transmissions its
 //! plan's, and kept where it lies otherwise, with the same sequence and
@@ -51,8 +52,8 @@ use crate::engine::ACCESS_POINT;
 use crate::events::DataEvent;
 use crate::numbers::{TxKey, TxNumbers};
 use crate::record::{
-    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, Settling, SinglePlan, expired, settle_one,
-    subframe, withdraw_named,
+    AggregatePlan, Ended, EngineTx, Frame, LinkSerial, NextWindow, Settling, SinglePlan, expired,
+    settle_one, subframe, withdraw_named,
 };
 use core::marker::PhantomData;
 use oer_portable_bounded::Length;
@@ -60,9 +61,10 @@ use oer_portable_events::EventSink;
 use oer_portable_time::Instant;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateOutcome, AggregatePpdu, AmpduRate, EdcaParameterSet, GateOpen, Joins, MpduLength,
-    NoBuffer, PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd,
-    SingleOutcome, SingleResponse, Station, TxOutcome,
+    AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, Contention, GateOpen,
+    Ieee80211Capabilities, Joins, MpduLength, NoBuffer, PhyRate, PortRate, Ppdu, Publish,
+    Published, RemainingLifetime, RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse,
+    Station, SupportedEdca, TxOutcome, TxResponse, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -193,14 +195,14 @@ impl Withdrawn {
 }
 
 /// One link's data state, which the plane holds while it is linked
-/// ([`DataPlane::link`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DataLink {
+/// ([`DataPlane::link`]), of a port whose capabilities are `K`.
+pub struct DataLink<K> {
     /// The prefix of every data MPDU of the association.
     pub header: StaDataHeaderTemplate,
-    /// The link's EDCA set, the one the port's queues contend with: the
-    /// access categories it closes, and how long an MSDU of each lives.
-    pub edca: EdcaParameterSet,
+    /// The link's EDCA set, the one its chains contend with: each access
+    /// category's AIFSN, window and TXOP limit, the categories it closes,
+    /// and how long an MSDU of each lives. `K` applies every record of it.
+    pub edca: SupportedEdca<K>,
     /// How often a frame a BlockAck missed is retried; `None` for a link
     /// without transmit agreements, whose frames never aggregate.
     pub retry: Option<AggregateRetry>,
@@ -213,11 +215,59 @@ pub struct DataLink {
     /// ([`ProtectionPolicy::every_he_txop_protection`](oer_protocols_ieee80211_core_upper_mac::ProtectionPolicy::every_he_txop_protection)).
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
 }
-/// Whether the plane holds a link, and the link's parameters.
-#[derive(Debug)]
-enum Linkage {
+
+impl<K> Clone for DataLink<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for DataLink<K> {}
+impl<K> PartialEq for DataLink<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.header == other.header
+            && self.edca == other.edca
+            && self.retry == other.retry
+            && self.ht == other.ht
+            && self.windows == other.windows
+            && self.protection == other.protection
+    }
+}
+impl<K> Eq for DataLink<K> {}
+impl<K> core::fmt::Debug for DataLink<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DataLink")
+            .field("header", &self.header)
+            .field("edca", &self.edca)
+            .field("retry", &self.retry)
+            .field("ht", &self.ht)
+            .field("windows", &self.windows)
+            .field("protection", &self.protection)
+            .finish()
+    }
+}
+
+/// Whether the plane holds a link: the link's parameters and each access
+/// category's contention window, the exponent its next start draws in
+/// (IEEE Std 802.11-2020, 10.23.2.2).
+enum Linkage<K> {
     Unlinked,
-    Linked(DataLink),
+    Linked {
+        link: DataLink<K>,
+        windows: ByCategory<WindowExponent<K>>,
+    },
+}
+
+impl<K> core::fmt::Debug for Linkage<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unlinked => f.write_str("Unlinked"),
+            Self::Linked { link, windows } => f
+                .debug_struct("Linked")
+                .field("link", link)
+                .field("windows", windows)
+                .finish(),
+        }
+    }
 }
 
 /// The port's A-MPDU limits at the rate the aggregate rate selection
@@ -434,10 +484,10 @@ pub struct Offered<'f> {
 }
 
 /// The connected station's data plane: plain data of its link, the
-/// aggregate rate's bounds and each TID's next number. The port holds the
-/// frames.
-pub struct DataPlane {
-    linkage: Linkage,
+/// aggregate rate's bounds and each TID's next number, of a port whose
+/// capabilities are `K`. The port holds the frames.
+pub struct DataPlane<K> {
+    linkage: Linkage<K>,
     /// The generation of the current link, which each record carries.
     generation: LinkSerial,
     /// The port's A-MPDU limits at the aggregate rate.
@@ -449,13 +499,13 @@ pub struct DataPlane {
     next: [Option<SequenceNumber>; 8],
 }
 
-impl Default for DataPlane {
+impl<K: Ieee80211Capabilities> Default for DataPlane<K> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl DataPlane {
+impl<K: Ieee80211Capabilities> DataPlane<K> {
     /// The plane of no link.
     pub const fn new() -> Self {
         Self {
@@ -468,23 +518,23 @@ impl DataPlane {
     }
 
     /// The link, when the plane holds one.
-    pub(crate) const fn current(&self) -> Option<&DataLink> {
+    pub(crate) const fn current(&self) -> Option<&DataLink<K>> {
         match &self.linkage {
-            Linkage::Linked(link) => Some(link),
+            Linkage::Linked { link, .. } => Some(link),
             Linkage::Unlinked => None,
         }
     }
 
     /// The link to change, when the plane holds one.
-    const fn current_mut(&mut self) -> Option<&mut DataLink> {
+    const fn current_mut(&mut self) -> Option<&mut DataLink<K>> {
         match &mut self.linkage {
-            Linkage::Linked(link) => Some(link),
+            Linkage::Linked { link, .. } => Some(link),
             Linkage::Unlinked => None,
         }
     }
 
     /// The link `record` was laid for, when it still holds.
-    fn link_of(&self, record: &Frame<1>) -> Option<&DataLink> {
+    fn link_of(&self, record: &Frame<1>) -> Option<&DataLink<K>> {
         self.current().filter(|_| record.link == self.generation)
     }
 
@@ -508,7 +558,7 @@ impl DataPlane {
 
     /// Whether the plane holds a link.
     pub const fn is_connected(&self) -> bool {
-        matches!(self.linkage, Linkage::Linked(_))
+        matches!(self.linkage, Linkage::Linked { .. })
     }
 
     /// The TID an MSDU of user priority `priority` goes in on the plane's
@@ -517,7 +567,7 @@ impl DataPlane {
     pub fn tid(&self, priority: WmmUserPriority) -> Option<WmmUserPriority> {
         let link = self.current()?;
         if link.header.peer_qos() == PeerQos::Qos {
-            AcAdmission::from_edca(link.edca.wmm()).admitted_user_priority(priority)
+            AcAdmission::from_edca(link.edca.get().wmm()).admitted_user_priority(priority)
         } else {
             Some(WmmUserPriority::UP0)
         }
@@ -548,12 +598,41 @@ impl DataPlane {
     /// ([`Self::aggregate_rate`]), and every frame laid before it is of an
     /// ended link. Its caller links the station's one peer when it is
     /// free, and ends the link ([`Self::stop`]) before it frees the peer.
-    pub fn link(&mut self, link: DataLink) {
+    /// Each access category's window starts at its ECWmin.
+    pub fn link(&mut self, link: DataLink<K>) {
         self.generation = self.generation.next();
         self.rate = None;
         self.limits = [None; 8];
         self.next = [None; 8];
-        self.linkage = Linkage::Linked(link);
+        let windows = ByCategory::from_fn(|category| link.edca.least(category));
+        self.linkage = Linkage::Linked { link, windows };
+    }
+
+    /// The link's EDCA set is `edca` from now on: the access point's
+    /// beacons announced it. Each access category's window is held inside
+    /// its new bounds; a chain on the air keeps the contention it started
+    /// with, and the next start contends by the new set. Without a link
+    /// there is nothing to change: the next link brings its own set.
+    pub fn edca(&mut self, edca: SupportedEdca<K>) {
+        let Linkage::Linked { link, windows } = &mut self.linkage else {
+            return;
+        };
+        link.edca = edca;
+        for (category, window) in windows.each_mut() {
+            *window = edca.within(category, *window);
+        }
+    }
+
+    /// The window of `category` after a chain of it ended as `next` says.
+    fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
+        let Linkage::Linked { link, windows } = &mut self.linkage else {
+            return;
+        };
+        let window = windows.at_mut(category);
+        *window = match next {
+            NextWindow::Least => link.edca.least(category),
+            NextWindow::Widened => link.edca.widened(category, *window),
+        };
     }
 
     /// End the link: every frame the port holds of it on a free hardware
@@ -713,7 +792,7 @@ impl DataPlane {
         // The final priority names the frame's TID, its sequence space and
         // its access category; a non-QoS link has one queue, best effort.
         let tid = if header.peer_qos() == PeerQos::Qos {
-            match AcAdmission::from_edca(data.edca.wmm()).admitted_user_priority(priority) {
+            match AcAdmission::from_edca(data.edca.get().wmm()).admitted_user_priority(priority) {
                 Some(tid) => tid,
                 None => return Intake::Refused(IntakeRefusal::NoAdmittedAccessCategory),
             }
@@ -811,19 +890,25 @@ impl DataPlane {
     /// again; a head whose single plan is shorter now than its
     /// transmissions is withdrawn at its retry limit. A withdrawn frame of a
     /// TID with a window moves the window past it and owes the recipient a
-    /// BlockAckReq. Whether a chain went ([`Publishing`]).
-    pub fn publish<'id, P, R, E, const BYTES: usize, const FRAMES: usize>(
+    /// BlockAckReq. A chain that goes contends by its category's AIFSN,
+    /// TXOP limit and window, its backoff drawn of `draws` as it starts.
+    /// Without a link every frame is of an ended one: each is withdrawn,
+    /// left behind, and nothing goes. Whether a chain went
+    /// ([`Publishing`]).
+    pub fn publish<'id, P, R, E, D, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         _gate: &GateOpen<'id>,
         now: Instant,
         rates: &mut R,
         events: &mut E,
+        draws: &mut D,
     ) -> Publishing
     where
-        P: EngineTx<'id, 1, BYTES, FRAMES>,
-        R: PlanRates<'id, P::Caps>,
+        P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
+        R: PlanRates<'id, K>,
         E: EventSink<DataEvent>,
+        D: BackoffSource,
     {
         let mut went = Publishing::Nothing;
         for category in WmmAccessCategory::ALL {
@@ -831,11 +916,23 @@ impl DataPlane {
             // link or an expired one withdrawn each pass, and one pass that
             // publishes.
             for _ in 0..=FRAMES {
+                // The link's set is lent for the pass: a pass's withdrawal
+                // moves the TID's window, after the publication let it go.
+                let Linkage::Linked { link, windows } = &self.linkage else {
+                    withdraw_named(port, category, |_| true, events, |_| {});
+                    break;
+                };
                 let mut publication = Publication {
                     plane: &*self,
                     rates: &mut *rates,
                     now,
                     head: Head::Asked,
+                    contention: Contending {
+                        edca: &link.edca,
+                        category,
+                        window: *windows.at(category),
+                    },
+                    draws: &mut *draws,
                     brand: PhantomData,
                 };
                 match port.publish(category, &mut publication) {
@@ -897,11 +994,11 @@ impl DataPlane {
         events: &mut E,
     ) -> Option<Ended<P::Ack, P::BlockAck, P::Denial, 1>>
     where
-        P: EngineTx<'id, 1, BYTES, FRAMES>,
+        P: EngineTx<'id, 1, BYTES, FRAMES, Caps = K>,
         P::Ack: Copy,
         P::BlockAck: Copy,
         P::Denial: Copy,
-        R: PlanRates<'id, P::Caps>,
+        R: PlanRates<'id, K>,
         E: EventSink<DataEvent>,
     {
         // With no link every record is an ended link's: it leaves before a
@@ -911,7 +1008,7 @@ impl DataPlane {
             .map_or(Settling::Unlinked, |link| Settling::Running {
                 now,
                 retry: link.retry,
-                edca: link.edca,
+                edca: link.edca.get(),
             });
         let budget = |record: &Frame<1>| {
             rates
@@ -928,6 +1025,9 @@ impl DataPlane {
             budget,
             events,
         )?;
+        // The category's window moves at its chain's end, from the set the
+        // link holds now.
+        self.contended(ended.category, ended.window);
         if let (Some((_, tid)), Some(head)) = (ended.of, ended.window_to) {
             if ended.dropped == 0 {
                 self.advance(tid, head);
@@ -1020,12 +1120,57 @@ enum Head {
 
 /// One access category's publication, asked by the port of its list's
 /// records ([`Publish`]).
-struct Publication<'p, 'r, 'id, K, R> {
-    plane: &'p DataPlane,
+struct Publication<'p, 'r, 'id, K, R, D> {
+    plane: &'p DataPlane<K>,
     rates: &'r mut R,
     now: Instant,
     head: Head,
+    /// What a chain of the category contends by.
+    contention: Contending<'p, K>,
+    /// The source the start's backoff is drawn of.
+    draws: &'r mut D,
     brand: PhantomData<fn(&'id ()) -> K>,
+}
+
+/// An access category's contention as its next start reads it: the link's
+/// set, lent, and the category's window.
+pub(crate) struct Contending<'e, K> {
+    pub(crate) edca: &'e SupportedEdca<K>,
+    pub(crate) category: WmmAccessCategory,
+    pub(crate) window: WindowExponent<K>,
+}
+
+impl<K> Clone for Contending<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for Contending<'_, K> {}
+
+impl<K: Ieee80211Capabilities> Contending<'_, K> {
+    /// The contention of one start, its backoff drawn of `draws`.
+    pub(crate) fn start(self, draws: &mut impl BackoffSource) -> Contention<K> {
+        self.edca
+            .contention(self.category, self.window, draws.draw())
+    }
+
+    /// The time the frames of a chain, `head` and then `rest`, have left
+    /// to live at `now`: the largest remaining lifetime among them, so that
+    /// a port's cut of a chain waiting on its queue takes no frame before
+    /// its own lifetime; a frame of a shorter one is dropped at the
+    /// settlement.
+    pub(crate) fn lifetime<'r, const PEERS: usize>(
+        self,
+        now: Instant,
+        head: &'r Frame<PEERS>,
+        rest: impl Iterator<Item = &'r Frame<PEERS>>,
+    ) -> RemainingLifetime {
+        let left = |frame: &Frame<PEERS>| {
+            self.edca
+                .remaining(self.category, now.saturating_duration_since(frame.admitted))
+        };
+        rest.fold(left(head), |most, frame| most.max(left(frame)))
+    }
 }
 
 /// An aggregate's frames as they join: the head's TID and link, the bound
@@ -1069,11 +1214,25 @@ impl Joining {
     }
 }
 
-impl<'id, K, R> Publish<Frame<1>, SinglePlan<'id, K>, AggregatePlan<'id, K>>
-    for Publication<'_, '_, 'id, K, R>
+impl<'id, K, R, D> Publish<Frame<1>, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
+    for Publication<'_, '_, 'id, K, R, D>
 where
+    K: Ieee80211Capabilities,
     R: PlanRates<'id, K>,
+    D: BackoffSource,
 {
+    fn contention(&mut self) -> Contention<K> {
+        self.contention.start(self.draws)
+    }
+
+    fn lifetime<'f>(
+        &mut self,
+        head: &'f Frame<1>,
+        rest: impl Iterator<Item = &'f Frame<1>>,
+    ) -> RemainingLifetime {
+        self.contention.lifetime(self.now, head, rest)
+    }
+
     fn first(
         &mut self,
         head: &Frame<1>,
@@ -1083,7 +1242,7 @@ where
             self.head = Head::EndedLink;
             return None;
         };
-        if expired(head, self.now, link.edca) {
+        if expired(head, self.now, link.edca.get()) {
             self.head = Head::Expired {
                 tid: head.tid,
                 sequence: head.sequence,
@@ -1127,7 +1286,13 @@ where
                 // nothing and the head waits; a plan shorter now than the
                 // head's single transmissions has spent them, and the head
                 // is withdrawn.
-                let Some(stage) = self.rates.single(plan)?.stage_at(head.singles) else {
+                // The station's frames go to its access point, an individual
+                // address: each solicits an Ack.
+                let Some(stage) = self
+                    .rates
+                    .single(plan)?
+                    .stage_at(head.singles, TxResponse::Ack)
+                else {
                     self.head = Head::RetryLimit {
                         tid,
                         sequence: head.sequence,

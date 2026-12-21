@@ -13,9 +13,9 @@ use oer_chips_family_radio_ieee80211_transmit_book::{
 };
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
-    Air as AirOfEnd, BlockAckReport, ByCategory, HardwareIs, InterfaceRole, NoBuffer, PortBase,
-    Publish, Published, QueueNow, SentOf, Settlement, SingleEnd, TxOutcome, TxPort, TxTypes,
-    Withdrawn,
+    Air as AirOfEnd, BlockAckReport, ByCategory, Contention, HardwareIs, Ieee80211Capabilities,
+    InterfaceRole, NoBuffer, PortBase, Publish, Published, QueueNow, SentOf, Settlement, SingleEnd,
+    TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_testing_model::StationModel;
 
@@ -87,6 +87,8 @@ struct Model<C> {
     lengths: [usize; BUFFERS],
     queues: [Queue<C>; QUEUES],
     sent: Vec<Vec<Vec<u8>>>,
+    /// Each chain's remaining lifetime as it started, in TU.
+    lifetimes: Vec<u16>,
 }
 
 impl<C> Model<C> {
@@ -96,6 +98,7 @@ impl<C> Model<C> {
             lengths: [0; BUFFERS],
             queues: core::array::from_fn(|_| Queue::Free),
             sent: Vec::new(),
+            lifetimes: Vec::new(),
         }
     }
 
@@ -201,10 +204,16 @@ impl<'d, C, S, A> Free<BUFFERS, C, S, A> for FreeView<'d, C> {
 impl<'d, C> Linked<C> for LinkedView<'d, C> {
     type OnAir = OnAirView<'d, C>;
 
-    fn start(self, chain: C) -> OnAirView<'d, C> {
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        chain: C,
+        _contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    ) -> OnAirView<'d, C> {
         let Self(model, hardware, frames) = self;
         let sent = frames.iter().map(|at| model.frame(*at)).collect();
         model.sent.push(sent);
+        model.lifetimes.push(lifetime.time_units().get());
         *hardware.slot(&mut model.queues) = Queue::OnAir(chain);
         OnAirView(PhantomData)
     }
@@ -294,13 +303,14 @@ impl<'id>
         )
     }
 
-    fn publish(
+    fn publish<K: Ieee80211Capabilities>(
         &mut self,
         queue: WmmAccessCategory,
         publication: &mut impl Publish<
             Frame<1>,
             SinglePlan<'id, ModelCaps>,
             AggregatePlan<'id, ModelCaps>,
+            K,
         >,
     ) -> Published {
         self.book.publish(queue, publication)
@@ -339,7 +349,8 @@ impl<'id>
 /// Two MSDUs laid by the plane go in one aggregate through the book and
 /// the device, their bytes the plane's MPDUs; the first acknowledged leaves
 /// the book, the second is kept, marked Retry where it lies and sent again
-/// alone, and its acknowledgement empties the book.
+/// alone, and its acknowledgement empties the book. Each chain starts with
+/// the largest remaining lifetime among its frames: the newer frame's.
 #[test]
 fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
     installed(|Installed { port: model, gate }| {
@@ -365,9 +376,13 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             max_length: 65_535,
         }));
         plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
-        let now = Instant::from_micros(1);
+        // The link's lifetime is 100 ms (100 000 µs). The first MSDU is
+        // admitted at 1 µs, the second 40 TU later; the chain starts 60 TU
+        // after the first, its retry 90 TU after it.
+        let tu = |units: u64| Instant::from_micros(1 + units * 1024);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         for tag in 1..=2 {
+            let now = tu(if tag == 1 { 0 } else { 40 });
             let mut numbers =
                 TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
             let intake = plane.intake(
@@ -388,12 +403,25 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
 
         let gate = gate.open_gate().unwrap();
         assert_eq!(
-            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
+            plane.publish(
+                &mut tx,
+                gate,
+                tu(60),
+                &mut rates,
+                &mut (),
+                &mut crate::model::FixedDraws
+            ),
             Publishing::Went
         );
         assert_eq!(tx.queue(BEST_EFFORT).hardware, HardwareIs::Sending);
         let chain = tx.book.device.sent.last().unwrap().clone();
         assert_eq!(chain.len(), 2, "one aggregate of both");
+        assert_eq!(
+            tx.book.device.lifetimes,
+            [78],
+            "the aggregate starts with its newer frame's 100 000 - 20 × 1 024 µs rounded up, \
+             not the older's 38 TU"
+        );
         for (frame, (tag, number)) in chain.iter().zip([(1, 0), (2, 1)]) {
             // A QoS data frame, its number, LLC/SNAP and the MSDU's body.
             assert_eq!(frame[0], 0x88);
@@ -407,7 +435,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         tx.book.device.end(BEST_EFFORT, 0b01);
         let mut told = Told::default();
         let settled = plane
-            .completed(&mut tx, now, &mut rates, &mut told)
+            .completed(&mut tx, tu(60), &mut rates, &mut told)
             .unwrap();
         assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
         assert_eq!(
@@ -420,7 +448,14 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
 
         // It goes again alone, marked Retry, under its own number.
         assert_eq!(
-            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
+            plane.publish(
+                &mut tx,
+                gate,
+                tu(90),
+                &mut rates,
+                &mut (),
+                &mut crate::model::FixedDraws
+            ),
             Publishing::Went
         );
         let again = tx.book.device.sent.last().unwrap().clone();
@@ -428,10 +463,15 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         assert!(retried(&again[0]));
         assert_eq!(sequence(&again[0]), 1);
         assert_eq!(again[0][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
+        assert_eq!(
+            tx.book.device.lifetimes,
+            [78, 48],
+            "its retry starts with what the frame has left: 100 000 - 50 × 1 024 µs rounded up"
+        );
 
         tx.book.device.end(BEST_EFFORT, 0b1);
         let _ = plane
-            .completed(&mut tx, now, &mut rates, &mut Told::default())
+            .completed(&mut tx, tu(90), &mut rates, &mut Told::default())
             .unwrap();
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 0, "the book is empty");
     });
@@ -468,7 +508,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
-        let mut lay = |plane: &mut DataPlane, tx: &mut _, tag: u8| {
+        let mut lay = |plane: &mut DataPlane<ModelCaps>, tx: &mut _, tag: u8| {
             let mut numbers =
                 TxNumbers::new(SequenceCounter::new(SequenceNumber::ZERO), Some(sequences));
             let intake = plane.intake(
@@ -490,7 +530,14 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         }
         let gate = gate.open_gate().unwrap();
         assert_eq!(
-            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
+            plane.publish(
+                &mut tx,
+                gate,
+                now,
+                &mut rates,
+                &mut (),
+                &mut crate::model::FixedDraws
+            ),
             Publishing::Went
         );
         let chain = tx.book.device.sent.last().unwrap().clone();
@@ -511,7 +558,14 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         assert_eq!(tx.queue(BEST_EFFORT).laid.get(), 3);
 
         assert_eq!(
-            plane.publish(&mut tx, gate, now, &mut rates, &mut ()),
+            plane.publish(
+                &mut tx,
+                gate,
+                now,
+                &mut rates,
+                &mut (),
+                &mut crate::model::FixedDraws
+            ),
             Publishing::Went
         );
         let again = tx.book.device.sent.last().unwrap().clone();

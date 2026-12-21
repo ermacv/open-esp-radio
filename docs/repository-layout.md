@@ -113,10 +113,6 @@ crate's module tree:
   Trigger frames with HE control (`trigger{.rs,/}`), and the upper MAC's
   monitor channel sequence and policy (`monitor/channels.rs`).
 
-The station's acceptance suite
-(`protocols/network/testing/model/station-suite/`) is kept beside its package;
-the station it was written for is at the tag `legacy-wifi-2026-11-20`.
-
 ## Data and supporting files
 
 - `chips/family/facts/layers/` holds family and ISA fact layers. Their

@@ -72,12 +72,13 @@ use oer_portable_time::{Duration, Instant};
 #[cfg(test)]
 use oer_protocols_ieee80211_contracts_port::KeyIs;
 use oer_protocols_ieee80211_contracts_port::{
-    AccessPoint as AccessPointRole, AgreementSlot, EdcaParameterSet, GateClosed, GateIs, GateNow,
-    GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities, InterfaceLayout, InterfaceRights,
-    InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES,
-    PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received,
-    RetryPlan, RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
-    TransmitGate, TxFacts, TxTypes, UnitHandle, Withdrawn as PortWithdrawn,
+    AccessPoint as AccessPointRole, AgreementSlot, BackoffSource, ByCategory, Contention,
+    GateClosed, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities,
+    InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace,
+    LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published,
+    RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader,
+    RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate,
+    TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -97,12 +98,12 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use crate::events::{DataEvent, DataLoss};
 use crate::numbers::{LinkSpace, TxKey, TxNumbers};
 use crate::plane::{
-    AggregateRates, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates, PpduPlan,
-    Publishing, RateLesson, TxWindow, Waits, rest_port,
+    AggregateRates, Contending, DataLink, DataPlane, Intake, IntakeRefusal, Offered, PlanRates,
+    PpduPlan, Publishing, RateLesson, TxWindow, Waits, rest_port,
 };
 use crate::queues::{QueueId, TxQueues};
 pub use crate::record::{AggregatePlan, EnginePort, EngineTx, Frame, SinglePlan};
-use crate::record::{LinkSerial, Settling, expired, settle_one, withdraw_named};
+use crate::record::{LinkSerial, NextWindow, Settling, expired, settle_one, withdraw_named};
 
 /// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
 const FCS_LEN: u16 = 4;
@@ -259,13 +260,17 @@ pub trait Told<'id> {
 }
 
 /// What one section is lent: the port, the network's end, the rate policy,
-/// the events' sink, the controller's end and the section's one instant.
-pub struct Turn<'t, P, N, R, E, C> {
+/// the events' sink, the controller's end, the source of the backoff draws
+/// and the section's one instant.
+pub struct Turn<'t, P, N, R, E, C, D> {
     pub port: &'t mut P,
     pub network: &'t mut N,
     pub rates: &'t mut R,
     pub events: &'t mut E,
     pub told: &'t mut C,
+    /// The source each chain's start draws its backoff of
+    /// ([`BackoffSource`]).
+    pub draws: &'t mut D,
     pub now: Instant,
 }
 
@@ -339,7 +344,7 @@ pub trait Form: sealed::Sealed {
     type Role: InterfaceRole;
     /// The form's transmit state, plain data, built once for the
     /// installation's life.
-    type Places<const PEERS: usize>;
+    type Places<K, const PEERS: usize>;
     /// What a linked peer's entry keeps of its link.
     type Entry<L, T>;
     /// The interface's pairwise key places as the form holds them, a place
@@ -366,7 +371,7 @@ impl sealed::Sealed for Singles {}
 
 impl Form for Aggregating {
     type Role = StationRole;
-    type Places<const PEERS: usize> = StationPlaces;
+    type Places<K, const PEERS: usize> = StationPlaces<K>;
     type Entry<L, T> = StationEntry<L>;
     type Keys<'id, T, const PEERS: usize> = StationKey<'id, T>;
     type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
@@ -377,7 +382,7 @@ impl Form for Aggregating {
 
 impl Form for Singles {
     type Role = AccessPointRole;
-    type Places<const PEERS: usize> = ApPlaces<PEERS>;
+    type Places<K, const PEERS: usize> = ApPlaces<K, PEERS>;
     type Entry<L, T> = ClientLink<L>;
     type Keys<'id, T, const PEERS: usize> = ApKeys<'id, PEERS>;
     type Rights<'id, const PEERS: usize, const GROUPS: usize, const AGREEMENTS: usize> =
@@ -389,8 +394,8 @@ impl Form for Singles {
 /// A station's link to its access point, as its controller links it: the
 /// plane's data state, the port's link its frames are laid for, and the
 /// link's transmit numbers.
-pub struct StationLink<L> {
-    pub data: DataLink,
+pub struct StationLink<K, L> {
+    pub data: DataLink<K>,
     pub port: L,
     pub numbers: TxNumbers,
 }
@@ -415,20 +420,23 @@ pub struct ClientLink<L> {
 }
 
 /// A station's transmit state: the plane.
-pub struct StationPlaces {
-    plane: DataPlane,
+pub struct StationPlaces<K> {
+    plane: DataPlane<K>,
 }
 
 /// An access point's transmit state: each client's link generation, which
-/// its frames' records carry, the last generation given, and its BSS's EDCA
-/// set, whose lifetimes its MSDUs live by.
-pub struct ApPlaces<const PEERS: usize> {
+/// its frames' records carry, the last generation given, its BSS's EDCA
+/// set, which its chains contend by and whose lifetimes its MSDUs live by,
+/// and each access category's contention window, the exponent its next
+/// start draws in (IEEE Std 802.11-2020, 10.23.2.2).
+pub struct ApPlaces<K, const PEERS: usize> {
     generations: [LinkSerial; PEERS],
     generation: LinkSerial,
-    edca: EdcaParameterSet,
+    edca: SupportedEdca<K>,
+    windows: ByCategory<WindowExponent<K>>,
 }
 
-impl<const PEERS: usize> ApPlaces<PEERS> {
+impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
     /// `peer` is linked anew: its frames laid before are of an ended link.
     fn link(&mut self, peer: Peer<PEERS>) {
         self.generation = self.generation.next();
@@ -647,7 +655,7 @@ struct Places<
     const AGREEMENTS: usize,
     const WINDOW: usize,
 > {
-    form: F::Places<PEERS>,
+    form: F::Places<P::Caps, PEERS>,
     /// The gate the controller lends: shut, open or closing.
     gate: TransmitGate<'id>,
     /// The pairwise key places, with the write that waits for the air.
@@ -682,7 +690,7 @@ impl<
     /// the group slots, the receive agreements' slots and the receive
     /// rule, the gate shut, the receive half under `policy`.
     fn new(
-        form: F::Places<PEERS>,
+        form: F::Places<P::Caps, PEERS>,
         keys: F::Keys<'id, T, PEERS>,
         groups: [GroupSlot<'id, F::Role>; GROUPS],
         agreements: [AgreementSlot<'id, F::Role>; AGREEMENTS],
@@ -872,19 +880,25 @@ pub trait Sections<
     /// Lay queued MSDUs into the port, counting each taken against the
     /// budget in `taken`: the MSDUs that left their queues (laid or
     /// refused).
-    fn fill<N: Network<M, P::Lent>, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C: Told<'id>>(
+    fn fill<
+        N: Network<M, P::Lent>,
+        R: Rates<'id, P::Caps>,
+        E: EventSink<DataEvent>,
+        C: Told<'id>,
+        D: BackoffSource,
+    >(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
         taken: &mut u8,
     ) -> u8;
 
     /// Publish each access category's list whose hardware queue is free:
     /// whether a chain went.
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing;
 
     /// The queue the next MSDU would be taken from now.
@@ -897,12 +911,13 @@ pub trait Sections<
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         _seal: Seal,
         facts: TxFacts,
         tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     );
 
     /// Write the key that waits, once nothing protected is on the air:
@@ -930,11 +945,11 @@ pub trait Sections<
     /// One receive round over the port, the form's links naming a frame's
     /// peer, as `flow` says: a stopping round takes nothing and sends back
     /// what waits.
-    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest;
 
     /// Take the next number of `peer`'s link's own space.
@@ -1089,7 +1104,7 @@ impl<
 
     /// Begin the gate's closing, when it is open: nothing new goes from
     /// now.
-    fn close_gate<N, R, E, C>(&mut self, turn: &mut Turn<'_, P, N, R, E, C>) {
+    fn close_gate<N, R, E, C, D: BackoffSource>(&mut self, turn: &mut Turn<'_, P, N, R, E, C, D>) {
         let Some(running) = self.running_mut() else {
             return;
         };
@@ -1100,9 +1115,9 @@ impl<
 
     /// The gate's closing polled through the port's sink: the closed gate,
     /// once what was on the air ended.
-    fn poll_gate<N, R, E, C: Told<'id>>(
+    fn poll_gate<N, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<GateClosed<'id>> {
         let running = self.running_mut()?;
         let GateNow::Closing(closing) = running.gate.now() else {
@@ -1158,9 +1173,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.intake(turn)
     }
@@ -1171,9 +1187,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.advance_places(turn);
         self.intake(turn)
@@ -1186,11 +1203,12 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         facts: TxFacts,
         tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.ended(Seal(()), facts, tbtt, turn);
         self.advance_places(turn);
@@ -1203,9 +1221,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
@@ -1220,9 +1239,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
@@ -1237,9 +1257,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let rest = self.receive_flowing(turn);
         // A wait the round ended (the air quiet for a key) advances.
@@ -1248,10 +1269,10 @@ where
     }
 
     /// End `peer`'s link: its queued MSDUs go home, its entry is free.
-    fn unlink<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C>(
+    fn unlink<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C, D: BackoffSource>(
         &mut self,
         peer: Peer<PEERS>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         while let Some(msdu) = self.queues.pop_peer(peer) {
             report(turn.events, || DataEvent::DataLost(DataLoss::LeftBehind));
@@ -1269,11 +1290,12 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         peer: Peer<PEERS>,
         link: EntryOf<P, F, T>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.links = self.links.wrapping_add(1);
         self.link_form(Seal(()), peer);
@@ -1296,9 +1318,9 @@ where
     /// MSDU takes no place, and the network may offer again at once what
     /// it was handed home. What it still offers at the bound stays with it,
     /// and the turn answers `Rest::Round` (`intake`).
-    fn drain<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C>(
+    fn drain<N: Network<M, P::Lent>, R, E: EventSink<DataEvent>, C, D: BackoffSource>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
         drawn: &mut usize,
     ) -> bool {
         let mut moved = false;
@@ -1329,9 +1351,9 @@ where
 
     /// A receive round of flowing data; stopped data reads nothing, the
     /// ring's units being the port's until its stop.
-    fn receive_flowing<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_flowing<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         match self.data {
             Data::Flowing => self.receive_round(Seal(()), Flow::Flowing, turn),
@@ -1346,9 +1368,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         if let Some(closed) = self.poll_gate(turn) {
             turn.told.gate_closed(closed);
@@ -1380,9 +1403,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.tell_drained(Seal(()), turn.port, turn.told);
         let mut taken = 0;
@@ -1612,9 +1636,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let engine = self.0;
         for peer in Peer::<PEERS>::every() {
@@ -1667,9 +1692,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
         engine.unlink(peer, turn);
@@ -1690,9 +1716,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
         change: impl FnOnce(&mut Linked<EntryOf<P, F, T>>),
     ) -> Rest {
         if let Some(linked) = self.engine.linked_mut(self.peer) {
@@ -1710,9 +1737,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.change(turn, |linked| linked.carrying = Carrying::Held)
     }
@@ -1723,9 +1751,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         self.change(turn, |linked| linked.carrying = Carrying::Carrying)
     }
@@ -1820,10 +1849,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
         tid: WmmUserPriority,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Result<Rest, NoSpace> {
         let Self { engine, peer } = self;
         engine.name_tid(Seal(()), peer, tid)?;
@@ -1870,9 +1900,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         unhold(self.engine, self.peer, turn)
     }
@@ -1923,9 +1954,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         unhold(self.engine, self.peer, turn)
     }
@@ -1949,10 +1981,11 @@ fn unhold<
     const BYTES: usize,
     const FRAMES: usize,
     const WINDOW: usize,
+    D: BackoffSource,
 >(
     engine: &mut engine!(),
     peer: Peer<PEERS>,
-    turn: &mut Turn<'_, P, N, R, E, C>,
+    turn: &mut Turn<'_, P, N, R, E, C, D>,
 ) -> Rest
 where
     engine!(): Sections<
@@ -2008,10 +2041,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
         gate: GateClosed<'id>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = self.0;
         if let Some(running) = engine.running_mut()
@@ -2059,9 +2093,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = self.0;
         engine.close_gate(turn);
@@ -2159,10 +2194,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        link: StationLink<P::Link<StationRole>>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        link: StationLink<P::Caps, P::Link<StationRole>>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
         let StationLink {
@@ -2206,10 +2242,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
         link: ClientLink<P::Link<AccessPointRole>>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { engine, peer } = self;
         engine.link(peer, link, turn)
@@ -2289,10 +2326,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
         change: KeyChange<T>,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = self.0;
         // The handle is an idle place's: the change waits for the air, and
@@ -2314,9 +2352,10 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = self.0;
         if let Some(running) = engine.running_mut() {
@@ -2357,10 +2396,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         self,
         size: u16,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self {
             engine,
@@ -2405,10 +2445,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         tid: WmmUserPriority,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let engine = &mut *self.engine;
         {
@@ -2521,10 +2562,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
         taken: &mut u8,
     ) -> u8 {
         let Self {
@@ -2622,10 +2664,10 @@ where
         moved
     }
 
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
         let Self {
             data: Data::Flowing,
@@ -2669,6 +2711,7 @@ where
                 peer: ACCESS_POINT,
             },
             turn.events,
+            turn.draws,
         )
     }
 
@@ -2689,12 +2732,13 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         _seal: Seal,
         facts: TxFacts,
         tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Self {
             data: Data::Flowing,
@@ -2790,11 +2834,11 @@ where
         // The plane's link brings its own generation ([`DataPlane::link`]).
     }
 
-    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Places {
             form: StationPlaces { plane, .. },
@@ -2953,10 +2997,11 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
         taken: &mut u8,
     ) -> u8 {
         let Self {
@@ -3035,10 +3080,10 @@ where
         moved
     }
 
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C>(
+    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
         &mut self,
         _seal: Seal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Publishing {
         let Self {
             data: Data::Flowing,
@@ -3064,6 +3109,12 @@ where
                     rates: &mut *turn.rates,
                     now: turn.now,
                     head: Head::Asked,
+                    contention: Contending {
+                        edca: &form.edca,
+                        category,
+                        window: *form.windows.at(category),
+                    },
+                    draws: &mut *turn.draws,
                 };
                 match turn.port.publish(category, &mut publication) {
                     Published::Sent => {
@@ -3088,7 +3139,7 @@ where
                 let now = turn.now;
                 let gone = |record: &Frame<PEERS>| {
                     !form.holds(&*entries, record)
-                        || expired(record, now, form.edca)
+                        || expired(record, now, form.edca.get())
                         || spent == Some((record.peer, record.tid, record.sequence))
                 };
                 match turn.port.withdraw(category, gone) {
@@ -3114,12 +3165,13 @@ where
         R: Rates<'id, P::Caps>,
         E: EventSink<DataEvent>,
         C: Told<'id>,
+        D: BackoffSource,
     >(
         &mut self,
         _seal: Seal,
         facts: TxFacts,
         tbtt: Signal,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let Self {
             data: Data::Flowing,
@@ -3139,7 +3191,7 @@ where
             let settling = Settling::Running {
                 now: turn.now,
                 retry: None,
-                edca: form.edca,
+                edca: form.edca.get(),
             };
             let rates = &mut *turn.rates;
             let budget = |record: &Frame<PEERS>| {
@@ -3149,6 +3201,12 @@ where
             };
             let Some(ended) = settle_one(turn.port, settling, &current, budget, turn.events) else {
                 break;
+            };
+            // The category's window moves at its chain's end.
+            let window = form.windows.at_mut(ended.category);
+            *window = match ended.window {
+                NextWindow::Least => form.edca.least(ended.category),
+                NextWindow::Widened => form.edca.widened(ended.category, *window),
             };
             if let Some((peer, tid)) = ended.of {
                 queues.charge(QueueId::new(peer, tid), ended.cost);
@@ -3191,11 +3249,11 @@ where
         self.places.form.link(peer);
     }
 
-    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>>(
+    fn receive_round<N: Network<M, P::Lent>, R, E, C: Told<'id>, D: BackoffSource>(
         &mut self,
         _seal: Seal,
         flow: Flow,
-        turn: &mut Turn<'_, P, N, R, E, C>,
+        turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let running = &mut self.places;
         let entries = &self.entries;
@@ -3294,13 +3352,14 @@ where
     /// installation's life: its clients' pairwise key places, its group
     /// slots, its receive agreements and its rule. It takes at most
     /// `budget` MSDUs a section (at least one), its receive half under
-    /// `policy`, the composition's, and its MSDUs live by `edca`, its BSS's
-    /// EDCA set.
+    /// `policy`, the composition's; its chains contend by `edca`, its BSS's
+    /// EDCA set, and its MSDUs live by it. Each access category's window
+    /// starts at its ECWmin.
     pub fn place<'s>(
         slot: &'s mut MaybeUninit<Self>,
         budget: u8,
         policy: ReceivePolicy,
-        edca: EdcaParameterSet,
+        edca: SupportedEdca<P::Caps>,
         rights: <Singles as Form>::Rights<'id, PEERS, GROUPS, AGREEMENTS>,
     ) -> &'s mut Self {
         let InterfaceRights {
@@ -3314,6 +3373,7 @@ where
                 generations: [LinkSerial::BEFORE_ANY; PEERS],
                 generation: LinkSerial::BEFORE_ANY,
                 edca,
+                windows: ByCategory::from_fn(|category| edca.least(category)),
             },
             // The access point's clients' keys are its controller's: the
             // engine holds their places idle until step 16 installs them
@@ -3392,7 +3452,7 @@ enum Laying {
     NoBuffer,
 }
 
-impl<const PEERS: usize> ApPlaces<PEERS> {
+impl<K, const PEERS: usize> ApPlaces<K, PEERS> {
     /// `record` is of its client's current link.
     fn holds<L>(&self, entries: &[Entry<ClientLink<L>>; PEERS], record: &Frame<PEERS>) -> bool {
         matches!(record.peer.entry(entries), Entry::Linked(_))
@@ -3421,21 +3481,38 @@ enum Head<const PEERS: usize> {
 
 /// One access category's publication of an access point: its head alone,
 /// at its client's single rate.
-struct Singling<'a, 'r, L, R, const PEERS: usize> {
-    form: &'a ApPlaces<PEERS>,
+struct Singling<'a, 'r, K, L, R, D, const PEERS: usize> {
+    form: &'a ApPlaces<K, PEERS>,
     entries: &'a [Entry<ClientLink<L>>; PEERS],
     rates: &'r mut R,
     now: Instant,
     head: Head<PEERS>,
+    /// What a chain of the category contends by.
+    contention: Contending<'a, K>,
+    /// The source the start's backoff is drawn of.
+    draws: &'r mut D,
 }
 
-impl<'id, K, L, R, const PEERS: usize>
-    Publish<Frame<PEERS>, SinglePlan<'id, K>, AggregatePlan<'id, K>>
-    for Singling<'_, '_, L, R, PEERS>
+impl<'id, K, L, R, D, const PEERS: usize>
+    Publish<Frame<PEERS>, SinglePlan<'id, K>, AggregatePlan<'id, K>, K>
+    for Singling<'_, '_, K, L, R, D, PEERS>
 where
     K: Ieee80211Capabilities,
+    D: BackoffSource,
     R: Rates<'id, K>,
 {
+    fn contention(&mut self) -> Contention<K> {
+        self.contention.start(self.draws)
+    }
+
+    fn lifetime<'f>(
+        &mut self,
+        head: &'f Frame<PEERS>,
+        rest: impl Iterator<Item = &'f Frame<PEERS>>,
+    ) -> RemainingLifetime {
+        self.contention.lifetime(self.now, head, rest)
+    }
+
     fn first(
         &mut self,
         head: &Frame<PEERS>,
@@ -3445,7 +3522,7 @@ where
             self.head = Head::EndedLink;
             return None;
         }
-        if expired(head, self.now, self.form.edca) {
+        if expired(head, self.now, self.form.edca.get()) {
             self.head = Head::Expired;
             return None;
         }
@@ -3461,7 +3538,9 @@ where
         let Some(stage) = self
             .rates
             .single(head.peer, head.tid)?
-            .stage_at(head.singles)
+            // A queue is a linked peer's, an individual address: each of
+            // its frames solicits an Ack.
+            .stage_at(head.singles, TxResponse::Ack)
         else {
             self.head = Head::RetryLimit {
                 peer: head.peer,
@@ -3486,14 +3565,14 @@ pub trait Keyed {
 }
 
 #[cfg(test)]
-impl Keyed for StationPlaces {
+impl<K: Ieee80211Capabilities> Keyed for StationPlaces<K> {
     fn key(&self) -> std::string::String {
         self.plane.key()
     }
 }
 
 #[cfg(test)]
-impl<const PEERS: usize> Keyed for ApPlaces<PEERS> {
+impl<K, const PEERS: usize> Keyed for ApPlaces<K, PEERS> {
     fn key(&self) -> std::string::String {
         std::format!("{:?}|{:?}", self.generations, self.generation)
     }
@@ -3536,7 +3615,7 @@ impl<
     const WINDOW: usize,
 > engine!()
 where
-    F::Places<PEERS>: Keyed,
+    F::Places<P::Caps, PEERS>: Keyed,
     EntryOf<P, F, T>: Keyed,
     M: core::fmt::Debug,
 {
