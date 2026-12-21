@@ -115,3 +115,40 @@ address-bits = 32
 dummy = 0
 data = { direction = "out", bits = 16 }
 sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_COMMANDS", "ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
+
+# The cache's access to the die's memory: the commands a cache-side port
+# sends before each mapped read and write, with their mode and address.
+# Their dummy cycles follow the clock: each speed row states them.
+[mapped]
+description = "The die's synchronous read and write, as a cache-side port sends them for each access to the mapped memory."
+mode = "8D-8D-8D"
+address-bits = 32
+read = { name = "SYNC_READ", opcode = { bits = 16, value = 0x0000 }, dummy = "caller" }
+write = { name = "SYNC_WRITE", opcode = { bits = 16, value = 0x8080 }, dummy = "caller" }
+sources = ["ESP_IDF_4D80C1B2_AP_OCT_PSRAM_MAPPED"]
+
+# The chip select's times the die needs around a transaction, at every
+# speed.
+[chip-select]
+setup = 4
+hold = 4
+hold-delay = 3
+sources = ["ESP_IDF_4D80C1B2_AP_OCT_PSRAM_CHIP_SELECT"]
+
+# The die's latencies by the bus clock: the mode registers' latency codes
+# and the dummy cycles that agree with them, of every command whose dummy is
+# the caller's. The die and the port read the same cycles only when one row
+# sets both.
+[[speeds]]
+name = "MHZ_250"
+description = "A 250-MHz bus clock."
+dummy = { MODE_REGISTER_READ = 16, SYNC_READ = 34, SYNC_WRITE = 16 }
+fields = { "MR0.READ_LATENCY" = 6, "MR4.WRITE_LATENCY" = 3 }
+sources = ["ESP_IDF_4D80C1B2_AP_OCT_PSRAM_SPEEDS"]
+
+[[speeds]]
+name = "MHZ_200"
+description = "A 200-MHz bus clock."
+dummy = { MODE_REGISTER_READ = 12, SYNC_READ = 26, SYNC_WRITE = 12 }
+fields = { "MR0.READ_LATENCY" = 4, "MR4.WRITE_LATENCY" = 1 }
+sources = ["ESP_IDF_4D80C1B2_AP_OCT_PSRAM_SPEEDS"]

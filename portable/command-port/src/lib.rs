@@ -164,6 +164,81 @@ pub struct Transaction {
     pub data: Data,
 }
 
+/// One direction of a mapped access: the command a cache-side port sends
+/// before each access and the dummy cycles after its address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MappedCommand {
+    pub opcode: Opcode,
+    pub dummy: Dummy,
+}
+
+/// How a cache-side port reaches a memory it maps for reads and writes:
+/// the phases' mode, the address's length less one (the cache gives the
+/// address) and each direction's command. The data is the cache's. A
+/// device states it; a port writes it once and names no device.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MappedAccess {
+    pub mode: Mode,
+    pub address_last_bit: Index<32>,
+    pub read: MappedCommand,
+    pub write: MappedCommand,
+}
+
+/// A chip select's times around a transaction, in the port's bus clock
+/// cycles, each held less one: its setup before the first edge, its hold
+/// after the last, and the delay before it is asserted again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChipSelectTiming {
+    setup: Index<32>,
+    hold: Index<32>,
+    hold_delay: Index<32>,
+}
+
+impl ChipSelectTiming {
+    /// `SETUP`, `HOLD` and `HOLD_DELAY` cycles: each 1 to 32, else it
+    /// refuses to build.
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_portable_command_port::ChipSelectTiming::constant::<0, 4, 3>();
+    /// ```
+    ///
+    /// ```compile_fail,E0080
+    /// let _ = oer_portable_command_port::ChipSelectTiming::constant::<4, 4, 33>();
+    /// ```
+    pub const fn constant<const SETUP: usize, const HOLD: usize, const HOLD_DELAY: usize>() -> Self
+    {
+        const {
+            match (
+                Index::new(SETUP.wrapping_sub(1)),
+                Index::new(HOLD.wrapping_sub(1)),
+                Index::new(HOLD_DELAY.wrapping_sub(1)),
+            ) {
+                (Ok(setup), Ok(hold), Ok(hold_delay)) => Self {
+                    setup,
+                    hold,
+                    hold_delay,
+                },
+                _ => panic!("a chip select's time is 1 to 32 cycles"),
+            }
+        }
+    }
+
+    /// The setup, less one.
+    pub const fn setup(self) -> Index<32> {
+        self.setup
+    }
+
+    /// The hold, less one.
+    pub const fn hold(self) -> Index<32> {
+        self.hold
+    }
+
+    /// The hold delay, less one.
+    pub const fn hold_delay(self) -> Index<32> {
+        self.hold_delay
+    }
+}
+
 /// The cycles that carry `bits` bits at `per_cycle` bits a cycle,
 /// rounded up.
 const fn cycles(bits: u32, per_cycle: u32) -> u32 {

@@ -11,6 +11,7 @@ description = "ESP32-S31 IP block: the PSRAM's cache-side controller (MEMSPI2), 
 oer-chips-esp32s31-knowledge = { path = "../../../knowledge" }
 oer-chips-esp32s31-pac = { path = "../../../pac" }
 oer-portable-bounded = { path = "../../../../../portable/bounded" }
+oer-portable-command-port = { path = "../../../../../portable/command-port" }
 oer-portable-mmio = { path = "../../../../../portable/mmio" }
 
 [dev-dependencies]

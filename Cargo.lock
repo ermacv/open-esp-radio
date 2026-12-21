@@ -1563,6 +1563,7 @@ dependencies = [
  "oer-chips-esp32s31-testing-models",
  "oer-portable-address-space",
  "oer-portable-bounded",
+ "oer-portable-command-port",
  "oer-portable-mmio",
  "oer-tools-test-journal",
 ]

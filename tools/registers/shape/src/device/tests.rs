@@ -208,3 +208,148 @@ fn two_registers_at_one_index_are_refused() {
     assert!(error.contains("MR2"), "{error}");
     assert!(error.contains("another register's"), "{error}");
 }
+
+/// [`TYPE`] with a mapped access, its chip-select times and a speed row.
+const MAPPED: &str = r#"
+[mapped]
+description = "The cache's access."
+mode = "8D-8D-8D"
+address-bits = 32
+read = { name = "SYNC_READ", opcode = { bits = 16, value = 0x0000 }, dummy = "caller" }
+write = { name = "SYNC_WRITE", opcode = { bits = 16, value = 0x8080 }, dummy = 2 }
+sources = ["SRC"]
+
+[chip-select]
+setup = 4
+hold = 4
+hold-delay = 3
+sources = ["SRC"]
+
+[[speeds]]
+name = "FAST"
+description = "A fast clock."
+dummy = { MODE_REGISTER_READ = 16, SYNC_READ = 34 }
+fields = { "MR2.DENSITY" = 5 }
+sources = ["SRC"]
+"#;
+
+fn mapped_refusal(from: &str, to: &str) -> String {
+    let text = format!("{TYPE}{MAPPED}");
+    assert!(text.contains(from), "the edit applies: {from}");
+    load(&text.replacen(from, to, 1)).expect_err("refused")
+}
+
+#[test]
+fn a_device_renders_its_mapped_access_chip_select_and_speed_rows() {
+    let output = load(&format!("{TYPE}{MAPPED}"))
+        .expect("the device loads")
+        .render()
+        .expect("the device renders");
+    // The caller's dummy is a parameter; a fixed one is not.
+    assert!(
+        output.contains("pub const fn access(sync_read: Dummy) -> MappedAccess {"),
+        "{output}"
+    );
+    assert!(
+        output.contains("address_last_bit: Index::constant::<31>(),"),
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "write: MappedCommand {\nopcode: Opcode::constant::<16, 0x8080>(),\n\
+             dummy: Dummy::constant::<2>(),\n}"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains("ChipSelectTiming::constant::<4, 4, 3>();"),
+        "{output}"
+    );
+    assert!(
+        output.contains("pub const FAST: Speed = Speed {"),
+        "{output}"
+    );
+    assert!(
+        output.contains("mode_register_read: Dummy::constant::<16>(),"),
+        "{output}"
+    );
+    assert!(
+        output.contains("sync_read: Dummy::constant::<34>(),"),
+        "{output}"
+    );
+    assert!(
+        output.contains("mr2_density: match super::registers::mr2::DENSITY.place(5) {"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_speed_states_the_dummy_of_each_caller_s_command_and_no_other() {
+    let missing = mapped_refusal(
+        "dummy = { MODE_REGISTER_READ = 16, SYNC_READ = 34 }",
+        "dummy = { MODE_REGISTER_READ = 16 }",
+    );
+    assert!(missing.contains("caller's, and no other"), "{missing}");
+    let fixed = mapped_refusal(
+        "dummy = { MODE_REGISTER_READ = 16, SYNC_READ = 34 }",
+        "dummy = { MODE_REGISTER_READ = 16, SYNC_READ = 34, SYNC_WRITE = 2 }",
+    );
+    assert!(fixed.contains("caller's, and no other"), "{fixed}");
+    let long = mapped_refusal("SYNC_READ = 34 }", "SYNC_READ = 65 }");
+    assert!(long.contains("at most 64 cycles"), "{long}");
+}
+
+#[test]
+fn a_speed_s_codes_are_fields_of_the_device_that_hold_them() {
+    let elsewhere = mapped_refusal("\"MR2.DENSITY\" = 5", "\"MR2.WIDTH\" = 5");
+    assert!(elsewhere.contains("no field of the device"), "{elsewhere}");
+    let wide = mapped_refusal("\"MR2.DENSITY\" = 5", "\"MR2.DENSITY\" = 8");
+    assert!(wide.contains("does not fit it"), "{wide}");
+    let second = format!(
+        "{TYPE}{MAPPED}\n[[speeds]]\nname = \"SLOW\"\ndescription = \"A slow clock.\"\n\
+         dummy = {{ MODE_REGISTER_READ = 8, SYNC_READ = 18 }}\nfields = {{}}\nsources = [\"SRC\"]\n"
+    );
+    let uneven = load(&second).expect_err("a row that sets other fields");
+    assert!(uneven.contains("the same fields"), "{uneven}");
+    let taken = load(&second.replace("name = \"SLOW\"", "name = \"FAST\""))
+        .expect_err("two rows of one name");
+    assert!(taken.contains("is taken"), "{taken}");
+    let unsourced = mapped_refusal(
+        "fields = { \"MR2.DENSITY\" = 5 }\nsources = [\"SRC\"]",
+        "fields = { \"MR2.DENSITY\" = 5 }\nsources = []",
+    );
+    assert!(
+        unsourced.contains("the speed cites no source"),
+        "{unsourced}"
+    );
+}
+
+#[test]
+fn a_mapped_access_cites_a_source_and_names_commands_of_its_own() {
+    let unsourced = mapped_refusal(
+        "dummy = 2 }\nsources = [\"SRC\"]",
+        "dummy = 2 }\nsources = []",
+    );
+    assert!(unsourced.contains("cites no source"), "{unsourced}");
+    let taken = mapped_refusal("name = \"SYNC_WRITE\"", "name = \"MODE_REGISTER_WRITE\"");
+    assert!(taken.contains("is taken"), "{taken}");
+    let wide = mapped_refusal("value = 0x8080 }", "value = 0x18080 }");
+    assert!(wide.contains("its opcode is 1 to 16 bits"), "{wide}");
+    let address = mapped_refusal("address-bits = 32\nread", "address-bits = 33\nread");
+    assert!(address.contains("1 to 32 bits"), "{address}");
+    let long = mapped_refusal("dummy = 2 }", "dummy = 65 }");
+    assert!(long.contains("at most 64 cycles"), "{long}");
+}
+
+#[test]
+fn a_chip_select_s_times_are_one_to_thirty_two_cycles_and_cited() {
+    let zero = mapped_refusal("setup = 4", "setup = 0");
+    assert!(zero.contains("1 to 32 cycles"), "{zero}");
+    let long = mapped_refusal("hold-delay = 3", "hold-delay = 33");
+    assert!(long.contains("1 to 32 cycles"), "{long}");
+    let unsourced = mapped_refusal(
+        "hold-delay = 3\nsources = [\"SRC\"]",
+        "hold-delay = 3\nsources = []",
+    );
+    assert!(unsourced.contains("cite no source"), "{unsourced}");
+}

@@ -37,3 +37,16 @@ fn the_longest_octal_ddr_transaction_counts_each_phase_at_sixteen_bits_a_cycle()
     // One cycle of command, two of address, 64 dummy, 32 of sixteen words.
     assert_eq!(longest_cycles(Mode::OctalDdr), 1 + 2 + 64 + 32);
 }
+
+#[test]
+fn a_chip_select_s_times_are_held_less_one() {
+    let timing = ChipSelectTiming::constant::<4, 1, 32>();
+    assert_eq!(
+        (
+            timing.setup().get(),
+            timing.hold().get(),
+            timing.hold_delay().get()
+        ),
+        (3, 0, 31)
+    );
+}
