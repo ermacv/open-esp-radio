@@ -181,23 +181,25 @@ impl oer_portable_clock::Clock for Still {
 /// The bound of each wait of the suspension, none of which waits.
 const WAIT: Duration = Duration::from_micros(1);
 
-/// A wait of the suspension, by its name.
-const fn wait(name: &'static str) -> BootWait {
-    match BootWait::new(name, WAIT) {
-        Ok(wait) => wait,
-        Err(_) => panic!("a wait's bound is not zero"),
-    }
+/// A wait of the suspension, by its name, made as the build runs.
+macro_rules! wait {
+    ($name:literal) => {
+        const {
+            match BootWait::new($name, WAIT) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a wait's bound is not zero"),
+            }
+        }
+    };
 }
 
-const WAITS: SuspendWaits = const {
-    SuspendWaits {
-        autoload: wait("autoload"),
-        preload: wait("preload"),
-        sync: wait("sync"),
-        lock: wait("lock"),
-        freeze: wait("freeze"),
-        thaw: wait("thaw"),
-    }
+const WAITS: SuspendWaits = SuspendWaits {
+    autoload: wait!("autoload"),
+    preload: wait!("preload"),
+    sync: wait!("sync"),
+    lock: wait!("lock"),
+    freeze: wait!("freeze"),
+    thaw: wait!("thaw"),
 };
 
 /// The take's budget: its waits' bounds, below a watchdog nothing here
