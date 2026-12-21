@@ -9,6 +9,7 @@ use oer_hil_services_flash_reset::{
 };
 
 /// A reset as the service carries it.
+#[inline(always)]
 fn line(line: oer_chips_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> ResetLine {
     ResetLine {
         state: match line.state {
@@ -19,7 +20,9 @@ fn line(line: oer_chips_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> ResetLine
     }
 }
 
-/// The words as they read now.
+/// The words as they read now. Inlined, so that the pulse's copy lies in
+/// SRAM with it (the image's hot-reach report).
+#[inline(always)]
 pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
     let spi0 = &flash.cache_side;
     let spi1 = &flash.command_port;
@@ -69,10 +72,13 @@ pub fn read(flash: &FlashParts, clocks: &BootClocks) -> Words {
 
 /// Pulse the flash controller's reset, both resets asserted and then both
 /// released, and read the words, with this hart's interrupts masked from
-/// before the first write to after the last read. Its code lies in SRAM;
-/// nothing it runs reads the flash's window. The stretch is 2 writes and
-/// 18 reads of registers over the peripheral bus, under 1 µs at the
-/// image's CPU clock; the cycles it took are its answer, measured from the
+/// before the first write to after the last read. Its code lies in SRAM
+/// and reaches nothing outside it (the image's hot-reach report); its
+/// stack and the words it returns lie in PSRAM, which the cache keeps
+/// reaching (the flash controller's reset is not the PSRAM's). Nothing it
+/// runs reads the flash's window. The stretch is 82 instructions (the
+/// image's stretch report): 2 writes and 18 reads of registers over the
+/// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
 #[oer_portable_hot::hot(1)]
 pub fn pulse(flash: &FlashParts, clocks: &mut BootClocks) -> (Words, u32) {
