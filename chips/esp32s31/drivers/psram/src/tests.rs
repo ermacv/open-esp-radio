@@ -897,7 +897,7 @@ impl Answers for EveryStepRefusedOnce {
 }
 
 #[test]
-fn a_transaction_s_one_wait_asks_each_refused_step_again_and_sets_it_up_once() {
+fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
     let mut log = JournalLog::new(EveryStepRefusedOnce {
         reads: core::cell::Cell::new(0),
     });
@@ -926,4 +926,52 @@ fn a_transaction_s_one_wait_asks_each_refused_step_again_and_sets_it_up_once() {
         })
         .count();
     assert_eq!(user2_writes, 1, "the transaction is set up once");
+}
+
+/// The command word read busy three times before the port is idle, idle
+/// at the start, then busy three times before the end.
+struct BusyBeforeAndAfter {
+    reads: core::cell::Cell<usize>,
+}
+
+impl Answers for BusyBeforeAndAfter {
+    fn written(&self, _: &Write) {}
+
+    fn answer(&self, read: &Read) -> u32 {
+        if read.offset != offset!(oer_chips_esp32s31_pac::spi1_mem_s::cmd::OFFSET) {
+            return read.written();
+        }
+        let reads = self.reads.get();
+        self.reads.set(reads + 1);
+        const USR: u32 = 1 << 18;
+        [USR, USR, USR, 0, 0, USR, USR, USR]
+            .get(reads)
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+#[test]
+fn the_idle_and_the_end_are_each_polled_from_their_own_start() {
+    // Four attempts fit the bound on a clock that ticks once a read: the
+    // idle's four and the end's four would not fit one wait.
+    let wait = wait("psram-transaction", Duration::from_micros(4));
+    let mut log = JournalLog::new(BusyBeforeAndAfter {
+        reads: core::cell::Cell::new(0),
+    });
+    let memory = log.block(regions::memspi3::REGION, 0);
+    let mut port = PsramCommandPort::new(Memspi3Psram::new(Block::hooked(&log, memory).unwrap()));
+    let counter = VirtualCounter::new(0, 0);
+    let clock = Ticking(&counter);
+    let deadline = BootDeadline::start(
+        &clock,
+        BootBudget::below(Duration::from_millis(100), Duration::from_secs(1)).unwrap(),
+    );
+    let mut port = crate::sequence::Port {
+        port: &mut port,
+        deadline: &deadline,
+    };
+    let pair = oer_devices_ap_octal_psram::write_pair(&mut port, mr2::ADDRESS, [1, 2], wait);
+    assert_eq!(pair, Ok(()));
+    assert_eq!(log.answers().reads.get(), 9);
 }

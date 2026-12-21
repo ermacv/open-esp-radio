@@ -105,8 +105,9 @@ pub const PSRAM_CLOCK: Hertz = const {
     }
 };
 
-/// One transaction of the command port, its idle, start and end polled
-/// as one wait: the longest transaction a port runs (a 16-bit command, a
+/// The wait of each poll of a command port's transaction, the port idle
+/// and the transaction's end, each from its own start (the set-up between
+/// them is the CPU's time, of no wait): the longest transaction a port runs (a 16-bit command, a
 /// 32-bit address, 64 dummy cycles and sixteen words in, 8D-8D-8D) at the
 /// port's bus clock, [`PSRAM_CLOCK`], rounded up to a whole microsecond.
 /// The ROM's `esp_rom_spi_cmd_config` and its callers poll `CMD.USR`
@@ -174,8 +175,8 @@ pub struct PsramWaits {
     pub supply_settle: BootWait,
     /// Each wait of the memory PLL's analog write.
     pub memory_pll_analog: BootWait,
-    /// One mode register transaction, its port idle, its start and its
-    /// end polled as one wait ([`TRANSACTION_WAIT`] the driver's).
+    /// Each poll of a mode register transaction, the port idle and its
+    /// end, each from its own start ([`TRANSACTION_WAIT`] the driver's).
     pub transaction: BootWait,
     /// The data cache's invalidation of the window.
     pub cache_sync: BootWait,

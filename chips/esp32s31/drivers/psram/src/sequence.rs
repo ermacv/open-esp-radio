@@ -5,7 +5,7 @@
 use oer_chips_esp32s31_ip_hp_sys_clkrst::{ReferenceDivider, ReferenceDividers, Reset};
 use oer_chips_esp32s31_ip_i2c_ana_mst::{FieldValue, Request};
 use oer_chips_esp32s31_ip_memspi2::{self as memspi2, EntryIndex, PsramMmu};
-use oer_chips_esp32s31_ip_memspi3::{self as memspi3, Ended, Idle, PsramCommandPort, Running};
+use oer_chips_esp32s31_ip_memspi3::{self as memspi3, Ended, PsramCommandPort};
 use oer_chips_esp32s31_ip_pmu::{CurrentLimit, PsramSupplyLevel};
 use oer_chips_family_boot::{
     Access,
@@ -434,40 +434,11 @@ where
 }
 
 /// The command port and the boot's deadline, as the die's operations take
-/// a port: each transaction runs to its end under one named wait.
+/// a port: each transaction's polls (the port idle, its end) run under
+/// one named wait, each from its own start.
 pub(crate) struct Port<'p, 'd, 'c, F: Placement, K: Clock + ?Sized> {
     pub(crate) port: &'p mut PsramCommandPort<F>,
     pub(crate) deadline: &'d BootDeadline<'c, K>,
-}
-
-/// Where a transaction stands between two attempts of its wait: the port
-/// not yet idle, the transaction set up and its start not taken, or
-/// running.
-enum Step<'p, F: Placement> {
-    Port(&'p mut PsramCommandPort<F>),
-    Configured(Idle<'p, F>),
-    Running(Running<'p, F>),
-}
-
-impl<'p, F: Placement> Step<'p, F> {
-    /// Move the transaction as far as the hardware lets it now: the port
-    /// idle, the transaction set up, its start, its end. The ended port,
-    /// or where it stopped.
-    fn advance(self, transaction: &Transaction) -> Result<Ended<'p, F>, Self> {
-        let idle = match self {
-            Self::Port(port) => {
-                let mut idle = port.idle().map_err(Self::Port)?;
-                idle.configure(transaction);
-                idle
-            }
-            Self::Configured(idle) => idle,
-            Self::Running(running) => return running.end().map_err(Self::Running),
-        };
-        idle.start()
-            .map_err(Self::Configured)?
-            .end()
-            .map_err(Self::Running)
-    }
 }
 
 /// The port after its transaction ended, as the die reads its input.
@@ -492,10 +463,19 @@ impl<F: Placement, K: Clock + ?Sized> CommandPort for Port<'_, '_, '_, F, K> {
         transaction: &Transaction,
         wait: BootWait,
     ) -> Result<Read<'_, F>, WaitFailure> {
+        // Each poll runs under `wait` from its own start, and counts the
+        // hardware's time alone: what ran before ends within the longest
+        // transaction, and so does this one after its start bit. The
+        // set-up between them is the CPU's time, of no wait.
+        let mut idle = self
+            .deadline
+            .carry(wait, &mut *self.port, |port| port.idle())?;
+        idle.configure(transaction);
+        // The start's first attempt writes the start bit; another command's
+        // bit refuses it, and is waited out as the port's idle is.
+        let running = self.deadline.carry(wait, idle, |idle| idle.start())?;
         self.deadline
-            .carry(wait, Step::Port(&mut *self.port), |step| {
-                step.advance(transaction)
-            })
+            .carry(wait, running, |running| running.end())
             .map(Read)
     }
 }
