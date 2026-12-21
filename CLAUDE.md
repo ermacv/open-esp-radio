@@ -139,12 +139,17 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   one layer answers each: its place (a fixed address in the chip's DMA
   window, a fact of the link: `portable/memory`), its layout (what the
   hardware reads there: the PAC's generated layouts) and its custody (who
-  may touch the bytes now: the HAL's atoms). A buffer's custody is a value,
-  never an inspected state: its handle is held by the CPU and gives slices,
-  or is lent and gives nothing; lending takes the handle and only a release
-  proof gives it back. A release proof is a claim about the hardware (it
-  no longer reads or writes this memory), made by the one HAL atom that
-  observed it and citing its stand record. Words the hardware shares for
+  may touch the bytes now: the HAL's atoms). The custody of a buffer the
+  hardware writes is a value, never an inspected state: its handle is held
+  by the CPU and gives slices, or is lent and gives nothing; lending takes
+  the handle and only a release proof gives it back. A release proof is a
+  claim about the hardware (it no longer reads or writes this memory), made
+  by the one HAL atom that observed it and citing its stand record. Memory
+  the hardware only reads (a transmit buffer; the fact that the hardware
+  never writes it has its `SOURCE:`) has no custody: it is its owner's
+  ordinary memory at its place, borrowed as any other, and that nothing
+  writes a frame while the hardware reads it is the state of the device
+  that sends it. Words the hardware shares for
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the HAL there is no
   address: pools, spares and what to do under pressure are policy there. An
