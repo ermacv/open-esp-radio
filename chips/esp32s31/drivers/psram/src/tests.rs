@@ -933,8 +933,12 @@ fn a_transaction_s_polls_ask_each_refused_step_again_and_set_it_up_once() {
         port: &mut port,
         deadline: &deadline,
     };
-    let pair =
-        oer_devices_ap_octal_psram_device::write_pair(&mut port, mr2::ADDRESS, [1, 2], WAITS.transaction);
+    let pair = oer_devices_ap_octal_psram_device::write_pair(
+        &mut port,
+        mr2::ADDRESS,
+        [1, 2],
+        WAITS.transaction,
+    );
     assert_eq!(pair, Ok(()));
     assert_eq!(log.answers().reads.get(), 6, "each step asked again once");
     let user2_writes = log

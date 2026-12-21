@@ -300,7 +300,9 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for PhyHardware<'_, P> {
         self.bus
     }
 
-    fn bus_mut(&mut self) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus_mut(
+        &mut self,
+    ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         self.bus
     }
 }
@@ -355,7 +357,9 @@ impl<P: RadioPlacement> sealed::SharedPhyAccess for SensedHardware<'_, P> {
         sealed::SharedPhyAccess::bus(&self.hardware)
     }
 
-    fn bus_mut(&mut self) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
+    fn bus_mut(
+        &mut self,
+    ) -> &mut oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam> {
         sealed::SharedPhyAccess::bus_mut(&mut self.hardware)
     }
 }

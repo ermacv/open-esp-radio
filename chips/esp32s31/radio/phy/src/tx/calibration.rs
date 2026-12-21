@@ -172,7 +172,8 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
     let mut rest: &mut [[TxCapWrite; 16]] = &mut banks;
     let mut bank = 0;
     while let [writes, later @ ..] = rest {
-        let field = match oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field(tx_cap_field(bank)) {
+        let field = match oer_chips_esp32s31_ip_i2c_ana_mst_block::routed_field(tx_cap_field(bank))
+        {
             Some(field) => field,
             None => panic!("a host serves the capacitance's block"),
         };

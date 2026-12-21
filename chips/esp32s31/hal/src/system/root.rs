@@ -185,9 +185,13 @@ impl Root {
             active_power: ActivePower::new(radio_phy.pmu_active_ck_power),
             lp_fast_clock: LpFastClock::new(radio_phy.lp_aon_radio_clock),
             psram: PsramParts {
-                controller: oer_chips_esp32s31_ip_memspi2_block::PsramController::new(memspi2_psram),
+                controller: oer_chips_esp32s31_ip_memspi2_block::PsramController::new(
+                    memspi2_psram,
+                ),
                 port: oer_chips_esp32s31_ip_memspi3_block::PsramCommandPort::new(memspi3_psram),
-                pads: oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(iomux_mspi_psram_pins),
+                pads: oer_chips_esp32s31_ip_iomux_mspi_pin_block::PsramPads::new(
+                    iomux_mspi_psram_pins,
+                ),
                 mmu: oer_chips_esp32s31_ip_memspi2_block::PsramMmu::new(memspi2_psram_mmu),
             },
             cache: CacheRegisters::new(cache_boot),

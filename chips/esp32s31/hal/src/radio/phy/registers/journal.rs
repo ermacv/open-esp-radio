@@ -365,7 +365,8 @@ fn parts<A: Answers, M: Copy>(
         },
         mac_local_time,
     };
-    let bus = oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(i2c_ana_mst, phy_i2c_command_ram);
+    let bus =
+        oer_chips_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(i2c_ana_mst, phy_i2c_command_ram);
     let sensor = TemperatureDevice::of_parts(lp_periclkrst, lp_tsens, pmu_sar_i2c);
     Ok(Parts {
         registers,
