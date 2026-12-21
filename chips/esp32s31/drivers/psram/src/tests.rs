@@ -347,6 +347,7 @@ fn read(address: u8) -> Transaction {
         command: Some(Command::ModeRegisterRead),
         address: u32::from(address),
         output: 0,
+        dummy_cycles: 16,
     }
 }
 
@@ -381,6 +382,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         command: Some(Command::ModeRegisterWrite),
         address: u32::from(address),
         output: u32::from(u16::from_le_bytes(pair)),
+        dummy_cycles: 0,
     };
     let commands: Vec<_> = transactions
         .iter()
@@ -396,6 +398,24 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
             (read(8).command, 8),
             (write(8, [0, 0]).command, 8),
             (read(2).command, 2),
+        ]
+    );
+    // A mode register read waits the die's read latency at 250 MHz, 16
+    // cycles (esp_psram_impl_ap_oct.c:31-33); a write waits none.
+    let dummies: Vec<_> = transactions
+        .iter()
+        .map(|transaction| (transaction.command, transaction.dummy_cycles))
+        .collect();
+    assert_eq!(
+        dummies,
+        [
+            (read(0).command, read(0).dummy_cycles),
+            (write(0, [0, 0]).command, write(0, [0, 0]).dummy_cycles),
+            (read(4).command, 16),
+            (write(4, [0, 0]).command, 0),
+            (read(8).command, 16),
+            (write(8, [0, 0]).command, 0),
+            (read(2).command, 16),
         ]
     );
     // The input word is read once a mode register read, never after a

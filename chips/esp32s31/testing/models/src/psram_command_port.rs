@@ -78,6 +78,9 @@ pub struct Transaction {
     pub address: u32,
     /// The first data word when it started.
     pub output: u32,
+    /// The dummy phase's cycles, as the port's words gave them; 0 without
+    /// the phase.
+    pub dummy_cycles: u32,
 }
 
 /// The port's state as the command word shows it.
@@ -154,6 +157,14 @@ impl PsramCommandPort {
             command: Command::of(view.read_user2().usr_command_value()),
             address: view.read_addr().usr_addr_value(),
             output: view.read_w(Index::constant::<0>()).buf(),
+            dummy_cycles: if view.read_user().usr_dummy() {
+                view.read_user1()
+                    .usr_dummy_cyclelen()
+                    .get()
+                    .saturating_add(1)
+            } else {
+                0
+            },
         };
         self.start(transaction);
     }

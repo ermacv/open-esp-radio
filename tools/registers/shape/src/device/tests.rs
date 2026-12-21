@@ -188,3 +188,23 @@ fn a_command_named_twice_is_refused() {
     );
     assert!(error.contains("taken"), "{error}");
 }
+
+#[test]
+fn a_command_that_cites_no_source_is_refused() {
+    let error = refusal(
+        "data = { direction = \"out\", bits = 16 }\nsources = [\"SRC\"]",
+        "data = { direction = \"out\", bits = 16 }\nsources = []",
+    );
+    assert!(error.contains("MODE_REGISTER_WRITE"), "{error}");
+    assert!(error.contains("cites no source"), "{error}");
+}
+
+#[test]
+fn two_registers_at_one_index_are_refused() {
+    let error = refusal(
+        "[[registers]]\nname = \"MR2\"",
+        "[[registers]]\nname = \"MR3\"\noffset = 0x2\nwidth = 8\n\n[[registers]]\nname = \"MR2\"",
+    );
+    assert!(error.contains("MR2"), "{error}");
+    assert!(error.contains("another register's"), "{error}");
+}
