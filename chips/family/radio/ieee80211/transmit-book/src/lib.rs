@@ -56,7 +56,8 @@ pub enum AirNow<F, A, E> {
 
 /// The book's value of a chain out: the logical queue it went from and
 /// how many frames the book gave. Only the book makes it; a device carries
-/// it as its generic `C` from the send to the settlement.
+/// it as its generic `C`, plain data, from the send to the settlement.
+#[derive(Clone, Copy)]
 pub struct Chain<const Q: usize> {
     queue: Index<Q>,
     count: usize,
@@ -74,8 +75,9 @@ pub struct Settled<F, C, O> {
 }
 
 /// The chip HAL's atoms over `N` buffers of `BYTES` bytes and `H` hardware
-/// queues, a chain out carried as `C`.
-pub trait Device<const N: usize, const BYTES: usize, const H: usize, C> {
+/// queues, a chain out carried as `C`: plain data, which the device's
+/// views hold as their state holds it.
+pub trait Device<const N: usize, const BYTES: usize, const H: usize, C: Copy> {
     /// What the hardware observes of a chain's end.
     type Observation;
     /// A hardware queue's free view.

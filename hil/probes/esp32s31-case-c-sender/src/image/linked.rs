@@ -7,9 +7,7 @@
 //! the port. The probe's policy is the engine's here: the frame [`KEPT`]
 //! is kept once, whatever its status, and goes again with Retry; the
 //! frame [`WITHDRAWN`] is withdrawn from the first set of waiting frames;
-//! an aborted chain's frames leave their queue. Each completed frame's
-//! whole descriptor control word is compared with the word written before
-//! its start.
+//! an aborted chain's frames leave their queue.
 use super::transmit::{self, Addresses, Air, COMPLETION_MS, TIMEOUT};
 use super::{Duration, Failure, Timer, wait_micros};
 use core::mem::MaybeUninit;
@@ -27,7 +25,6 @@ use oer_chips_esp32s31_hal::types::{MacLegacyTxProgram, MacTxAbortCause};
 use oer_chips_family_radio_ieee80211_transmit_book::{AirNow, Book, Chain, Device, OnAir, Port};
 use oer_portable_bounded::{Index, Length};
 use oer_portable_memory::Occupied;
-use oer_portable_mmio::LayoutWord;
 use oer_protocols_ieee80211_contracts_port::trial::{
     Delivery, Joins, Ppdu, Published, Settlement, TxPort, Withdrawn,
 };
@@ -172,11 +169,6 @@ pub(super) struct Burst {
     pub(super) ended: u16,
     pub(super) acknowledged: u16,
     pub(super) reclaimed: u16,
-    /// The completed frames whose descriptor control word read after the
-    /// completion differs from the word written before the start.
-    pub(super) changed_after_end: u16,
-    /// The first such frame's words: written, read.
-    pub(super) change: [u32; 2],
     /// Frames kept and put back for another send with Retry.
     pub(super) retried: u16,
     /// Frames withdrawn from the book before they were sent.
@@ -244,8 +236,6 @@ pub(super) async fn burst(
         ended: 0,
         acknowledged: 0,
         reclaimed: 0,
-        changed_after_end: 0,
-        change: [0; 2],
         retried: 0,
         withdrawn: 0,
     };
@@ -277,7 +267,6 @@ pub(super) async fn burst(
                 burst.withdrawn = 1;
             }
         }
-        let written = words(&held.installation);
         let published = with_port(held, access, program, |port| {
             TxPort::<_, _, _, _, BYTES>::publish(port, QUEUE, Ppdu::Single, |_| Joins::Yes)
         });
@@ -287,7 +276,6 @@ pub(super) async fn burst(
             Published::Busy => return Err((phase::SEND, 2)),
         }
         end(held, access, program, timer).await?;
-        let read = words(&held.installation);
         let mut observed = None;
         let settled = with_port(held, access, program, |port| {
             TxPort::<_, _, _, _, BYTES>::settle(port, HARDWARE, |_, end| {
@@ -310,27 +298,8 @@ pub(super) async fn burst(
             if observation.status() == 0 {
                 burst.acknowledged = burst.acknowledged.saturating_add(1);
             }
-            // A single's buffer is the one word the MAC may change; the
-            // others it does not reach.
-            for (before, after) in written.iter().zip(&read) {
-                if before != after {
-                    if burst.changed_after_end == 0 {
-                        burst.change = [*before, *after];
-                    }
-                    burst.changed_after_end = burst.changed_after_end.saturating_add(1);
-                }
-            }
         }
     }
-}
-
-/// Every descriptor's control word, in buffer order.
-fn words(installation: &Installation) -> [u32; CHAIN] {
-    let mut words = [0; CHAIN];
-    for (word, at) in words.iter_mut().zip(Index::<CHAIN>::every()) {
-        *word = installation.control_word(at).word();
-    }
-    words
 }
 
 /// How the queue's air stood at a look.
@@ -338,12 +307,14 @@ enum Now {
     Free,
     OnAir,
     Ended,
+    /// The abort found no edge.
+    NoEdge,
 }
 
 /// The chain's end awaited for at most [`COMPLETION_MS`], the chain left
-/// ended for the settlement. Past the bound the queue is aborted once:
-/// when the abort found the chain, it is ended; when it found it on the
-/// air, its end is awaited as before.
+/// ended for the settlement. Past the bound the chain on the air is
+/// aborted once through its view: when the abort found it, it is ended;
+/// when it found it on the air, its end is awaited as before.
 async fn end(
     held: &mut Held,
     access: &mut RadioAccess,
@@ -356,32 +327,30 @@ async fn end(
         .ok_or((phase::END, 0))?;
     let mut aborted = false;
     loop {
+        let past = timer.now() >= deadline;
+        let abort = past && !aborted;
         let now = with_port(held, access, program, |port| {
             match Device::<CHAIN, BYTES, 1, Chain<QUEUES>>::air(&mut *port.device, HARDWARE) {
                 AirNow::Free(_) => Now::Free,
                 AirNow::Ended(_) => Now::Ended,
                 AirNow::OnAir(on_air) => match on_air.ended() {
                     Ok(_) => Now::Ended,
+                    Err(on_air) if abort => match on_air.abort(MacTxAbortCause::Forced, timer) {
+                        TxAborted::Ended(_) => Now::Ended,
+                        TxAborted::OnAir(_) => Now::OnAir,
+                        TxAborted::NoEdge(_) => Now::NoEdge,
+                    },
                     Err(_) => Now::OnAir,
                 },
             }
         });
+        aborted |= abort;
         match now {
             Now::Ended => return Ok(()),
             Now::Free => return Err((phase::END, 3)),
-            Now::OnAir if timer.now() < deadline => wait_micros(timer, 50).await,
-            Now::OnAir if aborted => return Err((phase::END, 1)),
-            Now::OnAir => {
-                aborted = true;
-                let found = with_port(held, access, program, |port| {
-                    port.device.abort(MacTxAbortCause::Forced, timer)
-                });
-                match found {
-                    TxAborted::Ended | TxAborted::OnAir => {}
-                    TxAborted::NoEdge => return Err((phase::END, 2)),
-                    TxAborted::NotOnAir => return Err((phase::END, 4)),
-                }
-            }
+            Now::NoEdge => return Err((phase::END, 2)),
+            Now::OnAir if !past || abort => wait_micros(timer, 50).await,
+            Now::OnAir => return Err((phase::END, 1)),
         }
     }
 }

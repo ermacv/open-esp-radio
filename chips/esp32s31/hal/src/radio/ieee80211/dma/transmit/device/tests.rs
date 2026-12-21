@@ -202,7 +202,9 @@ fn the_claim_writes_each_buffer_word_once_and_a_lay_writes_its_entry_and_control
     let (log, memories) = journal();
     on_mac(&log, memories, |mac| lay_every(mac, &mut bench));
     for (at, (control, buffer, next)) in words(&bench.installation).iter().enumerate() {
-        let word = bench.installation.control_word(Index::<COUNT>::residue(at));
+        let word = Index::<COUNT>::residue(at)
+            .entry(bench.installation.descriptors)
+            .word0();
         assert_eq!(*control, word.word());
         assert_eq!(usize::from(word.size()), 8 + ROOM, "the whole buffer");
         assert_eq!(usize::from(word.length()), 8 + MPDU + 4, "the transfer");
@@ -373,18 +375,15 @@ fn an_abort_that_found_valid_set_ends_the_chain_and_its_settlement_detaches_noth
     on_mac(&log, memories, |mac| {
         lay_every(mac, &mut bench);
         let mut device = device(mac, &mut bench, TxPublication::default());
-        assert_eq!(
-            device.abort(MacTxAbortCause::Forced, log.time()),
-            TxAborted::NotOnAir
-        );
         let AirNow::Free(free) = air(&mut device) else {
             panic!("free")
         };
-        let _on_air = free.link_single(Index::FIRST).start(Value(5));
-        assert_eq!(
-            device.abort(MacTxAbortCause::Forced, log.time()),
-            TxAborted::Ended
-        );
+        let on_air = free.link_single(Index::FIRST).start(Value(5));
+        let TxAborted::Ended(_ended) = on_air.abort(MacTxAbortCause::Forced, log.time()) else {
+            panic!("the abort found VALID set")
+        };
+        // The abort wrote the whole next state: asked again, the air is
+        // ended with the start's value.
         let AirNow::Ended(ended) = air(&mut device) else {
             panic!("ended")
         };

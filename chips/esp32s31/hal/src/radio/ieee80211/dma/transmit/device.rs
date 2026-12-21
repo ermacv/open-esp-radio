@@ -148,12 +148,6 @@ impl<const N: usize, const ROOM: usize> TxInstallation<N, ROOM> {
         ))
     }
 
-    /// A frame's descriptor control word as it reads now: a probe's
-    /// observation of what the MAC left in it.
-    pub fn control_word(&self, buffer: Index<N>) -> WifiTxDmaDescriptorControl {
-        buffer.entry(self.descriptors).word0()
-    }
-
     /// Link `from` to `to` on the descriptor's side: its one link word.
     fn link_word(&self, from: Index<N>, to: Option<Index<N>>) {
         let next = to.map(|to| *to.entry(&self.addresses));
@@ -192,6 +186,7 @@ pub enum TxEnd {
 }
 
 /// The air of a queue: the chain value `C` the last start put on it.
+#[derive(Clone, Copy)]
 enum Air<C> {
     Free,
     Sending(C),
@@ -281,64 +276,55 @@ pub struct TxLinked<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, cons
     view: TxView<'d, 'm, M, Q, C, N, ROOM>,
     head: Index<N>,
 }
-/// The view of a chain on the air.
-pub struct TxOnAir<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize>(
-    TxView<'d, 'm, M, Q, C, N, ROOM>,
-);
-/// The view of an ended chain.
-pub struct TxEnded<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize>(
-    TxView<'d, 'm, M, Q, C, N, ROOM>,
-);
-
-/// What the abort of the chain on the air gave.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TxAborted {
-    /// VALID was set: the queue disabled, the chain ended for its
-    /// settlement.
-    Ended,
-    /// VALID was clear: the chain is on the air; its completion ends it.
-    OnAir,
-    /// A timeout-edge abort found no edge: nothing was written.
-    NoEdge,
-    /// No chain was on the air: nothing was written.
-    NotOnAir,
+/// The view of a chain on the air, with the value its start carried.
+pub struct TxOnAir<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> {
+    view: TxView<'d, 'm, M, Q, C, N, ROOM>,
+    chain: C,
+}
+/// The view of an ended chain, with its value and what ended it.
+pub struct TxEnded<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> {
+    view: TxView<'d, 'm, M, Q, C, N, ROOM>,
+    chain: C,
+    end: TxEnd,
 }
 
-impl<M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize>
-    TxDevice<'_, '_, M, Q, C, N, ROOM>
+/// What the abort of the chain on the air gave: the view of its state.
+pub enum TxAborted<A, E> {
+    /// VALID was set: the queue disabled, the chain ended for its
+    /// settlement, observed [`TxEnd::Aborted`].
+    Ended(E),
+    /// VALID was clear: the chain is on the air; its completion ends it.
+    OnAir(A),
+    /// A timeout-edge abort found no edge: nothing was written.
+    NoEdge(A),
+}
+
+impl<'d, 'm, M: MacPlacement, Q: TxQueue, C: Copy, const N: usize, const ROOM: usize>
+    TxOnAir<'d, 'm, M, Q, C, N, ROOM>
 {
-    /// The vendor's abort of the queue's chain on the air for `cause`:
-    /// when it found VALID set, the chain ended, observed
-    /// [`TxEnd::Aborted`].
+    /// The vendor's abort of the queue's chain on the air for `cause`.
     pub fn abort<K: oer_portable_settle::SettleCounter + ?Sized>(
-        &mut self,
+        self,
         cause: MacTxAbortCause,
         counter: &K,
-    ) -> TxAborted {
-        let Air::Sending(_) = self.air.air else {
-            return TxAborted::NotOnAir;
-        };
-        match self
+    ) -> TxAborted<Self, TxEnded<'d, 'm, M, Q, C, N, ROOM>> {
+        let Self { view, chain } = self;
+        match view
             .mac
             .registers()
             .abort_mac_tx(Q::INDEX, cause, counter, |_aborted| ())
         {
             MacTxAbortOutcome::Aborted(()) => {
-                // The `Option`-like take of the air's value: the variant
-                // moves from sending to ended with the chain it carries.
-                if let Air::Sending(chain) = core::mem::replace(&mut self.air.air, Air::Free) {
-                    self.air.air = Air::Ended(chain, TxEnd::Aborted);
-                }
-                TxAborted::Ended
+                *view.air = Air::Ended(chain, TxEnd::Aborted);
+                TxAborted::Ended(TxEnded {
+                    view,
+                    chain,
+                    end: TxEnd::Aborted,
+                })
             }
-            MacTxAbortOutcome::OnAir => TxAborted::OnAir,
-            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge,
+            MacTxAbortOutcome::OnAir => TxAborted::OnAir(Self { view, chain }),
+            MacTxAbortOutcome::NoEdge => TxAborted::NoEdge(Self { view, chain }),
         }
-    }
-
-    /// The control word of the frame in `buffer` as it reads now.
-    pub fn control_word(&self, buffer: Index<N>) -> WifiTxDmaDescriptorControl {
-        self.installation.control_word(buffer)
     }
 }
 
@@ -347,6 +333,7 @@ impl<'m, M, Q, C, const N: usize, const BYTES: usize, const ROOM: usize> Device<
 where
     M: MacPlacement,
     Q: TxQueue,
+    C: Copy,
 {
     type Observation = TxEnd;
     type Free<'d>
@@ -368,10 +355,10 @@ where
         _: Index<1>,
     ) -> AirNow<Self::Free<'_>, Self::OnAir<'_>, Self::Ended<'_>> {
         let view = self.view();
-        match view.air {
+        match *view.air {
             Air::Free => AirNow::Free(TxFree(view)),
-            Air::Sending(_) => AirNow::OnAir(TxOnAir(view)),
-            Air::Ended(..) => AirNow::Ended(TxEnded(view)),
+            Air::Sending(chain) => AirNow::OnAir(TxOnAir { view, chain }),
+            Air::Ended(chain, end) => AirNow::Ended(TxEnded { view, chain, end }),
         }
     }
 
@@ -423,7 +410,7 @@ impl<'m, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize>
     }
 }
 
-impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> Free<N, C>
+impl<'d, 'm, M: MacPlacement, Q: TxQueue, C: Copy, const N: usize, const ROOM: usize> Free<N, C>
     for TxFree<'d, 'm, M, Q, C, N, ROOM>
 {
     type Linked = TxLinked<'d, 'm, M, Q, C, N, ROOM>;
@@ -458,7 +445,7 @@ impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> 
     }
 }
 
-impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> Linked<C>
+impl<'d, 'm, M: MacPlacement, Q: TxQueue, C: Copy, const N: usize, const ROOM: usize> Linked<C>
     for TxLinked<'d, 'm, M, Q, C, N, ROOM>
 {
     type OnAir = TxOnAir<'d, 'm, M, Q, C, N, ROOM>;
@@ -471,38 +458,34 @@ impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> 
             view.program,
         );
         *view.air = Air::Sending(chain);
-        TxOnAir(view)
+        TxOnAir { view, chain }
     }
 }
 
-impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> OnAir
+impl<'d, 'm, M: MacPlacement, Q: TxQueue, C: Copy, const N: usize, const ROOM: usize> OnAir
     for TxOnAir<'d, 'm, M, Q, C, N, ROOM>
 {
     type Ended = TxEnded<'d, 'm, M, Q, C, N, ROOM>;
 
     fn ended(self) -> Result<Self::Ended, Self> {
-        let Self(view) = self;
+        let Self { view, chain } = self;
         let Some(observation) = view.mac.registers().take_mac_tx_completion(Q::INDEX) else {
-            return Err(Self(view));
+            return Err(Self { view, chain });
         };
-        if let Air::Sending(chain) = core::mem::replace(view.air, Air::Free) {
-            *view.air = Air::Ended(chain, TxEnd::Completed(observation));
-        }
-        Ok(TxEnded(view))
+        let end = TxEnd::Completed(observation);
+        *view.air = Air::Ended(chain, end);
+        Ok(TxEnded { view, chain, end })
     }
 }
 
-impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> Ended<C>
+impl<'d, 'm, M: MacPlacement, Q: TxQueue, C: Copy, const N: usize, const ROOM: usize> Ended<C>
     for TxEnded<'d, 'm, M, Q, C, N, ROOM>
 {
     type Free = TxFree<'d, 'm, M, Q, C, N, ROOM>;
     type Observation = TxEnd;
 
     fn settle(self) -> Result<Settled<Self::Free, C, TxEnd>, Self> {
-        let Self(view) = self;
-        let Air::Ended(_, end) = view.air else {
-            return Err(Self(view));
-        };
+        let Self { view, chain, end } = self;
         // A completed chain is detached; an aborted one the abort disabled.
         if let TxEnd::Completed(_) = end
             && view
@@ -511,18 +494,13 @@ impl<'d, 'm, M: MacPlacement, Q: TxQueue, C, const N: usize, const ROOM: usize> 
                 .detach_completed_mac_tx(Q::INDEX)
                 .is_err()
         {
-            return Err(Self(view));
+            return Err(Self { view, chain, end });
         }
-        match core::mem::replace(view.air, Air::Free) {
-            Air::Ended(chain, observation) => Ok(Settled {
-                free: TxFree(view),
-                chain,
-                observation,
-            }),
-            other => {
-                *view.air = other;
-                Err(Self(view))
-            }
-        }
+        *view.air = Air::Free;
+        Ok(Settled {
+            free: TxFree(view),
+            chain,
+            observation: end,
+        })
     }
 }

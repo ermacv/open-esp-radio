@@ -131,7 +131,7 @@ struct Free<'d, const N: usize, const H: usize, C>(&'d mut Model<N, H, C>, Index
 struct OnAirView<'d, const N: usize, const H: usize, C>(&'d mut Model<N, H, C>, Index<H>);
 struct EndedView<'d, const N: usize, const H: usize, C>(&'d mut Model<N, H, C>, Index<H>);
 
-impl<const N: usize, const H: usize, C> Device<N, BYTES, H, C> for Model<N, H, C> {
+impl<const N: usize, const H: usize, C: Copy> Device<N, BYTES, H, C> for Model<N, H, C> {
     type Observation = Acked;
     type Free<'d>
         = Free<'d, N, H, C>
