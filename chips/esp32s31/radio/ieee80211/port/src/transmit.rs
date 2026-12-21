@@ -190,9 +190,14 @@ pub enum TxObservation {
     Aborted,
 }
 
-/// The one transmission a start makes at `rate`. No field of the
-/// completion counts more; that the MAC repeats no frame on its own is not
-/// established by a run.
+/// The one transmission a start makes at `rate`: the MAC repeats no single
+/// on its own.
+///
+/// SOURCE: the radio pair's case `silent`, run
+/// `radio-pair-1797884814417827078` of 2026-12-21: over 200 singles to an
+/// address no board holds the receiver's MAC counted 223 unicast frames of
+/// other stations, 41 over an equal window with the sender quiet. One
+/// repeat of each would have made at least 400.
 const fn once(rate: PhyRate) -> AirTaken {
     AirTaken {
         transmissions: NonZeroU16::MIN,
