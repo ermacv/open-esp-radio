@@ -68,6 +68,16 @@ pub trait Publish<R, S, A, K> {
     /// it starts the chain, and never when nothing goes or the queue is
     /// busy: one draw a start.
     fn contention(&mut self) -> crate::Contention<K>;
+    /// The time the chain's frames, `head` and then `rest` in their order,
+    /// have left to live: the largest remaining lifetime among them. The
+    /// port asks it once, with the contention, as it starts the chain.
+    fn lifetime<'r>(
+        &mut self,
+        head: &'r R,
+        rest: impl Iterator<Item = &'r R>,
+    ) -> crate::RemainingLifetime
+    where
+        R: 'r;
 }
 
 /// What the peer did with one frame of an ended chain, as the engine's

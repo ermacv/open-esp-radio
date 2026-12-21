@@ -215,5 +215,83 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     }
 }
 
+/// The time a chain's frames have left to live as it starts, in TU
+/// (1 024 µs): the largest remaining MSDU lifetime among its frames
+/// (dot11EDCATableMSDULifetime, IEEE Std 802.11-2020, Annex C), rounded up
+/// to a whole TU, at least one TU. A port whose hardware cuts a chain that
+/// waits too long on its queue cuts it at this time; what it then hands
+/// back is kept, and the engine drops what expired at the settlement.
+///
+/// Its bound is the largest lifetime a [`SupportedEdca`] admits, 500 TU:
+/// a port checks its own field's width against
+/// [`RemainingLifetime::MAX_TIME_UNITS`] at compile time.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct RemainingLifetime {
+    time_units: U16<9>,
+}
+
+impl RemainingLifetime {
+    /// The largest remaining lifetime: the largest lifetime a
+    /// [`SupportedEdca`] admits.
+    pub const MAX_TIME_UNITS: u16 = 500;
+    /// The microseconds of one TU, 2^10.
+    const TIME_UNIT_MICROS: u64 = 1 << Self::TIME_UNIT_SHIFT;
+    /// The shift of one TU's microseconds.
+    const TIME_UNIT_SHIFT: u32 = 10;
+
+    /// The time in whole TU, 1..=[`MAX_TIME_UNITS`](Self::MAX_TIME_UNITS).
+    pub const fn time_units(self) -> U16<9> {
+        self.time_units
+    }
+
+    /// The later of `self` and `other`.
+    pub const fn max(self, other: Self) -> Self {
+        if other.time_units.get() > self.time_units.get() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+impl<K: Ieee80211Capabilities> SupportedEdca<K> {
+    /// The remaining lifetime of an MSDU of `category` whose age is `age`:
+    /// its lifetime less `age`, rounded up to a whole TU; less than one TU,
+    /// an expired MSDU's included, is one TU.
+    pub const fn remaining(
+        &self,
+        category: WmmAccessCategory,
+        age: oer_portable_time::Duration,
+    ) -> RemainingLifetime {
+        let lifetime = self.get().access_category(category).msdu_lifetime;
+        let micros = lifetime.as_micros().saturating_sub(age.as_micros());
+        // A TU is 2^10 µs: the whole TU, and one more for a part begun.
+        let whole = micros >> RemainingLifetime::TIME_UNIT_SHIFT;
+        let begun = micros & (RemainingLifetime::TIME_UNIT_MICROS - 1) != 0;
+        let units = if begun {
+            whole.saturating_add(1)
+        } else {
+            whole
+        };
+        let units = if units == 0 { 1 } else { units };
+        // The set's lifetimes are at most 500 TU (`SupportedEdca::new`), so
+        // `units <= 500 < 2^9`: taking the field's bits keeps it whole.
+        RemainingLifetime {
+            time_units: U16::<9>::field_u64::<0>(units),
+        }
+    }
+}
+
+const _: () = {
+    if RemainingLifetime::MAX_TIME_UNITS as u64 * RemainingLifetime::TIME_UNIT_MICROS
+        != crate::EdcaParameterSet::DEFAULT_MSDU_LIFETIME.as_micros()
+    {
+        panic!("the remaining lifetime's bound is the largest lifetime SupportedEdca admits");
+    }
+    if RemainingLifetime::MAX_TIME_UNITS >= 1 << 9 {
+        panic!("the remaining lifetime's bound fits its nine bits");
+    }
+};
+
 #[cfg(test)]
 mod tests;

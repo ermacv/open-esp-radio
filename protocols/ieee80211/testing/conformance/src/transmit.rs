@@ -13,7 +13,8 @@ use oer_protocols_ieee80211_contracts_port as port;
 use oer_protocols_ieee80211_contracts_port::{
     BackoffDraw, ChainLength, Contention, Delivery, EdcaParameterSet, FrameSet, HardwareIs,
     Ieee80211Capabilities, IndeterminateCause, Joins, NoBuffer, Ppdu, Publish, Published, QueueNow,
-    Sent, Settlement, Station, SupportedEdca, TxOutcome, TxPort, TxTypes, Withdrawn,
+    RemainingLifetime, Sent, Settlement, Station, SupportedEdca, TxOutcome, TxPort, TxTypes,
+    Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -118,22 +119,25 @@ fn lay<const BYTES: usize, const FRAMES: usize, H: TxHarness<BYTES, FRAMES>>(
 /// A publication the case decides: the kind, and the tags that join an
 /// aggregate; it keeps what it was asked, in order, and the tag shown
 /// after the head.
-/// A contention as a port started a chain with it, read whatever the
-/// capabilities it is of.
+/// A contention and a lifetime as a port started a chain with them, read
+/// whatever the capabilities they are of.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Contended {
     /// Its AIFSN.
     pub aifsn: u8,
     /// Its backoff in slots.
     pub backoff: u16,
+    /// The time its frames had left to live, in TU.
+    pub lifetime: u16,
 }
 
 impl Contended {
-    /// `contention` as it is read.
-    pub const fn of<K>(contention: Contention<K>) -> Self {
+    /// `contention` and `lifetime` as they are read.
+    pub const fn of<K>(contention: Contention<K>, lifetime: RemainingLifetime) -> Self {
         Self {
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
+            lifetime: lifetime.time_units().get(),
         }
     }
 }
@@ -190,6 +194,17 @@ pub fn a_contention<K: Ieee80211Capabilities>() -> Contention<K> {
     set.contention(category, set.least(category), BackoffDraw(0x2a5))
 }
 
+/// A lifetime a publication gives the port: 377 TU, that of an AC_BE MSDU
+/// of the standard's defaults (500 TU) aged 123 TU.
+pub fn a_lifetime() -> RemainingLifetime {
+    SupportedEdca::<SuiteCaps>::new(EdcaParameterSet::STANDARD_DEFAULT)
+        .expect("the standard's defaults fit the capabilities")
+        .remaining(
+            WmmAccessCategory::BestEffort,
+            oer_portable_time::Duration::from_micros(123 * 1024),
+        )
+}
+
 struct Choice<S, A, K> {
     ppdu: Option<Ppdu<S, A>>,
     joins: Vec<u8>,
@@ -198,6 +213,8 @@ struct Choice<S, A, K> {
     contention: Contention<K>,
     /// How many times the port asked the contention.
     contended: usize,
+    /// The frames the port asked the lifetime of, each time, in order.
+    lived: Vec<Vec<u8>>,
 }
 
 impl<S: Copy, A: Copy, K> Choice<S, A, K> {
@@ -209,6 +226,7 @@ impl<S: Copy, A: Copy, K> Choice<S, A, K> {
             next: Vec::new(),
             contention,
             contended: 0,
+            lived: Vec::new(),
         }
     }
 }
@@ -217,6 +235,20 @@ impl<S: Copy, A: Copy, K> Publish<Record, S, A, K> for Choice<S, A, K> {
     fn contention(&mut self) -> Contention<K> {
         self.contended += 1;
         self.contention
+    }
+
+    fn lifetime<'r>(
+        &mut self,
+        head: &'r Record,
+        rest: impl Iterator<Item = &'r Record>,
+    ) -> RemainingLifetime {
+        self.lived.push(
+            core::iter::once(head)
+                .chain(rest)
+                .map(|record| record.tag)
+                .collect(),
+        );
+        a_lifetime()
     }
 
     fn first(&mut self, head: &Record, next: Option<&Record>) -> Option<Ppdu<S, A>> {
@@ -372,9 +404,14 @@ pub fn a_frame_goes_as_it_was_laid<
     );
     assert_eq!(choice.contended, 1, "a start asks its contention once");
     assert_eq!(
+        choice.lived,
+        [[7]],
+        "a start asks its lifetime once, of its one frame"
+    );
+    assert_eq!(
         harness.contended(),
-        [Contended::of(harness.contention())],
-        "the chain starts with the contention it was given"
+        [Contended::of(harness.contention(), a_lifetime())],
+        "the chain starts with the contention and the lifetime it was given"
     );
     assert_eq!(choice.asked, [7], "a single asks the head alone");
     assert_eq!(choice.next, [Some(8)], "the frame after the head is shown");
@@ -473,6 +510,10 @@ pub fn a_publication_asks_the_head_then_each_next<
     assert_eq!(declined.asked, [1], "the head was asked");
     assert_eq!(declined.next, [Some(2)], "with the frame after it");
     assert_eq!(declined.contended, 0, "a declined head asks no contention");
+    assert!(
+        declined.lived.is_empty(),
+        "a declined head asks no lifetime"
+    );
     assert!(harness.went().is_empty());
     let aggregate = harness.aggregate();
     // Two and three join; four does not, and nothing after it is asked.
@@ -491,6 +532,11 @@ pub fn a_publication_asks_the_head_then_each_next<
         "the head, then each next while it joins"
     );
     assert_eq!(choice.next, [Some(2)], "the head is shown with the next");
+    assert_eq!(
+        choice.lived,
+        [[1, 2, 3]],
+        "the lifetime is asked once, of the frames that joined and no other"
+    );
     assert_eq!(
         harness.went(),
         [[mpdu(1, 31), mpdu(2, 32), mpdu(3, 33)]],

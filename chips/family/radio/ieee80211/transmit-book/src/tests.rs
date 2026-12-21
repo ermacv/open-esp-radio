@@ -7,7 +7,7 @@ use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse, Station, TxOutcome,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
-    Contended, SuiteCaps as Caps, a_contention,
+    Contended, SuiteCaps as Caps, a_contention, a_lifetime,
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -363,9 +363,10 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
         self,
         chain: C,
         contention: Contention<K>,
+        lifetime: RemainingLifetime,
     ) -> OnAirView<'d, N, H, C, B> {
         let Self(model, hardware, ppdu, frames) = self;
-        model.contended.push(Contended::of(contention));
+        model.contended.push(Contended::of(contention, lifetime));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {
             (Ppdu::Single(plan), [one]) => Went::Single(plan, *one),
@@ -512,6 +513,14 @@ impl Publish<Rec, u8, u8, Caps> for Publication {
     fn contention(&mut self) -> Contention<Caps> {
         self.contended += 1;
         a_contention()
+    }
+
+    fn lifetime<'r>(
+        &mut self,
+        _head: &'r Rec,
+        _rest: impl Iterator<Item = &'r Rec>,
+    ) -> RemainingLifetime {
+        a_lifetime()
     }
 
     fn first(&mut self, head: &Rec, next: Option<&Rec>) -> Option<Ppdu<u8, u8>> {

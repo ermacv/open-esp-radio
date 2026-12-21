@@ -99,6 +99,17 @@ impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
         suite::transmit::a_contention()
     }
 
+    fn lifetime<'r>(
+        &mut self,
+        _head: &'r R,
+        _rest: impl Iterator<Item = &'r R>,
+    ) -> oer_protocols_ieee80211_contracts_port::RemainingLifetime
+    where
+        R: 'r,
+    {
+        suite::transmit::a_lifetime()
+    }
+
     fn first(&mut self, _head: &R, _next: Option<&R>) -> Option<Ppdu<S, A>> {
         Some(Ppdu::Single(self.0))
     }
@@ -641,6 +652,7 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
             .map(|publication| suite::transmit::Contended {
                 aifsn: publication.aifsn,
                 backoff: publication.backoff,
+                lifetime: publication.lifetime,
             })
             .collect();
         self.contended = published.len();

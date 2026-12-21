@@ -63,8 +63,8 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, Contention, GateOpen,
     Ieee80211Capabilities, Joins, MpduLength, NoBuffer, PhyRate, PortRate, Ppdu, Publish,
-    Published, RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse, Station,
-    SupportedEdca, TxOutcome, TxResponse, WindowExponent,
+    Published, RemainingLifetime, RetryPlan, RxMetadata, SingleEnd, SingleOutcome, SingleResponse,
+    Station, SupportedEdca, TxOutcome, TxResponse, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -1152,6 +1152,24 @@ impl<K: Ieee80211Capabilities> Contending<K> {
         self.edca
             .contention(self.category, self.window, draws.draw())
     }
+
+    /// The time the frames of a chain, `head` and then `rest`, have left
+    /// to live at `now`: the largest remaining lifetime among them, so that
+    /// a port's cut of a chain waiting on its queue takes no frame before
+    /// its own lifetime; a frame of a shorter one is dropped at the
+    /// settlement.
+    pub(crate) fn lifetime<'r, const PEERS: usize>(
+        self,
+        now: Instant,
+        head: &'r Frame<PEERS>,
+        rest: impl Iterator<Item = &'r Frame<PEERS>>,
+    ) -> RemainingLifetime {
+        let left = |frame: &Frame<PEERS>| {
+            self.edca
+                .remaining(self.category, now.saturating_duration_since(frame.admitted))
+        };
+        rest.fold(left(head), |most, frame| most.max(left(frame)))
+    }
 }
 
 /// An aggregate's frames as they join: the head's TID and link, the bound
@@ -1204,6 +1222,14 @@ where
 {
     fn contention(&mut self) -> Contention<K> {
         self.contention.start(self.draws)
+    }
+
+    fn lifetime<'f>(
+        &mut self,
+        head: &'f Frame<1>,
+        rest: impl Iterator<Item = &'f Frame<1>>,
+    ) -> RemainingLifetime {
+        self.contention.lifetime(self.now, head, rest)
     }
 
     fn first(

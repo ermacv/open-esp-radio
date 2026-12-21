@@ -52,7 +52,8 @@ use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateOutcome, ByCategory, CHAIN_FRAMES, ChainLength, Contention, Delivery, FrameSet,
     HardwareIs, Ieee80211Capabilities, InterfaceRole, Joins, NoBuffer, Ppdu, Publish, Published,
-    QueueNow, Sent, SentOf, Settlement, SingleOutcome, TxPort, TxTypes, Withdrawn,
+    QueueNow, RemainingLifetime, Sent, SentOf, Settlement, SingleOutcome, TxPort, TxTypes,
+    Withdrawn,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
@@ -189,11 +190,16 @@ pub trait Linked<C>: Sized {
     /// The chain on the air.
     type OnAir;
 
-    /// Start the chain with `contention`, its category's AIFSN, TXOP limit
-    /// and the backoff drawn for this start, carrying `chain` to its
-    /// settlement. The device writes the contention with the start and
-    /// keeps none of it.
-    fn start<K: Ieee80211Capabilities>(self, chain: C, contention: Contention<K>) -> Self::OnAir;
+    /// Start the chain with `contention`, its category's AIFSN and the
+    /// backoff drawn for this start, and `lifetime`, the time its frames
+    /// have left to live, carrying `chain` to its settlement. The device
+    /// writes both with the start and keeps neither.
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        chain: C,
+        contention: Contention<K>,
+        lifetime: RemainingLifetime,
+    ) -> Self::OnAir;
 }
 
 /// A chain on the air.
@@ -408,9 +414,16 @@ where
                 plan,
             ),
         };
-        // The contention is asked once, here, as the chain starts: one draw
-        // a start.
-        linked.start(Chain { queue, count, ppdu }, publication.contention());
+        // The contention and the lifetime are asked once, here, as the chain
+        // starts: one draw a start; the lifetime of the frames it linked.
+        let contention = publication.contention();
+        let rest = book
+            .frames(queue)
+            .skip(1)
+            .take(count.get().saturating_sub(1))
+            .map(|(_, record)| record);
+        let lifetime = publication.lifetime(head, rest);
+        linked.start(Chain { queue, count, ppdu }, contention, lifetime);
         Published::Sent
     }
 

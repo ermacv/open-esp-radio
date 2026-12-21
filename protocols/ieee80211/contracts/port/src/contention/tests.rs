@@ -113,3 +113,43 @@ fn an_exponent_of_another_set_is_held_inside_the_new_bounds() {
     let middle = set.widened(best_effort, set.least(best_effort));
     assert_eq!(set.within(best_effort, middle), middle);
 }
+
+#[test]
+fn a_remaining_lifetime_is_rounded_up_to_a_whole_time_unit_and_is_at_least_one() {
+    let set = standard();
+    let voice = WmmAccessCategory::Voice;
+    let micros = oer_portable_time::Duration::from_micros;
+    // The standard lifetime, 500 TU, of an MSDU just admitted.
+    assert_eq!(set.remaining(voice, micros(0)).time_units().get(), 500);
+    // One microsecond less is still the 500th TU begun.
+    assert_eq!(set.remaining(voice, micros(1)).time_units().get(), 500);
+    assert_eq!(set.remaining(voice, micros(1024)).time_units().get(), 499);
+    assert_eq!(set.remaining(voice, micros(1025)).time_units().get(), 499);
+    assert_eq!(set.remaining(voice, micros(2049)).time_units().get(), 498);
+    // Less than one TU left, none left and past it: one TU.
+    assert_eq!(
+        set.remaining(voice, micros(499 * 1024 + 1))
+            .time_units()
+            .get(),
+        1
+    );
+    assert_eq!(
+        set.remaining(voice, micros(500 * 1024)).time_units().get(),
+        1
+    );
+    assert_eq!(
+        set.remaining(voice, micros(10_000_000)).time_units().get(),
+        1
+    );
+}
+
+#[test]
+fn the_later_of_two_remaining_lifetimes_is_the_larger() {
+    let set = standard();
+    let voice = WmmAccessCategory::Voice;
+    let micros = oer_portable_time::Duration::from_micros;
+    let older = set.remaining(voice, micros(300 * 1024));
+    let newer = set.remaining(voice, micros(100 * 1024));
+    assert_eq!(older.max(newer), newer);
+    assert_eq!(newer.max(older), newer);
+}

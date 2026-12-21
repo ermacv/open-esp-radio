@@ -76,9 +76,9 @@ use oer_protocols_ieee80211_contracts_port::{
     GateClosed, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities,
     InterfaceLayout, InterfaceRights, InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace,
     LinkCommands, MpduLength, PLACES, PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published,
-    RadioLayout, ReceiveOff, Received, RetryPlan, RulePlace, RxHeader, RxMetadata, Signal,
-    Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate, TxFacts, TxResponse,
-    TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
+    RadioLayout, ReceiveOff, Received, RemainingLifetime, RetryPlan, RulePlace, RxHeader,
+    RxMetadata, Signal, Station as StationRole, Stopped, SupportedEdca, TbttEvent, TransmitGate,
+    TxFacts, TxResponse, TxTypes, UnitHandle, WindowExponent, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -3503,6 +3503,14 @@ where
 {
     fn contention(&mut self) -> Contention<K> {
         self.contention.start(self.draws)
+    }
+
+    fn lifetime<'f>(
+        &mut self,
+        head: &'f Frame<PEERS>,
+        rest: impl Iterator<Item = &'f Frame<PEERS>>,
+    ) -> RemainingLifetime {
+        self.contention.lifetime(self.now, head, rest)
     }
 
     fn first(

@@ -174,7 +174,14 @@ starts contends as its publication says, asked once before the start
 after a start that delivered nothing and kept a frame, up to ECWmax, and
 goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
 the draw is asked at each start of the source the engine's turn lends
-(`BackoffSource`). The device writes the values and keeps none.
+(`BackoffSource`). With it the chain's lifetime is asked once
+(`Publish::lifetime`, shown the chain's frames): the largest remaining
+MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
+`SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
+cuts a chain that waits too long on its queue cuts it at that time and
+gives its frames back kept; the engine drops the expired ones at the
+settlement. The category's TXOP limit stays in the link's set, the
+engine's. The device writes the values and keeps none.
 
 | Call | What it does | Its answer |
 | --- | --- | --- |

@@ -259,6 +259,8 @@ pub struct Publication {
     pub aifsn: u8,
     /// The backoff in slots its chain started with.
     pub backoff: u16,
+    /// The time its chain's frames had left to live, in TU.
+    pub lifetime: u16,
 }
 
 /// The link an arena is opened for.
@@ -1446,14 +1448,23 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
                 .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
         };
         let (single, rate, protection) = going(&ppdu);
-        // The contention is asked once, as the chain starts.
+        // The contention and the lifetime are asked once, as the chain
+        // starts; the lifetime of the frames that went.
         let contention = publication.contention();
+        let lifetime = publication.lifetime(
+            &head.record,
+            list.iter()
+                .skip(1)
+                .take(count.get().saturating_sub(1))
+                .map(|frame| &frame.record),
+        );
         self.published.push(Publication {
             single,
             rate,
             protection,
             aifsn: contention.aifsn.get(),
             backoff: contention.backoff.get(),
+            lifetime: lifetime.time_units().get(),
             frames: list
                 .iter()
                 .take(count.get())

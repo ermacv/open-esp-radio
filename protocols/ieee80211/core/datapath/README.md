@@ -149,8 +149,10 @@ ECWmin from the link on; each settlement moves its category's window
 (doubled after a chain that delivered nothing and kept a frame, back to
 ECWmin otherwise), and each publication's start draws its backoff in it
 from the source its caller lends (`BackoffSource`, the engine's
-`Turn::draws`). The access point's engine keeps its windows beside its
-set in the same way.
+`Turn::draws`). A start's lifetime is the largest remaining lifetime
+among the chain's frames, of its category in the set
+(`SupportedEdca::remaining`). The access point's engine keeps its windows
+beside its set in the same way.
 
 `DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
 frame, its priority and the instant): it copies the frame into the
