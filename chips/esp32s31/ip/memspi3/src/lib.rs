@@ -1,0 +1,319 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The PSRAM's command port, `MEMSPI3` (the vendor's `PSRAM_MSPI1`): the
+//! device [`PsramCommandPort`] over the PAC's `Memspi3Psram` part, its
+//! bus clock and its user transactions to the PSRAM's mode registers.
+//!
+//! A transaction is a value of the port, in three views, each with only
+//! the operations its state has:
+//!
+//! - [`Idle`]: no transaction runs, so its phases may change;
+//!   [`PsramCommandPort::idle`] gives it, or lends the port back while one
+//!   runs;
+//! - [`Running`]: [`Idle::start`] gives it once the hardware takes the
+//!   start, or gives the idle view back;
+//! - [`Ended`]: [`Running::end`] gives it once the transaction ends, or
+//!   gives the running view back; it reads the input.
+//!
+//! Each refusal returns what was lent, so its caller asks again under its
+//! own wait. Each view's step reads the command word once.
+//!
+//! SOURCE(esp32s31): pinned rev0 ROM (esp-rom-elfs 20260528, SHA-256
+//! a52ad751...ab87), Blobray function records of `esp_rom_spi_set_op_mode`
+//! @0x2f811334 (mode 7: the default `esp_rom_spi_reset_rw_mode` with flag
+//! 0, then `CTRL` octal command, address and data, fast read; `DDR`
+//! enabled, its command DDR not disabled), `esp_rom_spi_reset_rw_mode`
+//! @0x2f811304 (flag 0: `CTRL`'s quad, dual, DIO, QIO and octal read modes
+//! and `USER`'s write modes cleared) and `esp_rom_spi_cmd_config`
+//! @0x2f8114b6 (each phase enabled with its length − 1, or disabled with
+//! length 0; the address written when an address phase is set; the data
+//! words not read by the ROM beyond the 16 bits sent). Mode 7 is
+//! `OPI_DTR`: ESP-IDF 4d80c1b2
+//! `components/esp_rom/include/esp_rom_spiflash.h:24-37` and
+//! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:741`,
+//! esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:332`. The chip select:
+//! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:859-861`
+//! and esp-hal `oct_hex.rs:362-366` (chip select 1 the PSRAM's). The ROM's
+//! four-byte address flag (`CACHE_FCTRL.CACHE_USR_ADDR_4BYTE`) also
+//! controls user commands on this port: it must accompany a 32-bit
+//! address. SOURCE: HW5_PSRAM_USER_ADDRESS_20261026, runs
+//! hw5-20261026-density-04/05; `esp_rom_spi_cmd_config`
+//! @0x2f811516-0x2f811524 sets the flag for 32 bits.
+
+#[cfg(test)]
+extern crate std;
+
+pub use oer_chips_esp32s31_pac::command_port::Address;
+use oer_chips_esp32s31_pac::{
+    command_port::psram::dictionaries::Command,
+    dictionaries::{DdrCommandEdge, MspiClockDivision},
+    instances,
+    spi1_mem_s::{Memspi3Psram, dictionaries::ChipSelect},
+};
+use oer_portable_bounded::{Index, bits::U32};
+use oer_portable_mmio::{Fixed, Placement};
+
+#[cfg(test)]
+mod tests;
+
+/// The divider from the port's source clock to its bus clock: the source
+/// undivided, or divided by two to 256. Its fields are the clock word's:
+/// N = div − 1 and L = N, H = div / 2 − 1.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:487-503`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockDivider {
+    /// The source clock itself.
+    Undivided,
+    /// The source divided: the clock word's N (and L) and H.
+    Divided { n: u8, h: u8 },
+}
+
+impl ClockDivider {
+    /// The divider by `divisor`, or `None` for zero or a divisor past 256,
+    /// which the clock word's eight-bit count cannot hold. Built in a const
+    /// item from the two rates, a build refuses one it does not admit.
+    pub const fn new(divisor: u32) -> Option<Self> {
+        match divisor {
+            0 => None,
+            1 => Some(Self::Undivided),
+            _ => match (divisor.checked_sub(1), (divisor / 2).checked_sub(1)) {
+                (Some(n), Some(h)) => match (n.to_be_bytes(), h.to_be_bytes()) {
+                    ([0, 0, 0, n], [0, 0, 0, h]) => Some(Self::Divided { n, h }),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
+
+    /// The clock word's three counts and its division.
+    const fn fields(self) -> (MspiClockDivision, u8, u8) {
+        match self {
+            Self::Undivided => (MspiClockDivision::Undivided, 0, 0),
+            Self::Divided { n, h } => (MspiClockDivision::Divided, n, h),
+        }
+    }
+}
+
+/// A transaction to a mode register pair of the PSRAM, at the address of
+/// its first register: a 16-bit command, a 32-bit address, then 16 data
+/// bits out (a write), or 16 dummy cycles and 16 data bits in (a read).
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:27-31,156-174,189-206`
+/// (16-bit command and data, 32-bit address) and `:33-38` (register dummy
+/// 16 at 250 MHz).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModeRegisterCommand {
+    /// Read the pair at the address.
+    Read(Address),
+    /// Write the pair at the address, its data the first output word.
+    Write(Address),
+}
+
+/// The command phase's 16 bits, as length − 1.
+const COMMAND_BITLEN: U32<4> = U32::constant::<{ 16 - 1 }>();
+/// The address phase's 32 bits, as length − 1.
+const ADDRESS_BITLEN: U32<6> = U32::constant::<{ 32 - 1 }>();
+/// A read's 16 dummy cycles, as length − 1.
+const READ_DUMMY: U32<6> = U32::constant::<{ 16 - 1 }>();
+/// The 16 data bits, as length − 1.
+const DATA_BITLEN: U32<10> = U32::constant::<{ 16 - 1 }>();
+
+/// The port's first data word.
+const FIRST_WORD: Index<16> = Index::constant::<0>();
+
+/// The PSRAM's command port.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct PsramCommandPort<P: Placement = Fixed<{ instances::memspi3::BASE }>> {
+    words: Memspi3Psram<P>,
+}
+
+impl<P: Placement> PsramCommandPort<P> {
+    /// The device over its part, untouched.
+    pub const fn new(words: Memspi3Psram<P>) -> Self {
+        Self { words }
+    }
+
+    /// Clock the port's bus at its source divided by `divider`.
+    pub fn set_clock(&mut self, divider: ClockDivider) {
+        let (division, n, h) = divider.fields();
+        self.words.modify_clock(|w| {
+            w.set_clk_equ_sysclk(division)
+                .set_clkcnt_n(n)
+                .set_clkcnt_h(h)
+                .set_clkcnt_l(n);
+        });
+    }
+
+    /// The port with no transaction running, or the port lent back while
+    /// one runs.
+    ///
+    /// # Errors
+    ///
+    /// A transaction runs: the port, lent back.
+    pub fn idle(&mut self) -> Result<Idle<'_, P>, &mut Self> {
+        if self.words.cmd_usr_busy() {
+            Err(self)
+        } else {
+            Ok(Idle { port: self })
+        }
+    }
+}
+
+/// The port while no transaction runs: its phases may be set.
+#[must_use = "an idle port starts nothing until it is started"]
+pub struct Idle<'a, P: Placement> {
+    port: &'a mut PsramCommandPort<P>,
+}
+
+impl<'a, P: Placement> Idle<'a, P> {
+    /// Put the port in octal DDR mode: the effects of the ROM's
+    /// `esp_rom_spi_set_op_mode(3, OPI_DTR)`.
+    pub fn set_octal_ddr_mode(&mut self) {
+        let words = &mut self.port.words;
+        words.modify_ctrl(|w| {
+            w.clear_fcmd_quad()
+                .clear_fread_dual()
+                .clear_fread_quad()
+                .clear_fread_dio()
+                .clear_fread_qio()
+                .set_fdout_oct()
+                .set_fdin_oct()
+                .set_faddr_oct()
+                .set_fcmd_oct()
+                .set_fastrd_mode();
+        });
+        words.modify_user(|w| {
+            w.clear_fwrite_dual()
+                .clear_fwrite_quad()
+                .clear_fwrite_dio()
+                .clear_fwrite_qio();
+        });
+        words.modify_ddr(|w| {
+            w.set_cmd_dis(DdrCommandEdge::Dual).set_en();
+        });
+    }
+
+    /// Set the transaction's phases and address: the effects of the ROM's
+    /// `esp_rom_spi_cmd_config(3, …)`. Each phase is enabled with its
+    /// length less one, or disabled with zero.
+    pub fn configure(&mut self, command: ModeRegisterCommand) {
+        let (opcode, address) = match command {
+            ModeRegisterCommand::Read(address) => (Command::ModeRegisterRead, address),
+            ModeRegisterCommand::Write(address) => (Command::ModeRegisterWrite, address),
+        };
+        let words = &mut self.port.words;
+        words.modify_user2(|w| {
+            w.set_usr_command_bitlen(COMMAND_BITLEN)
+                .set_usr_command_value(u16::from(opcode));
+        });
+        words.modify_user(|w| {
+            w.set_usr_command().set_usr_addr();
+            match command {
+                ModeRegisterCommand::Read(_) => {
+                    w.clear_usr_mosi().set_usr_miso().set_usr_dummy();
+                }
+                ModeRegisterCommand::Write(_) => {
+                    w.set_usr_mosi().clear_usr_miso().clear_usr_dummy();
+                }
+            }
+        });
+        let dummy = match command {
+            ModeRegisterCommand::Read(_) => READ_DUMMY,
+            ModeRegisterCommand::Write(_) => U32::constant::<0>(),
+        };
+        words.modify_user1(|w| {
+            w.set_usr_addr_bitlen(ADDRESS_BITLEN)
+                .set_usr_dummy_cyclelen(dummy);
+        });
+        words.modify_addr(|w| {
+            w.set_usr_addr_value(u32::from(address.get()));
+        });
+        words.modify_cache_fctrl(|w| {
+            w.set_cache_usr_addr_4byte();
+        });
+        let (output, input) = match command {
+            ModeRegisterCommand::Read(_) => (U32::constant::<0>(), DATA_BITLEN),
+            ModeRegisterCommand::Write(_) => (DATA_BITLEN, U32::constant::<0>()),
+        };
+        words.modify_mosi_dlen(|w| {
+            w.set_usr_mosi_dbitlen(output);
+        });
+        words.modify_miso_dlen(|w| {
+            w.set_usr_miso_dbitlen(input);
+        });
+    }
+
+    /// Set the first output data word.
+    pub fn set_output(&mut self, word: u32) {
+        self.port.words.write_w(FIRST_WORD, word);
+    }
+
+    /// Select the PSRAM's chip select, the flash's deselected.
+    pub fn select_psram(&mut self) {
+        self.port.words.modify_misc(|w| {
+            w.set_cs1_dis(ChipSelect::Active)
+                .set_cs0_dis(ChipSelect::Disabled);
+        });
+    }
+
+    /// Start the transaction.
+    ///
+    /// # Errors
+    ///
+    /// The hardware did not take the start: the idle view, given back.
+    pub fn start(self) -> Result<Running<'a, P>, Self> {
+        match self.port.words.start_cmd_usr() {
+            Ok(()) => Ok(Running { port: self.port }),
+            Err(_) => Err(self),
+        }
+    }
+}
+
+/// The port while its transaction runs.
+#[must_use = "a running transaction is awaited to its end"]
+pub struct Running<'a, P: Placement> {
+    port: &'a mut PsramCommandPort<P>,
+}
+
+impl<'a, P: Placement> Running<'a, P> {
+    /// The transaction's end.
+    ///
+    /// # Errors
+    ///
+    /// The transaction still runs: the running view, given back.
+    pub fn end(self) -> Result<Ended<'a, P>, Self> {
+        if self.port.words.cmd_usr_busy() {
+            Err(self)
+        } else {
+            Ok(Ended { port: self.port })
+        }
+    }
+}
+
+/// The port after its transaction ended.
+pub struct Ended<'a, P: Placement> {
+    port: &'a mut PsramCommandPort<P>,
+}
+
+impl<P: Placement> Ended<'_, P> {
+    /// The first input data word of the transaction.
+    pub fn input(&self) -> u32 {
+        self.port.words.read_w(FIRST_WORD).buf()
+    }
+}

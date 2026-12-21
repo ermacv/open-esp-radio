@@ -1483,6 +1483,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-chips-esp32s31-ip-iomux-mspi-pin"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
 name = "oer-chips-esp32s31-ip-lp-ana"
 version = "0.1.0"
 dependencies = [
@@ -1502,6 +1514,30 @@ dependencies = [
 
 [[package]]
 name = "oer-chips-esp32s31-ip-lp-wdt"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-memspi2"
+version = "0.1.0"
+dependencies = [
+ "oer-chips-esp32s31-pac",
+ "oer-chips-esp32s31-testing-models",
+ "oer-portable-address-space",
+ "oer-portable-bounded",
+ "oer-portable-mmio",
+ "oer-tools-test-journal",
+]
+
+[[package]]
+name = "oer-chips-esp32s31-ip-memspi3"
 version = "0.1.0"
 dependencies = [
  "oer-chips-esp32s31-pac",

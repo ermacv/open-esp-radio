@@ -1,0 +1,201 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_macros,
+        clippy::disallowed_types,
+        clippy::unreachable,
+        clippy::arithmetic_side_effects,
+        reason = "test code: what the in-tests options of clippy.toml do not cover"
+    )
+)]
+
+//! The PSRAM's cache-side controller, `MEMSPI2` (the vendor's
+//! `PSRAM_MSPI0`): the device [`PsramController`] over the PAC's
+//! `Memspi2Psram` part, with its bus clock, the DLL of the data strobe's
+//! timing, the chip select's timing and the cache's octal DDR access.
+//!
+//! Each atom writes its block's words as the vendor's sequence does, with
+//! the vendor's values for the AP octal PSRAM at 250 MHz; none decides.
+//!
+//! SOURCE: ESP-IDF 4d80c1b2
+//! `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:487-503`
+//! (the bus divider: N = div − 1, H = div / 2 − 1, L = div − 1, or the
+//! undivided clock), `:513-518` (the DLL), `:535-618` (chip select: setup,
+//! hold, hold delay, split transfers), `:70-362` (the cache's commands
+//! 0x0000/0x8080, 32-bit addresses, dummies, DDR, octal lines, AXI and
+//! splices); esp-hal 1f646c5 `esp-hal/src/psram/oct_hex.rs:62-139,189-200`
+//! (the same words, the cache's dummy lengths as the controller holds
+//! them).
+
+#[cfg(test)]
+extern crate std;
+
+use oer_chips_esp32s31_pac::{
+    dictionaries::MspiClockDivision,
+    instances,
+    spi_mem_s::{
+        Memspi2Psram, sram_drd_cmd::CacheSramUsrRdCmdValue, sram_dwr_cmd::CacheSramUsrWrCmdValue,
+    },
+};
+use oer_portable_bounded::bits::U32;
+use oer_portable_mmio::{Fixed, Placement};
+
+#[cfg(test)]
+mod tests;
+
+/// The divider from the controller's source clock to its bus clock: the
+/// source undivided, or divided by two to 256. Its fields are the clock
+/// word's: N = div − 1 and L = N, H = div / 2 − 1.
+///
+/// SOURCE: ESP-IDF 4d80c1b2
+/// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:487-503`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClockDivider {
+    /// The source clock itself.
+    Undivided,
+    /// The source divided: the clock word's N (and L) and H.
+    Divided { n: u8, h: u8 },
+}
+
+impl ClockDivider {
+    /// The divider by `divisor`, or `None` for zero or a divisor past 256,
+    /// which the clock word's eight-bit count cannot hold. Built in a const
+    /// item from the two rates, a build refuses one it does not admit.
+    pub const fn new(divisor: u32) -> Option<Self> {
+        match divisor {
+            0 => None,
+            1 => Some(Self::Undivided),
+            _ => match (divisor.checked_sub(1), (divisor / 2).checked_sub(1)) {
+                (Some(n), Some(h)) => match (n.to_be_bytes(), h.to_be_bytes()) {
+                    ([0, 0, 0, n], [0, 0, 0, h]) => Some(Self::Divided { n, h }),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
+
+    /// The clock word's three counts and its division.
+    const fn fields(self) -> (MspiClockDivision, u8, u8) {
+        match self {
+            Self::Undivided => (MspiClockDivision::Undivided, 0, 0),
+            Self::Divided { n, h } => (MspiClockDivision::Divided, n, h),
+        }
+    }
+}
+
+/// The cache's 32-bit address phase, as its length − 1.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
+const ADDRESS_BITLEN: U32<6> = U32::constant::<{ 32 - 1 }>();
+
+/// The cache's 16-bit synchronous read and write commands, as length − 1.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:70-362`.
+const COMMAND_BITLEN: U32<4> = U32::constant::<{ 16 - 1 }>();
+
+/// The PSRAM's cache-side controller.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct PsramController<P: Placement = Fixed<{ instances::memspi2::BASE }>> {
+    words: Memspi2Psram<P>,
+}
+
+impl<P: Placement> PsramController<P> {
+    /// The device over its part, untouched.
+    pub const fn new(words: Memspi2Psram<P>) -> Self {
+        Self { words }
+    }
+
+    /// Clock the controller's bus at its source divided by `divider`.
+    pub fn set_clock(&mut self, divider: ClockDivider) {
+        let (division, n, h) = divider.fields();
+        self.words.modify_sram_clk(|w| {
+            w.set_sclk_equ_sysclk(division)
+                .set_sclkcnt_n(n)
+                .set_sclkcnt_h(h)
+                .set_sclkcnt_l(n);
+        });
+    }
+
+    /// Enable the DLL of the data strobe's timing, of both the controller's
+    /// and the memory's timing words.
+    pub fn enable_dll(&mut self) {
+        self.words.modify_timing_cali(|w| {
+            w.set_dll_timing_cali();
+        });
+        self.words.modify_smem_timing_cali(|w| {
+            w.set_dll_timing_cali();
+        });
+    }
+
+    /// The chip select's setup and hold of four cycles and its hold delay
+    /// of three, each field the cycles less one, and split transfers.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:55-58` (250
+    /// MHz: chip-select setup/hold 4, hold delay 3).
+    pub fn set_chip_select_timing(&mut self) {
+        self.words.modify_smem_ac(|w| {
+            w.set_cs_setup()
+                .set_cs_hold()
+                .set_split_trans_en()
+                .set_cs_setup_time(U32::constant::<{ 4 - 1 }>())
+                .set_cs_hold_time(U32::constant::<{ 4 - 1 }>())
+                .set_cs_hold_delay(U32::constant::<{ 3 - 1 }>());
+        });
+    }
+
+    /// The cache's octal DDR access to the PSRAM: its commands, 32-bit
+    /// addresses, dummy cycles of 34 bits on reads and 16 on writes (each
+    /// field the bits less one), octal lines, splices, and AXI accesses
+    /// allowed.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:33-38` (250
+    /// MHz: dummy bits 34/16) and
+    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:130-150`
+    /// (the fields hold the bit count minus one: 33 and 15).
+    pub fn configure_cache_access(&mut self) {
+        let words = &mut self.words;
+        words.modify_cache_sctrl(|w| {
+            w.set_cache_usr_saddr_4byte()
+                .set_usr_wr_sram_dummy()
+                .set_usr_rd_sram_dummy()
+                .set_cache_sram_usr_rcmd()
+                .set_sram_rdummy_cyclelen(U32::constant::<{ 34 - 1 }>())
+                .set_sram_wdummy_cyclelen(U32::constant::<{ 16 - 1 }>())
+                .set_sram_addr_bitlen(ADDRESS_BITLEN)
+                .set_cache_sram_usr_wcmd()
+                .set_sram_oct();
+        });
+        words.modify_sram_cmd(|w| {
+            w.set_sdin_oct()
+                .set_sdout_oct()
+                .set_saddr_oct()
+                .set_scmd_oct()
+                .set_sdummy_wout()
+                .clear_sdin_hex()
+                .clear_sdout_hex();
+        });
+        words.modify_sram_drd_cmd(|w| {
+            w.set_cache_sram_usr_rd_cmd_bitlen(COMMAND_BITLEN)
+                .set_cache_sram_usr_rd_cmd_value(CacheSramUsrRdCmdValue::SyncRead);
+        });
+        words.modify_sram_dwr_cmd(|w| {
+            w.set_cache_sram_usr_wr_cmd_bitlen(COMMAND_BITLEN)
+                .set_cache_sram_usr_wr_cmd_value(CacheSramUsrWrCmdValue::SyncWrite);
+        });
+        words.modify_ctrl1(|w| {
+            w.set_ar_splice_en().set_aw_splice_en();
+        });
+        words.modify_smem_ddr(|w| {
+            w.set_var_dummy().clear_rdat_swp().clear_wdat_swp().set_en();
+        });
+        words.modify_cache_fctrl(|w| {
+            w.set_axi_req_en().clear_close_axi_inf_en();
+        });
+    }
+}
