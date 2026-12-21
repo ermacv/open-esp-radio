@@ -17,8 +17,15 @@ use oer_portable_bounded::bits::U32;
 use oer_portable_memory::{HardwareOwnedTxDma, PreparedTxDma};
 
 use crate::radio::ieee80211::registers::{
-    MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex, WifiDescriptorAddressLow,
-    WifiRadioRegisters,
+    MacHeBssColor, MacInterface, MacPlacement, MacPti, MacTxPtiCount, MacTxQueueIndex,
+    WifiDescriptorAddressLow, WifiRadioRegisters,
+};
+
+mod quantities;
+pub use quantities::{
+    MacAifsn, MacBackoff, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeMinimumMpduLength,
+    MacHeSpatialReuse, MacHtLength, MacLegacyLength, MacTxDescriptorCount, MacTxKey,
+    MacTxPowerCode, MacTxTimeout,
 };
 
 const DESCRIPTOR_ADDRESS_LOW_MASK: u32 = WifiDescriptorAddressLow::MAX;
@@ -329,8 +336,8 @@ impl MacTxProtection {
 pub struct MacTxControlFrame {
     pub protection: MacTxProtection,
     pub rate: MacLegacyRate,
-    pub power_primary: u8,
-    pub power_alternate: u8,
+    pub power_primary: MacTxPowerCode,
+    pub power_alternate: MacTxPowerCode,
 }
 
 /// Response the MAC awaits after one legacy PPDU, published as the PLCP0
@@ -366,88 +373,33 @@ impl MacLegacyTxResponse {
     }
 }
 
-/// The largest `timeout` a queue program accepts: the queue configuration's
-/// `TIMEOUT` field (`WIFI_MAC.CONFIG.TIMEOUT`, generated `TIMEOUT_MAX`).
-pub const MAC_TX_TIMEOUT_MAX: u16 = {
-    const MAX: u32 = oer_chips_esp32s31_pac::wifi_mac::config::TIMEOUT_MAX;
-    if MAX > u16::MAX as u32 {
-        panic!("the queue timeout field fits a u16");
-    }
-    MAX as u16
-};
+/// The queue's part of every program: how long its chain may wait, its
+/// priorities, how it contends, whose it is and the key entry its protected
+/// frames are sealed under. Each value is its field's type, so a program is
+/// whole when it is made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacTxQueueSettings {
+    pub timeout: MacTxTimeout,
+    /// The scheduler's priority, `CONFIG.SCHEDULER_PRIORITY`.
+    pub scheduler_priority: MacPti,
+    /// The packet's PTI, the four lanes of `PTI%s`.
+    pub packet_priority: MacPti,
+    pub priority_count: MacTxPtiCount,
+    pub aifsn: MacAifsn,
+    pub backoff: MacBackoff,
+    pub interface: MacInterface,
+    pub key: MacTxKey,
+}
 
 /// Semantic inputs for one bounded legacy queue publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacLegacyTxParameters {
     pub control: MacTxControlFrame,
     pub rate: MacLegacyRate,
-    pub signal: u16,
-    pub data_power: u8,
-    pub timeout: u16,
-    pub scheduler_priority: u8,
-    pub packet_priority: u8,
-    pub priority_count: u16,
-    pub aifsn: u8,
-    pub contention_window: u16,
-    pub interface: MacInterface,
+    pub length: MacLegacyLength,
+    pub data_power: MacTxPowerCode,
     pub response: MacLegacyTxResponse,
-    pub hardware_key_selector: u8,
-}
-
-/// The queue's numbers of one program, each checked against its field's
-/// width once, when the program is made: the writers take them as they are.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct QueueFields {
-    timeout: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::TIMEOUT_WIDTH }>,
-    scheduler_priority: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::SCHEDULER_PRIORITY_WIDTH }>,
-    packet_priority: U32<{ oer_chips_esp32s31_pac::wifi_mac::pti::PTI_0_WIDTH }>,
-    priority_count: U32<{ oer_chips_esp32s31_pac::wifi_mac::pti::COUNT_WIDTH }>,
-    aifsn: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::AIFSN_WIDTH }>,
-    contention_window: U32<{ oer_chips_esp32s31_pac::wifi_mac::config::CONTENTION_WINDOW_WIDTH }>,
-    key_entry_index: U32<{ oer_chips_esp32s31_pac::wifi_mac::plcp1::KEY_ENTRY_INDEX_WIDTH }>,
-}
-
-impl QueueFields {
-    /// The numbers as their fields; `None` if one is wider than its field.
-    const fn new(
-        timeout: u16,
-        scheduler_priority: u8,
-        packet_priority: u8,
-        priority_count: u16,
-        aifsn: u8,
-        contention_window: u16,
-        key_entry_index: u8,
-    ) -> Option<Self> {
-        let (
-            Ok(timeout),
-            Ok(scheduler_priority),
-            Ok(packet_priority),
-            Ok(priority_count),
-            Ok(aifsn),
-            Ok(contention_window),
-            Ok(key_entry_index),
-        ) = (
-            U32::new(timeout as u32),
-            U32::new(scheduler_priority as u32),
-            U32::new(packet_priority as u32),
-            U32::new(priority_count as u32),
-            U32::new(aifsn as u32),
-            U32::new(contention_window as u32),
-            U32::new(key_entry_index as u32),
-        )
-        else {
-            return None;
-        };
-        Some(Self {
-            timeout,
-            scheduler_priority,
-            packet_priority,
-            priority_count,
-            aifsn,
-            contention_window,
-            key_entry_index,
-        })
-    }
+    pub queue: MacTxQueueSettings,
 }
 
 /// HAL-owned register program for one bounded legacy PPDU.
@@ -458,86 +410,17 @@ impl QueueFields {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacLegacyTxProgram {
     parameters: MacLegacyTxParameters,
-    fields: QueueFields,
-    signal: U32<{ oer_chips_esp32s31_pac::wifi_mac::plcp1::LEGACY_SIGNAL_WIDTH }>,
 }
 
 impl MacLegacyTxProgram {
-    /// Legacy rate of the data PPDU bound to this publication.
-    pub const fn rate(self) -> MacLegacyRate {
-        self.parameters.rate
+    /// The legacy program of `parameters`, whose every value is its field's.
+    pub const fn new(parameters: MacLegacyTxParameters) -> Self {
+        Self { parameters }
     }
 
     /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
-    }
-
-    /// The legacy program of `parameters`; `None` when a number is wider than its field.
-    pub fn new(parameters: MacLegacyTxParameters) -> Option<Self> {
-        let fields = QueueFields::new(
-            parameters.timeout,
-            parameters.scheduler_priority,
-            parameters.packet_priority,
-            parameters.priority_count,
-            parameters.aifsn,
-            parameters.contention_window,
-            parameters.hardware_key_selector,
-        )?;
-        let Ok(signal) = U32::new(u32::from(parameters.signal)) else {
-            return None;
-        };
-
-        Some(Self {
-            parameters,
-            fields,
-            signal,
-        })
-    }
-
-    pub const fn interface(self) -> MacInterface {
-        self.parameters.interface
-    }
-
-    /// Hardware key slot the MAC encrypts the MPDU under; zero for none.
-    pub const fn hardware_key_selector(self) -> u8 {
-        self.parameters.hardware_key_selector
-    }
-
-    pub const fn scheduler_priority(self) -> u8 {
-        self.parameters.scheduler_priority
-    }
-
-    pub const fn packet_priority(self) -> u8 {
-        self.parameters.packet_priority
-    }
-
-    pub const fn priority_count(self) -> u16 {
-        self.parameters.priority_count
-    }
-
-    pub const fn signal(self) -> u16 {
-        self.parameters.signal
-    }
-
-    /// Power code of the data PPDU.
-    pub const fn data_power(self) -> u8 {
-        self.parameters.data_power
-    }
-
-    /// Backoff slots the queue counts down.
-    pub const fn contention_window(self) -> u16 {
-        self.parameters.contention_window
-    }
-
-    /// Arbitration interframe space number the queue waits before counting.
-    pub const fn aifsn(self) -> u8 {
-        self.parameters.aifsn
-    }
-
-    /// Response the MAC awaits after the PPDU.
-    pub const fn response(self) -> MacLegacyTxResponse {
-        self.parameters.response
     }
 }
 
@@ -611,10 +494,21 @@ impl MacHtProtectionSpacing {
     }
 }
 
+/// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHtTxFormat {
     SingleMpdu,
-    Ampdu,
+    Ampdu(MacTxDescriptorCount),
+}
+
+impl MacHtTxFormat {
+    /// The descriptors of the PPDU.
+    const fn descriptor_count(self) -> MacTxDescriptorCount {
+        match self {
+            Self::SingleMpdu => MacTxDescriptorCount::ONE,
+            Self::Ampdu(count) => count,
+        }
+    }
 }
 
 /// Protocol-semantic rate selected for one non-HE HT PPDU.
@@ -654,20 +548,12 @@ pub struct MacHtTxParameters {
     pub control: MacTxControlFrame,
     pub rate: MacHtRate,
     pub format: MacHtTxFormat,
-    pub length: u16,
-    pub descriptor_count: u8,
-    pub data_power_primary: u8,
-    pub data_power_alternate: u8,
+    pub length: MacHtLength,
+    pub data_power_primary: MacTxPowerCode,
+    pub data_power_alternate: MacTxPowerCode,
     pub protection_spacing: MacHtProtectionSpacing,
-    pub timeout: u16,
-    pub scheduler_priority: u8,
-    pub packet_priority: u8,
-    pub priority_count: u16,
-    pub aifsn: u8,
-    pub contention_window: u16,
-    pub interface: MacInterface,
-    pub hardware_key_selector: u8,
     pub txop: crate::types::MacTxop,
+    pub queue: MacTxQueueSettings,
 }
 
 /// HAL-owned register program for one bounded HT PPDU.
@@ -678,61 +564,17 @@ pub struct MacHtTxParameters {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHtTxProgram {
     parameters: MacHtTxParameters,
-    fields: QueueFields,
-    length: U32<{ oer_chips_esp32s31_pac::wifi_mac::data_length::HT40_LENGTH_WIDTH }>,
-    descriptor_count:
-        U32<{ oer_chips_esp32s31_pac::wifi_mac::ht_descriptor_counts::DESCRIPTOR_COUNT_A_WIDTH }>,
 }
 
 impl MacHtTxProgram {
+    /// The HT program of `parameters`, whose every value is its field's.
+    pub const fn new(parameters: MacHtTxParameters) -> Self {
+        Self { parameters }
+    }
+
     /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
-    }
-
-    /// Backoff slots the queue counts down.
-    pub const fn contention_window(self) -> u16 {
-        self.parameters.contention_window
-    }
-
-    /// Arbitration interframe space number the queue waits before counting.
-    pub const fn aifsn(self) -> u8 {
-        self.parameters.aifsn
-    }
-
-    /// The HT program of `parameters`; `None` when a number is wider than its field or the counts disagree with the format.
-    pub fn new(parameters: MacHtTxParameters) -> Option<Self> {
-        let fields = QueueFields::new(
-            parameters.timeout,
-            parameters.scheduler_priority,
-            parameters.packet_priority,
-            parameters.priority_count,
-            parameters.aifsn,
-            parameters.contention_window,
-            parameters.hardware_key_selector,
-        )?;
-        if parameters.length == 0
-            || parameters.descriptor_count == 0
-            || u32::from(parameters.descriptor_count)
-                > oer_chips_esp32s31_pac::wifi_mac::ht_descriptor_counts::DESCRIPTOR_COUNT_A_MAX
-            || (matches!(parameters.format, MacHtTxFormat::SingleMpdu)
-                && parameters.descriptor_count != 1)
-        {
-            return None;
-        }
-
-        let (Ok(length), Ok(descriptor_count)) = (
-            U32::new(u32::from(parameters.length)),
-            U32::new(u32::from(parameters.descriptor_count)),
-        ) else {
-            return None;
-        };
-        Some(Self {
-            parameters,
-            fields,
-            length,
-            descriptor_count,
-        })
     }
 }
 
@@ -772,7 +614,7 @@ pub struct MacHeRate {
     pub mcs: MacHeMcs,
     pub guard_interval_and_ltf: crate::types::MacHeGiLtf,
     pub fec_coding: FecCoding,
-    pub dcm: bool,
+    pub dcm: MacHeDcm,
 }
 
 impl MacHeRate {
@@ -792,10 +634,21 @@ impl MacHeRate {
     }
 }
 
+/// The PPDU's MPDUs: one, or an aggregate of its count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeTxFormat {
     Smpdu,
-    Ampdu,
+    Ampdu(MacHeDescriptorCount),
+}
+
+impl MacHeTxFormat {
+    /// The descriptors of the PPDU.
+    const fn descriptor_count(self) -> MacHeDescriptorCount {
+        match self {
+            Self::Smpdu => MacHeDescriptorCount::ONE,
+            Self::Ampdu(count) => count,
+        }
+    }
 }
 
 /// Semantic inputs for one bounded HE SU queue publication.
@@ -804,77 +657,31 @@ pub struct MacHeTxParameters {
     pub control: MacTxControlFrame,
     pub rate: MacHeRate,
     pub format: MacHeTxFormat,
-    pub apep_length: u16,
-    pub descriptor_count: u8,
-    pub bss_color: u8,
-    pub spatial_reuse: u8,
+    pub apep_length: MacHeApepLength,
+    pub bss_color: MacHeBssColor,
+    pub spatial_reuse: MacHeSpatialReuse,
     pub software_he_control: Option<u32>,
-    pub data_power_primary: u8,
-    pub data_power_alternate: u8,
-    pub protection_spacing: u16,
-    pub timeout: u16,
-    pub scheduler_priority: u8,
-    pub packet_priority: u8,
-    pub priority_count: u16,
-    pub aifsn: u8,
-    pub contention_window: u16,
-    pub interface: MacInterface,
-    pub hardware_key_selector: u8,
+    pub data_power_primary: MacTxPowerCode,
+    pub data_power_alternate: MacTxPowerCode,
+    pub protection_spacing: MacHeMinimumMpduLength,
+    pub queue: MacTxQueueSettings,
 }
 
 /// HAL-owned transaction for one bounded HE SU PPDU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxProgram {
     parameters: MacHeTxParameters,
-    fields: QueueFields,
-    descriptor_count:
-        U32<{ oer_chips_esp32s31_pac::wifi_mac::ht_descriptor_counts::DESCRIPTOR_COUNT_A_WIDTH }>,
-    bss_color: U32<{ oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::BSS_COLOR_WIDTH }>,
-    spatial_reuse: U32<{ oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::SPATIAL_REUSE_WIDTH }>,
-    protection_spacing:
-        U32<{ oer_chips_esp32s31_pac::wifi_mac::protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }>,
 }
 
 impl MacHeTxProgram {
+    /// The HE program of `parameters`, whose every value is its field's.
+    pub const fn new(parameters: MacHeTxParameters) -> Self {
+        Self { parameters }
+    }
+
     /// Control frame retained with this program.
     pub const fn control(self) -> MacTxControlFrame {
         self.parameters.control
-    }
-
-    pub fn new(parameters: MacHeTxParameters) -> Option<Self> {
-        let fields = QueueFields::new(
-            parameters.timeout,
-            parameters.scheduler_priority,
-            parameters.packet_priority,
-            parameters.priority_count,
-            parameters.aifsn,
-            parameters.contention_window,
-            parameters.hardware_key_selector,
-        )?;
-        if parameters.apep_length == 0
-            || parameters.descriptor_count == 0
-            || parameters.descriptor_count > 32
-            || (matches!(parameters.format, MacHeTxFormat::Smpdu)
-                && parameters.descriptor_count != 1)
-        {
-            return None;
-        }
-        let (Ok(descriptor_count), Ok(bss_color), Ok(spatial_reuse), Ok(protection_spacing)) = (
-            U32::new(u32::from(parameters.descriptor_count)),
-            U32::new(u32::from(parameters.bss_color)),
-            U32::new(u32::from(parameters.spatial_reuse)),
-            U32::new(u32::from(parameters.protection_spacing)),
-        ) else {
-            return None;
-        };
-        Some(Self {
-            parameters,
-            fields,
-            descriptor_count,
-            bss_color,
-            spatial_reuse,
-            protection_spacing,
-        })
     }
 }
 
@@ -1429,16 +1236,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) {
         let parameters = program.parameters;
 
-        self.write_mac_tx_timeout(queue, program.fields.timeout);
+        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
 
         self.program_legacy_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
-            program.fields.aifsn,
-            program.fields.contention_window,
-            parameters.interface,
+            parameters.queue.aifsn.field(),
+            parameters.queue.backoff.field(),
+            parameters.queue.interface,
         );
     }
 
@@ -1538,17 +1345,17 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     fn publish_power(
         &mut self,
         queue: MacTxQueueIndex,
-        data_primary: u8,
-        data_alternate: u8,
+        data_primary: MacTxPowerCode,
+        data_alternate: MacTxPowerCode,
         control: MacTxControlFrame,
     ) {
         self.mac
             .wifi_mac_tx_queue_vector
             .modify_power(queue::bank(queue), |w| {
-                w.set_data_primary(data_primary)
-                    .set_data_alternate(data_alternate)
-                    .set_rts_primary(control.power_primary)
-                    .set_rts_alternate(control.power_alternate);
+                w.set_data_primary(data_primary.get())
+                    .set_data_alternate(data_alternate.get())
+                    .set_rts_primary(control.power_primary.get())
+                    .set_rts_alternate(control.power_alternate.get());
             });
     }
 
@@ -1560,13 +1367,13 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// packet PTI, so these values must not be collapsed into one field.
     /// Each field is intentionally a separate fresh-read RMW and must not
     /// be coalesced.
-    fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, fields: QueueFields) {
+    fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
         let bank = queue::bank(queue);
         self.mac.wifi_mac_tx_queue_control.modify_config(bank, |w| {
-            w.set_scheduler_priority(fields.scheduler_priority);
+            w.set_scheduler_priority(settings.scheduler_priority.field());
         });
         let vectors = &mut self.mac.wifi_mac_tx_queue_vector;
-        let packet = fields.packet_priority;
+        let packet = settings.packet_priority.field();
         vectors.modify_pti(bank, |w| {
             w.set_pti_2(packet);
         });
@@ -1580,7 +1387,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             w.set_pti_3(packet);
         });
         vectors.modify_pti(bank, |w| {
-            w.set_count(fields.priority_count);
+            w.set_count(settings.priority_count.field());
         });
     }
 
@@ -1601,10 +1408,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         self.publish_plcp1(
             queue,
             Plcp1 {
-                legacy_signal: program.signal,
+                legacy_signal: parameters.length.field(),
                 rate: parameters.rate.plcp_rate(),
-                key_entry_index: program.fields.key_entry_index,
-                interface: parameters.interface,
+                key_entry_index: parameters.queue.key.field(),
+                interface: parameters.queue.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Legacy,
                 channel_width: HtChannelWidth::Mhz20,
             },
@@ -1625,8 +1432,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             .modify_length_control(queue::bank(queue), |w| {
                 w.set_ht20_txop_count(U32::constant::<0>());
             });
-        self.publish_power(queue, parameters.data_power, 0, parameters.control);
-        self.publish_packet_pti(queue, program.fields);
+        // A legacy PPDU has no alternate data power: code zero.
+        self.publish_power(
+            queue,
+            parameters.data_power,
+            MacTxPowerCode::new(0),
+            parameters.control,
+        );
+        self.publish_packet_pti(queue, parameters.queue);
     }
 
     /// Program one non-aggregate HT queue up to its final ENABLE|VALID edge.
@@ -1644,16 +1457,16 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         // SOURCE: complete hal_mac_tx_config_timeout, followed by the
         // libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu non-HE HT branch.
-        self.write_mac_tx_timeout(queue, program.fields.timeout);
+        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
 
         self.program_ht_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
-            program.fields.aifsn,
-            program.fields.contention_window,
-            parameters.interface,
+            parameters.queue.aifsn.field(),
+            parameters.queue.backoff.field(),
+            parameters.queue.interface,
         );
     }
 
@@ -1680,7 +1493,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 MacHtTxFormat::SingleMpdu => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HtSingleMpdu
                 }
-                MacHtTxFormat::Ampdu => {
+                MacHtTxFormat::Ampdu(_) => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HtAmpdu
                 }
             },
@@ -1690,8 +1503,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             Plcp1 {
                 legacy_signal: U32::constant::<0>(),
                 rate: parameters.rate.plcp_rate(),
-                key_entry_index: program.fields.key_entry_index,
-                interface: parameters.interface,
+                key_entry_index: parameters.queue.key.field(),
+                interface: parameters.queue.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::Ht,
                 channel_width: parameters.rate.channel_width,
             },
@@ -1711,18 +1524,18 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         vectors.modify_ht_signal(bank, |w| {
             w.set_mcs(parameters.rate.mcs.signal_mcs().into())
                 .set_cbw40(parameters.rate.channel_width)
-                .set_length(parameters.length)
+                .set_length(parameters.length.get())
                 .set_smoothing()
                 .set_not_sounding(
                     oer_chips_esp32s31_pac::wifi_mac::ht_signal::NotSounding::NotSounding,
                 )
                 .set_required_one()
-                .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu))
+                .assign_aggregation(matches!(parameters.format, MacHtTxFormat::Ampdu(_)))
                 .set_stbc(oer_chips_esp32s31_pac::wifi_mac::ht_signal::Stbc::None.into())
                 .set_fec_coding(FecCoding::Bcc)
                 .set_short_gi(parameters.rate.guard_interval);
         });
-        let count = program.descriptor_count;
+        let count = parameters.format.descriptor_count().field();
         vectors.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_a(count);
         });
@@ -1747,14 +1560,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
 
         let entry_class = match parameters.format {
             MacHtTxFormat::SingleMpdu => U32::constant::<0>(),
-            MacHtTxFormat::Ampdu => U32::constant::<1>(),
+            MacHtTxFormat::Ampdu(_) => U32::constant::<1>(),
         };
         self.publish_length_control(queue, parameters.control.rate.rts_rate(), entry_class);
         // DATA_LENGTH%s stored from zero (`publish_mac_tx_data_length_fields`).
         self.mac
             .wifi_mac_tx_queue_vector
             .modify_data_length(bank, |w| {
-                w.set_ht40_length(program.length)
+                w.set_ht40_length(parameters.length.ht40_field())
                     .set_ht40_eof_count(entry_class)
                     .set_ht40_txop_count(U32::constant::<0>())
                     .set_ht40_mcs(parameters.rate.mcs.ht40_mcs().into());
@@ -1765,7 +1578,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             parameters.data_power_alternate,
             parameters.control,
         );
-        self.publish_packet_pti(queue, program.fields);
+        self.publish_packet_pti(queue, parameters.queue);
     }
 
     /// Program one HE SU A-MPDU up to its final ENABLE|VALID edge.
@@ -1780,15 +1593,15 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     ) {
         let parameters = program.parameters;
 
-        self.write_mac_tx_timeout(queue, program.fields.timeout);
+        self.write_mac_tx_timeout(queue, parameters.queue.timeout.field());
         self.program_he_mac_tx_ppdu(queue, head, program);
 
         queue::configure_edca(
             &mut self.mac.wifi_mac_tx_queue_control,
             queue,
-            program.fields.aifsn,
-            program.fields.contention_window,
-            parameters.interface,
+            parameters.queue.aifsn.field(),
+            parameters.queue.backoff.field(),
+            parameters.queue.interface,
         );
     }
 
@@ -1813,7 +1626,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 MacHeTxFormat::Smpdu => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HeSmpdu
                 }
-                MacHeTxFormat::Ampdu => {
+                MacHeTxFormat::Ampdu(_) => {
                     oer_chips_esp32s31_pac::wifi_mac::control_n::PlcpFormat::HeAmpdu
                 }
             },
@@ -1823,8 +1636,8 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             Plcp1 {
                 legacy_signal: U32::constant::<0>(),
                 rate: parameters.rate.plcp_rate(),
-                key_entry_index: program.fields.key_entry_index,
-                interface: parameters.interface,
+                key_entry_index: parameters.queue.key.field(),
+                interface: parameters.queue.interface,
                 vector_format: oer_chips_esp32s31_pac::wifi_mac::plcp1::VectorFormat::He,
                 channel_width: HtChannelWidth::Mhz20,
             },
@@ -1844,10 +1657,10 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_beam_change()
                 .set_uplink(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::Uplink::Uplink)
                 .set_mcs(parameters.rate.mcs.signal_mcs().into())
-                .assign_dcm(parameters.rate.dcm)
-                .set_bss_color(program.bss_color)
+                .assign_dcm(parameters.rate.dcm.field())
+                .set_bss_color(parameters.bss_color.field())
                 .set_vector_required_14()
-                .set_spatial_reuse(program.spatial_reuse)
+                .set_spatial_reuse(parameters.spatial_reuse.field())
                 .set_bandwidth(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::Bandwidth::Mhz20.into())
                 .set_gi_ltf(parameters.rate.guard_interval_and_ltf)
                 .set_nsts_and_midamble_periodicity(oer_chips_esp32s31_pac::wifi_mac::he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into())
@@ -1866,14 +1679,14 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
                 .set_bits_5_7_opaque(U32::constant::<0>())
                 .set_control_required_8()
                 .clear_descriptor_class_match()
-                .set_apep_length(parameters.apep_length)
-                .assign_ampdu_length_valid(matches!(parameters.format, MacHeTxFormat::Ampdu))
+                .set_apep_length(parameters.apep_length.get())
+                .assign_ampdu_length_valid(matches!(parameters.format, MacHeTxFormat::Ampdu(_)))
                 .clear_bit_27_opaque();
         });
         // Unlike HT's three fresh-read edges, the HE leaf writes all three
         // descriptor counts as one register image, from zero
         // (`publish_mac_tx_he_descriptor_counts`).
-        let count = program.descriptor_count;
+        let count = parameters.format.descriptor_count().field();
         vectors.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_a(count)
                 .set_descriptor_count_b(count)
@@ -1883,7 +1696,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
         // SOURCE: complete libpp[hal_mac_tx.o]::mac_tx_set_hesig then replaces the three finite
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
-        let spacing = program.protection_spacing;
+        let spacing = parameters.protection_spacing.field();
         self.mac
             .wifi_mac_tx_queue_control
             .modify_protection(bank, |w| {
@@ -1926,7 +1739,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
             parameters.data_power_alternate,
             parameters.control,
         );
-        self.publish_packet_pti(queue, program.fields);
+        self.publish_packet_pti(queue, parameters.queue);
     }
 
     pub(crate) fn start_prepared_mac_tx(

@@ -2,7 +2,11 @@
 //! what it keeps, and what it refuses.
 
 use super::*;
+use crate::radio::ieee80211::registers::MacKeyEntryIndex;
 use crate::{radio::ieee80211::registers::HostWords, system::memory::dma_address::model_reference};
+use core::num::NonZeroU16;
+use oer_portable_bounded::Length;
+use oer_portable_bounded::bits::{U8, U16};
 use oer_portable_memory::HardwareOwnedTxDma;
 
 /// A prepared chain of a host model: its head is recorded, never followed.
@@ -41,35 +45,35 @@ fn dma() -> ModelDma {
     ModelDma(model_reference(HEAD))
 }
 
+/// The queue's values every program of these tests carries.
+fn queue_settings() -> MacTxQueueSettings {
+    MacTxQueueSettings {
+        timeout: MacTxTimeout::time_units(U16::<11>::constant::<0x456>()),
+        scheduler_priority: MacPti::from_bits(U32::constant::<0x5>()),
+        packet_priority: MacPti::from_bits(U32::constant::<0x6>()),
+        priority_count: MacTxPtiCount::from_bits(U32::constant::<0x789>()),
+        aifsn: MacAifsn::slots(U8::<4>::constant::<0x2>()),
+        backoff: MacBackoff::slots(U16::<10>::constant::<0x0f>()),
+        interface: MacInterface::Station,
+        key: MacTxKey::entry(MacKeyEntryIndex::new(0x11).expect("an entry of the table")),
+    }
+}
+
 fn legacy_program() -> MacLegacyTxProgram {
     MacLegacyTxProgram::new(MacLegacyTxParameters {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
             rate: MacLegacyRate::Ofdm6M,
-            power_primary: 0x21,
-            power_alternate: 0x22,
+            power_primary: MacTxPowerCode::new(0x21),
+            power_alternate: MacTxPowerCode::new(0x22),
         },
         rate: MacLegacyRate::Ofdm24M,
-        signal: 0x123,
-        data_power: 0x33,
-        timeout: 0x456,
-        scheduler_priority: 0x5,
-        packet_priority: 0x6,
-        priority_count: 0x789,
-        aifsn: 0x2,
-        contention_window: 0x0f,
-        interface: MacInterface::Station,
+        // An MPDU of 287 octets: the signal is 0x123 with its FCS.
+        length: MacLegacyLength::of_mpdu(Length::<2304>::constant::<287>()),
+        data_power: MacTxPowerCode::new(0x33),
         response: MacLegacyTxResponse::Ack,
-        hardware_key_selector: 0x11,
+        queue: queue_settings(),
     })
-    .expect("the parameters lie in their fields")
-}
-
-#[test]
-fn a_legacy_program_refuses_values_beyond_its_fields() {
-    let mut parameters = legacy_program().parameters;
-    parameters.timeout = 0x1000;
-    assert!(MacLegacyTxProgram::new(parameters).is_none());
 }
 
 #[test]
@@ -644,7 +648,7 @@ fn every_he_mcs_selects_the_models_he_rate() {
             GiLtf::FourLtf3200ns,
         ] {
             for fec_coding in [FecCoding::Bcc, FecCoding::Ldpc] {
-                for dcm in [false, true] {
+                for dcm in [MacHeDcm::Off, MacHeDcm::On] {
                     let rate = MacHeRate {
                         mcs,
                         guard_interval_and_ltf,
@@ -672,8 +676,8 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
     ] {
         let mut memory = HostWords::filled(0);
         let mut parameters = legacy_program().parameters;
-        parameters.interface = interface;
-        let program = MacLegacyTxProgram::new(parameters).expect("the parameters fit");
+        parameters.queue.interface = interface;
+        let program = MacLegacyTxProgram::new(parameters);
         memory
             .owners()
             .registers
@@ -709,8 +713,8 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
                 rate: MacLegacyRate::Ofdm6M,
-                power_primary: 0x21,
-                power_alternate: 0x22,
+                power_primary: MacTxPowerCode::new(0x21),
+                power_alternate: MacTxPowerCode::new(0x22),
             },
             rate: MacHtRate {
                 mcs: MacHtMcs::Mcs7,
@@ -718,22 +722,13 @@ fn an_ht_publication_carries_its_guard_interval_and_width() {
                 channel_width,
             },
             format: MacHtTxFormat::SingleMpdu,
-            length: 1500,
-            descriptor_count: 1,
-            data_power_primary: 0x31,
-            data_power_alternate: 0x32,
+            length: MacHtLength::octets(NonZeroU16::new(1500).expect("not zero")),
+            data_power_primary: MacTxPowerCode::new(0x31),
+            data_power_alternate: MacTxPowerCode::new(0x32),
             protection_spacing: MacHtProtectionSpacing::Density0To4,
-            timeout: 0x456,
-            scheduler_priority: 0x5,
-            packet_priority: 0x6,
-            priority_count: 0x789,
-            aifsn: 0x2,
-            contention_window: 0x0f,
-            interface: MacInterface::Station,
-            hardware_key_selector: 0x11,
             txop: crate::types::MacTxop::None,
-        })
-        .expect("the parameters lie in their fields");
+            queue: queue_settings(),
+        });
         // Every word reads ones before: each field is written, not kept.
         let mut memory = HostWords::filled(u32::MAX);
         let mut owners = memory.owners();
@@ -764,23 +759,25 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             MacHeMcs::Mcs9,
             he_su_signal_a1::Mcs::Mcs9,
             FecCoding::Bcc,
-            false,
+            MacHeDcm::Off,
             GiLtf::OneLtf800ns,
             MacHeTxFormat::Smpdu,
             1,
-            0x2a,
-            0x5,
+            U32::constant::<0x2a>(),
+            U32::constant::<0x5>(),
         ),
         (
             MacHeMcs::Mcs0,
             he_su_signal_a1::Mcs::Mcs0,
             FecCoding::Ldpc,
-            true,
+            MacHeDcm::On,
             GiLtf::FourLtf3200ns,
-            MacHeTxFormat::Ampdu,
+            MacHeTxFormat::Ampdu(MacHeDescriptorCount::of_head_and(
+                Length::<31>::constant::<3>(),
+            )),
             4,
-            0x15,
-            0xa,
+            U32::constant::<0x15>(),
+            U32::constant::<0xa>(),
         ),
     ] {
         let dma = dma();
@@ -788,8 +785,8 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             control: MacTxControlFrame {
                 protection: MacTxProtection::None,
                 rate: MacLegacyRate::Ofdm6M,
-                power_primary: 0x21,
-                power_alternate: 0x22,
+                power_primary: MacTxPowerCode::new(0x21),
+                power_alternate: MacTxPowerCode::new(0x22),
             },
             rate: MacHeRate {
                 mcs,
@@ -798,24 +795,15 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
                 dcm,
             },
             format,
-            apep_length: 1000,
-            descriptor_count: count,
-            bss_color,
-            spatial_reuse,
+            apep_length: MacHeApepLength::octets(NonZeroU16::new(1000).expect("not zero")),
+            bss_color: MacHeBssColor::from_bits(bss_color),
+            spatial_reuse: MacHeSpatialReuse::code(spatial_reuse),
             software_he_control: None,
-            data_power_primary: 0x31,
-            data_power_alternate: 0x32,
-            protection_spacing: 0,
-            timeout: 0x456,
-            scheduler_priority: 0x5,
-            packet_priority: 0x6,
-            priority_count: 0x789,
-            aifsn: 0x2,
-            contention_window: 0x0f,
-            interface: MacInterface::Station,
-            hardware_key_selector: 0x11,
-        })
-        .expect("the parameters lie in their fields");
+            data_power_primary: MacTxPowerCode::new(0x31),
+            data_power_alternate: MacTxPowerCode::new(0x32),
+            protection_spacing: MacHeMinimumMpduLength::octets(U32::ZERO),
+            queue: queue_settings(),
+        });
         // Every word reads ones before: each field is written, not kept.
         let mut memory = HostWords::filled(u32::MAX);
         let mut owners = memory.owners();
@@ -828,9 +816,9 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
         assert_eq!(a1.format(), he_su_signal_a1::Format::HeSu);
         assert_eq!(a1.uplink(), he_su_signal_a1::Uplink::Uplink);
         assert_eq!(a1.mcs(), signal_mcs.into());
-        assert_eq!(a1.dcm(), dcm);
-        assert_eq!(a1.bss_color().get(), u32::from(bss_color));
-        assert_eq!(a1.spatial_reuse().get(), u32::from(spatial_reuse));
+        assert_eq!(a1.dcm(), matches!(dcm, MacHeDcm::On));
+        assert_eq!(a1.bss_color(), bss_color);
+        assert_eq!(a1.spatial_reuse(), spatial_reuse);
         assert_eq!(a1.bandwidth(), he_su_signal_a1::Bandwidth::Mhz20.into());
         assert_eq!(a1.gi_ltf(), gi_ltf);
         assert_eq!(
@@ -842,8 +830,12 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
         assert_eq!(a2.apep_length(), 1000);
         assert_eq!(
             a2.ampdu_length_valid(),
-            matches!(format, MacHeTxFormat::Ampdu)
+            matches!(format, MacHeTxFormat::Ampdu(_))
         );
+        let counts = vectors.read_ht_descriptor_counts(bank);
+        assert_eq!(counts.descriptor_count_a().get(), count);
+        assert_eq!(counts.descriptor_count_b().get(), count);
+        assert_eq!(counts.descriptor_count_a_copy().get(), count);
     }
 }
 

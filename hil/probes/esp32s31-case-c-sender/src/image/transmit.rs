@@ -9,12 +9,14 @@ use oer_chips_esp32s31_hal::{
     system::memory::dma_static::{PlacedTxLease, PlacedTxPool},
     system::owner::RadioAccess,
     types::{
-        MacInterface, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
-        MacLegacyTxResponse, MacTxControlFrame, MacTxDetachOutcome, MacTxDetachReason,
-        MacTxProtection, MacTxQueueIndex,
+        MacAifsn, MacBackoff, MacInterface, MacKeyEntryIndex, MacLegacyLength, MacLegacyRate,
+        MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacPti, MacTxControlFrame,
+        MacTxDetachOutcome, MacTxDetachReason, MacTxKey, MacTxPowerCode, MacTxProtection,
+        MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout,
     },
 };
 use oer_portable_bounded::Length;
+use oer_portable_bounded::bits::{U8, U16, U32};
 use oer_portable_memory::{PinnedDmaTxPool, PinnedDmaTxRadioLease};
 use service::Rate;
 
@@ -32,8 +34,8 @@ const SLOT: usize = METADATA + FRAME + FCS;
 const SLOTS: usize = 2;
 /// The ordinary frames' slot.
 pub(super) const ORDINARY_SLOT: u8 = (SLOTS - 1) as u8;
-/// The queue's timeout of the backend's direct-MPDU profile.
-pub(super) const TIMEOUT: u16 = 0x03ff;
+/// The queue's timeout of the backend's direct-MPDU profile, 1 023 TU.
+pub(super) const TIMEOUT: MacTxTimeout = MacTxTimeout::time_units(U16::<10>::ONES);
 /// How long a frame's completion is awaited.
 pub(super) const COMPLETION_MS: u32 = 20;
 /// The transmit queue every frame goes on.
@@ -67,27 +69,34 @@ const fn transfer(length: usize) -> usize {
 
 /// The legacy program of one frame: the backend's direct-MPDU profile
 /// (`LegacyTxConfig::management`) at `rate`, answered by an ACK.
-fn parameters(length: usize, air: Air, timeout: u16) -> MacLegacyTxParameters {
+fn parameters(
+    length: Length<SLOT>,
+    air: Air,
+    timeout: MacTxTimeout,
+    key: MacTxKey,
+) -> MacLegacyTxParameters {
     MacLegacyTxParameters {
         control: MacTxControlFrame {
             protection: MacTxProtection::None,
             rate: MacLegacyRate::Ofdm6M,
-            power_primary: 0,
-            power_alternate: 0,
+            power_primary: MacTxPowerCode::new(0),
+            power_alternate: MacTxPowerCode::new(0),
         },
         rate: legacy(air.rate),
         // The PSDU: the MPDU and the FCS the hardware appends.
-        signal: (length + 4) as u16,
-        data_power: air.power,
-        timeout,
-        scheduler_priority: 1,
-        packet_priority: 1,
-        priority_count: 1,
-        aifsn: 2,
-        contention_window: 0,
-        interface: MacInterface::Station,
+        length: MacLegacyLength::of_mpdu(length),
+        data_power: MacTxPowerCode::new(air.power),
         response: MacLegacyTxResponse::Ack,
-        hardware_key_selector: 0,
+        queue: MacTxQueueSettings {
+            timeout,
+            scheduler_priority: MacPti::from_bits(U32::constant::<1>()),
+            packet_priority: MacPti::from_bits(U32::constant::<1>()),
+            priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),
+            aifsn: MacAifsn::slots(U8::<4>::constant::<2>()),
+            backoff: MacBackoff::slots(U16::<10>::ZERO),
+            interface: MacInterface::Station,
+            key,
+        },
     }
 }
 
@@ -181,10 +190,13 @@ pub(super) fn start(
     lease: Lease,
     length: usize,
     air: Air,
-    timeout: u16,
+    timeout: MacTxTimeout,
 ) -> Result<(), Failure> {
-    start_keyed(access, descriptor, lease, length, air, timeout, 0)
+    start_keyed(access, descriptor, lease, length, air, timeout, KEY_ENTRY_0)
 }
+
+/// Key entry 0: an open frame names it, and seals nothing.
+const KEY_ENTRY_0: MacTxKey = MacTxKey::entry(MacKeyEntryIndex::ZERO);
 
 /// [`start`] under hardware key `key`: the MAC seals the frame with that
 /// entry's key and appends its MIC, for which `length` already holds room.
@@ -194,8 +206,8 @@ pub(super) fn start_keyed(
     lease: Lease,
     length: usize,
     air: Air,
-    timeout: u16,
-    key: u8,
+    timeout: MacTxTimeout,
+    key: MacTxKey,
 ) -> Result<(), Failure> {
     descriptor.attach(lease).map_err(|_| (tx_phase::START, 1))?;
     let TxDmaAccess::Free(mut free) = descriptor.access() else {
@@ -213,9 +225,8 @@ pub(super) fn start_keyed(
     .map_err(|_| (tx_phase::START, 3))?;
     free.reserve(frame).map_err(|_| (tx_phase::START, 3))?;
     let publication = descriptor.publication().map_err(|_| (tx_phase::START, 4))?;
-    let mut parameters = parameters(length, air, timeout);
-    parameters.hardware_key_selector = key;
-    let program = MacLegacyTxProgram::new(parameters).ok_or((tx_phase::START, 5))?;
+    let length = Length::new(length).map_err(|_| (tx_phase::START, 5))?;
+    let program = MacLegacyTxProgram::new(parameters(length, air, timeout, key));
     let mut hal = access.wifi_mac_hal();
     hal.prepare_bound_legacy_tx(&publication, QUEUE, program)
         .map_err(|_| (tx_phase::START, 6))?;

@@ -572,6 +572,8 @@ pub struct MacKeyEntryIndex(u32);
 
 impl MacKeyEntryIndex {
     pub const MIN: u32 = 0x00000000;
+    /// The first entry, which an open frame names (`MacTxKey`).
+    pub const ZERO: Self = Self(0);
     pub const MAX: u32 = oer_chips_esp32s31_pac::wifi_mac::entry_peer_control::COUNT as u32 - 1;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
