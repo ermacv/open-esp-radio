@@ -1,7 +1,7 @@
 //! The plane over the model port.
 
 use super::*;
-use crate::cost::{Response, transmission_micros};
+use crate::cost::transmission_micros;
 use crate::events::DataLoss;
 use crate::model::{Installed, StationPort, installed};
 use crate::record::subframe;
@@ -10,7 +10,7 @@ use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, AggregateOutcome, ChainLength, FrameSet, SingleOutcome, SingleResponse,
-    TxEstimate,
+    TxEstimate, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta, TransmitGate,
@@ -730,7 +730,7 @@ fn cost_split(model: Installed<'_>) {
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [0, 2]);
     // The whole attempt, once, for its TID: its PPDU and BlockAck.
-    let whole = transmission_micros(ht(), aggregate_octets(3), Response::BlockAck).unwrap();
+    let whole = transmission_micros(ht(), aggregate_octets(3), TxResponse::BlockAck).unwrap();
     assert_eq!(
         (settled.tid, settled.cost),
         (
@@ -743,7 +743,7 @@ fn cost_split(model: Installed<'_>) {
     assert_eq!((went, frames.len()), (Went::Single, 1));
     let settled = world.settle();
     assert_eq!(world.returned_sequences(), [1]);
-    let alone = transmission_micros(world.single.get(), PSDU, Response::Ack).unwrap();
+    let alone = transmission_micros(world.single.get(), PSDU, TxResponse::Ack).unwrap();
     assert_eq!(
         settled.cost,
         TxEstimate::Estimated(Duration::from_micros(u64::from(alone))),
@@ -758,7 +758,7 @@ fn cost_single(model: Installed<'_>) {
     world.publish();
     world.settle();
     assert_eq!(world.returned_sequences(), [0]);
-    let once = transmission_micros(world.single.get(), PSDU, Response::Ack).unwrap();
+    let once = transmission_micros(world.single.get(), PSDU, TxResponse::Ack).unwrap();
     assert_eq!(
         world.costs,
         [TxEstimate::Estimated(Duration::from_micros(u64::from(
@@ -791,7 +791,7 @@ fn cost_unknown(model: Installed<'_>) {
     world.publish();
     world.settle();
     assert_eq!(world.returned_sequences(), [2, 3]);
-    let whole = transmission_micros(ht(), aggregate_octets(2), Response::BlockAck).unwrap();
+    let whole = transmission_micros(ht(), aggregate_octets(2), TxResponse::BlockAck).unwrap();
     assert_eq!(
         world.costs,
         [

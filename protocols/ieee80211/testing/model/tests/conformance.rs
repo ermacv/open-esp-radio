@@ -20,7 +20,7 @@ use oer_protocols_ieee80211_contracts_port::{
     Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published, RadioPort,
     ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement, SingleEnd,
     SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
-    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxStage,
+    SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
@@ -67,6 +67,7 @@ fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Model
     TxStage {
         rate,
         protection: Protection::None,
+        response: TxResponse::Ack,
     }
 }
 

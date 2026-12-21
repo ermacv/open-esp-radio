@@ -4,7 +4,7 @@ use super::*;
 use crate::model::installed;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
-    IndeterminateCause, Protection, RadioPort, SingleResponse, TxStage,
+    IndeterminateCause, Protection, RadioPort, SingleResponse, TxResponse, TxStage,
 };
 
 /// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
@@ -43,13 +43,13 @@ fn a_response_is_its_sifs_and_its_frame_at_the_declared_rate() {
         oer_protocols_ieee80211_wire::phy::DsssPreamble::Long,
     ));
     let ofdm = legacy(LegacyRate::Ofdm54M);
-    assert_eq!(response_micros(dsss, Response::Ack), Some(10 + ACK_AT_1M));
-    assert_eq!(response_micros(ofdm, Response::Ack), Some(10 + ACK_AT_6M));
+    assert_eq!(response_micros(dsss, TxResponse::Ack), Some(10 + ACK_AT_1M));
+    assert_eq!(response_micros(ofdm, TxResponse::Ack), Some(10 + ACK_AT_6M));
     assert_eq!(
-        response_micros(ofdm, Response::BlockAck),
+        response_micros(ofdm, TxResponse::BlockAck),
         Some(10 + BLOCK_ACK_AT_6M)
     );
-    assert_eq!(response_micros(ofdm, Response::None), Some(0));
+    assert_eq!(response_micros(ofdm, TxResponse::None), Some(0));
 }
 
 #[test]
@@ -59,6 +59,7 @@ fn a_publication_costs_its_own_ppdu_and_response_only() {
         let plan = TxStage {
             rate,
             protection: Protection::None,
+            response: TxResponse::Ack,
         };
         let outcome: SingleOutcome<(), ()> = TxOutcome::Ended(SingleEnd::Delivered {
             air: air(1, rate.get()),
@@ -84,6 +85,7 @@ fn a_publication_the_model_cannot_time_is_unknown() {
         let plan = TxStage {
             rate: slow,
             protection: Protection::None,
+            response: TxResponse::Ack,
         };
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::AckTimeout(air(1, slow.get())));
@@ -103,6 +105,7 @@ fn a_publication_that_never_reached_the_air_adds_no_cost_and_keeps_the_earlier()
         let plan = TxStage {
             rate,
             protection: Protection::None,
+            response: TxResponse::Ack,
         };
         let outcome: SingleOutcome<(), ()> =
             TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(1, rate.get()))));
@@ -124,6 +127,7 @@ fn an_aborted_publication_makes_its_attempt_s_cost_unknown() {
         let plan = TxStage {
             rate,
             protection: Protection::None,
+            response: TxResponse::Ack,
         };
         let aborted: SingleOutcome<(), ()> =
             TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout);

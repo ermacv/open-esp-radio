@@ -441,6 +441,9 @@ pub struct TxStage<R> {
     pub rate: R,
     /// The control exchange that protects it.
     pub protection: Protection,
+    /// The response the transmission solicits, as the engine knows it from
+    /// the frame's receiver: the port reads no header.
+    pub response: TxResponse,
 }
 
 /// One stage of a retry plan: a rate, the transmissions at it and their
@@ -514,23 +517,23 @@ impl<R> RetryPlan<R> {
         }
     }
 
-    /// The stage of the transmission after `sent` transmissions: the stage
-    /// whose run holds it, its rate and protection; `None` when the plan's
-    /// transmissions ran out.
+    /// The stage of the transmission after `sent` transmissions, soliciting
+    /// `response`: the stage whose run holds it, its rate and protection;
+    /// `None` when the plan's transmissions ran out.
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_port::{Protection, RetryPlan, RetryStage};
+    /// # use oer_protocols_ieee80211_contracts_port::{Protection, RetryPlan, RetryStage, TxResponse};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),
     ///     protection: Protection::None,
     /// };
     /// let plan = RetryPlan::new(stage('a', 2)).then(stage('b', 1)).ok().unwrap();
-    /// let rates: Vec<_> = (0..4).map(|sent| plan.stage_at(sent).map(|s| s.rate)).collect();
+    /// let rates: Vec<_> = (0..4).map(|sent| plan.stage_at(sent, TxResponse::Ack).map(|s| s.rate)).collect();
     /// assert_eq!(rates, [Some('a'), Some('a'), Some('b'), None]);
     /// ```
-    pub fn stage_at(&self, sent: u8) -> Option<TxStage<R>>
+    pub fn stage_at(&self, sent: u8, response: TxResponse) -> Option<TxStage<R>>
     where
         R: Copy,
     {
@@ -541,6 +544,7 @@ impl<R> RetryPlan<R> {
                 return Some(TxStage {
                     rate: stage.rate,
                     protection: stage.protection,
+                    response,
                 });
             }
             left = left.saturating_sub(run);
@@ -584,7 +588,7 @@ impl<R> RetryPlan<R> {
     ///
     /// ```
     /// # use core::num::NonZeroU8;
-    /// # use oer_protocols_ieee80211_contracts_port::{Protection, RetryPlan, RetryStage};
+    /// # use oer_protocols_ieee80211_contracts_port::{Protection, RetryPlan, RetryStage, TxResponse};
     /// let stage = |rate, transmissions| RetryStage {
     ///     rate,
     ///     transmissions: NonZeroU8::new(transmissions).unwrap(),

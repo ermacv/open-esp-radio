@@ -77,7 +77,7 @@ use oer_protocols_ieee80211_contracts_port::{
     InterfaceRole, Joins, KeyNow, KeyPlace as PortKeyPlace, LinkCommands, MpduLength, PLACES,
     PairwiseSlot, PortRate, PortSink, Ppdu, Publish, Published, RadioLayout, ReceiveOff, Received,
     RetryPlan, RulePlace, RxHeader, RxMetadata, Signal, Station as StationRole, Stopped, TbttEvent,
-    TransmitGate, TxFacts, TxTypes, UnitHandle, Withdrawn as PortWithdrawn,
+    TransmitGate, TxFacts, TxResponse, TxTypes, UnitHandle, Withdrawn as PortWithdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_installation::Rest;
@@ -3461,7 +3461,9 @@ where
         let Some(stage) = self
             .rates
             .single(head.peer, head.tid)?
-            .stage_at(head.singles)
+            // A queue is a linked peer's, an individual address: each of
+            // its frames solicits an Ack.
+            .stage_at(head.singles, TxResponse::Ack)
         else {
             self.head = Head::RetryLimit {
                 peer: head.peer,

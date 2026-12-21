@@ -63,7 +63,7 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_port::{
     AggregateOutcome, AggregatePpdu, AmpduRate, EdcaParameterSet, GateOpen, Joins, MpduLength,
     NoBuffer, PhyRate, PortRate, Ppdu, Publish, Published, RetryPlan, RxMetadata, SingleEnd,
-    SingleOutcome, SingleResponse, Station, TxOutcome,
+    SingleOutcome, SingleResponse, Station, TxOutcome, TxResponse,
 };
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_core_upper_mac::{
@@ -1128,7 +1128,13 @@ where
                 // nothing and the head waits; a plan shorter now than the
                 // head's single transmissions has spent them, and the head
                 // is withdrawn.
-                let Some(stage) = self.rates.single(plan)?.stage_at(head.singles) else {
+                // The station's frames go to its access point, an individual
+                // address: each solicits an Ack.
+                let Some(stage) = self
+                    .rates
+                    .single(plan)?
+                    .stage_at(head.singles, TxResponse::Ack)
+                else {
                     self.head = Head::RetryLimit {
                         tid,
                         sequence: head.sequence,
