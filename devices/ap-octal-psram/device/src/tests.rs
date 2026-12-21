@@ -5,14 +5,14 @@ use std::vec::Vec;
 
 use oer_portable_bounded::Index;
 use oer_portable_command_port::{
-    AddressPhase, Data, Dummy, MappedWrite, Mode, Opcode, Transaction,
+    AddressPhase, Data, Dummy, MappedWrite, OctalDdr, Opcode, Transaction,
 };
 
 use super::*;
 
 /// A port that records what it was asked to run.
 struct Recorder {
-    transactions: Vec<Transaction>,
+    transactions: Vec<Transaction<OctalDdr>>,
     /// The first input word, or `None` to run out.
     input: Option<u32>,
 }
@@ -33,7 +33,7 @@ impl CommandPort for Recorder {
     type Exhausted = RanOut;
     type Ended<'a> = Ended;
 
-    fn transact(&mut self, transaction: &Transaction, (): ()) -> Result<Ended, RanOut> {
+    fn transact(&mut self, transaction: &Transaction<OctalDdr>, (): ()) -> Result<Ended, RanOut> {
         self.transactions.push(*transaction);
         self.input.map(Ended).ok_or(RanOut)
     }
@@ -59,7 +59,7 @@ fn a_pair_is_read_by_one_mode_register_read_at_its_address_with_the_caller_s_dum
     assert_eq!(
         port.transactions,
         [Transaction {
-            mode: Mode::OctalDdr,
+            mode: OctalDdr,
             opcode: Opcode::constant::<16, 0x4040>(),
             address: AddressPhase::word(0),
             dummy: Dummy::constant::<16>(),
@@ -80,7 +80,7 @@ fn a_pair_is_written_by_one_mode_register_write_its_first_register_in_the_low_by
     assert_eq!(
         port.transactions,
         [Transaction {
-            mode: Mode::OctalDdr,
+            mode: OctalDdr,
             opcode: Opcode::constant::<16, 0xc0c0>(),
             address: AddressPhase::word(8),
             dummy: Dummy::None,

@@ -20,7 +20,7 @@
 extern crate std;
 
 use oer_portable_bounded::Index;
-use oer_portable_command_port::{Dummy, INPUT_WORDS, Transaction};
+use oer_portable_command_port::{Dummy, INPUT_WORDS, OctalDdr, Transaction};
 
 include!(concat!(env!("OUT_DIR"), "/device.rs"));
 
@@ -50,7 +50,7 @@ pub trait CommandPort {
     /// The wait ran out before the transaction ended.
     fn transact(
         &mut self,
-        transaction: &Transaction,
+        transaction: &Transaction<OctalDdr>,
         wait: Self::Wait,
     ) -> Result<Self::Ended<'_>, Self::Exhausted>;
 }

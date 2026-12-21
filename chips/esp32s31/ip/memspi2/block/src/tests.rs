@@ -101,8 +101,8 @@ fn the_chip_select_holds_the_times_its_device_states() {
 
 /// An access as an octal die states it: 16-bit commands, a 32-bit
 /// address, 34 dummy cycles on reads and 16 on writes.
-const ACCESS: MappedAccess = MappedAccess {
-    mode: Mode::OctalDdr,
+const ACCESS: MappedAccess<OctalDdr> = MappedAccess {
+    mode: OctalDdr,
     address_last_bit: Index::constant::<31>(),
     read: MappedCommand {
         opcode: Opcode::constant::<16, 0x0000>(),

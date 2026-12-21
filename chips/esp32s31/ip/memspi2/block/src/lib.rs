@@ -45,7 +45,7 @@ use oer_chips_esp32s31_pac::{
     spi_mem_s::{MMU_ENTRIES, Memspi2Psram, Memspi2PsramMmu, mmu_item_content},
 };
 use oer_portable_bounded::{Index, bits::U32};
-use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, MappedWrite, Mode};
+use oer_portable_command_port::{ChipSelectTiming, Dummy, MappedAccess, MappedWrite, OctalDdr};
 use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
@@ -153,7 +153,7 @@ impl<P: Placement> PsramController<P> {
     /// (the dummy fields hold the bit count minus one) and
     /// `components/esp_psram/device/esp_psram_impl_ap_oct.c:339-346` (the
     /// four-byte address enabled with a 32-bit address).
-    pub fn configure_cache_access(&mut self, access: &MappedAccess) {
+    pub fn configure_cache_access(&mut self, access: &MappedAccess<OctalDdr>) {
         let dummy = |dummy: Dummy| match dummy {
             Dummy::None => (false, U32::constant::<0>()),
             Dummy::Cycles(last) => (true, U32::from(last)),
@@ -173,22 +173,18 @@ impl<P: Placement> PsramController<P> {
                 .set_sram_rdummy_cyclelen(read_cycles)
                 .set_sram_wdummy_cyclelen(write_cycles)
                 .set_sram_addr_bitlen(U32::from(access.address_last_bit))
-                .assign_cache_sram_usr_wcmd(write.is_some());
-            match access.mode {
-                Mode::OctalDdr => w.set_sram_oct(),
-            };
+                .assign_cache_sram_usr_wcmd(write.is_some())
+                .set_sram_oct();
         });
-        match access.mode {
-            Mode::OctalDdr => words.modify_sram_cmd(|w| {
-                w.set_sdin_oct()
-                    .set_sdout_oct()
-                    .set_saddr_oct()
-                    .set_scmd_oct()
-                    .set_sdummy_wout()
-                    .clear_sdin_hex()
-                    .clear_sdout_hex();
-            }),
-        }
+        words.modify_sram_cmd(|w| {
+            w.set_sdin_oct()
+                .set_sdout_oct()
+                .set_saddr_oct()
+                .set_scmd_oct()
+                .set_sdummy_wout()
+                .clear_sdin_hex()
+                .clear_sdout_hex();
+        });
         let read = access.read.opcode;
         words.modify_sram_drd_cmd(|w| {
             w.set_cache_sram_usr_rd_cmd_bitlen(U32::from(read.last_bit()))
