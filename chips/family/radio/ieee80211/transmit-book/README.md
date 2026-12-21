@@ -19,7 +19,8 @@ The book implements the engine's side of the port contract
   joins; the device links the frames by index as they come and starts the
   chain with the book's value of it (`Chain`: its category, its count and
   the publication), which it carries as a generic parameter it cannot
-  make;
+  make, and with the contention the publication gives once before the
+  start (`Publish::contention`);
 - **settle** walks the hardware queues in their order and settles the
   first chain that ended: the device gives the chain's value back with the
   hardware's observation, which the publication's kind reads (a single's

@@ -8,6 +8,9 @@ use oer_protocols_ieee80211_contracts_port::{
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use std::vec::Vec;
 
+/// The capabilities of the tests' links: the model port's.
+type Caps = oer_protocols_ieee80211_testing_model::ModelCaps;
+
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const BSSID: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 3];
@@ -268,7 +271,7 @@ fn unprotected_data_of_a_protected_link_is_refused_and_foreign_open_eapol_goes_n
 fn a_fault_the_station_reports_later_ends_the_links_data() {
     let address = OwnAddress::new(IndividualAddress::new(Eui48::new(LOCAL)).unwrap());
     let bssid = Bssid::new(IndividualAddress::new(Eui48::new(BSSID)).unwrap()).unwrap();
-    let mut link = LinkHandover::<()>::for_test(
+    let mut link = LinkHandover::<(), Caps>::for_test(
         1,
         address,
         bssid,
@@ -279,7 +282,7 @@ fn a_fault_the_station_reports_later_ends_the_links_data() {
     );
     link.carry(crate::link::Carriage::Carries);
     let frame = received_frame(0x0288, 0x0800, 0, 0);
-    let deliveries = |link: &mut LinkHandover<()>| {
+    let deliveries = |link: &mut LinkHandover<(), Caps>| {
         let mut count = 0;
         let routed = link.receive(
             DecodedHeader::decode(&frame),

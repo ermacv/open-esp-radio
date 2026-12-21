@@ -64,6 +64,7 @@ use oer_protocols_ieee80211_contracts_port::PhyFormat;
 use oer_protocols_ieee80211_contracts_port::ReceiveRule;
 use oer_protocols_ieee80211_contracts_port::Width;
 use oer_protocols_ieee80211_wire::channel::Band;
+use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -75,18 +76,17 @@ use oer_protocols_ieee80211_contracts_port::data::Sealed;
 use oer_protocols_ieee80211_contracts_port::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregatePpdu, Agreement, AgreementSlot,
     Air as OnAirAir, AmpduCapabilities, AmpduLengthTable, BlockAckReport, ByCategory, CHAIN_FRAMES,
-    ChainLength, Channel, ControlCommands, Delivery, EdcaParameterSet, EthernetAddresses, Facts,
-    FrameSet, GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService,
-    Ieee80211Capabilities, Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise,
-    InterfaceLayout, InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands,
-    LowerMacCapabilities, NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate,
-    PortSink, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort,
-    RateSupport, ReceiveOff, ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll,
-    Retuning, Running, RxHead, RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome,
-    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
-    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
-    SupportedChannel, TxFacts, TxOutcome, TxPort, TxStage, TxTypes, UnitsHome, ValueCommand,
-    VifRole, Withdrawn,
+    ChainLength, Channel, ControlCommands, Delivery, EthernetAddresses, Facts, FrameSet,
+    GateClosed, GateOpen, GatePort, GroupSlot, HardwareIs, HardwareService, Ieee80211Capabilities,
+    Ieee80211Instant, IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceLayout,
+    InterfaceRole, Joins, Layout, LayoutRights, Lendable, LinkCommands, LowerMacCapabilities,
+    NoBuffer, OutsideTheUnit, PairwiseSlot, PortBase, PortKey, PortRate, PortSink, PortWake, Ppdu,
+    Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff,
+    ReceivePort, Receiving, Rest, Retired, RetuneFailure, RetunePoll, Retuning, Running, RxHead,
+    RxMeta, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SingleResponse, Staged,
+    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, TxFacts,
+    TxOutcome, TxPort, TxStage, TxTypes, UnitsHome, ValueCommand, VifRole, Withdrawn,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
@@ -256,6 +256,12 @@ pub struct Publication {
     /// The MPDUs' fronts as they went, the Retry bit set on a frame that
     /// went before.
     pub frames: Vec<Vec<u8>>,
+    /// The AIFSN its chain started with.
+    pub aifsn: u8,
+    /// The backoff in slots its chain started with.
+    pub backoff: u16,
+    /// The TXOP limit its chain started with.
+    pub txop: TxopLimit,
 }
 
 /// The link an arena is opened for.
@@ -325,8 +331,6 @@ pub enum Programmed {
     /// An interface's receive rule set with its address, changed (the same
     /// address) or ended (none).
     Receive(VifRole, Option<IndividualAddress>),
-    /// The EDCA parameters set.
-    Edca,
     /// The BSS color set.
     Color,
     /// The station's HE state set.
@@ -351,7 +355,6 @@ impl Programmed {
             | Self::Walker(_)
             | Self::MacRuntime(_)
             | Self::Gate(_)
-            | Self::Edca
             | Self::Color
             | Self::He
             | Self::BlockReset
@@ -481,8 +484,6 @@ pub struct HardwareState {
 /// back.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Values {
-    /// The EDCA parameters.
-    pub edca: Option<EdcaParameterSet>,
     /// The BSS color.
     pub color: Option<BssColor>,
     /// The station's HE state.
@@ -1418,10 +1419,10 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         Ok(())
     }
 
-    fn publish(
+    fn publish<K: Ieee80211Capabilities>(
         &mut self,
         queue: WmmAccessCategory,
-        publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>>,
+        publication: &mut impl Publish<R, ModelSingle<'id>, ModelAggregate<'id>, K>,
     ) -> Published {
         // A publication answers no chain: a chain ends at the next
         // settlement or service, after the time its air took.
@@ -1448,10 +1449,15 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
                 .fold(ChainLength::constant::<1>(), |count, _| count.increment()),
         };
         let (single, rate, protection) = going(&ppdu);
+        // The contention is asked once, as the chain starts.
+        let contention = publication.contention();
         self.published.push(Publication {
             single,
             rate,
             protection,
+            aifsn: contention.aifsn.get(),
+            backoff: contention.backoff.get(),
+            txop: contention.txop,
             frames: list
                 .iter()
                 .take(count.get())
@@ -1686,13 +1692,9 @@ impl<'id, L: Served, const PLACES: usize, R> ControlCommands<'id> for ModelPort<
         }
     }
 
-    fn set_values(&mut self, values: ValueCommand<Self::Caps>) {
+    fn set_values(&mut self, values: ValueCommand) {
         self.call();
         let programmed = match values {
-            ValueCommand::SetEdca(edca) => {
-                self.values.edca = Some(edca.get());
-                Programmed::Edca
-            }
             ValueCommand::SetBssColor(color) => {
                 self.values.color = Some(color);
                 Programmed::Color

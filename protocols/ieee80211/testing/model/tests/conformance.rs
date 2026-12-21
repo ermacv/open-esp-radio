@@ -16,9 +16,9 @@
 use oer_portable_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregatePpdu, Channel, ChannelWidth, Delivery, EthernetAddresses, FrameSet, InterfaceRole,
-    Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published, RadioPort,
-    ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement, SingleEnd,
+    AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses, FrameSet,
+    InterfaceRole, Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published,
+    RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement, SingleEnd,
     SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
     SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
@@ -94,7 +94,11 @@ fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> Mo
 /// A publication of one single.
 struct One<S>(S);
 
-impl<R, S: Copy, A> Publish<R, S, A> for One<S> {
+impl<R, S: Copy, A> Publish<R, S, A, ModelCaps> for One<S> {
+    fn contention(&mut self) -> Contention<ModelCaps> {
+        suite::transmit::a_contention()
+    }
+
     fn first(&mut self, _head: &R, _next: Option<&R>) -> Option<Ppdu<S, A>> {
         Some(Ppdu::Single(self.0))
     }
@@ -604,12 +608,16 @@ struct TxModel<'id> {
     running: Option<Running<'id>>,
     /// The publications [`suite::transmit::TxHarness::went`] has read.
     read: usize,
+    /// The publications [`suite::transmit::TxHarness::contended`] has
+    /// read.
+    contended: usize,
 }
 
 impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxModel<'id> {
     type Port = TxPortOf<'id>;
     type Single = ModelSingle<'id>;
     type Aggregate = ModelAggregate<'id>;
+    type Caps = ModelCaps;
 
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
@@ -622,6 +630,22 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
     }
     fn aggregate(&self) -> Self::Aggregate {
         aggregate(&self.port)
+    }
+    fn contention(&self) -> Contention<ModelCaps> {
+        suite::transmit::a_contention()
+    }
+    fn contended(&mut self) -> Vec<suite::transmit::Contended> {
+        let published = self.port.published();
+        let contended = published[self.contended..]
+            .iter()
+            .map(|publication| suite::transmit::Contended {
+                aifsn: publication.aifsn,
+                backoff: publication.backoff,
+                txop: publication.txop,
+            })
+            .collect();
+        self.contended = published.len();
+        contended
     }
     fn hardware(&self, category: WmmAccessCategory) -> usize {
         category as usize
@@ -687,6 +711,7 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
                 right: install.right,
                 running: Some(running),
                 read: 0,
+                contended: 0,
             };
             body(&mut model, install.data);
             true

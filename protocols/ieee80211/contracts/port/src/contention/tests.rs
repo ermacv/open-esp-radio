@@ -1,0 +1,116 @@
+use super::*;
+
+/// The capabilities record of a backend of these tests.
+const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
+    bands: crate::Band::Ghz2_4.set(),
+    formats: crate::FormatWidths {
+        non_ht: crate::Width::Mhz20.set(),
+        ht: crate::Width::Mhz20.set(),
+        he: crate::Width::Mhz20.set(),
+    },
+    rates: crate::RateSupport {
+        dsss_cck: crate::Support::Supported,
+        ofdm: crate::Support::Supported,
+        ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+        he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
+
+        he_dcm: crate::Support::Unsupported,
+        he_ldpc: crate::Support::Unsupported,
+        spatial_streams: 1,
+    },
+    services: crate::HardwareService::Fcs.set(),
+    tx_queues: 4,
+    max_mpdu_length: 2304,
+    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
+    individual_no_ack: crate::PhyFormat::NonHt.set(),
+    station_receive_filters: crate::ReceiveRule::BSS_MEMBER,
+    access_point_receive_filters: crate::ReceiveRule::BSS_MEMBER,
+    rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
+    rx_block_ack_max_window: 64,
+    rx_amsdu_in_ampdu: true,
+    edca_max_aifsn: 15,
+    edca_max_cw_exponent: 10,
+    edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+};
+
+/// A backend of these tests: the field of its backoff is ten bits wide.
+struct Backend;
+impl crate::Ieee80211Capabilities for Backend {
+    type SppScope = oer_protocols_ieee80211_wire::security::spp::Association;
+    const CAPS: crate::LowerMacCapabilities = CAPS;
+}
+
+fn standard() -> SupportedEdca<Backend> {
+    SupportedEdca::new(crate::EdcaParameterSet::STANDARD_DEFAULT)
+        .expect("the standard's defaults fit the backend")
+}
+
+#[test]
+fn a_success_draws_from_ecw_min_and_each_failure_doubles_up_to_ecw_max() {
+    // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10.
+    let set = standard();
+    let best_effort = WmmAccessCategory::BestEffort;
+    let mut exponent = set.least(best_effort);
+    assert_eq!(exponent.get().get(), 4);
+    let mut seen = [0_u8; 8];
+    for slot in &mut seen {
+        exponent = set.widened(best_effort, exponent);
+        *slot = exponent.get().get();
+    }
+    assert_eq!(seen, [5, 6, 7, 8, 9, 10, 10, 10]);
+    assert_eq!(set.least(best_effort).get().get(), 4);
+}
+
+#[test]
+fn a_draw_takes_the_low_bits_of_its_window() {
+    let set = standard();
+    let best_effort = WmmAccessCategory::BestEffort;
+    let least = set.least(best_effort);
+    for (word, slots) in [
+        (0, 0),
+        (0xffff_ffff, 15),
+        (0x1234_5678, 8),
+        (0x0000_0010, 0),
+    ] {
+        assert_eq!(
+            Backoff::draw(least, BackoffDraw(word)).get(),
+            slots,
+            "{word:#x}"
+        );
+    }
+    let mut widest = least;
+    for _ in 0..8 {
+        widest = set.widened(best_effort, widest);
+    }
+    assert_eq!(Backoff::draw(widest, BackoffDraw(u32::MAX)).get(), 1023);
+    let field = Backoff::draw(widest, BackoffDraw(u32::MAX)).field::<10>();
+    assert_eq!(field.get(), 1023);
+}
+
+#[test]
+fn a_contention_carries_the_categorys_aifsn_and_txop_with_its_draw() {
+    let set = standard();
+    let voice = WmmAccessCategory::Voice;
+    let wmm = set.get().access_category(voice).wmm;
+    let contention = set.contention(voice, set.least(voice), BackoffDraw(0xffff_ffff));
+    assert_eq!(contention.aifsn, wmm.aifsn);
+    assert_eq!(contention.txop, wmm.txop_limit);
+    // AC_VO: ECWmin 2, so the window is 0..=3.
+    assert_eq!(contention.backoff.get(), 3);
+}
+
+#[test]
+fn an_exponent_of_another_set_is_held_inside_the_new_bounds() {
+    let set = standard();
+    let best_effort = WmmAccessCategory::BestEffort;
+    let voice = WmmAccessCategory::Voice;
+    // AC_BE reaches 10; AC_VO's bounds are 2..=3.
+    let mut wide = set.least(best_effort);
+    for _ in 0..8 {
+        wide = set.widened(best_effort, wide);
+    }
+    assert_eq!(set.within(voice, wide).get().get(), 3);
+    assert_eq!(set.within(best_effort, set.least(voice)).get().get(), 4);
+    let middle = set.widened(best_effort, set.least(best_effort));
+    assert_eq!(set.within(best_effort, middle), middle);
+}

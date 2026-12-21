@@ -1,0 +1,221 @@
+//! A category's contention for one start (`tasks/712`): its AIFSN, a
+//! backoff drawn for the start and its TXOP limit.
+//!
+//! The hardware counts a backoff down; it does not draw one. So the
+//! standard's mechanism (IEEE Std 802.11-2020, 10.23.2.2) is the engine's:
+//! the window's exponent of each category is its state, moved at each
+//! settlement, and the count is drawn from it at each start, of a source the
+//! turn lends. The port is given the count with the AIFSN and the TXOP
+//! limit and keeps none of them.
+
+use core::marker::PhantomData;
+
+use oer_portable_bounded::bits::{U8, U16};
+use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+
+use crate::{Ieee80211Capabilities, SupportedEdca};
+
+/// The exponent of a category's contention window (CW = 2^e − 1), between
+/// the set's ECWmin and ECWmax, so at most `K`'s largest.
+pub struct WindowExponent<K> {
+    exponent: U8<4>,
+    brand: PhantomData<fn() -> K>,
+}
+
+impl<K> Clone for WindowExponent<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for WindowExponent<K> {}
+impl<K> PartialEq for WindowExponent<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.exponent == other.exponent
+    }
+}
+impl<K> Eq for WindowExponent<K> {}
+impl<K> core::fmt::Debug for WindowExponent<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("WindowExponent")
+            .field(&self.exponent)
+            .finish()
+    }
+}
+
+impl<K> WindowExponent<K> {
+    const fn of(exponent: U8<4>) -> Self {
+        Self {
+            exponent,
+            brand: PhantomData,
+        }
+    }
+
+    /// The exponent.
+    pub const fn get(self) -> U8<4> {
+        self.exponent
+    }
+}
+
+/// One random word, of the source a turn lends: a draw takes the bits its
+/// window needs from it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BackoffDraw(pub u32);
+
+/// The source of the draws: one word a start.
+pub trait BackoffSource {
+    /// The next word.
+    fn draw(&mut self) -> BackoffDraw;
+}
+
+/// A backoff count in slots, below 2^(ECWmax of `K`'s largest).
+pub struct Backoff<K> {
+    slots: U16<15>,
+    brand: PhantomData<fn() -> K>,
+}
+
+impl<K> Clone for Backoff<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for Backoff<K> {}
+impl<K> PartialEq for Backoff<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+    }
+}
+impl<K> Eq for Backoff<K> {}
+impl<K> core::fmt::Debug for Backoff<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Backoff").field(&self.slots).finish()
+    }
+}
+
+impl<K> Backoff<K> {
+    /// The count drawn from `word` in the window of `exponent`: its low
+    /// `exponent` bits, uniform in 0..=CW (IEEE Std 802.11-2020, 10.23.2.2).
+    pub const fn draw(exponent: WindowExponent<K>, word: BackoffDraw) -> Self {
+        // The exponent is at most 15: the mask keeps at most 15 bits, and
+        // the field of 15 bits holds them all.
+        let mask = (1_u32 << exponent.exponent.get()).wrapping_sub(1);
+        let slots = U16::<15>::field_u32::<0>(word.0 & mask);
+        Self {
+            slots,
+            brand: PhantomData,
+        }
+    }
+
+    /// The count in slots.
+    pub const fn get(self) -> u16 {
+        self.slots.get()
+    }
+}
+
+impl<K: Ieee80211Capabilities> Backoff<K> {
+    /// The count as a field of `WIDTH` bits holds it. A field narrower
+    /// than `K`'s largest window does not build: every count fits.
+    pub const fn field<const WIDTH: u32>(self) -> U16<WIDTH> {
+        const {
+            if K::CAPS.edca_max_cw_exponent as u32 > WIDTH {
+                panic!("the backoff field is narrower than the capabilities' largest window");
+            }
+        }
+        // The count is below 2^(K's largest exponent) <= 2^WIDTH: taking
+        // the field's bits keeps it whole.
+        U16::<WIDTH>::field::<0>(self.slots.get())
+    }
+}
+
+/// A category's contention for one start.
+pub struct Contention<K> {
+    /// The AIFSN: the slots after SIFS the category waits.
+    pub aifsn: U8<4>,
+    /// The backoff drawn for this start.
+    pub backoff: Backoff<K>,
+    /// The TXOP limit.
+    pub txop: TxopLimit,
+}
+
+impl<K> Clone for Contention<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> Copy for Contention<K> {}
+impl<K> PartialEq for Contention<K> {
+    fn eq(&self, other: &Self) -> bool {
+        self.aifsn == other.aifsn && self.backoff == other.backoff && self.txop == other.txop
+    }
+}
+impl<K> Eq for Contention<K> {}
+impl<K> core::fmt::Debug for Contention<K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Contention")
+            .field("aifsn", &self.aifsn)
+            .field("backoff", &self.backoff)
+            .field("txop", &self.txop)
+            .finish()
+    }
+}
+
+impl<K: Ieee80211Capabilities> SupportedEdca<K> {
+    /// The window of `category` after a success or a frame given up: its
+    /// ECWmin (IEEE Std 802.11-2020, 10.23.2.2).
+    pub const fn least(&self, category: WmmAccessCategory) -> WindowExponent<K> {
+        WindowExponent::of(self.get().access_category(category).wmm.ecw_min)
+    }
+
+    /// The window of `category` after a failed transmission: one doubling
+    /// of `exponent`, at most ECWmax (IEEE Std 802.11-2020, 10.23.2.2).
+    pub const fn widened(
+        &self,
+        category: WmmAccessCategory,
+        exponent: WindowExponent<K>,
+    ) -> WindowExponent<K> {
+        let largest = self.get().access_category(category).wmm.ecw_max;
+        if exponent.exponent.get() >= largest.get() {
+            WindowExponent::of(largest)
+        } else {
+            // Below ECWmax <= 15: one more is still a four-bit value.
+            WindowExponent::of(U8::<4>::field::<0>(exponent.exponent.get().wrapping_add(1)))
+        }
+    }
+
+    /// `exponent`, an exponent of another set, inside this set's bounds of
+    /// `category`.
+    pub const fn within(
+        &self,
+        category: WmmAccessCategory,
+        exponent: WindowExponent<K>,
+    ) -> WindowExponent<K> {
+        let wmm = self.get().access_category(category).wmm;
+        let value = exponent.exponent.get();
+        if value < wmm.ecw_min.get() {
+            WindowExponent::of(wmm.ecw_min)
+        } else if value > wmm.ecw_max.get() {
+            WindowExponent::of(wmm.ecw_max)
+        } else {
+            exponent
+        }
+    }
+
+    /// The contention of `category` for one start: its AIFSN and TXOP limit,
+    /// with a backoff drawn from `word` in the window of `exponent`.
+    pub const fn contention(
+        &self,
+        category: WmmAccessCategory,
+        exponent: WindowExponent<K>,
+        word: BackoffDraw,
+    ) -> Contention<K> {
+        let wmm = self.get().access_category(category).wmm;
+        Contention {
+            aifsn: wmm.aifsn,
+            backoff: Backoff::draw(exponent, word),
+            txop: wmm.txop_limit,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

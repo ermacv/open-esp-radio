@@ -12,6 +12,6 @@ help: there is a method `unlink` with a similar name, but with different argumen
    | |         R: Rates<'id, P::Caps>,
    | |         E: EventSink<DataEvent>,
 ...  |
-   | |         turn: &mut Turn<'_, P, N, R, E, C>,
+   | |         turn: &mut Turn<'_, P, N, R, E, C, D>,
    | |     ) -> Rest {
    | |_____________^

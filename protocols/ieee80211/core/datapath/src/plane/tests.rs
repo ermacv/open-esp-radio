@@ -3,14 +3,14 @@
 use super::*;
 use crate::cost::transmission_micros;
 use crate::events::DataLoss;
-use crate::model::{Installed, StationPort, installed};
+use crate::model::{FixedDraws, Installed, StationPort, installed};
 use crate::record::subframe;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, AggregateOutcome, ChainLength, FrameSet, SingleOutcome, SingleResponse,
-    TxEstimate, TxResponse,
+    AggregateEnd, AggregateOutcome, ChainLength, EdcaParameterSet, FrameSet, SingleOutcome,
+    SingleResponse, SupportedEdca, TxEstimate, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_port::{
     AmpduRate, PortRate, Protection, RadioPort, RetryPlan, RetryStage, RxMeta, TransmitGate,
@@ -59,8 +59,8 @@ fn ht() -> PhyRate {
 
 /// The standard's contention with every access category's MSDUs living
 /// `lifetime`.
-fn lives(lifetime: Duration) -> EdcaParameterSet {
-    EdcaParameterSet::new(
+fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
+    SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
         oer_protocols_ieee80211_contracts_port::ByCategory {
             best_effort: lifetime,
@@ -68,10 +68,11 @@ fn lives(lifetime: Duration) -> EdcaParameterSet {
             video: lifetime,
             voice: lifetime,
         },
-    )
+    ))
+    .expect("the standard's contention fits the model")
 }
 
-fn link(protection: LinkProtection) -> DataLink {
+fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
     DataLink {
         header: StaDataHeaderTemplate::new(
             OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
@@ -182,7 +183,7 @@ impl EventSink<DataEvent> for Told {
 struct World<'id> {
     port: StationPort<'id>,
     gate: TransmitGate<'id>,
-    plane: DataPlane,
+    plane: DataPlane<ModelCaps>,
     single: PortRate<'id, ModelCaps>,
     aggregate: AmpduRate<'id, ModelCaps>,
     /// The plan the rate selection answers for a single: once at
@@ -203,12 +204,12 @@ struct World<'id> {
 }
 
 impl<'id> World<'id> {
-    fn new(model: Installed<'id>, link: DataLink) -> Self {
+    fn new(model: Installed<'id>, link: DataLink<ModelCaps>) -> Self {
         Self::at(model, link, ht())
     }
 
     /// The plane whose aggregates go at `rate`, its singles at 24 Mb/s.
-    fn at(model: Installed<'id>, link: DataLink, rate: PhyRate) -> Self {
+    fn at(model: Installed<'id>, link: DataLink<ModelCaps>, rate: PhyRate) -> Self {
         let Installed { port, gate } = model;
         let mut plane = DataPlane::new();
         plane.link(link);
@@ -334,6 +335,7 @@ impl<'id> World<'id> {
             now,
             &mut how,
             &mut told,
+            &mut FixedDraws,
         );
         (went, told)
     }
@@ -413,6 +415,8 @@ macro_rules! cases {
 }
 
 cases! {
+    a_failed_start_widens_its_categorys_window_and_a_delivery_takes_it_back_to_ecw_min => window_moves,
+    a_set_changed_while_a_chain_is_on_the_air_governs_the_next_start => edca_while_on_air,
     a_full_block_ack_releases_every_frame_in_order_and_moves_the_window => full_block_ack,
     a_partial_block_ack_keeps_the_missing_frames_first_in_the_book => partial_block_ack,
     only_an_answered_first_transmission_reports_its_holes => holes_of_first_transmissions,
@@ -519,6 +523,106 @@ fn ended_unlinked(model: Installed<'_>) {
     assert!(settled.lesson.is_none());
     assert!(world.listed().is_empty());
     assert_eq!(world.returned_sequences(), [0]);
+}
+
+/// The backoff the last publication's chain started with: with the tests'
+/// draws its window's whole CW.
+fn last_backoff(world: &World<'_>) -> u16 {
+    world.port.published().last().unwrap().backoff
+}
+
+fn window_moves(model: Installed<'_>) {
+    // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = Some(times(world.single, 8));
+    world.taken(0, BE);
+    world.publish();
+    let first = world.port.published().last().unwrap();
+    assert_eq!(
+        (first.aifsn, first.backoff),
+        (3, 15),
+        "the first start contends at ECWmin"
+    );
+    // Each unanswered start keeps the frame and doubles the window, up to
+    // ECWmax.
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        world.answer(Air::NoAck);
+        assert!(world.settle().lost.is_empty(), "kept for its retry");
+        world.publish();
+        seen.push(last_backoff(&world));
+    }
+    assert_eq!(seen, [31, 63, 127, 255, 511, 1023, 1023]);
+    // A delivery takes the window back to ECWmin.
+    world.answer(Air::Ack);
+    world.settle();
+    world.taken(1, BE);
+    world.publish();
+    assert_eq!(last_backoff(&world), 15, "back to ECWmin");
+}
+
+fn edca_while_on_air(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.plan = Some(times(world.single, 8));
+    world.taken(0, BE);
+    world.publish();
+    world.answer(Air::NoAck);
+    world.settle();
+    world.publish();
+    assert_eq!(last_backoff(&world), 31, "widened once");
+    // The access point announces AC_BE with AIFSN 7, ECWmin 2 and ECWmax 3
+    // while the retry is on the air: the chain keeps what it started with,
+    // and the window is held inside the new bounds.
+    use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+    let standard = WmmParameterSet::STANDARD_DEFAULT;
+    let mut best_effort = standard.access_category(WmmAccessCategory::BestEffort);
+    best_effort.aifsn = oer_portable_bounded::bits::U8::constant::<7>();
+    best_effort.ecw_min = oer_portable_bounded::bits::U8::constant::<2>();
+    best_effort.ecw_max = oer_portable_bounded::bits::U8::constant::<3>();
+    // The records in ACI order: BE, BK, VI, VO.
+    let wmm = WmmParameterSet::new(
+        standard.parameter_set_count,
+        standard.uapsd,
+        [
+            best_effort,
+            standard.access_category(WmmAccessCategory::Background),
+            standard.access_category(WmmAccessCategory::Video),
+            standard.access_category(WmmAccessCategory::Voice),
+        ],
+    );
+    let lifetime = Duration::from_millis(100);
+    let edca = SupportedEdca::new(EdcaParameterSet::new(
+        wmm,
+        oer_protocols_ieee80211_contracts_port::ByCategory {
+            best_effort: lifetime,
+            background: lifetime,
+            video: lifetime,
+            voice: lifetime,
+        },
+    ))
+    .unwrap();
+    world.plane.edca(edca);
+    assert_eq!(
+        world.port.published().last().unwrap().aifsn,
+        3,
+        "the chain on the air keeps its contention"
+    );
+    // It fails again: the window doubles from the held exponent, 3, and
+    // stays at the new ECWmax.
+    world.answer(Air::NoAck);
+    world.settle();
+    world.publish();
+    let next = world.port.published().last().unwrap();
+    assert_eq!(
+        (next.aifsn, next.backoff),
+        (7, 7),
+        "the next start contends by the new set"
+    );
+    world.answer(Air::Ack);
+    world.settle();
+    world.taken(1, BE);
+    world.publish();
+    assert_eq!(last_backoff(&world), 3, "the new ECWmin");
 }
 
 /// A plan of `transmissions` at `rate`, one stage.
@@ -1474,7 +1578,7 @@ fn he() -> PhyRate {
 
 /// The link of an access point whose HE Operation names the HE TXOP
 /// Duration RTS Threshold `threshold` (64 is 2 ms), or none.
-fn he_link(threshold: Option<u16>) -> DataLink {
+fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
     use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection};
     use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
     DataLink {
@@ -1491,7 +1595,7 @@ fn he_link(threshold: Option<u16>) -> DataLink {
 /// `link`, its singles and aggregates at `rate`: an aggregate's, or each
 /// stage's of a single's plan of two stages, the second after the first
 /// drew no ACK.
-fn he_publication(link: DataLink, rate: PhyRate, frames: u8) -> Vec<Protection> {
+fn he_publication(link: DataLink<ModelCaps>, rate: PhyRate, frames: u8) -> Vec<Protection> {
     installed(|model| {
         let mut world = World::at(model, link, rate);
         if frames > 1 {

@@ -40,7 +40,9 @@
 //! [`Station::tx_sequence`]: crate::machine::Station::tx_sequence
 
 use oer_protocols_ieee802_wire::EtherType;
-use oer_protocols_ieee80211_contracts_port::{Ieee80211Capabilities, RxMetadata, StorageTooShort};
+use oer_protocols_ieee80211_contracts_port::{
+    Ieee80211Capabilities, RxMetadata, StorageTooShort, SupportedEdca,
+};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayEpoch;
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
@@ -313,9 +315,9 @@ pub enum LinkRx<S> {
 /// plane's state of it (`None` for a BSSID the station sends no data to),
 /// its transmit numbers and its receive admission. The holder keeps it
 /// until the station asks for it back ([`Self::into_return`]).
-pub struct LinkHandover<P> {
+pub struct LinkHandover<P, K> {
     epoch: LinkEpoch,
-    data: Option<DataLink>,
+    data: Option<DataLink<K>>,
     numbers: TxNumbers,
     /// The holder's pairwise key, whose packet numbers the link's protected
     /// frames draw; `None` on an open connection.
@@ -325,10 +327,10 @@ pub struct LinkHandover<P> {
     carriage: Carriage,
 }
 
-impl LinkHandover<()> {
+impl<K: Ieee80211Capabilities> LinkHandover<(), K> {
     pub(crate) const fn new(
         epoch: LinkEpoch,
-        data: Option<DataLink>,
+        data: Option<DataLink<K>>,
         numbers: TxNumbers,
         rx: RxLink,
     ) -> Self {
@@ -345,7 +347,7 @@ impl LinkHandover<()> {
     /// The link with the holder's pairwise `key`, which numbers its
     /// protected frames: the station hands over none, the key is the
     /// engine's. A link of an open connection takes `None`.
-    pub fn with_key<P>(self, key: Option<P>) -> LinkHandover<P> {
+    pub fn with_key<P>(self, key: Option<P>) -> LinkHandover<P, K> {
         let Self {
             epoch,
             data,
@@ -372,7 +374,7 @@ impl LinkHandover<()> {
     }
 }
 
-impl<P> LinkHandover<P> {
+impl<P, K: Ieee80211Capabilities> LinkHandover<P, K> {
     /// The connection the link belongs to.
     pub const fn epoch(&self) -> LinkEpoch {
         self.epoch
@@ -393,13 +395,27 @@ impl<P> LinkHandover<P> {
 
     /// The data plane's state of the link, until the holder hands it to its
     /// plane.
-    pub fn data_mut(&mut self) -> Option<&mut DataLink> {
+    pub fn data_mut(&mut self) -> Option<&mut DataLink<K>> {
         self.data.as_mut()
     }
 
     /// Hand the data plane's state of the link to the plane, once.
-    pub fn take_data(&mut self) -> Option<DataLink> {
+    pub fn take_data(&mut self) -> Option<DataLink<K>> {
         self.data.take()
+    }
+
+    /// Record a [`LinkAction::Edca`] in the data plane's state of the link
+    /// while the holder keeps it; `false` once the plane holds it, and the
+    /// plane takes the set itself
+    /// ([`DataPlane::edca`](oer_protocols_ieee80211_core_datapath::plane::DataPlane::edca)).
+    pub fn edca(&mut self, edca: SupportedEdca<K>) -> bool {
+        match self.data.as_mut() {
+            Some(data) => {
+                data.edca = edca;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Record a [`LinkAction::Agreement`] in the data plane's state of the
@@ -483,7 +499,7 @@ impl<P> LinkHandover<P> {
     /// key (the old installation keeps its lane for the station), a
     /// replacement of another key ID ends that ID's lane, and the removal of
     /// an active key ends its lane. Any other input is left as it is.
-    pub fn group_terminal<T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>(
+    pub fn group_terminal<T: StaTypes, C: StaCallbacks>(
         &mut self,
         station: &mut Station<'_, T, K, C>,
         input: &StaInput<'_, T, K>,
@@ -548,7 +564,7 @@ impl<P> LinkHandover<P> {
         protection: LinkProtection,
         qos: oer_protocols_ieee80211_wire::data::PeerQos,
         key: Option<P>,
-        data: Option<DataLink>,
+        data: Option<DataLink<K>>,
     ) -> Self {
         Self {
             epoch: LinkEpoch::for_test(sequence),
@@ -606,10 +622,10 @@ pub(crate) enum GroupLane<'a> {
     clippy::large_enum_variant,
     reason = "the link moves by value from the station to its holder once per connection; the station has no allocator"
 )]
-pub enum LinkAction {
+pub enum LinkAction<K> {
     /// Take the link: from now on the holder numbers the link's frames and
     /// admits its data. It carries no data before a [`Self::Release`].
-    HandOver(LinkHandover<()>),
+    HandOver(LinkHandover<(), K>),
     /// The link carries no data for now: the station sleeps, is away on
     /// another channel or its keys are not confirmed yet.
     Hold,
@@ -622,6 +638,9 @@ pub enum LinkAction {
         /// Its window; `None` once it ended.
         window: Option<TxWindow>,
     },
+    /// The access point announced another EDCA set: the chains the holder
+    /// starts from now on contend by it ([`LinkHandover::edca`]).
+    Edca(SupportedEdca<K>),
     /// Give the link back ([`LinkHandover::into_return`]).
     Return,
     /// Tell the next Sequence Number of `tid`

@@ -54,14 +54,20 @@ pub enum Published {
 
 /// The engine's publication of one queue's head, asked of the records in
 /// their order: the head's chooses the PPDU, each next one of an aggregate
-/// whether it joins.
-pub trait Publish<R, S, A> {
+/// whether it joins, and the queue's category its contention, of a port
+/// whose capabilities are `K`.
+pub trait Publish<R, S, A, K> {
     /// The PPDU the frame of `head` begins, `next` the record of the frame
     /// after it in its queue, if one is laid; `None`: nothing goes.
     fn first(&mut self, head: &R, next: Option<&R>) -> Option<Ppdu<S, A>>;
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
     fn joins(&mut self, next: &R) -> Joins;
+    /// The contention the chain starts with: its category's AIFSN and TXOP
+    /// limit and a backoff drawn for this start. The port asks it once, as
+    /// it starts the chain, and never when nothing goes or the queue is
+    /// busy: one draw a start.
+    fn contention(&mut self) -> crate::Contention<K>;
 }
 
 /// What the peer did with one frame of an ended chain, as the engine's
@@ -207,7 +213,13 @@ pub trait TxPort<Q: Copy, R: Copy, S: Copy, A: Copy, const BYTES: usize, const F
     /// Send the frames at the head of `queue` as `publication` chooses: the
     /// head's record names the PPDU, and an aggregate takes each next frame
     /// while it joins, in their order.
-    fn publish(&mut self, queue: Q, publication: &mut impl Publish<R, S, A>) -> Published;
+    /// The chain starts with the contention the publication gives it, asked
+    /// once as it starts.
+    fn publish<K: crate::Ieee80211Capabilities>(
+        &mut self,
+        queue: Q,
+        publication: &mut impl Publish<R, S, A, K>,
+    ) -> Published;
 
     /// Settle one ended chain, of any hardware queue: `ended` is given the
     /// logical queue it went from, the chain as it went, and makes the

@@ -12,7 +12,7 @@ help: there is a method `tx_agreement_ended` with a similar name, but with diffe
    | |         R: Rates<'id, P::Caps>,
    | |         E: EventSink<DataEvent>,
 ...  |
-   | |         turn: &mut Turn<'_, P, N, R, E, C>,
+   | |         turn: &mut Turn<'_, P, N, R, E, C, D>,
    | |     ) -> Rest {
    | |_____________^
 

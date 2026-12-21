@@ -6,6 +6,9 @@ use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
     AggregateEnd, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse, Station, TxOutcome,
 };
+use oer_protocols_ieee80211_testing_conformance::transmit::{
+    Contended, SuiteCaps as Caps, a_contention,
+};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use std::collections::VecDeque;
@@ -161,6 +164,8 @@ struct Model<const N: usize, const H: usize, C, const B: usize = BYTES> {
     retry: RetryRule,
     /// Each chain's frames as they went, their bytes.
     sent: Vec<Vec<Vec<u8>>>,
+    /// The contention each chain started with, as it is read.
+    contended: Vec<Contended>,
 }
 
 impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
@@ -173,6 +178,7 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
             acked: [Acked(u64::MAX); H],
             retry: RetryRule::Checked,
             sent: Vec::new(),
+            contended: Vec::new(),
         }
     }
 
@@ -353,8 +359,13 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
 {
     type OnAir = OnAirView<'d, N, H, C, B>;
 
-    fn start(self, chain: C) -> OnAirView<'d, N, H, C, B> {
+    fn start<K: Ieee80211Capabilities>(
+        self,
+        chain: C,
+        contention: Contention<K>,
+    ) -> OnAirView<'d, N, H, C, B> {
         let Self(model, hardware, ppdu, frames) = self;
+        model.contended.push(Contended::of(contention));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {
             (Ppdu::Single(plan), [one]) => Went::Single(plan, *one),
@@ -472,6 +483,8 @@ struct Publication {
     joined: usize,
     asked: Vec<u16>,
     next: Vec<Option<u16>>,
+    /// How many times the book asked the contention.
+    contended: usize,
 }
 
 impl Publication {
@@ -490,11 +503,17 @@ impl Publication {
             joined: 0,
             asked: Vec::new(),
             next: Vec::new(),
+            contended: 0,
         }
     }
 }
 
-impl Publish<Rec, u8, u8> for Publication {
+impl Publish<Rec, u8, u8, Caps> for Publication {
+    fn contention(&mut self) -> Contention<Caps> {
+        self.contended += 1;
+        a_contention()
+    }
+
     fn first(&mut self, head: &Rec, next: Option<&Rec>) -> Option<Ppdu<u8, u8>> {
         self.asked.push(head.msdu);
         self.next.push(next.map(|record| record.msdu));
@@ -1421,6 +1440,7 @@ mod suite {
         type Port = Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H>;
         type Single = u8;
         type Aggregate = u8;
+        type Caps = Caps;
 
         /// The port, after the air of each hardware queue that answers
         /// ended the chain it carried.
@@ -1445,6 +1465,12 @@ mod suite {
         }
         fn aggregate(&self) -> u8 {
             2
+        }
+        fn contention(&self) -> Contention<Caps> {
+            a_contention()
+        }
+        fn contended(&mut self) -> Vec<Contended> {
+            core::mem::take(&mut self.port.device.contended)
         }
         fn hardware(&self, category: WmmAccessCategory) -> usize {
             self.hardware.at(category).get()

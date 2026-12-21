@@ -262,6 +262,8 @@ pub(crate) enum Settling {
 /// by frame by the port ([`Settlement`]), told to the events, and the
 /// tally the engine charges and teaches after.
 pub(crate) struct ChainEnd<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize> {
+    /// The access category whose hardware queue carried the chain.
+    category: WmmAccessCategory,
     sent: SentPlans<'id, Caps, K, B, D>,
     settling: Settling,
     /// Whether a record is of a link that still holds.
@@ -386,6 +388,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
     /// record of a link that still holds, `budget` the transmissions of a
     /// single's plan.
     pub(crate) fn new(
+        category: WmmAccessCategory,
         sent: SentPlans<'id, Caps, K, B, D>,
         settling: Settling,
         current: C,
@@ -393,6 +396,7 @@ impl<'a, 'id, Caps, E, C, T, K, B, D, const PEERS: usize>
         events: &'a mut E,
     ) -> Self {
         Self {
+            category,
             sent,
             settling,
             current,
@@ -525,9 +529,25 @@ where
     }
 }
 
+/// Where a chain's end moves its access category's contention window
+/// (IEEE Std 802.11-2020, 10.23.2.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NextWindow {
+    /// Back to ECWmin: a frame of it was delivered, or none is kept for a
+    /// retry (each left, delivered or given up).
+    Least,
+    /// Doubled, at most ECWmax: nothing was delivered and a frame is kept
+    /// for a retry.
+    Widened,
+}
+
 /// What a chain's end came to, read once its frames were asked.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ended<K, B, D, const PEERS: usize> {
+    /// The access category whose hardware queue carried the chain.
+    pub category: WmmAccessCategory,
+    /// Where its category's contention window moves.
+    pub window: NextWindow,
     /// The chain's peer and TID: its first frame's.
     pub of: Option<(Peer<PEERS>, WmmUserPriority)>,
     /// What one attempt cost on the air.
@@ -553,12 +573,18 @@ where
     /// aggregate's octets, its lesson and its window's head.
     pub(crate) fn ended(self) -> Ended<K, B, D, PEERS> {
         let Self {
+            category,
             sent,
             settling,
             events,
             tally,
             ..
         } = self;
+        let window = if tally.delivered == 0 && tally.kept > 0 {
+            NextWindow::Widened
+        } else {
+            NextWindow::Least
+        };
         let cost = match &sent {
             Sent::Single { plan, outcome } => single_cost(plan, tally.psdu, outcome),
             Sent::Aggregate { outcome, .. } => aggregate_cost(tally.octets, outcome),
@@ -586,6 +612,8 @@ where
             }
         };
         Ended {
+            category,
+            window,
             of: tally.seen.of(),
             cost,
             lesson,
@@ -631,8 +659,8 @@ where
     E: EventSink<DataEvent>,
 {
     port.settle(
-        |_category, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
-            ChainEnd::new(sent, settling, current, budget, events)
+        |category, sent: SentOf<P, SinglePlan<'id, P::Caps>, AggregatePlan<'id, P::Caps>>| {
+            ChainEnd::new(category, sent, settling, current, budget, events)
         },
     )
     .map(ChainEnd::ended)

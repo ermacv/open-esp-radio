@@ -375,7 +375,7 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Tell the link's holder what the link does now
     /// ([`crate::link`]): take it, hold or release its data, a transmit
     /// agreement's change, or give it back ([`Station::link_returned`]).
-    Link(LinkAction),
+    Link(LinkAction<K>),
     /// A validated Block Ack action of the current BSS, for its RX bank owner.
     BlockAck(PendingRxBlockAck),
     /// Ask the arbiter for a channel, with the station's place; the service
@@ -405,10 +405,6 @@ pub enum StaAction<'a, 'id, T: StaTypes, K> {
     /// Set what the station's interface receives ([`StaInput::Configured`]
     /// follows).
     Configure(StaReceive<K>),
-    /// Set the EDCA parameters the station's interface contends with: the
-    /// access point's, from its association on and whenever its beacons
-    /// announce another set. No input follows.
-    SetEdca(SupportedEdca<K>),
     /// Set the station interface's HE state, in the vendor station's two
     /// stages: before authentication, an HE20 join's HE BSS (the color the
     /// scan heard) or `Off` for any other join; after the Association
@@ -855,6 +851,10 @@ pub enum StaDisconnectReason {
     /// HE element, or no longer admits HE20. The station keeps no other
     /// link in its place.
     HeNotGranted,
+    /// The access point's EDCA set in its Association Response lies outside
+    /// what the station's interface contends with
+    /// ([`SupportedEdca`]): the station sends nothing in that BSS.
+    UnsupportedEdca,
     /// The complete monotonic deadline of an operation cannot be represented.
     DeadlineOverflow,
     /// The access point deauthenticated or disassociated the station.
@@ -1029,7 +1029,7 @@ pub struct Station<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> 
     epoch: Option<LinkEpoch>,
     epochs: LinkEpochs,
     /// Who holds the connected link.
-    link: LinkCustody,
+    link: LinkCustody<K>,
     /// Whether the port holds an HE BSS or association the station set
     /// ([`StaAction::SetHe`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
@@ -1045,21 +1045,31 @@ enum AgreementChanges {
 }
 
 /// Who holds the station's connected link ([`crate::link`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LinkCustody {
+enum LinkCustody<K> {
     /// The station: it numbers its own frames and admits its own data.
     Station,
     /// The link's holder: whether the station last told it the link
-    /// carries data, and each TID's transmit window it last told it.
+    /// carries data, each TID's transmit window and the EDCA set it last
+    /// told it.
     Lent {
         carriage: crate::link::Carriage,
         windows: [Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>; 8],
+        edca: SupportedEdca<K>,
     },
     /// The station asked for it back.
     Returning,
 }
 
-impl LinkCustody {
+// Written out: a derive would ask `K` itself to be `Copy`.
+impl<K> Clone for LinkCustody<K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K> Copy for LinkCustody<K> {}
+
+impl<K: Ieee80211Capabilities> LinkCustody<K> {
     /// Whether the link's holder numbers the link's frames.
     const fn lent(self) -> bool {
         !matches!(self, Self::Station)
@@ -1385,6 +1395,8 @@ struct NewConnection<T: StaTypes, K> {
     association_id: AidField,
     qos: bool,
     peer: Peer<T::RxMeta>,
+    /// The EDCA set in force, checked where it entered.
+    edca: SupportedEdca<K>,
     qos_sequences: [SequenceCounter; 8],
     confirmation: Option<RsnStaResponseDeadline>,
 }
@@ -1418,6 +1430,7 @@ impl<T: StaTypes, K> State<T, K> {
             association_id: handshake.association_id,
             qos: handshake.qos,
             peer: handshake.peer,
+            edca: handshake.edca,
             qos_sequences: handshake.qos_sequences,
             confirmation: Some(handshake.deadline),
         };
@@ -1449,6 +1462,7 @@ impl<T: StaTypes, K> State<T, K> {
                     association_id: new.association_id,
                     qos: new.qos,
                     peer: new.peer,
+                    edca: new.edca,
                     supplicant: new.supplicant,
                     spp: new.spp,
                     pmk: new.pmk,
@@ -1493,7 +1507,7 @@ impl<T: StaTypes, K> State<T, K> {
                 .confirmation
                 .is_none()
                 .then_some(UpstreamFact::Connected(new.channel)),
-            edca: Owing::Clear,
+            edca: new.edca,
             exchange: Owing::Clear,
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
@@ -1605,10 +1619,10 @@ struct Join<T: StaTypes, K> {
     /// Whether the join set the port's HE state before authentication: the
     /// HE BSS of an HE20 join, `Off` for another.
     he_set: bool,
-    step: JoinStep<T::RxMeta>,
+    step: JoinStep<T::RxMeta, K>,
 }
 
-enum JoinStep<M> {
+enum JoinStep<M, K> {
     NeedLease,
     AwaitAnswer,
     /// The access point beside the station followed a join too recently:
@@ -1624,27 +1638,25 @@ enum JoinStep<M> {
     },
     SaeAwait(StaSaeAuthentication),
     Associate(StaAssociationRuntime, AssociationKey),
-    /// The association's EDCA parameters to set, after its notice.
-    SetEdca {
-        association_id: AidField,
-        peer: Peer<M>,
-        key: AssociationKey,
-    },
-    /// An HE20 association to install in the port, after its EDCA
-    /// parameters and before the link's data.
+    /// An HE20 association to install in the port, after its notice and
+    /// before the link's data.
     SetHe {
         association_id: AidField,
         peer: Peer<M>,
+        edca: SupportedEdca<K>,
         key: AssociationKey,
     },
+    /// The association, its EDCA set checked where it entered.
     NotifyAssociated {
         association_id: AidField,
         peer: Peer<M>,
+        edca: SupportedEdca<K>,
         key: AssociationKey,
     },
     StartLink {
         association_id: AidField,
         peer: Peer<M>,
+        edca: SupportedEdca<K>,
         key: AssociationKey,
     },
 }
@@ -1693,6 +1705,8 @@ struct NewHandshake<T: StaTypes, K> {
     association_id: AidField,
     qos: bool,
     peer: Peer<T::RxMeta>,
+    /// The EDCA set in force, checked where it entered.
+    edca: SupportedEdca<K>,
     supplicant: Option<RsnStaHandshake>,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
@@ -1708,6 +1722,8 @@ struct Handshake<T: StaTypes, K> {
     association_id: AidField,
     qos: bool,
     peer: Peer<T::RxMeta>,
+    /// The EDCA set in force, checked where it entered.
+    edca: SupportedEdca<K>,
     supplicant: Option<RsnStaHandshake>,
     spp: oer_protocols_ieee80211_wire::security::Spp,
     pmk: Pmk,
@@ -1774,9 +1790,10 @@ struct Connected<T: StaTypes, K> {
     sequence: TidSequence,
     /// The upstream fact the arbiter has yet to hear.
     report: Option<UpstreamFact<K>>,
-    /// The access point's beacons announced another EDCA set, already in
-    /// `peer`, which the interface has yet to take.
-    edca: Owing,
+    /// The EDCA set in force: the association's, or the last its beacons
+    /// announced that the interface contends with. The link's holder is
+    /// told each change ([`LinkAction::Edca`]).
+    edca: SupportedEdca<K>,
     /// The primary lease to exchange after the port moved.
     exchange: Owing,
     /// What the access point knows of the station's power state.
@@ -1944,13 +1961,13 @@ fn data_link_up<T: StaTypes, K, A>(
 /// its access point's EDCA set names, the retry of the transmit agreements
 /// `tx` and the access point's A-MPDU limits; no agreement is operational
 /// yet. `None` for a BSSID the station sends no data to.
-fn handover_data<T: StaTypes, K>(
+fn handover_data<T: StaTypes, K: Ieee80211Capabilities>(
     address: OwnAddress,
     bssid: Bssid,
     connected: &Connected<T, K>,
     protection: oer_protocols_ieee80211_wire::security::LinkProtection,
     tx: Option<&StaTxBlockAck>,
-) -> Option<oer_protocols_ieee80211_core_datapath::plane::DataLink> {
+) -> Option<oer_protocols_ieee80211_core_datapath::plane::DataLink<K>> {
     let header = oer_protocols_ieee80211_wire::station::StaDataHeaderTemplate::new(
         address,
         bssid,
@@ -1971,11 +1988,9 @@ fn handover_data<T: StaTypes, K>(
     });
     Some(oer_protocols_ieee80211_core_datapath::plane::DataLink {
         header,
-        // The set the port's queues are given (`SetEdca`): the access
-        // point's contention, the standard's MSDU lifetimes.
-        edca: oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
-            connected.peer.associated.edca,
-        ),
+        // The set in force: the access point's contention, the standard's
+        // MSDU lifetimes.
+        edca: connected.edca,
         retry: tx.map(StaTxBlockAck::retry_members),
         ht,
         windows: [None; 8],
@@ -1990,7 +2005,7 @@ fn agreement_change<T: StaTypes, K>(
     tx: &mut Option<StaTxBlockAck>,
     connected: &Connected<T, K>,
     told: &mut [Option<oer_protocols_ieee80211_core_datapath::plane::TxWindow>; 8],
-) -> Option<LinkAction> {
+) -> Option<LinkAction<K>> {
     let tx = tx
         .as_mut()
         .filter(|_| connected.tx_block_ack == TxAgreements::Started)?;
@@ -2479,7 +2494,6 @@ enum Owed<'id, T: StaTypes, K> {
     Release(Lease<'id, K, T::GatePath>),
     Upstream(UpstreamFact<K>),
     Configure(StaReceive<K>),
-    SetEdca(SupportedEdca<K>),
     SetHe(oer_protocols_ieee80211_contracts_port::StationHe),
     /// A frame in the station's buffer.
     Transmit(Encoded<K>),
@@ -2793,7 +2807,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// again ([`crate::link`]): its handover, a hold or release of its data,
     /// or its return. A change of a transmit agreement waits for
     /// [`Self::poll_action`], as each of these does too.
-    pub fn poll_link(&mut self) -> Option<LinkAction> {
+    pub fn poll_link(&mut self) -> Option<LinkAction<K>> {
         self.owe_link(AgreementChanges::Wait)
     }
 
@@ -2802,7 +2816,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
     /// are not confirmed and releases it again; with `agreements` due it
     /// adds each change of a TID's transmit agreement; once it left, it asks
     /// for the link back.
-    fn owe_link(&mut self, agreements: AgreementChanges) -> Option<LinkAction> {
+    fn owe_link(&mut self, agreements: AgreementChanges) -> Option<LinkAction<K>> {
         let protection = self.profile.as_ref().map_or(
             oer_protocols_ieee80211_wire::security::LinkProtection::Open,
             |profile| profile.security.policy().link_protection(),
@@ -2850,6 +2864,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 self.link = LinkCustody::Lent {
                     carriage: crate::link::Carriage::Held,
                     windows: [None; 8],
+                    edca: connected.edca,
                 };
                 Some(LinkAction::HandOver(LinkHandover::new(
                     epoch,
@@ -2866,6 +2881,7 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                 LinkCustody::Lent {
                     mut carriage,
                     mut windows,
+                    mut edca,
                 },
                 Some(connected),
             ) => {
@@ -2880,12 +2896,21 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
                         crate::link::Carriage::Carries => LinkAction::Release,
                         crate::link::Carriage::Held => LinkAction::Hold,
                     })
+                } else if edca != connected.edca {
+                    // The access point announced another set: the chains
+                    // the holder starts from now on contend by it.
+                    edca = connected.edca;
+                    Some(LinkAction::Edca(edca))
                 } else if agreements == AgreementChanges::Due {
                     agreement_change(&mut self.config.tx_block_ack, connected, &mut windows)
                 } else {
                     None
                 };
-                self.link = LinkCustody::Lent { carriage, windows };
+                self.link = LinkCustody::Lent {
+                    carriage,
+                    windows,
+                    edca,
+                };
                 action
             }
             (LinkCustody::Station | LinkCustody::Returning, _) => None,
@@ -3257,7 +3282,6 @@ impl<'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'id, T
             Owed::Release(lease) => StaAction::ReleaseChannel(lease),
             Owed::Upstream(fact) => StaAction::Upstream(fact),
             Owed::Configure(receive) => StaAction::Configure(receive),
-            Owed::SetEdca(edca) => StaAction::SetEdca(edca),
             Owed::SetHe(he) => StaAction::SetHe(he),
             Owed::Transmit(encoded) => StaAction::Transmit(self.hand_out(encoded)),
             // A frame of the handed-over link goes under the link's key; one
@@ -3464,7 +3488,7 @@ struct TransitionContext<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaC
     epoch: &'s mut Option<LinkEpoch>,
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
-    link: &'s mut LinkCustody,
+    link: &'s mut LinkCustody<K>,
     /// Whether the port holds an HE association the station set.
     he: &'s mut bool,
 }
@@ -3550,8 +3574,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     | JoinStep::SaeSend { .. }
                     | JoinStep::SaeAwait(_) => ConnectStep::Authenticate,
                     JoinStep::Associate(..) => ConnectStep::Associate,
-                    JoinStep::SetEdca { .. }
-                    | JoinStep::SetHe { .. }
+                    JoinStep::SetHe { .. }
                     | JoinStep::NotifyAssociated { .. }
                     | JoinStep::StartLink { .. } => ConnectStep::StartLink,
                 },
@@ -4568,7 +4591,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         &mut self,
         join: &mut Join<T, K>,
         now: Instant,
-    ) -> Result<JoinStep<T::RxMeta>, StaDisconnectReason> {
+    ) -> Result<JoinStep<T::RxMeta, K>, StaDisconnectReason> {
         let bssid = join.access_point.bssid;
         let Some(profile) = self.profile.as_ref() else {
             return Err(StaDisconnectReason::AuthenticationFailed);
@@ -4925,17 +4948,33 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                                     join.phy.mode(),
                                 ) {
                                     Ok(associated) => {
-                                        join.step = JoinStep::NotifyAssociated {
-                                            association_id: response.association_id,
-                                            key,
-                                            // The rate selection starts from the
-                                            // response's metadata.
-                                            peer: Peer {
-                                                associated,
-                                                response: meta,
-                                            },
-                                        };
-                                        Change::Keep
+                                        // The access point's EDCA set enters
+                                        // here and is refused here: the
+                                        // interface contends by no other.
+                                        match SupportedEdca::new(
+                                            oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
+                                                associated.edca,
+                                            ),
+                                        ) {
+                                            Some(edca) => {
+                                                join.step = JoinStep::NotifyAssociated {
+                                                    association_id: response.association_id,
+                                                    key,
+                                                    // The rate selection starts
+                                                    // from the response's
+                                                    // metadata.
+                                                    peer: Peer {
+                                                        associated,
+                                                        response: meta,
+                                                    },
+                                                    edca,
+                                                };
+                                                Change::Keep
+                                            }
+                                            None => leave_unkeyed(
+                                                StaDisconnectReason::UnsupportedEdca,
+                                            ),
+                                        }
                                     }
                                     Err(error) => leave_unkeyed(if error.he() {
                                         StaDisconnectReason::HeNotGranted
@@ -5084,11 +5123,16 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
         if let Ok(beacon) = parse_sta_beacon(frame, connected.bssid.get(), connected.association_id)
         {
+            // Another set enters here and is refused here: a set the
+            // interface does not contend with leaves the one in force.
             if let Some(edca) = beacon.observation.edca
                 && edca != connected.peer.associated.edca
+                && let Some(supported) = SupportedEdca::new(
+                    oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(edca),
+                )
             {
                 connected.peer.associated.edca = edca;
-                connected.edca = Owing::Owed;
+                connected.edca = supported;
             }
             if connected.power.beacon(beacon.observation.tim) == PowerSaveDecision::SendActive
                 && connected.transmission != Transmission::Waking
@@ -5572,15 +5616,6 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         }
         if let Some(fact) = connected.report.take() {
             return (Change::Keep, ActionProgress::Action(Owed::Upstream(fact)));
-        }
-        if core::mem::replace(&mut connected.edca, Owing::Clear) == Owing::Owed
-            && let Some(edca) = SupportedEdca::new(
-                oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
-                    connected.peer.associated.edca,
-                ),
-            )
-        {
-            return (Change::Keep, ActionProgress::Action(Owed::SetEdca(edca)));
         }
         if connected.exchange == Owing::Owed {
             match core::mem::replace(&mut (*self.lease), Held::None) {
@@ -6524,50 +6559,30 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             JoinStep::NotifyAssociated {
                 association_id,
                 peer,
+                edca,
                 key,
             } => (
-                JoinStep::SetEdca {
-                    association_id,
-                    peer,
-                    key,
-                },
-                Some(Owed::Associated(peer)),
-            ),
-            // A set the backend cannot apply leaves the interface's
-            // previous one.
-            JoinStep::SetEdca {
-                association_id,
-                peer,
-                key,
-            } => {
-                let next = if peer.associated.he_association.is_some() {
+                if peer.associated.he_association.is_some() {
                     JoinStep::SetHe {
                         association_id,
                         peer,
+                        edca,
                         key,
                     }
                 } else {
                     JoinStep::StartLink {
                         association_id,
                         peer,
+                        edca,
                         key,
                     }
-                };
-                match SupportedEdca::new(
-                    oer_protocols_ieee80211_contracts_port::EdcaParameterSet::from_wmm(
-                        peer.associated.edca,
-                    ),
-                ) {
-                    Some(edca) => (next, Some(Owed::SetEdca(edca))),
-                    None => {
-                        join.step = next;
-                        return (Change::Keep, ActionProgress::Transition);
-                    }
-                }
-            }
+                },
+                Some(Owed::Associated(peer)),
+            ),
             JoinStep::SetHe {
                 association_id,
                 peer,
+                edca,
                 key,
             } => {
                 let he = peer.associated.he_association.map_or(
@@ -6578,6 +6593,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     JoinStep::StartLink {
                         association_id,
                         peer,
+                        edca,
                         key,
                     },
                     Some(Owed::SetHe(he)),
@@ -6586,9 +6602,10 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
             JoinStep::StartLink {
                 association_id,
                 peer,
+                edca,
                 key,
             } => {
-                let state = self.joined(join, association_id, peer, key, now);
+                let state = self.joined(join, association_id, peer, edca, key, now);
                 return (state, ActionProgress::Transition);
             }
             step => (step, None),
@@ -6605,6 +6622,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
         join: &mut Join<T, K>,
         association_id: AidField,
         peer: Peer<T::RxMeta>,
+        edca: SupportedEdca<K>,
         key: AssociationKey,
         now: Instant,
     ) -> Change<T, K> {
@@ -6620,6 +6638,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                     association_id,
                     qos,
                     peer,
+                    edca,
                     qos_sequences: QOS_SEQUENCES,
                     confirmation: None,
                 });
@@ -6659,6 +6678,7 @@ impl<'s, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 association_id,
                 qos,
                 peer,
+                edca,
                 supplicant: Some(supplicant),
                 pmk,
                 qos_sequences: QOS_SEQUENCES,

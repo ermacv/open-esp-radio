@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::AggregateRetry;
-use crate::model::{Records, Running, running};
+use crate::model::{FixedDraws, Records, Running, running};
 use crate::plane::{AggregateRate, AggregateRates, HtLimits};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
@@ -12,7 +12,7 @@ use core::num::NonZeroU8;
 use oer_portable_time::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
-    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, Protection, RetryStage,
+    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, Protection, RetryStage, SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_port::{HardwareIs, RadioPort, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{
@@ -44,9 +44,10 @@ mod search_rx;
 /// actor's 10 ms.
 pub(super) const LATE: Duration = Duration::from_millis(10);
 
-/// The access point's MSDU lifetime in the tests: an hour, which no test
-/// reaches but those of the lifetime.
-pub(super) const AP_LIFETIME: Duration = Duration::from_secs(3_600);
+/// The access point's MSDU lifetime in the tests: the longest a supported
+/// EDCA set holds (500 TU), which no test reaches but those of the
+/// lifetime.
+pub(super) const AP_LIFETIME: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
 
 /// The receive policy the tests' engines take: the episode's bound, and a
 /// reorder gap of 100 ms.
@@ -437,7 +438,7 @@ pub(super) fn fixed<'id, L: Records, const P: usize, R>(
 
 /// Write a station's open QoS link with `attempts` an aggregate member may
 /// miss and a lifetime of `lifetime` into its places.
-pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelLink> {
+pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<ModelCaps, ModelLink> {
     StationLink {
         data: DataLink {
             header: StaDataHeaderTemplate::new(
@@ -466,8 +467,8 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
 
 /// The standard's contention with every access category's MSDUs living
 /// `lifetime`.
-pub(super) fn lives(lifetime: Duration) -> EdcaParameterSet {
-    EdcaParameterSet::new(
+pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
+    SupportedEdca::new(EdcaParameterSet::new(
         oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet::STANDARD_DEFAULT,
         oer_protocols_ieee80211_contracts_port::ByCategory {
             best_effort: lifetime,
@@ -475,7 +476,8 @@ pub(super) fn lives(lifetime: Duration) -> EdcaParameterSet {
             video: lifetime,
             voice: lifetime,
         },
-    )
+    ))
+    .expect("the standard's contention fits the model")
 }
 
 /// A link's numbers from zero, a space a TID.
@@ -504,6 +506,7 @@ pub(super) struct Around<'id, L: Records, const P: usize = MODEL_PLACES> {
     pub rates: Fixed<'id>,
     pub seen: Seen,
     pub told: Controller<'id>,
+    pub draws: FixedDraws,
     pub micros: u64,
 }
 
@@ -519,6 +522,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
             net,
             rates,
             seen: Seen::default(),
+            draws: FixedDraws,
             told: Controller {
                 tbtts: Vec::new(),
                 gate: None,
@@ -540,7 +544,8 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
     /// One section's turn, a microsecond after the last.
     pub fn turn(
         &mut self,
-    ) -> Turn<'_, ModelPort<'id, L, P, L::Record>, Net, Fixed<'id>, Seen, Controller<'id>> {
+    ) -> Turn<'_, ModelPort<'id, L, P, L::Record>, Net, Fixed<'id>, Seen, Controller<'id>, FixedDraws>
+    {
         self.micros += 1;
         Turn {
             port: &mut self.port,
@@ -548,6 +553,7 @@ impl<'id, L: Records, const P: usize> Around<'id, L, P> {
             rates: &mut self.rates,
             events: &mut self.seen,
             told: &mut self.told,
+            draws: &mut self.draws,
             now: Instant::from_micros(self.micros),
         }
     }
@@ -661,7 +667,9 @@ fn station_with_radio<'e, 'id, const POOL: usize, const P: usize, const W: usize
     (engine, around, running, right)
 }
 
-const HOUR: Duration = Duration::from_secs(3600);
+/// The station's MSDU lifetime in the tests: the longest a supported EDCA
+/// set holds (500 TU), which no test reaches but those of the lifetime.
+const HOUR: Duration = EdcaParameterSet::DEFAULT_MSDU_LIFETIME;
 
 /// The access point's pairwise key of material `byte`, with its transmit
 /// key of packet numbers from one.
@@ -1987,8 +1995,8 @@ fn an_access_points_single_that_never_reaches_the_air_lives_its_edca_lifetime() 
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
         assert_eq!(around.port.published().len(), 1);
-        // A second short of its lifetime: kept, and sent again.
-        around.pass(AP_LIFETIME.as_micros() - 1_000_000);
+        // Ten milliseconds short of its lifetime: kept, and sent again.
+        around.pass(AP_LIFETIME.as_micros() - 10_000);
         around.port.set_air(BEST_EFFORT, Air::NoCts);
         let _ = engine.transmitted(TxFacts::DUE, Signal::Quiet, &mut around.turn());
         assert_eq!(laid(&around).len(), 1, "kept");
@@ -2451,15 +2459,15 @@ fn the_sizes_of_the_values_built_into_a_variant() {
     std::println!(
         "copies: DataLink {}, StationLink {}, StationEntry {}, ClientLink {}; places: \
          DataPlane {}, station {}, access point {}",
-        size_of::<DataLink>(),
-        size_of::<StationLink<ModelLink>>(),
+        size_of::<DataLink<ModelCaps>>(),
+        size_of::<StationLink<ModelCaps, ModelLink>>(),
         size_of::<StationEntry<ModelLink>>(),
         size_of::<ClientLink<ModelLink>>(),
-        size_of::<DataPlane>(),
+        size_of::<DataPlane<ModelCaps>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
     );
-    assert!(size_of::<DataPlane>() <= size_of::<Station>());
+    assert!(size_of::<DataPlane<ModelCaps>>() <= size_of::<Station>());
 }
 
 /// The lifetime: the search leaves it out (its paths last microseconds, the

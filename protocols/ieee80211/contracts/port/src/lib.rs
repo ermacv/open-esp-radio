@@ -135,6 +135,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod contention;
 #[expect(
     missing_docs,
     reason = "preserve the carried service vocabulary's documentation coverage"
@@ -175,6 +176,7 @@ pub use data::{
     Signal, TransmitGate, TxFacts, ValueCommand,
 };
 pub mod transmit;
+pub use contention::{Backoff, BackoffDraw, BackoffSource, Contention, WindowExponent};
 pub use life::{
     Install, MintSeal, PortBase, PortKey, PortPools, RadioPort, Retired, RetuneFailed,
     RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting,

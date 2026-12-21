@@ -134,14 +134,23 @@ the engine's `Frame` record beside each frame). The plane holds no frame
 and no book of frames: the port carries each record and gives it back
 where it asks of it, at a publication, a settlement and a withdrawal.
 `DataPlane::link` takes one link's `DataLink` (header template,
-the EDCA set its queues are given, whose access categories close
-admission and name each MSDU's lifetime, the aggregate retry policy, HT
+the supported EDCA set its chains contend by, whose access categories
+close admission and name each MSDU's lifetime, the aggregate retry policy, HT
 limits and each TID's `TxWindow`) into its
 `Linkage::Linked` variant, a new generation of the link that every record
 laid under it carries; `DataPlane::stop` ends it and withdraws what the
 port holds of it on a free hardware queue (`DataLoss::LeftBehind`);
 `DataPlane::withdraw_unpublished` withdraws every frame, keeping the link,
-before a pairwise key changes.
+before a pairwise key changes. `DataPlane::edca` takes another set the
+access point announced: the chains that start from then on contend by it,
+and each category's window is held inside its new bounds. The linked
+variant holds each category's contention window (`WindowExponent`), at
+ECWmin from the link on; each settlement moves its category's window
+(doubled after a chain that delivered nothing and kept a frame, back to
+ECWmin otherwise), and each publication's start draws its backoff in it
+from the source its caller lends (`BackoffSource`, the engine's
+`Turn::draws`). The access point's engine keeps its windows beside its
+set in the same way.
 
 `DataPlane::intake` lays an MSDU as one MPDU (`Offered`: the Ethernet
 frame, its priority and the instant): it copies the frame into the
