@@ -2069,7 +2069,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`, as
     /// [`Self::prepare_bound_legacy_mac_tx`] and
     /// [`Self::start_bound_mac_tx`] do without their checks.
-    pub(crate) fn start_chain_mac_tx(
+    pub fn start_chain_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor>,
@@ -2106,7 +2106,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// SOURCE: `libpp[lmac.o]::lmacProcessTxopQComplete`'s disable after a
     /// completion; the read of the two bits is this HAL's observation of the
     /// disable, as [`Self::with_detached_mac_tx`] has it.
-    pub(crate) fn detach_completed_mac_tx(
+    pub fn detach_completed_mac_tx(
         &mut self,
         queue: MacTxQueueIndex,
     ) -> Result<(), MacTxDetachStuck> {

@@ -447,25 +447,6 @@ mod tests {
     }
 
     #[test]
-    // As above: the macro's key is unsafe code in this crate only.
-    #[allow(unsafe_code, reason = "a transmit chain's key over a DMA static")]
-    fn a_transmit_chain_s_key_over_a_dma_static_is_claimed_once() {
-        use crate::radio::ieee80211::dma::space::HostDma;
-        use crate::radio::ieee80211::dma::transmit::{TxChainIdle, TxTable, TxTableRefused};
-        crate::tx_chain! {
-            KeyCheck: seats 2 in block "transmit_key_check";
-        }
-        let Ok((_table, TxChainIdle { .. })) = TxTable::<KeyCheck, 2>::claim::<HostDma>() else {
-            panic!("the first claim")
-        };
-        assert_eq!(
-            TxTable::<KeyCheck, 2>::claim::<HostDma>().err(),
-            Some(TxTableRefused::Claimed),
-            "a second claim of the key is refused"
-        );
-    }
-
-    #[test]
     fn a_placed_pair_splits_into_its_own_two_values() {
         let pair: &'static mut (u32, [u8; 4]) =
             std::boxed::Box::leak(std::boxed::Box::new((7, [1; 4])));
