@@ -364,13 +364,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
             max_subframes: 8,
             max_length: 65_535,
         }));
-        plane.agreement(
-            BE,
-            Some(TxWindow {
-                head: SequenceNumber::ZERO,
-                size: 8,
-            }),
-        );
+        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         for tag in 1..=2 {
@@ -415,7 +409,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         let settled = plane
             .completed(&mut tx, now, &mut rates, &mut told)
             .unwrap();
-        assert_eq!(settled.ended.of.map(|(_, tid)| tid), Some(BE));
+        assert_eq!(settled.of.map(|(_, tid)| tid), Some(BE));
         assert_eq!(
             told.settled
                 .map(|settled| (settled.acknowledged, settled.retried)),
@@ -471,13 +465,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
             max_subframes: 8,
             max_length: 65_535,
         }));
-        plane.agreement(
-            BE,
-            Some(TxWindow {
-                head: SequenceNumber::ZERO,
-                size: 8,
-            }),
-        );
+        plane.agreement(BE, Some(TxWindow::new(SequenceNumber::ZERO, 8)));
         let now = Instant::from_micros(1);
         let mut sequences = [SequenceCounter::new(SequenceNumber::ZERO); 8];
         let mut lay = |plane: &mut DataPlane, tx: &mut _, tag: u8| {

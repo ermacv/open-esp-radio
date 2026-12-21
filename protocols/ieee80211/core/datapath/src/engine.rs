@@ -741,13 +741,11 @@ impl Hold {
     }
 }
 
-/// A linked peer: its link, its state, and the BlockAckReqs owed it.
+/// A linked peer: its link and its state.
 struct Linked<E> {
     link: E,
     carrying: Carrying,
     hold: Hold,
-    /// A BlockAckReq owed a TID, to the window's head.
-    owed: [Option<SequenceNumber>; 8],
 }
 
 /// One entry of the peer table.
@@ -1283,7 +1281,6 @@ where
             link,
             carrying: Carrying::Carrying,
             hold: Hold::Nothing,
-            owed: [None; 8],
         });
         // The peer's accounts start anew: what was on the air when its last
         // link ended charged them after the unlink.
@@ -1756,20 +1753,6 @@ where
                 tid,
                 number,
             }),
-        }
-    }
-
-    /// The BlockAckReq owed for `tid`, to its window's head.
-    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
-        self.engine
-            .linked_mut(self.peer)
-            .and_then(|linked| *tid.select(&linked.owed))
-    }
-
-    /// The BlockAckReq owed for `tid` went: it is owed no more.
-    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
-        if let Some(linked) = self.engine.linked_mut(self.peer) {
-            *tid.select_mut(&mut linked.owed) = None;
         }
     }
 
@@ -2264,6 +2247,17 @@ where
             _ => KeyPlace::Idle(IdleKey(engine)),
         }
     }
+
+    /// The BlockAckReq owed for `tid`, to its window's head: the plane's
+    /// window holds the debt.
+    pub fn bar_owed(&mut self, tid: WmmUserPriority) -> Option<SequenceNumber> {
+        self.engine.places.form.plane.bar_owed(tid)
+    }
+
+    /// The BlockAckReq owed for `tid` went: it is owed no more.
+    pub fn bar_sent(&mut self, tid: WmmUserPriority) {
+        self.engine.places.form.plane.bar_sent(tid);
+    }
 }
 
 impl<
@@ -2379,7 +2373,7 @@ where
             running
                 .form
                 .plane
-                .agreement(tid, Some(TxWindow { head: number, size }));
+                .agreement(tid, Some(TxWindow::new(number, size)));
         }
         unhold(engine, peer, turn)
     }
@@ -2709,7 +2703,6 @@ where
                     form: StationPlaces { plane },
                     ..
                 },
-            entries,
             queues,
             ..
         } = self
@@ -2724,19 +2717,14 @@ where
                 rates: &mut *turn.rates,
                 peer: ACCESS_POINT,
             };
-            let Some(settled) = plane.completed(turn.port, turn.now, &mut rates, turn.events)
-            else {
+            let Some(ended) = plane.completed(turn.port, turn.now, &mut rates, turn.events) else {
                 break;
             };
-            let ended = settled.ended;
             if let Some(lesson) = ended.lesson {
                 turn.rates.learn(ACCESS_POINT, lesson, turn.now);
             }
             if let Some((_, tid)) = ended.of {
                 queues.charge(QueueId::of_tid(tid), ended.cost);
-            }
-            if let (Some((tid, head)), [Entry::Linked(linked)]) = (settled.bar, &mut *entries) {
-                *tid.select_mut(&mut linked.owed) = Some(head);
             }
         }
         // A hardware queue may be free again.
@@ -2778,12 +2766,10 @@ where
                 linked.link.numbers.rewind(tid, next);
                 plane.rewound(tid, next);
             }
-            // A number that was transmitted was seen: a BlockAckReq to the
-            // window's new head is owed.
-            if went.transmitted
-                && let Some(head) = plane.rehead(tid)
-            {
-                *tid.select_mut(&mut linked.owed) = Some(head);
+            // A number that was transmitted was seen: the window moves past
+            // it and a BlockAckReq to its new head is owed.
+            if went.transmitted {
+                plane.rehead(tid);
             }
         }
     }
@@ -3584,11 +3570,10 @@ where
                 Entry::Free => write!(key, "free;"),
                 Entry::Linked(linked) => write!(
                     key,
-                    "{}|{:?}|{:?}|{:?};",
+                    "{}|{:?}|{:?};",
                     linked.link.key(),
                     linked.carrying,
-                    linked.hold,
-                    linked.owed
+                    linked.hold
                 ),
             };
         }

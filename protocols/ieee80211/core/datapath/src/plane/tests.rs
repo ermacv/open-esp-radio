@@ -241,7 +241,7 @@ impl<'id> World<'id> {
 
     fn agree(&mut self, tid: WmmUserPriority, size: u16) {
         let head = tid.select(&self.sequences).peek();
-        self.plane.agreement(tid, Some(TxWindow { head, size }));
+        self.plane.agreement(tid, Some(TxWindow::new(head, size)));
     }
 
     /// The numbers the port's book holds, every category's, oldest first.
@@ -354,6 +354,16 @@ impl<'id> World<'id> {
         self.answered = true;
     }
 
+    /// The BlockAckReq the plane owes, sent: what a station does with it.
+    fn bar(&mut self) -> Option<(WmmUserPriority, SequenceNumber)> {
+        let tid = WmmUserPriority::ALL
+            .into_iter()
+            .find(|tid| self.plane.bar_owed(*tid).is_some())?;
+        let head = self.plane.bar_owed(tid)?;
+        self.plane.bar_sent(tid);
+        Some((tid, head))
+    }
+
     /// Settle the chain that ended: what left the book is kept for
     /// [`Self::returned_sequences`].
     fn settle(&mut self) -> Outcome {
@@ -365,20 +375,20 @@ impl<'id> World<'id> {
         }
         let mut told = Told::default();
         let mut how = self.how();
-        let settled = self
+        let ended = self
             .plane
             .completed(&mut self.port, now, &mut how, &mut told)
             .unwrap();
         let after = self.listed();
         self.left
             .extend(before.into_iter().filter(|number| !after.contains(number)));
-        self.costs.push(settled.ended.cost);
+        self.costs.push(ended.cost);
         self.answered = false;
         Outcome {
-            tid: settled.ended.of.map_or(BE, |(_, tid)| tid),
-            cost: settled.ended.cost,
-            lesson: settled.ended.lesson,
-            bar: settled.bar,
+            tid: ended.of.map_or(BE, |(_, tid)| tid),
+            cost: ended.cost,
+            lesson: ended.lesson,
+            bar: self.bar(),
             counts: told
                 .settled
                 .map(|settled| (settled.acknowledged, settled.dropped, settled.retried)),
@@ -435,6 +445,60 @@ cases! {
     a_member_that_goes_alone_starts_its_single_plan_at_the_first_stage => member_alone,
     a_head_whose_plan_shrank_below_its_transmissions_is_withdrawn_at_its_retry_limit => plan_shrank,
     a_chain_that_ends_with_no_link_releases_its_frames_as_an_ended_link_s => ended_unlinked,
+    an_expired_head_withdrawn_at_publication_moves_its_window_and_owes_a_block_ack_req => expired_owes,
+    an_exhausted_head_withdrawn_at_publication_moves_its_window_and_owes_a_block_ack_req => exhausted_owes,
+}
+
+fn expired_owes(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    for tag in 0..3 {
+        world.taken(tag, BE);
+    }
+    world.publish();
+    world.block_ack(positions(&[0, 2]));
+    let settled = world.settle();
+    assert_eq!(settled.bar, None);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
+    assert_eq!(world.listed(), [1]);
+    // Frame 1 outlives its lifetime before its retry goes: the publication
+    // withdraws it, and the window passes it. The recipient holds 2 behind
+    // the hole: a BlockAckReq to 2 is owed.
+    world.micros += 100_000;
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::Expired]);
+    assert!(world.listed().is_empty());
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
+    assert_eq!(world.plane.bar_owed(BE).map(|head| head.get()), Some(2));
+    // Sent, it is owed no more; the window stays.
+    world.plane.bar_sent(BE);
+    assert_eq!(world.plane.bar_owed(BE), None);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 2);
+}
+
+fn exhausted_owes(model: Installed<'_>) {
+    let mut world = World::new(model, link(LinkProtection::Open));
+    world.agree(BE, 64);
+    world.plan = Some(times(world.single, 3));
+    world.taken(0, BE);
+    // Alone, the head goes single under the agreement; twice unanswered.
+    for _ in 0..2 {
+        let (went, _) = world.publish();
+        assert_eq!(went, Went::Single);
+        world.answer(Air::NoAck);
+        assert!(world.settle().lost.is_empty());
+    }
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 0);
+    assert_eq!(world.plane.bar_owed(BE), None);
+    // The plan is one transmission now: the publication withdraws the head
+    // at its retry limit, and the window passes it.
+    world.plan = Some(once(world.single));
+    let (went, told) = world.publish_told();
+    assert_eq!(went, Publishing::Nothing);
+    assert_eq!(told.lost, [DataLoss::RetryLimit]);
+    assert_eq!(world.plane.window(BE).unwrap().head.get(), 1);
+    assert_eq!(world.plane.bar_owed(BE).map(|head| head.get()), Some(1));
 }
 
 fn ended_unlinked(model: Installed<'_>) {
@@ -1513,10 +1577,7 @@ fn an_a_mpdu_subframe_is_its_mpdu_padded_to_four_and_its_delimiter() {
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {
     let number = |value| SequenceNumber::new(value).unwrap();
-    let window = TxWindow {
-        head: number(4090),
-        size: 8,
-    };
+    let window = TxWindow::new(number(4090), 8);
     assert!(!window.ahead(number(4090)));
     assert!(!window.ahead(number(1)), "the window wraps: 4090 + 7");
     assert!(window.ahead(number(2)), "the first beyond the window");

@@ -171,14 +171,19 @@ protection), so the frames of a TID whose agreement ended drain one MPDU
 at a time; each next record joins while it is of the head's TID and link,
 inside the window and within the bound. A head of an ended link is
 withdrawn, left behind; a head whose MSDU outlived its access category's
-lifetime (`EdcaAcParameters::msdu_lifetime`) is withdrawn expired. Only a
-head is read so: a frame behind it waits for its turn at the head or for
+lifetime (`EdcaAcParameters::msdu_lifetime`) is withdrawn expired, and a
+head whose single plan is shorter now than its single transmissions is
+withdrawn at its retry limit. Only a head is read so: a frame behind it waits for its turn at the head or for
 its settlement. The rate selection answers the kind the plane asks in its
 own type (`PlanRates::single`, a retry plan; `PlanRates::aggregate`, an
 aggregate's rates), so no answer is of a kind the plane did not ask. The
 plan is asked at each publication and each settlement, never kept: the
 frame's single transmissions pick its stage of the plan as it is now, and
-a plan whose transmissions ran out, or no plan, sends nothing.
+no plan sends nothing and keeps the frame. A frame withdrawn at a
+publication under its TID's agreement moves the window past it, to the
+number after its own: every number of the TID before the head's left the
+port settled, since a TID's frames lie in one category in order and no
+chain of the category is on the air while it publishes.
 
 `DataPlane::completed` settles the first chain that ended (`TxPort::settle`):
 acknowledged frames are delivered; missing ones are kept where they lie,
@@ -189,10 +194,15 @@ dropped. The two counts are a frame's own and count only what may have
 reached a receiver: a member that leaves the aggregates starts its single
 plan at the first stage, and a frame with no plan now stays. A kept frame
 is marked Retry once a transmission of it reached the air; a CTS timeout
-before its MPDU leaves it as it was. A drop under an agreement moves its window and owes a BlockAckReq
-(`Settled::bar`, which `Station::tx_block_ack_request` takes); the end's
-`RateLesson` teaches the rate selection, a single MPDU's response through
-the caller's ACK evidence, and `Settled::cost` is what the attempt cost.
+before its MPDU leaves it as it was. A drop under an agreement moves its
+window and owes a BlockAckReq. The debt lies in the window (`TxWindow`,
+owed or settled), marked by the one function that moves a window past a
+dropped frame, which a settlement, a withdrawal at publication and a key
+change (`DataPlane::rehead`) call; the station asks it
+(`DataPlane::bar_owed`) and says it went (`DataPlane::bar_sent`). The
+end's `RateLesson` teaches the rate selection, a single MPDU's response
+through the caller's ACK evidence, and `Ended::cost` is what the attempt
+cost.
 A chain of an ended link settles by releasing every frame, without moving
 any window or teaching rate selection. Each intake draws from the link's
 `TxNumbers`, which the link's holder keeps.

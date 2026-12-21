@@ -1999,10 +1999,10 @@ fn agreement_change<T: StaTypes, K>(
     }
     for tid in WmmUserPriority::ALL {
         let window = tx.operational(tid).map(|agreement| {
-            oer_protocols_ieee80211_core_datapath::plane::TxWindow {
-                head: agreement.starting_sequence,
-                size: agreement.window.get(),
-            }
+            oer_protocols_ieee80211_core_datapath::plane::TxWindow::new(
+                agreement.starting_sequence,
+                agreement.window.get(),
+            )
         });
         let heard = tid.select_mut(told);
         if *heard != window {
