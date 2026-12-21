@@ -187,12 +187,13 @@ engine's. The device writes the values and keeps none.
 | --- | --- | --- |
 | `lay::<I>(queue, link, record, write)` | `write` writes an MPDU into the buffer it is lent for the call, at the tail of `queue` | `Ok`, or `NoBuffer`: nothing written, `write` not called |
 | `publish(queue, publication)` | the head's record names the PPDU (`Publish::first`, shown the next record too), an aggregate takes each next frame while it joins (`Publish::joins`) | `Published::Sent`, `Nothing` (no frame, or none chosen) or `Busy` (the hardware queue has a chain out) |
-| `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` gives its record to `done`, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
+| `settle(ended)` | the first chain that ended, of any hardware queue: `ended` makes the settlement from the logical queue and the chain as it went (`Sent`); each frame is asked of it in order (`Settlement::frame`), one that `Leaves` goes with its record and frees its buffer, one `Kept` stays at its queue's front, its record as the settlement wrote it, its MPDU marked by `retry` | the settlement, or `None` while no chain ended |
 | `queue(queue)` | reads, at once and changing nothing | `QueueNow`: the frames laid in its list, the frames of the chain out of it (zero when the chain out is another queue's), and its hardware queue's air (`HardwareIs::Free`, `Sending`, `Ended`); `waiting` is the first less the second |
 | `withdraw(queue, chosen)` | the oldest frame `chosen` names, asked oldest first until it names one | `Withdrawn::Taken(record)`, `None`, or `Busy` (its acceptance point is the next free queue, after the settlement) |
 
-An aggregate's settlement learns of the chain's frames alone: the
-acknowledged set is cut to the chain's length. The radio's stop ends each
+An aggregate's outcome carries its BlockAck's report, which names sequence
+numbers: the engine marks a frame acknowledged by its record's number, and
+the port names no frame. The radio's stop ends each
 chain on the air, its outcome `Indeterminate` with `Aborted`, and drops
 no frame: the engine settles those chains and withdraws what rests, and so
 accounts for every frame it laid. The shared conformance suite

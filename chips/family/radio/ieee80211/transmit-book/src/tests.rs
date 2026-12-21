@@ -4,7 +4,8 @@
 use super::*;
 use core::num::NonZeroU16;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregateEnd, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse, Station, TxOutcome,
+    AggregateEnd, AggregateOutcome, Air, BlockAckReport, PhyRate, SingleEnd, SingleResponse,
+    Station, TxOutcome,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     Contended, SuiteCaps as Caps, a_contention, a_lifetime,
@@ -42,7 +43,14 @@ struct Buffer<const B: usize = BYTES> {
     bytes: [u8; B],
     length: usize,
     sends: u8,
+    /// What its last lay answered.
+    laid: Stamp,
 }
+
+/// The model's answer to a lay: how many it answered before and itself, so
+/// that each is its own; zero for a buffer no lay wrote.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Stamp(u32);
 
 impl<const B: usize> Default for Buffer<B> {
     fn default() -> Self {
@@ -50,6 +58,7 @@ impl<const B: usize> Default for Buffer<B> {
             bytes: [0; B],
             length: 0,
             sends: 0,
+            laid: Stamp::default(),
         }
     }
 }
@@ -75,6 +84,8 @@ enum Went {
 /// cannot make or read, and its buffers as they were sent.
 struct Out<const N: usize, C, const B: usize> {
     carried: C,
+    /// The publication it was linked with.
+    ppdu: Ppdu<u8, u8>,
     frames: Vec<(Index<N>, Buffer<B>)>,
 }
 
@@ -82,21 +93,25 @@ enum ModelAir<const N: usize, C, const B: usize> {
     Free,
     OnAir(Out<N, C, B>),
     Ended(Out<N, C, B>),
+    /// The hardware held the chain at its settlement: the queue gives
+    /// nothing until the stop.
+    Held(Out<N, C, B>),
     /// The stop ended the chain on the air.
     Aborted(Out<N, C, B>),
 }
 
-/// What the peer acknowledges in the model: the frames, by their position
-/// in the chain.
+/// What the peer acknowledges in the model: its BlockAck, whose window
+/// begins at the chain's first frame; a single's acknowledgement is its
+/// first bit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Acked(u64);
+struct Acked(BlockAckReport);
 
-/// The hardware's observation of an end in the model: what the peer
-/// acknowledged, or the stop's abort.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Seen {
-    Answered(Acked),
-    Aborted,
+impl Acked {
+    /// The frames of `bits`, by their position in the chain: the tests
+    /// number a chain's frames from zero.
+    const fn positions(bits: u64) -> Self {
+        Self(BlockAckReport::new(SequenceNumber::ZERO, bits))
+    }
 }
 
 /// The end of a chain the stop aborted.
@@ -110,39 +125,46 @@ const AIR: Air = Air {
     rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
 };
 
-impl Observation for Seen {
-    type Ack = ();
-    type BlockAck = ();
-    type Denial = ();
-
-    fn single(self) -> SingleOutcome<(), ()> {
-        let Self::Answered(Acked(acked)) = self else {
-            return aborted();
-        };
-        TxOutcome::Ended(if acked & 1 == 1 {
-            SingleEnd::Delivered {
-                air: AIR,
-                response: SingleResponse::Ack(()),
-            }
-        } else {
-            SingleEnd::AckTimeout(AIR)
-        })
+/// How a chain of `ppdu` ended, the peer answering it as `acked` says.
+fn answered(ppdu: Ppdu<u8, u8>, Acked(report): Acked) -> Sent<u8, u8, (), (), ()> {
+    match ppdu {
+        Ppdu::Single(plan) => Sent::Single {
+            plan,
+            outcome: TxOutcome::Ended(if report.bitmap & 1 == 1 {
+                SingleEnd::Delivered {
+                    air: AIR,
+                    response: SingleResponse::Ack(()),
+                }
+            } else {
+                SingleEnd::AckTimeout(AIR)
+            }),
+        },
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
+            plan,
+            outcome: TxOutcome::Ended(if report.bitmap == 0 {
+                AggregateEnd::AckTimeout(AIR)
+            } else {
+                AggregateEnd::Delivered {
+                    air: AIR,
+                    report,
+                    ack: (),
+                }
+            }),
+        },
     }
+}
 
-    fn aggregate(self) -> (AggregateOutcome<(), ()>, FrameSet) {
-        let Self::Answered(Acked(acked)) = self else {
-            return (aborted(), FrameSet::EMPTY);
-        };
-        let end = if acked == 0 {
-            AggregateEnd::AckTimeout(AIR)
-        } else {
-            AggregateEnd::Delivered {
-                air: AIR,
-                report: BlockAckReport::new(SequenceNumber::ZERO, acked),
-                ack: (),
-            }
-        };
-        (TxOutcome::Ended(end), FrameSet::from_bits(acked))
+/// How a chain of `ppdu` the stop aborted ended.
+const fn cut(ppdu: Ppdu<u8, u8>) -> Sent<u8, u8, (), (), ()> {
+    match ppdu {
+        Ppdu::Single(plan) => Sent::Single {
+            plan,
+            outcome: aborted(),
+        },
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
+            plan,
+            outcome: aborted(),
+        },
     }
 }
 
@@ -155,6 +177,8 @@ enum Detach {
 
 struct Model<const N: usize, const H: usize, C, const B: usize = BYTES> {
     buffers: [Buffer<B>; N],
+    /// The last answer to a lay.
+    stamp: Stamp,
     airs: [ModelAir<N, C, B>; H],
     detach: [Detach; H],
     went: Vec<(Index<H>, Went)>,
@@ -172,10 +196,11 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
     fn new() -> Self {
         Self {
             buffers: [Buffer::default(); N],
+            stamp: Stamp::default(),
             airs: core::array::from_fn(|_| ModelAir::Free),
             detach: [Detach::Lets; H],
             went: Vec::new(),
-            acked: [Acked(u64::MAX); H],
+            acked: [Acked::positions(u64::MAX); H],
             retry: RetryRule::Checked,
             sent: Vec::new(),
             contended: Vec::new(),
@@ -192,25 +217,26 @@ impl<const N: usize, const H: usize, C, const B: usize> Model<N, H, C, B> {
         }
     }
 
-    /// The stop: each chain on the air ends, aborted; the buffers stay as
-    /// they were.
+    /// The stop: each chain on the air or held ends, aborted, and every
+    /// queue lets go; the buffers stay as they were.
     fn stop(&mut self) {
         for air in &mut self.airs {
-            if let ModelAir::OnAir(_) = air
-                && let ModelAir::OnAir(chain) = core::mem::replace(air, ModelAir::Free)
-            {
-                *air = ModelAir::Aborted(chain);
-            }
+            *air = match core::mem::replace(air, ModelAir::Free) {
+                ModelAir::OnAir(chain) | ModelAir::Held(chain) => ModelAir::Aborted(chain),
+                other => other,
+            };
         }
+        self.detach = [Detach::Lets; H];
     }
 
     /// Whether any hardware queue's chain holds `buffer`.
     fn out(&self, buffer: Index<N>) -> bool {
         self.airs.iter().any(|air| match air {
             ModelAir::Free => false,
-            ModelAir::OnAir(chain) | ModelAir::Ended(chain) | ModelAir::Aborted(chain) => {
-                chain.frames.iter().any(|(at, _)| *at == buffer)
-            }
+            ModelAir::OnAir(chain)
+            | ModelAir::Ended(chain)
+            | ModelAir::Held(chain)
+            | ModelAir::Aborted(chain) => chain.frames.iter().any(|(at, _)| *at == buffer),
         })
     }
 
@@ -246,10 +272,6 @@ struct FreeView<'d, const N: usize, const H: usize, C, const B: usize>(
     &'d mut Model<N, H, C, B>,
     Index<H>,
 );
-/// A chain on the air in the model: it ends only by [`Model::finish`].
-struct OnAirView<'d, const N: usize, const H: usize, C, const B: usize>(
-    core::marker::PhantomData<&'d mut Model<N, H, C, B>>,
-);
 struct EndedView<'d, const N: usize, const H: usize, C, const B: usize>(
     &'d mut Model<N, H, C, B>,
     Index<H>,
@@ -257,7 +279,10 @@ struct EndedView<'d, const N: usize, const H: usize, C, const B: usize>(
 
 impl<const N: usize, const H: usize, C, const B: usize> DeviceTypes for Model<N, H, C, B> {
     type Link<I: InterfaceRole> = ();
-    type Observation = Seen;
+    type Ack = ();
+    type BlockAck = ();
+    type Denial = ();
+    type Laid = Stamp;
 }
 
 impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C, u8, u8>
@@ -265,10 +290,6 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
 {
     type Free<'d>
         = FreeView<'d, N, H, C, B>
-    where
-        C: 'd;
-    type OnAir<'d>
-        = OnAirView<'d, N, H, C, B>
     where
         C: 'd;
     type Ended<'d>
@@ -279,21 +300,24 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
     fn air_is(&self, hardware: Index<H>) -> AirIs<C> {
         match hardware.entry(&self.airs) {
             ModelAir::Free => AirIs::Free,
-            ModelAir::OnAir(out) => AirIs::Sending(out.carried),
+            ModelAir::OnAir(out) | ModelAir::Held(out) => AirIs::Sending(out.carried),
             ModelAir::Ended(out) | ModelAir::Aborted(out) => AirIs::Ended(out.carried),
         }
     }
 
-    fn air(
-        &mut self,
-        hardware: Index<H>,
-    ) -> AirNow<FreeView<'_, N, H, C, B>, OnAirView<'_, N, H, C, B>, EndedView<'_, N, H, C, B>>
-    {
-        match hardware.entry(&self.airs) {
-            ModelAir::Free => AirNow::Free(FreeView(self, hardware)),
-            ModelAir::OnAir(_) => AirNow::OnAir(OnAirView(core::marker::PhantomData)),
-            ModelAir::Ended(_) | ModelAir::Aborted(_) => AirNow::Ended(EndedView(self, hardware)),
-        }
+    fn free(&mut self, hardware: Index<H>) -> Option<FreeView<'_, N, H, C, B>> {
+        matches!(hardware.entry(&self.airs), ModelAir::Free).then(|| FreeView(self, hardware))
+    }
+
+    /// The model's hardware reports an end only after [`Model::finish`].
+    fn ended(&mut self) -> Option<EndedView<'_, N, H, C, B>> {
+        let hardware = Index::every().into_iter().find(|at: &Index<H>| {
+            matches!(
+                at.entry(&self.airs),
+                ModelAir::Ended(_) | ModelAir::Aborted(_)
+            )
+        })?;
+        Some(EndedView(self, hardware))
     }
 
     fn lay<I: InterfaceRole>(
@@ -301,11 +325,14 @@ impl<const N: usize, const H: usize, C: Copy, const B: usize> Device<N, B, H, C,
         buffer: Index<N>,
         _link: &(),
         write: impl FnOnce(&mut [u8]) -> Length<B>,
-    ) {
+    ) -> Stamp {
         assert!(!self.out(buffer), "a laid buffer is in no chain");
         let it = buffer.slot(&mut self.buffers);
         *it = Buffer::default();
         it.length = write(&mut it.bytes).get();
+        self.stamp.0 += 1;
+        it.laid = self.stamp;
+        it.laid
     }
 }
 
@@ -313,7 +340,7 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Free<N, C, u8, u8>
     for FreeView<'d, N, H, C, B>
 {
     type Linked = LinkedView<'d, N, H, C, B>;
-    type OnAir = OnAirView<'d, N, H, C, B>;
+    type Laid = Stamp;
 
     fn rewrite(&mut self, buffer: Index<N>, write: impl FnOnce(&mut [u8])) {
         assert!(
@@ -357,15 +384,21 @@ struct LinkedView<'d, const N: usize, const H: usize, C, const B: usize>(
 impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
     for LinkedView<'d, N, H, C, B>
 {
-    type OnAir = OnAirView<'d, N, H, C, B>;
+    type Laid = Stamp;
 
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        laid: Stamp,
         contention: Contention<K>,
         lifetime: RemainingLifetime,
-    ) -> OnAirView<'d, N, H, C, B> {
+    ) {
         let Self(model, hardware, ppdu, frames) = self;
+        assert_eq!(
+            Some(laid),
+            frames.first().map(|(_, head)| head.laid),
+            "a chain starts with its head's lay"
+        );
         model.contended.push(Contended::of(contention, lifetime));
         let went: Vec<(u16, bool)> = frames.iter().map(|(_, b)| (msdu(b), retry(b))).collect();
         let went = match (ppdu, went.as_slice()) {
@@ -382,58 +415,46 @@ impl<'d, const N: usize, const H: usize, C, const B: usize> Linked<C>
         );
         *hardware.slot(&mut model.airs) = ModelAir::OnAir(Out {
             carried: chain,
+            ppdu,
             frames,
         });
-        OnAirView(core::marker::PhantomData)
-    }
-}
-
-impl<'d, const N: usize, const H: usize, C, const B: usize> OnAir for OnAirView<'d, N, H, C, B> {
-    type Ended = EndedView<'d, N, H, C, B>;
-
-    /// The model's hardware reports an end only after [`Model::finish`].
-    fn ended(self) -> Result<EndedView<'d, N, H, C, B>, Self> {
-        Err(self)
     }
 }
 
 impl<'d, const N: usize, const H: usize, C, const B: usize> Ended<C> for EndedView<'d, N, H, C, B> {
     type Free = FreeView<'d, N, H, C, B>;
-    type Observation = Seen;
+    type Sent = Sent<u8, u8, (), (), ()>;
 
-    fn settle(self) -> Result<Settled<FreeView<'d, N, H, C, B>, C, Seen>, Self> {
-        if self.1.read(&self.0.detach) == Detach::Holds {
-            return Err(self);
-        }
-        match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free) {
+    fn settle(self) -> Option<Settled<FreeView<'d, N, H, C, B>, C, Self::Sent>> {
+        let (chain, sent) = match core::mem::replace(self.1.slot(&mut self.0.airs), ModelAir::Free)
+        {
+            ModelAir::Ended(chain) if self.1.read(&self.0.detach) == Detach::Holds => {
+                *self.1.slot(&mut self.0.airs) = ModelAir::Held(chain);
+                return None;
+            }
             ModelAir::Ended(chain) => {
-                self.0.unchanged(&chain);
-                let observation = Seen::Answered(self.1.read(&self.0.acked));
-                Ok(Settled {
-                    free: FreeView(self.0, self.1),
-                    chain: chain.carried,
-                    observation,
-                })
+                let sent = answered(chain.ppdu, self.1.read(&self.0.acked));
+                (chain, sent)
             }
             ModelAir::Aborted(chain) => {
-                self.0.unchanged(&chain);
-                let observation = Seen::Aborted;
-                Ok(Settled {
-                    free: FreeView(self.0, self.1),
-                    chain: chain.carried,
-                    observation,
-                })
+                let sent = cut(chain.ppdu);
+                (chain, sent)
             }
-            other => {
-                *self.1.slot(&mut self.0.airs) = other;
-                Err(self)
+            ModelAir::Free | ModelAir::OnAir(_) | ModelAir::Held(_) => {
+                panic!("the view is of an ended chain")
             }
-        }
+        };
+        self.0.unchanged(&chain);
+        Some(Settled {
+            free: FreeView(self.0, self.1),
+            chain: chain.carried,
+            sent,
+        })
     }
 }
 
 /// The device of the tests: it carries the book's chain value.
-type M<const N: usize, const H: usize> = Model<N, H, Chain<u8, u8>>;
+type M<const N: usize, const H: usize> = Model<N, H, Chain>;
 
 /// The engine's producer: the MSDU in the first two bytes, then the byte
 /// of the model's Retry bit, clear.
@@ -546,7 +567,7 @@ struct ByPosition {
     queue: WmmAccessCategory,
     acked: u64,
     position: u32,
-    done: Vec<u16>,
+    left: Vec<u16>,
 }
 
 impl Settlement<Rec> for ByPosition {
@@ -554,6 +575,7 @@ impl Settlement<Rec> for ByPosition {
         let bit = self.acked.checked_shr(self.position).unwrap_or(0) & 1;
         self.position += 1;
         if bit == 1 {
+            self.left.push(record.msdu);
             Delivery::Leaves
         } else {
             record.attempts += 1;
@@ -566,9 +588,13 @@ impl Settlement<Rec> for ByPosition {
             *byte |= 1;
         }
     }
+}
 
-    fn done(&mut self, record: Rec) {
-        self.done.push(record.msdu);
+/// The frames a BlockAck acknowledged, by their position in the chain.
+fn reported(outcome: &AggregateOutcome<(), ()>) -> u64 {
+    match outcome {
+        TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) => report.bitmap,
+        _ => 0,
     }
 }
 
@@ -578,32 +604,35 @@ fn settle_with<const N: usize, const H: usize>(
     port: &mut Port<'_, Rec, M<N, H>, N, H>,
     acked: u64,
 ) -> Option<(WmmAccessCategory, Vec<u16>)> {
-    port.device.acked = [Acked(acked); H];
+    port.device.acked = [Acked::positions(acked); H];
     let settled = port.settle(
         |queue, sent: SentOf<Port<'_, Rec, M<N, H>, N, H>, u8, u8>| {
             let acked = match sent {
                 Sent::Single { outcome, .. } => u64::from(outcome.is_delivered()),
-                Sent::Aggregate { acknowledged, .. } => acknowledged.bits(),
+                Sent::Aggregate { outcome, .. } => reported(&outcome),
             };
             ByPosition {
                 queue,
                 acked,
                 position: 0,
-                done: Vec::new(),
+                left: Vec::new(),
             }
         },
     )?;
-    Some((settled.queue, settled.done))
+    Some((settled.queue, settled.left))
 }
 
 fn records<const N: usize, const H: usize>(
-    book: &Book<Rec, N, H>,
+    book: &Book<Rec, Stamp, N, H>,
     queue: WmmAccessCategory,
 ) -> Vec<u16> {
     book.frames(queue).map(|(_, r)| r.msdu).collect()
 }
 
-fn walk<const N: usize, const H: usize>(book: &Book<Rec, N, H>, list: List<N>) -> Vec<Index<N>> {
+fn walk<const N: usize, const H: usize>(
+    book: &Book<Rec, Stamp, N, H>,
+    list: List<N>,
+) -> Vec<Index<N>> {
     let mut at = list.head;
     (0..list.length.get())
         .map(|_| {
@@ -615,7 +644,9 @@ fn walk<const N: usize, const H: usize>(book: &Book<Rec, N, H>, list: List<N>) -
 }
 
 /// Every buffer in exactly one list; each category's length.
-fn each_in_one_list<const N: usize, const H: usize>(book: &Book<Rec, N, H>) -> ByCategory<usize> {
+fn each_in_one_list<const N: usize, const H: usize>(
+    book: &Book<Rec, Stamp, N, H>,
+) -> ByCategory<usize> {
     let mut seen = [0_u8; N];
     let lengths = book.queues.map(|_, list| {
         let buffers = walk(book, list);
@@ -637,7 +668,7 @@ const ALL: u64 = u64::MAX;
 #[test]
 fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 3, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 3, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<3, 1>::new();
     let mut port = Port {
         book: &mut *book,
@@ -659,7 +690,7 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
 #[test]
 fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -703,7 +734,7 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
 #[test]
 fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -740,7 +771,7 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
 #[test]
 fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -795,7 +826,7 @@ fn two_neighbours_kept_and_the_next_leaving_keep_their_order() {
 #[test]
 fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -813,7 +844,7 @@ fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
 #[test]
 fn a_kept_frame_rests_with_what_its_settlements_wrote() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -853,7 +884,7 @@ fn a_kept_frame_rests_with_what_its_settlements_wrote() {
 fn a_queue_that_cannot_go_holds_no_other() {
     const N: usize = 6;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, N, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, N, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<N, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -890,7 +921,7 @@ fn a_queue_that_cannot_go_holds_no_other() {
 #[test]
 fn a_chain_out_refuses_a_send_and_a_withdrawal_and_settles_only_when_it_ended_and_let_go() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -912,15 +943,50 @@ fn a_chain_out_refuses_a_send_and_a_withdrawal_and_settles_only_when_it_ended_an
     port.device.detach = [Detach::Holds];
     assert_eq!(settle_with(&mut port, ALL), None, "held: nothing given");
     assert_eq!(port.publish(A, &mut Publication::single()), Published::Busy);
-    port.device.detach = [Detach::Lets];
-    assert_eq!(settle_with(&mut port, ALL), Some((A, std::vec![0, 1, 2])));
-    assert!(records(book, A).is_empty());
+    assert_eq!(settle_with(&mut port, ALL), None, "nothing until the stop");
+    port.device.stop();
+    assert_eq!(
+        settle_with(&mut port, ALL),
+        Some((A, Vec::new())),
+        "aborted"
+    );
+    assert_eq!(settle_with(&mut port, ALL), None, "settled once");
+}
+
+/// A chain the hardware held gives nothing, and the settlement that met it
+/// answers the chain of another hardware queue that ended.
+#[test]
+fn a_held_chain_does_not_hide_another_that_ended() {
+    const H: usize = 2;
+    let second: Index<H> = Index::constant::<1>();
+    let mut hardware = all_on(Index::FIRST);
+    *hardware.at_mut(B) = second;
+    let mut place = MaybeUninit::uninit();
+    let book = Book::<Rec, Stamp, 6, H>::place(&mut place, hardware);
+    let mut model = M::<6, H>::new();
+    let mut engine = Engine::default();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    for queue in [A, B] {
+        assert!(engine.lay(&mut port, queue).is_some());
+        assert_eq!(
+            port.publish(queue, &mut Publication::single()),
+            Published::Sent
+        );
+    }
+    port.device.finish(Index::FIRST);
+    port.device.finish(second);
+    port.device.detach = [Detach::Holds, Detach::Lets];
+    assert_eq!(settle_with(&mut port, ALL), Some((B, std::vec![0])));
+    assert_eq!(settle_with(&mut port, ALL), None, "A's chain is held");
 }
 
 #[test]
 fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -946,7 +1012,7 @@ fn a_settlement_of_a_shared_hardware_queue_answers_the_chains_own_category() {
 #[test]
 fn a_withdrawal_takes_a_waiting_frame_and_keeps_the_tail() {
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, 6, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<6, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -975,7 +1041,7 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     *hardware.at_mut(A) = one;
     *hardware.at_mut(B) = three;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, 8, H>::place(&mut place, hardware);
+    let book = Book::<Rec, Stamp, 8, H>::place(&mut place, hardware);
     let mut model = M::<8, H>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -1128,7 +1194,7 @@ struct Expected {
 /// The enumeration's world: the book and its device, and what the frames
 /// should be, kept apart from the book.
 struct World<'b, const H: usize> {
-    book: &'b mut Book<Rec, E, H>,
+    book: &'b mut Book<Rec, Stamp, E, H>,
     model: M<E, H>,
     engine: Engine,
     hardware: ByCategory<Index<H>>,
@@ -1139,7 +1205,10 @@ struct World<'b, const H: usize> {
 }
 
 impl<'b, const H: usize> World<'b, H> {
-    fn new(place: &'b mut MaybeUninit<Book<Rec, E, H>>, hardware: ByCategory<Index<H>>) -> Self {
+    fn new(
+        place: &'b mut MaybeUninit<Book<Rec, Stamp, E, H>>,
+        hardware: ByCategory<Index<H>>,
+    ) -> Self {
         Self {
             book: Book::place(place, hardware),
             model: Model::new(),
@@ -1336,7 +1405,7 @@ fn a_buffer_and_a_category_cost_three_words_and_a_record() {
     assert_eq!(size_of::<Index<4>>(), size_of::<usize>());
     // A chain out, as the device carries it: its count (one word), its
     // category and the publication, here of a byte each kind.
-    assert_eq!(size_of::<Chain<u8, u8>>(), 2 * size_of::<usize>());
+    assert_eq!(size_of::<Chain>(), 2 * size_of::<usize>());
 }
 
 /// A stop ends the chain on the air as aborted and leaves every frame in
@@ -1346,7 +1415,7 @@ fn a_buffer_and_a_category_cost_three_words_and_a_record() {
 fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     const N: usize = 5;
     let mut place = MaybeUninit::uninit();
-    let book = Book::<Rec, N, 1>::place(&mut place, all_on(ONE));
+    let book = Book::<Rec, Stamp, N, 1>::place(&mut place, all_on(ONE));
     let mut model = M::<N, 1>::new();
     let mut engine = Engine::default();
     let mut port = Port {
@@ -1370,20 +1439,15 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
     let mut outcome = None;
     let settled = port.settle(
         |queue, sent: SentOf<Port<'_, Rec, M<N, 1>, N, 1>, u8, u8>| {
-            if let Sent::Aggregate {
-                outcome: ended,
-                acknowledged,
-                ..
-            } = sent
-            {
-                outcome = Some((ended, acknowledged));
+            if let Sent::Aggregate { outcome: ended, .. } = sent {
+                outcome = Some(ended);
             }
             // The engine gives up a frame whose end is not known.
             ByPosition {
                 queue,
                 acked: u64::MAX,
                 position: 0,
-                done: Vec::new(),
+                left: Vec::new(),
             }
         },
     );
@@ -1391,10 +1455,10 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
         panic!("the aborted chain settles");
     };
     assert_eq!(settled.queue, A);
-    assert_eq!(settled.done, [0, 1, 2]);
+    assert_eq!(settled.left, [0, 1, 2]);
     assert_eq!(
         outcome,
-        Some((aborted(), FrameSet::EMPTY)),
+        Some(aborted()),
         "its end is not known: the stop aborted it"
     );
     assert_eq!(laid(&port, A), (0, HardwareIs::Free), "its frames left");
@@ -1417,20 +1481,26 @@ fn the_stop_ends_the_air_and_leaves_every_frame_in_its_list() {
 /// device.
 mod suite {
     use super::*;
-    use oer_protocols_ieee80211_testing_conformance::transmit::{self, Answer, Record, TxHarness};
+    use oer_protocols_ieee80211_contracts_port::FrameSet;
+    use oer_protocols_ieee80211_testing_conformance::transmit::{
+        self, Answer, Record, TxHarness, block_ack,
+    };
 
     /// The suite's buffers: as many as its cases lay at most, each the
     /// longest frame it writes.
     const SUITE_BUFFERS: usize = 8;
     const SUITE_BYTES: usize = 64;
 
-    type SuiteModel<const H: usize> = Model<SUITE_BUFFERS, H, Chain<u8, u8>, SUITE_BYTES>;
+    type SuiteModel<const H: usize> = Model<SUITE_BUFFERS, H, Chain, SUITE_BYTES>;
+
+    /// Every frame of a chain.
+    const EVERY: FrameSet = FrameSet::from_bits(ALL);
 
     /// What the air does with the chains of one hardware queue.
     #[derive(Clone, Copy)]
     enum SuiteAir {
         Hold,
-        Answers(Acked),
+        Answers(FrameSet),
     }
 
     /// The book and the device under the suite: the air of each hardware
@@ -1458,12 +1528,15 @@ mod suite {
                 let SuiteAir::Answers(acked) = at.read(&self.airs) else {
                     continue;
                 };
-                if let ModelAir::OnAir(_) = at.entry(&self.port.device.airs) {
+                if let ModelAir::OnAir(out) = at.entry(&self.port.device.airs) {
+                    let frames = out
+                        .frames
+                        .iter()
+                        .map(|(_, sent)| sent.bytes[..sent.length].to_vec())
+                        .collect::<Vec<_>>();
                     self.port.device.finish(at);
-                    *at.slot(&mut self.port.device.acked) = self
-                        .next
-                        .take()
-                        .map_or(acked, |frames| Acked(frames.bits()));
+                    *at.slot(&mut self.port.device.acked) =
+                        Acked(block_ack(&frames, self.next.take().unwrap_or(acked)));
                 }
             }
             &mut self.port
@@ -1474,6 +1547,10 @@ mod suite {
         }
         fn aggregate(&self) -> u8 {
             2
+        }
+        type Told = Ppdu<u8, u8>;
+        fn told(ppdu: &Ppdu<u8, u8>) -> Ppdu<u8, u8> {
+            *ppdu
         }
         fn contention(&self) -> Contention<Caps> {
             a_contention()
@@ -1489,8 +1566,8 @@ mod suite {
         }
         fn answer(&mut self, category: WmmAccessCategory, answer: Answer) {
             let acked = match answer {
-                Answer::Ack => Acked(ALL),
-                Answer::Nothing => Acked(0),
+                Answer::Ack => EVERY,
+                Answer::Nothing => FrameSet::EMPTY,
             };
             *self.hardware.at(category).slot(&mut self.airs) = SuiteAir::Answers(acked);
         }
@@ -1508,7 +1585,10 @@ mod suite {
             };
             match at.entry(&self.port.device.airs) {
                 ModelAir::Free => 0,
-                ModelAir::OnAir(_) | ModelAir::Ended(_) | ModelAir::Aborted(_) => 1,
+                ModelAir::OnAir(_)
+                | ModelAir::Ended(_)
+                | ModelAir::Held(_)
+                | ModelAir::Aborted(_) => 1,
             }
         }
         fn stop(&mut self) {
@@ -1519,7 +1599,7 @@ mod suite {
     /// Every transmit case of the suite over the book of `hardware`.
     fn every_case<const H: usize>(hardware: ByCategory<Index<H>>) {
         let mut place = MaybeUninit::uninit();
-        let book = Book::<Record, SUITE_BUFFERS, H>::place(&mut place, hardware);
+        let book = Book::<Record, Stamp, SUITE_BUFFERS, H>::place(&mut place, hardware);
         let mut model = SuiteModel::<H>::new();
         model.retry = RetryRule::Unchecked;
         let mut tx = BookTx {
@@ -1528,7 +1608,7 @@ mod suite {
                 device: &mut model,
             },
             hardware,
-            airs: [SuiteAir::Answers(Acked(ALL)); H],
+            airs: [SuiteAir::Answers(EVERY); H],
             next: None,
             read: 0,
         };

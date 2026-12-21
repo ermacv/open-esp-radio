@@ -3343,7 +3343,7 @@ provenance = "observed"
 sources = ["S31_MMIO_DECLARED_20104CB4"]
 
 [review.entity."COMPLETE_CLEAR"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "HW_WIFIMAC_TX_COMPLETE_CLEAR_READS_ZERO_20261221", "PROMOTED_LMAC_TX"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"

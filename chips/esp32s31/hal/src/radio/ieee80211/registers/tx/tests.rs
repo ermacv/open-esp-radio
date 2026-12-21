@@ -158,8 +158,9 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
     let completion = memory
         .owners()
         .registers
-        .take_mac_tx_completion(MacTxQueueIndex::constant::<1>())
-        .expect("every completion bit reads set");
+        .take_mac_tx_completion(MacTxCompleted {
+            queue: MacTxQueueIndex::One,
+        });
     assert_eq!(completion.last_transmission(), MacTxFlow::TriggerBased);
     assert_eq!(completion.flow(), MacTxFlow::TriggerBased);
     assert_eq!(
@@ -174,36 +175,33 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
     assert!(before.changes(&memory).is_empty());
 }
 
+/// One read answers for each queue: its completion first, its timeout edge
+/// without one, each given once; it writes nothing.
 #[test]
-fn no_completion_is_taken_while_none_is_pending() {
-    let before = HostWords::filled(0);
-    let mut memory = before.clone();
-    assert!(
-        memory
-            .owners()
-            .registers
-            .take_mac_tx_completion(MacTxQueueIndex::constant::<0>())
-            .is_none()
-    );
-    assert!(
-        memory
-            .owners()
-            .registers
-            .take_mac_block_ack_completion(MacTxQueueIndex::constant::<0>())
-            .is_none()
-    );
-    let clock = TickingClock::default();
-    assert_eq!(
-        memory.owners().registers.abort_mac_tx(
-            MacTxQueueIndex::constant::<0>(),
-            MacTxAbortCause::TimeoutEdge,
-            &clock,
-            |_| ()
+fn what_ended_is_read_of_the_four_queues_at_once() {
+    for (word, expected) in [
+        (0, [None, None]),
+        (
+            u32::MAX,
+            [
+                Some(MacTxEnd::Completed(MacTxCompleted {
+                    queue: MacTxQueueIndex::Two,
+                })),
+                Some(MacTxEnd::TimedOut(MacTxTimedOut {
+                    queue: MacTxQueueIndex::Two,
+                })),
+            ],
         ),
-        MacTxAbortOutcome::NoEdge
-    );
-    assert!(before.changes(&memory).is_empty());
-    assert_eq!(clock.elapsed(), oer_portable_time::Duration::from_micros(0));
+    ] {
+        let before = HostWords::filled(word);
+        let mut memory = before.clone();
+        let mut ends = memory.owners().registers.mac_tx_ends();
+        for end in expected {
+            assert_eq!(ends.take(MacTxQueueIndex::Two), end);
+        }
+        assert_eq!(ends.take(MacTxQueueIndex::Two), None, "given once");
+        assert!(before.changes(&memory).is_empty());
+    }
 }
 
 /// A counter of one cycle a microsecond that moves one at every sample,
@@ -242,17 +240,16 @@ fn valid_queue(memory: &mut HostWords, queue: MacTxQueueIndex, valid: bool) {
 }
 
 #[test]
-fn a_forced_abort_of_a_valid_queue_settles_then_disables_it() {
+fn an_abort_of_a_valid_queue_settles_then_disables_it() {
     let mut memory = HostWords::filled(0);
     let queue = MacTxQueueIndex::constant::<0>();
     valid_queue(&mut memory, queue, true);
     let clock = TickingClock::default();
-    let outcome = memory.owners().registers.abort_mac_tx(
-        queue,
-        MacTxAbortCause::Forced,
-        &clock,
-        |_aborted| 7,
-    );
+    let outcome =
+        memory
+            .owners()
+            .registers
+            .abort_mac_tx(MacTxTimedOut { queue }, &clock, |_aborted| 7);
     assert_eq!(outcome, MacTxAbortOutcome::Aborted(7));
     // The vendor's delay ran whole before the queue was sampled.
     assert!(clock.elapsed() >= MAC_TX_ABORT_SETTLE.limit());
@@ -268,11 +265,10 @@ fn an_abort_that_finds_valid_clear_leaves_the_queue_to_its_completion() {
     let queue = MacTxQueueIndex::constant::<0>();
     valid_queue(&mut memory, queue, false);
     let clock = TickingClock::default();
-    let outcome =
-        memory
-            .owners()
-            .registers
-            .abort_mac_tx(queue, MacTxAbortCause::Forced, &clock, |_| ());
+    let outcome = memory
+        .owners()
+        .registers
+        .abort_mac_tx(MacTxTimedOut { queue }, &clock, |_| ());
     assert_eq!(outcome, MacTxAbortOutcome::OnAir);
     assert!(queue::queue_enabled(
         &memory.owners().registers.mac.wifi_mac_tx_queue_control,

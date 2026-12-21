@@ -46,11 +46,12 @@ model, with one hardware queue an access category and with one for all.
 
 | Case | What it checks |
 | --- | --- |
-| `a_frame_goes_as_it_was_laid` | A frame goes on the air with the bytes its writer wrote, a single of the head's record; its settlement asks it once and gives its record back |
+| `a_frame_goes_as_it_was_laid` | A frame goes on the air with the bytes its writer wrote, a single of the head's record; its settlement asks it once and it leaves its queue |
 | `a_lay_refuses_without_a_buffer` | The port lays as many frames as it has buffers; the next lay is refused and its writer not called; a settlement frees the buffers |
 | `a_publication_asks_the_head_then_each_next` | An aggregate asks the head's record, then each next in order while it joins; a declined head sends nothing; an empty queue asks nothing |
 | `a_busy_queue_gives_nothing` | While a category's chain is on the air its publication and its withdrawal answer busy; another hardware queue publishes; a hardware queue carries one chain |
 | `each_ended_chain_settles_once` | Chains of two categories end; each settles once, naming its category |
+| `two_chains_out_each_settle_with_their_own_plan` | A single and an aggregate go on two hardware queues and end in the other order; each settles with the category and the publication it went with |
 | `a_kept_frame_stays_at_the_front_as_rewritten` | A frame a settlement keeps stays at its queue's front, ahead of a frame laid after, with its settlement's rewrite and nothing else changed |
 | `a_withdrawal_takes_the_chosen_frame` | The oldest frame the caller chooses comes back by its record; the others stay in their order |
 | `a_read_counts_the_frames_and_names_the_air` | A queue's read counts its frames and the frames of its chain out, none when the chain out is another category's, and names its hardware queue's air: free, sending, ended; it changes nothing |

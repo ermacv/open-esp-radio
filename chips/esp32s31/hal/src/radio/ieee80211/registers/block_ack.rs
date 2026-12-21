@@ -1,5 +1,6 @@
 //! The finite MAC BlockAck register leaves.
 
+use crate::types::MacTxQueueIndex;
 use oer_chips_esp32s31_pac::wifi_mac::WifiMacBlockAck;
 use oer_portable_bounded::Index;
 use oer_portable_bounded::bits::U32;
@@ -279,40 +280,39 @@ macro_rules! tx_block_ack_words {
 
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample the three words copied by `hal_mac_tx_get_blockack`.
-    pub fn read_tx_block_ack_payload(&self, hardware_queue: u8) -> Option<TxBlockAckPayload> {
+    pub fn read_tx_block_ack_payload(&self, queue: MacTxQueueIndex) -> TxBlockAckPayload {
         let block = &self.mac.wifi_mac_block_ack;
-        let (control, starting_sequence, bitmap_low, bitmap_high) = match hardware_queue {
-            0 => tx_block_ack_words!(
+        let (control, starting_sequence, bitmap_low, bitmap_high) = match queue {
+            MacTxQueueIndex::Zero => tx_block_ack_words!(
                 block,
                 read_tx_block_ack_control_sequence_q0,
                 read_tx_block_ack_bitmap_low_q0,
                 read_tx_block_ack_bitmap_high_q0
             ),
-            1 => tx_block_ack_words!(
+            MacTxQueueIndex::One => tx_block_ack_words!(
                 block,
                 read_tx_block_ack_control_sequence_q1,
                 read_tx_block_ack_bitmap_low_q1,
                 read_tx_block_ack_bitmap_high_q1
             ),
-            2 => tx_block_ack_words!(
+            MacTxQueueIndex::Two => tx_block_ack_words!(
                 block,
                 read_tx_block_ack_control_sequence_q2,
                 read_tx_block_ack_bitmap_low_q2,
                 read_tx_block_ack_bitmap_high_q2
             ),
-            3 => tx_block_ack_words!(
+            MacTxQueueIndex::Three => tx_block_ack_words!(
                 block,
                 read_tx_block_ack_control_sequence_q3,
                 read_tx_block_ack_bitmap_low_q3,
                 read_tx_block_ack_bitmap_high_q3
             ),
-            _ => return None,
         };
-        Some(TxBlockAckPayload {
+        TxBlockAckPayload {
             control,
             starting_sequence,
             bitmap: block_ack_bitmap(bitmap_low, bitmap_high),
-        })
+        }
     }
 
     /// Program one ordinary receive BlockAck entry.
@@ -578,31 +578,30 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Sample the TX BlockAck payload and its independent validity result.
     pub(crate) fn read_tx_block_ack_observation(
         &self,
-        hardware_queue: u8,
-    ) -> Option<TxBlockAckObservation> {
+        queue: MacTxQueueIndex,
+    ) -> TxBlockAckObservation {
         let block = &self.mac.wifi_mac_block_ack;
-        let payload = self.read_tx_block_ack_payload(hardware_queue)?;
-        let block_ack_received = match hardware_queue {
-            0 => block
+        let payload = self.read_tx_block_ack_payload(queue);
+        let block_ack_received = match queue {
+            MacTxQueueIndex::Zero => block
                 .read_tx_block_ack_transmitter_address_high_q0()
                 .block_ack_received(),
-            1 => block
+            MacTxQueueIndex::One => block
                 .read_tx_block_ack_transmitter_address_high_q1()
                 .block_ack_received(),
-            2 => block
+            MacTxQueueIndex::Two => block
                 .read_tx_block_ack_transmitter_address_high_q2()
                 .block_ack_received(),
-            3 => block
+            MacTxQueueIndex::Three => block
                 .read_tx_block_ack_transmitter_address_high_q3()
                 .block_ack_received(),
-            _ => return None,
         };
-        Some(TxBlockAckObservation {
+        TxBlockAckObservation {
             control: payload.control(),
             starting_sequence: payload.starting_sequence(),
             bitmap: payload.bitmap(),
             block_ack_received,
-        })
+        }
     }
 
     /// Sample the standalone internal WDEVTXBA result.

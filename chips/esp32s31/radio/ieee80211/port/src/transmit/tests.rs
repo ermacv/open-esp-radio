@@ -26,7 +26,7 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_tools_test_journal::{AsWritten, JournalLog, Unmarked};
+use oer_tools_test_journal::{AsWritten, Direction, JournalLog, Unmarked};
 
 /// The placement of these tests' MAC: the journal over the queues' model.
 type Journal<'l> = JournalPlacement<'l, MacTransmitQueues<AsWritten>, Unmarked>;
@@ -41,9 +41,10 @@ const BYTES: usize = 64;
 /// The chain value of these tests: a number the test chooses.
 type Chain = u8;
 
-/// The single's plan of these tests: what it solicits.
-#[derive(Clone, Copy, Debug)]
-struct Plan(Solicits);
+/// The single's plan of these tests: what it solicits and its chain's
+/// number, so that no two chains out have one plan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Plan(Solicits, Chain);
 
 /// A legacy program at 6 Mb/s, power code 0, which keeps the queue's
 /// settings and the PSDU of its last single.
@@ -164,10 +165,11 @@ fn contention() -> (Contention<Caps>, RemainingLifetime) {
 
 /// What a test is lent: the model of the queues and the device's parts.
 struct Bench<'a, 'm, M: MacPlacement> {
+    log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
     queues: &'a MacTransmitQueues<AsWritten>,
     mac: &'a mut WifiMacHal<'m, M>,
     installation: &'a mut TxInstallation<COUNT, BYTES>,
-    air: &'a mut TxAir<Chain, COUNT, BYTES>,
+    air: &'a mut TxAir<Chain, Plan>,
     program: &'a Program,
     powers: &'a MacTxPowerTable,
     counter: &'a Ticking,
@@ -176,7 +178,9 @@ struct Bench<'a, 'm, M: MacPlacement> {
 
 impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
     /// The device, lent for one call.
-    fn device(&mut self) -> TxDevice<'_, 'm, M, Program, Ticking, Raised, Chain, COUNT, BYTES> {
+    fn device(
+        &mut self,
+    ) -> TxDevice<'_, 'm, M, Program, Ticking, Raised, Chain, Plan, COUNT, BYTES> {
         TxDevice {
             mac: &mut *self.mac,
             installation: &mut *self.installation,
@@ -201,7 +205,7 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
     ) {
         let (contention, lifetime) = contention();
         let mut device = self.device();
-        Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::lay(
+        let laid = Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::lay(
             &mut device,
             buffer,
             link,
@@ -210,13 +214,20 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
                 Length::constant::<24>()
             },
         );
-        let AirNow::Free(free) =
-            Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::air(&mut device, queue)
-        else {
-            panic!("the queue is free")
-        };
-        let linked = free.link_single(buffer, &Plan(solicits));
-        let _on_air = linked.start(chain, contention, lifetime);
+        let free =
+            Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::free(&mut device, queue)
+                .expect("the queue is free");
+        let linked = free.link_single(buffer, &Plan(solicits, chain));
+        linked.start(chain, laid, contention, lifetime);
+    }
+
+    /// How many registers have been read.
+    fn reads(&self) -> usize {
+        let accesses = self.log.accesses();
+        accesses
+            .iter()
+            .filter(|access| access.direction == Direction::Read)
+            .count()
     }
 
     /// Where `queue`'s chain stands, as the device says.
@@ -225,27 +236,23 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
         Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::air_is(&device, queue)
     }
 
-    /// Ask `queue`'s chain on the air whether it ended, and settle it if
-    /// it did.
-    fn end(&mut self, queue: Index<TX_QUEUES>) -> Ending {
+    /// Settle a chain that ended: it comes back with the plan it went with.
+    fn end(&mut self) -> Ending {
         let mut device = self.device();
-        match Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::air(&mut device, queue) {
-            AirNow::OnAir(on_air) => match on_air.ended() {
-                Ok(ended) => match ended.settle() {
-                    Ok(Settled {
-                        chain, observation, ..
-                    }) => Ending::Settled(chain, observation),
-                    Err(_) => Ending::Unsettled,
-                },
-                Err(_) => Ending::OnAir,
-            },
-            AirNow::Free(_) => Ending::Free,
-            AirNow::Ended(ended) => match ended.settle() {
-                Ok(Settled {
-                    chain, observation, ..
-                }) => Ending::Settled(chain, observation),
-                Err(_) => Ending::Unsettled,
-            },
+        let Some(ended) =
+            Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
+        else {
+            return Ending::Nothing;
+        };
+        let Some(Settled { chain, sent, .. }) = ended.settle() else {
+            return Ending::Unsettled;
+        };
+        match sent {
+            Sent::Single { plan, outcome } => {
+                assert_eq!(plan.1, chain, "the plan is its own chain's");
+                Ending::Settled(chain, outcome)
+            }
+            Sent::Aggregate { plan, .. } => match plan {},
         }
     }
 }
@@ -253,10 +260,10 @@ impl<'m, M: MacPlacement> Bench<'_, 'm, M> {
 /// What asking a queue's end found.
 #[derive(Debug, Eq, PartialEq)]
 enum Ending {
-    Free,
-    OnAir,
+    /// No end to settle.
+    Nothing,
     Unsettled,
-    Settled(Chain, TxObservation),
+    Settled(Chain, TxSingleOutcome),
 }
 
 /// `run` over a bench: the MAC opened on the journal, an installation of
@@ -290,6 +297,7 @@ fn bench<R>(run: impl FnOnce(&mut Bench<'_, '_, Journal<'_>>) -> R) -> R {
         let program = Program::default();
         let mut raised = Raised::default();
         let result = run(&mut Bench {
+            log,
             queues: log.answers(),
             mac: &mut mac,
             installation: &mut installation,
@@ -317,14 +325,14 @@ fn an_acked_single_is_delivered_once_at_its_programs_rate_and_frees_its_queue() 
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 7);
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Published);
         assert_eq!(bench.air_is(QUEUE), AirIs::Sending(7));
-        assert_eq!(bench.end(QUEUE), Ending::OnAir, "no completion, no edge");
+        assert_eq!(bench.end(), Ending::Nothing, "no completion, no edge");
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
-        let Ending::Settled(7, observation) = bench.end(QUEUE) else {
+        let Ending::Settled(7, outcome) = bench.end() else {
             panic!("the chain settles")
         };
-        let TxOutcome::Ended(SingleEnd::Delivered { air, response }) = observation.single() else {
-            panic!("delivered: {observation:?}")
+        let TxOutcome::Ended(SingleEnd::Delivered { air, response }) = outcome else {
+            panic!("delivered: {outcome:?}")
         };
         assert_eq!(air.transmissions.get(), 1);
         assert_eq!(air.rate, PhyRate::Legacy(LegacyRate::Ofdm6M));
@@ -335,17 +343,99 @@ fn an_acked_single_is_delivered_once_at_its_programs_rate_and_frees_its_queue() 
     });
 }
 
+/// Whether an ACK answered.
+fn is_acked(outcome: TxSingleOutcome) -> bool {
+    matches!(
+        outcome,
+        TxOutcome::Ended(SingleEnd::Delivered {
+            response: SingleResponse::Ack(_),
+            ..
+        })
+    )
+}
+
+/// Asked with chains out on all four queues and none ended, the device reads
+/// two words, one of the completions and one of the timeouts; with no chain
+/// out it reads none.
+#[test]
+fn asking_what_ended_reads_two_words_for_all_the_queues() {
+    bench(|bench| {
+        let before = bench.reads();
+        assert_eq!(bench.end(), Ending::Nothing);
+        assert_eq!(bench.reads(), before, "no chain out: the MAC is not asked");
+        for (chain, queue) in (0..).zip(Index::<TX_QUEUES>::every()) {
+            let buffer = queue.read(&Index::<COUNT>::every());
+            bench.send::<Station>(queue, buffer, &TxLink::OPEN, Solicits::Ack, chain);
+        }
+        let before = bench.reads();
+        assert_eq!(bench.end(), Ending::Nothing);
+        assert_eq!(bench.reads() - before, 2);
+    });
+}
+
+/// Three chains whose ends are up at once, the first an anomaly: it settles
+/// nothing, and the calls after it answer the others, a completion and a
+/// timeout.
+#[test]
+fn an_anomaly_does_not_hide_the_other_queues_ends() {
+    bench(|bench| {
+        let queues = [QUEUE, Index::constant::<1>(), Index::constant::<2>()];
+        for (chain, queue) in (0..).zip(queues) {
+            let buffer = queue.read(&Index::<COUNT>::every());
+            bench.send::<Station>(queue, buffer, &TxLink::OPEN, Solicits::Ack, chain);
+        }
+        let refused = status(4, 16);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
+        bench.queues.take_on_air(MacTxQueueIndex::One);
+        bench.queues.end(MacTxQueueIndex::One);
+        bench.queues.time_out(MacTxQueueIndex::Two);
+        assert_eq!(bench.end(), Ending::Unsettled);
+        let Ending::Settled(1, outcome) = bench.end() else {
+            panic!("the second queue's completion")
+        };
+        assert!(is_acked(outcome));
+        assert_eq!(bench.raised.0, 1);
+        assert_eq!(
+            bench.end(),
+            Ending::Settled(2, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
+        );
+        assert_eq!(bench.end(), Ending::Nothing, "the first is held");
+    });
+}
+
+/// A view of an end let go loses no completion: the MAC holds the end
+/// until its settlement takes it.
+#[test]
+fn an_end_read_and_not_settled_is_given_again() {
+    bench(|bench| {
+        bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 8);
+        bench.queues.take_on_air(MODEL_QUEUE);
+        bench.queues.end(MODEL_QUEUE);
+        for _ in 0..2 {
+            let mut device = bench.device();
+            assert!(
+                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
+                    .is_some()
+            );
+        }
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(8));
+        assert!(matches!(bench.end(), Ending::Settled(8, _)));
+        assert_eq!(bench.end(), Ending::Nothing, "settled once");
+    });
+}
+
 #[test]
 fn a_frame_soliciting_nothing_is_delivered_unsolicited() {
     bench(|bench| {
         bench.send::<AccessPoint>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Nothing, 1);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
-        let Ending::Settled(1, observation) = bench.end(QUEUE) else {
+        let Ending::Settled(1, outcome) = bench.end() else {
             panic!("settles")
         };
         assert!(matches!(
-            observation.single(),
+            outcome,
             TxOutcome::Ended(SingleEnd::Delivered {
                 response: SingleResponse::Unsolicited,
                 ..
@@ -365,7 +455,7 @@ fn ended_with(code: (U32<4>, U32<8>)) -> (Ending, usize) {
         bench.send::<Station>(QUEUE, FIRST, &TxLink::CCMP128, Solicits::Ack, 3);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, code.0, code.1);
-        (bench.end(QUEUE), bench.raised.0)
+        (bench.end(), bench.raised.0)
     })
 }
 
@@ -399,10 +489,10 @@ fn each_completion_reads_as_its_dictionarys_end() {
     ];
     for (name, code, expected) in cases {
         let (ending, raised) = ended_with(code);
-        let Ending::Settled(3, observation) = ending else {
+        let Ending::Settled(3, outcome) = ending else {
             panic!("{name}: settles, found {ending:?}")
         };
-        assert_eq!(observation.single(), expected, "{name}");
+        assert_eq!(outcome, expected, "{name}");
         assert_eq!(raised, 0, "{name}: no indication");
     }
 }
@@ -420,7 +510,7 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
             bench.send::<Station>(QUEUE, FIRST, &TxLink::CCMP128, Solicits::Ack, 9);
             bench.queues.take_on_air(MODEL_QUEUE);
             bench.queues.end_with(MODEL_QUEUE, code.0, code.1);
-            assert_eq!(bench.end(QUEUE), Ending::OnAir, "{name}: nothing settles");
+            assert_eq!(bench.end(), Ending::Unsettled, "{name}: nothing settles");
             assert_eq!(bench.raised.0, 1, "{name}: one indication");
             assert_eq!(
                 bench.air_is(QUEUE),
@@ -437,17 +527,17 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
                 ),
                 "{name}: the diagnostic"
             );
-            assert_eq!(bench.end(QUEUE), Ending::OnAir, "{name}: still nothing");
+            assert_eq!(bench.end(), Ending::Nothing, "{name}: still nothing");
             assert_eq!(bench.raised.0, 1, "{name}: raised once");
             // The MAC's reset ends it aborted.
             bench
                 .air
                 .ended_by_reset(&MacStopReset::for_host_model().transmit);
-            let Ending::Settled(9, observation) = bench.end(QUEUE) else {
+            let Ending::Settled(9, outcome) = bench.end() else {
                 panic!("{name}: the reset's end settles")
             };
             assert_eq!(
-                observation.single(),
+                outcome,
                 TxOutcome::Indeterminate(IndeterminateCause::Aborted),
                 "{name}"
             );
@@ -474,12 +564,12 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
         let refused = status(4, 16);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
-        assert_eq!(bench.end(QUEUE), Ending::OnAir);
+        assert_eq!(bench.end(), Ending::Unsettled);
         assert_eq!(bench.air.anomaly().unwrap().queue, QUEUE);
         bench.queues.take_on_air(MacTxQueueIndex::One);
         bench.queues.end(MacTxQueueIndex::One);
         bench.queues.stick(MacTxQueueIndex::One);
-        assert_eq!(bench.end(second), Ending::Unsettled);
+        assert_eq!(bench.end(), Ending::Unsettled);
         assert_eq!(
             bench.air.anomaly(),
             Some(TxAnomalyRecord {
@@ -487,40 +577,39 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
                 observed: TxAnomaly::DetachStuck,
             })
         );
-        assert_eq!(bench.end(QUEUE), Ending::OnAir, "the first is still held");
+        assert_eq!(bench.end(), Ending::Nothing, "the first is still held");
         assert_eq!(bench.raised.0, 2, "one indication each");
     });
 }
 
 #[test]
 fn a_block_ack_completion_without_its_bit_reads_as_no_block_ack() {
+    let snr = MacAckSnr::from_bits_model(27);
     let tx = MacTxCompletionObservation::new_model(
         MacTxCompletionStatus::Named(TxCompletionStatus::Success),
         0,
-    );
-    let awaited = || Awaited {
-        rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
-        solicits: Solicits::BlockAck,
+    )
+    .with_ack_snr_model(snr);
+    assert_eq!(read(&tx), Read::End(SingleIs::Sent));
+    let rate = PhyRate::Legacy(LegacyRate::Ofdm6M);
+    let end = |received| {
+        let block_ack = MacHtAmpduCompletionObservation::new_model(tx, 0, 0, 0b1, received);
+        outcome(SingleIs::Sent, answered(&block_ack), rate)
     };
-    let words = |received| {
-        Some(MacHtAmpduCompletionObservation::new_model(
-            tx, 0, 0, 0b1, received,
-        ))
-    };
-    assert!(
-        matches!(
-            read(tx, words(false), awaited()),
-            Read::End(TxObservation::AckTimeout(PhyRate::Legacy(
-                LegacyRate::Ofdm6M
-            )))
-        ),
+    assert_eq!(
+        end(false),
+        TxOutcome::Ended(SingleEnd::AckTimeout(once(rate))),
         "the words without their bit name no BlockAck"
     );
-    assert!(
-        matches!(
-            read(tx, words(true), awaited()),
-            Read::End(TxObservation::BlockAcked(..))
-        ),
+    assert_eq!(
+        end(true),
+        TxOutcome::Ended(SingleEnd::Delivered {
+            air: once(rate),
+            response: SingleResponse::BlockAck {
+                report: BlockAckReport::new(SequenceNumber::ZERO, 0b1),
+                ack: snr,
+            },
+        }),
         "with the bit, the BlockAck"
     );
 }
@@ -530,14 +619,10 @@ fn a_timeout_edge_before_the_air_took_the_chain_ends_it_kept_by_contention() {
     bench(|bench| {
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 4);
         bench.queues.time_out(MODEL_QUEUE);
-        let Ending::Settled(4, observation) = bench.end(QUEUE) else {
+        let Ending::Settled(4, outcome) = bench.end() else {
             panic!("the abort ends it")
         };
-        assert_eq!(observation, TxObservation::TimedOut);
-        assert_eq!(
-            observation.single(),
-            TxOutcome::Ended(SingleEnd::ContentionLimit(None))
-        );
+        assert_eq!(outcome, TxOutcome::Ended(SingleEnd::ContentionLimit(None)));
         assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "disabled");
         assert_eq!(bench.raised.0, 0);
     });
@@ -550,8 +635,8 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
         let before = bench.queues.disables(MODEL_QUEUE);
         bench.queues.time_out(MODEL_QUEUE);
         assert!(matches!(
-            bench.end(QUEUE),
-            Ending::Settled(4, TxObservation::TimedOut)
+            bench.end(),
+            Ending::Settled(4, TxOutcome::Ended(SingleEnd::ContentionLimit(None)))
         ));
         assert_eq!(
             bench.queues.disables(MODEL_QUEUE) - before,
@@ -563,7 +648,7 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
         let before = bench.queues.disables(MODEL_QUEUE);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
-        assert!(matches!(bench.end(QUEUE), Ending::Settled(5, _)));
+        assert!(matches!(bench.end(), Ending::Settled(5, _)));
         assert_eq!(bench.queues.disables(MODEL_QUEUE) - before, 1, "the detach");
     });
 }
@@ -574,12 +659,14 @@ fn a_timeout_edge_once_the_air_took_the_chain_leaves_it_to_its_completion() {
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 5);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.time_out(MODEL_QUEUE);
-        assert_eq!(bench.end(QUEUE), Ending::OnAir, "on the air");
+        assert_eq!(bench.end(), Ending::Unsettled, "on the air");
+        assert_eq!(bench.end(), Ending::Nothing, "its edge is acknowledged");
+        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(5));
         bench.queues.end(MODEL_QUEUE);
-        let Ending::Settled(5, observation) = bench.end(QUEUE) else {
+        let Ending::Settled(5, outcome) = bench.end() else {
             panic!("its completion ends it")
         };
-        assert!(matches!(observation, TxObservation::Acked(..)));
+        assert!(is_acked(outcome));
     });
 }
 
@@ -590,7 +677,7 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         bench.queues.stick(MODEL_QUEUE);
-        assert_eq!(bench.end(QUEUE), Ending::Unsettled);
+        assert_eq!(bench.end(), Ending::Unsettled);
         assert_eq!(bench.raised.0, 1);
         assert_eq!(
             bench.air.anomaly(),
@@ -604,11 +691,15 @@ fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_ch
             .air
             .ended_by_reset(&MacStopReset::for_host_model().transmit);
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(6));
+        let Ending::Settled(6, outcome) = bench.end() else {
+            panic!("the reset lets it go")
+        };
+        assert!(is_acked(outcome), "the end observed before it stuck stays");
     });
 }
 
 #[test]
-fn the_reset_ends_a_sending_chain_aborted_and_keeps_an_ended_one() {
+fn the_reset_ends_every_chain_not_settled_aborted() {
     bench(|bench| {
         let second = Index::<TX_QUEUES>::constant::<1>();
         bench.send::<Station>(QUEUE, FIRST, &TxLink::OPEN, Solicits::Ack, 1);
@@ -621,36 +712,30 @@ fn the_reset_ends_a_sending_chain_aborted_and_keeps_an_ended_one() {
         );
         bench.queues.take_on_air(MacTxQueueIndex::One);
         bench.queues.end(MacTxQueueIndex::One);
-        // The second's end is read, not yet settled: the book settles later.
+        // The second's end is seen and not settled: the MAC alone holds it,
+        // and its reset clears it.
         {
             let mut device = bench.device();
-            let AirNow::OnAir(on_air) =
-                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::air(
-                    &mut device,
-                    second,
-                )
-            else {
-                panic!("on the air")
-            };
-            let Ok(_ended) = on_air.ended() else {
-                panic!("ended")
-            };
+            assert!(
+                Device::<COUNT, BYTES, TX_QUEUES, Chain, Plan, NoAggregate>::ended(&mut device)
+                    .is_some()
+            );
         }
         bench
             .air
             .ended_by_reset(&MacStopReset::for_host_model().transmit);
         assert_eq!(bench.air_is(QUEUE), AirIs::Ended(1));
         assert_eq!(bench.air_is(second), AirIs::Ended(2));
-        let Ending::Settled(1, first) = bench.end(QUEUE) else {
+        let Ending::Settled(1, first) = bench.end() else {
             panic!("settles")
         };
-        assert_eq!(first, TxObservation::Aborted);
-        let Ending::Settled(2, kept) = bench.end(second) else {
+        assert_eq!(first, TxOutcome::Indeterminate(IndeterminateCause::Aborted));
+        let Ending::Settled(2, second) = bench.end() else {
             panic!("settles")
         };
-        assert!(
-            matches!(kept, TxObservation::Acked(..)),
-            "what was observed stays"
+        assert_eq!(
+            second,
+            TxOutcome::Indeterminate(IndeterminateCause::Aborted)
         );
     });
 }

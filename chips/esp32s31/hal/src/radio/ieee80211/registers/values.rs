@@ -461,14 +461,16 @@ impl MacItwtClearIndex {
     }
 }
 
-/// One of the four ordinary Wi-Fi transmit queues accepted by complete hal_set_tx_pti.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[repr(u8)]
-pub enum MacTxQueueIndex {
-    Zero,
-    One,
-    Two,
-    Three,
+oer_portable_bounded::members! {
+    /// One of the four ordinary Wi-Fi transmit queues accepted by complete hal_set_tx_pti.
+    #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[repr(u8)]
+    pub enum MacTxQueueIndex {
+        Zero,
+        One,
+        Two,
+        Three,
+    }
 }
 
 impl MacTxQueueIndex {

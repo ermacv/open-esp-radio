@@ -20,8 +20,8 @@ use crate::types::{
     MacHeMpduLength, MacHeTbLinkReservation, MacHeTbProgramError, MacHeTbTidLimit, MacHeTid,
     MacHeTriggerTxQueueSnapshot, MacHtAmpduCompletionObservation, MacKeyEntryIndex,
     MacOrdinaryTxQueueSnapshot, MacRxBlockAckEntryIndex, MacRxBlockAckStartingSequence,
-    MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortCause, MacTxAbortOutcome,
-    MacTxCompletionObservation, MacTxQueueAborted,
+    MacRxBlockAckTid, MacRxBlockAckWindow, MacTxAbortOutcome, MacTxCompleted,
+    MacTxCompletionObservation, MacTxEnds, MacTxQueueAborted, MacTxTimedOut,
 };
 
 use oer_portable_settle::SettleLimit;
@@ -306,22 +306,24 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
         self.registers.start_chain_mac_tx(queue, head, program);
     }
 
-    /// `queue`'s completion, taken and acknowledged, if it rose.
-    pub fn take_tx_completion(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacTxCompletionObservation> {
-        self.registers.take_mac_tx_completion(queue)
+    /// What ended on the four queues, each of the MAC's two words read once.
+    pub fn tx_ends(&self) -> MacTxEnds {
+        self.registers.mac_tx_ends()
     }
 
-    /// `queue`'s completion with the BlockAck it captured, taken and
-    /// acknowledged, if it rose.
+    /// The completion of a queue read completed, taken and acknowledged.
+    pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
+        self.registers.take_mac_tx_completion(completed)
+    }
+
+    /// The completion of a queue read completed with the BlockAck it
+    /// captured, taken and acknowledged.
     /// [`WifiRadioRegisters::take_mac_block_ack_completion`](crate::radio::ieee80211::registers::WifiRadioRegisters::take_mac_block_ack_completion).
     pub fn take_block_ack_completion(
         &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Option<MacHtAmpduCompletionObservation> {
-        self.registers.take_mac_block_ack_completion(queue)
+        completed: MacTxCompleted,
+    ) -> MacHtAmpduCompletionObservation {
+        self.registers.take_mac_block_ack_completion(completed)
     }
 
     /// Detach `queue` after its completion was taken.
@@ -338,12 +340,11 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// [`WifiRadioRegisters::abort_mac_tx`](crate::radio::ieee80211::registers::WifiRadioRegisters::abort_mac_tx).
     pub fn abort_tx_queue<K: oer_portable_settle::SettleCounter + ?Sized, R>(
         &mut self,
-        queue: MacTxQueueIndex,
-        cause: MacTxAbortCause,
+        timed_out: MacTxTimedOut,
         counter: &K,
         aborted: impl for<'aborted> FnOnce(MacTxQueueAborted<'aborted>) -> R,
     ) -> MacTxAbortOutcome<R> {
-        self.registers.abort_mac_tx(queue, cause, counter, aborted)
+        self.registers.abort_mac_tx(timed_out, counter, aborted)
     }
 }
 

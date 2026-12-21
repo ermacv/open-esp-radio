@@ -7,7 +7,7 @@
 /// The Wi-Fi MAC value types of the HAL's register operations.
 pub use crate::radio::ieee80211::registers::{
     FecCoding, GuardInterval, HtChannelWidth, MAC_MINIMUM_TX_POWER_DBM, MAC_TX_ABORT_SETTLE,
-    MAC_TX_POWER_RATE_COUNT, MacAifsn, MacAssociationId, MacBackoff, MacCcmpKeyIdentity,
+    MAC_TX_POWER_RATE_COUNT, MacAckSnr, MacAifsn, MacAssociationId, MacBackoff, MacCcmpKeyIdentity,
     MacCoexPrioritySnapshot, MacCryptoInterface, MacDelaySlot, MacDsssPreamble,
     MacExtraSoftApRxBlockAckEntryIndex, MacHeApepLength, MacHeAssociation,
     MacHeBeamformingReportProfile, MacHeBeamformingReportProfileError, MacHeBssColor, MacHeDcm,
@@ -27,12 +27,12 @@ pub use crate::radio::ieee80211::registers::{
     MacRxBlockAckWindow, MacRxDecodeErrorStatistics, MacRxDecodeErrorStatisticsDelta,
     MacRxHangStatistics, MacRxHangStatisticsDelta, MacRxLane, MacRxPrimaryStatistics,
     MacRxPrimaryStatisticsDelta, MacRxStatisticsSnapshot, MacSppMode, MacStaApReceivePlan,
-    MacStaPolicyMode, MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation,
-    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxFlow,
-    MacTxKey, MacTxPowerCode, MacTxPowerPair, MacTxPowerTable, MacTxProgram, MacTxProtection,
-    MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxQueueOwnership,
-    MacTxQueuePending, MacTxQueueSettings, MacTxStatisticsSnapshot, MacTxTimeout,
-    RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
+    MacStaPolicyMode, MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxEnd,
+    MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCode, MacTxPowerPair, MacTxPowerTable, MacTxProgram,
+    MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex,
+    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxStatisticsSnapshot,
+    MacTxTimedOut, MacTxTimeout, RxBlockAckEntrySnapshot, StaTbttSchedule, TxBlockAckPayload,
 };
 
 /// The generated names the HAL's public functions and fields take, under

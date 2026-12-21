@@ -16,10 +16,10 @@
 use oer_portable_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_port::{
-    AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses, FrameSet,
-    InterfaceRole, Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish, Published,
-    RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement, SingleEnd,
-    SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
+    AggregateEnd, AggregatePpdu, Channel, ChannelWidth, Contention, Delivery, EthernetAddresses,
+    FrameSet, InterfaceRole, Joins, LayoutRights, PhyRate, PortPools, Ppdu, Protection, Publish,
+    Published, RadioPort, ReceiveRule, RegulatedChannel, Round, Running, RxMeta, Sent, Settlement,
+    SingleEnd, SingleResponse, StartPoll, Station, StationReceive, StopFrom, StopPoll, StopRight,
     SupportedChannel, SupportedFilter, TxOutcome, TxPort, TxResponse, TxStage,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
@@ -132,8 +132,6 @@ impl<R> Settlement<R> for Leave {
     }
 
     fn retry(&mut self, _record: &R, _mpdu: &mut [u8]) {}
-
-    fn done(&mut self, _record: R) {}
 }
 
 /// Whether the chain `sent` tells of was acknowledged.
@@ -157,7 +155,10 @@ fn acknowledged<S, A, K, B, D>(sent: &Sent<S, A, K, B, D>) -> suite::Acknowledge
                 ..
             })
         ),
-        Sent::Aggregate { acknowledged, .. } => !acknowledged.is_empty(),
+        Sent::Aggregate { outcome, .. } => matches!(
+            outcome,
+            TxOutcome::Ended(AggregateEnd::Delivered { report, .. }) if report.bitmap != 0
+        ),
     };
     if yes {
         suite::Acknowledged::Yes
@@ -641,6 +642,22 @@ impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES, MODEL_TX_BUFFERS> for TxMod
     }
     fn aggregate(&self) -> Self::Aggregate {
         aggregate(&self.port)
+    }
+    /// The rate, the protection and an aggregate's spacing.
+    type Told = (
+        PhyRate,
+        Protection,
+        Option<oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing>,
+    );
+    fn told(ppdu: &Ppdu<Self::Single, Self::Aggregate>) -> Self::Told {
+        match ppdu {
+            Ppdu::Single(stage) => (stage.rate.get(), stage.protection, None),
+            Ppdu::Aggregate(aggregate) => (
+                aggregate.rate.rate().get(),
+                aggregate.protection,
+                Some(aggregate.spacing),
+            ),
+        }
     }
     fn contention(&self) -> Contention<ModelCaps> {
         suite::transmit::a_contention()

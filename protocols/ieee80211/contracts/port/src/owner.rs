@@ -565,6 +565,11 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     pub const fn get(&self) -> EdcaParameterSet {
         self.parameters
     }
+
+    /// The lifetime of an MSDU of `category`.
+    pub const fn msdu_lifetime(&self, category: WmmAccessCategory) -> oer_portable_time::Duration {
+        self.parameters.msdu_lifetime(category)
+    }
 }
 
 /// A rate the port's channel carries, for one borrow `'t` of the port:

@@ -8,14 +8,14 @@ use super::*;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_chips_family_radio_ieee80211_transmit_book::{
-    AirIs, AirNow, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Observation,
-    OnAir, Port as BookPort, Settled as ChainSettled,
+    AirIs, Book, Device, DeviceTypes, Ended as ChainEnded, Free, Linked, Port as BookPort,
+    Settled as ChainSettled,
 };
 use oer_portable_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_port::{
     Air as AirOfEnd, BlockAckReport, ByCategory, Contention, HardwareIs, Ieee80211Capabilities,
-    InterfaceRole, NoBuffer, PortBase, Publish, Published, QueueNow, SentOf, Settlement, SingleEnd,
-    TxOutcome, TxPort, TxTypes, Withdrawn,
+    InterfaceRole, NoBuffer, PortBase, Ppdu, Publish, Published, QueueNow, Sent, SentOf,
+    Settlement, SingleEnd, TxOutcome, TxPort, TxTypes, Withdrawn,
 };
 use oer_protocols_ieee80211_testing_model::StationModel;
 
@@ -30,8 +30,8 @@ fn queue_of(category: WmmAccessCategory) -> Index<QUEUES> {
     Index::new(category as usize).expect("four hardware queues")
 }
 
-/// What the peer acknowledged of a chain, by the frames' positions: the
-/// model's observation of each end.
+/// What the peer acknowledged of a chain, by the frames' sequence numbers
+/// from zero, a single by the first bit.
 #[derive(Clone, Copy, Debug)]
 struct Answered(u64);
 
@@ -41,57 +41,56 @@ const AIR: AirOfEnd = AirOfEnd {
     rate: PhyRate::Legacy(LegacyRate::Ofdm24M),
 };
 
-impl Observation for Answered {
-    type Ack = ();
-    type BlockAck = ();
-    type Denial = ();
-
-    fn single(self) -> SingleOutcome<(), ()> {
-        TxOutcome::Ended(if self.0 & 1 == 1 {
-            SingleEnd::Delivered {
-                air: AIR,
-                response: SingleResponse::Ack(()),
-            }
-        } else {
-            SingleEnd::AckTimeout(AIR)
-        })
-    }
-
-    fn aggregate(self) -> (AggregateOutcome<(), ()>, FrameSet) {
-        let end = if self.0 == 0 {
-            AggregateEnd::AckTimeout(AIR)
-        } else {
-            AggregateEnd::Delivered {
-                air: AIR,
-                report: BlockAckReport::new(SequenceNumber::ZERO, self.0),
-                ack: (),
-            }
-        };
-        (TxOutcome::Ended(end), FrameSet::from_bits(self.0))
+/// How a chain of `ppdu` ended, the peer answering it as `answered` says.
+fn ended<S, A>(ppdu: Ppdu<S, A>, Answered(acked): Answered) -> Sent<S, A, (), (), ()> {
+    match ppdu {
+        Ppdu::Single(plan) => Sent::Single {
+            plan,
+            outcome: TxOutcome::Ended(if acked & 1 == 1 {
+                SingleEnd::Delivered {
+                    air: AIR,
+                    response: SingleResponse::Ack(()),
+                }
+            } else {
+                SingleEnd::AckTimeout(AIR)
+            }),
+        },
+        Ppdu::Aggregate(plan) => Sent::Aggregate {
+            plan,
+            outcome: TxOutcome::Ended(if acked == 0 {
+                AggregateEnd::AckTimeout(AIR)
+            } else {
+                AggregateEnd::Delivered {
+                    air: AIR,
+                    report: BlockAckReport::new(SequenceNumber::ZERO, acked),
+                    ack: (),
+                }
+            }),
+        },
     }
 }
 
 /// A hardware queue in the model: free, a chain on the air, or a chain
 /// ended with what the peer acknowledged. A chain holds the value the book
 /// gave it.
-enum Queue<C> {
+enum Queue<C, S, A> {
     Free,
-    OnAir(C),
-    Ended(C, Answered),
+    OnAir(C, Ppdu<S, A>),
+    Ended(C, Ppdu<S, A>, Answered),
 }
 
 /// The device's model: its buffers' bytes and lengths, its hardware
 /// queues, and each chain's frames as they went.
-struct Model<C> {
+struct Model<C, S, A> {
     buffers: [[u8; BYTES]; BUFFERS],
     lengths: [usize; BUFFERS],
-    queues: [Queue<C>; QUEUES],
+    queues: [Queue<C, S, A>; QUEUES],
     sent: Vec<Vec<Vec<u8>>>,
     /// Each chain's remaining lifetime as it started, in TU.
     lifetimes: Vec<u16>,
 }
 
-impl<C> Model<C> {
+impl<C, S, A> Model<C, S, A> {
     fn new() -> Self {
         Self {
             buffers: [[0; BYTES]; BUFFERS],
@@ -106,10 +105,10 @@ impl<C> Model<C> {
     /// acknowledging the frames of `acked`.
     fn end(&mut self, category: WmmAccessCategory, acked: u64) {
         let queue = queue_of(category).slot(&mut self.queues);
-        let Queue::OnAir(chain) = core::mem::replace(queue, Queue::Free) else {
+        let Queue::OnAir(chain, ppdu) = core::mem::replace(queue, Queue::Free) else {
             panic!("a chain is on the air");
         };
-        *queue = Queue::Ended(chain, Answered(acked));
+        *queue = Queue::Ended(chain, ppdu, Answered(acked));
     }
 
     /// The bytes of the frame in `buffer`.
@@ -118,48 +117,55 @@ impl<C> Model<C> {
     }
 }
 
-struct FreeView<'d, C>(&'d mut Model<C>, Index<QUEUES>);
-struct LinkedView<'d, C>(&'d mut Model<C>, Index<QUEUES>, Vec<Index<BUFFERS>>);
-/// A chain on the air: it ends only by [`Model::end`].
-struct OnAirView<'d, C>(PhantomData<&'d mut Model<C>>);
-struct EndedView<'d, C>(&'d mut Model<C>, Index<QUEUES>);
+struct FreeView<'d, C, S, A>(&'d mut Model<C, S, A>, Index<QUEUES>);
+struct LinkedView<'d, C, S, A>(
+    &'d mut Model<C, S, A>,
+    Index<QUEUES>,
+    Vec<Index<BUFFERS>>,
+    Ppdu<S, A>,
+);
+struct EndedView<'d, C, S, A>(&'d mut Model<C, S, A>, Index<QUEUES>);
 
-impl<C> DeviceTypes for Model<C> {
+impl<C, S, A> DeviceTypes for Model<C, S, A> {
     type Link<I: InterfaceRole> = ();
-    type Observation = Answered;
+    type Ack = ();
+    type BlockAck = ();
+    type Denial = ();
+    type Laid = ();
 }
 
-impl<C: Copy, S, A> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Model<C> {
+impl<C: Copy, S: Copy, A: Copy> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Model<C, S, A> {
     type Free<'d>
-        = FreeView<'d, C>
+        = FreeView<'d, C, S, A>
     where
-        C: 'd;
-    type OnAir<'d>
-        = OnAirView<'d, C>
-    where
-        C: 'd;
+        C: 'd,
+        S: 'd,
+        A: 'd;
     type Ended<'d>
-        = EndedView<'d, C>
+        = EndedView<'d, C, S, A>
     where
-        C: 'd;
+        C: 'd,
+        S: 'd,
+        A: 'd;
 
     fn air_is(&self, hardware: Index<QUEUES>) -> AirIs<C> {
         match hardware.entry(&self.queues) {
             Queue::Free => AirIs::Free,
-            Queue::OnAir(chain) => AirIs::Sending(*chain),
-            Queue::Ended(chain, _) => AirIs::Ended(*chain),
+            Queue::OnAir(chain, _) => AirIs::Sending(*chain),
+            Queue::Ended(chain, ..) => AirIs::Ended(*chain),
         }
     }
 
-    fn air(
-        &mut self,
-        hardware: Index<QUEUES>,
-    ) -> AirNow<FreeView<'_, C>, OnAirView<'_, C>, EndedView<'_, C>> {
-        match hardware.entry(&self.queues) {
-            Queue::Free => AirNow::Free(FreeView(self, hardware)),
-            Queue::OnAir(..) => AirNow::OnAir(OnAirView(PhantomData)),
-            Queue::Ended(..) => AirNow::Ended(EndedView(self, hardware)),
-        }
+    fn free(&mut self, hardware: Index<QUEUES>) -> Option<FreeView<'_, C, S, A>> {
+        matches!(hardware.entry(&self.queues), Queue::Free).then(|| FreeView(self, hardware))
+    }
+
+    /// A chain on the air ends only by [`Model::end`].
+    fn ended(&mut self) -> Option<EndedView<'_, C, S, A>> {
+        let hardware = Index::every()
+            .into_iter()
+            .find(|at: &Index<QUEUES>| matches!(at.entry(&self.queues), Queue::Ended(..)))?;
+        Some(EndedView(self, hardware))
     }
 
     fn lay<I: InterfaceRole>(
@@ -174,76 +180,68 @@ impl<C: Copy, S, A> Device<BUFFERS, BYTES, QUEUES, C, S, A> for Model<C> {
     }
 }
 
-impl<'d, C, S, A> Free<BUFFERS, C, S, A> for FreeView<'d, C> {
-    type Linked = LinkedView<'d, C>;
-    type OnAir = OnAirView<'d, C>;
+impl<'d, C, S: Copy, A: Copy> Free<BUFFERS, C, S, A> for FreeView<'d, C, S, A> {
+    type Linked = LinkedView<'d, C, S, A>;
+    type Laid = ();
 
     fn rewrite(&mut self, buffer: Index<BUFFERS>, write: impl FnOnce(&mut [u8])) {
         let length = buffer.read(&self.0.lengths);
         write(&mut buffer.slot(&mut self.0.buffers)[..length]);
     }
 
-    fn link_single(self, first: Index<BUFFERS>, _plan: &S) -> LinkedView<'d, C> {
-        LinkedView(self.0, self.1, std::vec![first])
+    fn link_single(self, first: Index<BUFFERS>, plan: &S) -> LinkedView<'d, C, S, A> {
+        LinkedView(self.0, self.1, std::vec![first], Ppdu::Single(*plan))
     }
 
     fn link_aggregate(
         self,
         first: Index<BUFFERS>,
         rest: impl Iterator<Item = Index<BUFFERS>>,
-        _plan: &A,
-    ) -> LinkedView<'d, C> {
+        plan: &A,
+    ) -> LinkedView<'d, C, S, A> {
         LinkedView(
             self.0,
             self.1,
             core::iter::once(first).chain(rest).collect(),
+            Ppdu::Aggregate(*plan),
         )
     }
 }
 
-impl<'d, C> Linked<C> for LinkedView<'d, C> {
-    type OnAir = OnAirView<'d, C>;
+impl<'d, C, S, A> Linked<C> for LinkedView<'d, C, S, A> {
+    type Laid = ();
 
     fn start<K: Ieee80211Capabilities>(
         self,
         chain: C,
+        (): (),
         _contention: Contention<K>,
         lifetime: RemainingLifetime,
-    ) -> OnAirView<'d, C> {
-        let Self(model, hardware, frames) = self;
+    ) {
+        let Self(model, hardware, frames, ppdu) = self;
         let sent = frames.iter().map(|at| model.frame(*at)).collect();
         model.sent.push(sent);
         model.lifetimes.push(lifetime.time_units().get());
-        *hardware.slot(&mut model.queues) = Queue::OnAir(chain);
-        OnAirView(PhantomData)
+        *hardware.slot(&mut model.queues) = Queue::OnAir(chain, ppdu);
     }
 }
 
-impl<'d, C> OnAir for OnAirView<'d, C> {
-    type Ended = EndedView<'d, C>;
+impl<'d, C, S, A> ChainEnded<C> for EndedView<'d, C, S, A> {
+    type Free = FreeView<'d, C, S, A>;
+    type Sent = Sent<S, A, (), (), ()>;
 
-    fn ended(self) -> Result<EndedView<'d, C>, Self> {
-        Err(self)
-    }
-}
-
-impl<'d, C> ChainEnded<C> for EndedView<'d, C> {
-    type Free = FreeView<'d, C>;
-    type Observation = Answered;
-
-    fn settle(self) -> Result<ChainSettled<FreeView<'d, C>, C, Answered>, Self> {
+    fn settle(self) -> Option<ChainSettled<FreeView<'d, C, S, A>, C, Self::Sent>> {
         let Self(model, hardware) = self;
-        match core::mem::replace(hardware.slot(&mut model.queues), Queue::Free) {
-            Queue::Ended(chain, observation) => Ok(ChainSettled {
-                free: FreeView(model, hardware),
-                chain,
-                observation,
-            }),
-            other => {
-                *hardware.slot(&mut model.queues) = other;
-                Err(Self(model, hardware))
-            }
-        }
+        let Queue::Ended(chain, ppdu, answered) =
+            core::mem::replace(hardware.slot(&mut model.queues), Queue::Free)
+        else {
+            panic!("the view is of an ended chain")
+        };
+        Some(ChainSettled {
+            free: FreeView(model, hardware),
+            chain,
+            sent: ended(ppdu, answered),
+        })
     }
 }
 
@@ -252,10 +250,9 @@ type Plans<'id> = (SinglePlan<'id, ModelCaps>, AggregatePlan<'id, ModelCaps>);
 /// The device's model carrying the book's value of a chain of the plane's
 /// plans.
 type Chips<'id> = Model<
-    oer_chips_family_radio_ieee80211_transmit_book::Chain<
-        SinglePlan<'id, ModelCaps>,
-        AggregatePlan<'id, ModelCaps>,
-    >,
+    oer_chips_family_radio_ieee80211_transmit_book::Chain,
+    SinglePlan<'id, ModelCaps>,
+    AggregatePlan<'id, ModelCaps>,
 >;
 
 /// The plane's transmit side: the book and the device lent together, with
@@ -359,7 +356,7 @@ fn msdus_go_from_the_plane_through_the_book_and_their_records_come_back() {
         let mut rates = World::rates(single, aggregate);
         let mut place = MaybeUninit::uninit();
         let book =
-            Book::<Frame<1>, BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
+            Book::<Frame<1>, (), BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
         let mut device = Chips::new();
         let mut tx = Transmit {
             book: BookPort {
@@ -489,7 +486,7 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         let mut rates = World::rates(single, aggregate);
         let mut place = MaybeUninit::uninit();
         let book =
-            Book::<Frame<1>, BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
+            Book::<Frame<1>, (), BUFFERS, QUEUES>::place(&mut place, ByCategory::from_fn(queue_of));
         let mut device = Chips::new();
         let mut tx = Transmit {
             book: BookPort {
@@ -578,7 +575,8 @@ fn two_frames_kept_before_an_acknowledged_one_go_again_first_in_their_order() {
         assert_eq!(again[1][OPEN_FRONT..], chain[1][OPEN_FRONT..]);
         assert_eq!(again[2][OPEN_FRONT..], ethernet(4, PAYLOAD)[14..]);
 
-        tx.book.device.end(BEST_EFFORT, 0b111);
+        // Its numbers are 0, 1 and 3.
+        tx.book.device.end(BEST_EFFORT, 0b1011);
         let _ = plane
             .completed(&mut tx, now, &mut rates, &mut Told::default())
             .unwrap();

@@ -1008,7 +1008,7 @@ impl<K: Ieee80211Capabilities> DataPlane<K> {
             .map_or(Settling::Unlinked, |link| Settling::Running {
                 now,
                 retry: link.retry,
-                edca: link.edca.get(),
+                edca: &link.edca,
             });
         let budget = |record: &Frame<1>| {
             rates
@@ -1242,7 +1242,11 @@ where
             self.head = Head::EndedLink;
             return None;
         };
-        if expired(head, self.now, link.edca.get()) {
+        if expired(
+            head,
+            self.now,
+            link.edca.msdu_lifetime(head.tid.access_category()),
+        ) {
             self.head = Head::Expired {
                 tid: head.tid,
                 sequence: head.sequence,

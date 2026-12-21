@@ -558,17 +558,17 @@ pub use rx::{
 };
 pub use tsf::StaTbttSchedule;
 pub use tx::{
-    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff,
+    FecCoding, GuardInterval, HtChannelWidth, MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff,
     MacDsssPreamble, MacHeApepLength, MacHeDcm, MacHeDescriptorCount, MacHeMcs,
     MacHeMinimumMpduLength, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
     MacHeTxProgram, MacHtAmpduCompletionObservation, MacHtLength, MacHtMcs, MacHtProtectionSpacing,
     MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
     MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacOrdinaryTxQueueSnapshot,
-    MacTxAbortCause, MacTxAbortOutcome, MacTxCompletionObservation, MacTxCompletionStatus,
-    MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxFlow, MacTxKey, MacTxPowerCode,
-    MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership,
-    MacTxQueuePending, MacTxQueueSettings, MacTxTimeout, RtsErrorDetail, TxCompletionStatus,
-    TxErrorDetail,
+    MacTxAbortOutcome, MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus,
+    MacTxControlFrame, MacTxDescriptorCount, MacTxDetachStuck, MacTxEnd, MacTxEnds, MacTxFlow,
+    MacTxKey, MacTxPowerCode, MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted,
+    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
+    RtsErrorDetail, TxCompletionStatus, TxErrorDetail,
     power_init::{
         MAC_TX_POWER_RATE_COUNT, MacPartialRuPowerSelector, MacTxPowerIndex, MacTxPowerPair,
         MacTxPowerTable,
