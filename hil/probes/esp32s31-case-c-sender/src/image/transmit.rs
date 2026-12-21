@@ -326,6 +326,12 @@ impl Laid {
     fn compare(&mut self, installation: &Installation, frame: u16, kept: Keep, into: &mut Changes) {
         for (at, copy) in Index::<BUFFERS>::every().into_iter().zip(&self.0) {
             let TxBufferBytes { entry, mpdu, tail } = installation.bytes(at);
+            // The whole buffer compared at once first: a walk byte by byte
+            // over both buffers after every completion costs the rounds
+            // about 0.6 ms a frame (tasks/712's stand run of 3ef696af1).
+            if entry == &copy.entry && mpdu == &copy.mpdu && tail == &copy.tail {
+                continue;
+            }
             let found = entry.iter().chain(mpdu).chain(tail);
             let laid = copy.entry.iter().chain(&copy.mpdu).chain(&copy.tail);
             for (offset, (&found, &laid)) in found.zip(laid).enumerate() {
