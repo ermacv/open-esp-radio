@@ -18,10 +18,17 @@ const B: WmmAccessCategory = WmmAccessCategory::Voice;
 /// The byte of the model's Retry bit.
 const RETRY: usize = 2;
 
-/// The engine's record: its MSDU.
+/// The engine's record: its MSDU and the attempts the settlements wrote.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Rec {
     msdu: u16,
+    attempts: u8,
+}
+
+impl Rec {
+    const fn laid(msdu: u16) -> Self {
+        Self { msdu, attempts: 0 }
+    }
 }
 
 /// What the device keeps of a buffer of `B` bytes in the model: the bytes
@@ -396,7 +403,7 @@ impl Engine {
         queue: WmmAccessCategory,
     ) -> Option<u16> {
         let msdu = *self.next.at(queue);
-        port.lay::<Station>(queue, &(), Rec { msdu }, frame(msdu))
+        port.lay::<Station>(queue, &(), Rec::laid(msdu), frame(msdu))
             .ok()?;
         *self.next.at_mut(queue) = msdu + 1;
         Some(msdu)
@@ -404,12 +411,14 @@ impl Engine {
 }
 
 /// The engine's publication: a PPDU for the head, and as many frames
-/// joining an aggregate as `lets` says.
+/// joining an aggregate as `lets` says. It keeps the MSDUs it was asked of
+/// and the one the book showed after the head.
 struct Publication {
     ppdu: Option<Ppdu<u8, u8>>,
     lets: usize,
     joined: usize,
     asked: Vec<u16>,
+    next: Vec<Option<u16>>,
 }
 
 impl Publication {
@@ -427,13 +436,15 @@ impl Publication {
             lets,
             joined: 0,
             asked: Vec::new(),
+            next: Vec::new(),
         }
     }
 }
 
 impl Publish<Rec, u8, u8> for Publication {
-    fn first(&mut self, head: &Rec) -> Option<Ppdu<u8, u8>> {
+    fn first(&mut self, head: &Rec, next: Option<&Rec>) -> Option<Ppdu<u8, u8>> {
         self.asked.push(head.msdu);
+        self.next.push(next.map(|record| record.msdu));
         self.ppdu
     }
 
@@ -458,12 +469,13 @@ struct ByPosition {
 }
 
 impl Settlement<Rec> for ByPosition {
-    fn frame(&mut self, _: &Rec) -> Delivery {
+    fn frame(&mut self, record: &mut Rec) -> Delivery {
         let bit = self.acked.checked_shr(self.position).unwrap_or(0) & 1;
         self.position += 1;
         if bit == 1 {
             Delivery::Leaves
         } else {
+            record.attempts += 1;
             Delivery::Kept
         }
     }
@@ -555,7 +567,7 @@ fn a_lay_takes_a_free_buffer_and_answers_no_buffer_when_none_is_free() {
         assert!(engine.lay(&mut port, queue).is_some());
     }
     assert_eq!(
-        port.lay::<Station>(B, &(), Rec { msdu: 9 }, |_| panic!("not called")),
+        port.lay::<Station>(B, &(), Rec::laid(9), |_| panic!("not called")),
         Err(NoBuffer)
     );
     assert_eq!(records(book, A), [0, 1]);
@@ -581,19 +593,23 @@ fn a_publication_is_asked_of_the_head_and_of_each_next_frame_in_order() {
         assert!(engine.lay(&mut port, A).is_some());
     }
     // The head's record chooses nothing: nothing goes, nothing else asked.
+    // The book shows the record after the head beside it.
     let mut none = Publication::of(None, 9);
     assert_eq!(port.publish(A, &mut none), Published::Nothing);
     assert_eq!(none.asked, [0]);
+    assert_eq!(none.next, [Some(1)]);
     // A single asks the head alone.
     let mut single = Publication::single();
     assert_eq!(port.publish(A, &mut single), Published::Sent);
     assert_eq!(single.asked, [0]);
+    assert_eq!(single.next, [Some(1)]);
     port.device.finish(ONE);
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
     // An aggregate asks each next one until one does not join.
     let mut two = Publication::aggregate(1);
     assert_eq!(port.publish(A, &mut two), Published::Sent);
     assert_eq!(two.asked, [0, 1, 2]);
+    assert_eq!(two.next, [Some(1)]);
     assert_eq!(
         model.went,
         [
@@ -633,6 +649,63 @@ fn kept_frames_stay_in_front_in_the_order_they_went_with_their_retry_set() {
             2,
             std::vec![(0, true), (2, true), (3, true), (4, false), (5, false)]
         ))
+    );
+}
+
+#[test]
+fn a_head_alone_in_its_queue_is_shown_with_no_next_record() {
+    let mut place = MaybeUninit::uninit();
+    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let mut model = M::<6, 1>::new();
+    let mut engine = Engine::default();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    assert!(engine.lay(&mut port, A).is_some());
+    // Another category's frame is not the next of this queue's head.
+    assert!(engine.lay(&mut port, B).is_some());
+    let mut alone = Publication::single();
+    assert_eq!(port.publish(A, &mut alone), Published::Sent);
+    assert_eq!(alone.next, [None]);
+}
+
+#[test]
+fn a_kept_frame_rests_with_what_its_settlements_wrote() {
+    let mut place = MaybeUninit::uninit();
+    let book = Book::<Rec, 6, 1>::place(&mut place, all_on(ONE));
+    let mut model = M::<6, 1>::new();
+    let mut engine = Engine::default();
+    let mut port = Port {
+        book: &mut *book,
+        device: &mut model,
+    };
+    for _ in 0..2 {
+        assert!(engine.lay(&mut port, A).is_some());
+    }
+    // Twice an aggregate goes and frame 1 is not acknowledged: first as
+    // the second frame of 0 and 1, then as the first of 1 and 2.
+    for acked in [0b01, 0b10] {
+        assert_eq!(
+            port.publish(A, &mut Publication::aggregate(9)),
+            Published::Sent
+        );
+        port.device.finish(ONE);
+        assert!(settle_with(&mut port, acked).is_some());
+        assert!(engine.lay(&mut port, A).is_some());
+    }
+    // The kept frame's record holds both attempts; the frames that left
+    // went each with the attempts it had.
+    assert_eq!(
+        port.withdraw(A, |record| record.msdu == 1),
+        Withdrawn::Taken(Rec {
+            msdu: 1,
+            attempts: 2
+        })
+    );
+    assert_eq!(
+        port.withdraw(A, |record| record.msdu == 3),
+        Withdrawn::Taken(Rec::laid(3))
     );
 }
 
@@ -745,7 +818,7 @@ fn a_withdrawal_takes_a_waiting_frame_and_keeps_the_tail() {
     }
     assert_eq!(
         port.withdraw(A, |r| r.msdu == 4),
-        Withdrawn::Taken(Rec { msdu: 4 })
+        Withdrawn::Taken(Rec::laid(4))
     );
     assert_eq!(port.withdraw(A, |r| r.msdu == 9), Withdrawn::None);
     assert_eq!(engine.lay(&mut port, A), Some(5));
@@ -797,7 +870,7 @@ fn two_categories_of_two_hardware_queues_have_chains_out_at_once_and_settle_in_a
     assert_eq!(settle_with(&mut port, 0), Some((A, Vec::new())));
     assert_eq!(
         port.withdraw(B, |r| r.msdu == 3),
-        Withdrawn::Taken(Rec { msdu: 3 })
+        Withdrawn::Taken(Rec::laid(3))
     );
     assert_eq!(records(book, A), [0, 1, 2]);
     assert_eq!(records(book, B), [1, 2]);
@@ -1173,7 +1246,7 @@ fn the_stop_drops_every_frame_and_frees_every_buffer() {
 /// device.
 mod suite {
     use super::*;
-    use oer_protocols_ieee80211_testing_conformance::transmit::{self, Answer, TxHarness};
+    use oer_protocols_ieee80211_testing_conformance::transmit::{self, Answer, Record, TxHarness};
 
     /// The suite's buffers: as many as its cases lay at most, each the
     /// longest frame it writes.
@@ -1192,7 +1265,7 @@ mod suite {
     /// The book and the device under the suite: the air of each hardware
     /// queue ends its chain as soon as the port is reached again.
     struct BookTx<'a, const H: usize> {
-        port: Port<'a, u8, SuiteModel<H>, SUITE_BUFFERS, H>,
+        port: Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H>,
         hardware: ByCategory<Index<H>>,
         airs: [SuiteAir; H],
         /// The frames the next chain to end acknowledges, if the suite
@@ -1202,7 +1275,7 @@ mod suite {
     }
 
     impl<'a, const H: usize> TxHarness<SUITE_BYTES> for BookTx<'a, H> {
-        type Port = Port<'a, u8, SuiteModel<H>, SUITE_BUFFERS, H>;
+        type Port = Port<'a, Record, SuiteModel<H>, SUITE_BUFFERS, H>;
         type Single = u8;
         type Aggregate = u8;
 
@@ -1272,7 +1345,7 @@ mod suite {
     /// Every transmit case of the suite over the book of `hardware`.
     fn every_case<const H: usize>(hardware: ByCategory<Index<H>>) {
         let mut place = MaybeUninit::uninit();
-        let book = Book::<u8, SUITE_BUFFERS, H>::place(&mut place, hardware);
+        let book = Book::<Record, SUITE_BUFFERS, H>::place(&mut place, hardware);
         let mut model = SuiteModel::<H>::new();
         model.retry = RetryRule::Unchecked;
         let mut tx = BookTx {

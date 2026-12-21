@@ -44,6 +44,10 @@ const ANOMALIES: [Anomaly; 4] = [
 /// The model port the cases run: its records are the suite's tags.
 type Port<'id, L> = ModelPort<'id, L, MODEL_PLACES, u8>;
 
+/// The station's model port under the suite's transmit cases, its records
+/// the suite's.
+type TxPortOf<'id> = ModelPort<'id, StationModel, MODEL_PLACES, suite::transmit::Record>;
+
 fn channel(number: u8) -> SupportedChannel<ModelCaps> {
     SupportedChannel::new(
         oer_protocols_radio_regulatory::TEST_DOMAIN
@@ -56,7 +60,7 @@ fn channel(number: u8) -> SupportedChannel<ModelCaps> {
 }
 
 /// A single at 6 Mb/s, sent once.
-fn single<'id, L: Served>(port: &Port<'id, L>) -> ModelSingle<'id> {
+fn single<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelSingle<'id> {
     let rate = port
         .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
         .expect("the model sends 6 Mb/s");
@@ -68,7 +72,7 @@ fn single<'id, L: Served>(port: &Port<'id, L>) -> ModelSingle<'id> {
 }
 
 /// An aggregate at the model's short HT rate, a frame alone at 6 Mb/s.
-fn aggregate<'id, L: Served>(port: &Port<'id, L>) -> ModelAggregate<'id> {
+fn aggregate<'id, L: Served, R>(port: &ModelPort<'id, L, MODEL_PLACES, R>) -> ModelAggregate<'id> {
     let rate = PhyRate::Ht(
         HtRate::new(
             HtMcs::new(MODEL_SHORT_AMPDU_MCS).unwrap(),
@@ -91,12 +95,12 @@ fn aggregate<'id, L: Served>(port: &Port<'id, L>) -> ModelAggregate<'id> {
 /// A publication of one single.
 struct One<S>(S);
 
-impl<S: Copy, A> Publish<u8, S, A> for One<S> {
-    fn first(&mut self, _head: &u8) -> Option<Ppdu<S, A>> {
+impl<R, S: Copy, A> Publish<R, S, A> for One<S> {
+    fn first(&mut self, _head: &R, _next: Option<&R>) -> Option<Ppdu<S, A>> {
         Some(Ppdu::Single(self.0))
     }
 
-    fn joins(&mut self, _next: &u8) -> Joins {
+    fn joins(&mut self, _next: &R) -> Joins {
         Joins::No
     }
 }
@@ -108,14 +112,14 @@ struct Leave {
     acknowledged: suite::Acknowledged,
 }
 
-impl Settlement<u8> for Leave {
-    fn frame(&mut self, _record: &u8) -> Delivery {
+impl<R> Settlement<R> for Leave {
+    fn frame(&mut self, _record: &mut R) -> Delivery {
         Delivery::Leaves
     }
 
-    fn retry(&mut self, _record: &u8, _mpdu: &mut [u8]) {}
+    fn retry(&mut self, _record: &R, _mpdu: &mut [u8]) {}
 
-    fn done(&mut self, _record: u8) {}
+    fn done(&mut self, _record: R) {}
 }
 
 /// Whether the chain `sent` tells of was acknowledged.
@@ -583,7 +587,7 @@ fn port_of<const PLACES: usize>(body: impl for<'id> FnOnce(ModelPort<'id, Statio
 /// The model's transmit side under the suite's transmit cases: a running
 /// installation of the station, its stop's right kept for the stop lever.
 struct TxModel<'id> {
-    port: Port<'id, StationModel>,
+    port: TxPortOf<'id>,
     right: StopRight<'id>,
     /// The running radio: the stop lever takes it and the start that
     /// follows gives it back.
@@ -593,7 +597,7 @@ struct TxModel<'id> {
 }
 
 impl<'id> suite::transmit::TxHarness<MODEL_TX_BYTES> for TxModel<'id> {
-    type Port = Port<'id, StationModel>;
+    type Port = TxPortOf<'id>;
     type Single = ModelSingle<'id>;
     type Aggregate = ModelAggregate<'id>;
 
@@ -694,10 +698,15 @@ fn transmitting(body: impl for<'id> FnOnce(&mut TxModel<'id>, LayoutRights<'id, 
 fn send_one(model: &mut TxModel<'_>, category: WmmAccessCategory, link: ModelLink) {
     model
         .port
-        .lay::<Station>(category, &link, 7, |buffer| {
-            buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
-            Length::new(suite::QOS_DATA.len()).unwrap()
-        })
+        .lay::<Station>(
+            category,
+            &link,
+            suite::transmit::Record::laid(7),
+            |buffer| {
+                buffer[..suite::QOS_DATA.len()].copy_from_slice(&suite::QOS_DATA);
+                Length::new(suite::QOS_DATA.len()).unwrap()
+            },
+        )
         .expect("a buffer is free");
     let mut one = One(single(&model.port));
     assert_eq!(
@@ -761,6 +770,17 @@ fn a_kept_frame_fails_when_the_model_puts_it_last() {
 fn a_kept_frame_fails_when_the_model_loses_its_rewrite() {
     transmitting(|model, _| {
         model.port.fault(Fault::RewriteLost);
+        suite::transmit::a_kept_frame_stays_at_the_front_as_rewritten(model);
+    });
+}
+
+/// The kept frame's case fails on a model that loses its settlement's
+/// write into the record.
+#[test]
+#[should_panic(expected = "the kept frame's record holds what its settlement wrote")]
+fn a_kept_frame_fails_when_the_model_loses_its_record() {
+    transmitting(|model, _| {
+        model.port.fault(Fault::RecordUnwritten);
         suite::transmit::a_kept_frame_stays_at_the_front_as_rewritten(model);
     });
 }

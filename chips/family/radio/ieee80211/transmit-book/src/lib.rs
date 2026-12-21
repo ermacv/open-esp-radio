@@ -380,11 +380,12 @@ where
         let AirNow::Free(free) = self.device.air(*book.hardware.at(queue)) else {
             return Published::Busy;
         };
-        let mut frames = book.frames(queue);
+        let mut frames = book.frames(queue).peekable();
         let Some((first, head)) = frames.next() else {
             return Published::Nothing;
         };
-        let Some(ppdu) = publication.first(head) else {
+        let next = frames.peek().map(|&(_, record)| record);
+        let Some(ppdu) = publication.first(head, next) else {
             return Published::Nothing;
         };
         // The book counts the frames as it gives them: the first, then each
@@ -451,8 +452,10 @@ where
             let mut at = book.queues.at(queue).head;
             for _ in 0..count {
                 let next = at.read(&book.links);
+                // The settlement writes the record of a frame it keeps.
+                let delivery = settlement.frame(at.slot(&mut book.records));
                 let record = at.read(&book.records);
-                match settlement.frame(&record) {
+                match delivery {
                     Delivery::Leaves => {
                         book.queues
                             .at_mut(queue)

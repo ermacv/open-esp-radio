@@ -1,9 +1,10 @@
 //! The transmit side's cases: the four calls of [`TxPort`] over any port
 //! that implements them, a model's or the book over a device's model.
 //!
-//! A case lays frames whose record is a tag the case chooses, publishes
-//! them as its own publication decides, and reads what went on the air
-//! and what each settlement asks, against what it laid.
+//! A case lays frames whose record is a tag the case chooses and the
+//! attempts its settlements wrote ([`Record`]), publishes them as its own
+//! publication decides, and reads what went on the air and what each
+//! settlement asks, against what it laid.
 
 use std::vec::Vec;
 
@@ -14,11 +15,28 @@ use oer_protocols_ieee80211_contracts_port::{
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 
+/// The record of a frame the suite lays: the case's tag and the attempts
+/// the settlements wrote while it was kept.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Record {
+    /// The case's tag.
+    pub tag: u8,
+    /// The settlements that kept it.
+    pub attempts: u8,
+}
+
+impl Record {
+    /// The record of a frame laid with `tag`, before any settlement.
+    pub const fn laid(tag: u8) -> Self {
+        Self { tag, attempts: 0 }
+    }
+}
+
 /// A port's transmit side under the suite, with the levers of its
-/// hardware: the records are the case's tags.
+/// hardware: the records are the suite's.
 pub trait TxHarness<const BYTES: usize> {
     /// The port.
-    type Port: TxPort<WmmAccessCategory, u8, Self::Single, Self::Aggregate, BYTES>;
+    type Port: TxPort<WmmAccessCategory, Record, Self::Single, Self::Aggregate, BYTES>;
     /// A single's publication the port takes.
     type Single: Copy;
     /// An aggregate's publication the port takes.
@@ -83,7 +101,7 @@ fn lay<const BYTES: usize, H: TxHarness<BYTES>>(
     let link = harness.link();
     harness
         .port()
-        .lay::<Station>(category, &link, tag, |buffer| {
+        .lay::<Station>(category, &link, Record::laid(tag), |buffer| {
             let bytes = mpdu(tag, length);
             buffer[..length].copy_from_slice(&bytes);
             Length::new(length).expect("the frame fits the buffer")
@@ -91,11 +109,13 @@ fn lay<const BYTES: usize, H: TxHarness<BYTES>>(
 }
 
 /// A publication the case decides: the kind, and the tags that join an
-/// aggregate; it keeps what it was asked, in order.
+/// aggregate; it keeps what it was asked, in order, and the tag shown
+/// after the head.
 struct Choice<S, A> {
     ppdu: Option<Ppdu<S, A>>,
     joins: Vec<u8>,
     asked: Vec<u8>,
+    next: Vec<Option<u8>>,
 }
 
 impl<S: Copy, A: Copy> Choice<S, A> {
@@ -104,19 +124,21 @@ impl<S: Copy, A: Copy> Choice<S, A> {
             ppdu,
             joins: joins.to_vec(),
             asked: Vec::new(),
+            next: Vec::new(),
         }
     }
 }
 
-impl<S: Copy, A: Copy> Publish<u8, S, A> for Choice<S, A> {
-    fn first(&mut self, head: &u8) -> Option<Ppdu<S, A>> {
-        self.asked.push(*head);
+impl<S: Copy, A: Copy> Publish<Record, S, A> for Choice<S, A> {
+    fn first(&mut self, head: &Record, next: Option<&Record>) -> Option<Ppdu<S, A>> {
+        self.asked.push(head.tag);
+        self.next.push(next.map(|record| record.tag));
         self.ppdu
     }
 
-    fn joins(&mut self, next: &u8) -> Joins {
-        self.asked.push(*next);
-        if self.joins.contains(next) {
+    fn joins(&mut self, next: &Record) -> Joins {
+        self.asked.push(next.tag);
+        if self.joins.contains(&next.tag) {
             Joins::Yes
         } else {
             Joins::No
@@ -125,14 +147,16 @@ impl<S: Copy, A: Copy> Publish<u8, S, A> for Choice<S, A> {
 }
 
 /// A settlement the case decides: the tags it keeps, the octet it writes
-/// at a kept frame's second position; it keeps what it was asked, in
-/// order, and the records that left.
+/// at a kept frame's second position, the attempt it adds to a kept
+/// frame's record; it keeps what it was asked, in order, the records as
+/// they came, and the tags that left.
 struct Settle {
     category: WmmAccessCategory,
     single: bool,
     acknowledged: FrameSet,
     keep: Vec<u8>,
     asked: Vec<u8>,
+    seen: Vec<Record>,
     left: Vec<u8>,
 }
 
@@ -152,6 +176,7 @@ impl Settle {
                 acknowledged,
                 keep,
                 asked: Vec::new(),
+                seen: Vec::new(),
                 left: Vec::new(),
             }
         }
@@ -162,24 +187,26 @@ impl Settle {
 /// stands for.
 const REWRITTEN: u8 = 0x5a;
 
-impl Settlement<u8> for Settle {
-    fn frame(&mut self, record: &u8) -> Delivery {
-        self.asked.push(*record);
-        if self.keep.contains(record) {
+impl Settlement<Record> for Settle {
+    fn frame(&mut self, record: &mut Record) -> Delivery {
+        self.asked.push(record.tag);
+        self.seen.push(*record);
+        if self.keep.contains(&record.tag) {
+            record.attempts = record.attempts.saturating_add(1);
             Delivery::Kept
         } else {
             Delivery::Leaves
         }
     }
 
-    fn retry(&mut self, _record: &u8, mpdu: &mut [u8]) {
+    fn retry(&mut self, _record: &Record, mpdu: &mut [u8]) {
         if let Some(octet) = mpdu.get_mut(1) {
             *octet = REWRITTEN;
         }
     }
 
-    fn done(&mut self, record: u8) {
-        self.left.push(record);
+    fn done(&mut self, record: Record) {
+        self.left.push(record.tag);
     }
 }
 
@@ -224,6 +251,7 @@ pub fn a_frame_goes_as_it_was_laid<const BYTES: usize, H: TxHarness<BYTES>>(harn
         Published::Sent
     );
     assert_eq!(choice.asked, [7], "a single asks the head alone");
+    assert_eq!(choice.next, [Some(8)], "the frame after the head is shown");
     assert_eq!(
         harness.went(),
         [[mpdu(7, 40)]],
@@ -242,6 +270,7 @@ pub fn a_frame_goes_as_it_was_laid<const BYTES: usize, H: TxHarness<BYTES>>(harn
         Published::Sent
     );
     assert_eq!(harness.went(), [[mpdu(8, 60)]], "the next goes next");
+    assert_eq!(choice.next, [None], "a head alone is shown alone");
     assert_eq!(settle_all(harness, &[])[0].left, [8]);
 }
 
@@ -259,7 +288,7 @@ pub fn a_lay_refuses_without_a_buffer<const BYTES: usize, H: TxHarness<BYTES>>(h
     let mut written = false;
     let refused = harness
         .port()
-        .lay::<Station>(Ac::Background, &link, 0xff, |_| {
+        .lay::<Station>(Ac::Background, &link, Record::laid(0xff), |_| {
             written = true;
             Length::new(1).expect("one octet")
         });
@@ -300,6 +329,7 @@ pub fn a_publication_asks_the_head_then_each_next<const BYTES: usize, H: TxHarne
         "a declined head sends nothing"
     );
     assert_eq!(declined.asked, [1], "the head was asked");
+    assert_eq!(declined.next, [Some(2)], "with the frame after it");
     assert!(harness.went().is_empty());
     let aggregate = harness.aggregate();
     // Two and three join; four does not, and nothing after it is asked.
@@ -313,6 +343,7 @@ pub fn a_publication_asks_the_head_then_each_next<const BYTES: usize, H: TxHarne
         [1, 2, 3, 4],
         "the head, then each next while it joins"
     );
+    assert_eq!(choice.next, [Some(2)], "the head is shown with the next");
     assert_eq!(
         harness.went(),
         [[mpdu(1, 31), mpdu(2, 32), mpdu(3, 33)]],
@@ -458,6 +489,11 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<const BYTES: usize, H: TxHar
         "every frame of the chain is asked, in order"
     );
     assert_eq!(settled[0].left, [1, 3], "the acknowledged frames leave");
+    assert_eq!(
+        settled[0].seen[1],
+        Record::laid(2),
+        "a frame comes to its first settlement as it was laid"
+    );
     let mut choice = Choice::new(Some(Ppdu::Aggregate(aggregate)), &[4]);
     assert_eq!(
         harness.port().publish(Ac::BestEffort, &mut choice),
@@ -475,7 +511,18 @@ pub fn a_kept_frame_stays_at_the_front_as_rewritten<const BYTES: usize, H: TxHar
         [[rewritten, mpdu(4, 50)]],
         "the kept frame goes with its rewrite, the other as laid"
     );
-    drop(settle_all(harness, &[]));
+    let settled = settle_all(harness, &[]);
+    assert_eq!(
+        settled[0].seen,
+        [
+            Record {
+                tag: 2,
+                attempts: 1
+            },
+            Record::laid(4)
+        ],
+        "the kept frame's record holds what its settlement wrote"
+    );
 }
 
 /// **A withdrawal takes the chosen frame**: of a queue whose hardware
@@ -490,11 +537,15 @@ pub fn a_withdrawal_takes_the_chosen_frame<const BYTES: usize, H: TxHarness<BYTE
         lay(harness, Ac::Background, tag, 20).expect("a buffer is free");
     }
     assert_eq!(
-        harness.port().withdraw(Ac::Background, |tag| *tag == 2),
-        Withdrawn::Taken(2)
+        harness
+            .port()
+            .withdraw(Ac::Background, |record| record.tag == 2),
+        Withdrawn::Taken(Record::laid(2))
     );
     assert_eq!(
-        harness.port().withdraw(Ac::Background, |tag| *tag == 9),
+        harness
+            .port()
+            .withdraw(Ac::Background, |record| record.tag == 9),
         Withdrawn::None
     );
     let aggregate = harness.aggregate();

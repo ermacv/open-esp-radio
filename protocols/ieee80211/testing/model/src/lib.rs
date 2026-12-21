@@ -582,6 +582,9 @@ pub enum Fault {
     /// A settlement's rewrite of a kept frame is lost: the frame goes again
     /// as it was laid.
     RewriteLost,
+    /// A settlement's write into a kept frame's record is lost: the frame
+    /// rests with the record it was laid with.
+    RecordUnwritten,
     /// A pairwise key's removal clears every other pairwise key place, of
     /// each interface: one interface's take-down takes another's keys.
     RemovalClearsOtherKeys,
@@ -1026,6 +1029,7 @@ impl<'id, L: Served, const PLACES: usize, R> ModelPort<'id, L, PLACES, R> {
                 Fault::StopLeavesChains
                 | Fault::KeptGoesLast
                 | Fault::RewriteLost
+                | Fault::RecordUnwritten
                 | Fault::RemovalClearsOtherKeys
                 | Fault::EndLeavesReceive
                 | Fault::EndClearsOtherAgreements
@@ -1397,7 +1401,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
         let Some(head) = frames.next() else {
             return Published::Nothing;
         };
-        let Some(ppdu) = publication.first(&head.record) else {
+        let next = list.get(1).map(|frame| &frame.record);
+        let Some(ppdu) = publication.first(&head.record, next) else {
             return Published::Nothing;
         };
         let count = match ppdu {
@@ -1456,7 +1461,12 @@ impl<'id, L: Served, const PLACES: usize, R: Copy>
             .drain(..chain.count.min(list.len()))
             .collect::<Vec<_>>()
         {
-            match settlement.frame(&frame.record) {
+            let mut written = frame.record;
+            let delivery = settlement.frame(&mut written);
+            if fault != Some(Fault::RecordUnwritten) {
+                frame.record = written;
+            }
+            match delivery {
                 Delivery::Leaves => settlement.done(frame.record),
                 Delivery::Kept => {
                     let mut mpdu = frame.mpdu.clone();

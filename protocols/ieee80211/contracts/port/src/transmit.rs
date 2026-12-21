@@ -56,8 +56,9 @@ pub enum Published {
 /// their order: the head's chooses the PPDU, each next one of an aggregate
 /// whether it joins.
 pub trait Publish<R, S, A> {
-    /// The PPDU the frame of `head` begins; `None`: nothing goes.
-    fn first(&mut self, head: &R) -> Option<Ppdu<S, A>>;
+    /// The PPDU the frame of `head` begins, `next` the record of the frame
+    /// after it in its queue, if one is laid; `None`: nothing goes.
+    fn first(&mut self, head: &R, next: Option<&R>) -> Option<Ppdu<S, A>>;
     /// Whether the frame of `next`, after those that joined, joins the
     /// aggregate.
     fn joins(&mut self, next: &R) -> Joins;
@@ -101,8 +102,10 @@ pub enum Sent<S, A, K, B, D> {
 /// logical queue, its publication and the hardware's observation before any
 /// frame is asked about.
 pub trait Settlement<R> {
-    /// The next frame of the chain, oldest first.
-    fn frame(&mut self, record: &R) -> Delivery;
+    /// The next frame of the chain, oldest first. Its record is lent: a
+    /// frame [`Delivery::Kept`] rests in its queue with what the settlement
+    /// wrote in it (its attempts).
+    fn frame(&mut self, record: &mut R) -> Delivery;
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
     /// Retry bit set (IEEE Std 802.11-2020, 9.2.4.1.6), in `mpdu`, its
     /// bytes.
