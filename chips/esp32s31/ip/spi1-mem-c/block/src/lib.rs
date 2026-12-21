@@ -47,7 +47,11 @@
 //! (the chip select: the selected line's disable cleared, the other's
 //! set) and `:512-538` (the read mode: `CTRL`'s QIO, QUAD, DIO and DUAL
 //! reads cleared and its fast read set, then the mode's one bit; the slow
-//! read clears the fast read), and
+//! read clears the fast read) and `:561-582` (the input's and the output's
+//! phase and length less one),
+//! `components/soc/esp32s31/register/soc/spi1_mem_c_reg.h` (`USER`'s
+//! `FWRITE_DUAL`, `FWRITE_QUAD`, `FWRITE_DIO` and `FWRITE_QIO`: the lines
+//! of a write's address and data phases), and
 //! `components/soc/esp32s31/register/soc/spi1_mem_c_reg.h:16` (`USR`
 //! self-clears when the command completes).
 
@@ -66,6 +70,9 @@ use oer_portable_mmio::{Fixed, Placement};
 
 #[cfg(test)]
 mod tests;
+
+/// The port's first data word.
+const FIRST_WORD: Index<INPUT_WORDS> = Index::constant::<0>();
 
 /// The port's place in the chip: its instance's base.
 pub type Placed = Fixed<{ instances::spi1::BASE }>;
@@ -211,13 +218,14 @@ pub struct Idle<'a, P: Placement> {
 }
 
 impl<'a, P: Placement> Idle<'a, P> {
-    /// Set `transaction` up to its start: its mode in the control word,
-    /// its phases and address, its input's length, and `select`, the chip
-    /// select its composition wired the device to, active alone. Each
-    /// phase is enabled with its length less one, or disabled with zero;
-    /// the lengths' types hold every length the fields take, a fact the
-    /// build checks. A transaction that sends data out sends nothing of
-    /// it: the port's reads take none.
+    /// Set `transaction` up to its start: its mode, its phases and
+    /// address, its output word and length or its input's length, and
+    /// `select`, the chip select its composition wired the device to,
+    /// active alone. Each phase is enabled with its length less one, or
+    /// disabled with zero; the lengths' types hold every length the fields
+    /// take, a fact the build checks. The mode's lines are the control
+    /// word's for a read and the user word's for an output, which a
+    /// transaction without one leaves on one line.
     pub fn configure(&mut self, transaction: &Transaction<SpiMode>, select: ChipSelectLine) {
         let words = &mut self.port.words;
         let mode = transaction.mode;
@@ -236,14 +244,20 @@ impl<'a, P: Placement> Idle<'a, P> {
             w.set_usr_command_bitlen(U32::from(opcode.last_bit()))
                 .set_usr_command_value(opcode.value());
         });
+        let output = matches!(transaction.data, Data::Out { .. });
         words.modify_user(|w| {
-            w.set_usr_command();
+            w.set_usr_command()
+                .assign_fwrite_qio(output && mode == SpiMode::QuadIo)
+                .assign_fwrite_quad(output && mode == SpiMode::QuadOutput)
+                .assign_fwrite_dio(output && mode == SpiMode::DualIo)
+                .assign_fwrite_dual(output && mode == SpiMode::DualOutput);
             match transaction.address {
                 AddressPhase::None => w.clear_usr_addr(),
                 AddressPhase::Bits { .. } => w.set_usr_addr(),
             };
             match transaction.data {
-                Data::None | Data::Out { .. } => w.clear_usr_mosi().clear_usr_miso(),
+                Data::None => w.clear_usr_mosi().clear_usr_miso(),
+                Data::Out { .. } => w.set_usr_mosi().clear_usr_miso(),
                 Data::In { .. } => w.clear_usr_mosi().set_usr_miso(),
             };
             match transaction.dummy {
@@ -268,13 +282,20 @@ impl<'a, P: Placement> Idle<'a, P> {
                 w.set_usr_addr_value(address);
             });
         }
-        let input = match transaction.data {
-            Data::None | Data::Out { .. } => U32::constant::<0>(),
-            Data::In { last_bit } => U32::from(last_bit),
+        let (output, input, word) = match transaction.data {
+            Data::None => (U32::constant::<0>(), U32::constant::<0>(), None),
+            Data::Out { last_bit, word } => (U32::from(last_bit), U32::constant::<0>(), Some(word)),
+            Data::In { last_bit } => (U32::constant::<0>(), U32::from(last_bit), None),
         };
+        words.modify_mosi_dlen(|w| {
+            w.set_usr_mosi_dbitlen(output);
+        });
         words.modify_miso_dlen(|w| {
             w.set_usr_miso_dbitlen(input);
         });
+        if let Some(word) = word {
+            words.write_w(FIRST_WORD, word);
+        }
         words.modify_misc(|w| {
             w.assign_cs0_dis(select != ChipSelectLine::Zero)
                 .assign_cs1_dis(select != ChipSelectLine::One);

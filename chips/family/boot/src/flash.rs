@@ -1,12 +1,13 @@
 //! The boot's flash: a read through the SPI1 user command port, and the
 //! flash clock's timing sweep.
 //!
-//! **Read.** The boot reads flash itself over the flash's command port
-//! ([`FlashPort`], an `oer-portable-command-port` port): for each chunk of
-//! at most [`INPUT_WORDS`] words, one transaction of the chip's boot read
-//! ([`FlashPort::read`], the read of the mode the ROM reads the first
-//! image in, chosen at compile time), run to its end under one wait, and
-//! its data words copied out. A read outside the flash, or one whose
+//! **Read.** The boot reads flash itself over the flash's command port,
+//! whose block the flash owner lends ([`FlashPort`]) and the chip's driver
+//! reads through ([`FlashReader`], an `oer-portable-command-port` port):
+//! for each chunk of at most [`INPUT_WORDS`] words, one transaction of the
+//! boot's read ([`FlashReader::read`], the read of the mode the ROM reads
+//! the first image in, chosen at compile time), run to its end under one
+//! wait, and its data words copied out. A read outside the flash, or one whose
 //! address is not word aligned, is refused before any register is
 //! written. The boot programs and erases nothing.
 //!

@@ -8,7 +8,7 @@ use oer_tools_test_journal::{Answers, JournalLog, Read, Write, offset};
 use oer_chips_esp32s31_pac::{instances, spi1_mem_c::Spi1Flash};
 use oer_devices_spi_nor_flash_device::commands;
 use oer_portable_bounded::Index;
-use oer_portable_command_port::{ChipSelectLine, SpiMode, Transaction};
+use oer_portable_command_port::{ChipSelectLine, Opcode, SpiMode, Transaction};
 
 use super::*;
 
@@ -151,6 +151,79 @@ fn each_read_of_the_flash_sets_its_mode_opcode_address_dummy_and_input() {
         );
         assert_eq!(view.read_addr().usr_addr_value(), 0x2000);
         assert_eq!(view.read_miso_dlen().usr_miso_dbitlen().get(), 127);
+    }
+}
+
+/// An output of `mode`: a page program's command and address, 16 bits of
+/// data after them.
+fn output(mode: SpiMode) -> Transaction<SpiMode> {
+    Transaction {
+        mode,
+        opcode: Opcode::constant::<8, 0x02>(),
+        address: AddressPhase::Bits {
+            last_bit: Index::constant::<23>(),
+            value: 0x3000,
+        },
+        dummy: Dummy::None,
+        data: Data::Out {
+            last_bit: Index::constant::<15>(),
+            word: 0xa55a,
+        },
+    }
+}
+
+#[test]
+fn an_output_sends_its_word_and_length_on_its_mode_s_lines() {
+    for (mode, qio, quad, dio, dual) in [
+        (SpiMode::Single, false, false, false, false),
+        (SpiMode::DualOutput, false, false, false, true),
+        (SpiMode::DualIo, false, false, true, false),
+        (SpiMode::QuadOutput, false, true, false, false),
+        (SpiMode::QuadIo, true, false, false, false),
+    ] {
+        // A read before it left its input phase and length.
+        let mut words = memory(0);
+        configure(
+            &mut words,
+            &commands::read(0, FOUR_WORDS),
+            ChipSelectLine::Zero,
+        );
+        configure(&mut words, &output(mode), ChipSelectLine::Zero);
+        let view = Spi1Flash::host(&mut words).expect("host memory holds it");
+        let user = view.read_user();
+        assert!(user.usr_mosi() && !user.usr_miso(), "{mode:?}");
+        assert_eq!(
+            (
+                user.fwrite_qio(),
+                user.fwrite_quad(),
+                user.fwrite_dio(),
+                user.fwrite_dual()
+            ),
+            (qio, quad, dio, dual),
+            "{mode:?}"
+        );
+        assert_eq!(view.read_mosi_dlen().usr_mosi_dbitlen().get(), 15);
+        assert_eq!(view.read_miso_dlen().usr_miso_dbitlen().get(), 0);
+        assert_eq!(view.read_w(Index::constant::<0>()).buf(), 0xa55a);
+        assert_eq!(view.read_addr().usr_addr_value(), 0x3000);
+    }
+}
+
+#[test]
+fn a_transaction_without_output_takes_the_output_s_phase_length_and_lines_back() {
+    let none = Transaction {
+        data: Data::None,
+        ..output(SpiMode::QuadIo)
+    };
+    for (transaction, input) in [(commands::quad_io_read(0, FOUR_WORDS), true), (none, false)] {
+        let mut words = memory(0);
+        configure(&mut words, &output(SpiMode::QuadIo), ChipSelectLine::Zero);
+        configure(&mut words, &transaction, ChipSelectLine::Zero);
+        let view = Spi1Flash::host(&mut words).expect("host memory holds it");
+        let user = view.read_user();
+        assert!(!user.usr_mosi() && !user.fwrite_qio());
+        assert_eq!(user.usr_miso(), input);
+        assert_eq!(view.read_mosi_dlen().usr_mosi_dbitlen().get(), 0);
     }
 }
 
